@@ -30,6 +30,12 @@ jobs:
       # exist. This test loads the real page and fails if nothing renders.
       - name: Smoke-test the page boots
         run: npm run smoke:page
+      # Guards the helpers the smoke test needs on Windows: no npx, a tree kill
+      # that works without POSIX process groups, no detached child, and JSON
+      # parsing that tolerates warnings. CI is Linux, so without this a
+      # Windows-only break would only surface on a contributor's machine.
+      - name: Check cross-platform helpers
+        run: npm run check:cross-platform
       # Runs the Worker on a throwaway local D1 and proves the live-sync counter
       # survives: triggers exist, writes bump it, and a deleted counter table is
       # repaired by a cold start instead of failing every write forever.
