@@ -42,7 +42,7 @@ const mock = createServer((req, res) => {
   req.on('end', () => {
     try {
       const j = JSON.parse(body);
-      delivered.push({ to: String((j.to || [])[0] || ''), subject: j.subject || '', from: j.from, idem: req.headers['idempotency-key'] || null });
+      delivered.push({ to: String((j.to || [])[0] || ''), subject: j.subject || '', from: j.from, idem: req.headers['idempotency-key'] || null, replyTo: j.reply_to || null });
     } catch { delivered.push({ to: '', subject: '', from: '', idem: null }); }
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end('{"id":"mock"}');
@@ -64,7 +64,13 @@ cfg.name = 'ars-mail-smoke';
 cfg.main = join(process.cwd(), 'src/worker.ts');
 cfg.assets = { ...cfg.assets, directory: join(process.cwd(), 'public') };
 // A state folder of its own: the smoke run must never touch the dev database.
-cfg.vars = { RESEND_URL: `http://127.0.0.1:${MOCK_PORT}/emails`, RESEND_API_KEY: 're_smoke' };
+cfg.vars = {
+  RESEND_URL: `http://127.0.0.1:${MOCK_PORT}/emails`,
+  RESEND_API_KEY: 're_smoke',
+  // Exactly what `wrangler secret put REPLY_TO` would give the Worker, and no
+  // Reply-To in Settings — the deployment OpenCode is about to create.
+  REPLY_TO: 'rushi@arssolartech.com',
+};
 writeFileSync(CONFIG, JSON.stringify(cfg, null, 2));
 
 // Run from the scratch folder so the dev server persists into the same
@@ -171,6 +177,8 @@ try {
   check(delivered.every((m) => m.from === 'ARS Solartech <alerts@arssolartech.com>'), 'mail comes from the configured arssolartech.com address');
   check(delivered.every((m) => m.idem && m.idem.startsWith('digest:')), 'each digest carries an idempotency key');
   check(new Set(delivered.map((m) => m.to)).size === 3, 'no address got two copies');
+  check(delivered.every((m) => m.replyTo === 'rushi@arssolartech.com'),
+    'a reply goes to the REPLY_TO secret even with nothing set in Settings');
 
   /* ── 2. a second run the same day is silent ─────────────────────── */
   delivered = [];
