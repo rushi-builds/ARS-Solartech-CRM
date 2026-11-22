@@ -91,6 +91,18 @@ import {
   listSavedViews,
   createSavedView,
   deleteSavedView,
+  raiseAlert,
+  listAlerts,
+  unreadAlertCount,
+  markAlertsRead,
+  dismissAlert,
+  clearAlerts,
+  clearReadOutbox,
+  readNotificationIds,
+  markNotificationsRead,
+  listFailedNotifications,
+  resetNotification,
+  getNotificationStatus,
   listEvents,
   listEventEntities,
   listNotifications,
@@ -128,8 +140,13 @@ export interface Env {
   // alert and the in-app bell keeps working.
   RESEND_API_KEY?: string;
   NOTIFY_FROM?: string;
+  // Overridable so the same Worker can talk to a self-hosted email API or a
+  // WhatsApp BSP gateway instead of the public ones, and so the delivery path
+  // can be tested against a local mock.
+  RESEND_URL?: string;
   WHATSAPP_TOKEN?: string;
   WHATSAPP_PHONE_ID?: string;
+  WHATSAPP_URL?: string;
   // Floating assistant (OpenAI-compatible endpoint).
   OPENAI_API_KEY?: string;
   AI_BASE_URL?: string;
@@ -524,7 +541,7 @@ export type Escalation = {
 /** Stages that stayed overdue past the escalation window, worst first. */
 function escalations(orders: EnrichedOrder[], settings: Settings, today: string): Escalation[] {
   const limit = Math.max(1, settings.notify?.escalate || 2);
-  const keys: StageKey[] = ['des', 'apr', 'mat', 'pf', 'qc', 'dsp'];
+  const keys: StageKey[] = ['sal', 'des', 'apr', 'mat', 'pf', 'qc', 'dsp'];
   const out: Escalation[] = [];
   for (const o of orders) {
     if (o.status !== 'open' || o.live.rag === 'CLOSED') continue;
@@ -552,6 +569,30 @@ function escalations(orders: EnrichedOrder[], settings: Settings, today: string)
  * Delivers one alert through its channel. Missing secrets are recorded as a
  * failed row, never thrown, so the in-app notification is never lost.
  */
+/**
+ * The HTML version of an alert. Plain, dark-on-light, and readable in Outlook —
+ * a chaser that arrives looking like a real message gets read; a wall of divs
+ * with a logo does not.
+ */
+function emailHtml(title: string, body: string): string {
+  const esc = (v: string) => String(v).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
+  return `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3e6ea;border-radius:10px">
+    <tr><td style="padding:18px 22px;border-bottom:1px solid #eef0f3">
+      <span style="font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#6b7280;font-weight:700">ARS Solartech</span>
+      <span style="font-size:12px;color:#9aa1ab"> &nbsp;·&nbsp; Order to Dispatch</span>
+    </td></tr>
+    <tr><td style="padding:22px">
+      <h1 style="margin:0 0 10px;font-size:17px;line-height:1.35;color:#111827">${esc(title)}</h1>
+      <p style="margin:0;font-size:14px;line-height:1.6;color:#374151">${esc(body)}</p>
+    </td></tr>
+    <tr><td style="padding:14px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
+      <span style="font-size:12px;color:#6b7280">Open the CRM for the full order, planned dates and who is on it.</span>
+    </td></tr>
+  </table>
+  </body></html>`;
+}
+
 async function deliverOne(
   env: Env,
   settings: Settings,
@@ -561,7 +602,8 @@ async function deliverOne(
   try {
     if (n.channel === 'email') {
       if (!env.RESEND_API_KEY) throw new Error('RESEND_API_KEY is not set on the Worker');
-      const res = await fetch('https://api.resend.com/emails', {
+      const html = emailHtml(n.title, n.body);
+      const res = await fetch(env.RESEND_URL || 'https://api.resend.com/emails', {
         method: 'POST',
         headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -569,6 +611,7 @@ async function deliverOne(
           to: [n.target],
           subject: n.title,
           text: n.body,
+          html,
         }),
       });
       if (!res.ok) throw new Error(`email provider returned ${res.status}`);
@@ -577,7 +620,7 @@ async function deliverOne(
         throw new Error('WHATSAPP_TOKEN / WHATSAPP_PHONE_ID are not set on the Worker');
       }
       const to = String(n.target || '').replace(/[^0-9]/g, '');
-      const res = await fetch(`https://graph.facebook.com/v20.0/${env.WHATSAPP_PHONE_ID}/messages`, {
+      const res = await fetch(`${env.WHATSAPP_URL || 'https://graph.facebook.com/v20.0'}/${env.WHATSAPP_PHONE_ID}/messages`, {
         method: 'POST',
         headers: { authorization: `Bearer ${env.WHATSAPP_TOKEN}`, 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -653,7 +696,7 @@ async function revisionToken(db: D1Database): Promise<string> {
       return null;
     }
   };
-  const [settings, orders, stages, dispatches, users, people, requests, notifications, events, notes, tags] = await Promise.all([
+  const [settings, orders, stages, dispatches, users, people, requests, notifications, events, alerts, notes, tags] = await Promise.all([
     q('SELECT updated_at FROM settings WHERE id = 1'),
     q('SELECT COUNT(*) AS n, MAX(updated_at) AS at FROM orders'),
     q('SELECT COUNT(*) AS n, MAX(updated_at) AS at FROM order_stages'),
@@ -665,6 +708,7 @@ async function revisionToken(db: D1Database): Promise<string> {
     // no event row is written for some of them, so the outbox is its own line.
     q('SELECT COUNT(*) AS n, MAX(at) AS at FROM notifications'),
     q('SELECT COUNT(*) AS n, MAX(id) AS at FROM events'),
+    q('SELECT COUNT(*) AS n, MAX(created_at) AS at FROM alerts'),
     q('SELECT COUNT(*) AS n, MAX(created_at) AS at FROM order_notes'),
     q('SELECT COUNT(*) AS n, MAX(added_at) AS at FROM order_tags'),
   ]);
@@ -680,6 +724,7 @@ async function revisionToken(db: D1Database): Promise<string> {
     events?.n ?? 0, events?.at || '',
     // Comments and tags are conversation, not bookkeeping — but they still
     // change what the screen should show, so they belong in the token.
+    alerts?.n ?? 0, alerts?.at || '',
     notes?.n ?? 0, notes?.at || '',
     tags?.n ?? 0, tags?.at || '',
   ].join('|');
@@ -711,6 +756,8 @@ async function snapshot(c: any) {
   const loads = workload(enriched, users, today);
   const escalationList = escalations(enriched, settings, today);
   const outbox = await listNotifications(db, 40, caps.users ? undefined : user.sub);
+  const myAlerts = await listAlerts(db, user.sub, 40);
+  const myReads = await readNotificationIds(db, user.sub);
   return {
     revision: await revisionToken(db),
     me: user,
@@ -727,7 +774,9 @@ async function snapshot(c: any) {
     accessRequests,
     workload: loads,
     escalations: escalationList,
-    notifications: outbox,
+    notifications: outbox.map((n) => ({ ...n, unread: n.sub === user.sub && !myReads.has(n.id), mine: n.sub === user.sub })),
+    alerts: myAlerts.map((a) => ({ ...a, unread: !a.read_at })),
+    unreadAlerts: myAlerts.filter((a) => !a.read_at).length + outbox.filter((n) => n.sub === user.sub && !myReads.has(n.id)).length,
     today,
     meta: {
       stages: STAGE_META,
@@ -886,7 +935,11 @@ app.post('/api/orders/:id/approval', async (c) => {
       .bind(id)
       .all<{ stage: string }>();
     const done = new Set((results || []).map((r) => r.stage));
-    const missing = STAGE_META.filter((m) => !done.has(m.key));
+    // 'ps' is a start marker, not a finishing one: an old order can legitimately
+    // jump from Production started straight to Production done, so it is not
+    // required for sign-off. Everything else is.
+    const REQUIRED: StageKey[] = ['sal', 'des', 'apr', 'mat', 'pf', 'qc', 'dsp'];
+    const missing = REQUIRED.map((k) => STAGE_META.find((m) => m.key === k)!).filter((m) => !done.has(m.key));
     if (missing.length) {
       return c.json({ error: 'stages_open', message: `Still open: ${missing.map((m) => m.label).join(', ')}` }, 400);
     }
@@ -1380,6 +1433,128 @@ app.post('/api/import', async (c) => {
   });
 });
 
+
+// ---------------------------------------------------------------- the daily sweep
+/**
+ * Works out who needs chasing today and raises exactly one alert per person per
+ * order per day. Runs from the cron trigger, and can be run by hand from the
+ * Settings screen so nobody has to wait for midnight to test it.
+ *
+ * Rules, in plain words:
+ *   · a stage that is past its planned date  -> "overdue" alert to the assignee,
+ *     and to the department super admin when nobody is assigned;
+ *   · a stage whose planned date is today    -> "due_today" nudge;
+ *   · the sales handover counts like any other stage. An order that has not been
+ *     handed over by its confirmation date goes to Sales, which is the whole
+ *     point of having the stage.
+ */
+async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean; ctx?: ExecutionContext } = {}) {
+  const [settings, orders, stages, dispatches, users] = await Promise.all([
+    getSettings(db),
+    listOrderRows(db),
+    listStageRows(db),
+    listDispatchRows(db),
+    listUsers(db),
+  ]);
+  const roster = await deptRoster(db);
+  const today = todayISO();
+  const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
+  const active = users.filter((u) => u.active);
+
+  const bySub = new Map(active.map((u) => [u.sub, u]));
+  const deptAdmins = new Map<string, User[]>();
+  for (const u of active) {
+    if (isDeptSuperAdmin(u) && u.dept) {
+      const key = String(u.dept);
+      deptAdmins.set(key, [...(deptAdmins.get(key) || []), u]);
+    }
+  }
+
+  const raised: { sub: string; kind: string; order: string; title: string; body: string; channel: string[] }[] = [];
+  const queued: any[] = [];
+
+  for (const o of enriched) {
+    if (o.status !== 'open' || o.live.rag === 'CLOSED') continue;
+    const meta = STAGE_META.find((m) => m.actual === o.live.stage) ||
+      STAGE_META.find((m) => m.dept === o.live.dept && !(o.a as any)[m.key]);
+    const stageKey = meta?.key;
+    const days = o.live.daysLeft;
+    if (days === null || days === undefined || !stageKey) continue;
+
+    const assigned = o.asg?.[stageKey]?.sub ? bySub.get(o.asg[stageKey]!.sub!) : null;
+    const label = stageKey === 'sal' ? 'Sales handover' : meta?.label || o.live.stage;
+    let kind: 'overdue' | 'due_today' | null = null;
+    if (days < 0) kind = 'overdue';
+    else if (days === 0) kind = 'due_today';
+    if (!kind) continue;
+
+    const late = kind === 'overdue';
+    const title = late
+      ? `${late ? 'Overdue' : 'Due today'}: ${o.customer || o.id}`
+      : `Due today: ${o.customer || o.id}`;
+    const body = late
+      ? `${label} is ${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'} overdue (was due ${o.live.stageDue || '—'}). ${o.id} · ${o.live.dept}`
+      : `${label} is due today. ${o.id} · ${o.live.dept}${o.asg?.[stageKey]?.name ? ' · ' + o.asg[stageKey]!.name : ''}`;
+
+    // Who hears about it: the person it is assigned to, else the department's
+    // super admin, else the owners/managers. Never nobody.
+    const targets: User[] = [];
+    if (assigned) targets.push(assigned);
+    else {
+      const admins = deptAdmins.get(String(o.live.dept)) || [];
+      if (admins.length) targets.push(...admins);
+      else targets.push(...active.filter((u) => ['owner', 'admin', 'manager'].includes(u.role)));
+    }
+
+    for (const t of targets) {
+      if (!bySub.has(t.sub)) continue;
+      if (!opts.dryRun) {
+        const created = await raiseAlert(db, {
+          sub: t.sub, orderId: o.id, kind, title, body, dueOn: today, stage: stageKey,
+        });
+        if (!created) continue;
+      }
+      raised.push({ sub: t.sub, kind, order: o.id, title, body, channel: [] });
+      queued.push({ target: t, title, body, orderId: o.id });
+    }
+  }
+
+  // Deliver through the channels the workspace has turned on. In-app alerts are
+  // always there; email/WhatsApp are additive and never block the sweep.
+  // Notifications are queued and then sent. In a request we hand the work to
+  // waitUntil; in a cron there is no request to end, so we hold the promises
+  // and await them — otherwise "delivered" would count messages that never
+  // left the building.
+  let delivered = 0;
+  if (!opts.dryRun) {
+    const pending: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => pending.push(p) };
+    for (const q of queued) {
+      delivered += await notifyUser({ env, executionCtx: ctx } as any, q.target, q.title, q.body, q.orderId);
+    }
+    if (pending.length) await Promise.allSettled(pending);
+  }
+
+  return { today, orders: enriched.length, raised: raised.length, delivered, alerts: raised.slice(0, 40) };
+}
+
+app.post('/api/alerts/run', async (c) => {
+  const denied = guard(c, 'settings');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  // A plain HTTP request has no ExecutionContext in every runner, so only pass
+  // it on when it exists; the sweep awaits its own sends either way.
+  let ctx: ExecutionContext | undefined;
+  try { ctx = c.executionCtx; } catch { ctx = undefined; }
+  const result = await runAlertSweep(c.env, c.env.DB, { dryRun: body?.dryRun === true, ctx });
+  if (!body?.dryRun) {
+    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'notify', null, 'sweep',
+      `${result.raised} alert(s) raised, ${result.delivered} message(s) sent`);
+  }
+  return c.json({ ok: true, ...result });
+});
+
 // ---------------------------------------------------------------- escalations + alerts
 // Raises alerts to the department super admins (or the management team when a
 // department has none) for every stage that crossed the escalation window.
@@ -1422,6 +1597,32 @@ app.get('/api/revision', async (c) => {
 });
 
 // Send one alert to yourself to prove the channels work.
+/**
+ * Try the failed sends again. Used after filling in a missing key or fixing a
+ * phone number — the alert itself was never lost, only the delivery was.
+ */
+app.post('/api/notifications/retry', async (c) => {
+  const denied = guard(c, 'settings');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const settings = await getSettings(c.env.DB);
+  const rows = await listFailedNotifications(c.env.DB, me.sub);
+  let sent = 0;
+  let still = 0;
+  for (const n of rows) {
+    if (n.channel === 'email' && !settings.notify.email) { still++; continue; }
+    if (n.channel === 'whatsapp' && !settings.notify.whatsapp) { still++; continue; }
+    if (n.channel === 'webhook' && !settings.notify.webhook) { still++; continue; }
+    await resetNotification(c.env.DB, n.id);
+    await deliverOne(c.env, settings, n);
+    const after = await getNotificationStatus(c.env.DB, n.id);
+    if (after === 'sent') sent++; else still++;
+  }
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'notify', null, 'retry',
+    `${sent} message(s) re-sent, ${still} still failing`);
+  return c.json({ ok: true, sent, still, snapshot: await snapshot(c) });
+});
+
 app.post('/api/notifications/test', async (c) => {
   const denied = guard(c, 'settings');
   if (denied) return denied;
@@ -1591,6 +1792,58 @@ app.get('/api/analytics', async (c) => {
   return c.json({ analytics: analytics(enriched, settings) });
 });
 
+
+
+// ---------------------------------------------------------------- notifications
+/**
+ * Everything in one person's bell. Deliberately per-account: the alerts table is
+ * keyed by sub, the outbox is filtered by sub, and the read flags are per person,
+ * so clearing your bell never touches anybody else's.
+ */
+app.get('/api/notifications', async (c) => {
+  const me: User = c.get('user');
+  const caps = c.get('caps') as Record<string, boolean>;
+  const [alerts, outbox, readIds] = await Promise.all([
+    listAlerts(c.env.DB, me.sub),
+    listNotifications(c.env.DB, 40, caps.users ? undefined : me.sub),
+    readNotificationIds(c.env.DB, me.sub),
+  ]);
+  return c.json({
+    alerts: alerts.map((a) => ({ ...a, unread: !a.read_at })),
+    // An admin can see the whole outbox, but a message addressed to someone else
+    // is not "unread for me" — otherwise the bell would never go quiet.
+    outbox: outbox.map((n) => ({ ...n, unread: n.sub === me.sub && !readIds.has(n.id), mine: n.sub === me.sub })),
+    unread: alerts.filter((a) => !a.read_at).length + outbox.filter((n) => n.sub === me.sub && !readIds.has(n.id)).length,
+  });
+});
+
+app.post('/api/notifications/read', async (c) => {
+  const me: User = c.get('user');
+  const body = await jsonBody(c);
+  const ids = Array.isArray(body.ids) ? body.ids.map(String) : null;
+  await markNotificationsRead(c.env.DB, me.sub, ids);
+  await markAlertsRead(c.env.DB, me.sub, body.alertId ? String(body.alertId) : undefined);
+  return c.json({ ok: true, unread: await unreadAlertCount(c.env.DB, me.sub) });
+});
+
+app.post('/api/notifications/clear', async (c) => {
+  const me: User = c.get('user');
+  const body = await jsonBody(c);
+  // Two different things people mean by "clear": tidy up what I have read
+  // (safe default), or empty the whole bell (explicit).
+  const everything = body.all === true;
+  const removed = await clearAlerts(c.env.DB, me.sub, !everything);
+  const reads = await clearReadOutbox(c.env.DB, me.sub, everything);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'notify', me.sub, everything ? 'clear_all' : 'clear_read',
+    `${me.name || me.email} cleared ${removed} alert(s) and ${reads} read receipt(s)`);
+  return c.json({ ok: true, removed });
+});
+
+app.delete('/api/notifications/:id', async (c) => {
+  const me: User = c.get('user');
+  const removed = await dismissAlert(c.env.DB, me.sub, c.req.param('id'));
+  return c.json({ ok: true, removed });
+});
 
 // ---------------------------------------------------------------- attachments
 const MAX_FILE = 8 * 1024 * 1024;          // 8 MB per file
@@ -1972,5 +2225,24 @@ app.onError((err, c) => {
 export default {
   fetch(request: Request, env: Env): Promise<Response> {
     return app.fetch(request, env);
+  },
+
+  /**
+   * The daily sweep. Wired in wrangler.jsonc as a cron trigger; if no trigger is
+   * configured the app still works, it just relies on someone pressing "Run now"
+   * in Settings. Every alert it raises is idempotent for the day.
+   */
+  async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(
+      (async () => {
+        try {
+          await ensureSchemaOnce(env.DB);
+          const result = await runAlertSweep(env, env.DB);
+          console.log('alert sweep', JSON.stringify({ cron: event.cron, ...result, alerts: undefined }));
+        } catch (e) {
+          console.error('alert sweep failed', (e as Error)?.stack || e);
+        }
+      })(),
+    );
   },
 };

@@ -38,7 +38,8 @@ export type User = {
 
 // Department -> what they are allowed to touch.
 const DEPT_ACTIONS: Record<string, string[]> = {
-  'Sales / Coordination': ['order'],
+  // Sales owns both the order entry and the hand-over that puts it in the plant.
+  'Sales / Coordination': ['order', 'sal'],
   'Design': ['des', 'apr'],
   'Production Planning': ['ovr', 'settings'],
   'Purchase': ['mat'],
@@ -51,7 +52,7 @@ const DEPT_ACTIONS: Record<string, string[]> = {
 
 export type Action =
   | 'order' | 'ovr' | 'settings' | 'users' | 'delete' | 'approve'
-  | 'des' | 'apr' | 'mat' | 'ps' | 'pf' | 'qc' | 'dsp' | 'disp';
+  | 'sal' | 'des' | 'apr' | 'mat' | 'ps' | 'pf' | 'qc' | 'dsp' | 'disp';
 
 /** The department whose members open the advanced backend Settings. */
 export const SUPER_ADMIN_DEPT = 'Super Admin';
@@ -71,6 +72,7 @@ export function isDeptSuperAdmin(u: { dept?: string | null; dept_admin?: number 
 // department" (the rule the README states) is expressible without touching the
 // editable matrix, which stays the authority for the broader actions.
 const STAGE_DEPT: Record<string, string> = {
+  sal: 'Sales / Coordination',
   des: 'Design', apr: 'Design', mat: 'Purchase', ps: 'Production', pf: 'Production',
   qc: 'QA/QC', dsp: 'Dispatch', disp: 'Dispatch',
 };
@@ -79,7 +81,7 @@ const STAGE_DEPT: Record<string, string> = {
 const DEPT_ALIAS: Record<string, string> = { Stores: 'Purchase' };
 
 /** Departments that never had a preset keep the stage-level default. */
-const STAGE_ACTIONS: Action[] = ['des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'];
+const STAGE_ACTIONS: Action[] = ['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'];
 
 function deptFor(u: User): string | null {
   const d = String(u.dept || '').trim();
@@ -112,13 +114,13 @@ export function can(u: User | null, action: Action, access?: AccessMap): boolean
   const dept = DEPT_ACTIONS[u.dept];
   // A department typed by hand has no preset mapping: it gets the stage-level
   // actions only, never settings, accounts or deletion.
-  if (!dept) return (['des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'] as Action[]).includes(action);
+  if (!dept) return (['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'] as Action[]).includes(action);
   return dept.includes(action);
 }
 
 /** Everything this user may do, for the UI to enable/disable controls. */
 export function capabilities(u: User | null, access?: AccessMap): Record<string, boolean> {
-  const all: Action[] = ['order', 'ovr', 'settings', 'users', 'delete', 'approve', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'];
+  const all: Action[] = ['order', 'ovr', 'settings', 'users', 'delete', 'approve', 'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'];
   const out: Record<string, boolean> = {};
   for (const a of all) out[a] = can(u, a, access);
   return out;
@@ -733,6 +735,7 @@ export async function deleteOrder(db: D1Database, id: string) {
     db.prepare('DELETE FROM order_notes WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM order_tags WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM attachments WHERE order_id = ?').bind(id),
+    db.prepare('DELETE FROM alerts WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM orders WHERE id = ?').bind(id),
   ]);
 }
@@ -1137,6 +1140,132 @@ export async function listEventEntities(db: D1Database): Promise<string[]> {
   return (results || []).map((r) => r.entity);
 }
 
+
+// ---------------- per-person alerts ----------------
+export type Alert = {
+  id: string;
+  sub: string;
+  order_id: string | null;
+  kind: string;          // overdue | due_today | assigned | escalation | notice
+  title: string;
+  body: string;
+  due_on: string | null;
+  stage: string | null;
+  created_at: string;
+  read_at: string | null;
+};
+
+/**
+ * Records an alert for one person. The UNIQUE key (sub, order, kind, day) means
+ * the cron can run hourly and the person still gets exactly one chase-up a day,
+ * which is the difference between a useful alert and a reason to mute the app.
+ */
+export async function raiseAlert(
+  db: D1Database,
+  a: { sub: string; orderId: string | null; kind: string; title: string; body: string; dueOn?: string | null; stage?: string | null },
+): Promise<boolean> {
+  const res = await db
+    .prepare(
+      `INSERT OR IGNORE INTO alerts (id, sub, order_id, kind, title, body, due_on, stage, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      crypto.randomUUID(), a.sub, a.orderId, a.kind, a.title, a.body,
+      a.dueOn || todayISO(), a.stage || null, nowISO(),
+    )
+    .run();
+  return Number((res as any)?.meta?.changes ?? 0) > 0;
+}
+
+export async function listAlerts(db: D1Database, sub: string, limit = 40): Promise<Alert[]> {
+  const { results } = await db
+    .prepare('SELECT * FROM alerts WHERE sub = ? ORDER BY read_at IS NOT NULL, created_at DESC LIMIT ?')
+    .bind(sub, limit)
+    .all<Alert>();
+  return results || [];
+}
+
+export async function unreadAlertCount(db: D1Database, sub: string): Promise<number> {
+  const row = await db
+    .prepare('SELECT COUNT(*) AS n FROM alerts WHERE sub = ? AND read_at IS NULL')
+    .bind(sub)
+    .first<{ n: number }>();
+  return row?.n || 0;
+}
+
+/** Marks one alert read, or all of them when no id is given. Own rows only. */
+export async function markAlertsRead(db: D1Database, sub: string, id?: string) {
+  const at = nowISO();
+  const res = id
+    ? await db.prepare('UPDATE alerts SET read_at = ? WHERE id = ? AND sub = ? AND read_at IS NULL').bind(at, id, sub).run()
+    : await db.prepare('UPDATE alerts SET read_at = ? WHERE sub = ? AND read_at IS NULL').bind(at, sub).run();
+  return Number((res as any)?.meta?.changes ?? 0);
+}
+
+/** Dismisses an alert for this person only. */
+export async function dismissAlert(db: D1Database, sub: string, id: string) {
+  const res = await db.prepare('DELETE FROM alerts WHERE id = ? AND sub = ?').bind(id, sub).run();
+  return Number((res as any)?.meta?.changes ?? 0);
+}
+
+/** "Clear all" — removes every read alert plus anything explicitly dismissed. */
+/**
+ * "Clear read" has to mean the whole bell, not half of it: this person's read
+ * alerts go, and so do their read entries in the shared outbox — but never the
+ * outbox rows themselves, because another account may still be unread on them.
+ */
+export async function clearReadOutbox(db: D1Database, sub: string, all: boolean): Promise<number> {
+  const res = all
+    ? await db.prepare('DELETE FROM notification_reads WHERE sub = ?').bind(sub).run()
+    : await db
+        .prepare(
+          `DELETE FROM notification_reads
+           WHERE sub = ? AND notification_id IN (SELECT notification_id FROM notification_reads WHERE sub = ? AND read_at IS NOT NULL)`,
+        )
+        .bind(sub, sub)
+        .run();
+  return Number((res as any)?.meta?.changes ?? 0);
+}
+
+export async function clearAlerts(db: D1Database, sub: string, onlyRead: boolean) {
+  const res = onlyRead
+    ? await db.prepare('DELETE FROM alerts WHERE sub = ? AND read_at IS NOT NULL').bind(sub).run()
+    : await db.prepare('DELETE FROM alerts WHERE sub = ?').bind(sub).run();
+  return Number((res as any)?.meta?.changes ?? 0);
+}
+
+// ---------------- outbox read state (per person) ----------------
+/** Ids of outbox rows this person has already read. */
+export async function readNotificationIds(db: D1Database, sub: string): Promise<Set<string>> {
+  const { results } = await db
+    .prepare('SELECT notification_id FROM notification_reads WHERE sub = ? ORDER BY read_at DESC LIMIT 500')
+    .bind(sub)
+    .all<{ notification_id: string }>();
+  return new Set((results || []).map((r) => r.notification_id));
+}
+
+export async function markNotificationsRead(db: D1Database, sub: string, ids: string[] | null) {
+  const at = nowISO();
+  if (!ids) {
+    // "mark everything in my bell as read" — every row addressed to me.
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO notification_reads (sub, notification_id, read_at)
+         SELECT ?, id, ? FROM notifications WHERE sub = ?`,
+      )
+      .bind(sub, at, sub)
+      .run();
+    return 0;
+  }
+  for (const id of ids.slice(0, 200)) {
+    await db
+      .prepare('INSERT OR IGNORE INTO notification_reads (sub, notification_id, read_at) VALUES (?, ?, ?)')
+      .bind(sub, id, at)
+      .run();
+  }
+  return ids.length;
+}
+
 // ---------------- notifications outbox ----------------
 export type NotificationRow = {
   id: string;
@@ -1162,6 +1291,30 @@ export async function queueNotification(
     )
     .bind(n.id, nowISO(), n.channel, n.target, n.title, n.body, n.sub, n.orderId)
     .run();
+}
+
+/**
+ * Failed sends waiting to be tried again. Nothing is silently dropped: a message
+ * that failed because a key was missing can be re-sent after the key is fixed.
+ */
+export async function listFailedNotifications(db: D1Database, sub: string, limit = 25): Promise<NotificationRow[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, at, channel, target, title, body, status, error, sub, order_id
+       FROM notifications WHERE sub = ? AND status = 'failed' ORDER BY at DESC LIMIT ?`,
+    )
+    .bind(sub, limit)
+    .all<NotificationRow>();
+  return results || [];
+}
+
+export async function getNotificationStatus(db: D1Database, id: string): Promise<string | null> {
+  const row = await db.prepare('SELECT status FROM notifications WHERE id = ?').bind(id).first<{ status: string }>();
+  return row?.status ?? null;
+}
+
+export async function resetNotification(db: D1Database, id: string): Promise<void> {
+  await db.prepare("UPDATE notifications SET status = 'queued', error = NULL WHERE id = ?").bind(id).run();
 }
 
 export async function finishNotification(
@@ -1368,7 +1521,7 @@ export function dashboard(orders: EnrichedOrder[], weeks = 16, settings: Setting
   const mtActive = active.reduce((s, o) => s + (o.mt || 0), 0);
   const balance = active.reduce((s, o) => s + o.live.balanceMt, 0);
 
-  const byStage = NUMBERED_STAGES.slice(0, 6).map((s) => {
+  const byStage = NUMBERED_STAGES.slice(0, 7).map((s) => {
     const list = active.filter((o) => o.live.stageNo === s.no);
     return {
       no: s.no,

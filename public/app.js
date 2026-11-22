@@ -388,9 +388,19 @@ function showGate(mode = 'login') {
   closeDrawer();
 }
 
-async function loadApp() {
+async function loadApp(opts = {}) {
   try {
-    S.d = await api('/api/bootstrap');
+    const fresh = await api('/api/bootstrap');
+    // quiet: update the data and repaint the bell only, so marking an alert read
+    // does not make the whole workspace flash.
+    if (opts.quiet && S.d) {
+      S.d = fresh;
+      saveCache();
+      if (S.d.revision) syncMark(S.d.revision);
+      renderNotifs();
+      return;
+    }
+    S.d = fresh;
     saveCache();
     if (S.d.revision) syncMark(S.d.revision);
     render();
@@ -581,6 +591,41 @@ function renderNotifs() {
     </button>`).join(''));
   }
 
+  // This person's own alerts first: overdue, due today, escalations. These are
+  // the only rows that can be read/cleared, because they belong to one account.
+  const alerts = (S.d.alerts || []).slice(0, 12);
+  if (alerts.length) {
+    const unread = alerts.filter((a) => a.unread).length;
+    parts.push(`<div class="pop-section">Your alerts${unread ? ` · ${unread} new` : ''}</div>`);
+    parts.push(alerts.map((a) => `<div class="notif-item ${a.kind === 'overdue' ? 'red' : a.kind === 'due_today' ? 'amber' : 'blue'} ${a.unread ? 'unread' : ''}">
+      <span class="n-dot"></span>
+      <span style="flex:1">
+        <span class="n-title">${esc(a.title)}</span>
+        <span class="n-sub">${esc(a.body)}</span>
+        <span class="req-actions">
+          ${a.order_id ? `<button class="btn ghost small" data-act="open-order" data-id="${esc(a.order_id)}">Open</button>` : ''}
+          ${a.unread ? `<button class="btn ghost small" data-act="alert-read" data-id="${esc(a.id)}">Mark read</button>` : ''}
+          <button class="icon-btn" data-act="alert-dismiss" data-id="${esc(a.id)}" title="Dismiss">×</button>
+        </span>
+      </span>
+    </div>`).join(''));
+  }
+
+  // If a channel is switched on but the Worker has no key, say so here instead
+  // of leaving the user wondering why nothing arrived.
+  const failed = (S.d.notifications || []).filter((n) => n.status === 'failed').slice(0, 3);
+  if (failed.length) {
+    parts.push(`<div class="notif-item red">
+      <span class="n-dot"></span>
+      <span style="flex:1"><span class="n-title">${failed.length} message(s) could not be sent</span>
+      <span class="n-sub">${esc(failed[0].error || 'Check the channel keys in Settings.')}</span>
+      <span class="req-actions">
+        <button class="btn ghost small" data-act="retry-alerts">Retry</button>
+        <a class="btn ghost small" href="#/settings" data-act="close-panels">Settings</a>
+      </span></span>
+    </div>`);
+  }
+
   parts.push('<div class="pop-section">Pipeline alerts</div>');
   parts.push(attention.length
     ? attention.map((a) => {
@@ -597,7 +642,10 @@ function renderNotifs() {
 
   list.innerHTML = parts.join('');
   const badge = $('#notifCount');
-  const total = attention.length + (canDecide ? pending.length : 0) + mine.length + awaiting.length + escalated.length;
+  // "New" means something addressed to you that you have not opened yet; the
+  // derived pipeline rows are always visible but do not make the bell shout.
+  const newAlerts = (S.d.alerts || []).filter((a) => a.unread).length;
+  const total = newAlerts + (canDecide ? pending.length : 0);
   if (badge) { badge.textContent = total; badge.hidden = !total; }
   const sub = $('#notifSub');
   if (sub) {
@@ -665,6 +713,53 @@ function ragBadge(rag) {
 }
 
 /* ── dashboard ─────────────────────────────────────────────── */
+/**
+ * "kaun kya karega, kitne din mein" — one line per live order: the step it is
+ * stuck on, whose desk it is on, and how long is left. Sorted with the most
+ * overdue first, because that is the order people actually work in.
+ */
+function todayBoard() {
+  const rows = (S.d.orders || [])
+    .filter((o) => o.live.rag !== 'CLOSED')
+    .map((o) => {
+      const stageKey = S.d.meta.stages.find((m) => m.key !== 'ps' && !(o.a || {})[m.key])?.key;
+      const asg = (o.asg || {})[stageKey] || {};
+      const d = o.live.daysLeft;
+      return { o, stageKey, who: asg.name || '', d };
+    })
+    .sort((a, b) => (a.d ?? 9999) - (b.d ?? 9999));
+
+  if (!rows.length) {
+    return `<div class="card" style="margin-top:14px"><div class="empty">Nothing is live right now. A new order will show up here with its first step and deadline.</div></div>`;
+  }
+
+  return `<div class="card flush" style="margin-top:14px">
+    <div class="card-head">
+      <div class="lead">
+        <span class="head-ico grey">${icon('clock')}</span>
+        <div><p class="h-eyebrow">Today</p><h3>Who does what next</h3></div>
+      </div>
+      <span class="hint">${rows.filter((r) => (r.d ?? 0) < 0).length} late · ${rows.filter((r) => r.d === 0).length} due today</span>
+    </div>
+    <div class="today-list">
+      ${rows.slice(0, 8).map(({ o, stageKey, who, d }) => {
+        const meta = S.d.meta.stages.find((m) => m.key === stageKey) || { actual: o.live.stage, dept: o.live.dept };
+        const lab = meta.key === 'sal' ? 'Order handed over' : meta.actual;
+        return `<button class="today-row" type="button" data-act="open-order" data-id="${esc(o.id)}">
+          <span class="t-when ${d < 0 ? 'late' : d === 0 ? 'today' : ''}">${
+            d === null || d === undefined ? '—' : d < 0 ? `${Math.abs(d)}d late` : d === 0 ? 'today' : `${d}d left`}</span>
+          <span class="t-main">
+            <span class="t-title">${esc(o.customer || o.id)} <span class="mono t-id">${esc(o.id)}</span></span>
+            <span class="t-sub">${esc(lab)} · ${esc(meta.dept)}${who ? ' · ' + esc(who) : ' · unassigned'}</span>
+          </span>
+          ${ragBadge(o.live.rag)}
+        </button>`;
+      }).join('')}
+    </div>
+    ${rows.length > 8 ? `<p class="sub-line" style="margin:6px 18px 14px">Showing the 8 most urgent of ${rows.length}. Open Orders for the rest.</p>` : ''}
+  </div>`;
+}
+
 function viewDashboard() {
   const d = S.d;
   const k = d.dashboard.kpis;
@@ -698,6 +793,8 @@ function viewDashboard() {
     ${kpiTile('Delayed', k.overdue, 'stages past their planned date', 'amber', 'past plan')}
     ${kpiTile('On track', k.green, `${k.closed} dispatched / closed`, 'green', 'on schedule')}
   </div>
+
+  ${todayBoard()}
 
   <div class="card" style="margin-top:14px">
       <div class="card-head">
@@ -805,7 +902,7 @@ function kpiTile(label, value, foot, tone, hint) {
 function actionLabel(a) {
   return ({
     order: 'Orders', ovr: 'Overrides', settings: 'Settings', users: 'Users', delete: 'Delete',
-    des: 'Design done', apr: 'Approval', mat: 'Materials', ps: 'Production start', pf: 'Production done',
+    sal: 'Sales handover', des: 'Design done', apr: 'Approval', mat: 'Materials', ps: 'Production start', pf: 'Production done',
     qc: 'QC', dsp: 'Dispatch ready', disp: 'Dispatch log',
   })[a] || a;
 }
@@ -850,8 +947,8 @@ function viewOrders() {
     </select>
     <select id="fStage">
       ${opt('all', 'Any stage', S.stage)}
-      ${S.d.meta.stages.filter((s, i, a) => s.no <= 6 && a.findIndex((x) => x.no === s.no) === i)
-        .map((s) => opt(String(s.no), s.no + ' · ' + s.name, S.stage)).join('')}
+      ${S.d.meta.stages.filter((s, i, a) => a.findIndex((x) => x.no === s.no) === i)
+        .map((s) => opt(String(s.no), (s.no === 0 ? '0 · ' : s.no + ' · ') + (s.label || s.actual || ''), S.stage)).join('')}
     </select>
     <span class="pill">${rows.length} shown</span>
     ${S.picked.size ? `<div class="bulk-bar">
@@ -921,11 +1018,35 @@ function bufferCell(o) {
 }
 
 function stageDots(o) {
-  const done = clampPct((o.live.progress / 100) * 7) / 100 * 7;
-  const n = Math.round(done);
-  return `<span class="dots" title="${n} of 7 milestones done">${
-    Array.from({ length: 7 }, (_, i) => `<i class="${i < n ? 'on' : i === n && o.live.stageNo <= 6 ? 'now' : ''}"></i>`).join('')
+  // 8 milestones: sales handover, then the seven steps through dispatch.
+  const TOTAL = 8;
+  const done = Math.round((o.live.progress / 100) * TOTAL);
+  return `<span class="dots" title="${done} of ${TOTAL} milestones done">${
+    Array.from({ length: TOTAL }, (_, i) => `<i class="${i < done ? 'on' : i === done && o.live.stageNo <= 7 ? 'now' : ''}"></i>`).join('')
   }</span>`;
+}
+
+/**
+ * "kitne din bache" — the one number everyone asks for. Positive counts down,
+ * zero is today, negative is already late, and a closed order says nothing.
+ */
+/**
+ * "kon order liya" — the person who took the order, which is a Sales fact and
+ * not the same thing as whoever happens to be holding the next stage.
+ */
+function salesOwnerCell(o) {
+  const who = o.sales_owner || (o.created_by ? (S.d.users || []).find((u) => u.sub === o.created_by)?.name : '');
+  return who ? `<span class="cust">${esc(who)}</span><small class="sub-line">took the order</small>` : '<span class="sub-line">not recorded</span>';
+}
+
+function daysLeftChip(o) {
+  if (o.live.rag === 'CLOSED') return '';
+  const d = o.live.daysLeft;
+  if (d === null || d === undefined) return '';
+  if (d < 0) return `<small class="dleft late">${Math.abs(d)}d late</small>`;
+  if (d === 0) return '<small class="dleft today">due today</small>';
+  if (d === 1) return '<small class="dleft">1 day left</small>';
+  return `<small class="dleft">${d} days left</small>`;
 }
 
 function orderRow(o) {
@@ -935,12 +1056,13 @@ function orderRow(o) {
     <td><div class="cell-id"><span class="mono">${esc(o.id)}</span>${stageDots(o)}</div>
       ${(o.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
       ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</td>
-    <td><span class="cust">${esc(o.customer || '—')}</span><small class="sub-line">${esc(o.project || '')}</small></td>
+    <td><span class="cust">${esc(o.customer || '—')}</span>
+      <small class="sub-line">${esc(o.project || '')}${o.sales_owner ? (o.project ? ' · ' : '') + 'taken by ' + esc(o.sales_owner) : ''}</small></td>
     <td class="num">${n1(o.mt)}<small class="sub-line" style="text-align:right">MT</small></td>
     <td>${fmt(o.conf_date)}</td>
     <td>${fmt(o.due_date)}</td>
     <td><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.dept)}${o.live.head ? ' · ' + esc(o.live.head) : ''}</small></td>
-    <td>${fmt(o.live.forecastDispatch)}</td>
+    <td>${fmt(o.live.forecastDispatch)}${daysLeftChip(o)}</td>
     <td class="num">${bufferCell(o)}</td>
     <td><span class="prog"><span class="bar blue"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
     <td>${ragBadge(o.live.rag)}${o.live.rag === 'CLOSED' && o.approval !== 'approved' ? '<small class="sub-line">approval pending</small>' : ''}</td>
@@ -1197,7 +1319,9 @@ async function loadNotes(orderId) {
 
 function stageRowHtml(o, m, plan) {
   const actual = o.a ? o.a[m.key] : null;
-  const planned = plan ? plan[m.key] : null;
+  // The hand-over is due the moment the order is confirmed; every other stage
+  // has a planned date from the planner.
+  const planned = m.key === 'sal' ? o.conf_date : plan ? plan[m.key] : null;
   const allowed = cap(m.key);
   const team = (S.d.deptPeople || []).filter((p) => p.dept === m.dept && p.sub);
   const asg = (o.asg || {})[m.key] || {};
@@ -1207,10 +1331,13 @@ function stageRowHtml(o, m, plan) {
   const canDo = !!allowed && (!asg.sub || mine || full);
   const current = !actual && o.live.stageNo === m.no;
   return `<div class="stage-row ${actual ? 'done' : ''} ${current ? 'current' : ''}">
-    <div class="stage-no">${actual ? '✓' : m.no}</div>
+    <div class="stage-no">${actual ? '✓' : m.no === 0 ? '★' : m.no}</div>
     <div>
       <div class="stage-name">${esc(m.actual)}</div>
-      <div class="stage-meta">${esc(m.label)} · ${esc(m.dept)}${planned ? ' · plan ' + fmt(planned) : ''}${asg.name ? ' · ' + esc(asg.name) : ''}</div>
+      <div class="stage-meta">
+        ${esc(m.label)} · ${esc(m.dept)}${planned ? ' · plan ' + fmt(planned) : ''}${asg.name ? ' · ' + esc(asg.name) : ''}
+        ${stageCountdown(o, m.key)}
+      </div>
     </div>
     <div class="stage-act">
       ${actual
@@ -1229,6 +1356,25 @@ function stageRowHtml(o, m, plan) {
            </div>`}
     </div>
   </div>`;
+}
+
+/**
+ * "kaunsa kaam kitne din mein" — how long this particular step has left.
+ * Silent for a finished step, and silent when there is no planned date to
+ * measure against, because a made-up number is worse than no number.
+ */
+function stageCountdown(o, key) {
+  if (o.live.rag === 'CLOSED') return '';
+  if ((o.a || {})[key]) return '';
+  // Only the step the order is actually sitting on gets a countdown. A future
+  // step reading "9d late" because an earlier step slipped is just noise.
+  const pendingKeys = S.d.meta.stages.filter((m) => m.key !== 'ps' && !(o.a || {})[m.key]).map((m) => m.key);
+  if (pendingKeys[0] !== key) return '';
+  const d = (o.live.countdown || {})[key];
+  if (d === null || d === undefined) return '';
+  if (d < 0) return `<span class="cd late">${Math.abs(d)}d late</span>`;
+  if (d === 0) return '<span class="cd today">due today</span>';
+  return `<span class="cd">${d}d left</span>`;
 }
 
 function closeDrawer() {
@@ -1900,7 +2046,7 @@ function viewSettings() {
   const roster = S.d.deptPeople || [];
   const access = s.access || {};
   const accessCols = [
-    ['order', 'New order'], ['des', 'Design'], ['apr', 'Drawing'], ['mat', 'Material'],
+    ['order', 'New order'], ['sal', 'Sales handover'], ['des', 'Design'], ['apr', 'Drawing'], ['mat', 'Material'],
     ['ps', 'Prod start'], ['pf', 'Prod done'], ['qc', 'QC'], ['dsp', 'Dispatch ready'],
     ['disp', 'Dispatch log'], ['ovr', 'Overrides'], ['users', 'Users'], ['settings', 'Settings'],
     ['approve', 'Final approval'], ['delete', 'Delete'],
@@ -2040,6 +2186,8 @@ function viewSettings() {
       <div class="inline">
         <span class="badge ${channels.email || channels.whatsapp || channels.webhook ? 'green' : 'grey'}">${channels.email || channels.whatsapp || channels.webhook ? 'Channel ready' : 'In-app only'}</span>
         ${canEdit ? '<button class="btn ghost small" data-act="test-alert">Send test alert</button>' : ''}
+        ${canEdit && (outbox || []).some((n) => n.status === 'failed') ? '<button class="btn ghost small" data-act="retry-alerts">Retry failed</button>' : ''}
+        ${canEdit ? '<button class="btn ghost small" data-act="run-sweep">Run daily sweep now</button>' : ''}
         ${canEdit ? '<button class="btn ghost small" data-act="run-escalations">Run escalation now</button>' : ''}
       </div>
     </div>
@@ -2980,6 +3128,33 @@ function exportDispatches() {
    actions
    ══════════════════════════════════════════════════════════════ */
 const ACTIONS = {
+  'alerts-read-all': async () => {
+    try {
+      await api('/api/notifications/read', 'POST', {});
+      await loadApp({ quiet: true });
+      toast('Notifications marked read', 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  'alerts-clear': async () => {
+    if (!confirm('Clear every alert you have already read? Unread ones stay.')) return;
+    try {
+      const res = await api('/api/notifications/clear', 'POST', { all: false });
+      await loadApp({ quiet: true });
+      toast(res.removed ? `${res.removed} alert(s) cleared` : 'Nothing read to clear', 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  'alert-read': async (el) => {
+    try {
+      await api('/api/notifications/read', 'POST', { alertId: el.dataset.id });
+      await loadApp({ quiet: true });
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  'alert-dismiss': async (el) => {
+    try {
+      await api('/api/notifications/' + encodeURIComponent(el.dataset.id), 'DELETE');
+      await loadApp({ quiet: true });
+    } catch (e) { toast(e.message, 'err'); }
+  },
   'del-file': async (el) => {
     if (!confirm('Remove this file?')) return;
     try {
@@ -3168,6 +3343,24 @@ const ACTIONS = {
       const res = await api('/api/settings', 'PUT', { ...S.d.settings, notify });
       apply(res); render(); toast('Alert settings saved', 'ok');
     } catch (e) { toast(e.message, 'err'); }
+  },
+  'run-sweep': async (el) => {
+    el.disabled = true;
+    try {
+      const res = await api('/api/alerts/run', 'POST', {});
+      await loadApp({ quiet: true });
+      toast(`${res.raised} alert(s) raised · ${res.delivered} message(s) sent`, res.raised ? 'ok' : 'err');
+    } catch (e) { toast(e.message, 'err'); }
+    el.disabled = false;
+  },
+  'retry-alerts': async (el) => {
+    el.disabled = true;
+    try {
+      const res = await api('/api/notifications/retry', 'POST', {});
+      await loadApp({ quiet: true });
+      toast(res.sent ? `${res.sent} message(s) re-sent` : `Still failing (${res.still}) — check the channel keys`, res.sent ? 'ok' : 'err');
+    } catch (e) { toast(e.message, 'err'); }
+    el.disabled = false;
   },
   'test-alert': async () => {
     try {
@@ -3540,7 +3733,26 @@ document.addEventListener('click', (ev) => {
 });
 
 /* ── boot ──────────────────────────────────────────────────── */
-(async function boot() {
+/**
+ * The app boots itself in a browser. In a headless test there is no window to
+ * show it in, so it can be mounted by hand: pass a snapshot to renderBoot().
+ */
+window.renderBoot = function renderBoot(dom, snapshot) {
+  if (dom) {
+    S.d = snapshot;
+    SYNC.token = snapshot.revision ? String(snapshot.revision) : null;
+    render();
+  }
+  return {
+    notifs: renderNotifs,
+    // opens the real drawer and hands back its rendered markup
+    drawer(id) { openDrawer(id); return document.getElementById('drawer').innerHTML; },
+    orderRow,
+    stageRowHtml,
+  };
+};
+
+async function boot() {
   paintTheme();
   routeFromHash();
   wireAuthForms();
@@ -3557,4 +3769,6 @@ document.addEventListener('click', (ev) => {
   }
   await loadApp();
   startSync();
-})();
+}
+
+if (typeof window !== 'undefined' && document.getElementById('app')) boot();

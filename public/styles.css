@@ -1310,3 +1310,47 @@ kbd {
 .file-main { flex: 1; min-width: 0; }
 .file-main b { display: block; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-main small { display: block; font-size: 10.5px; color: var(--text-3); }
+
+/* ── countdowns ──────────────────────────────────────────────── */
+.cd {
+  display: inline-block; margin-left: 7px; padding: 0 6px; border-radius: 5px;
+  font-size: 10px; font-weight: 600; letter-spacing: .2px;
+  color: var(--text-3); background: var(--surface-2); border: 1px solid var(--line-2, var(--line));
+}
+.cd.today { color: var(--amber, #fbbf24); border-color: currentColor; }
+.cd.late { color: var(--red, #f87171); border-color: currentColor; }
+.dleft {
+  display: block; margin-top: 3px; font-size: 10px; font-weight: 600;
+  color: var(--text-3); letter-spacing: .2px;
+}
+.dleft.today { color: var(--amber, #fbbf24); }
+.dleft.late { color: var(--red, #f87171); }
+
+/* ── notification read state ─────────────────────────────────── */
+.notif-item.unread { background: color-mix(in srgb, var(--accent, #60a5fa) 8%, transparent); }
+.notif-item.unread .n-title::after {
+  content: ''; display: inline-block; width: 5px; height: 5px; margin-left: 5px;
+  border-radius: 999px; background: var(--accent, #60a5fa); vertical-align: middle;
+}
+.notif-foot { display: flex; gap: 6px; align-items: center; }
+.notif-foot a { margin-left: auto; }
+
+/* ── "who does what next" board ──────────────────────────────── */
+.today-list { display: flex; flex-direction: column; }
+.today-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  padding: 11px 18px; border: 0; border-top: 1px solid var(--line);
+  background: transparent; color: inherit; cursor: pointer; font: inherit;
+}
+.today-row:first-child { border-top: 0; }
+.today-row:hover { background: var(--surface-2); }
+.t-when {
+  flex: 0 0 68px; font-size: 11px; font-weight: 700; letter-spacing: .2px;
+  color: var(--text-3); font-variant-numeric: tabular-nums;
+}
+.t-when.today { color: var(--amber, #fbbf24); }
+.t-when.late { color: var(--red, #f87171); }
+.t-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.t-title { font-size: 13px; font-weight: 600; color: var(--text-1); }
+.t-id { font-size: 11px; color: var(--text-3); font-weight: 500; }
+.t-sub { font-size: 11.5px; color: var(--text-3); }

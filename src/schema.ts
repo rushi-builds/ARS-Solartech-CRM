@@ -155,6 +155,27 @@ const ALTERS: string[] = [
     scope TEXT NOT NULL DEFAULT 'orders', filters TEXT NOT NULL, created_at TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_saved_views_sub ON saved_views(sub, scope)`,
+
+  // Read/dismissed state per person per alert. Kept in its own table so a
+  // broadcast alert (a test, a plant-wide notice) can be read by one person
+  // without disappearing for everyone else.
+  `CREATE TABLE IF NOT EXISTS notification_reads (
+    sub TEXT NOT NULL, notification_id TEXT NOT NULL, read_at TEXT NOT NULL,
+    PRIMARY KEY (sub, notification_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_notif_reads_sub ON notification_reads(sub)`,
+
+  // Alerts raised by the daily cron (overdue stages, work due today). One row
+  // per person per order per kind per day — the UNIQUE key is what stops the
+  // same chase-up being sent twice.
+  `CREATE TABLE IF NOT EXISTS alerts (
+    id TEXT PRIMARY KEY, sub TEXT NOT NULL, order_id TEXT, kind TEXT NOT NULL,
+    title TEXT NOT NULL, body TEXT NOT NULL, due_on TEXT, stage TEXT,
+    created_at TEXT NOT NULL, read_at TEXT,
+    UNIQUE (sub, order_id, kind, due_on)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_alerts_sub ON alerts(sub, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_alerts_order ON alerts(order_id)`,
 ];
 
 let ready: Promise<void> | null = null;
