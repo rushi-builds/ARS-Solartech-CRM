@@ -6,7 +6,14 @@
   "assets": {
     "directory": "./dist/public",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application"
+    "not_found_handling": "single-page-application",
+    // Every request goes through the Worker, including the ones the asset layer
+    // could answer on its own. Without this the HTML is served straight from
+    // Cloudflare with no security headers and no X-Robots-Tag: the app's
+    // headers were silently skipped on the one response that matters most,
+    // the page a search engine indexes. dev already ran this way, so the
+    // headers had been verified everywhere except production.
+    "run_worker_first": true
   },
   "d1_databases": [
     {

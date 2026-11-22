@@ -164,7 +164,7 @@ try {
     ...settings.notify,
     email: true, urgent: true, digest: true,
     digestAt: '00:00', tz: 'UTC',
-    fromName: 'ARS Solartech', fromEmail: 'alerts@arssolartech.com', replyTo: '',
+    fromName: 'ARS Solartech', fromEmail: 'alerts@arssolartech.in', replyTo: '',
     leadership: ['owner', 'admin', 'manager'],
   };
   await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(settings) }, cookie);
@@ -174,7 +174,7 @@ try {
   const d1 = await api('/api/digest/cron', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
   check(d1.json?.sent === 3, `digest went to all three people (sent ${d1.json?.sent})`);
   check(delivered.length === 3, `provider received exactly 3 messages (got ${delivered.length})`);
-  check(delivered.every((m) => m.from === 'ARS Solartech <alerts@arssolartech.com>'), 'mail comes from the configured arssolartech.com address');
+  check(delivered.every((m) => m.from === 'ARS Solartech <alerts@arssolartech.in>'), 'mail comes from the verified sending domain');
   check(delivered.every((m) => m.idem && m.idem.startsWith('digest:')), 'each digest carries an idempotency key');
   check(new Set(delivered.map((m) => m.to)).size === 3, 'no address got two copies');
   check(delivered.every((m) => m.replyTo === 'rushi@arssolartech.com'),

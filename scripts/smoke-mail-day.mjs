@@ -107,7 +107,7 @@ try {
   // for double sending, and the one the cron change actually affects.
   settings.notify = { ...settings.notify, email: true, urgent: true, digest: true,
     digestAt: '00:00', tz: 'UTC', fromName: 'ARS Solartech',
-    fromEmail: 'alerts@arssolartech.com', replyTo: '', leadership: ['owner', 'admin', 'manager'] };
+    fromEmail: 'alerts@arssolartech.in', replyTo: '', leadership: ['owner', 'admin', 'manager'] };
   await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(settings) }, cookie);
 
   delivered = [];

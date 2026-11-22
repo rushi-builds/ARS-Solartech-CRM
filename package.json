@@ -13,7 +13,8 @@
     "check:cross-platform": "node scripts/check-cross-platform.mjs",
     "smoke:digest-ui": "node scripts/smoke-digest-ui.mjs",
     "smoke:mail-rules": "node scripts/smoke-mail-rules.mjs",
-    "smoke:mail-day": "node scripts/smoke-mail-day.mjs"
+    "smoke:mail-day": "node scripts/smoke-mail-day.mjs",
+    "smoke:noindex": "node scripts/smoke-noindex.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"

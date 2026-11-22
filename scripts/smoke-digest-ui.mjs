@@ -26,7 +26,7 @@ const settings = {
   notify: {
     email: true, whatsapp: false, webhook: '', escalate: 2,
     digest: true, urgent: true, digestAt: '09:00', tz: 'Asia/Kolkata',
-    fromName: 'ARS Solartech', fromEmail: 'alerts@arssolartech.com',
+    fromName: 'ARS Solartech', fromEmail: 'alerts@arssolartech.in',
     replyTo: 'rushi@arssolartech.com', leadership: ['owner', 'admin', 'manager'],
   },
 };
@@ -93,7 +93,7 @@ ok(!!q('[data-notify="urgent"]'), 'urgent mail checkbox exists');
 ok(!!q('[data-notify="digestAt"]'), 'send-time input exists');
 ok(q('[data-notify="digestAt"]')?.value === '09:00', 'send time shows the saved 09:00');
 ok(q('[data-notify="tz"]')?.value === 'Asia/Kolkata', 'time zone shows the saved value');
-ok(q('[data-notify="fromEmail"]')?.value === 'alerts@arssolartech.com', 'from address shows the saved value');
+ok(q('[data-notify="fromEmail"]')?.value === 'alerts@arssolartech.in', 'from address shows the saved value');
 ok(!!q('[data-notify="replyTo"]'), 'reply-to input exists');
 ok(!!q('[data-lead="manager"]')?.checked, 'leadership roles are pre-ticked from settings');
 ok(!!q('[data-act="preview-digest"]'), 'preview button exists');

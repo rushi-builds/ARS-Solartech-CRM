@@ -20,9 +20,14 @@ cron → switch it on in Settings → prove it with Preview and Send now.
 
 ### Sender address
 
-**`alerts@arssolartech.com`.** Once the domain is verified it is the only
+**`alerts@arssolartech.in`.** Once the domain is verified it is the only
 address that will not bounce. `Reply-To` carries the human reply — not the
 `From` address.
+
+The sending domain is a **new** one, `arssolartech.in`, because
+`arssolartech.com` is the live website and its DNS is not ours. The CRM itself
+lives at `cloud.arssolartech.in`. People keep receiving mail at the address
+already on their account — only the *sender* changes.
 
 ### Repro-check before you test
 
