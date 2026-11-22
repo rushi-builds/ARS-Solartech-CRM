@@ -40,13 +40,19 @@ identity provider, so it runs in any Cloudflare account.
 
 ## What the planner does
 
+0. Sales hand-over — the order is confirmed and belongs to Sales/Coordination. It is
+   due on the ERP confirmation date and blocks every step after it, so an order that
+   nobody has picked up shows up as stage 0 for everyone instead of quietly sitting
+   in Design.
 1. Design & BOM — *N* working days after the ERP confirmation date.
 2. Drawing approval and material procurement run **in parallel** from the design date.
 3. Production starts the next working day after the later of the two.
 4. Production lasts `ROUNDUP(MT ÷ daily capacity)` working days, or an order override.
 5. QC inspection, then packing & dispatch, each add their own working days.
 6. Forecast dispatch is compared with the customer due date → RED / AMBER / GREEN.
-7. Capacity is *working-day* overlap × MT per day per week, so weekends and
+7. Every step also carries a countdown in days (`live.countdown`), which is what the
+   "N days left" chip and the **Who does what next** board on the dashboard use.
+8. Capacity is *working-day* overlap × MT per day per week, so weekends and
    holidays are never counted as capacity.
 
 ## Staying current
@@ -101,6 +107,78 @@ the request (set it only if you serve the app from several hostnames).
 
 Custom domain: Workers & Pages → your Worker → Settings → Domains & Routes →
 Add custom domain.
+
+### File attachments (optional bucket)
+
+Attachments work out of the box: without any extra setup the file is stored in
+D1, capped at **1 MB per file** (enough for a PO PDF or a drawing photo).
+
+For bigger files, bind an R2 bucket and the app switches over automatically:
+
+```bash
+npx wrangler r2 bucket create ars-attachments
+```
+
+Then add the binding to `wrangler.jsonc` and redeploy:
+
+```jsonc
+"r2_buckets": [
+  { "binding": "FILES", "bucket_name": "ars-attachments" }
+]
+```
+
+With `FILES` bound the limit becomes **8 MB per file** and blobs live in the
+bucket while the metadata stays in D1. No code change and no migration is
+needed — the app reports which storage it is using in
+`GET /api/attachments`.
+
+## Alerts, email and WhatsApp
+
+Chase-ups are automatic. A cron trigger runs the sweep every morning at 09:00 IST
+(`30 3 * * *` UTC, set in `wrangler.jsonc`), and the same sweep can be run by hand
+from **Settings → Alert settings → Run daily sweep now**. For each live order it
+looks at the step the order is sitting on and raises:
+
+| Situation | Alert | Who gets it |
+| --- | --- | --- |
+| planned date has passed | `overdue`, with the number of days late | the person assigned to that step |
+| planned date is today | `due_today` | the person assigned to that step |
+| nobody is assigned | same alert | the department's super admin, or owners/managers |
+
+The sales hand-over counts like any other step, so an order that has not been
+picked up by its confirmation date goes to Sales.
+
+Every alert is idempotent for the day (`UNIQUE(sub, order_id, kind, due_on)`), so
+running the sweep twice — or a retried cron — never doubles up. Unassigned work
+falls back to a department super admin rather than going to nobody.
+
+**Notifications are per account.** The bell shows your own alerts, and "Mark all
+read" / "Clear read" / "Clear all" only ever touch your own rows. An admin can see
+the whole outbox for troubleshooting, but another person's message is never
+counted as unread for them.
+
+### Channels
+
+The bell always works with no configuration. Email and WhatsApp are additive; a
+message that cannot be sent is recorded as `failed` with the reason, never dropped,
+and **Retry failed** re-sends after the key is fixed.
+
+```bash
+npx wrangler secret put RESEND_API_KEY      # email via Resend
+npx wrangler secret put NOTIFY_FROM         # e.g. "ARS Solartech <alerts@yourdomain>"
+npx wrangler secret put WHATSAPP_TOKEN      # Meta WhatsApp Cloud API
+npx wrangler secret put WHATSAPP_PHONE_ID
+```
+
+Then tick the channels in **Settings → Alert settings**, add a phone number to each
+person in **Users & roles**, and press **Send test alert**.
+
+WhatsApp note: the Cloud API only delivers free-form text inside the 24-hour
+customer-service window (or to numbers in a test list). For unsolicited daily
+chase-ups, register a **message template** with Meta and use it for the outbox; the
+sweep and the in-app bell do not depend on it. If you use a different gateway,
+point `WHATSAPP_URL` at it (and `RESEND_URL` at your own email API) — both are
+plain HTTPS endpoints, which is also how the delivery path is tested locally.
 
 ## Importing orders
 

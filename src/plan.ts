@@ -5,7 +5,7 @@
 // Every permission a role can hold. The matrix in Settings edits these.
 export const ACCESS_ACTIONS = [
   'order', 'ovr', 'settings', 'users', 'delete', 'approve',
-  'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp',
+  'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp',
 ] as const;
 export type AccessAction = (typeof ACCESS_ACTIONS)[number];
 export type AccessMap = Record<string, string[]>;
@@ -15,7 +15,7 @@ export const DEFAULT_ACCESS: AccessMap = {
   owner: [...ACCESS_ACTIONS],
   admin: [...ACCESS_ACTIONS],
   manager: [...ACCESS_ACTIONS],
-  editor: ['des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'],
+  editor: ['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'],
   viewer: [],
 };
 
@@ -46,10 +46,14 @@ export const DEFAULT_SETTINGS: Settings = {
   notify: { email: false, whatsapp: false, webhook: '', escalate: 2 },
 };
 
-export const STAGES = ['des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp'] as const;
+// 'sal' is the hand-over from Sales: the order exists, the customer is
+// confirmed, and the rest of the plant can start. Everything else waits on it,
+// which is why it is numbered 0 — it is not one of the six plant departments.
+export const STAGES = ['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp'] as const;
 export type StageKey = (typeof STAGES)[number];
 
 export const STAGE_META: { key: StageKey; no: number; label: string; actual: string; dept: string }[] = [
+  { key: 'sal', no: 0, label: 'Order handed over',    actual: 'Sales handover',         dept: 'Sales / Coordination' },
   { key: 'des', no: 1, label: 'Design & BOM',        actual: 'Design done',            dept: 'Design' },
   { key: 'apr', no: 2, label: 'Drawing approval',    actual: 'Drawing approved',       dept: 'Design' },
   { key: 'mat', no: 3, label: 'Material procurement', actual: 'Material received',      dept: 'Purchase' },
@@ -60,6 +64,7 @@ export const STAGE_META: { key: StageKey; no: number; label: string; actual: str
 ];
 
 export const NUMBERED_STAGES = [
+  { no: 0, name: 'Sales handover', dept: 'Sales / Coordination' },
   { no: 1, name: 'Design & BOM', dept: 'Design' },
   { no: 2, name: 'Drawing Approval', dept: 'Design' },
   { no: 3, name: 'Material Procurement', dept: 'Purchase' },
@@ -188,6 +193,9 @@ export type PlanOrder = {
   due_date: string | null;
 };
 
+/** Stage keys in the order work flows through them, including the handover. */
+export const STAGE_SEQUENCE: StageKey[] = ['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp'];
+
 export type Plan = {
   des: string; apr: string; mat: string; ps: string; pf: string; qc: string; dsp: string;
   prodDays: number;
@@ -226,20 +234,32 @@ export type Live = {
   balanceMt: number;
   sopFlag: string | null;
   plan: Plan | null;
+  /**
+   * Days left at each stage: negative means it is already late. This is the
+   * "kitne din bache" number, and it is worked out here so the browser never
+   * has to redo date maths differently from the server.
+   */
+  countdown: Partial<Record<StageKey, number | null>>;
+  daysLeft: number | null;   // the stage the order is sitting on right now
 };
 
-/** The stage whose action is pending: first missing actual in the SOP order. */
+/**
+ * The stage whose action is pending: the first missing actual in SOP order.
+ * The sales handover is checked first, so an order that has not been picked up
+ * by Sales shows as stage 0 for everyone rather than jumping to Design.
+ */
 export function currentStageIndex(a: Actuals): number {
-  if (!a.des) return 0;
-  if (!a.apr) return 1;
-  if (!a.mat) return 2;
-  if (!a.pf) return 3;
-  if (!a.qc) return 4;
-  if (!a.dsp) return 5;
-  return 6;
+  if (!a.sal) return 0;
+  if (!a.des) return 1;
+  if (!a.apr) return 2;
+  if (!a.mat) return 3;
+  if (!a.pf) return 4;
+  if (!a.qc) return 5;
+  if (!a.dsp) return 6;
+  return 7;
 }
 
-const STAGE_KEYS_FOR_INDEX: StageKey[] = ['des', 'apr', 'mat', 'pf', 'qc', 'dsp'];
+const STAGE_KEYS_FOR_INDEX: StageKey[] = ['sal', 'des', 'apr', 'mat', 'pf', 'qc', 'dsp'];
 
 export function liveStatus(
   o: PlanOrder,
@@ -251,23 +271,25 @@ export function liveStatus(
 ): Live {
   const plan = planOrder(o, s);
   const idx = currentStageIndex(a);
-  const stageNo = idx < 6 ? STAGE_META.filter((m) => STAGE_KEYS_FOR_INDEX[idx] === m.key)[0].no : 7;
-  const stageName = NUMBERED_STAGES[Math.min(stageNo, 7) - 1].name;
-  const dept = NUMBERED_STAGES[Math.min(stageNo, 7) - 1].dept;
+  const stageNo = idx < 7 ? STAGE_META.filter((m) => STAGE_KEYS_FOR_INDEX[idx] === m.key)[0].no : 7;
+  const stageName = NUMBERED_STAGES[Math.min(stageNo, 7)].name;
+  const dept = NUMBERED_STAGES[Math.min(stageNo, 7)].dept;
 
-  const dueKey = idx < 6 ? STAGE_KEYS_FOR_INDEX[idx] : null;
-  const stageDue = plan && dueKey ? (plan as any)[dueKey] : null;
+  // The handover has no planned date of its own: it is due the moment the
+  // order is confirmed, which is exactly what makes it show up as late.
+  const dueKey = idx < 7 ? STAGE_KEYS_FOR_INDEX[idx] : null;
+  const stageDue = dueKey === 'sal' ? validDate(o.conf_date) : plan && dueKey ? (plan as any)[dueKey] : null;
   const daysOverdue = stageDue ? Math.max(0, dayDiff(today, stageDue)) : 0;
 
   const plannedDispatch = plan ? plan.dsp : null;
-  const forecastDispatch = plan ? (idx === 6 ? (a.dsp || plan.dsp) : addDays(plan.dsp, daysOverdue)) : null;
+  const forecastDispatch = plan ? (idx === 7 ? (a.dsp || plan.dsp) : addDays(plan.dsp, daysOverdue)) : null;
   // A due date that is not a calendar day is no due date; without this, a
   // hand-edited row would make bufferDays NaN and the RAG colour meaningless.
   const dueDate = validDate(o.due_date);
   const bufferDays = plannedDispatch && dueDate ? dayDiff(dueDate, plannedDispatch) : null;
 
   let rag: Live['rag'];
-  if (idx === 6) rag = 'CLOSED';
+  if (idx === 7) rag = 'CLOSED';
   else if (!plan) rag = 'NOT PLANNED';
   else if (dueDate && forecastDispatch && forecastDispatch > dueDate) rag = 'RED';
   else if (daysOverdue > 0) rag = 'AMBER';
@@ -281,21 +303,34 @@ export function liveStatus(
     : rag === 'CLOSED' ? 'Closed'
     : 'Not planned';
 
-  const done = ['des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp'].filter((k) => (a as any)[k]).length;
-  const progress = idx === 6 ? 100 : Math.round((done / 7) * 100);
+  const done = STAGE_SEQUENCE.filter((k) => (a as any)[k]).length;
+  const progress = idx === 7 ? 100 : Math.round((done / STAGE_SEQUENCE.length) * 100);
 
   const balanceMt = Math.max(0, (o.mt || 0) - dispatchedMt);
 
   let sopFlag: string | null = null;
-  if (a.des && !o.conf_date) sopFlag = 'Design started without ERP confirmation';
+  if (a.des && !a.sal) sopFlag = 'Design started before Sales handover';
+  else if (a.des && !o.conf_date) sopFlag = 'Design started without ERP confirmation';
   else if (a.ps && !a.apr) sopFlag = 'Production without approved drawing';
   else if (a.dsp && !a.qc) sopFlag = 'Dispatch without QC clearance';
+
+  // Every stage's remaining days, measured from today against its planned date.
+  // A done stage keeps null: it has no deadline any more.
+  const countdown: Partial<Record<StageKey, number | null>> = {};
+  for (const m of STAGE_META) {
+    if ((a as any)[m.key]) { countdown[m.key] = null; continue; }
+    const when = m.key === 'sal' ? validDate(o.conf_date) : plan ? (plan as any)[m.key] : null;
+    countdown[m.key] = when ? dayDiff(when, today) : null;
+  }
+  const daysLeft = dueKey ? (countdown[dueKey] ?? null) : null;
 
   return {
     stageNo,
     stage: stageName,
     dept,
     head: heads[dept] || '',
+    countdown,
+    daysLeft,
     stageDue,
     daysOverdue,
     plannedDispatch,
