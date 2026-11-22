@@ -213,6 +213,16 @@ app.use('*', async (c, next) => {
   if (new URL(c.req.url).protocol === 'https:' && !h.has('Strict-Transport-Security')) {
     h.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
+  // This is an internal tool behind a sign-in, not a website. It should never be
+  // in a search result: a customer looking up "ARS Solartech" finding a login
+  // screen instead of the real site is both confusing and free reconnaissance.
+  //
+  // Only HTML carries the header. An asset-set-wide rule would also tag the
+  // hashed JS and CSS and send a robots fetch down the same path as a browser.
+  const type = h.get('Content-Type') || '';
+  if (type.includes('text/html') && !h.has('X-Robots-Tag')) {
+    h.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+  }
   c.res = new Response(c.res.body, { status: c.res.status, statusText: c.res.statusText, headers: h });
 });
 
@@ -223,6 +233,9 @@ const siteOrigin = (c: any): string => c.env.APP_ORIGIN || new URL(c.req.url).or
 // Public readiness probe (registered before the auth guard on purpose).
 // Also runs the idempotent schema bootstrap so a fresh deployment is usable.
 app.get('/healthz', async (c) => {
+  // Uptime checkers should keep polling this, even though the whole origin is
+  // closed to crawlers.
+  c.header('X-Robots-Tag', 'noindex');
   try {
     await ensureSchemaOnce(c.env.DB);
     return c.json({ ok: true, db: 'ready', at: new Date().toISOString() });

@@ -58,3 +58,9 @@ jobs:
       # anything urgent.
       - name: Smoke-test a full day of cron ticks
         run: npm run smoke:mail-day
+      # The CRM is an internal tool and must not be in a search result. This
+      # ran green in dev for months while production served the page straight
+      # from the asset layer with no headers at all, so the test mirrors the
+      # production asset config rather than the dev one.
+      - name: Smoke-test that search engines are kept out
+        run: npm run smoke:noindex

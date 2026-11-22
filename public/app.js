@@ -2239,10 +2239,10 @@ function viewSettings() {
           <input type="text" maxlength="80" data-notify="fromName" value="${esc(nfy.fromName || 'ARS Solartech')}" ${canEdit ? '' : 'disabled'} />
         </label>
         <label class="field"><span>From address</span>
-          <input type="text" data-notify="fromEmail" value="${esc(nfy.fromEmail || '')}" placeholder="alerts@arssolartech.com" ${canEdit ? '' : 'disabled'} />
+          <input type="text" data-notify="fromEmail" value="${esc(nfy.fromEmail || '')}" placeholder="alerts@arssolartech.in" ${canEdit ? '' : 'disabled'} />
         </label>
         <label class="field"><span>Reply to (optional)</span>
-          <input type="text" data-notify="replyTo" value="${esc(nfy.replyTo || '')}" placeholder="you@arssolartech.com" ${canEdit ? '' : 'disabled'} />
+          <input type="text" data-notify="replyTo" value="${esc(nfy.replyTo || '')}" placeholder="you@arssolartech.in" ${canEdit ? '' : 'disabled'} />
         </label>
         <label class="field"><span>Company-wide view goes to</span>
           <div class="inline" style="flex-wrap:wrap;gap:6px">

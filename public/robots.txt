@@ -1,0 +1,12 @@
+# ARS Solartech CRM — an internal tool behind a sign-in, not a website.
+#
+# Crawlers should never be here, and they are told twice: this file says stay
+# out, and every HTML response carries `X-Robots-Tag: noindex, nofollow`. The
+# header is the one that actually matters — a robots.txt that returns the app
+# shell (which is what the single-page fallback used to serve here) is worse
+# than none, because it looks like permission.
+User-agent: *
+Disallow: /
+
+# A bare crawl of the origin is never useful; the public site lives elsewhere.
+Sitemap: https://arssolartech.in/sitemap.xml
