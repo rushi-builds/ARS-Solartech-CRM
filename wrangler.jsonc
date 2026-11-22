@@ -15,7 +15,10 @@
       "database_id": "c456aba5-1466-48a8-9554-303c600f41c8"
     }
   ],
-  // 03:30 UTC = 09:00 IST: chase-ups land at the start of the working day.
-  "triggers": { "crons": ["30 3 * * *"] },
+  // Hourly. The sweep and the daily briefing both decide for themselves whether
+  // this hour is their hour, in the workspace's own timezone — a fixed daily
+  // cron cannot be 09:00 for every customer. Every step is idempotent per day,
+  // so extra ticks cost a few reads and never a duplicate email.
+  "triggers": { "crons": ["0 * * * *"] },
   "observability": { "enabled": true }
 }

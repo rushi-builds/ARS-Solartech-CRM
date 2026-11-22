@@ -1,0 +1,252 @@
+/**
+ * Proves the mail rules against the real Worker and a real D1.
+ *
+ * Everything here was a real bug before it was a test:
+ *   · a sweep that finds an alert already written for today skipped the mail
+ *     entirely, so a failed send could never be retried;
+ *   · an overdue stage was mailed every single morning until it was done;
+ *   · two cron runs that overlapped both saw "nothing sent yet" and both
+ *     posted — three briefings became twenty-two.
+ *
+ * Those are invisible in a code review and expensive in real life (the owner's
+ * words: nothing spammy, not like a WhatsApp group). This runs the Worker on a
+ * scratch database and counts what actually reaches the provider.
+ */
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+
+const PORT = 8790;
+const MOCK_PORT = 9098;
+const BASE = `http://127.0.0.1:${PORT}`;
+const state = mkdtempSync(join(tmpdir(), 'ars-mail-'));
+const CONFIG = join(state, 'wrangler.mail.jsonc');
+
+const env = { ...process.env, WRANGLER_SEND_METRICS: 'false' };
+const log = [];
+const note = (s) => { log.push(s); console.log(s); };
+const fail = [];
+const check = (cond, label) => {
+  if (cond) note(`  ok   ${label}`);
+  else { fail.push(label); note(`  FAIL ${label}`); }
+};
+
+/* ── a provider that records what it is asked to deliver ───────────── */
+let delivered = [];
+const mock = createServer((req, res) => {
+  let body = '';
+  req.on('data', (c) => { body += c; });
+  req.on('end', () => {
+    try {
+      const j = JSON.parse(body);
+      delivered.push({ to: String((j.to || [])[0] || ''), subject: j.subject || '', from: j.from, idem: req.headers['idempotency-key'] || null });
+    } catch { delivered.push({ to: '', subject: '', from: '', idem: null }); }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{"id":"mock"}');
+  });
+});
+await new Promise((r) => mock.listen(MOCK_PORT, '0.0.0.0', r));
+
+/* ── a throwaway Worker pointed at it ──────────────────────────────── */
+const base = readFileSync('wrangler.dev.jsonc', 'utf8');
+// eslint-disable-next-line no-eval
+const cfg = JSON.parse(
+  base
+    .replace(/^\s*\/\/.*$/gm, '')
+    .replace(/,\s*([}\]])/g, '$1'),
+);
+cfg.name = 'ars-mail-smoke';
+// The config lives in a temp folder, so every path in it must be absolute or
+// wrangler resolves "src/worker.ts" against the wrong directory.
+cfg.main = join(process.cwd(), 'src/worker.ts');
+cfg.assets = { ...cfg.assets, directory: join(process.cwd(), 'public') };
+// A state folder of its own: the smoke run must never touch the dev database.
+cfg.vars = { RESEND_URL: `http://127.0.0.1:${MOCK_PORT}/emails`, RESEND_API_KEY: 're_smoke' };
+writeFileSync(CONFIG, JSON.stringify(cfg, null, 2));
+
+// Run from the scratch folder so the dev server persists into the same
+// .wrangler/state the d1 commands use. Pointing both at one config but leaving
+// the dev server in the repo was enough to make "UPDATE ... SET failed" land in
+// a different database than the Worker was reading — the test then "proved" a
+// retry bug that did not exist.
+const WRANGLER = join(process.cwd(), 'node_modules/wrangler/bin/wrangler.js');
+const worker = spawn(
+  process.execPath,
+  [WRANGLER, 'dev', '--config', CONFIG, '--persist-to', join(state, '.wrangler/state'), '--port', String(PORT), '--ip', '127.0.0.1'],
+  { cwd: state, env, stdio: ['ignore', 'pipe', 'pipe'] },
+);
+let workerLog = '';
+worker.stdout.on('data', (d) => { workerLog += d; });
+worker.stderr.on('data', (d) => { workerLog += d; });
+
+const stop = () => {
+  try { worker.kill('SIGTERM'); } catch {}
+  try { mock.close(); } catch {}
+  try { rmSync(state, { recursive: true, force: true }); } catch {}
+};
+process.on('exit', stop);
+
+async function api(path, opts = {}, cookie = '') {
+  const res = await fetch(BASE + path, {
+    ...opts,
+    headers: {
+      'content-type': 'application/json',
+      ...(cookie ? { cookie } : {}),
+      ...(opts.headers || {}),
+    },
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  return { status: res.status, json, text, setCookie: res.headers.get('set-cookie') || '' };
+}
+
+/** Strip the attributes a Set-Cookie header carries but the cookie jar does not. */
+const cookieOf = (setCookie) => (setCookie || '').split(';')[0];
+
+async function waitUp() {
+  for (let i = 0; i < 120; i += 1) {
+    try {
+      const r = await fetch(BASE + '/healthz');
+      if (r.ok) return;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error('worker never came up:\n' + workerLog.slice(-2000));
+}
+
+const JSONH = { 'content-type': 'application/json' };
+const overnight = (d) => new Date(Date.now() + d * 86400000).toISOString().slice(0, 10);
+
+try {
+  await waitUp();
+
+  /* seed: an owner, one designer, two orders — one late, one fine */
+  const setup = await api('/api/auth/setup', {
+    method: 'POST',
+    headers: JSONH,
+    body: JSON.stringify({ name: 'Owner', email: 'owner@arssolartech.com', password: 'OwnerPass123!' }),
+  });
+  const cookie = cookieOf(setup.setCookie);
+  check(setup.status === 200 && cookie.startsWith('ars_session='), 'owner account created and signed in');
+
+  const mkUser = (name, role, dept, email) => api('/api/users', {
+    method: 'POST', headers: JSONH,
+    body: JSON.stringify({ name, role, dept, email, password: 'Passw0rd!aa' }),
+  }, cookie).then((r) => r.json).then((j) => j.user); // {ok, user} — not the user itself
+  const ravi = await mkUser('Ravi Deshmukh', 'editor', 'Design', 'ravi@arssolartech.com');
+  await mkUser('Suresh Patil', 'editor', 'Production', 'suresh@arssolartech.com');
+
+  const order = async (cust, mt, due) => api('/api/orders', {
+    method: 'POST', headers: JSONH,
+    body: JSON.stringify({ customer: cust, mt, due_date: due, conf_date: overnight(-30) }),
+  }, cookie).then((r) => r.json);
+  await order('Sunrise Solar', 8, overnight(30));
+  await order('Greenfield Infra', 3, overnight(60));
+  // make the first order's Design step Ravi's and leave it late
+  await api('/api/orders/ARS-2627-001/stages/sal', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+  await api('/api/orders/ARS-2627-001/stages/des/assign', {
+    method: 'POST', headers: JSONH, body: JSON.stringify({ sub: ravi.sub }),
+  }, cookie);
+
+  const boot = await api('/api/bootstrap', {}, cookie);
+  const settings = boot.json.settings;
+  settings.notify = {
+    ...settings.notify,
+    email: true, urgent: true, digest: true,
+    digestAt: '00:00', tz: 'UTC',
+    fromName: 'ARS Solartech', fromEmail: 'alerts@arssolartech.com', replyTo: '',
+    leadership: ['owner', 'admin', 'manager'],
+  };
+  await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(settings) }, cookie);
+
+  /* ── 1. the digest reaches each person exactly once ─────────────── */
+  delivered = [];
+  const d1 = await api('/api/digest/cron', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+  check(d1.json?.sent === 3, `digest went to all three people (sent ${d1.json?.sent})`);
+  check(delivered.length === 3, `provider received exactly 3 messages (got ${delivered.length})`);
+  check(delivered.every((m) => m.from === 'ARS Solartech <alerts@arssolartech.com>'), 'mail comes from the configured arssolartech.com address');
+  check(delivered.every((m) => m.idem && m.idem.startsWith('digest:')), 'each digest carries an idempotency key');
+  check(new Set(delivered.map((m) => m.to)).size === 3, 'no address got two copies');
+
+  /* ── 2. a second run the same day is silent ─────────────────────── */
+  delivered = [];
+  const d2 = await api('/api/digest/cron', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+  check(d2.json?.sent === 0, 'second run sends nothing');
+  check(delivered.length === 0, 'provider was not called again');
+
+  /* ── 3. overlapping runs cannot double-send ─────────────────────── */
+  // fresh day: clear today's claims, then fire six at once
+  const dbCmd = (sql) => new Promise((resolve) => {
+    const p = spawn(process.execPath, [WRANGLER, 'd1', 'execute', cfg.d1_databases[0].database_name,
+      '--local', '--config', CONFIG, '--persist-to', join(state, '.wrangler/state'), '--command', sql],
+    { cwd: state, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    p.stdout.on('data', (d) => { out += d; });
+    p.stderr.on('data', (d) => { out += d; });
+    p.on('close', () => resolve(out));
+  });
+  await dbCmd('DELETE FROM mail_log');
+  delivered = [];
+  await Promise.all(Array.from({ length: 6 }, () =>
+    api('/api/digest/cron', { method: 'POST', headers: JSONH, body: '{}' }, cookie)));
+  check(delivered.length === 3, `six simultaneous runs still sent 3 mails (got ${delivered.length})`);
+
+  /* ── 4. one overdue mail, and it is not repeated the same day ───── */
+  await dbCmd('DELETE FROM mail_log');
+  await dbCmd('DELETE FROM alerts');
+  delivered = [];
+  await api('/api/alerts/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+  const urgent = delivered.filter((m) => /^Overdue/.test(m.subject));
+  // One mail per person per late fact: the owner sees every department, the
+  // designer owns the step, and nobody gets the same fact twice.
+  check(urgent.length >= 1 && new Set(urgent.map((m) => m.to)).size === urgent.length,
+    `one overdue mail per person, no duplicates (got ${urgent.length})`);
+  check(urgent.some((m) => m.to === 'ravi@arssolartech.com'), 'the person who owns the step is told');
+  check(/^Overdue \d+ days: Sunrise Solar$/.test(urgent[0]?.subject || ''), `the subject says how late it is (${urgent[0]?.subject})`);
+
+  delivered = [];
+  await api('/api/alerts/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+  check(delivered.filter((m) => /^Overdue/.test(m.subject)).length === 0, 'running the sweep again changes nothing');
+
+  /* ── 5. a failed send is retried, not swallowed ─────────────────── */
+  await dbCmd("UPDATE mail_log SET status = 'failed' WHERE kind LIKE 'urgent:%'");
+  delivered = [];
+  const retry = await api('/api/alerts/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+  check(retry.json?.urgentMail === 2, `a failed urgent mail is retried on the next sweep (sent ${retry.json?.urgentMail})`);
+
+  /* ── 6. the reminder window: silent for 7 days, then one more ───── */
+  const yesterday = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  await dbCmd(`UPDATE mail_log SET day = '${yesterday(3)}' WHERE kind LIKE 'urgent:%'`);
+  delivered = [];
+  await api('/api/alerts/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+  check(delivered.filter((m) => /^Overdue/.test(m.subject)).length === 0, 'no reminder 3 days after the last one');
+
+  await dbCmd(`UPDATE mail_log SET day = '${yesterday(8)}' WHERE kind LIKE 'urgent:%'`);
+  const weekly = await api('/api/alerts/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+  check(weekly.json?.urgentMail === 2, `a reminder goes out after a week (sent ${weekly.json?.urgentMail})`);
+
+  /* ── 7. the preview never sends, and scopes correctly ──────────── */
+  delivered = [];
+  const preview = await api('/api/digest/preview?format=text', {}, cookie);
+  check(delivered.length === 0, 'preview sends no mail');
+  check(/Good morning/.test(preview.text), 'preview returns the real thing');
+  const scoped = await api(`/api/digest/preview?sub=${ravi.sub}&format=text`, {}, cookie);
+  // The department board prints its own heading, so the heading is the honest
+  // signal — a stray word elsewhere in the mail would fool a looser match.
+  const designBoard = /DESIGN\s+—\s+OPEN WORK/.test(scoped.text);
+  const prodBoard = /PRODUCTION\s+—\s+OPEN WORK/.test(scoped.text);
+  check(designBoard && !prodBoard, `a designer sees their own department only (design ${designBoard}, production ${prodBoard})\n${scoped.text.slice(0, 400)}`);
+  const forbidden = await api(`/api/digest/preview?sub=${ravi.sub}&format=text`, {}, '');
+  check(forbidden.status === 401 || forbidden.status === 403, 'preview of someone else needs the users power');
+} catch (e) {
+  fail.push('threw: ' + e.message);
+  note('  FAIL threw: ' + e.message);
+} finally {
+  stop();
+  console.log(fail.length ? `\n${fail.length} check(s) failed\n${workerLog.slice(-1500)}` : '\nall checks passed');
+  process.exit(fail.length ? 1 : 0);
+}

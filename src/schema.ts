@@ -176,6 +176,16 @@ const ALTERS: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_alerts_sub ON alerts(sub, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_alerts_order ON alerts(order_id)`,
+  // One row per person per day per kind of mail. It is what makes "one digest a
+  // day" true even if the cron fires twice, and it doubles as the record of what
+  // was actually sent, so a quiet morning can be explained later.
+  `CREATE TABLE IF NOT EXISTS mail_log (
+    sub TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL,
+    to_addr TEXT, subject TEXT, status TEXT NOT NULL DEFAULT 'queued',
+    error TEXT, sent_at TEXT NOT NULL,
+    PRIMARY KEY (sub, day, kind)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_mail_log_day ON mail_log(day, kind)`,
 ];
 
 // ---------------------------------------------------------------- live sync counter

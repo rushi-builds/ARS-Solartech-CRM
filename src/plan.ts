@@ -23,7 +23,25 @@ export type NotifySettings = {
   email: boolean;       // send to the account email (needs RESEND_API_KEY)
   whatsapp: boolean;    // send to the account mobile (needs WHATSAPP_TOKEN + WHATSAPP_PHONE_ID)
   webhook: string;      // any gateway: WhatsApp/SMS/n8n/Zapier receives JSON
-  escalate: number;     // days overdue before a task is escalated
+  escalate: number;     // days overdue before a task is escalated, and before an urgent mail
+
+  // ── the daily briefing ──────────────────────────────────────────────
+  // One email per person each morning: their own work, their department's board,
+  // and a one-line position for every live order. Deliberately a digest and not
+  // a stream — a person who gets eight mails a day stops reading all of them.
+  digest: boolean;
+  // "09:00" in the timezone below. The cron runs hourly and each workspace
+  // sends at its own hour, so this works for any timezone without a redeploy.
+  digestAt: string;
+  tz: string;           // IANA name, e.g. 'Asia/Kolkata'
+  // Urgent mail is everything a digest is not: sent the moment something becomes
+  // true, at most once per person per order per day per reason.
+  urgent: boolean;
+  // Who hears about the whole company rather than just their department.
+  leadership: string[]; // role names, e.g. ['owner', 'admin', 'manager']
+  fromName: string;     // sender name, e.g. 'ARS Solartech'
+  fromEmail: string;    // must be on a domain verified in the mail provider
+  replyTo: string;      // optional
 };
 
 export type Settings = {
@@ -43,7 +61,12 @@ export const DEFAULT_SETTINGS: Settings = {
   off: [0],
   holidays: [],
   access: { ...DEFAULT_ACCESS },
-  notify: { email: false, whatsapp: false, webhook: '', escalate: 2 },
+  notify: {
+    email: false, whatsapp: false, webhook: '', escalate: 2,
+    digest: false, digestAt: '09:00', tz: 'Asia/Kolkata', urgent: false,
+    leadership: ['owner', 'admin', 'manager'],
+    fromName: 'ARS Solartech', fromEmail: '', replyTo: '',
+  },
 };
 
 // 'sal' is the hand-over from Sales: the order exists, the customer is
@@ -123,6 +146,48 @@ export const parse = (s: string): Date => {
 };
 
 export const todayISO = (now: Date = new Date()): string => iso(now);
+
+/**
+ * The wall-clock date and hour in a given IANA timezone.
+ *
+ * The Worker always runs in UTC, but "today" for a person in Pune is not the
+ * same day as UTC for five and a half hours every evening, and a digest must
+ * land at 09:00 local, not 09:00 UTC. Intl carries the offset rules, so this
+ * stays correct across DST and half-hour offsets without a dependency.
+ */
+export function zonedNow(tz: string, now: Date = new Date()): { date: string; hour: number; minute: number } {
+  const zone = String(tz || '').trim() || 'UTC';
+  const fmt = (opts: Intl.DateTimeFormatOptions) => {
+    const out: Record<string, string> = {};
+    for (const part of new Intl.DateTimeFormat('en-GB', { ...opts, timeZone: zone }).formatToParts(now)) {
+      if (part.type !== 'literal') out[part.type] = part.value;
+    }
+    return out;
+  };
+  let d: Record<string, string>;
+  try {
+    d = fmt({ year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+  } catch {
+    // An unknown zone must not take the cron down; fall back to UTC.
+    d = fmt({ year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' });
+  }
+  const hour = Number(d.hour) % 24;
+  return {
+    date: `${d.year}-${d.month}-${d.day}`,
+    hour,
+    minute: Number(d.minute),
+  };
+}
+
+/** True when a workspace's local clock has reached its configured send hour. */
+export function digestIsDue(settings: Settings, now: Date = new Date()): { due: boolean; date: string; hour: number } {
+  const { date, hour } = zonedNow(settings.notify.tz, now);
+  const want = Number(String(settings.notify.digestAt || '09:00').slice(0, 2));
+  const target = Number.isFinite(want) ? Math.min(23, Math.max(0, want)) : 9;
+  // `>=` rather than `==` so a cron that was skipped once still sends later in
+  // the day instead of silently losing that day's briefing.
+  return { due: hour >= target, date, hour };
+}
 
 export function addDays(s: string, n: number): string {
   const d = parse(s);
