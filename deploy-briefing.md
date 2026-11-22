@@ -9,7 +9,28 @@ Needs Cloudflare access (yours, not mine). Code is merged to `master` as
 
 Dashboard → **Domains** → **Add Domain** → `arssolartech.com`.
 
-Add every DNS record it gives you, then press **Verify**:
+Add every DNS record it gives you, then press **Verify**.
+
+**If the domain is managed in GoDaddy** (it is: nameservers
+`ns55/ns56.domaincontrol.com`), this is where it usually goes wrong:
+
+1. GoDaddy → **My Products → DNS** → `arssolartech.com` → **Add New Record**
+2. Match the Resend table **exactly** — the same **Type**, **Name**, **Value**
+   and, for MX, the same **Priority**. A single wrong character fails the check.
+3. **Do not add the domain to Resend as `send.arssolartech.com`.** Resend wants
+   the bare domain `arssolartech.com` and creates the `send` subdomain record
+   itself. Adding it as a subdomain gives a verified-looking entry that cannot
+   send from `@arssolartech.com`.
+4. GoDaddy sometimes appends the domain to the Name field. It shows you a
+   preview like `resend._domainkey.arssolartech.com` — that is correct. If it
+   ever shows the domain twice, delete and re-add.
+5. **Never delete an existing MX record** on the root domain. Resend's MX is for
+   `send.arssolartech.com`, a separate name — if you are replacing a root MX
+   record, something is wrong; stop and re-read the Resend table.
+6. Existing TXT records for the root domain are usually website verification
+   tokens. Add alongside, do not replace. A domain may have several TXT records.
+
+Then, in Resend, **Verify**:
 
 | Record | What it does | If you skip it |
 |---|---|---|
@@ -23,6 +44,15 @@ take minutes to a few hours.
 > Resend will not accept any address on a domain that is not verified. Until
 > this is green there is nothing to test — this step is the whole feature.
 
+### One more thing before you verify
+
+`alerts@arssolartech.com` must be a **mailbox that exists and is read** — set it
+up in GoDaddy **Email & Office** (or forward it to `rushi@arssolartech.com`).
+
+Resend only needs the *domain*, but a row of bounce-backs from a full mailbox is
+the fastest way to lose the domain's sending reputation. If nobody will watch
+that address, do not create it — use a real mailbox and set `Reply-To` instead.
+
 ### Which sender address?
 
 **`alerts@arssolartech.com`.** Not a preference — once the domain is verified it
@@ -33,6 +63,20 @@ is the only choice that will not bounce.
 - A Gmail address is wrong: it fails the domain check, and even if it passed it
   would land in spam for everyone.
 
+### Every person needs their own address
+
+One briefing per person per day means one address per person. If two people
+share `info@arssolartech.com`, the second account is refused with
+`email_taken` — the claim is keyed by person, so a shared address would get two
+briefings a day.
+
+**`SMTP+alias` works and is the tidy answer.** `ravi+crm@arssolartech.com`
+reaches Ravi's mailbox and stays distinct in the CRM. Verified end to end: the
+address is stored intact, it receives its own briefing, and `From` is unchanged.
+
+Work out now, before the first send, which address each of the six accounts
+uses. Doing it afterwards means editing users and deleting `mail_log` rows.
+
 ---
 
 ## 2. Give the Worker the key
@@ -41,8 +85,12 @@ is the only choice that will not bounce.
 cd ARS-Solartech-CRM
 wrangler secret put RESEND_API_KEY     # paste the re_… key from Resend → API Keys
 wrangler secret put NOTIFY_FROM        # paste exactly: ARS Solartech <alerts@arssolartech.com>
-wrangler secret put REPLY_TO           # optional: rushi@arssolartech.com
+wrangler secret put REPLY_TO           # rushi@arssolartech.com — not optional in spirit
 ```
+
+`From` is `alerts@…`, a mailbox nobody reads. **`Reply-To` is the only way a
+person who answers the briefing reaches a human.** Leave it unset and every
+reply disappears.
 
 **Done when** `wrangler secret list` shows all three.
 
