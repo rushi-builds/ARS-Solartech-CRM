@@ -1,0 +1,304 @@
+// ---------------------------------------------------------------- the daily briefing
+/**
+ * One email per person, every working morning, about their own work.
+ *
+ * The rule behind the shape of it: a person should be able to read the whole
+ * thing in about twenty seconds and know exactly three things —
+ *   1. what is on me, and how long I have left,
+ *   2. what my department is sitting on, and who is late,
+ *   3. where every live order stands, in one line each.
+ *
+ * It is a digest, not a feed. Nobody gets an email per event, because people
+ * stop reading those. Anything urgent gets its own short mail, at most once a
+ * day per reason, from `buildUrgentMail` below.
+ */
+import { STAGE_META, type Settings } from './plan';
+import type { EnrichedOrder, User } from './db';
+
+type DigestWork = {
+  orderId: string;
+  customer: string;
+  step: string;        // "Drawing approval"
+  dept: string;
+  due: string | null;  // planned date for that step
+  days: number | null; // negative = late
+  rag: string;
+};
+
+type DigestDeptRow = {
+  orderId: string;
+  customer: string;
+  step: string;
+  assignee: string;
+  days: number | null;
+  due: string | null;
+};
+
+export type DigestPayload = {
+  to: string;
+  name: string;
+  subject: string;
+  html: string;
+  text: string;
+  /** Work, department rows and totals, for the log and for tests. */
+  summary: { mine: number; late: number; dueToday: number; deptRows: number; orders: number };
+};
+
+const URGENT_LABEL: Record<string, string> = {
+  overdue: 'Overdue',
+  due_today: 'Due today',
+  escalate: 'Escalated',
+  assigned: 'New task',
+  order: 'New order',
+};
+
+/** Human countdown. Negative is late, zero is today, null is "not planned yet". */
+function daysLine(days: number | null): string {
+  if (days === null || days === undefined) return 'not planned yet';
+  if (days < 0) return `${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'} late`;
+  if (days === 0) return 'due today';
+  if (days === 1) return '1 day left';
+  return `${days} days left`;
+}
+
+function daysTone(days: number | null): string {
+  if (days === null || days === undefined) return '#6b7280';
+  if (days < 0) return '#b42318';
+  if (days === 0) return '#b54708';
+  if (days <= 1) return '#b54708';
+  return '#067647';
+}
+
+const esc = (v: unknown) =>
+  String(v ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
+
+/**
+ * Works out what one person needs to see, from data the sweep already has.
+ *
+ * "Mine" is the step the order is actually sitting on, if it is assigned to me.
+ * A step I finished is not on my list — chasing finished work is how people
+ * learn to ignore email.
+ */
+export function buildDigest(
+  user: User,
+  enriched: EnrichedOrder[],
+  settings: Settings,
+  allUsers: User[],
+  today: string,
+): DigestPayload | null {
+  if (!user.email) return null;
+
+  const leadershipRoles = (settings.notify.leadership || []).map((r) => String(r).toLowerCase().trim());
+  const isLeadership = leadershipRoles.includes(String(user.role).toLowerCase());
+  const dept = user.dept ? String(user.dept) : '';
+  // Stores works the same material step as Purchase, mirroring the permission map.
+  const deptKey = dept === 'Stores' ? 'Purchase' : dept;
+
+  const live = enriched.filter((o) => o.status === 'open' && o.live.rag !== 'CLOSED');
+  const mine: DigestWork[] = [];
+  const deptRows: DigestDeptRow[] = [];
+
+  for (const o of live) {
+    // The step the order is sitting on right now. `ps` is a start marker, never
+    // a pending step, so it is skipped exactly like the planner skips it.
+    const pending = STAGE_META.find((m) => m.key !== 'ps' && !(o.a as any)[m.key]);
+    if (!pending) continue;
+    const stepLabel = pending.key === 'sal' ? 'Order handed over' : pending.label;
+    const asg = (o.asg || {})[pending.key] || {};
+    const days = (o.live.countdown || {})[pending.key] ?? null;
+    const due = pending.key === 'sal' ? o.conf_date : (o.live.plan as any)?.[pending.key] || null;
+
+    if (asg.sub && asg.sub === user.sub) {
+      mine.push({ orderId: o.id, customer: o.customer || o.id, step: stepLabel, dept: pending.dept, due, days, rag: o.live.rag });
+    }
+
+    // The department board: everything my department is holding, whoever has it.
+    // Leadership sees every department, which is the point of leadership.
+    const inMyDept = deptKey && (pending.dept === deptKey || (pending.dept === 'Design' && deptKey === 'Design'));
+    if (isLeadership || inMyDept) {
+      deptRows.push({ orderId: o.id, customer: o.customer || o.id, step: stepLabel, assignee: asg.name || '', days, due });
+    }
+  }
+
+  // Most urgent first — that is the order people actually work in.
+  const byUrgency = (a: { days: number | null }, b: { days: number | null }) =>
+    (a.days ?? Number.MAX_SAFE_INTEGER) - (b.days ?? Number.MAX_SAFE_INTEGER);
+  mine.sort(byUrgency);
+  deptRows.sort(byUrgency);
+
+  const late = mine.filter((m) => (m.days ?? 0) < 0).length;
+  const dueToday = mine.filter((m) => m.days === 0).length;
+
+  // A subject that says what is inside, so the inbox is scannable without
+  // opening anything. No "IMPORTANT!!" — that trains people to filter you out.
+  const bits: string[] = [];
+  if (late) bits.push(`${late} late`);
+  if (dueToday) bits.push(`${dueToday} due today`);
+  const subject = mine.length
+    ? `${mine.length} task${mine.length === 1 ? '' : 's'}${bits.length ? ' · ' + bits.join(', ') : ' · on track'}`
+    : `Nothing on you · ${live.length} order${live.length === 1 ? '' : 's'} live`;
+
+  const name = (user.name || user.email || 'there').split(/[\s@]/)[0];
+  const deptLabel = dept || (isLeadership ? 'Leadership' : 'Company');
+
+  // ── HTML ──────────────────────────────────────────────────────────────
+  const row = (cells: string[], tone = '#374151') =>
+    `<tr>${cells.map((c) => `<td style="padding:9px 10px;border-top:1px solid #eef0f3;font-size:13px;color:${tone}">${c}</td>`).join('')}</tr>`;
+
+  const mineHtml = mine.length
+    ? mine.map((m) => row([
+        `<b>${esc(m.customer)}</b><br><span style="font-size:11px;color:#6b7280">${esc(m.orderId)}</span>`,
+        `${esc(m.step)}<br><span style="font-size:11px;color:#6b7280">${esc(m.dept)}</span>`,
+        `<span style="font-size:11px;color:#6b7280">${esc(m.due || '—')}</span>`,
+        `<b style="color:${daysTone(m.days)}">${esc(daysLine(m.days))}</b>`,
+      ])).join('')
+    : `<tr><td colspan="4" style="padding:14px 10px;border-top:1px solid #eef0f3;font-size:13px;color:#067647">Nothing is assigned to you right now.</td></tr>`;
+
+  const deptHtml = deptRows.length
+    ? deptRows.slice(0, 24).map((d) => row([
+        `<b>${esc(d.customer)}</b><br><span style="font-size:11px;color:#6b7280">${esc(d.orderId)}</span>`,
+        esc(d.step),
+        d.assignee ? esc(d.assignee) : '<span style="color:#b54708">unassigned</span>',
+        `<b style="color:${daysTone(d.days)}">${esc(daysLine(d.days))}</b>`,
+      ])).join('')
+    : `<tr><td colspan="4" style="padding:14px 10px;border-top:1px solid #eef0f3;font-size:13px;color:#6b7280">Nothing open in ${esc(deptLabel)}.</td></tr>`;
+
+  // Every live order, one line: where it is and what is left on it. This is the
+  // "poora order kahan tak hai" part, deliberately compressed.
+  const allHtml = live
+    .slice(0, 30)
+    .map((o) => {
+      const pend = STAGE_META.find((m) => m.key !== 'ps' && !(o.a as any)[m.key]);
+      const step = pend ? (pend.key === 'sal' ? 'Order handed over' : pend.label) : 'Dispatch done';
+      return row([
+        `<b>${esc(o.customer || o.id)}</b><br><span style="font-size:11px;color:#6b7280">${esc(o.id)}</span>`,
+        esc(step),
+        `${o.live.progress}%`,
+        `<b style="color:${daysTone(o.live.daysLeft)}">${esc(daysLine(o.live.daysLeft))}</b>`,
+      ]);
+    })
+    .join('') || `<tr><td colspan="4" style="padding:14px 10px;border-top:1px solid #eef0f3;font-size:13px;color:#6b7280">No live orders.</td></tr>`;
+
+  const head = (title: string, hint = '') =>
+    `<tr><td colspan="4" style="padding:18px 10px 6px"><span style="font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#6b7280;font-weight:700">${esc(title)}</span>${
+      hint ? `<span style="font-size:11px;color:#9aa1ab"> &nbsp;·&nbsp; ${esc(hint)}</span>` : ''
+    }</td></tr>`;
+
+  const th = (label: string, align: 'left' | 'right' = 'left') =>
+    `<th align="${align}" style="padding:0 10px 6px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#9aa1ab;font-weight:600;text-align:${align}">${esc(label)}</th>`;
+
+  const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #e3e6ea;border-radius:10px">
+    <tr><td style="padding:18px 22px;border-bottom:1px solid #eef0f3">
+      <span style="font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#6b7280;font-weight:700">${esc(settings.notify.fromName || 'ARS Solartech')}</span>
+      <span style="font-size:12px;color:#9aa1ab"> &nbsp;·&nbsp; ${esc(today)} · ${esc(deptLabel)}</span>
+    </td></tr>
+    <tr><td style="padding:20px 22px 6px">
+      <h1 style="margin:0 0 6px;font-size:18px;line-height:1.3;color:#111827">Good morning, ${esc(name)}</h1>
+      <p style="margin:0;font-size:13px;line-height:1.6;color:#4b5563">
+        ${mine.length
+          ? `<b>${mine.length}</b> task${mine.length === 1 ? '' : 's'} on you${late ? ` · <b style="color:#b42318">${late} late</b>` : ''}${dueToday ? ` · <b style="color:#b54708">${dueToday} due today</b>` : ''}.`
+          : 'Nothing is assigned to you right now.'}
+        ${live.length} order${live.length === 1 ? '' : 's'} live across the plant.
+      </p>
+    </td></tr>
+    <tr><td style="padding:6px 12px 22px">
+      <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
+        ${head('On you')}
+        <tr>${th('Order')}${th('Step')}${th('Planned')}${th('Countdown')}</tr>
+        ${mineHtml}
+        ${head(deptLabel, isLeadership ? 'every department' : 'your department')}
+        <tr>${th('Order')}${th('Step')}${th('With')}${th('Countdown')}</tr>
+        ${deptHtml}
+        ${head('All live orders', 'where every order stands')}
+        <tr>${th('Order')}${th('At')}${th('Progress')}${th('Countdown')}</tr>
+        ${allHtml}
+      </table>
+    </td></tr>
+    <tr><td style="padding:14px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
+      <span style="font-size:12px;color:#6b7280">This is the daily briefing — one a day, at ${esc(settings.notify.digestAt || '09:00')} ${esc(settings.notify.tz || 'Asia/Kolkata')}. Open the CRM for the full order, comments and files.</span>
+    </td></tr>
+  </table>
+  </body></html>`;
+
+  // ── plain text ────────────────────────────────────────────────────────
+  const pad = (s: string, n: number) => (s.length >= n ? s.slice(0, n - 1) + '…' : s.padEnd(n));
+  const line = (a: string, b: string, c: string) => `  ${pad(a, 26)} ${pad(b, 20)} ${c}`;
+  const text = [
+    `Good morning, ${name}`,
+    `${today} · ${deptLabel}`,
+    '',
+    'ON YOU',
+    mine.length
+      ? mine.map((m) => line(m.customer, m.step, daysLine(m.days))).join('\n')
+      : '  Nothing is assigned to you right now.',
+    '',
+    `${deptLabel.toUpperCase()} — OPEN WORK`,
+    deptRows.length
+      ? deptRows.slice(0, 24).map((d) => line(d.customer, d.step, `${d.assignee || 'unassigned'} · ${daysLine(d.days)}`)).join('\n')
+      : '  Nothing open.',
+    '',
+    'ALL LIVE ORDERS',
+    live.length
+      ? live.slice(0, 30).map((o) => line(o.customer || o.id, `${o.live.stage}`, `${o.live.progress}% · ${daysLine(o.live.daysLeft)}`)).join('\n')
+      : '  None.',
+    '',
+    'One briefing a day. Open the CRM for the full order.',
+  ].join('\n');
+
+  return {
+    to: user.email,
+    name: user.name || user.email,
+    subject,
+    html,
+    text,
+    summary: { mine: mine.length, late, dueToday, deptRows: deptRows.length, orders: live.length },
+  };
+}
+
+/**
+ * The short mail for something that cannot wait for tomorrow.
+ *
+ * The caller decides how often this may repeat; the mail itself says how late
+ * the step is, because "Overdue: Sunrise Solar" that reads exactly the same on
+ * day two and day nine tells the reader nothing new.
+ */
+export function buildUrgentMail(
+  user: User,
+  title: string,
+  body: string,
+  orderId: string | null,
+  settings: Settings,
+  kind: string,
+  days?: number,
+): DigestPayload | null {
+  if (!user.email) return null;
+  const label = URGENT_LABEL[kind] || 'Update';
+  const clean = title.replace(/^(Overdue|Due today|Escalated):\s*/i, '');
+  const late = typeof days === 'number' && days < 0 ? Math.abs(days) : 0;
+  const subject = kind === 'overdue' && late > 1 ? `${label} ${late} days: ${clean}` : `${label}: ${clean}`;
+  const name = (user.name || user.email || 'there').split(/[\s@]/)[0];
+  const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e3e6ea;border-radius:10px">
+    <tr><td style="padding:16px 22px;border-bottom:1px solid #eef0f3">
+      <span style="font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#6b7280;font-weight:700">${esc(settings.notify.fromName || 'ARS Solartech')}</span>
+      <span style="font-size:12px;color:#9aa1ab"> &nbsp;·&nbsp; ${esc(label)}</span>
+    </td></tr>
+    <tr><td style="padding:20px 22px">
+      <h1 style="margin:0 0 8px;font-size:17px;line-height:1.35;color:#111827">${esc(title)}</h1>
+      <p style="margin:0;font-size:13px;line-height:1.6;color:#4b5563">${esc(body)}</p>
+    </td></tr>
+    <tr><td style="padding:13px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
+      <span style="font-size:12px;color:#6b7280">${name}, open the CRM to act on this.${kind === 'overdue' ? ' You will not get another mail about it this week.' : ''}</span>
+    </td></tr>
+  </table>
+  </body></html>`;
+  return {
+    to: user.email,
+    name: user.name || user.email,
+    subject,
+    html,
+    text: `${title}\n\n${body}\n\n${orderId ? orderId + '\n\n' : ''}Open the CRM to act on this.${kind === 'overdue' ? ' You will not get another mail about it this week.' : ''}`,
+    summary: { mine: 1, late: 0, dueToday: 0, deptRows: 0, orders: 0 },
+  };
+}

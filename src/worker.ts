@@ -28,6 +28,7 @@ import {
   validEmail,
   verifyPassword,
 } from './auth';
+import { buildDigest, buildUrgentMail } from './mail';
 import {
   ACCESS_ACTIONS,
   DEFAULT_ACCESS,
@@ -36,8 +37,11 @@ import {
   STAGE_META,
   STAGES,
   dayDiff,
+  iso,
   todayISO,
   validDate,
+  zonedNow,
+  digestIsDue,
   type Settings,
   type StageKey,
 } from './plan';
@@ -596,22 +600,25 @@ function emailHtml(title: string, body: string): string {
 async function deliverOne(
   env: Env,
   settings: Settings,
-  n: { id: string; channel: string; target: string | null; title: string; body: string },
+  n: { id: string; channel: string; target: string | null; title: string; body: string; html?: string },
 ): Promise<void> {
   let error: string | null = null;
   try {
     if (n.channel === 'email') {
       if (!env.RESEND_API_KEY) throw new Error('RESEND_API_KEY is not set on the Worker');
-      const html = emailHtml(n.title, n.body);
+      const html = n.html || emailHtml(n.title, n.body);
       const res = await fetch(env.RESEND_URL || 'https://api.resend.com/emails', {
         method: 'POST',
         headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
         body: JSON.stringify({
+          // A verified domain sends as itself; without one, Resend only accepts
+          // its own onboarding address, so the fallback is kept deliberate.
           from: env.NOTIFY_FROM || 'ARS Solartech <onboarding@resend.dev>',
           to: [n.target],
           subject: n.title,
           text: n.body,
           html,
+          ...(env.REPLY_TO ? { reply_to: env.REPLY_TO } : {}),
         }),
       });
       if (!res.ok) throw new Error(`email provider returned ${res.status}`);
@@ -653,8 +660,18 @@ async function deliverOne(
 }
 
 /** Queues an alert for one person on every channel enabled in Settings. */
-async function notifyUser(c: any, target: User, title: string, body: string, orderId: string | null): Promise<number> {
-  const settings = await getSettings(c.env.DB);
+async function notifyUser(
+  c: any,
+  target: User,
+  title: string,
+  body: string,
+  orderId: string | null,
+  override?: Settings,
+): Promise<number> {
+  // The sweep passes the settings it already loaded, with email switched off,
+  // because alert email is sent once per day per reason separately. Everything
+  // else (WhatsApp, webhook) still goes through here.
+  const settings = override || (await getSettings(c.env.DB));
   const channels: { channel: string; target: string | null }[] = [];
   if (settings.notify.email && target.email) channels.push({ channel: 'email', target: target.email });
   if (settings.notify.whatsapp && target.phone) channels.push({ channel: 'whatsapp', target: target.phone });
@@ -987,6 +1004,36 @@ app.delete('/api/dispatches/:id', async (c) => {
 });
 
 // ---------------------------------------------------------------- settings
+/**
+ * Which briefing fields the caller sent but the server would not keep.
+ *
+ * sanitizeSettings silently falls back to a default for bad input, which is the
+ * right thing to store but the wrong thing to hide: the form would show "saved"
+ * and the manager would wait for a 6 am mail that is really going out at 9.
+ * Returning the list lets the UI say exactly what it refused.
+ */
+function notifyWarnings(raw: any): string[] {
+  const n = raw?.notify;
+  if (!n || typeof n !== 'object') return [];
+  const out: string[] = [];
+  if (n.digestAt !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(n.digestAt || ''))) {
+    out.push(`Send time "${String(n.digestAt).slice(0, 20)}" is not a valid HH:MM, so 09:00 was kept.`);
+  }
+  if (n.tz !== undefined) {
+    try {
+      new Intl.DateTimeFormat('en-GB', { timeZone: String(n.tz || '').trim() }).format(new Date());
+    } catch {
+      out.push(`Unknown time zone "${String(n.tz).slice(0, 40)}", so Asia/Kolkata was kept.`);
+    }
+  }
+  const mail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+  for (const k of ['fromEmail', 'replyTo'] as const) {
+    const v = String(n[k] ?? '').trim();
+    if (v && !mail.test(v)) out.push(`"${v.slice(0, 60)}" is not a valid address for ${k === 'fromEmail' ? 'From address' : 'Reply to'}, so it was left empty.`);
+  }
+  return out;
+}
+
 function sanitizeSettings(raw: any): Settings {
   const d = raw?.dur || {};
   const off = Array.isArray(raw?.off) ? raw.off.map(Number).filter((n: number) => Number.isInteger(n) && n >= 0 && n <= 6) : DEFAULT_SETTINGS.off;
@@ -1017,6 +1064,35 @@ function sanitizeSettings(raw: any): Settings {
         ? String(raw.notify.webhook).trim().slice(0, 400)
         : '',
       escalate: Math.round(clamp(raw?.notify?.escalate, 1, 60, DEFAULT_SETTINGS.notify.escalate)),
+
+      digest: !!raw?.notify?.digest,
+      // HH:MM only. Anything else silently keeps the default, which is better
+      // than saving a time that will never match the cron's hour check.
+      digestAt: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(raw?.notify?.digestAt || ''))
+        ? String(raw.notify.digestAt)
+        : DEFAULT_SETTINGS.notify.digestAt,
+      // A bad timezone would make every send hour wrong, so it is validated by
+      // asking Intl to resolve it, and dropping to the default when it cannot.
+      tz: (() => {
+        const z = String(raw?.notify?.tz || '').trim().slice(0, 64);
+        try {
+          new Intl.DateTimeFormat('en-GB', { timeZone: z }).format(new Date());
+          return z;
+        } catch {
+          return DEFAULT_SETTINGS.notify.tz;
+        }
+      })(),
+      urgent: !!raw?.notify?.urgent,
+      leadership: Array.isArray(raw?.notify?.leadership)
+        ? [...new Set(raw.notify.leadership.map((r: any) => String(r).trim().toLowerCase()).filter(Boolean))].slice(0, 8)
+        : DEFAULT_SETTINGS.notify.leadership,
+      fromName: String(raw?.notify?.fromName || DEFAULT_SETTINGS.notify.fromName).trim().slice(0, 80),
+      fromEmail: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(raw?.notify?.fromEmail || ''))
+        ? String(raw.notify.fromEmail).trim().toLowerCase().slice(0, 120)
+        : '',
+      replyTo: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(raw?.notify?.replyTo || ''))
+        ? String(raw.notify.replyTo).trim().toLowerCase().slice(0, 120)
+        : '',
     },
   };
 }
@@ -1115,7 +1191,11 @@ app.put('/api/settings', async (c) => {
   await saveSettings(c.env.DB, s, u.sub);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'settings', '1', 'update',
     `Design ${s.dur.des}d, approval ${s.dur.apr}d, procurement ${s.dur.pro}d, capacity ${s.cap} MT/day`);
-  return c.json({ ok: true, settings: s, snapshot: await snapshot(c) });
+  // The settings above are already safe to store; this only tells the person
+  // which of the values they typed did not survive, so nothing important
+  // quietly goes back to a default.
+  const warnings = notifyWarnings(body);
+  return c.json({ ok: true, warnings, settings: s, snapshot: await snapshot(c) });
 });
 
 // ---------------------------------------------------------------- stakeholders
@@ -1398,6 +1478,190 @@ app.post('/api/import', async (c) => {
 });
 
 
+// ---------------------------------------------------------------- mail log
+/** Days between reminders, so a 20-day-late stage is not mailed every morning. */
+const URGENT_REMIND_DAYS = 7;
+
+/**
+ * Has this exact fact already been mailed recently, rather than merely today?
+ *
+ * mail_log is keyed by day, which is right for the digest. An overdue stage is
+ * one fact across many days, so this looks back over the reminder window and
+ * only counts rows that actually left the building — a failed send must always
+ * be retryable on the next hourly run.
+ */
+async function urgentAlreadySent(
+  db: D1Database,
+  sub: string,
+  stageKey: string,
+  orderId: string,
+  kind: string,
+  today: string,
+): Promise<boolean> {
+  const since = iso(new Date(new Date(today + 'T00:00:00Z').getTime() - (URGENT_REMIND_DAYS - 1) * 86400000));
+  // A "due today" nudge is a different fact from the later overdue mail, so the
+  // kind is part of the prefix and the two never mask each other.
+  const prefix = `urgent:${stageKey}:${orderId}:${kind}`;
+  const row = await db
+    .prepare(
+      `SELECT status FROM mail_log
+        WHERE sub = ? AND day >= ? AND day <= ? AND kind = ? AND status != 'failed'
+        LIMIT 1`,
+    )
+    .bind(sub, since, today, prefix)
+    .first<{ status: string }>();
+  return !!row;
+}
+
+async function mailAlreadySent(db: D1Database, sub: string, day: string, kind: string): Promise<boolean> {
+  const row = await db
+    .prepare('SELECT status FROM mail_log WHERE sub = ? AND day = ? AND kind = ?')
+    .bind(sub, day, kind)
+    .first<{ status: string }>();
+  return !!row && row.status !== 'failed';
+}
+
+/**
+ * Claims the right to send one mail, before sending it.
+ *
+ * Checking first and writing afterwards lost a race that real cron overlaps and
+ * double-clicks produce: four parallel runs each saw "not sent yet" and all four
+ * posted, which turned three briefings into twenty-two on a local run. The
+ * primary key on (sub, day, kind) makes this INSERT the lock — exactly one
+ * caller can create the row, and everyone else is told to stand down.
+ *
+ * A row already marked failed is claimable again, because a failed send is not
+ * a sent mail and the next hourly run must be free to retry it.
+ */
+async function claimMail(db: D1Database, m: { sub: string; day: string; kind: string; to: string }): Promise<boolean> {
+  const res = await db
+    .prepare(
+      `INSERT INTO mail_log (sub, day, kind, to_addr, subject, status, sent_at)
+       VALUES (?, ?, ?, ?, '', 'sending', ?)
+       ON CONFLICT(sub, day, kind) DO UPDATE SET
+         status = 'sending', sent_at = excluded.sent_at
+       WHERE mail_log.status = 'failed'`,
+    )
+    .bind(m.sub, m.day, m.kind, m.to, new Date().toISOString())
+    .run();
+  return Number((res as any)?.meta?.changes ?? 0) > 0;
+}
+
+async function logMail(
+  db: D1Database,
+  m: { sub: string; day: string; kind: string; to: string; subject: string; status: string; error?: string | null },
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO mail_log (sub, day, kind, to_addr, subject, status, error, sent_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(sub, day, kind) DO UPDATE SET
+         to_addr = excluded.to_addr, subject = excluded.subject,
+         status = excluded.status, error = excluded.error, sent_at = excluded.sent_at`,
+    )
+    .bind(m.sub, m.day, m.kind, m.to, m.subject, m.status, m.error || null, new Date().toISOString())
+    .run();
+}
+
+/**
+ * Sends one already-rendered mail through the configured provider and records
+ * the outcome. Unlike the outbox path this does not go through the notification
+ * queue: a digest is not an alert, and it should not clutter the bell.
+ *
+ * Returns the status so a caller can tell "sent" from "the key is missing".
+ */
+async function sendMail(
+  env: Env,
+  settings: Settings,
+  mail: { to: string; subject: string; html: string; text: string },
+  idempotencyKey?: string,
+): Promise<{ status: 'sent' | 'failed'; error: string | null }> {
+  if (!settings.notify.email) return { status: 'failed', error: 'email channel is off' };
+  if (!env.RESEND_API_KEY) return { status: 'failed', error: 'RESEND_API_KEY is not set on the Worker' };
+  try {
+    const from = settings.notify.fromEmail
+      ? `${settings.notify.fromName || 'ARS Solartech'} <${settings.notify.fromEmail}>`
+      : env.NOTIFY_FROM || 'ARS Solartech <onboarding@resend.dev>';
+    const res = await fetch(env.RESEND_URL || 'https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'content-type': 'application/json',
+        // Resend keeps this key for 24h. If a send times out but the provider
+        // had in fact accepted it, the retry gets the first result back
+        // instead of putting a second copy in someone's inbox.
+        ...(idempotencyKey ? { 'idempotency-key': idempotencyKey.slice(0, 256) } : {}),
+      },
+      body: JSON.stringify({
+        from,
+        to: [mail.to],
+        subject: mail.subject,
+        text: mail.text,
+        html: mail.html,
+        ...(settings.notify.replyTo ? { reply_to: settings.notify.replyTo } : {}),
+      }),
+    });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      return { status: 'failed', error: `provider ${res.status} ${detail.slice(0, 160)}`.trim() };
+    }
+    return { status: 'sent', error: null };
+  } catch (e) {
+    return { status: 'failed', error: String((e as Error)?.message || e) };
+  }
+}
+
+/**
+ * The morning briefing for everyone who has an address.
+ *
+ * Each person gets exactly one: their own work with a countdown on every step,
+ * their department's whole board (leadership gets every department), and one
+ * line per live order. Runs from the hourly cron and only fires once the local
+ * clock in the workspace timezone has reached the configured hour, so the same
+ * deploy works in any timezone.
+ */
+async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {}) {
+  const [settings, orders, stages, dispatches, users] = await Promise.all([
+    getSettings(db),
+    listOrderRows(db),
+    listStageRows(db),
+    listDispatchRows(db),
+    listUsers(db),
+  ]);
+  if (!settings.notify.email && !opts.force) {
+    return { skipped: 'email channel is off', sent: 0, failed: 0, people: 0, day: '' };
+  }
+  const roster = await deptRoster(db);
+  const zone = settings.notify.tz || 'Asia/Kolkata';
+  const { date: today, hour } = zonedNow(zone);
+  const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
+  const active = users.filter((u) => u.active && u.email);
+
+  const out = { skipped: '', sent: 0, failed: 0, people: active.length, day: today, hour, results: [] as any[] };
+  for (const u of active) {
+    const payload = buildDigest(u, enriched, settings, users, today);
+    if (!payload) continue;
+    if (!opts.force) {
+      // Claim first, then send. With force the operator is explicitly asking for
+      // a second copy, so the claim is skipped.
+      const claimed = await claimMail(db, { sub: u.sub, day: today, kind: 'digest', to: payload.to });
+      if (!claimed) {
+        out.results.push({ sub: u.sub, to: payload.to, status: 'already sent today', subject: payload.subject });
+        continue;
+      }
+    }
+    const r = await sendMail(env, settings, payload, `digest:${u.sub}:${today}`);
+    await logMail(db, {
+      sub: u.sub, day: today, kind: 'digest', to: payload.to,
+      subject: payload.subject, status: r.status, error: r.error,
+    });
+    if (r.status === 'sent') out.sent++;
+    else out.failed++;
+    out.results.push({ sub: u.sub, to: payload.to, status: r.status, error: r.error, subject: payload.subject, ...payload.summary });
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- the daily sweep
 /**
  * Works out who needs chasing today and raises exactly one alert per person per
@@ -1436,6 +1700,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
 
   const raised: { sub: string; kind: string; order: string; title: string; body: string; channel: string[] }[] = [];
   const queued: any[] = [];
+  let urgentSent = 0;
 
   for (const o of enriched) {
     if (o.status !== 'open' || o.live.rag === 'CLOSED') continue;
@@ -1472,14 +1737,42 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
 
     for (const t of targets) {
       if (!bySub.has(t.sub)) continue;
-      if (!opts.dryRun) {
-        const created = await raiseAlert(db, {
-          sub: t.sub, orderId: o.id, kind, title, body, dueOn: today, stage: stageKey,
-        });
-        if (!created) continue;
+      const created = opts.dryRun
+        ? true
+        : await raiseAlert(db, {
+            sub: t.sub, orderId: o.id, kind, title, body, dueOn: today, stage: stageKey,
+          });
+      // The bell is written before the mail decision and independently of it.
+      // These used to be one branch, so an alert that already existed for today
+      // (the hourly cron runs the sweep again) returned early and a mail that
+      // had failed to send could never be retried until tomorrow.
+      if (created) raised.push({ sub: t.sub, kind, order: o.id, title, body, channel: [] });
+
+      // Email is the scarce thing. An overdue stage is not news every morning:
+      // it is one mail when it slips and then at most one reminder a week,
+      // which is what urgentAlreadySent enforces. Nothing here fires twice for
+      // the same fact, and a failed send is always retried.
+      if (settings.notify.email && settings.notify.urgent && t.email) {
+        const mail = buildUrgentMail(t, title, body, o.id, settings, kind, days);
+        if (!mail) continue;
+        const urgentKind = `urgent:${stageKey}:${o.id}:${kind}`;
+        if (!opts.dryRun) {
+          // One claim per person per fact per reminder window. Asking the window
+          // first and claiming after would let two overlapping cron runs both
+          // answer "no mail yet" and both post.
+          const recently = await urgentAlreadySent(db, t.sub, stageKey, o.id, kind, today);
+          if (recently) continue;
+          const claimed = await claimMail(db, { sub: t.sub, day: today, kind: urgentKind, to: mail.to });
+          if (!claimed) continue;
+          const r = await sendMail(env, settings, mail, `urgent:${t.sub}:${today}:${stageKey}:${o.id}:${kind}`);
+          await logMail(db, {
+            sub: t.sub, day: today, kind: `urgent:${stageKey}:${o.id}:${kind}`,
+            to: mail.to, subject: mail.subject, status: r.status, error: r.error,
+          });
+          if (r.status === 'sent') urgentSent++;
+        }
       }
-      raised.push({ sub: t.sub, kind, order: o.id, title, body, channel: [] });
-      queued.push({ target: t, title, body, orderId: o.id });
+      if (created) queued.push({ target: t, title, body, orderId: o.id, kind });
     }
   }
 
@@ -1494,12 +1787,21 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
     const pending: Promise<unknown>[] = [];
     const ctx = { waitUntil: (p: Promise<unknown>) => pending.push(p) };
     for (const q of queued) {
-      delivered += await notifyUser({ env, executionCtx: ctx } as any, q.target, q.title, q.body, q.orderId);
+      // Email for alerts is handled above, once per day per reason. Letting the
+      // outbox send it too would mail the same person twice for one fact.
+      delivered += await notifyUser(
+        { env, executionCtx: ctx } as any,
+        q.target,
+        q.title,
+        q.body,
+        q.orderId,
+        { ...settings, notify: { ...settings.notify, email: false } },
+      );
     }
     if (pending.length) await Promise.allSettled(pending);
   }
 
-  return { today, orders: enriched.length, raised: raised.length, delivered, alerts: raised.slice(0, 40) };
+  return { today, orders: enriched.length, raised: raised.length, delivered, urgentMail: urgentSent, alerts: raised.slice(0, 40) };
 }
 
 app.post('/api/alerts/run', async (c) => {
@@ -1565,6 +1867,69 @@ app.get('/api/revision', async (c) => {
 });
 
 // Send one alert to yourself to prove the channels work.
+/**
+ * Send today's briefing now, to everybody or to one person, whatever the clock
+ * says. This is the button that makes the feature testable: nobody should have
+ * to wait until 09:00 tomorrow to find out whether their mail is broken.
+ */
+/**
+ * What the cron does, exposed as a route so it can be tested without waiting an
+ * hour. It honours the same rules: nothing if the briefing is off, nothing if
+ * this person already had theirs today.
+ */
+app.post('/api/digest/cron', async (c) => {
+  const denied = guard(c, 'settings');
+  if (denied) return denied;
+  const settings = await getSettings(c.env.DB);
+  const due = digestIsDue(settings);
+  if (!settings.notify.digest) return c.json({ ok: false, skipped: 'briefing is off' });
+  const result = await runDigest(c.env, c.env.DB);
+  return c.json({ ok: true, due, ...result });
+});
+
+app.post('/api/digest/run', async (c) => {
+  const denied = guard(c, 'settings');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const result = await runDigest(c.env, c.env.DB, { force: true });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'notify', null, 'digest',
+    `${result.sent} briefing(s) sent, ${result.failed} failed`);
+  return c.json({ ok: true, ...result });
+});
+
+/**
+ * The exact email one person would receive, rendered and returned as HTML
+ * instead of sent. Nothing leaves the building, so the layout can be checked
+ * without spending a real message or trusting that the provider is configured.
+ */
+app.get('/api/digest/preview', async (c) => {
+  const me: User = c.get('user');
+  const caps = c.get('caps') as Record<string, boolean>;
+  const wantSub = c.req.query('sub');
+  if (wantSub && wantSub !== me.sub && !caps.users) {
+    return c.json({ error: 'forbidden', message: 'You can only preview your own briefing' }, 403);
+  }
+  const [settings, orders, stages, dispatches, users] = await Promise.all([
+    getSettings(c.env.DB),
+    listOrderRows(c.env.DB),
+    listStageRows(c.env.DB),
+    listDispatchRows(c.env.DB),
+    listUsers(c.env.DB),
+  ]);
+  const roster = await deptRoster(c.env.DB);
+  const { date: today } = zonedNow(settings.notify.tz || 'Asia/Kolkata');
+  const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
+  const who = wantSub ? users.find((u) => u.sub === wantSub) : users.find((u) => u.sub === me.sub) || me;
+  if (!who) return c.json({ error: 'not_found' }, 404);
+  const payload = buildDigest(who, enriched, settings, users, today);
+  if (!payload) return c.json({ error: 'no_email', message: 'That account has no email address' }, 400);
+  if (c.req.query('format') === 'text') return c.text(payload.text);
+  if (c.req.query('format') === 'json') {
+    return c.json({ subject: payload.subject, to: payload.to, ...payload.summary, text: payload.text });
+  }
+  return new Response(payload.html, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+});
+
 /**
  * Try the failed sends again. Used after filling in a missing key or fixing a
  * phone number — the alert itself was never lost, only the delivery was.
@@ -2196,19 +2561,35 @@ export default {
   },
 
   /**
-   * The daily sweep. Wired in wrangler.jsonc as a cron trigger; if no trigger is
-   * configured the app still works, it just relies on someone pressing "Run now"
-   * in Settings. Every alert it raises is idempotent for the day.
+   * The hourly tick.
+   *
+   * It runs every hour rather than once a day for one reason: the workspace
+   * chooses its own timezone and send hour, and a fixed cron cannot be correct
+   * for every timezone. Each workspace therefore sends when its own local clock
+   * reaches its own hour, and the cron stays the same everywhere.
+   *
+   * Everything here is idempotent for the day: alerts are keyed per person per
+   * order per day, and the briefing is logged in mail_log before it is sent.
    */
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(
       (async () => {
         try {
           await ensureSchemaOnce(env.DB);
-          const result = await runAlertSweep(env, env.DB);
-          console.log('alert sweep', JSON.stringify({ cron: event.cron, ...result, alerts: undefined }));
+          const settings = await getSettings(env.DB);
+          const { due, date, hour } = digestIsDue(settings);
+
+          const sweep = await runAlertSweep(env, env.DB);
+          console.log('alert sweep', JSON.stringify({ cron: event.cron, ...sweep, alerts: undefined }));
+
+          if (due && settings.notify.digest) {
+            const digest = await runDigest(env, env.DB);
+            console.log('digest', JSON.stringify({ cron: event.cron, date, hour, ...digest, results: undefined }));
+          } else {
+            console.log('digest skipped', JSON.stringify({ cron: event.cron, date, hour, due, enabled: settings.notify.digest }));
+          }
         } catch (e) {
-          console.error('alert sweep failed', (e as Error)?.stack || e);
+          console.error('scheduled run failed', (e as Error)?.stack || e);
         }
       })(),
     );

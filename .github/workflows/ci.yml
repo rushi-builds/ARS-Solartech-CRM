@@ -41,3 +41,14 @@ jobs:
       # repaired by a cold start instead of failing every write forever.
       - name: Smoke-test live-sync counter safety
         run: npm run smoke:live-sync
+      # The briefing form is easy to break in a way no build catches: the card
+      # renders but Save reads field names that do not exist. This renders the
+      # real Settings screen, clicks Save, and checks what actually gets sent.
+      - name: Smoke-test the briefing settings UI
+        run: npm run smoke:digest-ui
+      # The mail rules are the promise that this CRM will not become another
+      # WhatsApp group: one briefing a day, one overdue mail per fact per week,
+      # never two copies from overlapping cron runs, and a failed send always
+      # retried. Each of those was a real bug; this keeps them fixed.
+      - name: Smoke-test the mail rules
+        run: npm run smoke:mail-rules

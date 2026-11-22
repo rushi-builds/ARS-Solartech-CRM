@@ -2058,6 +2058,10 @@ function viewSettings() {
     ...customAccess.map((r) => [r, r]),
   ];
   const nfy = s.notify || { email: false, whatsapp: false, webhook: '', escalate: 2 };
+  const DIGEST_ROLES = ['owner', 'admin', 'manager'];
+  const leadRoles = Array.isArray(nfy.leadership) && nfy.leadership.length ? nfy.leadership : DIGEST_ROLES;
+  const tzList = ['Asia/Kolkata', 'Asia/Dubai', 'Asia/Singapore', 'Europe/London', 'America/New_York', 'UTC'];
+  const tzNow = tzList.includes(nfy.tz) ? nfy.tz : 'Asia/Kolkata';
   const channels = (S.d.meta && S.d.meta.channels) || {};
   const outbox = S.d.notifications || [];
 
@@ -2217,7 +2221,43 @@ function viewSettings() {
         </tbody>
       </table>
     </div>
-  </div>`;
+  </div>
+    <div class="card" style="margin:0 18px 16px">
+      <div class="card-head"><div class="lead"><span class="head-ico">${icon('clock')}</span><div><p class="h-eyebrow">Email</p><h3>Morning briefing</h3></div></div><span class="hint">one mail a day</span></div>
+      <div class="form-grid">
+        <label class="check"><input type="checkbox" data-notify="digest" ${nfy.digest !== false ? 'checked' : ''} ${canEdit ? '' : 'disabled'} /> Send a daily briefing</label>
+        <label class="check"><input type="checkbox" data-notify="urgent" ${nfy.urgent !== false ? 'checked' : ''} ${canEdit ? '' : 'disabled'} /> Also mail the important stuff the moment it slips</label>
+        <label class="field"><span>Send at (local time)</span>
+          <input type="time" data-notify="digestAt" value="${esc(nfy.digestAt || '09:00')}" ${canEdit ? '' : 'disabled'} />
+        </label>
+        <label class="field"><span>Time zone</span>
+          <select data-notify="tz" ${canEdit ? '' : 'disabled'}>
+            ${[...new Set([tzNow, ...tzList])].map((z) => `<option value="${esc(z)}" ${z === tzNow ? 'selected' : ''}>${esc(z)}</option>`).join('')}
+          </select>
+        </label>
+        <label class="field"><span>From name</span>
+          <input type="text" maxlength="80" data-notify="fromName" value="${esc(nfy.fromName || 'ARS Solartech')}" ${canEdit ? '' : 'disabled'} />
+        </label>
+        <label class="field"><span>From address</span>
+          <input type="text" data-notify="fromEmail" value="${esc(nfy.fromEmail || '')}" placeholder="alerts@arssolartech.com" ${canEdit ? '' : 'disabled'} />
+        </label>
+        <label class="field"><span>Reply to (optional)</span>
+          <input type="text" data-notify="replyTo" value="${esc(nfy.replyTo || '')}" placeholder="you@arssolartech.com" ${canEdit ? '' : 'disabled'} />
+        </label>
+        <label class="field"><span>Company-wide view goes to</span>
+          <div class="inline" style="flex-wrap:wrap;gap:6px">
+            ${[['owner', 'Owner'], ['admin', 'Admin'], ['manager', 'Manager'], ['editor', 'Editor'], ['viewer', 'Viewer']]
+              .map(([r, label]) => `<label class="check"><input type="checkbox" data-lead="${r}" ${leadRoles.includes(r) ? 'checked' : ''} ${canEdit ? '' : 'disabled'} /> ${label}</label>`)
+              .join('')}
+          </div>
+        </label>
+      </div>
+      ${canEdit ? `<div class="inline" style="padding:0 0 4px">
+        <button class="btn ghost small" data-act="preview-digest">Preview my briefing</button>
+        <button class="btn ghost small" data-act="run-digest">Send now (test)</button>
+      </div>` : ''}
+      <p class="sub-line" style="margin:0">Everyone with an email gets their own work plus their department's board; the roles ticked above see every department. Gone at the chosen hour, once a day, never repeated — a skipped cron still catches up the same day.</p>
+    </div>`;
 }
 
 function numField(label, name, value, enabled, step) {
@@ -3333,16 +3373,40 @@ const ACTIONS = {
     } catch (e) { toast(e.message, 'err'); }
   },
   'save-alerts': async () => {
+    const val = (k) => (($(`[data-notify="${k}"]`) || {}).value || '').trim();
     const notify = {
       email: !!($('[data-notify="email"]') || {}).checked,
       whatsapp: !!($('[data-notify="whatsapp"]') || {}).checked,
-      webhook: (($('[data-notify="webhook"]') || {}).value || '').trim(),
-      escalate: Number((($('[data-notify="escalate"]') || {}).value)) || 2,
+      webhook: val('webhook'),
+      escalate: Number(val('escalate')) || 2,
+      digest: !!($('[data-notify="digest"]') || {}).checked,
+      urgent: !!($('[data-notify="urgent"]') || {}).checked,
+      digestAt: val('digestAt') || '09:00',
+      tz: val('tz') || 'Asia/Kolkata',
+      fromName: val('fromName') || 'ARS Solartech',
+      fromEmail: val('fromEmail'),
+      replyTo: val('replyTo'),
+      leadership: Array.from(document.querySelectorAll('[data-lead]'))
+        .filter((el) => el.checked).map((el) => el.getAttribute('data-lead')),
     };
     try {
       const res = await api('/api/settings', 'PUT', { ...S.d.settings, notify });
-      apply(res); render(); toast('Alert settings saved', 'ok');
+      apply(res); render();
+      const warn = (res && res.warnings) || [];
+      if (warn.length) toast(`Saved, with a change: ${warn[0]}`, 'err');
+      else toast('Alert settings saved', 'ok');
     } catch (e) { toast(e.message, 'err'); }
+  },
+  'preview-digest': async () => {
+    window.open('/api/digest/preview', '_blank', 'noopener');
+  },
+  'run-digest': async (el) => {
+    el.disabled = true;
+    try {
+      const res = await api('/api/digest/run', 'POST', {});
+      toast(res.failed ? `Sent ${res.sent}, failed ${res.failed} — check the outbox` : `Briefing sent to ${res.sent} ${res.sent === 1 ? 'person' : 'people'}`, res.failed ? 'err' : 'ok');
+      render();
+    } catch (e) { toast(e.message, 'err'); } finally { el.disabled = false; }
   },
   'run-sweep': async (el) => {
     el.disabled = true;
