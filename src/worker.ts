@@ -144,6 +144,9 @@ export interface Env {
   // alert and the in-app bell keeps working.
   RESEND_API_KEY?: string;
   NOTIFY_FROM?: string;
+  // Used only when Settings has no Reply-To of its own. Without an env fallback
+  // the secret an operator sets is silently ignored on every briefing.
+  REPLY_TO?: string;
   // Overridable so the same Worker can talk to a self-hosted email API or a
   // WhatsApp BSP gateway instead of the public ones, and so the delivery path
   // can be tested against a local mock.
@@ -1611,7 +1614,12 @@ async function sendMail(
         subject: mail.subject,
         text: mail.text,
         html: mail.html,
-        ...(settings.notify.replyTo ? { reply_to: settings.notify.replyTo } : {}),
+        // Settings first, then the Worker secret. A deployment that sets
+        // REPLY_TO but never opens Settings still gets a working reply path,
+        // which is the whole point of having the secret.
+        ...(settings.notify.replyTo || env.REPLY_TO
+          ? { reply_to: settings.notify.replyTo || env.REPLY_TO }
+          : {}),
       }),
     });
     if (!res.ok) {
