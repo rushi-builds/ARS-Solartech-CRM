@@ -30,3 +30,8 @@ jobs:
       # exist. This test loads the real page and fails if nothing renders.
       - name: Smoke-test the page boots
         run: npm run smoke:page
+      # Runs the Worker on a throwaway local D1 and proves the live-sync counter
+      # survives: triggers exist, writes bump it, and a deleted counter table is
+      # repaired by a cold start instead of failing every write forever.
+      - name: Smoke-test live-sync counter safety
+        run: npm run smoke:live-sync
