@@ -178,12 +178,74 @@ const ALTERS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_alerts_order ON alerts(order_id)`,
 ];
 
+// ---------------------------------------------------------------- live sync counter
+// The browser polls /api/revision every 20 seconds. The token used to be built
+// by COUNT(*)ing eleven tables, so its cost grew with the database: at a few
+// hundred orders it would read tens of thousands of rows per poll and exhaust
+// D1's daily read allowance. Instead, one row holds a counter and database
+// triggers bump it on every write, so a poll is always a single-row read.
+//
+// Two rules keep this safe, and both of them were learned the hard way:
+//
+//  1. The counter table is created before anything else in ensureSchema, on its
+//     own statement and before any trigger. A trigger whose UPDATE targets a
+//     missing table does not fail at creation — it fails on every later write to
+//     the table it watches. D1 drops triggers with the table they are attached
+//     to, but nothing drops a trigger when the table it *targets* disappears, so
+//     a missing counter row breaks order creation, notes, audit logging and
+//     sign-in at once, and the app cannot repair itself because repairing needs
+//     a write.
+//
+//  2. Every table whose contents reach the browser belongs here. If a write
+//     touches nothing in this list, the poll returns the same token and open
+//     tabs never notice the change.
+const REVISION_TABLES = [
+  'settings', 'orders', 'order_stages', 'dispatches', 'users', 'dept_people',
+  'access_requests', 'notifications', 'events', 'alerts', 'order_notes', 'order_tags',
+  // These reach the snapshot or a screen, so a change must wake the tabs:
+  'customers', 'attachments', 'saved_views', 'notification_reads',
+] as const;
+
+// Runs after ALTERS because some of these tables are created there, and a
+// trigger cannot be attached to a table that does not exist yet. The counter
+// table lives in DDL; only the triggers are here.
+const POST_DDL: string[] = REVISION_TABLES.flatMap((table) => [
+  `CREATE TRIGGER IF NOT EXISTS rev_${table}_ins AFTER INSERT ON ${table} BEGIN
+    UPDATE revision SET n = n + 1, updated_at = datetime('now') WHERE id = 1;
+  END`,
+  `CREATE TRIGGER IF NOT EXISTS rev_${table}_upd AFTER UPDATE ON ${table} BEGIN
+    UPDATE revision SET n = n + 1, updated_at = datetime('now') WHERE id = 1;
+  END`,
+  `CREATE TRIGGER IF NOT EXISTS rev_${table}_del AFTER DELETE ON ${table} BEGIN
+    UPDATE revision SET n = n + 1, updated_at = datetime('now') WHERE id = 1;
+  END`,
+]);
+
 let ready: Promise<void> | null = null;
 
 /** Creates the schema once per isolate; resolves immediately afterwards. */
 export function ensureSchema(db: D1Database): Promise<void> {
   if (!ready) {
     ready = (async () => {
+      // The counter table comes first, on its own, before any batch. Every one
+      // of the triggers writes to it, so if it is ever missing then every write
+      // to every watched table fails — including the writes that would rebuild
+      // the schema. Repairing it must not depend on a statement that can be
+      // rolled back by that same failure.
+      try {
+        await db
+          .prepare(
+            `CREATE TABLE IF NOT EXISTS revision (
+               id INTEGER PRIMARY KEY CHECK (id = 1),
+               n INTEGER NOT NULL DEFAULT 0,
+               updated_at TEXT
+             )`,
+          )
+          .run();
+        await db.prepare(`INSERT OR IGNORE INTO revision (id, n, updated_at) VALUES (1, 0, datetime('now'))`).run();
+      } catch (e) {
+        console.error('revision counter could not be created', e);
+      }
       await db.batch(DDL.map((sql) => db.prepare(sql)));
       for (const sql of ALTERS) {
         try {
@@ -192,6 +254,9 @@ export function ensureSchema(db: D1Database): Promise<void> {
           /* column already present on an older database */
         }
       }
+      // After ALTERS: every table the triggers reference now exists. Kept in
+      // one batch so it costs a single query against D1's per-invocation limit.
+      await db.batch(POST_DDL.map((sql) => db.prepare(sql)));
     })().catch((err) => {
       ready = null; // let a later request retry instead of caching the failure
       throw err;

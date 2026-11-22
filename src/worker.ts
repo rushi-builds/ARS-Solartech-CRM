@@ -682,52 +682,16 @@ async function notifyUser(c: any, target: User, title: string, body: string, ord
 
 // ---------------------------------------------------------------- live sync
 /**
- * Change token for the live-sync poll: eight tiny metadata reads (counts plus
- * the newest updated_at per table) and nothing else. It costs a fraction of a
- * full snapshot, so the browser can afford to poll it while idle. Anything a
+ * Change token for the live-sync poll. One row is read from `revision`, which
+ * database triggers bump on every write. That keeps a poll at a single row no
+ * matter how many orders, stages or audit events the database holds — the old
+ * version COUNT(*)ed eleven tables and its cost grew with the data. Anything a
  * per-row read would notice — a stage turning overdue at midnight — is handled
  * by the client re-checking the date it already has.
  */
 async function revisionToken(db: D1Database): Promise<string> {
-  const q = async (sql: string) => {
-    try {
-      return await db.prepare(sql).first<any>();
-    } catch {
-      return null;
-    }
-  };
-  const [settings, orders, stages, dispatches, users, people, requests, notifications, events, alerts, notes, tags] = await Promise.all([
-    q('SELECT updated_at FROM settings WHERE id = 1'),
-    q('SELECT COUNT(*) AS n, MAX(updated_at) AS at FROM orders'),
-    q('SELECT COUNT(*) AS n, MAX(updated_at) AS at FROM order_stages'),
-    q('SELECT COUNT(*) AS n, MAX(COALESCE(updated_at, created_at)) AS at FROM dispatches'),
-    q('SELECT COUNT(*) AS n, MAX(updated_at) AS at FROM users'),
-    q('SELECT COUNT(*) AS n, MAX(created_at) AS at FROM dept_people'),
-    q("SELECT COUNT(*) AS n, MAX(COALESCE(decided_at, created_at)) AS at FROM access_requests"),
-    // Alerts land in the bell (task assigned, escalation sent, test alert) and
-    // no event row is written for some of them, so the outbox is its own line.
-    q('SELECT COUNT(*) AS n, MAX(at) AS at FROM notifications'),
-    q('SELECT COUNT(*) AS n, MAX(id) AS at FROM events'),
-    q('SELECT COUNT(*) AS n, MAX(created_at) AS at FROM alerts'),
-    q('SELECT COUNT(*) AS n, MAX(created_at) AS at FROM order_notes'),
-    q('SELECT COUNT(*) AS n, MAX(added_at) AS at FROM order_tags'),
-  ]);
-  return [
-    settings?.updated_at || '',
-    orders?.n ?? 0, orders?.at || '',
-    stages?.n ?? 0, stages?.at || '',
-    dispatches?.n ?? 0, dispatches?.at || '',
-    users?.n ?? 0, users?.at || '',
-    people?.n ?? 0, people?.at || '',
-    requests?.n ?? 0, requests?.at || '',
-    notifications?.n ?? 0, notifications?.at || '',
-    events?.n ?? 0, events?.at || '',
-    // Comments and tags are conversation, not bookkeeping — but they still
-    // change what the screen should show, so they belong in the token.
-    alerts?.n ?? 0, alerts?.at || '',
-    notes?.n ?? 0, notes?.at || '',
-    tags?.n ?? 0, tags?.at || '',
-  ].join('|');
+  const row = await db.prepare('SELECT n FROM revision WHERE id = 1').first<{ n: number }>();
+  return String(row?.n ?? 0);
 }
 
 async function snapshot(c: any) {
@@ -1593,6 +1557,10 @@ app.post('/api/escalations/run', async (c) => {
 // Light poll target for the live-sync client (see revisionToken above).
 app.get('/api/revision', async (c) => {
   const me: User = c.get('user');
+  // A cold start on a fresh database reaches this poll before anything else has
+  // created the schema, so make sure it exists here too. revisionToken used to
+  // answer 500 on that first poll.
+  await ensureSchemaOnce(c.env.DB);
   return c.json({ token: await revisionToken(c.env.DB), today: todayISO(), sub: me.sub });
 });
 
