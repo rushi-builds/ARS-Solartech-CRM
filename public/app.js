@@ -3771,4 +3771,4 @@ async function boot() {
   startSync();
 }
 
-if (typeof window !== 'undefined' && document.getElementById('app')) boot();
+if (typeof window !== 'undefined' && document.getElementById('shell')) boot();

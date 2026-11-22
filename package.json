@@ -7,13 +7,15 @@
     "build": "node build.mjs",
     "dev": "wrangler dev --config wrangler.dev.jsonc --port 8787",
     "db:local": "wrangler d1 execute DB --local --config wrangler.dev.jsonc --file=schema.sql",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy",
+    "smoke:page": "node scripts/smoke-page.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
+    "jsdom": "^25.0.1",
     "wrangler": "^4.165.0"
   }
 }
