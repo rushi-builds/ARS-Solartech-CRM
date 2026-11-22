@@ -25,3 +25,8 @@ jobs:
           fi
       - name: Sanity-check the SPA syntax
         run: node --check public/app.js
+      # Catches the bug that shipped a blank page: every other check passed
+      # while boot() never ran, because it guarded on an element that does not
+      # exist. This test loads the real page and fails if nothing renders.
+      - name: Smoke-test the page boots
+        run: npm run smoke:page
