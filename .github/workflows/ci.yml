@@ -52,3 +52,9 @@ jobs:
       # retried. Each of those was a real bug; this keeps them fixed.
       - name: Smoke-test the mail rules
         run: npm run smoke:mail-rules
+      # The cron runs 24 times a day now so every workspace can pick its own
+      # hour. This proves the inbox does not grow with it: a full day of ticks
+      # sends one briefing each and nothing more, with the briefing before
+      # anything urgent.
+      - name: Smoke-test a full day of cron ticks
+        run: npm run smoke:mail-day

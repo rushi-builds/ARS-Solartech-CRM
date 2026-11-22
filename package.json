@@ -12,7 +12,8 @@
     "smoke:live-sync": "node scripts/smoke-live-sync.mjs",
     "check:cross-platform": "node scripts/check-cross-platform.mjs",
     "smoke:digest-ui": "node scripts/smoke-digest-ui.mjs",
-    "smoke:mail-rules": "node scripts/smoke-mail-rules.mjs"
+    "smoke:mail-rules": "node scripts/smoke-mail-rules.mjs",
+    "smoke:mail-day": "node scripts/smoke-mail-day.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"

@@ -195,9 +195,22 @@ try {
     api('/api/digest/cron', { method: 'POST', headers: JSONH, body: '{}' }, cookie)));
   check(delivered.length === 3, `six simultaneous runs still sent 3 mails (got ${delivered.length})`);
 
-  /* ── 4. one overdue mail, and it is not repeated the same day ───── */
+  /* ── 3b. nothing urgent before the day's briefing ───────────────
+     One morning mail. While the briefing has not gone out yet, the sweep must
+     not post an "Overdue" note about a step the briefing is about to list.  */
   await dbCmd('DELETE FROM mail_log');
   await dbCmd('DELETE FROM alerts');
+  delivered = [];
+  const early = await api('/api/alerts/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+  check(early.json?.urgentMail === 0, `no urgent mail before the briefing (sent ${early.json?.urgentMail})`);
+
+  /* ── 4. one overdue mail, and it is not repeated the same day ─────
+     The rule is that the briefing comes first: while it is the day's first
+     mail, a separate overdue mail would be the second envelope about the same
+     late step. So the briefing is sent, and only then is the sweep asked.   */
+  await dbCmd('DELETE FROM mail_log');
+  await dbCmd('DELETE FROM alerts');
+  await api('/api/digest/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
   delivered = [];
   await api('/api/alerts/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
   const urgent = delivered.filter((m) => /^Overdue/.test(m.subject));
@@ -216,6 +229,7 @@ try {
   await dbCmd("UPDATE mail_log SET status = 'failed' WHERE kind LIKE 'urgent:%'");
   delivered = [];
   const retry = await api('/api/alerts/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+  void retry;
   check(retry.json?.urgentMail === 2, `a failed urgent mail is retried on the next sweep (sent ${retry.json?.urgentMail})`);
 
   /* ── 6. the reminder window: silent for 7 days, then one more ───── */

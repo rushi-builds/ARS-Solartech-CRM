@@ -1479,6 +1479,19 @@ app.post('/api/import', async (c) => {
 
 
 // ---------------------------------------------------------------- mail log
+/**
+ * Did this person already get today's briefing?
+ *
+ * Used to keep the two kinds of mail from stacking. If the briefing is in the
+ * inbox it has already listed every late step by name, so a separate "Overdue"
+ * mail a minute later is the second envelope of the same morning. Holding the
+ * urgent mail until the briefing has gone means the day starts with one mail,
+ * and anything that slips after that still gets its own.
+ */
+async function briefedToday(db: D1Database, sub: string, day: string): Promise<boolean> {
+  return mailAlreadySent(db, sub, day, 'digest');
+}
+
 /** Days between reminders, so a 20-day-late stage is not mailed every morning. */
 const URGENT_REMIND_DAYS = 7;
 
@@ -1756,6 +1769,9 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
         const mail = buildUrgentMail(t, title, body, o.id, settings, kind, days);
         if (!mail) continue;
         const urgentKind = `urgent:${stageKey}:${o.id}:${kind}`;
+        // Wait for the briefing. It lists the same late step, so posting both
+        // means two mails about one fact before the day has started.
+        if (kind === 'overdue' && !opts.dryRun && !(await briefedToday(db, t.sub, today))) continue;
         if (!opts.dryRun) {
           // One claim per person per fact per reminder window. Asking the window
           // first and claiming after would let two overlapping cron runs both
