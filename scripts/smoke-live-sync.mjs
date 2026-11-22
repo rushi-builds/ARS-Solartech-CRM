@@ -7,50 +7,144 @@
  * This exists because the counter shipped once with the table created in the
  * same batch as its triggers — a state where any failure leaves 48 triggers
  * pointing at a missing table and the app cannot recover.
+ *
+ * It runs on Windows, macOS and Linux. That is why it never calls `npx` (a shell
+ * shim on Windows, which needs `npx.cmd` + shell quoting) and never uses
+ * `process.kill(-pid)` (POSIX process groups do not exist on Windows, so a
+ * detached `wrangler dev` would survive and hold the port). Wrangler is started
+ * through `node` and its own CLI entry point, and stopped through its tree.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const require = createRequire(import.meta.url);
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const WIN = process.platform === 'win32';
+
+// Wrangler's real entry point. Calling it with the running node binary means no
+// shell, no `.cmd` shim and no quoting differences between platforms.
+const WRANGLER = join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
+const NODE = process.execPath;
 
 const PORT = 8799;
 const BASE = `http://127.0.0.1:${PORT}`;
 const CONFIG = 'wrangler.dev.jsonc';
-const D1_ARGS = ['wrangler', 'd1', 'execute', 'ars-oms-local', '--local', '--config', CONFIG];
 
 let failed = 0;
 const ok = (label, extra = '') => console.log(`  ok   ${label}${extra ? '  ' + extra : ''}`);
-const bad = (label, detail) => { failed++; console.error(`  FAIL ${label}${detail ? '  ' + detail : ''}`); };
+const bad = (label, detail) => {
+  failed++;
+  console.error(`  FAIL ${label}${detail ? '  ' + detail : ''}`);
+};
 
+/** Runs one D1 statement against the local database and returns the first row. */
 function sql(command) {
-  const r = spawnSync('npx', [...D1_ARGS, '--command', command, '--json'], { encoding: 'utf8' });
+  const r = spawnSync(NODE, [WRANGLER, 'd1', 'execute', 'ars-oms-local', '--local', '--config', CONFIG, '--command', command, '--json'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    // Windows needs this to resolve the node binary path consistently; it is a
+    // no-op on POSIX.
+    shell: false,
+  });
+  const text = String(r.stdout || '');
+  // Wrangler prints warnings (sometimes coloured, sometimes containing their own
+  // brackets like "[warn]") before the JSON on some platforms, so the payload is
+  // located by finding the last '[' that actually starts a parseable array —
+  // not the first bracket in the output and not assuming a clean stdout.
+  const tryParse = (from) => {
+    const start = text.lastIndexOf('[', from);
+    if (start === -1) return null;
+    try {
+      return JSON.parse(text.slice(start));
+    } catch {
+      return null;
+    }
+  };
+  let parsed = null;
+  // Wrangler's --json output is an array of result sets and is the last thing
+  // printed, so walk back from the end until a candidate parses.
+  for (let at = text.length; at > 0 && !parsed; ) {
+    parsed = tryParse(at - 1);
+    if (parsed) break;
+    at = text.lastIndexOf('[', at - 2);
+    if (at === -1) break;
+  }
+  if (!parsed) {
+    return { results: [], error: (text + String(r.stderr || '')).slice(0, 300) };
+  }
+  return parsed[0] || { results: [] };
+}
+
+const firstRow = (command) => sql(command)?.results?.[0];
+
+/** Waits until something answers on the port, or throws. */
+async function waitForServer(tries = 90) {
+  for (let i = 0; i < tries; i++) {
+    try {
+      const res = await fetch(`${BASE}/healthz`);
+      if (res.status < 500) return res;
+    } catch {
+      /* not listening yet */
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`nothing answered on ${BASE}`);
+}
+
+/**
+ * Stops a child and everything it started.
+ *
+ * `wrangler dev` spawns workerd as a grandchild, and the local server only stops
+ * when the whole tree stops. POSIX uses the process group (which is why the
+ * child is spawned detached there); Windows has no process groups, so taskkill
+ * /T walks the tree instead.
+ */
+function stopTree(child) {
+  if (!child || child.pid === undefined) return;
+  if (WIN) {
+    spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    return;
+  }
   try {
-    return JSON.parse(r.stdout)[0];
+    process.kill(-child.pid, 'SIGKILL');
   } catch {
-    return { results: [], error: (r.stdout + r.stderr).slice(0, 300) };
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      /* already gone */
+    }
   }
 }
 
-const waitFor = async (url, tries = 60) => {
-  for (let i = 0; i < tries; i++) {
+function startServer() {
+  return spawn(NODE, [WRANGLER, 'dev', '--config', CONFIG, '--port', String(PORT), '--ip', '127.0.0.1'], {
+    cwd: ROOT,
+    stdio: 'ignore',
+    // A new process group on POSIX so stopTree can kill workerd with it.
+    // On Windows a detached child would open its own console window, so it is
+    // left attached and taskkill /T does the work.
+    detached: !WIN,
+  });
+}
+
+/** Waits for the port to be free before starting another server on it. */
+async function waitForPortFree(seconds = 20) {
+  for (let i = 0; i < seconds * 2; i++) {
     try {
-      const res = await fetch(url);
-      if (res.status < 500) return res;
-    } catch { /* not up yet */ }
+      await fetch(`${BASE}/healthz`, { signal: AbortSignal.timeout(700) });
+    } catch {
+      return true; // nothing answered: the port is ours to take
+    }
     await new Promise((r) => setTimeout(r, 500));
   }
-  throw new Error('server did not start');
-};
-
-const server = spawn('npx', ['wrangler', 'dev', '--config', CONFIG, '--port', String(PORT), '--ip', '127.0.0.1'], {
-  stdio: 'ignore',
-  detached: true,
-});
-
-function killGroup(child) {
-  try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ }
+  return false;
 }
 
 let cookie = '';
-const call = async (method, path, body) => {
+async function call(method, path, body) {
   const res = await fetch(BASE + path, {
     method,
     headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
@@ -59,15 +153,23 @@ const call = async (method, path, body) => {
   const setCookie = res.headers.getSetCookie?.() || [];
   if (setCookie.length) cookie = setCookie.map((c) => c.split(';')[0]).join('; ');
   let json = {};
-  try { json = await res.json(); } catch { /* empty */ }
+  try {
+    json = await res.json();
+  } catch {
+    /* empty body */
+  }
   return { status: res.status, json };
-};
+}
 const token = async () => (await call('GET', '/api/revision')).json.token;
+
+let server = null;
 
 try {
   // A throwaway database per run, so the test never depends on leftover state.
-  rmSync('.wrangler/state/v3/d1', { recursive: true, force: true });
-  const health = await waitFor(`${BASE}/healthz`);
+  rmSync(join(ROOT, '.wrangler', 'state', 'v3', 'd1'), { recursive: true, force: true });
+
+  server = startServer();
+  const health = await waitForServer();
   if (health.status === 200) ok('cold start creates the schema');
   else bad('cold start creates the schema', `HTTP ${health.status}`);
 
@@ -77,13 +179,13 @@ try {
   if (anonPoll.status === 401) ok('/api/revision answers 401, not 500, before sign-in');
   else bad('/api/revision answers 401, not 500, before sign-in', `HTTP ${anonPoll.status}`);
 
-  const triggers = sql(`SELECT COUNT(*) n FROM sqlite_master WHERE type='trigger' AND name LIKE 'rev_%'`).results?.[0]?.n;
-  const watched = sql(`SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf%'`).results?.[0]?.n;
+  const triggers = firstRow(`SELECT COUNT(*) n FROM sqlite_master WHERE type='trigger' AND name LIKE 'rev_%'`)?.n;
   if (triggers === 48) ok('48 triggers created', '(16 tables x 3)');
   else bad('48 triggers created', `got ${triggers}, expected 48`);
 
   const settings = await call('POST', '/api/auth/setup', { email: 'owner@test.local', password: 'TestPass123!', name: 'Test' });
-  if (settings.status === 200) ok('owner account created'); else bad('owner account created', `HTTP ${settings.status}`);
+  if (settings.status === 200) ok('owner account created');
+  else bad('owner account created', `HTTP ${settings.status}`);
 
   const firstPoll = await call('GET', '/api/revision');
   if (firstPoll.status === 200) ok('/api/revision works on a fresh database', `token=${firstPoll.json.token}`);
@@ -111,47 +213,48 @@ try {
   // Now break it on purpose the way a bad migration would, and require recovery.
   sql('DROP TABLE revision');
   const broken = await call('GET', '/api/revision');
-  if (broken.status === 500) ok('missing counter table is detected', '(500 as expected before repair)');
-  else ok('missing counter table is detected', `(HTTP ${broken.status})`);
+  if (broken.status === 500) ok('a missing counter table is detected', '(500 before the cold start repairs it)');
+  else bad('a missing counter table is detected', `expected 500 in the damaged isolate, got ${broken.status}`);
 
   // A cold start must repair it: the fresh isolate re-runs the schema and the
   // counter table comes back before any trigger can fire.
-  //
-  // Restarting wrangler is the only way to get a cold start here, and the port
-  // is not released instantly, so the relaunch is retried rather than assumed.
-  killGroup(server);
-  await new Promise((r) => setTimeout(r, 5000));
+  stopTree(server);
+  server = null;
+  if (!(await waitForPortFree())) bad('the old server released the port', `port ${PORT} still answering`);
 
   let repaired = false;
   for (let attempt = 0; attempt < 3 && !repaired; attempt++) {
-    const server2 = spawn('npx', ['wrangler', 'dev', '--config', CONFIG, '--port', String(PORT), '--ip', '127.0.0.1'], {
-      stdio: 'ignore', detached: true,
-    });
-    try {
-      // Poll until this isolate has rebuilt the table, then write for real.
-      for (let i = 0; i < 60; i++) {
-        try {
-          await fetch(`${BASE}/healthz`);
-          const n = sql("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='revision'").results?.[0]?.n;
-          if (n === 1) { repaired = true; break; }
-        } catch { /* port still held or still booting */ }
-        await new Promise((r) => setTimeout(r, 500));
+    server = startServer();
+    for (let i = 0; i < 60; i++) {
+      try {
+        await fetch(`${BASE}/healthz`);
+        if (firstRow(`SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='revision'`)?.n === 1) {
+          repaired = true;
+          break;
+        }
+      } catch {
+        /* still booting */
       }
-      if (repaired) {
-        const healed = await call('POST', '/api/orders', { customer: 'Healed Co', conf_date: '2026-11-06' });
-        if (healed.status === 200) ok('a cold start repairs a deleted counter table');
-        else bad('a cold start repairs a deleted counter table', `HTTP ${healed.status} ${JSON.stringify(healed.json).slice(0, 160)}`);
-      }
-    } finally {
-      killGroup(server2);
-      await new Promise((r) => setTimeout(r, 2500));
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    if (!repaired) {
+      stopTree(server);
+      server = null;
+      await waitForPortFree();
     }
   }
-  if (!repaired) bad('a cold start repairs a deleted counter table', 'the counter table never came back');
+
+  if (repaired) {
+    const healed = await call('POST', '/api/orders', { customer: 'Healed Co', conf_date: '2026-11-06' });
+    if (healed.status === 200) ok('a cold start repairs a deleted counter table');
+    else bad('a cold start repairs a deleted counter table', `HTTP ${healed.status} ${JSON.stringify(healed.json).slice(0, 160)}`);
+  } else {
+    bad('a cold start repairs a deleted counter table', 'the counter table never came back');
+  }
 } catch (e) {
   bad('test harness', String(e?.message || e));
 } finally {
-  killGroup(server);
+  stopTree(server);
 }
 
 if (failed) {
