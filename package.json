@@ -20,7 +20,9 @@
     "smoke:presence": "node scripts/smoke-presence.mjs",
     "smoke:sync-stuck": "node scripts/smoke-sync-stuck.mjs",
     "smoke:dialog-exit": "node scripts/smoke-dialog-exit.mjs",
-    "smoke:no-jank": "node scripts/smoke-no-jank.mjs"
+    "smoke:no-jank": "node scripts/smoke-no-jank.mjs",
+    "smoke:asset-cache": "node scripts/smoke-asset-cache.mjs",
+    "verify:deploy": "node scripts/verify-deploy.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"

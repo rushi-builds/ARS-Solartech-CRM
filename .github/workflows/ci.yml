@@ -44,6 +44,10 @@ jobs:
       # focus, reset scroll and threw away the hit-test cache.
       - name: Smoke-test a refresh does not rebuild the screen
         run: npm run smoke:no-jank
+      # Four deploys landed and the browser kept running the old app.js. This
+      # asserts the deployed HTML asks for a URL that changes with the file.
+      - name: Smoke-test the deploy can reach the screen
+        run: npm run smoke:asset-cache
       # Guards the helpers the smoke test needs on Windows: no npx, a tree kill
       # that works without POSIX process groups, no detached child, and JSON
       # parsing that tolerates warnings. CI is Linux, so without this a
