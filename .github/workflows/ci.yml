@@ -36,6 +36,10 @@ jobs:
       # against a fetch that never settles.
       - name: Smoke-test the sync loop cannot stick
         run: npm run smoke:sync-stuck
+      # Every dialog needs an exit a mouse can reach. The palette had three
+      # (Esc, Cmd-K, backdrop) and all three were invisible.
+      - name: Smoke-test every dialog can be closed with a pointer
+        run: npm run smoke:dialog-exit
       # Guards the helpers the smoke test needs on Windows: no npx, a tree kill
       # that works without POSIX process groups, no detached child, and JSON
       # parsing that tolerates warnings. CI is Linux, so without this a
