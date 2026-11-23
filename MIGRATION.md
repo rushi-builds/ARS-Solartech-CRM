@@ -140,6 +140,44 @@ Write the five numbers down, and keep the `.sql` file somewhere real — not a
 downloads folder that gets cleared. Until Step 4 passes, it is the only copy of
 the business data outside Cloudflare.
 
+### Take the secrets out too, now — the old Worker is about to be deleted
+
+Secrets are **not** in the export and **not** account-wide. Step 4 deletes the
+old Worker, and with it the old secrets. If the values are not written down
+before that, they are gone, and a Resend API key can only be replaced by logging
+into Resend and making a new one.
+
+```bash
+CLOUDFLARE_ACCOUNT_ID="$KTM" npx wrangler secret list ars-solartech-crm
+```
+
+That prints **names only**, never values — Cloudflare does not return a secret's
+value, not even to the account owner. So for each name it prints, ask the owner
+for the value, or fetch it from the service that issued it (Resend → API Keys →
+create a new one). Store them somewhere safe, not in chat.
+
+Two facts that make this less alarming than it sounds:
+
+- `RESEND_API_KEY` **missing** does not break the app or send anything wrong. The
+  send path checks for it and fails with a recorded `failed` row and a clear
+  error (`RESEND_API_KEY is not set on the Worker`), which is visible in
+  Settings and in `mail_log`.
+- if the list is **empty**, mail was never switched on — the sending domain was
+  still unverified. That is the expected state today, and it means the migration
+  cannot lose a mail credential because there is none.
+
+### One setting travels in the database, and it matters
+
+`settings.notify.digest` — the morning briefing on/off switch — is a row in the
+same database. So whatever the old app had, the new app will have. If the
+briefing was **on**, the new Worker starts sending on its own first cron tick
+after deploy.
+
+That is not a reason to change anything here; it is the reason Step 4b deletes the
+old Worker in the same session. If a completely quiet window is wanted, turn the
+briefing **off in the old app** before the export, and switch it back on in the
+new app after Step 5.
+
 ---
 
 ## Step 3 — Create the database in the new account, and import
@@ -214,11 +252,7 @@ The Durable Object migration (`v1`) applies on its own. If it asks, accept —
 `new_sqlite_classes` is the only kind the free plan allows.
 
 Secrets do not travel with a deployment and are not account-wide. Set the ones
-the old Worker had:
-
-```bash
-npx wrangler secret list ars-solartech-crm
-```
+written down in Step 2:
 
 ```bash
 npx wrangler secret put RESEND_API_KEY
@@ -227,6 +261,15 @@ npx wrangler secret put REPLY_TO
 ```
 
 `REPLY_TO` is not optional — without it a reply to a briefing goes nowhere.
+
+If Step 2 found no secrets, set none now. Mail stays off, the app works, and the
+only consequence is no briefings — which is exactly today's state. Adding a
+`NOTIFY_FROM` with no key behind it does nothing except invite a failed send
+later.
+
+Do not invent a `NOTIFY_FROM`. It must be an address on a domain that is
+**verified in Resend**, and no domain is verified yet. Leave it unset until that
+is decided (`DEPLOY.md`, Step 2).
 
 **Verify, all three:**
 
