@@ -68,29 +68,85 @@ not hours later. Step 4 handles this.
 
 ---
 
-## Step 1 — Pick the account, and write its ID down
+## Step 1 — Prove the new account is reachable, then copy its ID
 
-The dashboard shows **two** accounts under the same login:
+Two things have to be true before any data moves: the account exists, and the
+identity running `wrangler` is a member of it. Both are checked here, because a
+wrong or incomplete account ID fails later in a confusing way:
 
 ```
-ARS Solartech
-Enquiry.arssolartech@gmail.com's Account
+Could not route to /client/v4/accounts/<id>/d1/database,
+perhaps your object identifier is invalid? [code: 7003]
 ```
 
-Pick **one**. Get its ID from the dashboard — account → **Account ID** in the
-right-hand panel — or:
+That message means one of two things, and it does not say which: the ID has a
+typo, or that identity is not a member of the account the ID belongs to.
+
+### 1a. Copy the ID properly, not by reading a screenshot
+
+An account ID is **exactly 32 lowercase hex characters**. Read off an image, one
+character goes missing and the result is an ID that looks plausible and routes
+nowhere. Copy it from the dashboard's copy control, or from the command output —
+never retyped by hand, never from a screenshot.
 
 ```bash
+CLOUDFLARE_ACCOUNT_ID="$ARS" npx wrangler whoami
+```
+
+Use the `--json` form when in doubt, and read the id you actually copied:
+
+```bash
+CLOUDFLARE_ACCOUNT_ID="$ARS" npx wrangler whoami --json
+```
+
+Check the length before believing it:
+
+```bash
+echo -n "$ARS" | wc -c
+#    32
+```
+
+### 1b. `wrangler whoami` does not list every account
+
+It lists **the accounts this login is a member of**. An account that exists but
+was never shared with this login will not appear at all — not because it is
+missing, but because this identity cannot see it.
+
+So an account absent from `wrangler whoami` is a **membership question**, not a
+typo question. Fix it in the dashboard, as the owner of the new account:
+
+```
+dash.cloudflare.com → ARS account → Manage Account → Members → Invite members
+→ the email this machine's wrangler is logged in as → Administrator
+```
+
+Then, on this machine:
+
+```bash
+npx wrangler logout
+npx wrangler login
 npx wrangler whoami
+#    the ARS account must appear, by name
 ```
 
-Write it down. Below, it is called `$ARS`.
+Confirm the name **and** the id, not one of them:
 
 ```bash
-export ARS="<paste the Account ID here>"
+CLOUDFLARE_ACCOUNT_ID="$ARS" npx wrangler whoami
+#    Account Name: ARS Solartech      ← the name you expect
+#    (no error)                       ← the id is one this login can reach
 ```
 
-Do not proceed with a half-used second account and a third one created later.
+An error here means Step 1b is not finished. Do not go on to Step 2 with an
+account you cannot reach: nothing in Step 3 works, and Step 4 would deploy into
+whatever account happened to be reachable instead.
+
+### 1c. Do not "normalise" a suspicious id
+
+If the id is 31 characters or 33, it is wrong. Do not pad it, do not drop a
+character, do not re-register the account, and do not pick a different account
+because it happens to be reachable. Go back to the dashboard and copy it again.
+
 Two accounts with half the pieces in each is the hardest state to recover from.
 
 ---
