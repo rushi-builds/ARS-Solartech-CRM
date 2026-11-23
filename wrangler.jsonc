@@ -30,7 +30,7 @@
     {
       "binding": "DB",
       "database_name": "ars-solartech-crm",
-      "database_id": "035d8591-07eb-459d-ba58-8774269410e9"
+      "database_id": "c1b5cb12-e071-4918-bbcf-9441803a46b2"
     }
   ],
   // Hourly. The sweep and the daily briefing both decide for themselves whether
