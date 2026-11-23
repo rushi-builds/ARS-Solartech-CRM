@@ -218,6 +218,24 @@ app.use('*', async (c, next) => {
   if (new URL(c.req.url).protocol === 'https:' && !h.has('Strict-Transport-Security')) {
     h.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
+  // Cache only the two files that carry a fingerprint in their URL (build.mjs
+  // appends ?v=<hash>), and cache them hard: a changed file always arrives
+  // under a changed URL, so the old copy can never be the one served. Everything
+  // else - the HTML, /api/*, the health probe - stays fresh, and in particular
+  // the HTML must never be cached, because that is what points at the hashes.
+  //
+  // `no-cache` rather than `no-store` for the uncached set: the browser may keep
+  // a copy but has to revalidate, which costs one conditional request and saves
+  // the whole document.
+  const path = new URL(c.req.url).pathname;
+  if (!h.has('Cache-Control')) {
+    h.set(
+      'Cache-Control',
+      /\/(app\.js|styles\.css)$/.test(path) && c.req.query('v')
+        ? 'public, max-age=31536000, immutable'
+        : 'no-cache',
+    );
+  }
   // This is an internal tool behind a sign-in, not a website. It should never be
   // in a search result: a customer looking up "ARS Solartech" finding a login
   // screen instead of the real site is both confusing and free reconnaissance.
@@ -227,6 +245,14 @@ app.use('*', async (c, next) => {
   const type = h.get('Content-Type') || '';
   if (type.includes('text/html') && !h.has('X-Robots-Tag')) {
     h.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+  }
+  // Say what these files actually are. Without an explicit charset a browser is
+  // free to guess, and the guess is not always UTF-8 - the em dashes and the
+  // rupee sign came back through a Latin-1 lens, which reads as mojibake in the
+  // middle of otherwise correct English. Coding the charset, not hoping for it.
+  const low = type.toLowerCase();
+  if ((low.startsWith('text/') || low.startsWith('application/javascript')) && !low.includes('charset=')) {
+    h.set('Content-Type', `${type}; charset=utf-8`);
   }
   // A WebSocket handshake must keep the socket attached to its 101. Rebuilding
   // that Response drops the `webSocket` property, and the constructor then
