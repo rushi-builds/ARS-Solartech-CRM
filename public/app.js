@@ -82,11 +82,53 @@ const SYNC = {
   busyUntil: 0,       // quiet window after our own mutation
   pending: false,     // a change was found while we were busy
   inflight: false,
+  // When the current pull began. `inflight` alone is a promise to be honest
+  // forever; this is the independent clock that notices when it was not.
+  startedAt: 0,
+  ctl: null,          // aborts the in-flight pull when it must not be trusted
   timer: 0,
+  watch: 0,           // repaint/heal interval, independent of the poll loop
   lastSync: 0,
   lastError: null,
   applySeq: 0,        // bumped on every applied payload, to spot stale pulls
 };
+
+/**
+ * A pull that has been in flight longer than this is treated as dead and
+ * aborted, whatever its promise is doing. The fetch has its own 5s abort, so
+ * this only fires when something below fetch misbehaves — a stalled body read,
+ * a wrapped promise that never settles — and its job is to make "stuck" a state
+ * the app can leave on its own rather than one only a reload fixes.
+ */
+const SYNC_STUCK_MS = 6000;
+
+/**
+ * How long a screen may go without a successful sync before the chip stops
+ * reporting an age and reports that it is stale. Two missed polls at the
+ * at-rest interval: long enough that a slow network is not accused of being
+ * broken, short enough that a genuinely stopped loop is visible while the
+ * person is still looking at the screen.
+ */
+const STALE_AFTER_MS = 45000;
+
+/** True when the in-flight pull is older than SYNC_STUCK_MS. */
+function syncStuck() {
+  return SYNC.inflight && SYNC.startedAt > 0 && Date.now() - SYNC.startedAt > SYNC_STUCK_MS;
+}
+
+/**
+ * Abandons the current pull so a fresh one can start. Safe to call at any time:
+ * the abandoned pull's `finally` sees that it is no longer the owner and does
+ * not touch shared state.
+ */
+function syncAbandon() {
+  if (!SYNC.inflight) return false;
+  SYNC.abandoned = true;
+  SYNC.inflight = false;
+  if (SYNC.ctl) { try { SYNC.ctl.abort(); } catch { /* already aborted */ } }
+  SYNC.pending = true;
+  return true;
+}
 
 function syncBusy() {
   const active = document.activeElement;
@@ -113,12 +155,13 @@ function syncMark(revision, seq) {
  * applied as a whole snapshot — that is the server saying the change cannot be
  * described cheaply, and trusting it is what keeps the screen correct.
  */
-async function syncFetchDelta() {
+async function syncFetchDelta(signal) {
   if (!S.d) return null;
   const q = new URLSearchParams();
   if (SYNC.token) q.set('rev', SYNC.token);
   if (SYNC.seq !== null) q.set('seq', String(SYNC.seq));
-  const data = await api('/api/delta?' + q.toString());
+  const data = await api('/api/delta?' + q.toString(), 'GET', undefined,
+    { timeout: TIMEOUT_SYNC_MS, signal });
   if (data.note === 'full') {
     if (!data.snapshot || !data.snapshot.me) return null;
     S.d = data.snapshot;
@@ -147,6 +190,10 @@ function syncAgoText() {
   // is up to a minute away.
   if (!SYNC.lastSync) return LIVE.state === 'open' ? 'live' : 'auto';
   const s = Math.round((Date.now() - SYNC.lastSync) / 1000);
+  // Past the point where a poll should have landed twice over, the timestamp
+  // stops being an age and becomes a symptom. Printing "12m ago" forever looks
+  // like staleness nobody noticed; "stale" says the sync itself has stopped.
+  if (s > STALE_AFTER_MS / 1000) return 'stale';
   if (s < 10) return 'just now';
   if (s < 60) return `${s}s ago`;
   const m = Math.round(s / 60);
@@ -174,34 +221,65 @@ function syncPaint(freshlySynced = false) {
   // still correct, just not instant. Showing those as the same state is what
   // made a dropped socket invisible.
   const polling = !offline && !trouble && LIVE.state !== 'open';
-  const state = SYNC.inflight ? 'syncing' : offline ? 'offline' : trouble ? 'error' : polling ? 'polling' : 'ok';
+  // No successful sync for two poll intervals: the loop is not keeping up, and
+  // saying "12m ago" implies someone will notice eventually. "stale" is the
+  // chip admitting the sync itself has stopped — amber, because nothing is
+  // lost, the server still has every write.
+  const stale = !offline && !trouble && !SYNC.inflight
+    && !!SYNC.lastSync && Date.now() - SYNC.lastSync > STALE_AFTER_MS;
+  // "syncing" is honest for a few seconds and a lie after that: a pull that has
+  // overrun is stuck, and saying so is the only way the screen tells the truth
+  // without a reload. The stuck switch in syncPull() will actually recover it.
+  const syncing = SYNC.inflight && !syncStuck();
+  const state = syncing ? 'syncing'
+    : offline ? 'offline'
+      : trouble ? 'error'
+        : stale ? 'stale'
+          : polling ? 'polling'
+            : 'ok';
   chip.dataset.state = state;
-  if (dot) dot.className = 'sync-dot ' + ({ syncing: 'sync-syncing', offline: 'sync-off', error: 'sync-off', polling: 'sync-poll', ok: 'sync-ok' })[state];
+  if (dot) dot.className = 'sync-dot ' + ({
+    syncing: 'sync-syncing', offline: 'sync-off', error: 'sync-off',
+    stale: 'sync-poll', polling: 'sync-poll', ok: 'sync-ok',
+  })[state];
+  const stuck = SYNC.inflight && !syncing;
   const label = {
     syncing: 'syncing',
     offline: 'offline',
     error: 'retrying',
+    stale: 'stale',
     polling: syncAgoText(),
     ok: S.optimistic ? 'saving' : syncAgoText(),
-  }[state];
+  }[stuck ? 'stale' : state];
   if (ago.textContent !== label) ago.textContent = label;
   ago.classList.toggle('sync-off-text', (offline || trouble) && !SYNC.inflight);
   ago.classList.toggle('flash', freshlySynced && state === 'ok');
   if (freshlySynced) setTimeout(() => ago.classList.remove('flash'), 1400);
-  chip.title = state === 'offline'
-    ? 'No connection — changes will sync when you are back'
+  chip.title = state === 'stale'
+    ? 'Not refreshed in a while — reconnecting on its own. Nothing is lost.'
+    : state === 'offline'
+      ? 'No connection — changes will sync when you are back'
     : trouble
       ? 'Could not refresh — retrying on its own. ' + String(SYNC.lastError)
       : 'Live — changes from your team appear here on their own';
 }
 
 async function syncPull() {
-  if (SYNC.inflight) return;
+  if (SYNC.inflight) {
+    // Stuck rather than merely slow: take the slot over instead of waiting for
+    // a pull that may never settle. This is the self-healing switch.
+    if (!syncStuck()) return;
+    syncAbandon();
+  }
   SYNC.inflight = true;
+  SYNC.abandoned = false;
+  SYNC.startedAt = Date.now();
+  const ctl = new AbortController();
+  SYNC.ctl = ctl;
   const seqAtStart = SYNC.applySeq;
   syncPaint();
   try {
-    const delta = await syncFetchDelta();
+    const delta = await syncFetchDelta(ctl.signal);
     // Something you did landed while this was in flight: its delta is newer
     // than this one, so drop this payload and pick it up on the next tick.
     if (SYNC.applySeq !== seqAtStart) { SYNC.pending = true; return; }
@@ -231,8 +309,14 @@ async function syncPull() {
     SYNC.failures = (SYNC.failures || 0) + 1;
     SYNC.pollMs = Math.min(120000, 20000 * Math.pow(1.6, SYNC.failures));
   } finally {
-    SYNC.inflight = false;
-    syncPaint(true);
+    // A pull that was abandoned has already handed the slot to its successor;
+    // clearing it here would let a third one start on top of the live one.
+    if (!SYNC.abandoned) {
+      SYNC.inflight = false;
+      SYNC.startedAt = 0;
+      SYNC.ctl = null;
+      syncPaint(true);
+    }
   }
 }
 
@@ -242,7 +326,13 @@ async function syncTick() {
     SYNC.timer = setTimeout(syncTick, SYNC.pollMs);
     return;
   }
-  if (SYNC.inflight) { SYNC.timer = setTimeout(syncTick, SYNC.pollMs); return; }
+  if (SYNC.inflight) {
+    // Never a silent skip: reschedule on the stuck clock, and abandon the pull
+    // outright once it has overrun, so the next tick starts clean.
+    if (syncStuck()) syncAbandon();
+    SYNC.timer = setTimeout(syncTick, Math.min(SYNC.pollMs, SYNC_STUCK_MS));
+    return;
+  }
   if (SYNC.pending || S.d.__pending) {
     // A change is already known and only waited for the screen to be free.
     if (syncBusy()) { SYNC.timer = setTimeout(syncTick, 1200); return; }
@@ -252,6 +342,8 @@ async function syncTick() {
     SYNC.timer = setTimeout(syncTick, SYNC.pollMs);
     return;
   }
+  // The next tick is booked *before* the work, not after it: an exception in
+  // applyDelta or render must cost one bad frame, never the loop itself.
   SYNC.timer = setTimeout(syncTick, SYNC.pollMs);
   try {
     if (!S.d) return;
@@ -278,16 +370,35 @@ async function syncTick() {
 
 function stopSync() {
   clearTimeout(SYNC.timer);
+  clearInterval(SYNC.watch);
   SYNC.timer = 0;
+  SYNC.watch = 0;
   // One place starts the channel and one place stops it. Leaving a socket open
   // after a sign-out would keep a Durable Object awake for nobody.
   liveStop();
+}
+
+/**
+ * Repaints the chip on its own clock. Without this the label only changes when
+ * something else happens to call syncPaint — so a screen that stopped syncing
+ * kept whatever word it had, forever. One timer, two seconds, no network.
+ */
+function syncWatch() {
+  clearInterval(SYNC.watch);
+  SYNC.watch = setInterval(() => {
+    if (!S.d) return;
+    // The stuck switch belongs here too: it must fire even when the polling
+    // loop is the thing that is wedged, which is exactly when it cannot help.
+    if (syncStuck()) { syncAbandon(); syncPull(); }
+    syncPaint();
+  }, 2000);
 }
 
 function startSync() {
   stopSync();
   SYNC.lastSync = Date.now();
   syncPaint(true);
+  syncWatch();
   SYNC.timer = setTimeout(syncTick, SYNC.pollMs);
   liveStart();
 }
@@ -302,9 +413,9 @@ function pollInterval(base) {
 }
 
 /* Coming back to the tab is the moment people expect freshness. */
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && S.d) syncTick();
-});
+// Superseded by syncRecover(): a bare syncTick() left a dead socket dead and a
+// hung request hung, which is why coming back to the tab felt like nothing had
+// refreshed.
 
 /* Cheap freshness while idle: repaint the "just now / 2m ago" label. */
 setInterval(() => { if (S.d) syncPaint(); }, 15000);
@@ -580,13 +691,66 @@ async function apiWithDelta(path, method, body) {
   return receipt;
 }
 
-async function api(path, method = 'GET', body) {
-  const res = await fetch(path, {
-    method,
-    credentials: 'same-origin',
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+/**
+ * One signal from several, without depending on `AbortSignal.any` — which is
+ * missing on the older Safari builds this app still gets opened in.
+ */
+function anySignal(signals) {
+  const list = signals.filter(Boolean);
+  if (list.length === 1) return list[0];
+  const ctl = new AbortController();
+  const stop = () => ctl.abort();
+  for (const s of list) {
+    if (s.aborted) { ctl.abort(); break; }
+    s.addEventListener('abort', stop, { once: true });
+  }
+  return ctl.signal;
+}
+
+/**
+ * Request timeouts. `fetch` has none of its own: a request whose connection
+ * dies without a FIN — a sleeping laptop, a Wi-Fi change, a proxy that stops
+ * answering — never resolves and never rejects. Every caller then waits
+ * forever, and the sync loop treats itself as permanently in flight.
+ *
+ * The sync read is short because it is repeatable and runs every 20s. A save is
+ * longer because aborting a write the user actually made is worse than waiting
+ * for it, and re-running it by hand invites a duplicate order.
+ */
+const TIMEOUT_SYNC_MS = 5000;
+const TIMEOUT_WRITE_MS = 8000;
+const TIMEOUT_READ_MS = 15000;
+
+async function api(path, method = 'GET', body, opts = {}) {
+  const write = method !== 'GET';
+  const ms = opts.timeout ?? (write ? TIMEOUT_WRITE_MS : TIMEOUT_READ_MS);
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      headers: body === undefined ? {} : { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: opts.signal ? anySignal([opts.signal, ctl.signal]) : ctl.signal,
+    });
+  } catch (e) {
+    // An abort is not a network error the user can act on, so it gets a name
+    // that says what happened and whether retrying is safe.
+    if (e && (e.name === 'AbortError' || ctl.signal.aborted)) {
+      const err = new Error(write
+        ? 'Save timed out — check the connection, then try again'
+        : 'Refresh timed out');
+      err.status = 0;
+      err.code = 'timeout';
+      err.timeout = true;
+      throw err;
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
   let data = {};
   try { data = await res.json(); } catch { /* empty body */ }
   if (!res.ok) {
@@ -4235,13 +4399,37 @@ document.addEventListener('change', async (ev) => {
 });
 
 // The status chip is not a reload button — but tapping it forces a sync, which
-// is what anyone instinctively tries. It just never looks like a control.
-document.addEventListener('click', (ev) => {
-  // A checkbox in a clickable row is a selection, not a navigation.
-  if (ev.target.closest && ev.target.closest('.pick, .tag')) { ev.stopPropagation(); return; }
-  if (!ev.target.closest || !ev.target.closest('[data-act="sync-check"]')) return;
-  if (Date.now() < SYNC.busyUntil) return;
+// is what anyone instinctively tries. The chip is a readout and has no click of
+// its own; these two events are the real cure for every case a person used to
+// press it for.
+/**
+ * The screen may have missed frames while the tab was asleep or the network was
+ * gone. Reconnect the socket, drop any request that was left hanging by the
+ * outage, and pull a fresh delta — in that order, so the pull is not answered
+ * over a connection that no longer exists.
+ */
+function syncRecover(why) {
+  if (!S.d) return;                       // signed out, or never loaded
+  syncAbandon();                          // a pre-outage request is not evidence
+  SYNC.pollMs = 20000;                    // backoff resets: the outage is over
+  SYNC.lastError = null;
+  stopSync();                             // clears the timer and the socket
+  startSync();                            // fresh socket, fresh tick
   syncPull();
+  syncPaint();
+}
+
+// Back online: everything in flight died with the connection, so start over.
+window.addEventListener('online', () => { syncRecover('online'); });
+
+// Back offline: say so at once instead of showing a timestamp that can no
+// longer advance. Nothing is lost — the next online event repaints from truth.
+window.addEventListener('offline', () => { syncPaint(); });
+
+// Tab woken up. A browser freezes timers in a hidden tab, so the socket is
+// often dead on return even though the page looks alive.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && S.d) syncRecover('visible');
 });
 
 function routeFromHash() {

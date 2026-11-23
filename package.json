@@ -17,7 +17,8 @@
     "smoke:noindex": "node scripts/smoke-noindex.mjs",
     "smoke:delta": "node scripts/smoke-delta.mjs",
     "smoke:live": "node scripts/smoke-live.mjs",
-    "smoke:presence": "node scripts/smoke-presence.mjs"
+    "smoke:presence": "node scripts/smoke-presence.mjs",
+    "smoke:sync-stuck": "node scripts/smoke-sync-stuck.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"
