@@ -136,15 +136,32 @@ async function main() {
   ok(drawer.querySelector('.drawer-panel') === before,
     'and a silent repaint of the same record does not rebuild it either');
 
-  /* ── 4. opening a DIFFERENT order still rebuilds ── */
-  window.eval("S.d.orders.push(Object.assign({}, S.d.orders[0], { id: 'ARS-2627-002', customer: 'Second' })); openDrawer('ARS-2627-002')");
+  /* ── 4. a refresh that brings NEW data still shows it ── */
+  console.log('\nnew data still arrives without destroying what you typed');
+  const box = drawer.querySelector('[data-note-input]');
+  box.value = 'half-written note';
+  box.focus();
+
+  // A colleague moves the stage in another tab. The panel must show it.
+  // The marker is deliberately a string the template cannot contain on its own:
+  // matching a real stage name like "Production" succeeds against the static
+  // "Production days" label whether or not the refresh did anything.
+  window.eval("S.d.orders[0].live.stage = 'Stage-Zeta-7731'; render()");
   await wait(30);
-  ok(drawer.querySelector('.drawer-panel') !== before, 'a different order does rebuild the panel');
-  ok(/Second/.test(drawer.textContent), 'and shows the new customer', '');
+  ok(/Stage-Zeta-7731/.test(drawer.textContent), 'the new stage appears without a click');
+  ok(drawer.querySelector('[data-note-input]') === box && box.value === 'half-written note',
+    'and the half-written note is still there, still focused',
+    d.activeElement === box ? 'focused' : 'focus lost');
+
+  /* ── 5. a DIFFERENT order shows its own data ── */
+  window.eval("S.d.orders.push(Object.assign({}, S.d.orders[0], { id: 'ARS-2627-002', customer: 'Second', live: Object.assign({}, S.d.orders[0].live, { stage: 'Dispatch' }) })); openDrawer('ARS-2627-002')");
+  await wait(30);
+  ok(/Second/.test(drawer.textContent), 'a different order shows its customer', '');
+  ok(!/Stage-Zeta-7731/.test(drawer.textContent), 'and not the previous order\'s stage');
 
   window.close();
 
-  /* ── 5. no live backdrop-filter left to recompute on scroll ── */
+  /* ── 6. no live backdrop-filter left to recompute on scroll ── */
   console.log('\nno blur is recomputed while scrolling');
   const blurUses = css.split('\n').filter((line) => /backdrop-filter\s*:/.test(line) && !/^\s*(\/\*|\*)/.test(line));
   ok(blurUses.length === 0, 'no backdrop-filter is used anywhere',

@@ -1768,18 +1768,110 @@ async function uploadFile(orderId, file, kind) {
  * repaint the same record without tearing the panel down. Nothing on this
  * screen is worth a second `innerHTML` when the data merely refreshed.
  */
+/**
+ * Repaint a panel in place instead of replacing it.
+ *
+ * When a whole panel is re-rendered because one badge changed, replacing it
+ * wholesale destroys every node inside it — the field being typed into, the
+ * `<select>` the person has open, the scroll position. So the fresh markup is
+ * walked against the live tree and only the nodes that actually differ are
+ * swapped. Everything unchanged keeps its identity, its focus and its state.
+ *
+ * The guard is deep rather than shallow because the interesting node is always
+ * nested: the stage list lives six levels inside the drawer panel. Only when an
+ * element itself is different — a different tag, or different attributes — is it
+ * replaced, and that is exactly when keeping it would be wrong.
+ */
+function openingTag(el) {
+  const s = el.outerHTML;
+  const cut = s.indexOf('>');
+  return cut < 0 ? s : s.slice(0, cut + 1);
+}
+
+function patchNode(node, next) {
+  if (node.nodeType !== next.nodeType) {
+    node.replaceWith(document.importNode(next, true));
+    return;
+  }
+  // Text and comments: the string is the whole node.
+  if (node.nodeType === 3 || node.nodeType === 8) {
+    if (node.nodeValue !== next.nodeValue) node.nodeValue = next.nodeValue;
+    return;
+  }
+  if (node.nodeType !== 1) return;
+  if (node.outerHTML === next.outerHTML) return;      // identical subtree: stop here
+  if (node.tagName !== next.tagName || openingTag(node) !== openingTag(next)) {
+    node.replaceWith(document.importNode(next, true));
+    return;
+  }
+  patchChildren(node, next);
+}
+
+function patchChildren(from, to) {
+  const a = Array.from(from.childNodes);
+  const b = Array.from(to.childNodes);
+  if (a.length !== b.length) {
+    from.replaceChildren(...b.map((n) => document.importNode(n, true)));
+    return;
+  }
+  a.forEach((n, i) => patchNode(n, b[i]));
+}
+
+function patchHtml(host, html) {
+  if (host.__html === html) return;
+  const next = document.createElement('div');
+  next.innerHTML = html;
+  if (host.children.length !== next.children.length) {
+    // Nothing in common — a different order, or a different panel entirely.
+    host.replaceChildren(...Array.from(next.childNodes).map((n) => document.importNode(n, true)));
+    host.__html = html;
+    return;
+  }
+  patchChildren(host, next);
+  host.__html = html;
+}
+
+/** Re-apply the data actions after a partial repaint. */
+function refreshBlocks(html) {
+  const notes = html.match(/data-notes="[^"]*"/g);
+  if (notes) notes.forEach((m) => {
+    const id = m.slice(13, -1);
+    const host = document.querySelector(`[data-notes="${id}"]`);
+    if (!host) return;
+    // The panel patch above may already have rewritten this block from
+    // build-time markup, so the cached string for it is no longer trustworthy.
+    host.__html = null;
+    patchHtml(host, notesHtml(id));
+    const count = document.querySelector(`[data-notes-count="${id}"]`);
+    if (count) count.textContent = S.notes.orderId === id && S.notes.rows ? S.notes.rows.length || '' : '';
+  });
+  const files = html.match(/data-files="[^"]*"/g);
+  if (files) files.forEach((m) => {
+    const id = m.slice(12, -1);
+    const host = document.querySelector(`[data-files="${id}"]`);
+    if (!host) return;
+    host.__html = null;
+    patchHtml(host, S.files.orderId === id ? attachmentsHtml(id) : '<div class="empty" style="padding:14px">Loading files…</div>');
+  });
+}
+
 function openDrawer(id, silent) {
   const o = S.d.orders.find((x) => x.id === id);
   if (!o) return;
   const sameRecord = S.open === id;
   S.open = id;
-  if (silent && sameRecord && $('#drawer').innerHTML) return;
+  // A silent repaint of the record already on screen must not tear the panel
+  // down — that is what dropped the text being typed and reset the slide-in.
+  // It still has to show new data, though: a colleague moving a stage must be
+  // visible without touching anything. So the markup is regenerated and patched
+  // in place, element by element; anything unchanged keeps its nodes.
   const host = $('#drawer');
+  if (silent && sameRecord && !host.innerHTML) return;
   const plan = o.live.plan;
   const stages = S.d.meta.stages;
   const disp = S.d.dispatches.filter((x) => x.order_id === id);
 
-  host.innerHTML = `
+  const html = `
   <div class="drawer-backdrop" data-drawer-close></div>
   <div class="drawer-panel">
     <div class="drawer-head">
@@ -1897,9 +1989,14 @@ function openDrawer(id, silent) {
     </div>
   </div>`;
 
+  patchHtml(host, html);
+  refreshBlocks(html);
   requestAnimationFrame(() => host.classList.add('open'));
-  $$('[data-drawer-close]', host).forEach((el) => el.addEventListener('click', closeDrawer));
-  if (!silent) return;
+  // The backdrop is replaced whenever anything above it changes, which takes
+  // its listener with it — rebind every time rather than once.
+  $$('[data-drawer-close]', host).forEach((el) => {
+    el.onclick = el.onclick || closeDrawer;
+  });
 }
 
 function notesHtml(orderId) {
