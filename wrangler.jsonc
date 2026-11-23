@@ -14,7 +14,7 @@
   // URL it sends that shape to. Empty or absent falls back to api.openai.com.
   "vars": {
     "AI_BASE_URL": "https://api.groq.com/openai/v1",
-    "AI_MODEL": "llama-3.1-8b-instant"
+    "AI_MODEL": "openai/gpt-oss-120b"
   },
   "assets": {
     "directory": "./dist/public",
