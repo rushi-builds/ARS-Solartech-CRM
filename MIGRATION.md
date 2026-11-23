@@ -38,6 +38,17 @@ account and imported into the other.
 **Code does not change.** One value in `wrangler.jsonc` is edited: the
 `database_id`. Nothing in `src/` or `public/`.
 
+> **Status at the time of writing.** Done: Steps 1–5 (the data, the deploy, the
+> secrets, the sign-in, the spreadsheet import). Live at
+> `cloud.arssolartech.co.in`, on the ARS account, with Resend mail and Groq AI
+> working. `wrangler.jsonc` already carries the ARS `account_id` — Step 6 is
+> therefore complete and is kept below as a record of why the order mattered.
+>
+> **Outstanding: exactly one thing — the D1 database in the old account.** Read
+> the warning at the top of Step 7 before running anything: the section as
+> originally written tells you to delete it by uuid *without* the pin, which is
+> no longer how this repository is configured.
+
 ---
 
 ## ⛔ Three ways this page goes wrong
@@ -524,7 +535,12 @@ Keep the `.sql` file anyway for a while. It costs nothing and it is a real backu
 
 ---
 
-## Step 6 — Pin the account, LAST
+## Step 6 — Pin the account, LAST  ✅ done
+
+> **Already applied.** `wrangler.jsonc` pins
+> `"account_id": "e01fba682066aaeeabbe41fc5a148466"`. Nothing to run here. Note
+> that this means any *remaining* command touching another account cannot rely
+> on `CLOUDFLARE_ACCOUNT_ID` — see Step 7.
 
 **Do this only after every deletion on this page is finished.** Pinning earlier is
 what makes the other steps lie to you — see the precedence list at the top of this
@@ -575,10 +591,25 @@ else can be tidied, that something is **not** this CRM's and it is left alone.
 
 ### Delete by uuid over the API, not by name on the command line
 
-`d1 delete <name>` resolves the database by **name inside the resolved account**
-(see the top of this page). After Step 6 the account is pinned, and the name
-`ars-solartech-crm` exists in both accounts. Two ways to be certain the command
-cannot pick the wrong one:
+> ### ⚠️ This is the one step where the pin is a hazard, not a guard
+>
+> Step 6 is **already done** in this repository, and the pin wins over
+> `CLOUDFLARE_ACCOUNT_ID` silently. So every `wrangler` command below —
+> including `CLOUDFLARE_ACCOUNT_ID="$KTM" npx wrangler d1 list` in the verify
+> block — resolves to the **ARS** account, not the KTM one. It will look like it
+> worked and it will have inspected the wrong account.
+>
+> There is therefore exactly **one safe way to do this deletion: the API, with
+> the account id and the database uuid both in the URL.** Nothing from the
+> working tree or the environment takes part in the request, so it cannot mean
+> anything but what it says. The CLI forms below work only if the pin is removed
+> first, and should not be used while it is in place.
+>
+> `d1 delete <name>` resolves the database by **name inside the resolved account**
+> (see the top of this page). That name exists in both accounts. It must not be
+> used for this deletion.
+
+Two ways to be certain the command cannot pick the wrong one:
 
 **Read first.** Both the id and the name come back in the response. If either is
 not what was expected, stop — do not delete:
@@ -607,11 +638,20 @@ with the pin absent and `wrangler whoami` checked immediately before.
 ### Verify — this is the whole of Step 7
 
 ```bash
-CLOUDFLARE_ACCOUNT_ID="$KTM" npx wrangler d1 list
-#    ars-solartech-crm is absent. Other databases, if any, are still listed.
+# wrangler cannot verify the old account while the pin is in place — the pin
+# wins over CLOUDFLARE_ACCOUNT_ID, so these commands would inspect the ARS
+# account and report success for the wrong reason. Ask the API instead, with
+# the account id in the URL where nothing can override it.
 
-CLOUDFLARE_ACCOUNT_ID="$KTM" npx wrangler deployments list
-#    ars-solartech-crm is absent
+curl -s -H "Authorization: Bearer $CF_TOKEN" \
+  "https://api.cloudflare.com/client/v4/accounts/$KTM/d1/database" \
+  | grep -c 'ars-solartech-crm'
+#    0 — and any other databases still listed in .result[].name
+
+curl -s -H "Authorization: Bearer $CF_TOKEN" \
+  "https://api.cloudflare.com/client/v4/accounts/$KTM/workers/scripts" \
+  | grep -c 'ars-solartech-crm'
+#    0
 
 curl -sI https://ars-solartech-crm.ktmenergyexperts.workers.dev/ | head -1
 #    404 or 522 — not 200
