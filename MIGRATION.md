@@ -140,7 +140,7 @@ Write the five numbers down, and keep the `.sql` file somewhere real — not a
 downloads folder that gets cleared. Until Step 4 passes, it is the only copy of
 the business data outside Cloudflare.
 
-### Take the secrets out too, now — the old Worker is about to be deleted
+### Take the full secret inventory, now — the old Worker is about to be deleted
 
 Secrets are **not** in the export and **not** account-wide. Step 4 deletes the
 old Worker, and with it the old secrets. If the values are not written down
@@ -156,15 +156,36 @@ value, not even to the account owner. So for each name it prints, ask the owner
 for the value, or fetch it from the service that issued it (Resend → API Keys →
 create a new one). Store them somewhere safe, not in chat.
 
-Two facts that make this less alarming than it sounds:
+The list may contain more than mail credentials. Anything in it is part of the
+application and has to be set again in the new account, because deleting the
+Worker deletes all of it:
 
-- `RESEND_API_KEY` **missing** does not break the app or send anything wrong. The
-  send path checks for it and fails with a recorded `failed` row and a clear
-  error (`RESEND_API_KEY is not set on the Worker`), which is visible in
-  Settings and in `mail_log`.
-- if the list is **empty**, mail was never switched on — the sending domain was
-  still unverified. That is the expected state today, and it means the migration
-  cannot lose a mail credential because there is none.
+| Name | What stops working without it |
+|---|---|
+| `RESEND_API_KEY` | the morning briefing and alert mail — fails loudly, with a recorded `failed` row |
+| `NOTIFY_FROM`, `REPLY_TO` | who the mail appears from, and where a reply goes |
+| `OPENAI_API_KEY` | the floating assistant — `POST /api/ai/chat` returns `ai_not_configured` |
+| `AI_BASE_URL`, `AI_MODEL` | optional; without them the assistant uses `https://api.openai.com/v1` and `gpt-4o-mini` |
+| `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`, `WHATSAPP_URL` | WhatsApp alerts — the app reports the channel as unavailable instead of failing |
+| `RESEND_URL` | optional override; the public Resend API is used without it |
+
+None of these break the app when missing. Each one disables exactly one feature,
+and the app reports it — `aiConfigured: !!OPENAI_API_KEY` in the bootstrap
+payload is what turns the assistant's entry point off. That is a working app with
+one feature switched off, not a broken deployment.
+
+**So copy the whole list, not the three mail names.** Getting the values back
+means going to whoever issued them:
+
+- OpenAI key → `platform.openai.com` → API keys → create a replacement
+- Resend key → `resend.com` → API keys → create a replacement
+- the rest are configuration, not credentials — the owner knows the values, or can
+  read them from the old deployment before Step 4b if they still have access to
+  whoever set it up
+
+If the list came back **empty**, mail and the assistant were never switched on.
+That is the expected state today: no domain is verified in Resend. An empty list
+means the migration cannot lose a credential, because there is none.
 
 ### One setting travels in the database, and it matters
 
@@ -262,10 +283,24 @@ npx wrangler secret put REPLY_TO
 
 `REPLY_TO` is not optional — without it a reply to a briefing goes nowhere.
 
-If Step 2 found no secrets, set none now. Mail stays off, the app works, and the
-only consequence is no briefings — which is exactly today's state. Adding a
-`NOTIFY_FROM` with no key behind it does nothing except invite a failed send
-later.
+**Set every name that Step 2 listed**, not only the mail ones. The assistant is
+switched off by a missing `OPENAI_API_KEY` just as quietly as mail is by a
+missing `RESEND_API_KEY`, and the symptom — a feature that is simply gone — is
+easier to miss than an error.
+
+```bash
+# only for names the old account listed
+npx wrangler secret put OPENAI_API_KEY
+npx wrangler secret put AI_BASE_URL      # optional
+npx wrangler secret put AI_MODEL         # optional
+npx wrangler secret put WHATSAPP_TOKEN   # only if WhatsApp was in use
+npx wrangler secret put WHATSAPP_PHONE_ID
+```
+
+If Step 2 found no secrets, set none now. Mail stays off, the assistant stays off,
+the app works, and the only consequence is two dormant features — which is
+exactly today's state. Adding a `NOTIFY_FROM` with no key behind it does nothing
+except invite a failed send later.
 
 Do not invent a `NOTIFY_FROM`. It must be an address on a domain that is
 **verified in Resend**, and no domain is verified yet. Leave it unset until that
