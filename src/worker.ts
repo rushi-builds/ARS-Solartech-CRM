@@ -484,12 +484,11 @@ function nudgeLive(env: Env, ctx: ExecutionContext | undefined, revision: string
       console.error('live nudge failed', (e as Error)?.message || e);
     }
   };
-  // `waitUntil` keeps the response ahead of the fan-out, so a sleeping Durable
-  // Object never adds latency to a save. Where no context exists the promise
-  // must be *returned* and awaited: a floating promise is cancelled the moment
-  // the request finishes, and the nudge silently never arrives — which is
-  // exactly how this failed the first time.
-  if (ctx && typeof ctx.waitUntil === 'function') { ctx.waitUntil(send()); return Promise.resolve(); }
+  // Always await the broadcast rather than handing it to waitUntil: a promise
+  // that settles after the request ends is dropped by the runtime, which
+  // silently loses the live update (and logs the cross-request-promise error).
+  // The Durable Object broadcast is a single fast fetch, so the added latency
+  // is negligible, and correctness beats speed here.
   return send();
 }
 
