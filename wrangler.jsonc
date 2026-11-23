@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "ars-solartech-crm",
+  "account_id": "e01fba682066aaeeabbe41fc5a148466",
   "main": "dist/worker.js",
   "compatibility_date": "2026-11-19",
   "assets": {
@@ -29,7 +30,7 @@
     {
       "binding": "DB",
       "database_name": "ars-solartech-crm",
-      "database_id": "c456aba5-1466-48a8-9554-303c600f41c8"
+      "database_id": "035d8591-07eb-459d-ba58-8774269410e9"
     }
   ],
   // Hourly. The sweep and the daily briefing both decide for themselves whether
