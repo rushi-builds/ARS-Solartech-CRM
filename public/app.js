@@ -77,7 +77,7 @@ function closePanels() {
    Cost at rest: one tiny request every 20s, and zero full snapshots. */
 const SYNC = {
   token: null,        // last revision the screen is known to match
-  seen: null,         // newest revision a poll has reported
+  seq: null,          // newest event id the screen is known to have
   pollMs: 20000,      // at-rest poll interval (hidden tab: no polling at all)
   busyUntil: 0,       // quiet window after our own mutation
   pending: false,     // a change was found while we were busy
@@ -85,8 +85,7 @@ const SYNC = {
   timer: 0,
   lastSync: 0,
   lastError: null,
-  capture: false,     // the poll below asked for the snapshot now in flight
-  seq: 0,             // bumped on every mutation response, to spot stale pulls
+  applySeq: 0,        // bumped on every applied payload, to spot stale pulls
 };
 
 function syncBusy() {
@@ -99,11 +98,47 @@ function syncBusy() {
 }
 
 /** Record the token that came back with a mutation so we do not re-fetch it. */
-function syncMark(revision) {
-  if (revision) SYNC.token = SYNC.seen = String(revision);
+function syncMark(revision, seq) {
+  if (revision) SYNC.token = String(revision);
+  if (seq !== undefined && seq !== null) SYNC.seq = Number(seq);
   SYNC.busyUntil = Date.now() + 2500;
   SYNC.pending = false;
   syncPaint(true);
+}
+
+/**
+ * Fetches the delta for the state this screen is in.
+ *
+ * Returns null when there is nothing to apply. A `note: 'full'` answer is
+ * applied as a whole snapshot — that is the server saying the change cannot be
+ * described cheaply, and trusting it is what keeps the screen correct.
+ */
+async function syncFetchDelta() {
+  if (!S.d) return null;
+  const q = new URLSearchParams();
+  if (SYNC.token) q.set('rev', SYNC.token);
+  if (SYNC.seq !== null) q.set('seq', String(SYNC.seq));
+  const data = await api('/api/delta?' + q.toString());
+  if (data.note === 'full') {
+    if (!data.snapshot || !data.snapshot.me) return null;
+    S.d = data.snapshot;
+    saveCache();
+    SYNC.token = String(data.revision);
+    SYNC.seq = Number(data.seq);
+    SYNC.lastSync = Date.now();
+    SYNC.lastError = null;
+    return null;
+  }
+  const empty = !data.expanded || Object.keys(data.expanded).length === 0;
+  if (empty && !(data.deleted || []).length) {
+    // Nothing moved; still record where the server is so the next check is cheap.
+    SYNC.token = String(data.revision);
+    SYNC.seq = Number(data.seq);
+    SYNC.lastSync = Date.now();
+    SYNC.lastError = null;
+    return null;
+  }
+  return data;
 }
 
 function syncAgoText() {
@@ -128,42 +163,61 @@ function syncPaint(freshlySynced = false) {
   // Two different problems, two different words: no connection at all versus
   // the worker answering with an error. Neither should ever read as "live".
   const trouble = !!SYNC.lastError;
-  chip.dataset.state = SYNC.inflight ? 'syncing' : trouble ? 'offline' : 'ok';
-  if (dot) dot.className = 'sync-dot ' + (SYNC.inflight ? 'sync-syncing' : trouble ? 'sync-off' : 'sync-ok');
-  ago.textContent = SYNC.inflight ? 'syncing' : trouble ? 'not synced' : syncAgoText();
-  ago.classList.toggle('sync-off-text', trouble && !SYNC.inflight);
-  ago.classList.toggle('flash', freshlySynced && !SYNC.inflight && !trouble);
+  // Three different states, three different words. "Offline" (the browser has no
+  // connection) and "error" (the server answered badly) used to share one label,
+  // which told nobody what to do about it.
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  const state = SYNC.inflight ? 'syncing' : offline ? 'offline' : trouble ? 'error' : 'ok';
+  chip.dataset.state = state;
+  if (dot) dot.className = 'sync-dot ' + ({ syncing: 'sync-syncing', offline: 'sync-off', error: 'sync-off', ok: 'sync-ok' })[state];
+  const label = {
+    syncing: 'syncing',
+    offline: 'offline',
+    error: 'retrying',
+    ok: S.optimistic ? 'saving' : syncAgoText(),
+  }[state];
+  if (ago.textContent !== label) ago.textContent = label;
+  ago.classList.toggle('sync-off-text', (offline || trouble) && !SYNC.inflight);
+  ago.classList.toggle('flash', freshlySynced && state === 'ok');
   if (freshlySynced) setTimeout(() => ago.classList.remove('flash'), 1400);
-  chip.title = trouble
-    ? 'Could not refresh — retrying on its own. ' + String(SYNC.lastError)
-    : 'Live — changes from your team appear here on their own';
+  chip.title = state === 'offline'
+    ? 'No connection — changes will sync when you are back'
+    : trouble
+      ? 'Could not refresh — retrying on its own. ' + String(SYNC.lastError)
+      : 'Live — changes from your team appear here on their own';
 }
 
 async function syncPull() {
   if (SYNC.inflight) return;
   SYNC.inflight = true;
-  const seqAtStart = SYNC.seq;
+  const seqAtStart = SYNC.applySeq;
   syncPaint();
   try {
-    const snap = await api('/api/bootstrap');
-    // You changed something while this was in flight: their response is newer
-    // than this snapshot, so drop it and pick the change up on the next tick.
-    if (SYNC.seq !== seqAtStart) { SYNC.pending = true; return; }
-    S.d = snap;
-    saveCache();
-    SYNC.lastSync = Date.now();
-    SYNC.lastError = null;
-    SYNC.failures = 0;
-    SYNC.pollMs = 20000;
-    if (snap.revision && SYNC.capture) SYNC.token = SYNC.seen = String(snap.revision);
-    SYNC.capture = false;
-    // A render would fight the user if they are mid-edit; retry shortly.
-    if (syncBusy()) { SYNC.pending = true; return; }
-    render();
+    const delta = await syncFetchDelta();
+    // Something you did landed while this was in flight: its delta is newer
+    // than this one, so drop this payload and pick it up on the next tick.
+    if (SYNC.applySeq !== seqAtStart) { SYNC.pending = true; return; }
+    if (delta) {
+      const payload = delta;
+      if (syncBusy()) {
+        // Never repaint under someone's hands: hold the change and retry.
+        S.d.__pending = payload;
+        SYNC.pending = true;
+        return;
+      }
+      applyDelta(payload);
+      SYNC.applySeq = (SYNC.applySeq || 0) + 1;
+      saveCache();
+      SYNC.lastSync = Date.now();
+      SYNC.lastError = null;
+      SYNC.failures = 0;
+      SYNC.pollMs = 20000;
+      render();
+    }
     SYNC.pending = false;
   } catch (e) {
     if (e.status === 401) { clearCache(); stopSync(); showGate(); return; }
-    // A snapshot that fails is not "offline" — the screen simply could not keep
+    // A refresh that fails is not "offline" — the screen simply could not keep
     // up. Say so, and retry on a slowing backoff rather than in a tight loop.
     SYNC.lastError = e.message || 'Could not refresh';
     SYNC.failures = (SYNC.failures || 0) + 1;
@@ -181,44 +235,35 @@ async function syncTick() {
     return;
   }
   if (SYNC.inflight) { SYNC.timer = setTimeout(syncTick, SYNC.pollMs); return; }
-  if (SYNC.pending) {
+  if (SYNC.pending || S.d.__pending) {
     // A change is already known and only waited for the screen to be free.
     if (syncBusy()) { SYNC.timer = setTimeout(syncTick, 1200); return; }
+    const held = S.d.__pending;
+    if (held) { delete S.d.__pending; }
     await syncPull();
     SYNC.timer = setTimeout(syncTick, SYNC.pollMs);
     return;
   }
   SYNC.timer = setTimeout(syncTick, SYNC.pollMs);
-  SYNC.inflight = true;
-  syncPaint();
   try {
-    const rev = await api('/api/revision');
-    SYNC.inflight = false;
-    // Remember that *this* poll is what asked for the next snapshot. If the user
-    // changes something in the meantime, their response wins and this flag is
-    // dropped (see apply), so a slow fetch can never roll the screen back.
-    SYNC.capture = SYNC.token !== null && String(rev.token) !== SYNC.token;
-    SYNC.seen = String(rev.token);
-    SYNC.lastError = null;
-    SYNC.failures = 0;
-    SYNC.pollMs = 20000;
-    if (SYNC.token === null) SYNC.token = SYNC.seen;
-    // A new day moves every overdue counter and the RAG colour, and no row
-    // changes when midnight passes — so the date is part of the change test.
-    const dayMoved = !!rev.today && !!S.d && rev.today !== S.d.today;
-    if (dayMoved || SYNC.seen !== SYNC.token) {
-      if (syncBusy()) { SYNC.pending = true; syncPaint(); return; }
-      await syncPull();
-      // Pulling a snapshot must not end the loop: without this the screen
-      // refreshed exactly once after any real change and then went quiet.
-      SYNC.timer = setTimeout(syncTick, SYNC.pollMs);
-      return;
+    if (!S.d) return;
+    // One cheap call tells us whether anything moved and, when it did, the rows
+    // themselves. The old loop asked a separate `/api/revision` question first
+    // and then pulled a whole snapshot; both are gone.
+    const delta = await syncFetchDelta();
+    if (syncBusy()) { if (delta) { S.d.__pending = delta; SYNC.pending = true; } return; }
+    if (delta) {
+      applyDelta(delta);
+      SYNC.applySeq = (SYNC.applySeq || 0) + 1;
+      saveCache();
+      render();
     }
-    syncPaint();
+    syncPaint(!!delta);
   } catch (e) {
-    SYNC.inflight = false;
     if (e.status === 401) { clearCache(); stopSync(); showGate(); return; }
     SYNC.lastError = e.message || 'offline';
+    SYNC.failures = (SYNC.failures || 0) + 1;
+    SYNC.pollMs = Math.min(120000, 20000 * Math.pow(1.6, SYNC.failures));
     syncPaint();
   }
 }
@@ -242,6 +287,33 @@ document.addEventListener('visibilitychange', () => {
 
 /* Cheap freshness while idle: repaint the "just now / 2m ago" label. */
 setInterval(() => { if (S.d) syncPaint(); }, 15000);
+
+/* ── live timestamps ────────────────────────────────────────────
+   Every relative time on screen ("just now", "9m ago") is a `<span data-rel>`
+   holding the real ISO value. This ticker rewrites only those spans, so the
+   clock keeps moving without re-rendering a view — no layout work, no scroll
+   jump, no lost focus. It runs every 20s, which is fine: the smallest unit
+   shown is a minute, and the first minute is spelled "just now".
+
+   The tab is skipped while hidden, so a background tab costs nothing and a
+   returning one is corrected the moment it becomes visible. */
+const REL_MS = 20000;
+
+function tickTimestamps() {
+  if (document.hidden) return;
+  const els = document.querySelectorAll('[data-rel]');
+  for (const el of els) {
+    const iso = el.getAttribute('data-rel');
+    if (!iso) continue;
+    const next = relTime(iso);
+    if (el.textContent !== next) el.textContent = next;
+  }
+}
+
+setInterval(tickTimestamps, REL_MS);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { tickTimestamps(); syncPaint(); }
+});
 function togglePanel(sel) {
   const el = $(sel);
   if (!el) return;
@@ -303,6 +375,33 @@ const VIEWS = {
 };
 
 /* ── API ───────────────────────────────────────────────────── */
+/**
+ * A mutation, followed by the delta that describes it.
+ *
+ * The receipt the server returns is tiny (a revision), so the rows are fetched
+ * in the same turn: one extra round trip that costs ~1 KB, instead of a 78 KB
+ * snapshot stapled to every write. If the follow-up fails the caller still has
+ * its receipt, and the sync loop picks the change up on the next tick.
+ */
+async function apiWithDelta(path, method, body) {
+  const receipt = await api(path, method, body);
+  // No workspace to patch yet (sign-in): the caller renders the snapshot.
+  if (!S.d || !receipt || receipt.snapshot || receipt.note === 'full') return receipt;
+  if (method === 'GET' || method === 'DELETE' && !receipt.revision) return receipt;
+  try {
+    const delta = await syncFetchDelta();
+    if (delta) {
+      applyDelta(delta);
+      syncMark(delta.revision, delta.seq);
+    }
+  } catch (e) {
+    // Never turn a successful write into an error because the refresh failed.
+    SYNC.lastError = e.message || 'Could not refresh';
+    SYNC.pending = true;
+  }
+  return receipt;
+}
+
 async function api(path, method = 'GET', body) {
   const res = await fetch(path, {
     method,
@@ -340,13 +439,190 @@ function apply(payload) {
   const snap = payload && payload.snapshot ? payload.snapshot : payload;
   if (snap && snap.me) { S.d = snap; saveCache(); }
   // Any full snapshot is newer than a poll that is still in flight.
-  SYNC.capture = false;
-  SYNC.seq += 1;
-  // The mutation (or snapshot) just told us where the server is, so the next
-  // poll does not see our own write as somebody else's change. Login and setup
-  // carry the token inside the snapshot instead of beside it.
+  SYNC.applySeq += 1;
+  // The payload just told us where the server is, so the next check does not
+  // see our own write as somebody else's change. Login and setup carry the
+  // token inside the snapshot instead of beside it.
   const rev = (payload && payload.revision) || (snap && snap.revision);
-  if (rev) syncMark(rev);
+  if (rev) syncMark(rev, payload && payload.seq);
+  else if (snap && snap.revision) syncMark(snap.revision);
+}
+
+/* ── delta sync ────────────────────────────────────────────────
+   The server used to answer every mutation with a full snapshot: ~78 KB at 60
+   orders, so an edit cost more than the edit. It now answers with
+
+     { revision, seq, expanded: {…only the rows that moved…}, deleted: [ids] }
+
+   and the screen is patched in place. Server and client re-derive everything
+   else from the same pure functions, so what is on screen still equals what a
+   refresh would show — `npm run smoke:delta` asserts exactly that.
+
+   `activity` is the one key that is appended rather than replaced, because a
+   delta only carries the new events. */
+
+/** Deep-merge the meta block: a delta may carry only the keys it changed. */
+function mergeMeta(next) {
+  if (!next) return;
+  S.d.meta = { ...(S.d.meta || {}), ...next };
+  // Changing who exists changes how many requests are waiting.
+  if (next.pendingRequests === undefined) {
+    S.d.meta.pendingRequests = (S.d.accessRequests || []).filter((r) => r.status === 'pending').length;
+  }
+}
+
+/**
+ * Applies a delta payload to the workspace in place.
+ *
+ * Every key is optional: a missing key means "unchanged", which is what keeps
+ * the payload small. Deletions are applied first and on their own, because a
+ * pure delete arrives with no `orders` key at all.
+ */
+function applyDelta(payload) {
+  const snap = S.d;
+  if (!snap) return false;
+
+  for (const id of payload.deleted || []) {
+    const i = (snap.orders || []).findIndex((o) => o.id === id);
+    if (i >= 0) snap.orders.splice(i, 1);
+  }
+
+  const ex = payload.expanded || {};
+  if (Array.isArray(ex.orders) && ex.orders.length) {
+    const byId = new Map((snap.orders || []).map((o) => [o.id, o]));
+    for (const row of ex.orders) byId.set(row.id, row);
+    // Keep the server's ordering rule: open first, then by due date, then id.
+    snap.orders = [...byId.values()].sort(orderSort);
+  }
+  if (ex.tags) snap.tags = ex.tags;
+  if (Array.isArray(ex.dispatches)) {
+    const seen = new Set(ex.dispatches.map((d) => d.id));
+    snap.dispatches = (snap.dispatches || []).filter((d) => !seen.has(d.id)).concat(ex.dispatches);
+  }
+  if (ex.settings) snap.settings = ex.settings;
+  if (Array.isArray(ex.users)) {
+    const map = new Map((snap.users || []).map((u) => [u.sub, u]));
+    for (const u of ex.users) map.set(u.sub, u);
+    snap.users = [...map.values()];
+    // Our own row may have changed under us (role, department: what we may do).
+    const me = snap.users.find((u) => u.sub === snap.me?.sub);
+    if (me) snap.me = { ...snap.me, ...me };
+  }
+  if (ex.deptPeople) snap.deptPeople = ex.deptPeople;
+  if (ex.stakeholders) snap.stakeholders = ex.stakeholders;
+  if (ex.accessRequests) snap.accessRequests = ex.accessRequests;
+  if (ex.notifications) snap.notifications = ex.notifications;
+  if (ex.alerts) snap.alerts = ex.alerts;
+  if (typeof ex.unreadAlerts === 'number') snap.unreadAlerts = ex.unreadAlerts;
+  if (ex.meta) mergeMeta(ex.meta);
+  if (Array.isArray(ex.activity) && ex.activity.length) {
+    const seen = new Set((snap.activity || []).map((e) => e.id));
+    snap.activity = [...ex.activity.filter((e) => !seen.has(e.id)), ...(snap.activity || [])].slice(0, 120);
+  }
+
+  if (payload.revision) snap.revision = payload.revision;
+  if (payload.today) snap.today = payload.today;
+  return true;
+}
+
+/** The server's own display order, so a patched row lands where a refresh puts it. */
+function orderSort(a, b) {
+  const openA = a.status === 'open' ? 0 : 1;
+  const openB = b.status === 'open' ? 0 : 1;
+  if (openA !== openB) return openA - openB;
+  const da = a.due_date || '9999-99-99';
+  const db = b.due_date || '9999-99-99';
+  if (da !== db) return da < db ? -1 : 1;
+  return String(a.id) < String(b.id) ? -1 : 1;
+}
+
+/* ── cached snapshot ─────────────────────────────────────────── */
+
+/* ── optimistic apply ───────────────────────────────────────────
+   The point of optimistic UI is that the screen changes before the network
+   answers. `optimistic(apply, commit)` shows a change immediately, then either
+   keeps it (`commit`) or rolls it back (`rollback`) when the server replies.
+
+   The snapshot is captured before the change, so a rollback restores exactly
+   what was there — not an approximation of it. */
+
+/** Text fields a modal can set on an order, so a patch can be previewed. */
+const ORDER_FIELDS = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date', 'conf_date',
+  'due_date', 'priority', 'sales_owner', 'remarks', 'status', 'desired_date', 'production_date',
+  'approval'];
+
+function optimistic(mutator) {
+  const snapshot = S.d;
+  // Cheap structural snapshot: the top level plus the two lists a mutation can
+  // actually change. Rows themselves are treated as immutable and replaced.
+  const restore = {
+    orders: S.d.orders, tags: S.d.tags, settings: S.d.settings, users: S.d.users,
+    deptPeople: S.d.deptPeople, stakeholders: S.d.stakeholders, dispatches: S.d.dispatches,
+    notifications: S.d.notifications, alerts: S.d.alerts, accessRequests: S.d.accessRequests,
+    unreadAlerts: S.d.unreadAlerts, activity: S.d.activity, meta: S.d.meta, revision: S.d.revision,
+  };
+  let applied = false;
+  try {
+    applied = mutator() !== false;
+  } catch (e) {
+    console.error('optimistic apply failed', e);
+  }
+  if (applied) {
+    S.optimistic = (S.optimistic || 0) + 1;
+    render();
+  }
+  return {
+    /** Keep the change; the caller has the server's answer. */
+    commit() { S.optimistic = Math.max(0, (S.optimistic || 1) - 1); },
+    /** Put back exactly what was there before. */
+    rollback(msg) {
+      Object.assign(S.d, restore);
+      S.optimistic = Math.max(0, (S.optimistic || 1) - 1);
+      render();
+      if (msg) toast(msg, 'err');
+    },
+    get applied() { return applied; },
+  };
+}
+
+/**
+ * Marks a stage done (or reopened) on the in-memory order.
+ *
+ * Only the step itself is faked: its date and who did it. The derived values —
+ * RAG colour, the schedule, the dashboard counters — are recomputed by the very
+ * same functions the server runs, on the delta that follows. So the row moves
+ * instantly and then settles on the truth, which is the whole idea.
+ */
+function previewStage(orderId, stage, date) {
+  S.d.orders = S.d.orders.map((o) => {
+    if (o.id !== orderId) return o;
+    const done = !!date;
+    const next = {
+      ...o,
+      stages: (o.stages || []).map((st) => (st.stage === stage
+        ? { ...st, actual_date: date, done: done }
+        : st)),
+    };
+    if (o.live && typeof o.live === 'object') {
+      next.live = { ...o.live, [stage]: date ? date : null };
+    }
+    return next;
+  });
+}
+
+/** Merge a patch into the in-memory order so the screen can move first. */
+function previewPatch(order, patch) {
+  const next = { ...order };
+  for (const k of ORDER_FIELDS) {
+    if (patch[k] !== undefined) {
+      next[k] = patch[k] === '' ? null : patch[k];
+    }
+  }
+  if (patch.customer && typeof patch.customer === 'object') {
+    next.customer = patch.customer.name || next.customer;
+  }
+  S.d.orders = S.d.orders.map((o) => (o.id === next.id ? next : o));
+  return next;
 }
 
 /* ── cached snapshot ───────────────────────────────────────────
@@ -1736,8 +2012,8 @@ function viewSessions() {
             </td>
             ${isAdmin ? `<td><span class="cust">${esc((r.user && (r.user.name || r.user.email)) || '—')}</span>${r.user ? `<small class="sub-line">${esc(r.user.email || '')}</small>` : ''}</td>` : ''}
             <td class="mono" style="font-size:11.5px">${esc(r.ip || '—')}</td>
-            <td>${relTime(r.created_at)}</td>
-            <td>${relTime(r.last_seen)}</td>
+            <td><span data-rel="${esc(r.created_at)}">${relTime(r.created_at)}</span></td>
+            <td><span data-rel="${esc(r.last_seen)}">${relTime(r.last_seen)}</span></td>
             <td class="num">
               ${r.current
                 ? '<span class="badge green">Current</span>'
@@ -2319,7 +2595,7 @@ function viewActivity() {
     <div style="padding:6px 18px 16px">
     ${rows.length ? `<div class="timeline">${rows.map((e) => `
       <div class="tl-row">
-        <div class="tl-time">${esc(String(e.at).slice(0, 16).replace('T', ' '))}</div>
+        <div class="tl-time" title="${esc(String(e.at).slice(0, 19).replace('T', ' '))}"><span data-rel="${esc(e.at)}">${esc(relTime(e.at))}</span></div>
         <div class="tl-body">
           <span class="tl-badge">${esc(ENTITY_LABEL[e.entity] || e.entity)}</span>
           <strong>${esc(e.actor_name || 'System')}</strong> ${esc(e.detail || e.action)}
@@ -2566,13 +2842,24 @@ function orderModal(existing) {
     async onSubmit(data) {
       if (!data.customer || !data.customer.trim()) throw new Error('Customer is required');
       if (!data.mt || Number(data.mt) <= 0) throw new Error('Quantity (MT) must be greater than zero');
-      const res = existing
-        ? await api('/api/orders/' + encodeURIComponent(o.id), 'PATCH', data)
-        : await api('/api/orders', 'POST', data);
-      apply(res);
-      closeModal();
-      render();
-      toast(existing ? 'Order updated' : `Order ${res.id || ''} created`, 'ok');
+      // Move the screen before the network answers. An edit previews its new
+      // values on the row; a new order cannot be invented (the server owns the
+      // id and the derived dates), so it waits for the delta instead.
+      const preview = existing ? optimistic(() => { previewPatch(o, data); }) : null;
+      try {
+        const res = existing
+          ? await apiWithDelta('/api/orders/' + encodeURIComponent(o.id), 'PATCH', data)
+          : await apiWithDelta('/api/orders', 'POST', data);
+        if (preview) preview.commit();
+        apply(res);
+        closeModal();
+        render();
+        toast(existing ? 'Order updated' : `Order ${res.id || ''} created`, 'ok');
+      } catch (e) {
+        // Put the row back exactly as it was, so nothing on screen lies.
+        if (preview) preview.rollback();
+        throw e;
+      }
     },
   });
 }
@@ -2602,7 +2889,7 @@ function dispatchModal(orderId) {
     async onSubmit(data) {
       if (!data.order_id) throw new Error('Pick an order');
       if (!data.qty || Number(data.qty) <= 0) throw new Error('Quantity must be greater than zero');
-      const res = await api('/api/dispatches', 'POST', data);
+      const res = await apiWithDelta('/api/dispatches', 'POST', data);
       apply(res);
       closeModal();
       render();
@@ -2666,7 +2953,7 @@ function addUserModal() {
       const role = data.role === '__custom__' ? String(data.role_custom || '').trim() : data.role;
       const dept = data.dept === '__custom__' ? String(data.dept_custom || '').trim() : data.dept;
       if (!role) throw new Error('Type a role name');
-      const res = await api('/api/users', 'POST', { ...data, role, dept });
+      const res = await apiWithDelta('/api/users', 'POST', { ...data, role, dept });
       apply(res);
       closeModal();
       render();
@@ -2701,7 +2988,7 @@ function customRoleModal(sub, name, current) {
       const role = String(data.role || '').trim();
       if (!role) throw new Error('Type a role name');
       if (role.toLowerCase() === 'owner') throw new Error('That name is reserved');
-      const res = await api('/api/users/' + encodeURIComponent(sub), 'PATCH', { role });
+      const res = await apiWithDelta('/api/users/' + encodeURIComponent(sub), 'PATCH', { role });
       apply(res);
       closeModal();
       render();
@@ -2726,7 +3013,7 @@ function customDeptModal(sub, name, current) {
     async onSubmit(data) {
       const dept = String(data.dept || '').trim();
       if (!dept) throw new Error('Type a department name');
-      const res = await api('/api/users/' + encodeURIComponent(sub), 'PATCH', { dept });
+      const res = await apiWithDelta('/api/users/' + encodeURIComponent(sub), 'PATCH', { dept });
       apply(res);
       closeModal();
       render();
@@ -2743,7 +3030,7 @@ async function addAccessRole(name) {
   const access = { ...(S.d.settings.access || {}) };
   if (access[role]) throw new Error(`"${role}" is already in the matrix`);
   access[role] = [];
-  const res = await api('/api/settings', 'PUT', { ...S.d.settings, access });
+  const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, access });
   apply(res);
   toast(`Custom role ${role} added — tick its access, then save`, 'ok');
 }
@@ -2799,7 +3086,7 @@ async function sendAi(text) {
   const input = $('#aiInput');
   if (input) input.value = '';
   try {
-    const res = await api('/api/ai/chat', 'POST', { message: msg, history: AI.log.slice(-9, -1) });
+    const res = await apiWithDelta('/api/ai/chat', 'POST', { message: msg, history: AI.log.slice(-9, -1) });
     AI.log.push({ role: 'assistant', content: res.reply || 'No answer returned.' });
   } catch (e) {
     AI.log.push({ role: 'assistant', content: e.message || 'The assistant is unavailable.', error: true });
@@ -2860,7 +3147,7 @@ function requestAccessModal() {
       const role = data.role === '__custom__' ? String(data.role_custom || '').trim() : String(data.role || '').trim();
       const dept = data.dept === '__custom__' ? String(data.dept_custom || '').trim() : String(data.dept || '').trim();
       if (!role && !dept) throw new Error('Pick a role or a department');
-      const res = await api('/api/access-requests', 'POST', { role, dept, note: data.note });
+      const res = await apiWithDelta('/api/access-requests', 'POST', { role, dept, note: data.note });
       apply(res);
       closeModal();
       render();
@@ -2880,7 +3167,7 @@ function resetPasswordModal(sub, name) {
     submit: 'Set password',
     async onSubmit(data) {
       if (!data.password || data.password.length < 8) throw new Error('Password must be at least 8 characters');
-      const res = await api('/api/users/' + encodeURIComponent(sub), 'PATCH', { password: data.password });
+      const res = await apiWithDelta('/api/users/' + encodeURIComponent(sub), 'PATCH', { password: data.password });
       apply(res);
       closeModal();
       render();
@@ -2918,8 +3205,8 @@ function customerModal(existing) {
     async onSubmit(data) {
       const payload = { ...data, active: existing ? (data.active ? 1 : 0) : 1 };
       const res = existing
-        ? await api('/api/customers/' + encodeURIComponent(c.id), 'PATCH', payload)
-        : await api('/api/customers', 'POST', payload);
+        ? await apiWithDelta('/api/customers/' + encodeURIComponent(c.id), 'PATCH', payload)
+        : await apiWithDelta('/api/customers', 'POST', payload);
       S.customers.rows = res.customers;
       if (res.missing) S.customers.missing = res.missing;
       closeModal();
@@ -2945,7 +3232,7 @@ function tagModal(orderId) {
     submit: 'Save tags',
     async onSubmit(data) {
       const tags = String(data.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
-      const res = await api('/api/orders/' + encodeURIComponent(o.id) + '/tags', 'PUT', { tags });
+      const res = await apiWithDelta('/api/orders/' + encodeURIComponent(o.id) + '/tags', 'PUT', { tags });
       apply(res);
       closeModal();
       render();
@@ -2985,7 +3272,7 @@ function importModal() {
       const rows = parseOrderCsv(text);
       if (!rows.length) throw new Error('No rows with a customer name found');
       if (rows.length > 500) throw new Error('Import up to 500 rows at a time');
-      const res = await api('/api/import', 'POST', { rows });
+      const res = await apiWithDelta('/api/import', 'POST', { rows });
       apply(res);
       closeModal();
       render();
@@ -3170,7 +3457,7 @@ function exportDispatches() {
 const ACTIONS = {
   'alerts-read-all': async () => {
     try {
-      await api('/api/notifications/read', 'POST', {});
+      await apiWithDelta('/api/notifications/read', 'POST', {});
       await loadApp({ quiet: true });
       toast('Notifications marked read', 'ok');
     } catch (e) { toast(e.message, 'err'); }
@@ -3178,27 +3465,27 @@ const ACTIONS = {
   'alerts-clear': async () => {
     if (!confirm('Clear every alert you have already read? Unread ones stay.')) return;
     try {
-      const res = await api('/api/notifications/clear', 'POST', { all: false });
+      const res = await apiWithDelta('/api/notifications/clear', 'POST', { all: false });
       await loadApp({ quiet: true });
       toast(res.removed ? `${res.removed} alert(s) cleared` : 'Nothing read to clear', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
   'alert-read': async (el) => {
     try {
-      await api('/api/notifications/read', 'POST', { alertId: el.dataset.id });
+      await apiWithDelta('/api/notifications/read', 'POST', { alertId: el.dataset.id });
       await loadApp({ quiet: true });
     } catch (e) { toast(e.message, 'err'); }
   },
   'alert-dismiss': async (el) => {
     try {
-      await api('/api/notifications/' + encodeURIComponent(el.dataset.id), 'DELETE');
+      await apiWithDelta('/api/notifications/' + encodeURIComponent(el.dataset.id), 'DELETE');
       await loadApp({ quiet: true });
     } catch (e) { toast(e.message, 'err'); }
   },
   'del-file': async (el) => {
     if (!confirm('Remove this file?')) return;
     try {
-      const res = await api('/api/attachments/' + encodeURIComponent(el.dataset.id), 'DELETE');
+      const res = await apiWithDelta('/api/attachments/' + encodeURIComponent(el.dataset.id), 'DELETE');
       S.files.orderId = el.dataset.order;
       S.files.rows = res.attachments || [];
       const host = document.querySelector(`[data-files="${el.dataset.order}"]`);
@@ -3221,7 +3508,7 @@ const ACTIONS = {
   'del-customer': async (el) => {
     if (!confirm(`Delete ${el.dataset.name} from the customer master? Orders stay as they are.`)) return;
     try {
-      const res = await api('/api/customers/' + encodeURIComponent(el.dataset.id), 'DELETE');
+      const res = await apiWithDelta('/api/customers/' + encodeURIComponent(el.dataset.id), 'DELETE');
       S.customers.rows = res.customers;
       S.customers.missing = res.missing;
       render();
@@ -3230,7 +3517,7 @@ const ACTIONS = {
   },
   'customers-backfill': async () => {
     try {
-      const res = await api('/api/customers/backfill', 'POST', {});
+      const res = await apiWithDelta('/api/customers/backfill', 'POST', {});
       S.customers.rows = res.customers;
       S.customers.missing = res.missing;
       render();
@@ -3244,7 +3531,7 @@ const ACTIONS = {
     if (!body) { if (box) box.focus(); return; }
     el.disabled = true;
     try {
-      const res = await api('/api/orders/' + encodeURIComponent(id) + '/notes', 'POST', { body });
+      const res = await apiWithDelta('/api/orders/' + encodeURIComponent(id) + '/notes', 'POST', { body });
       S.notes.orderId = id;
       S.notes.rows = res.notes || [];
       if (box) box.value = '';
@@ -3273,7 +3560,7 @@ const ACTIONS = {
     if (!o) return;
     const tags = (o.tags || []).filter((t) => t !== el.dataset.tag);
     try {
-      const res = await api('/api/orders/' + encodeURIComponent(o.id) + '/tags', 'PUT', { tags });
+      const res = await apiWithDelta('/api/orders/' + encodeURIComponent(o.id) + '/tags', 'PUT', { tags });
       apply(res);
       render();
     } catch (e) { toast(e.message, 'err'); }
@@ -3286,7 +3573,7 @@ const ACTIONS = {
     if (!confirm('Sign that device out? It will have to sign in again.')) return;
     el.disabled = true;
     try {
-      const res = await api('/api/sessions/revoke', 'POST', { id });
+      const res = await apiWithDelta('/api/sessions/revoke', 'POST', { id });
       await loadSessions();
       toast(res.revoked ? 'Device signed out' : 'That device was already gone', 'ok');
     } catch (e) { toast(e.message, 'err'); el.disabled = false; }
@@ -3294,7 +3581,7 @@ const ACTIONS = {
   'revoke-others': async () => {
     if (!confirm('Sign out every other device? You stay signed in here.')) return;
     try {
-      const res = await api('/api/sessions/revoke-others', 'POST');
+      const res = await apiWithDelta('/api/sessions/revoke-others', 'POST');
       await loadSessions();
       toast(res.revoked ? `${res.revoked} device(s) signed out` : 'No other devices to sign out', 'ok');
     } catch (e) { toast(e.message, 'err'); }
@@ -3311,47 +3598,55 @@ const ACTIONS = {
     if (!o) return;
     if (!confirm(`Delete order ${o.id} for ${o.customer || 'customer'}? Its stages and dispatches are removed too.`)) return;
     try {
-      const res = await api('/api/orders/' + encodeURIComponent(o.id), 'DELETE');
+      const res = await apiWithDelta('/api/orders/' + encodeURIComponent(o.id), 'DELETE');
       apply(res); closeDrawer(); render(); toast('Order deleted', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
+  // Completing or reopening a step is the most common action in the app, so it
+  // moves the screen first and only then confirms with the server.
   'stage-set': async (el) => {
     const id = el.dataset.id;
     const stage = el.dataset.stage;
     const input = $(`[data-stage-input="${stage}"]`, $('#drawer'));
     const date = input ? input.value : S.d.today;
     el.disabled = true;
+    const preview = optimistic(() => { previewStage(id, stage, date); });
     try {
-      const res = await api(`/api/orders/${encodeURIComponent(id)}/stages/${stage}`, 'POST', { date });
+      const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/${stage}`, 'POST', { date });
+      preview.commit();
       apply(res); render(); toast('Stage updated', 'ok');
-    } catch (e) { toast(e.message, 'err'); el.disabled = false; }
+    } catch (e) { preview.rollback(); toast(e.message, 'err'); el.disabled = false; }
   },
   'stage-clear': async (el) => {
+    const id = el.dataset.id;
+    const stage = el.dataset.stage;
     el.disabled = true;
+    const preview = optimistic(() => { previewStage(id, stage, null); });
     try {
-      const res = await api(`/api/orders/${encodeURIComponent(el.dataset.id)}/stages/${el.dataset.stage}`, 'POST', { date: null });
+      const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/${stage}`, 'POST', { date: null });
+      preview.commit();
       apply(res); render(); toast('Stage reopened', 'ok');
-    } catch (e) { toast(e.message, 'err'); el.disabled = false; }
+    } catch (e) { preview.rollback(); toast(e.message, 'err'); el.disabled = false; }
   },
   'new-dispatch': (el) => dispatchModal(el.dataset.order || ''),
   'del-dispatch': async (el) => {
     if (!confirm('Delete this dispatch entry?')) return;
     try {
-      const res = await api('/api/dispatches/' + encodeURIComponent(el.dataset.id), 'DELETE');
+      const res = await apiWithDelta('/api/dispatches/' + encodeURIComponent(el.dataset.id), 'DELETE');
       apply(res); render(); toast('Dispatch deleted', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
   'toggle-user': async (el) => {
     const active = el.dataset.active === '1';
     try {
-      const res = await api('/api/users/' + encodeURIComponent(el.dataset.id), 'PATCH', { active: active ? 0 : 1 });
+      const res = await apiWithDelta('/api/users/' + encodeURIComponent(el.dataset.id), 'PATCH', { active: active ? 0 : 1 });
       apply(res); render(); toast(active ? 'Account disabled' : 'Account enabled', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
   'toggle-dept-admin': async (el) => {
     const on = el.dataset.active === '1';
     try {
-      const res = await api('/api/users/' + encodeURIComponent(el.dataset.id), 'PATCH', { dept_admin: on ? 0 : 1 });
+      const res = await apiWithDelta('/api/users/' + encodeURIComponent(el.dataset.id), 'PATCH', { dept_admin: on ? 0 : 1 });
       apply(res); render();
       toast(on ? 'Department super admin removed' : 'Department super admin set — advanced Settings is now open for them', 'ok');
     } catch (e) { toast(e.message, 'err'); }
@@ -3368,7 +3663,7 @@ const ACTIONS = {
     const access = { ...(S.d.settings.access || {}) };
     delete access[role];
     try {
-      const res = await api('/api/settings', 'PUT', { ...S.d.settings, access });
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, access });
       apply(res); render(); toast('Custom role removed', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
@@ -3390,7 +3685,7 @@ const ACTIONS = {
         .filter((el) => el.checked).map((el) => el.getAttribute('data-lead')),
     };
     try {
-      const res = await api('/api/settings', 'PUT', { ...S.d.settings, notify });
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
       apply(res); render();
       const warn = (res && res.warnings) || [];
       if (warn.length) toast(`Saved, with a change: ${warn[0]}`, 'err');
@@ -3403,7 +3698,7 @@ const ACTIONS = {
   'run-digest': async (el) => {
     el.disabled = true;
     try {
-      const res = await api('/api/digest/run', 'POST', {});
+      const res = await apiWithDelta('/api/digest/run', 'POST', {});
       toast(res.failed ? `Sent ${res.sent}, failed ${res.failed} — check the outbox` : `Briefing sent to ${res.sent} ${res.sent === 1 ? 'person' : 'people'}`, res.failed ? 'err' : 'ok');
       render();
     } catch (e) { toast(e.message, 'err'); } finally { el.disabled = false; }
@@ -3411,7 +3706,7 @@ const ACTIONS = {
   'run-sweep': async (el) => {
     el.disabled = true;
     try {
-      const res = await api('/api/alerts/run', 'POST', {});
+      const res = await apiWithDelta('/api/alerts/run', 'POST', {});
       await loadApp({ quiet: true });
       toast(`${res.raised} alert(s) raised · ${res.delivered} message(s) sent`, res.raised ? 'ok' : 'err');
     } catch (e) { toast(e.message, 'err'); }
@@ -3420,7 +3715,7 @@ const ACTIONS = {
   'retry-alerts': async (el) => {
     el.disabled = true;
     try {
-      const res = await api('/api/notifications/retry', 'POST', {});
+      const res = await apiWithDelta('/api/notifications/retry', 'POST', {});
       await loadApp({ quiet: true });
       toast(res.sent ? `${res.sent} message(s) re-sent` : `Still failing (${res.still}) — check the channel keys`, res.sent ? 'ok' : 'err');
     } catch (e) { toast(e.message, 'err'); }
@@ -3428,7 +3723,7 @@ const ACTIONS = {
   },
   'test-alert': async () => {
     try {
-      const res = await api('/api/notifications/test', 'POST');
+      const res = await apiWithDelta('/api/notifications/test', 'POST');
       apply(res); render();
       toast(res.channels ? `${res.channels} alert(s) queued to you` : 'No channel is enabled yet — turn one on and save first', res.channels ? 'ok' : 'err');
     } catch (e) { toast(e.message, 'err'); }
@@ -3436,7 +3731,7 @@ const ACTIONS = {
   'run-escalations': async (el) => {
     el.disabled = true;
     try {
-      const res = await api('/api/escalations/run', 'POST');
+      const res = await apiWithDelta('/api/escalations/run', 'POST');
       apply(res); render();
       toast(`${res.orders} overdue order(s) · ${res.alerts} alert(s) queued`, res.alerts ? 'ok' : 'err');
     } catch (e) { toast(e.message, 'err'); el.disabled = false; }
@@ -3457,7 +3752,7 @@ const ACTIONS = {
       notify: S.d.settings.notify,
     };
     try {
-      const res = await api('/api/settings', 'PUT', body);
+      const res = await apiWithDelta('/api/settings', 'PUT', body);
       apply(res); render(); toast('Planning settings saved', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
@@ -3473,7 +3768,7 @@ const ACTIONS = {
       access[role] = list;
     });
     try {
-      const res = await api('/api/settings', 'PUT', { ...S.d.settings, access });
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, access });
       apply(res); render(); toast('Access rules saved', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
@@ -3485,7 +3780,7 @@ const ACTIONS = {
       map.get(dept)[i.dataset.stake] = i.value;
     });
     try {
-      const res = await api('/api/stakeholders', 'PUT', { rows: Array.from(map.values()) });
+      const res = await apiWithDelta('/api/stakeholders', 'PUT', { rows: Array.from(map.values()) });
       apply(res); render(); toast('Department heads saved', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
@@ -3494,14 +3789,14 @@ const ACTIONS = {
     if (!input || !input.value) return toast('Pick a date first', 'err');
     const holidays = [...new Set([...S.d.settings.holidays, input.value])].sort();
     try {
-      const res = await api('/api/settings', 'PUT', { ...S.d.settings, holidays });
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, holidays });
       apply(res); render(); toast('Holiday added', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
   'del-holiday': async (el) => {
     const holidays = S.d.settings.holidays.filter((h) => h !== el.dataset.date);
     try {
-      const res = await api('/api/settings', 'PUT', { ...S.d.settings, holidays });
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, holidays });
       apply(res); render(); toast('Holiday removed', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
@@ -3515,7 +3810,7 @@ const ACTIONS = {
   'approve-order': async (el) => {
     el.disabled = true;
     try {
-      const res = await api('/api/orders/' + encodeURIComponent(el.dataset.id) + '/approval', 'POST', { decision: 'approve' });
+      const res = await apiWithDelta('/api/orders/' + encodeURIComponent(el.dataset.id) + '/approval', 'POST', { decision: 'approve' });
       apply(res); render(); if (S.open === el.dataset.id) openDrawer(el.dataset.id, true);
       toast('Final approval given', 'ok');
     } catch (e) { toast(e.message, 'err'); el.disabled = false; }
@@ -3524,7 +3819,7 @@ const ACTIONS = {
   'req-approve': async (el) => {
     el.disabled = true;
     try {
-      const res = await api('/api/access-requests/' + encodeURIComponent(el.dataset.id) + '/decision', 'POST', { decision: 'approve' });
+      const res = await apiWithDelta('/api/access-requests/' + encodeURIComponent(el.dataset.id) + '/decision', 'POST', { decision: 'approve' });
       apply(res); render(); toast('Access granted', 'ok');
     } catch (e) { toast(e.message, 'err'); el.disabled = false; }
   },
@@ -3532,7 +3827,7 @@ const ACTIONS = {
     if (!confirm('Deny this access request?')) return;
     el.disabled = true;
     try {
-      const res = await api('/api/access-requests/' + encodeURIComponent(el.dataset.id) + '/decision', 'POST', { decision: 'deny' });
+      const res = await apiWithDelta('/api/access-requests/' + encodeURIComponent(el.dataset.id) + '/decision', 'POST', { decision: 'deny' });
       apply(res); render(); toast('Request denied', 'ok');
     } catch (e) { toast(e.message, 'err'); el.disabled = false; }
   },
@@ -3615,7 +3910,7 @@ document.addEventListener('change', async (ev) => {
       return;
     }
     try {
-      const res = await api('/api/users/' + encodeURIComponent(roleSel.dataset.userRole), 'PATCH', { role: roleSel.value });
+      const res = await apiWithDelta('/api/users/' + encodeURIComponent(roleSel.dataset.userRole), 'PATCH', { role: roleSel.value });
       apply(res); render(); toast('Role updated', 'ok');
     } catch (e) { toast(e.message, 'err'); apply(await api('/api/bootstrap')); render(); }
     return;
@@ -3630,7 +3925,7 @@ document.addEventListener('change', async (ev) => {
       return;
     }
     try {
-      const res = await api('/api/users/' + encodeURIComponent(deptSel.dataset.userDept), 'PATCH', { dept: deptSel.value || null });
+      const res = await apiWithDelta('/api/users/' + encodeURIComponent(deptSel.dataset.userDept), 'PATCH', { dept: deptSel.value || null });
       apply(res); render(); toast('Department updated', 'ok');
     } catch (e) { toast(e.message, 'err'); apply(await api('/api/bootstrap')); render(); }
   }
@@ -3721,7 +4016,7 @@ document.addEventListener('change', async (ev) => {
     if (!confirm(label)) { ev.target.value = ''; return; }
     ev.target.disabled = true;
     try {
-      const res = await api('/api/orders/bulk', 'POST', { ids, action, value });
+      const res = await apiWithDelta('/api/orders/bulk', 'POST', { ids, action, value });
       S.picked.clear();
       apply(res);
       render();

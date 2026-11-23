@@ -540,7 +540,7 @@ export async function listOrderRows(db: D1Database): Promise<OrderRow[]> {
 }
 
 /** Drop date values that are not real calendar days (see listOrderRows). */
-function scrubOrderDates(row: any) {
+export function scrubOrderDates(row: any) {
   for (const k of ['po_date', 'conf_date', 'due_date']) {
     if (row[k] !== null && row[k] !== undefined && !validDate(row[k])) row[k] = null;
   }

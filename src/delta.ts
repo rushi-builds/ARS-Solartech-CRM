@@ -1,0 +1,207 @@
+/**
+ * Delta sync — send the rows that changed, not the workspace.
+ *
+ * Every mutation used to answer with a full snapshot: ~78 KB at 60 orders, so
+ * every small edit cost the user 78 KB, and a 400-order book would have cost
+ * them half a megabyte per save. That was the single biggest reason the app
+ * felt heavy, and it had nothing to do with the sync loop.
+ *
+ * This module answers with `{revision, seq, changes, deleted}` instead:
+ *
+ *   changes = { orders: [...ids], dispatches: [...ids], tags: [...], events: n }
+ *
+ * It only contains keys for tables that actually changed, and only the affected
+ * rows. `enrich`/`dashboard`/`workload`/`escalations` are pure functions of the
+ * table rows, so the client re-runs exactly the same code over the same rows and
+ * gets the same answer — including every derived number on the dashboard. That
+ * equality is what makes a partial payload safe, and it is asserted by
+ * `npm run smoke:delta`.
+ *
+ * Two things are deliberately *not* partial:
+ *
+ *  · `note: 'full'` — when the change list cannot describe the effect (a settings
+ *    write moves every derived value; a bulk import rewrites everything), the
+ *    caller asks for the whole snapshot instead of guessing.
+ *  · `sequenceless` callers — a client that cannot say where it is gets
+ *    everything. Guessing there is how a screen ends up silently stale.
+ */
+
+import type { D1Database } from '@cloudflare/workers-types';
+
+/** Where a delta starts from. Anything else means "send me everything". */
+export interface DeltaCursor {
+  /** `revision` counter the client is known to match. */
+  rev: string;
+  /** Newest `events.id` the client has. */
+  seq?: number;
+}
+
+export interface DeltaResult {
+  /** Payload kind, so the client never has to guess. */
+  note: 'delta' | 'full';
+  revision: string;
+  /** Newest `events.id` after this payload — the client echoes it back. */
+  seq: number;
+  today: string;
+  /** Only present for `note: 'full'`. */
+  snapshot?: any;
+  /** Only present for `note: 'delta'`. */
+  changes?: Record<string, any>;
+  /** Order ids that no longer exist, so the client can drop them. */
+  deleted?: string[];
+}
+
+/**
+ * What an event's `entity` means for the payload.
+ *
+ * `ids`   — fetch exactly these rows (scoped by `entity_id`).
+ * `whole` — recompute this key wholesale. Used for tables with no meaningful
+ *           row identity (`settings` is one row) and for small lists where
+ *           tracking per-client row ownership would cost more than re-sending.
+ *
+ * The `null` shorthand this replaced was ambiguous: it could not say *which*
+ * key to recompute, so a settings write was being reported as a notification
+ * change and the delta came back empty.
+ */
+type Scope = { ids: string } | { whole: string };
+
+const ENTITY_SCOPE: Record<string, Scope[]> = {
+  // A stage change re-derives the whole order (dates, RAG, schedule), so the
+  // order row travels rather than the stage row.
+  order: [{ ids: 'orders' }],
+  stage: [{ ids: 'orders' }],
+  dispatch: [{ ids: 'orders' }, { ids: 'dispatches' }],
+  // Notes are fetched per order (`/api/orders/:id/notes`), not carried in the
+  // snapshot; a note change only moves the parent order's derived numbers.
+  note: [{ ids: 'orders' }],
+  tag: [{ ids: 'orders' }, { whole: 'tags' }],
+  settings: [{ whole: 'settings' }],
+  // Changing who somebody is changes what they may see, so users travel with
+  // the roster and the meta block that lists roles and departments.
+  user: [{ ids: 'users' }, { whole: 'deptPeople' }, { whole: 'meta' }],
+  dept: [{ whole: 'deptPeople' }, { ids: 'users' }, { whole: 'meta' }],
+  customer: [{ ids: 'orders' }, { whole: 'stakeholders' }],
+  stakeholder: [{ whole: 'stakeholders' }],
+  access: [{ whole: 'accessRequests' }],
+  // Per-recipient: the shape depends on who is asking, so never diffed.
+  notify: [{ whole: 'notifications' }, { whole: 'alerts' }],
+  alert: [{ whole: 'notifications' }, { whole: 'alerts' }],
+};
+
+/** Above this many distinct rows, a full snapshot is the cheaper payload. */
+const MAX_IDS = 120;
+
+/** Newest events travel as-is; the activity feed only shows the newest ones. */
+const MAX_EVENTS = 60;
+
+function marks(n: number): string {
+  return Array.from({ length: n }, () => '?').join(',');
+}
+
+export async function revisionValue(db: D1Database): Promise<string> {
+  const row = await db.prepare('SELECT n FROM revision WHERE id = 1').first<{ n: number }>();
+  return String(row?.n ?? 0);
+}
+
+export async function newestSeq(db: D1Database): Promise<number> {
+  const row = await db.prepare('SELECT COALESCE(MAX(id), 0) AS m FROM events').first<{ m: number }>();
+  return Number(row?.m ?? 0);
+}
+
+export async function buildDelta(
+  db: D1Database,
+  cursor: DeltaCursor,
+  today: string,
+  snapshot: () => Promise<any>,
+): Promise<DeltaResult> {
+  const startSeq = Number(cursor?.seq);
+
+  const full = async (seq: number): Promise<DeltaResult> => ({
+    note: 'full', revision: await revisionValue(db), seq, today, snapshot: await snapshot(),
+  });
+
+  // No cursor: nothing to diff against.
+  if (!Number.isFinite(startSeq) || startSeq <= 0) return full(await newestSeq(db));
+
+  const head = await newestSeq(db);
+
+  // A seq from the future (restored profile, clock skew, a restored database)
+  // would otherwise receive nothing at all.
+  if (startSeq > head) return full(head);
+
+  const revision = await revisionValue(db);
+
+  // Nothing happened: the common case, and it must be nearly free.
+  if (startSeq === head && String(revision) === String(cursor.rev)) {
+    return { note: 'delta', revision, seq: head, today, changes: {} };
+  }
+
+  const { results: events } = await db
+    .prepare('SELECT entity, entity_id FROM events WHERE id > ? ORDER BY id LIMIT 2000')
+    .bind(startSeq)
+    .all<{ entity: string; entity_id: string | null }>();
+  const rows = events || [];
+
+
+  // Too much churn to describe, or a writer this module cannot scope: a full
+  // snapshot is always correct, just bigger.
+  if (rows.length >= 2000) return full(head);
+  if (rows.some((r) => r.entity && !ENTITY_SCOPE[r.entity])) return full(head);
+
+  const wanted: Record<string, Set<string>> = {};
+  const whole: Set<string> = new Set();
+  for (const r of rows) {
+    for (const scope of ENTITY_SCOPE[r.entity] || []) {
+      if ('whole' in scope) { whole.add(scope.whole); continue; }
+      // An id-scoped table without an id cannot be scoped at all.
+      if (!r.entity_id) return full(head);
+      (wanted[scope.ids] = wanted[scope.ids] || new Set()).add(String(r.entity_id));
+    }
+  }
+
+  const changes: Record<string, any> = {};
+  const take = (key: string) => [...(wanted[key] || [])];
+
+  const orderIds = take('orders');
+  if (orderIds.length > MAX_IDS) return full(head);
+
+  if (orderIds.length) {
+    const { results } = await db
+      .prepare(`SELECT id FROM orders WHERE id IN (${marks(orderIds.length)})`)
+      .bind(...orderIds)
+      .all<{ id: string }>();
+    const alive = (results || []).map((r) => r.id);
+    if (alive.length) changes.orders = alive;
+    // Asked for, and no longer there: deleted. The client drops these.
+    const gone = orderIds.filter((id) => !alive.includes(id));
+    if (gone.length) changes.deleted = gone;
+  }
+
+  if (wanted.tags) changes.tags = true;
+  if (wanted.dispatches?.size) changes.dispatches = take('dispatches');
+
+  const userIds = take('users');
+  if (userIds.length > MAX_IDS) return full(head);
+  if (userIds.length) changes.users = userIds;
+
+  // Small tables: the presence of the key means "recompute this".
+  for (const key of ['settings', 'deptPeople', 'stakeholders', 'accessRequests', 'meta']) {
+    if (whole.has(key)) changes[key] = true;
+  }
+  if (whole.has('notifications') || whole.has('alerts')) {
+    changes.notifications = true;
+    changes.alerts = true;
+    changes.unreadAlerts = true;
+  }
+
+  // Only the activity rows this client has not seen. Tailing all 120 every time
+  // would cost more than the change that caused it.
+  const { results: newEvents } = await db
+    .prepare('SELECT id FROM events WHERE id > ? ORDER BY id LIMIT ?')
+    .bind(startSeq, MAX_EVENTS)
+    .all<{ id: number }>();
+  const eventIds = (newEvents || []).map((r) => Number(r.id));
+  if (eventIds.length) changes.eventIds = eventIds;
+
+  return { note: 'delta', revision, seq: head, today, changes };
+}
