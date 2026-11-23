@@ -2548,6 +2548,10 @@ app.post('/api/ai/chat', async (c) => {
       body: JSON.stringify({
         model: m,
         temperature: 0.2,
+        // Gemini 3.x reasoning models burn most of the output budget on internal
+        // reasoning; cap it so a short answer still lands inside the token window.
+        reasoning_effort: 'low',
+        max_tokens: 400,
         messages: [
           {
             role: 'system',

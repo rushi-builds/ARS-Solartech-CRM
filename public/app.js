@@ -624,8 +624,8 @@ const VIEWS = {
  * snapshot stapled to every write. If the follow-up fails the caller still has
  * its receipt, and the sync loop picks the change up on the next tick.
  */
-async function apiWithDelta(path, method, body) {
-  const receipt = await api(path, method, body);
+async function apiWithDelta(path, method, body, opts = {}) {
+  const receipt = await api(path, method, body, opts);
   // No workspace to patch yet (sign-in): the caller renders the snapshot.
   if (!S.d || !receipt || receipt.snapshot || receipt.note === 'full') return receipt;
   if (method === 'GET' || method === 'DELETE' && !receipt.revision) return receipt;
@@ -3728,7 +3728,7 @@ async function sendAi(text) {
   const input = $('#aiInput');
   if (input) input.value = '';
   try {
-    const res = await apiWithDelta('/api/ai/chat', 'POST', { message: msg, history: AI.log.slice(-9, -1) });
+    const res = await apiWithDelta('/api/ai/chat', 'POST', { message: msg, history: AI.log.slice(-9, -1) }, { timeout: 50000 });
     AI.log.push({ role: 'assistant', content: res.reply || 'No answer returned.' });
   } catch (e) {
     AI.log.push({ role: 'assistant', content: e.message || 'The assistant is unavailable.', error: true });
