@@ -142,7 +142,10 @@ async function syncFetchDelta() {
 }
 
 function syncAgoText() {
-  if (!SYNC.lastSync) return 'live';
+  // A dot that says "live" while the channel is down is the one lie this chip
+  // must never tell: it reads as "updates arrive instantly" when the next one
+  // is up to a minute away.
+  if (!SYNC.lastSync) return LIVE.state === 'open' ? 'live' : 'auto';
   const s = Math.round((Date.now() - SYNC.lastSync) / 1000);
   if (s < 10) return 'just now';
   if (s < 60) return `${s}s ago`;
@@ -167,13 +170,18 @@ function syncPaint(freshlySynced = false) {
   // connection) and "error" (the server answered badly) used to share one label,
   // which told nobody what to do about it.
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
-  const state = SYNC.inflight ? 'syncing' : offline ? 'offline' : trouble ? 'error' : 'ok';
+  // A healthy socket is "live"; a healthy poll with no socket is "polling" —
+  // still correct, just not instant. Showing those as the same state is what
+  // made a dropped socket invisible.
+  const polling = !offline && !trouble && LIVE.state !== 'open';
+  const state = SYNC.inflight ? 'syncing' : offline ? 'offline' : trouble ? 'error' : polling ? 'polling' : 'ok';
   chip.dataset.state = state;
-  if (dot) dot.className = 'sync-dot ' + ({ syncing: 'sync-syncing', offline: 'sync-off', error: 'sync-off', ok: 'sync-ok' })[state];
+  if (dot) dot.className = 'sync-dot ' + ({ syncing: 'sync-syncing', offline: 'sync-off', error: 'sync-off', polling: 'sync-poll', ok: 'sync-ok' })[state];
   const label = {
     syncing: 'syncing',
     offline: 'offline',
     error: 'retrying',
+    polling: syncAgoText(),
     ok: S.optimistic ? 'saving' : syncAgoText(),
   }[state];
   if (ago.textContent !== label) ago.textContent = label;
@@ -804,7 +812,16 @@ const CACHE_TTL = 5 * 60_000;
 
 function saveCache() {
   try {
-    if (S.d) sessionStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), snap: S.d, rev: SYNC.token || undefined }));
+    if (!S.d) return;
+    sessionStorage.setItem(CACHE_KEY, JSON.stringify({
+      at: Date.now(),
+      snap: S.d,
+      rev: SYNC.token || undefined,
+      // The event cursor is what makes a delta possible. Without it a restored
+      // page can only ask for a full snapshot, which is the cost this whole
+      // feature exists to avoid — and it looked like a cache hit.
+      seq: SYNC.seq === null || SYNC.seq === undefined ? undefined : Number(SYNC.seq),
+    }));
   } catch { /* storage full or blocked - not fatal */ }
 }
 
@@ -814,7 +831,12 @@ function readCache() {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || !parsed.snap || !parsed.snap.me) return null;
-    return { at: Number(parsed.at) || 0, snap: parsed.snap, rev: parsed.rev || null };
+    return {
+      at: Number(parsed.at) || 0,
+      snap: parsed.snap,
+      rev: parsed.rev || null,
+      seq: Number.isFinite(Number(parsed.seq)) && parsed.seq !== undefined ? Number(parsed.seq) : null,
+    };
   } catch { return null; }
 }
 
@@ -4306,6 +4328,7 @@ async function boot() {
     // so repeat opens/reloads cost zero Worker requests.
     S.d = cached.snap;
     SYNC.token = cached.rev ? String(cached.rev) : null;
+    SYNC.seq = cached.seq;
     render();
     startSync();
     if (Date.now() - cached.at < CACHE_TTL) return;

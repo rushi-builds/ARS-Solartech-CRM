@@ -137,6 +137,40 @@ try {
   ok(probe.asBuilt !== 'undefined' && probe.asBuilt !== undefined,
     'and never to the string "undefined"');
 
+  /* ── a restored page keeps its cursor ── */
+  // Without this, a reload inside the cache window asked for a full snapshot —
+  // invisible, because the screen looked instantly correct anyway. The cache is
+  // the app's own storage contract, so it is checked as one.
+  const cacheOk = window.eval(`(function () {
+    try {
+      if (typeof saveCache !== 'function' || typeof readCache !== 'function') return { missing: true };
+      SYNC.token = '77';
+      SYNC.seq = 42;
+      saveCache();
+      const back = readCache();
+      return { rev: back && back.rev, seq: back && back.seq, hasSnap: !!(back && back.snap) };
+    } catch (e) { return { error: String(e && e.message) }; }
+  })()`);
+  ok(!cacheOk.missing && !cacheOk.error, 'the cache helpers exist and run', JSON.stringify(cacheOk));
+  ok(String(cacheOk.rev) === '77', 'a restored page keeps its revision', String(cacheOk.rev));
+  ok(Number(cacheOk.seq) === 42,
+    'and its event cursor, so the next check is a delta and not a snapshot', String(cacheOk.seq));
+  ok(cacheOk.hasSnap, 'the snapshot itself is still cached');
+
+  /* ── the chip must not claim "live" without a socket ── */
+  const label = window.eval(`(function () {
+    const real = SYNC.lastSync;
+    SYNC.lastSync = 0;
+    if (typeof LIVE !== 'undefined') LIVE.state = 'down';
+    const down = syncAgoText();
+    if (typeof LIVE !== 'undefined') LIVE.state = 'open';
+    const up = syncAgoText();
+    SYNC.lastSync = real;
+    return { down, up };
+  })()`);
+  ok(label.down !== 'live', 'with no socket the chip does not say "live"', `says "${label.down}"`);
+  ok(label.up === 'live', 'with a socket it does', `says "${label.up}"`);
+
   /* ── a heartbeat, fired by hand, carries it ── */
   const pingsBefore = sent.filter((m) => m.t === 'ping').length;
   FakeSocket.last.close();
