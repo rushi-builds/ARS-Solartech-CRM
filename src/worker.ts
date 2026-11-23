@@ -2319,7 +2319,8 @@ app.post('/api/ai/chat', async (c) => {
       }),
     });
     if (!res.ok) {
-      return c.json({ error: 'ai_failed', message: `Assistant provider returned ${res.status}` }, 502);
+      const detail = await res.text().catch(() => '');
+      return c.json({ error: 'ai_failed', message: `Assistant provider returned ${res.status}: ${detail.slice(0, 200)}` }, 502);
     }
     const data: any = await res.json();
     const reply = data?.choices?.[0]?.message?.content;
