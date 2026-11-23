@@ -157,19 +157,35 @@ try {
     'and its event cursor, so the next check is a delta and not a snapshot', String(cacheOk.seq));
   ok(cacheOk.hasSnap, 'the snapshot itself is still cached');
 
-  /* ── the chip must not claim "live" without a socket ── */
-  const label = window.eval(`(function () {
-    const real = SYNC.lastSync;
-    SYNC.lastSync = 0;
-    if (typeof LIVE !== 'undefined') LIVE.state = 'down';
-    const down = syncAgoText();
-    if (typeof LIVE !== 'undefined') LIVE.state = 'open';
-    const up = syncAgoText();
-    SYNC.lastSync = real;
-    return { down, up };
+  /* ── the top bar shows the date and nothing about sync ──
+     The dot, the divider and "just now" were removed on purpose: a status
+     light is not a feature. What must still be true is that the engine behind
+     them is present — so this asserts the date renders and that the sync
+     machinery the status used to describe is still wired. */
+  const ui = window.eval(`(function () {
+    return {
+      dateShown: (document.querySelector('#todayPill') || {}).textContent || '',
+      hasChip: !!document.querySelector('#syncChip'),
+      hasAgo: !!document.querySelector('#syncAgo'),
+      hasDot: !!document.querySelector('#syncDot'),
+      hasLiveChip: !!document.querySelector('#liveChip'),
+      hasSyncPaint: typeof syncPaint === 'function',
+      hasTick: typeof syncTick === 'function',
+      hasPull: typeof syncPull === 'function',
+      hasRecover: typeof syncRecover === 'function',
+      hasLiveStart: typeof liveStart === 'function',
+      pollMs: typeof SYNC !== 'undefined' ? SYNC.pollMs : 0,
+    };
   })()`);
-  ok(label.down !== 'live', 'with no socket the chip does not say "live"', `says "${label.down}"`);
-  ok(label.up === 'live', 'with a socket it does', `says "${label.up}"`);
+  ok(ui.dateShown !== '' && ui.dateShown !== '—',
+    'the top bar shows a real date', `"${ui.dateShown}"`);
+  ok(!ui.hasChip && !ui.hasAgo && !ui.hasDot && !ui.hasLiveChip,
+    'no sync status element is left in the top bar',
+    JSON.stringify({ chip: ui.hasChip, ago: ui.hasAgo, dot: ui.hasDot, chip2: ui.hasLiveChip }));
+  ok(ui.hasSyncPaint && ui.hasTick && ui.hasPull && ui.hasRecover && ui.hasLiveStart,
+    'and the sync engine behind it is still there',
+    JSON.stringify({ paint: ui.hasSyncPaint, tick: ui.hasTick, pull: ui.hasPull, recover: ui.hasRecover, start: ui.hasLiveStart }));
+  ok(ui.pollMs > 0, 'the poll interval is armed', String(ui.pollMs));
 
   /* ── a heartbeat, fired by hand, carries it ── */
   const pingsBefore = sent.filter((m) => m.t === 'ping').length;
