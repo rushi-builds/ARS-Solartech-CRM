@@ -373,6 +373,10 @@ small { font-size: 11.5px; }
 .sync-chip.has-alerts .sync-ago { color: var(--warn-ink); border-left-color: var(--warn-line); }
 .sync-syncing { background: var(--warn, #d9a441); box-shadow: 0 0 0 3px rgba(217, 164, 65, .18); animation: breathe .9s ease-in-out infinite; }
 .sync-off { background: var(--bad); box-shadow: 0 0 0 3px rgba(220, 80, 80, .16); animation: none; }
+/* Correct but not instant: the poll is carrying the tab because the socket is
+   down. Amber, not red — nothing is broken, and saying so would cause a panic
+   over a channel that usually recovers on its own within seconds. */
+.sync-poll { background: var(--warn, #d9a441); box-shadow: 0 0 0 3px rgba(217, 164, 65, .16); animation: none; }
 .sync-date { font-size: 11px; font-weight: 550; color: var(--text-2); white-space: nowrap; }
 .sync-ago {
   font-size: 10px; font-weight: 600; letter-spacing: .01em; color: var(--text-3);
