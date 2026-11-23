@@ -1,5 +1,30 @@
 # Deploy the daily briefing — OpenCode runbook
 
+> ### ⛔ `arssolartech.com` — do not touch, ever
+>
+> Not its DNS records, not its nameservers, not its website, not its Microsoft
+> 365 mail records, and not any Cloudflare zone that carries it. It is live, it
+> belongs to the business, and live mailboxes sit on it.
+>
+> - never add, edit or delete a record in a `arssolartech.com` zone
+> - never change its nameservers, in either direction
+> - never delete or "clean up" a `arssolartech.com` zone — if a dashboard shows
+>   one, leave it alone and switch to the zone this page names
+>
+> Every record this page asks for belongs to a **different** domain. If you are
+> not certain which zone you are looking at, stop and ask.
+
+> ### ⚠️ This page is historical — and partly superseded
+>
+> Written for an earlier deploy (`master` at `e4d6745`, Worker `055ae5e7`). That
+> deploy is done, and the TEST-001 cleanup in `docs/opencode-handoff.md` is done.
+>
+> **The live runbook is `DEPLOY.md`.** Where the two disagree, `DEPLOY.md` wins.
+>
+> In particular, this page names `arssolartech.in` as if it had been bought. It
+> has **not** been. The domain is an open decision — read Step 2 of `DEPLOY.md`
+> before touching any registrar or zone.
+
 Needs Cloudflare access (yours, not mine). Work top to bottom; each step says
 how to tell it worked.
 

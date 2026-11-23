@@ -17,6 +17,14 @@ build.mjs          esbuild bundle + Sites deploy manifest
 
 ## Deployment
 
+> The live procedure for this installation is **`DEPLOY.md`** — one page, in
+> order. It is the only page that reflects the current state; the two older
+> runbooks (`deploy-briefing.md`, `docs/opencode-handoff.md`) are history.
+>
+> **`arssolartech.com` is never touched** — not its DNS, not its nameservers,
+> not its website, not its Microsoft 365 mail records, and not any Cloudflare
+> zone that carries it. It is live and it is not ours to change.
+
 The Worker and its D1 database live in your own Cloudflare account. Connection
 details stay in `wrangler.jsonc` and are never hard-coded in the application.
 Each environment keeps its own D1 database, and the tables are created by the

@@ -1,10 +1,25 @@
 # Ship it — one page, in order
 
+> ### ⛔ `arssolartech.com` — do not touch, ever
+>
+> Not its DNS records, not its nameservers, not its website, not its Microsoft
+> 365 mail records, and not any Cloudflare zone that carries it. It is live, it
+> belongs to the business, and live mailboxes sit on it.
+>
+> - never add, edit or delete a record in a `arssolartech.com` zone
+> - never change its nameservers, in either direction
+> - never delete or "clean up" a `arssolartech.com` zone — if a dashboard shows
+>   one, leave it alone and switch to the zone this page names
+>
+> Every record this page asks for belongs to a **different** domain. If you are
+> not certain which zone you are looking at, stop and ask.
+
 Everything is merged on `master`. Nothing below is a code change; it is the
 sequence that turns the merged work into something people can use.
 
-Two of the three steps need **you** (Cloudflare access and a payment). The third
-step is verification, and it fails loudly, so nothing gets quietly half-done.
+Two of the three steps need **you**: Step 1 needs Cloudflare access, and Step 2
+needs a decision before it needs anything else. The last step is verification,
+and it fails loudly, so nothing gets quietly half-done.
 
 ---
 
@@ -55,28 +70,45 @@ in the top bar will say `reconnecting`, and that is the thing to look at.
 
 ---
 
-## Step 2 — Buy the domain (10 minutes, then a wait)
+## Step 2 — The domain (decision pending; the CRM does not need it)
 
 Only needed for **email**. The CRM works without it on the workers.dev address.
 
-1. Buy **`arssolartech.in`** — explicitly *not* `arssolartech.com`, whose DNS is
-   not ours to touch and whose website is live.
-2. Prefer a registrar other than the one holding `.com`, or a separate account,
-   so there is no way to touch the old zone by accident.
-3. Turn **auto-renew on**. A lapsed domain silently stops every mail.
-4. Buy nothing else — no website builder, no "premium DNS", no mailbox plan.
+**This step is blocked on the owner, not on a command.** There are two routes and
+only the owner can pick one:
 
-Then put it on Cloudflare (free plan is enough):
+| Route | What it costs | What it risks |
+|---|---|---|
+| **New, empty domain** (e.g. `arssolartech.in`) | ~₹800/year | nothing — no website, no mailboxes, nothing to break |
+| **The domain already owned** (`arssolartech.co.in`) | nothing to buy | it already carries a live website behind Cloudflare **and** live GoDaddy mailboxes; one wrong record breaks both |
 
-5. `dash.cloudflare.com` → **Add a domain** → `arssolartech.in`.
-6. Copy the two nameservers it gives you into the registrar's nameserver fields,
+The second route also currently answers **Cloudflare Error 1001** on its apex,
+which means a Cloudflare zone exists for it but is not serving it. That has to be
+understood before anything new is added there — not guessed at.
+
+Do not start this step until the owner has chosen. Whichever route is chosen, the
+rule at the top of this page still applies: **`arssolartech.com` is never
+touched**, and it is not a candidate for either route.
+
+Once a domain is chosen:
+
+1. Turn **auto-renew on**. A lapsed domain silently stops every mail.
+2. Buy nothing else — no website builder, no "premium DNS", no mailbox plan.
+3. If the chosen domain is the one already on GoDaddy, **leave its nameservers
+   where they are**; add records in place instead. Moving nameservers would
+   relocate the website and the mailboxes at the same moment.
+
+Then, if the zone is not already on Cloudflare (free plan is enough):
+
+4. `dash.cloudflare.com` → **Add a domain** → the chosen domain.
+5. Copy the two nameservers it gives you into the registrar's nameserver fields,
    replacing the registrar's own.
-7. Wait for **Active** — usually minutes, up to 24 hours.
+6. Wait for **Active** — usually minutes, up to 24 hours.
 
 **Verify:**
 
 ```bash
-dig +short NS arssolartech.in
+dig +short NS <chosen-domain>
 #    two *.ns.cloudflare.com names
 ```
 
