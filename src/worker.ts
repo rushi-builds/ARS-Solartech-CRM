@@ -2326,7 +2326,8 @@ app.post('/api/ai/chat', async (c) => {
     const reply = data?.choices?.[0]?.message?.content;
     return c.json({ ok: true, reply: String(reply || '').slice(0, 8000), meta: { model } });
   } catch (e) {
-    return c.json({ error: 'ai_failed', message: String((e as Error)?.message || e) }, 502);
+    console.error('AI chat error:', String((e as Error)?.stack || (e as Error)?.message || e));
+return c.json({ error: 'ai_failed', message: String((e as Error)?.message || e) }, 502);
   }
 });
 
