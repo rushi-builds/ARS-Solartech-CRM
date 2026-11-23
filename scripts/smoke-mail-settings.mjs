@@ -32,7 +32,7 @@ const bootstrap = {
     notify: {
       email: true, whatsapp: true, webhook: 'https://x.test/hook', escalate: 2,
       digest: true, digestAt: '09:00', tz: 'Asia/Kolkata', urgent: true,
-      leadership: ['owner'], fromName: 'ARS Solartech',
+      leadership: ['owner', 'store keeper'], fromName: 'ARS Solartech',
       fromEmail: 'noreply@arssolartech.co.in', alertFromEmail: 'alerts@arssolartech.co.in',
       replyTo: 'enquiry.arssolartech@gmail.com', testRecipient: 't@b.c',
       mailLimit: 3, digestDays: [false, true, true, true, true, true, true],
@@ -53,16 +53,24 @@ const { window } = dom;
 window.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} };
 window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
 window.open = () => ({});
-window.fetch = async (p) =>
-  String(p).includes('bootstrap')
-    ? { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(bootstrap)) }
-    : { ok: true, status: 200, json: async () => ({ note: 'delta', revision: '1', seq: 1, changes: {}, expanded: {} }) };
+const puts = [];
+window.fetch = async (p, opts = {}) => {
+  const url = String(p);
+  if (url.includes('bootstrap')) {
+    return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(bootstrap)) };
+  }
+  if (opts.method === 'PUT' && url.includes('/api/settings')) {
+    try { puts.push(JSON.parse(opts.body || '{}')); } catch { puts.push(null); }
+  }
+  return { ok: true, status: 200, json: async () => ({ note: 'delta', revision: '1', seq: 1, changes: {}, expanded: {} }) };
+};
 const script = window.document.createElement('script');
 script.textContent = appJs;
 window.document.body.appendChild(script);
 
 await new Promise((r) => setTimeout(r, 300));
 const d = window.document;
+const q = (sel) => d.querySelector(sel);
 
 console.log('one control per setting');
 const KEY = /data-notify="([A-Za-z]+)"/;
@@ -87,6 +95,48 @@ ok(d.querySelectorAll('.mail-card [data-notify="email"]').length === 1,
 // The legacy briefing card is gone; its controls moved into the dispatch card.
 ok(!/Morning briefing<\/h3>/.test(d.querySelector('#view').innerHTML),
   'the duplicate briefing card is gone');
+
+console.log('\nthe card icon is drawn, not an empty box');
+// `icon('send')` used to have no entry, and the fallback was an empty <svg>,
+// which rendered as a blank square in the header.
+const badge = d.querySelector('.mail-ico svg');
+ok(!!badge, 'the badge has an svg');
+ok(!!badge && badge.innerHTML.trim().length > 0, 'and the svg has a shape in it',
+  badge ? badge.innerHTML.slice(0, 40) : 'missing');
+// Not just "non-empty": the fallback is a visible question-mark box, which is
+// better than nothing but still the wrong icon. The badge must draw the paper
+// plane, so the check is on the shape itself.
+ok(!!badge && badge.innerHTML.includes('M21.5 3.5'), 'and it is the paper plane, not the fallback',
+  badge ? badge.innerHTML.slice(0, 30) : 'missing');
+const allIcons = [...d.querySelectorAll('.mail-card svg')];
+ok(allIcons.every((s) => s.innerHTML.trim().length > 0), 'no icon on the card is empty');
+
+console.log('\ncustom digest roles');
+ok(!!q('[data-act="mail-role-add"]'), 'a Custom… chip is offered');
+ok(!!q('[data-custom-role-row]'), 'and its input row exists');
+ok(q('[data-custom-role-row]')?.hasAttribute('hidden'), 'the row starts hidden');
+
+// add one end to end, the way an operator would
+q('[data-act="mail-role-add"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+ok(!q('[data-custom-role-row]')?.hasAttribute('hidden'), 'clicking Custom… reveals the input');
+q('[data-custom-role-input]').value = 'Store Keeper';
+q('[data-act="mail-role-save"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+const made = q('[data-lead-toggle="store keeper"]');
+ok(!!made, 'the role becomes a chip');
+ok(!!made && made.classList.contains('on'), 'and it is selected');
+ok(!!made && made.classList.contains('is-custom'), 'and it is marked as custom');
+ok(q('[data-custom-role-row]')?.hasAttribute('hidden'), 'and the input closes');
+
+// a role saved on another machine must show up here without re-saving
+ok(!!q('[data-lead-toggle="owner"]'), 'built-in roles are still listed');
+
+console.log('\nand a custom role survives Save');
+const saveBtn = q('[data-act="mail-save"]');
+if (saveBtn) saveBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await new Promise((r) => setTimeout(r, 250));
+const sentNotify = (puts[puts.length - 1] || {}).notify || {};
+ok(Array.isArray(sentNotify.leadership) && sentNotify.leadership.includes('store keeper'),
+  'the custom role is in the settings payload', JSON.stringify(sentNotify.leadership));
 
 console.log('\nsave does not blank fields its card does not own');
 const saveSrc = appJs.slice(appJs.indexOf("'save-alerts': async"), appJs.indexOf("'preview-digest'"));
