@@ -121,6 +121,13 @@
           </button>
         </div>
 
+        <!-- Only shown while the live channel is down: a working socket is not
+             something a person entering orders needs to think about. -->
+        <span class="live-chip" id="liveChip" data-state="connecting" hidden>connecting</span>
+
+        <!-- Who else is looking at this order. -->
+        <span class="presence" id="presence" hidden></span>
+
         <div class="seg">
           <div class="menu-wrap">
             <button class="icon-btn" data-act="palette-open" aria-label="Search everything" title="Search everything — Ctrl K">

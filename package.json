@@ -15,7 +15,8 @@
     "smoke:mail-rules": "node scripts/smoke-mail-rules.mjs",
     "smoke:mail-day": "node scripts/smoke-mail-day.mjs",
     "smoke:noindex": "node scripts/smoke-noindex.mjs",
-    "smoke:delta": "node scripts/smoke-delta.mjs"
+    "smoke:delta": "node scripts/smoke-delta.mjs",
+    "smoke:live": "node scripts/smoke-live.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"

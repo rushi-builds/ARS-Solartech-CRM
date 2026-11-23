@@ -16,6 +16,9 @@ await build({
   platform: 'neutral',
   mainFields: ['module', 'main'],
   conditions: ['workerd', 'worker', 'browser'],
+  // Provided by the runtime, not by node_modules. esbuild must leave it alone
+  // or the bundle fails on a module that only exists inside workerd.
+  external: ['cloudflare:workers'],
   minify: true,
   sourcemap: false,
   logLevel: 'info',

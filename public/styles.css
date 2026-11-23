@@ -387,6 +387,33 @@ small { font-size: 11.5px; }
   .sync-ok, .sync-syncing, .sync-dot { animation: none; }
 }
 
+/* ── live channel ──────────────────────────────────────────────
+   Only visible when the socket is down, so the common case adds nothing to the
+   top bar. Muted on purpose: a reconnecting socket is not an error, and the
+   poll is still delivering changes while it retries. */
+.live-chip {
+  font-size: 10px; font-weight: 600; letter-spacing: .02em;
+  padding: 3px 8px; border-radius: 999px; white-space: nowrap;
+  color: var(--warn-ink, var(--text-2)); background: var(--warn-soft, var(--hover));
+  border: 1px solid var(--warn-line, var(--line));
+}
+.live-chip[data-state="down"] { color: var(--text-3); background: transparent; }
+
+/* Who else is on this record: initials in a dot, Figma-style. Deliberately not
+   a button and not a popover — it is a glance, not a control. */
+.presence { display: inline-flex; align-items: center; gap: -4px; }
+.presence-dot {
+  width: 22px; height: 22px; border-radius: 50%; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 9px; font-weight: 700; letter-spacing: .02em;
+  color: var(--text-2); background: var(--surface-2, var(--hover));
+  border: 1.5px solid var(--bg, #08090c);
+  margin-left: -5px;
+}
+.presence-dot:first-child { margin-left: 0; }
+.presence-more { font-size: 10px; font-weight: 600; color: var(--text-3); margin-left: 4px; }
+@media (prefers-reduced-motion: reduce) { .presence-dot { transition: none; } }
+
 .view { position: relative; padding: 26px 28px 88px; width: 100%; max-width: 1640px; }
 .view.enter > * { animation: rise .34s cubic-bezier(.22, .8, .25, 1) both; }
 .view.enter > *:nth-child(2) { animation-delay: .04s; }

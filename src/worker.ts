@@ -141,6 +141,9 @@ import {
 export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
   DB: D1Database;
+  // One instance per workspace, holding a WebSocket per open tab. Optional so a
+  // deployment that predates the binding keeps working on the poll alone.
+  LIVE?: DurableObjectNamespace;
   APP_ORIGIN?: string;
   // Optional delivery channels. Without these the outbox still records every
   // alert and the in-app bell keeps working.
@@ -225,6 +228,11 @@ app.use('*', async (c, next) => {
   if (type.includes('text/html') && !h.has('X-Robots-Tag')) {
     h.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
   }
+  // A WebSocket handshake must keep the socket attached to its 101. Rebuilding
+  // that Response drops the `webSocket` property, and the constructor then
+  // rejects status 101 — which surfaces as a 500 about status ranges, three
+  // layers away from the actual cause. Pass upgrades through untouched.
+  if (c.res.status === 101) return;
   c.res = new Response(c.res.body, { status: c.res.status, statusText: c.res.statusText, headers: h });
 });
 
@@ -395,6 +403,69 @@ app.post('/api/auth/logout', async (c) => {
   c.header('Set-Cookie', clearSessionCookie(siteOrigin(c)));
   return c.json({ ok: true });
 });
+
+// ---------------------------------------------------------------- live channel
+/**
+ * The WebSocket endpoint.
+ *
+ * Registered *before* the `/api/*` guard on purpose: a Hono middleware that
+ * returns a JSON body cannot also hand back a 101, and the upgrade response
+ * must be a bare 101 with the socket attached. So this route authenticates the
+ * cookie itself, exactly as the guard does, and hands the identity to the
+ * Durable Object — which never reads a cookie and never trusts the query string
+ * for anything but a display name.
+ */
+app.get('/live', async (c) => {
+  if (!c.env.LIVE) return c.json({ error: 'live_not_configured' }, 503);
+  const token = readSessionToken(c.req.raw);
+  const user = token ? await sessionUser(c.env.DB, await sha256(token)) : null;
+  if (!user) return c.json({ error: 'signin_required' }, 401);
+  // Same origin check as every other state-changing call, except a WebSocket
+  // handshake carries no body and some proxies drop Origin; `Sec-Fetch-Site`
+  // covers the case where it is missing.
+  if (!sameOrigin(c.req.raw, siteOrigin(c))) return c.json({ error: 'bad_origin' }, 403);
+
+  const target = c.env.LIVE.get(c.env.LIVE.idFromName('workspace'));
+  const url = new URL(c.req.url);
+  url.pathname = '/ws';
+  // Only a display name travels in the query; the identity is the cookie.
+  const name = `${user.name || user.email || 'user'}`.slice(0, 60);
+  const q = new URLSearchParams({ sub: user.sub, name });
+  return target.fetch(new Request(`${url.origin}/ws?${q}`, c.req.raw));
+});
+
+/**
+ * Wakes the live channel after a write.
+ *
+ * `ctx.waitUntil` is what keeps this free: the response goes back to the user
+ * immediately and the fan-out happens alongside it, so a slow or sleeping
+ * Durable Object never adds a millisecond to a save. Failure is swallowed on
+ * purpose — the poll is still there, and losing a nudge is not losing data.
+ */
+function nudgeLive(env: Env, ctx: ExecutionContext | undefined, revision: string): Promise<void> {
+  if (!env.LIVE) return Promise.resolve();
+  const send = async () => {
+    try {
+      const target = env.LIVE!.get(env.LIVE!.idFromName('workspace'));
+      const head = await newestSeq(env.DB);
+      await target.fetch('https://live.internal/broadcast', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ rev: revision, seq: head }),
+      });
+    } catch (e) {
+      // The delta is still on the server; the next poll or reconnect finds it.
+      console.error('live nudge failed', (e as Error)?.message || e);
+    }
+  };
+  // `waitUntil` keeps the response ahead of the fan-out, so a sleeping Durable
+  // Object never adds latency to a save. Where no context exists the promise
+  // must be *returned* and awaited: a floating promise is cancelled the moment
+  // the request finishes, and the nudge silently never arrives — which is
+  // exactly how this failed the first time.
+  if (ctx && typeof ctx.waitUntil === 'function') { ctx.waitUntil(send()); return Promise.resolve(); }
+  return send();
+}
 
 // ---------------------------------------------------------------- auth guard
 app.use('/api/*', async (c, next) => {
@@ -2022,6 +2093,18 @@ app.get('/api/delta', async (c) => {
   // `deleted` is a list of instructions, not rows: keep it out of `expanded` so
   // the two never disagree about what a key means.
   const deleted = delta.changes?.deleted;
+
+  // If a *different* client is asking, this call is itself the proof that a
+  // change is waiting for the others — nudge them rather than waiting for their
+  // next poll. Doing it here means every write path is covered by construction:
+  // a mutation, a cron job and a second browser all end up in this route.
+  if ((delta.note === 'delta' && expanded && Object.keys(expanded).length) || deleted?.length) {
+    let ctx: ExecutionContext | undefined;
+    try { ctx = c.executionCtx; } catch { ctx = undefined; }
+    // Awaited deliberately: without an ExecutionContext a floating promise is
+    // dropped, and the push would never leave the Worker.
+    await nudgeLive(c.env, ctx, delta.revision);
+  }
   return c.json({ ...delta, expanded, deleted });
 });
 
@@ -2722,6 +2805,9 @@ app.onError((err, c) => {
   const message = String((err as any)?.message || err || 'Unexpected error');
   return c.json({ error: 'internal', message }, 500);
 });
+
+// The runtime finds Durable Object classes by this export.
+export { LiveDurableObject } from './live';
 
 export default {
   fetch(request: Request, env: Env): Promise<Response> {
