@@ -484,11 +484,12 @@ function nudgeLive(env: Env, ctx: ExecutionContext | undefined, revision: string
       console.error('live nudge failed', (e as Error)?.message || e);
     }
   };
-  // Always await the broadcast rather than handing it to waitUntil: a promise
-  // that settles after the request ends is dropped by the runtime, which
-  // silently loses the live update (and logs the cross-request-promise error).
-  // The Durable Object broadcast is a single fast fetch, so the added latency
-  // is negligible, and correctness beats speed here.
+  // `waitUntil` keeps the response ahead of the fan-out, so a sleeping Durable
+  // Object never adds latency to a save. Where no context exists the promise
+  // must be *returned* and awaited: a floating promise is cancelled the moment
+  // the request finishes, and the nudge silently never arrives — which is
+  // exactly how this failed the first time.
+  if (ctx && typeof ctx.waitUntil === 'function') { ctx.waitUntil(send()); return Promise.resolve(); }
   return send();
 }
 
@@ -1210,8 +1211,28 @@ function sanitizeSettings(raw: any): Settings {
       testRecipient: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(raw?.notify?.testRecipient || ''))
         ? String(raw.notify.testRecipient).trim().toLowerCase().slice(0, 120)
         : '',
+      alertFromEmail: addr(raw?.notify?.alertFromEmail) || DEFAULT_SETTINGS.notify.alertFromEmail,
+      // 0 means unlimited. Anything else is clamped to 1..50: both a typo of 0
+      // and a huge number read as "no ceiling", and a ceiling is the only thing
+      // this field is for.
+      mailLimit: (() => {
+        const n = Math.round(Number(raw?.notify?.mailLimit));
+        if (!Number.isFinite(n) || n <= 0) return 0;
+        return Math.min(50, Math.max(1, n));
+      })(),
+      // A wrong-length array is ignored rather than half-applied: seven is the
+      // whole contract, and a short one would shift every day by one.
+      digestDays: Array.isArray(raw?.notify?.digestDays) && raw.notify.digestDays.length === 7
+        ? raw.notify.digestDays.map((v: any) => !!v)
+        : [...DEFAULT_SETTINGS.notify.digestDays],
     },
   };
+}
+
+/** One address, or empty. Kept in one place so every mail field agrees. */
+function addr(v: unknown): string {
+  const s = String(v ?? '').trim().toLowerCase();
+  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s) ? s.slice(0, 120) : '';
 }
 
 /**
@@ -1706,15 +1727,43 @@ async function sendMail(
   mail: { to: string; subject: string; html: string; text: string },
   idempotencyKey?: string,
   fromOverride?: string,
+  opts: { sub?: string; kind?: 'digest' | 'alert'; day?: string; bypassLimit?: boolean } = {},
 ): Promise<{ status: 'sent' | 'failed'; error: string | null }> {
-  if (!settings.notify.email) return { status: 'failed', error: 'email channel is off' };
-  if (!env.RESEND_API_KEY) return { status: 'failed', error: 'RESEND_API_KEY is not set on the Worker' };
+  const kind: 'digest' | 'alert' = opts.kind || 'digest';
+  const db = env.DB;
+
+  const fail = async (error: string) => {
+    if (db && opts.sub && opts.day) {
+      await logDispatch(db, {
+        kind, to: mail.to,
+        from: fromOverride || senderFor(env, settings, kind).email,
+        replyTo: replyAddress(env, settings), subject: mail.subject, status: 'failed', error,
+      });
+    }
+    return { status: 'failed' as const, error };
+  };
+
+  if (!settings.notify.email) return fail('email channel is off');
+  if (!env.RESEND_API_KEY) return fail('RESEND_API_KEY is not set on the Worker');
+
+  // The daily ceiling. It counts every mail, the briefing included, because the
+  // limit is a promise about how many envelopes arrive - not about how many of
+  // them happen to be urgent. Reserving a slot for the digest was tried and was
+  // wrong: the digest usually lands first, so the reservation subtracted an
+  // already-counted mail and blocked every alert on the day the briefing had
+  // just gone out. `bypassLimit` is for an explicit "Send test", which is a
+  // human asking for exactly one mail.
+  if (!opts.bypassLimit && kind === 'alert' && settings.notify.mailLimit > 0 && opts.sub && opts.day) {
+    const used = await mailCountToday(db, opts.sub, opts.day);
+    if (used >= settings.notify.mailLimit) {
+      return fail(`daily mail limit reached (${used}/${settings.notify.mailLimit})`);
+    }
+  }
+
+  const sender = senderFor(env, settings, kind);
+  const from = fromOverride || `${sender.name} <${sender.email}>`;
+  const replyTo = replyAddress(env, settings);
   try {
-    const from = fromOverride
-      || (settings.notify.fromEmail
-        ? `${settings.notify.fromName || 'ARS Solartech'} <${settings.notify.fromEmail}>`
-        : env.NOTIFY_FROM || 'ARS Solartech <onboarding@resend.dev>');
-    const replyTo = settings.notify.replyTo || env.REPLY_TO || 'enquiry.arssolartech@gmail.com';
     const res = await fetch(env.RESEND_URL || 'https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -1739,11 +1788,18 @@ async function sendMail(
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
-      return { status: 'failed', error: `provider ${res.status} ${detail.slice(0, 160)}`.trim() };
+      return fail(`provider ${res.status} ${detail.slice(0, 160)}`.trim());
+    }
+    if (db && opts.sub && opts.day) {
+      await bumpMailCount(db, opts.sub, opts.day);
+      await logDispatch(db, {
+        kind, to: mail.to, from: sender.email, replyTo,
+        subject: mail.subject, status: 'sent',
+      });
     }
     return { status: 'sent', error: null };
   } catch (e) {
-    return { status: 'failed', error: String((e as Error)?.message || e) };
+    return fail(String((e as Error)?.message || e));
   }
 }
 
@@ -1786,7 +1842,7 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
         continue;
       }
     }
-    const r = await sendMail(env, settings, payload, `digest:${u.sub}:${today}`, 'ARS Solartech <noreply@arssolartech.co.in>');
+    const r = await sendMail(env, settings, payload, `digest:${u.sub}:${today}`, 'ARS Solartech <noreply@arssolartech.co.in>', { sub: u.sub, kind: 'digest', day: today });
     await logMail(db, {
       sub: u.sub, day: today, kind: 'digest', to: payload.to,
       subject: payload.subject, status: r.status, error: r.error,
@@ -1903,7 +1959,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
           if (recently) continue;
           const claimed = await claimMail(db, { sub: t.sub, day: today, kind: urgentKind, to: mail.to });
           if (!claimed) continue;
-          const r = await sendMail(env, settings, mail, `urgent:${t.sub}:${today}:${stageKey}:${o.id}:${kind}`, 'ARS Solartech Alerts <alerts@arssolartech.co.in>');
+          const r = await sendMail(env, settings, mail, `urgent:${t.sub}:${today}:${stageKey}:${o.id}:${kind}`, 'ARS Solartech Alerts <alerts@arssolartech.co.in>', { sub: t.sub, kind: 'alert', day: today });
           await logMail(db, {
             sub: t.sub, day: today, kind: `urgent:${stageKey}:${o.id}:${kind}`,
             to: mail.to, subject: mail.subject, status: r.status, error: r.error,
@@ -2327,7 +2383,7 @@ app.post('/api/ai/chat', async (c) => {
     return c.json({ ok: true, reply: String(reply || '').slice(0, 8000), meta: { model } });
   } catch (e) {
     console.error('AI chat error:', String((e as Error)?.stack || (e as Error)?.message || e));
-return c.json({ error: 'ai_failed', message: String((e as Error)?.message || e) }, 502);
+    return c.json({ error: 'ai_failed', message: String((e as Error)?.message || e) }, 502);
   }
 });
 

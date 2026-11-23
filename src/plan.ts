@@ -43,6 +43,22 @@ export type NotifySettings = {
   fromEmail: string;    // must be on a domain verified in the mail provider
   replyTo: string;      // optional
   testRecipient: string; // optional: where "Send now (test)" delivers
+  // Alerts go out as a different name so they are recognisable in a list. Same
+  // domain, different mailbox: the split is by purpose, not by reputation.
+  alertFromEmail: string;
+
+  // ── how much mail a person may receive in a day ─────────────────────
+  // The digest is already one per person per day and an urgent fact is mailed
+  // at most once a week. What was missing is a ceiling on the total: a bad
+  // morning can make many facts urgent at once, and fifteen mails train people
+  // to filter the whole sender.   0 = unlimited.
+  mailLimit: number;
+
+  // ── which days the briefing goes out ───────────────────────────────
+  // 7 booleans, index 0 = Sunday .. 6 = Saturday, matching Date.getDay(). A day
+  // switched off still allows urgent mail: a slip on Sunday is still news, a
+  // summary on Sunday is noise.
+  digestDays: boolean[];
 };
 
 export type Settings = {
@@ -67,6 +83,10 @@ export const DEFAULT_SETTINGS: Settings = {
     digest: false, digestAt: '09:00', tz: 'Asia/Kolkata', urgent: false,
     leadership: ['owner', 'admin', 'manager'],
     fromName: 'ARS Solartech', fromEmail: '', replyTo: '', testRecipient: '',
+    alertFromEmail: 'alerts@arssolartech.co.in',
+    mailLimit: 3,
+    // Monday to Saturday. Sunday off by default, switchable in Settings.
+    digestDays: [false, true, true, true, true, true, true],
   },
 };
 
