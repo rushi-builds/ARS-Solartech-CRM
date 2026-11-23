@@ -582,8 +582,15 @@ const ICONS = {
   tag: '<path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9z"/><circle cx="8" cy="8" r="1.4"/>',
   note: '<path d="M20 4H8L4 8v12h16z"/><path d="M8 4v4H4"/><path d="M9 13h7M9 17h5"/>',
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+  // A paper plane. Used by the mail card; without it the badge rendered as an
+  // empty square, because a missing key fell through to an empty <svg>.
+  send: '<path d="M21.5 3.5L2.8 10.4c-.8.3-.8 1.4 0 1.7l6.1 2.1 2.1 6.1c.3.8 1.4.8 1.7 0z"/><path d="M8.9 12.2L21.5 3.5"/>',
 };
-const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
+const MISSING_ICON = '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M10 10a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5"/><path d="M12 16.4h.01"/>';
+const icon = (name) => {
+  if (!ICONS[name]) console.warn('icon not defined:', name);
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || MISSING_ICON}</svg>`;
+};
 
 /* ── state ─────────────────────────────────────────────────── */
 const S = {
@@ -2807,6 +2814,10 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
   const preset = LIMITS.some(([n]) => n === limit);
   const ROLES = ['owner', 'admin', 'manager', 'editor', 'viewer'];
   const lead = Array.isArray(nfy.leadership) && nfy.leadership.length ? nfy.leadership : ['owner', 'admin', 'manager'];
+  // Roles that are already selected but are not one of the five built-ins. They
+  // come straight from the saved setting, so a role added on another machine is
+  // visible here without anything being re-saved.
+  const custom = lead.filter((r) => !ROLES.includes(r));
   const live = !!nfy.email && !!nfy.digest;
   const fromAddr = nfy.fromEmail || 'noreply@arssolartech.co.in';
   const alertAddr = nfy.alertFromEmail || 'alerts@arssolartech.co.in';
@@ -2850,11 +2861,26 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
       <div class="field">
         <span>Company-Wide Digest Access</span>
         <div class="multi" data-digest-roles>
-          ${ROLES.map((r) =>
-            `<button type="button" class="multi-chip ${lead.includes(r) ? 'on' : ''}"
-                     data-act="mail-role" data-on="${lead.includes(r) ? '1' : '0'}" data-lead-toggle="${esc(r)}" ${dis} title="${lead.includes(r) ? 'Remove' : 'Add'} ${esc(r)}">
+          ${/* Preset roles, then any role this workspace added itself. A role is
+                just a name here — the Worker lowercases whatever is sent and the
+                digest compares it to each person's role, so a custom role needed
+                no schema change. It is rendered like the rest, and marked with a
+                dot so it is obvious it was added rather than built in. */''}
+          ${[...ROLES, ...custom].map((r) =>
+            `<button type="button" class="multi-chip ${lead.includes(r) ? 'on' : ''} ${ROLES.includes(r) ? '' : 'is-custom'}"
+                     data-act="mail-role" data-on="${lead.includes(r) ? '1' : '0'}" data-lead-toggle="${esc(r)}" ${dis}
+                     title="${lead.includes(r) ? 'Remove' : 'Add'} ${esc(r)}${ROLES.includes(r) ? '' : ' (custom role)'}">
                ${esc(r[0].toUpperCase() + r.slice(1))}${lead.includes(r) ? ' ×' : ' +'}
              </button>`).join('')}
+          <button type="button" class="multi-chip add" data-act="mail-role-add" ${dis} title="Add a role that is not listed">
+            + Custom…
+          </button>
+        </div>
+        <div class="custom-role-row" data-custom-role-row hidden>
+          <input type="text" maxlength="30" data-custom-role-input placeholder="Role name, e.g. Store Keeper"
+                 autocomplete="off" spellcheck="false" ${dis} />
+          <button type="button" class="btn ghost small" data-act="mail-role-save" ${dis}>Add</button>
+          <button type="button" class="btn ghost small" data-act="mail-role-cancel" ${dis}>Cancel</button>
         </div>
       </div>
 
@@ -4275,6 +4301,55 @@ const ACTIONS = {
 
   // Save reads the card's own controls, not the whole notify object, so the
   // legacy Alerts card below cannot overwrite a value this one just wrote.
+  // Adding a role that is not in the built-in five. The name is the whole
+  // contract: the Worker lowercases it and the digest compares it to each
+  // person's role, so nothing has to be declared anywhere else.
+  'mail-role-add': () => {
+    const row = document.querySelector('[data-custom-role-row]');
+    const input = document.querySelector('[data-custom-role-input]');
+    if (!row || !input) return;
+    row.hidden = false;
+    input.focus();
+  },
+
+  'mail-role-cancel': () => {
+    const row = document.querySelector('[data-custom-role-row]');
+    const input = document.querySelector('[data-custom-role-input]');
+    if (row) row.hidden = true;
+    if (input) input.value = '';
+  },
+
+  // Adds the chip in the "on" state and leaves saving to the card's Save, like
+  // every other control here. A role added but not saved is discarded on
+  // reload, which is the behaviour the rest of the card already has.
+  'mail-role-save': () => {
+    const row = document.querySelector('[data-custom-role-row]');
+    const input = document.querySelector('[data-custom-role-input]');
+    const host = document.querySelector('[data-digest-roles]');
+    if (!input || !host) return;
+    const role = input.value.trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 30);
+    if (!role) { toast('Type a role name first', 'err'); return; }
+    if (document.querySelector(`[data-lead-toggle="${role}"]`)) {
+      // Already a chip - switch it on rather than adding a second one.
+      const chip = document.querySelector(`[data-lead-toggle="${role}"]`);
+      if (!chip.classList.contains('on')) chip.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      if (row) row.hidden = true;
+      if (input) input.value = '';
+      return;
+    }
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'multi-chip on is-custom';
+    chip.setAttribute('data-act', 'mail-role');
+    chip.setAttribute('data-on', '1');
+    chip.setAttribute('data-lead-toggle', role);
+    chip.textContent = `${role[0].toUpperCase() + role.slice(1)} ×`;
+    const addBtn = host.querySelector('[data-act="mail-role-add"]');
+    host.insertBefore(chip, addBtn || null);
+    if (row) row.hidden = true;
+    if (input) input.value = '';
+  },
+
   // The day pills, role chips and the limit dropdown are pure UI state until
   // Save — nothing is written to the server by clicking them. That is
   // deliberate: half-applied mail settings are worse than an unsaved form.

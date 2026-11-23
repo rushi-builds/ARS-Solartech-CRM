@@ -1431,6 +1431,22 @@ kbd {
 }
 .multi-chip:hover { border-color: var(--accent); color: var(--text); }
 .multi-chip.on { background: rgba(52, 211, 153, .12); border-color: rgba(52, 211, 153, .38); color: #6ee7b7; }
+/* A role somebody added, rather than one of the five built in. Same chip, with
+   a dot: the difference matters when reading the list back a month later. */
+.multi-chip.is-custom::before {
+  content: ''; display: inline-block; width: 5px; height: 5px; border-radius: 999px;
+  margin-right: 6px; vertical-align: middle; background: currentColor; opacity: .55;
+}
+.multi-chip.add { border-style: dashed; color: var(--text-3); }
+.multi-chip.add:hover { border-color: var(--accent); color: var(--accent); }
+.custom-role-row { display: flex; gap: 7px; margin-top: 8px; align-items: center; }
+.custom-role-row[hidden] { display: none; }
+.custom-role-row input {
+  flex: 1; min-width: 0; font: inherit; font-size: 13px; color: var(--text);
+  background: var(--bg-raise); border: 1px solid var(--line-2); border-radius: 9px;
+  padding: 7px 10px;
+}
+.custom-role-row input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .day-row { display: flex; gap: 6px; }
 .day-pill {
