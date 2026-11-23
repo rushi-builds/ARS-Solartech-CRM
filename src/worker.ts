@@ -728,12 +728,12 @@ async function deliverOne(
         body: JSON.stringify({
           // A verified domain sends as itself; without one, Resend only accepts
           // its own onboarding address, so the fallback is kept deliberate.
-          from: env.NOTIFY_FROM || 'ARS Solartech <onboarding@resend.dev>',
+          from: 'ARS Solartech Alerts <alerts@arssolartech.co.in>',
           to: [n.target],
           subject: n.title,
           text: n.body,
           html,
-          ...(env.REPLY_TO ? { reply_to: env.REPLY_TO } : {}),
+          reply_to: settings.notify.replyTo || env.REPLY_TO || 'enquiry.arssolartech@gmail.com',
         }),
       });
       if (!res.ok) throw new Error(`email provider returned ${res.status}`);
@@ -1207,6 +1207,9 @@ function sanitizeSettings(raw: any): Settings {
         : '',
       replyTo: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(raw?.notify?.replyTo || ''))
         ? String(raw.notify.replyTo).trim().toLowerCase().slice(0, 120)
+        : '',
+      testRecipient: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(raw?.notify?.testRecipient || ''))
+        ? String(raw.notify.testRecipient).trim().toLowerCase().slice(0, 120)
         : '',
     },
   };
@@ -1703,13 +1706,16 @@ async function sendMail(
   settings: Settings,
   mail: { to: string; subject: string; html: string; text: string },
   idempotencyKey?: string,
+  fromOverride?: string,
 ): Promise<{ status: 'sent' | 'failed'; error: string | null }> {
   if (!settings.notify.email) return { status: 'failed', error: 'email channel is off' };
   if (!env.RESEND_API_KEY) return { status: 'failed', error: 'RESEND_API_KEY is not set on the Worker' };
   try {
-    const from = settings.notify.fromEmail
-      ? `${settings.notify.fromName || 'ARS Solartech'} <${settings.notify.fromEmail}>`
-      : env.NOTIFY_FROM || 'ARS Solartech <onboarding@resend.dev>';
+    const from = fromOverride
+      || (settings.notify.fromEmail
+        ? `${settings.notify.fromName || 'ARS Solartech'} <${settings.notify.fromEmail}>`
+        : env.NOTIFY_FROM || 'ARS Solartech <onboarding@resend.dev>');
+    const replyTo = settings.notify.replyTo || env.REPLY_TO || 'enquiry.arssolartech@gmail.com';
     const res = await fetch(env.RESEND_URL || 'https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -1726,12 +1732,10 @@ async function sendMail(
         subject: mail.subject,
         text: mail.text,
         html: mail.html,
-        // Settings first, then the Worker secret. A deployment that sets
-        // REPLY_TO but never opens Settings still gets a working reply path,
-        // which is the whole point of having the secret.
-        ...(settings.notify.replyTo || env.REPLY_TO
-          ? { reply_to: settings.notify.replyTo || env.REPLY_TO }
-          : {}),
+        // Reply-To is mandatory: a briefing or alert with no reply path is a
+        // dead end for the customer. Settings first, then the Worker secret,
+        // then the enquiry inbox as the last resort.
+        reply_to: replyTo,
       }),
     });
     if (!res.ok) {
@@ -1783,7 +1787,7 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
         continue;
       }
     }
-    const r = await sendMail(env, settings, payload, `digest:${u.sub}:${today}`);
+    const r = await sendMail(env, settings, payload, `digest:${u.sub}:${today}`, 'ARS Solartech <noreply@arssolartech.co.in>');
     await logMail(db, {
       sub: u.sub, day: today, kind: 'digest', to: payload.to,
       subject: payload.subject, status: r.status, error: r.error,
@@ -1900,7 +1904,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
           if (recently) continue;
           const claimed = await claimMail(db, { sub: t.sub, day: today, kind: urgentKind, to: mail.to });
           if (!claimed) continue;
-          const r = await sendMail(env, settings, mail, `urgent:${t.sub}:${today}:${stageKey}:${o.id}:${kind}`);
+          const r = await sendMail(env, settings, mail, `urgent:${t.sub}:${today}:${stageKey}:${o.id}:${kind}`, 'ARS Solartech Alerts <alerts@arssolartech.co.in>');
           await logMail(db, {
             sub: t.sub, day: today, kind: `urgent:${stageKey}:${o.id}:${kind}`,
             to: mail.to, subject: mail.subject, status: r.status, error: r.error,
@@ -2237,7 +2241,10 @@ app.post('/api/notifications/test', async (c) => {
   const denied = guard(c, 'settings');
   if (denied) return denied;
   const me: User = c.get('user');
-  const channels = await notifyUser(c, me, 'ARS CRM test alert', 'If you received this, your notification channel is wired correctly.', null);
+  const settings = await getSettings(c.env.DB);
+  const recipient = settings.notify.testRecipient || me.email;
+  const testMe = recipient && recipient !== me.email ? { ...me, email: recipient } : me;
+  const channels = await notifyUser(c, testMe, 'ARS CRM test alert', 'If you received this, your notification channel is wired correctly.', null);
   return c.json({ ok: true, channels, ...await receipt(c) });
 });
 

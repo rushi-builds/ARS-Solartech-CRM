@@ -2985,6 +2985,13 @@ function viewSettings() {
         </label>
         <label class="field"><span>Reply to (optional)</span>
           <input type="text" data-notify="replyTo" value="${esc(nfy.replyTo || '')}" placeholder="you@arssolartech.in" ${canEdit ? '' : 'disabled'} />
+         </label>
+         <div class="card tight" style="margin-top:4px">
+           <div class="k" style="font-size:10.5px;text-transform:uppercase;letter-spacing:.9px;color:var(--dim);font-weight:700">Sender addresses (fixed)</div>
+           <p style="margin-top:6px;font-size:12.5px;color:#c9d2e4;line-height:1.5">Morning briefing: <strong>ARS Solartech &lt;noreply@arssolartech.co.in&gt;</strong><br/>Urgent / slip alerts: <strong>ARS Solartech Alerts &lt;alerts@arssolartech.co.in&gt;</strong></p>
+         </div>
+         <label class="field"><span>Test mail recipient</span>
+           <input type="text" data-notify="testRecipient" value="${esc(nfy.testRecipient || '')}" placeholder="you@arssolartech.co.in" ${canEdit ? '' : 'disabled'} />
         </label>
         <label class="field"><span>Company-wide view goes to</span>
           <div class="inline" style="flex-wrap:wrap;gap:6px">
@@ -4171,6 +4178,7 @@ const ACTIONS = {
       fromName: val('fromName') || 'ARS Solartech',
       fromEmail: val('fromEmail'),
       replyTo: val('replyTo'),
+      testRecipient: val('testRecipient'),
       leadership: Array.from(document.querySelectorAll('[data-lead]'))
         .filter((el) => el.checked).map((el) => el.getAttribute('data-lead')),
     };

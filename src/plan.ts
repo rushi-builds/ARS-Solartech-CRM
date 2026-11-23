@@ -42,6 +42,7 @@ export type NotifySettings = {
   fromName: string;     // sender name, e.g. 'ARS Solartech'
   fromEmail: string;    // must be on a domain verified in the mail provider
   replyTo: string;      // optional
+  testRecipient: string; // optional: where "Send now (test)" delivers
 };
 
 export type Settings = {
@@ -65,7 +66,7 @@ export const DEFAULT_SETTINGS: Settings = {
     email: false, whatsapp: false, webhook: '', escalate: 2,
     digest: false, digestAt: '09:00', tz: 'Asia/Kolkata', urgent: false,
     leadership: ['owner', 'admin', 'manager'],
-    fromName: 'ARS Solartech', fromEmail: '', replyTo: '',
+    fromName: 'ARS Solartech', fromEmail: '', replyTo: '', testRecipient: '',
   },
 };
 
