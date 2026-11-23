@@ -40,6 +40,10 @@ jobs:
       # (Esc, Cmd-K, backdrop) and all three were invisible.
       - name: Smoke-test every dialog can be closed with a pointer
         run: npm run smoke:dialog-exit
+      # A refresh must not rebuild the screen: innerHTML on every poll killed
+      # focus, reset scroll and threw away the hit-test cache.
+      - name: Smoke-test a refresh does not rebuild the screen
+        run: npm run smoke:no-jank
       # Guards the helpers the smoke test needs on Windows: no npx, a tree kill
       # that works without POSIX process groups, no detached child, and JSON
       # parsing that tolerates warnings. CI is Linux, so without this a
