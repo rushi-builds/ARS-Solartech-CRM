@@ -2541,14 +2541,12 @@ app.post('/api/ai/chat', async (c) => {
   // third-party host is baked into the deployment.
   const base = String(c.env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
   const model = c.env.AI_MODEL || 'gpt-4o-mini';
-  try {
-    // 45s is generous for a short answer, but it is a ceiling: without one a
-    // silent provider would hold the request open until the runtime kills it.
-    const res = await timedFetch(base + '/chat/completions', {
+  const FALLBACK_MODEL = 'gemini-3.8-flash-lite';
+  const ask = async (m: string) => timedFetch(base + '/chat/completions', {
       method: 'POST',
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
       body: JSON.stringify({
-        model,
+        model: m,
         temperature: 0.2,
         messages: [
           {
@@ -2565,13 +2563,24 @@ app.post('/api/ai/chat', async (c) => {
         ],
       }),
     }, 45000);
+  try {
+    let res = await ask(model);
+    let used = model;
+    // 503 ("high demand") and 429 are transient: one automatic retry after a
+    // short pause, on the fallback model, so a busy primary never surfaces a raw
+    // provider error the person in front of the screen cannot act on.
+    if (res.status === 503 || res.status === 429) {
+      await new Promise((r) => setTimeout(r, 1500));
+      res = await ask(FALLBACK_MODEL);
+      used = FALLBACK_MODEL;
+    }
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
       return c.json({ error: 'ai_failed', message: `Assistant provider returned ${res.status}: ${detail.slice(0, 200)}` }, 502);
     }
     const data: any = await res.json();
     const reply = data?.choices?.[0]?.message?.content;
-    return c.json({ ok: true, reply: String(reply || '').slice(0, 8000), meta: { model } });
+    return c.json({ ok: true, reply: String(reply || '').slice(0, 8000), meta: { model: used } });
   } catch (e) {
     console.error('AI chat error:', String((e as Error)?.stack || (e as Error)?.message || e));
     // A deadline we imposed is not a provider fault: say what happened in words
