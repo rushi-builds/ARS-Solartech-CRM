@@ -235,8 +235,10 @@ CLOUDFLARE_ACCOUNT_ID="$KTM" npx wrangler d1 execute DB --remote --command \
 ```
 
 Write the five numbers down, and keep the `.sql` file somewhere real — not a
-downloads folder that gets cleared. Until Step 4 passes, it is the only copy of
-the business data outside Cloudflare.
+downloads folder that gets cleared. Until Step 5 passes, it is the only copy of
+the business data outside Cloudflare — and the only recovery path if a delete in
+Step 7 ever resolves to the wrong account. Copy it somewhere that is not a
+downloads folder.
 
 ### Take the full secret inventory, now — the old Worker is about to be deleted
 
@@ -481,9 +483,19 @@ dash.cloudflare.com → ARS account → Workers & Pages → ars-solartech-crm
 → Settings → Bindings (or "D1 Databases") → the database_id shown there
 ```
 
-It must be `035d8591-07eb-459d-ba58-8774269410e9` — the migrated one. If it says
-anything else, **stop**: the Worker is writing to a database nobody is looking at,
-and deleting the old one would destroy the only copy of those writes.
+It must be the **migrated** database — the uuid Step 3 created, which is also the
+`database_id` committed in `wrangler.jsonc` after the migration. Do not match it
+against a uuid written on this page: this page is reused for other migrations and
+a stale uuid is worse than no uuid. Read the one you committed.
+
+If it says anything else, **stop**: the Worker is writing to a database nobody is
+looking at, and deleting the old one would destroy the only copy of those writes.
+
+This check is not theoretical. A migration that followed an earlier version of
+this page lost its newly created database to exactly this class of mistake — a
+delete that resolved to a different account than the operator believed — and was
+recovered only because the export from Step 2 still existed. Keep that file until
+this page is finished, and until a human has signed in and seen real data.
 
 Then read the old database one last time and compare its counts with Step 3. If a
 number is **higher** than it was, something wrote there after the export:
