@@ -102,14 +102,6 @@ const SYNC = {
  */
 const SYNC_STUCK_MS = 6000;
 
-/**
- * How long a screen may go without a successful sync before the chip stops
- * reporting an age and reports that it is stale. Two missed polls at the
- * at-rest interval: long enough that a slow network is not accused of being
- * broken, short enough that a genuinely stopped loop is visible while the
- * person is still looking at the screen.
- */
-const STALE_AFTER_MS = 45000;
 
 /**
  * How long a socket may sit in handshake before the attempt is abandoned.
@@ -196,84 +188,39 @@ async function syncFetchDelta(signal) {
   return data;
 }
 
-function syncAgoText() {
-  // A dot that says "live" while the channel is down is the one lie this chip
-  // must never tell: it reads as "updates arrive instantly" when the next one
-  // is up to a minute away.
-  if (!SYNC.lastSync) return LIVE.state === 'open' ? 'live' : 'auto';
-  const s = Math.round((Date.now() - SYNC.lastSync) / 1000);
-  // Past the point where a poll should have landed twice over, the timestamp
-  // stops being an age and becomes a symptom. Printing "12m ago" forever looks
-  // like staleness nobody noticed; "stale" says the sync itself has stopped.
-  if (s > STALE_AFTER_MS / 1000) return 'stale';
-  if (s < 10) return 'just now';
-  if (s < 60) return `${s}s ago`;
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m}m ago`;
-  return `${Math.round(m / 60)}h ago`;
+/**
+ * The sync UI is gone, so this file no longer reports freshness anywhere.
+ *
+ * What is gone: the dot, the divider, "just now", "syncing", "stale",
+ * "reconnecting" — and every data-state the chip used to carry. A status light
+ * on a channel that is working is noise, and on a channel that is not it is a
+ * thing to worry about that the person cannot fix; both cost attention that
+ * belongs on the orders.
+ *
+ * What is NOT gone, and must not be: the engine underneath. startSync() opens
+ * the socket, syncTick() polls, syncPull() takes the delta, syncRecover() heals
+ * a dead socket on tab-wake and reconnect, and the stuck switch abandons a pull
+ * that overran. All of it still runs; only the readout was removed. Deleting a
+ * status label is not the same as deleting the sync.
+ *
+ * The one thing that genuinely needed a signal keeps one — a failed save still
+ * raises a toast, because that is a request the person made and a write that
+ * may not have landed. Background sync failures stay silent: the next tick
+ * retries them, and there is no action a banner would let anyone take.
+ */
+
+/** Repaint the one thing left in the top bar: today's date. */
+function syncPaint(freshlySynced = false) {
+  if (freshlySynced) paintToday();
 }
 
-function syncPaint(freshlySynced = false) {
-  const chip = $('#syncChip');
-  const ago = $('#syncAgo');
-  const dot = $('#syncDot');
-  if (!chip || !ago) return;
-  const delta = S.d && S.d.dashboard && S.d.dashboard.kpis
-    ? (S.d.dashboard.kpis.red || 0) + (S.d.dashboard.kpis.sopAlerts || 0)
-    : 0;
-  chip.classList.toggle('has-alerts', delta > 0);
-  // Two different problems, two different words: no connection at all versus
-  // the worker answering with an error. Neither should ever read as "live".
-  const trouble = !!SYNC.lastError;
-  // Three different states, three different words. "Offline" (the browser has no
-  // connection) and "error" (the server answered badly) used to share one label,
-  // which told nobody what to do about it.
-  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
-  // A healthy socket is "live"; a healthy poll with no socket is "polling" —
-  // still correct, just not instant. Showing those as the same state is what
-  // made a dropped socket invisible.
-  const polling = !offline && !trouble && LIVE.state !== 'open';
-  // No successful sync for two poll intervals: the loop is not keeping up, and
-  // saying "12m ago" implies someone will notice eventually. "stale" is the
-  // chip admitting the sync itself has stopped — amber, because nothing is
-  // lost, the server still has every write.
-  const stale = !offline && !trouble && !SYNC.inflight
-    && !!SYNC.lastSync && Date.now() - SYNC.lastSync > STALE_AFTER_MS;
-  // "syncing" is honest for a few seconds and a lie after that: a pull that has
-  // overrun is stuck, and saying so is the only way the screen tells the truth
-  // without a reload. The stuck switch in syncPull() will actually recover it.
-  const syncing = SYNC.inflight && !syncStuck();
-  const state = syncing ? 'syncing'
-    : offline ? 'offline'
-      : trouble ? 'error'
-        : stale ? 'stale'
-          : polling ? 'polling'
-            : 'ok';
-  chip.dataset.state = state;
-  if (dot) dot.className = 'sync-dot ' + ({
-    syncing: 'sync-syncing', offline: 'sync-off', error: 'sync-off',
-    stale: 'sync-poll', polling: 'sync-poll', ok: 'sync-ok',
-  })[state];
-  const stuck = SYNC.inflight && !syncing;
-  const label = {
-    syncing: 'syncing',
-    offline: 'offline',
-    error: 'retrying',
-    stale: 'stale',
-    polling: syncAgoText(),
-    ok: S.optimistic ? 'saving' : syncAgoText(),
-  }[stuck ? 'stale' : state];
-  if (ago.textContent !== label) ago.textContent = label;
-  ago.classList.toggle('sync-off-text', (offline || trouble) && !SYNC.inflight);
-  ago.classList.toggle('flash', freshlySynced && state === 'ok');
-  if (freshlySynced) setTimeout(() => ago.classList.remove('flash'), 1400);
-  chip.title = state === 'stale'
-    ? 'Not refreshed in a while — reconnecting on its own. Nothing is lost.'
-    : state === 'offline'
-      ? 'No connection — changes will sync when you are back'
-    : trouble
-      ? 'Could not refresh — retrying on its own. ' + String(SYNC.lastError)
-      : 'Live — changes from your team appear here on their own';
+/** Today's date, from the snapshot. Cheap, idempotent, and safe to call often. */
+function paintToday() {
+  const el = $('#todayPill');
+  if (!el || !S.d || !S.d.today) return;
+  const label = fmt(S.d.today);
+  if (el.textContent !== label) el.textContent = label;
+  el.title = 'Today — ' + label;
 }
 
 async function syncPull() {
@@ -424,14 +371,6 @@ function pollInterval(base) {
   return LIVE.state === 'open' ? Math.max(base, 60000) : base;
 }
 
-/* Coming back to the tab is the moment people expect freshness. */
-// Superseded by syncRecover(): a bare syncTick() left a dead socket dead and a
-// hung request hung, which is why coming back to the tab felt like nothing had
-// refreshed.
-
-/* Cheap freshness while idle: repaint the "just now / 2m ago" label. */
-setInterval(() => { if (S.d) syncPaint(); }, 15000);
-
 /* ── live channel ───────────────────────────────────────────────
    A WebSocket from `/live` tells this tab *when* something changed. It never
    carries the data: it says "the workspace is now at revision N", and the tab
@@ -483,20 +422,17 @@ function liveStop() {
   LIVE.state = 'idle';
   LIVE.here = [];
   paintPresence();
-  livePaint();
 }
 
 function liveStart() {
   LIVE.closed = false;
   if (LIVE.ws || LIVE.state === 'connecting') return;
   LIVE.state = 'connecting';
-  livePaint();
   let ws;
   try {
     ws = new WebSocket(liveUrl());
   } catch (e) {
     LIVE.state = 'down';
-    livePaint();
     return;
   }
   LIVE.ws = ws;
@@ -511,7 +447,6 @@ function liveStart() {
     if (LIVE.closed) return;
     LIVE.state = 'down';
     LIVE.retry += 1;
-    livePaint();
     LIVE.timer = setTimeout(liveStart, liveBackoff());
   }, LIVE_CONNECT_MS);
 
@@ -520,7 +455,6 @@ function liveStart() {
     LIVE.state = 'open';
     LIVE.retry = 0;
     LIVE.lastFrame = Date.now();
-    livePaint();
     // A heartbeat only every 30s, and only while the tab is visible: presence
     // should not cost anything for a tab nobody is looking at.
     clearInterval(LIVE.beat);
@@ -553,10 +487,9 @@ function liveStart() {
     clearInterval(LIVE.beat);
     clearTimeout(LIVE.openTimer);
     LIVE.openTimer = 0;
-    if (LIVE.closed) { LIVE.state = 'idle'; livePaint(); return; }
+    if (LIVE.closed) { LIVE.state = 'idle'; return; }
     LIVE.state = 'down';
     LIVE.retry += 1;
-    livePaint();
     LIVE.timer = setTimeout(liveStart, liveBackoff());
   };
   ws.onclose = retry;
@@ -574,26 +507,6 @@ function presencePayload() {
     orderId: typeof S.open === 'string' ? S.open : undefined,
     stage: typeof S.openStage === 'string' ? S.openStage : undefined,
   };
-}
-
-function livePaint() {
-  const el = $('#liveChip');
-  if (!el) return;
-  const on = LIVE.state === 'open';
-  if (on) { el.hidden = true; return; }
-  el.hidden = false;
-  // A handshake that has overrun is not "connecting" any more, it is late —
-  // and saying so is what stops the label from looking frozen if it ever is.
-  const slow = LIVE.state === 'connecting' && LIVE.openedAt > 0
-    && Date.now() - LIVE.openedAt > LIVE_CONNECT_MS;
-  const state = LIVE.state === 'down' || slow ? 'down' : 'connecting';
-  el.dataset.state = state;
-  el.textContent = state === 'down'
-    ? (LIVE.state === 'down' ? 'reconnecting' : 'reconnecting')
-    : 'connecting';
-  el.title = state === 'down'
-    ? 'Live updates are reconnecting. Changes still arrive, just less promptly.'
-    : 'Connecting the live channel…';
 }
 
 /** Renders "who is here" beside the record being viewed. */
@@ -1146,8 +1059,7 @@ function render() {
   $('#acctEmail').textContent = me.email || '';
   $('#avatar').textContent = abbr;
   $('#acctAvatar').textContent = abbr;
-  $('#todayPill').textContent = fmt(S.d.today);
-  $('#todayPill').title = 'Data as of ' + fmt(S.d.today);
+  paintToday();
   const canUsers = cap('users') || cap('settings');
   $('#menuUsers').hidden = !canUsers;
   $('#menuSettings').hidden = !cap('settings') && !cap('users');
@@ -1156,7 +1068,6 @@ function render() {
   renderNotifs();
   // Presence is per record, so it is repainted whenever the open order changes.
   paintPresence();
-  livePaint();
 
   renderNav();
 

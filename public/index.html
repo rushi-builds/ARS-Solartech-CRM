@@ -110,23 +110,14 @@
       </div>
 
       <div class="top-actions">
-        <!-- Auto-synced: the pill is a status readout, not a control. It has no
-             click, no focus stop and no action — a refresh button implies the
-             screen can be stale until pressed, which is exactly what the sync
-             loop exists to make untrue. -->
+        <!-- Today's date, and nothing else. Sync is not a thing anybody here
+             should have to watch: it runs on its own, and a status light on a
+             working channel is noise that teaches people to look for a light
+             instead of at the orders. The engine behind it is untouched — see
+             startSync() / syncRecover() in app.js. -->
         <div class="seg">
-          <span class="sync-chip" id="syncChip"
-                title="Live — changes from your team appear here on their own"
-                role="status" aria-live="polite" aria-describedby="syncAgo">
-            <span class="sync-dot sync-ok" id="syncDot"></span>
-            <span class="sync-date" id="todayPill">—</span>
-            <span class="sync-ago" id="syncAgo">live</span>
-          </span>
+          <span class="sync-date" id="todayPill" title="Today">—</span>
         </div>
-
-        <!-- Only shown while the live channel is down: a working socket is not
-             something a person entering orders needs to think about. -->
-        <span class="live-chip" id="liveChip" data-state="connecting" hidden>connecting</span>
 
         <!-- Who else is looking at this order. -->
         <span class="presence" id="presence" hidden></span>
