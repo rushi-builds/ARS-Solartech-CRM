@@ -358,8 +358,9 @@ small { font-size: 11.5px; }
   color: var(--text-2); font: inherit; cursor: default;
   -webkit-tap-highlight-color: transparent;
 }
-.sync-chip:hover { background: var(--hover); }
-.sync-chip:focus-visible { outline: none; box-shadow: var(--ring); }
+/* No hover, no focus ring: the chip is a readout, so it must not pretend to be
+   pressable. It is not focusable and not a button any more. */
+.sync-chip { cursor: default; user-select: none; }
 .sync-dot {
   width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none;
   box-shadow: 0 0 0 3px var(--ok-soft);

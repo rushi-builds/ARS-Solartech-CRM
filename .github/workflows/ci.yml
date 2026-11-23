@@ -30,6 +30,12 @@ jobs:
       # exist. This test loads the real page and fails if nothing renders.
       - name: Smoke-test the page boots
         run: npm run smoke:page
+      # Guards the bug this suite was written for: a request with no timeout and
+      # an in-flight flag with no clock left the chip reading "syncing" forever
+      # and stopped the poll for the life of the page. Runs the real app.js
+      # against a fetch that never settles.
+      - name: Smoke-test the sync loop cannot stick
+        run: npm run smoke:sync-stuck
       # Guards the helpers the smoke test needs on Windows: no npx, a tree kill
       # that works without POSIX process groups, no detached child, and JSON
       # parsing that tolerates warnings. CI is Linux, so without this a
