@@ -2519,12 +2519,13 @@ app.post('/api/ai/chat', async (c) => {
     }))
     : [];
 
+  const quick = message.trim().length <= 80;
   const snap = await snapshot(c);
   const context = {
     today: snap.today,
     signedInAs: { name: me.name, role: me.role, dept: me.dept },
-    kpis: snap.dashboard.kpis,
-    orders: snap.orders.slice(0, 80).map((o) => ({
+    kpis: quick ? {} : snap.dashboard.kpis,
+    orders: quick ? [] : snap.orders.slice(0, 80).map((o) => ({
       id: o.id,
       customer: o.customer,
       project: o.project,
@@ -2538,8 +2539,8 @@ app.post('/api/ai/chat', async (c) => {
       mt: o.mt,
       assigned: o.asg,
     })),
-    workload: snap.workload.rows,
-    escalations: snap.escalations,
+    workload: quick ? [] : snap.workload.rows,
+    escalations: quick ? [] : snap.escalations,
   };
 
   // Any OpenAI-compatible endpoint works; the default is OpenAI itself, so no
@@ -2553,10 +2554,11 @@ app.post('/api/ai/chat', async (c) => {
       body: JSON.stringify({
         model: m,
         temperature: 0.2,
-        // Gemini 3.x reasoning models burn most of the output budget on internal
-        // reasoning; cap it so a short answer still lands inside the token window.
+        // Reasoning models burn most of the output budget on internal thinking;
+        // low effort + a small cap keeps a short answer inside the token window
+        // and off the long reasoning loop.
         reasoning_effort: 'low',
-        max_tokens: 400,
+        max_tokens: 350,
         messages: [
           {
             role: 'system',
@@ -2575,7 +2577,6 @@ app.post('/api/ai/chat', async (c) => {
   try {
     // Quick queries (short messages, greetings, simple status checks) go
     // straight to the fast model; analytical ones start on the primary.
-    const quick = message.trim().length <= 80;
     const first = quick ? fallback : primary;
     const second = quick ? primary : fallback;
     let res = await ask(first);
