@@ -40,25 +40,67 @@ account and imported into the other.
 
 ---
 
-## ⛔ Two ways this page goes wrong
+## ⛔ Three ways this page goes wrong
 
-**1. The wrong account.** `wrangler.jsonc` has **no `account_id`**. `wrangler
-deploy` therefore goes to whichever account is logged in at that moment —
-silently, with no prompt. Same for `d1 delete`.
+**1. The wrong account — and `CLOUDFLARE_ACCOUNT_ID` does not save you.**
 
-The fix used throughout this page is to **name the account explicitly** on every
-command:
+The obvious defence is to name the account on every command:
 
 ```bash
 export CLOUDFLARE_ACCOUNT_ID="<the id>"
 ```
 
-With that set, wrangler **cannot** act on the other account, even if the login
-still has both. `wrangler whoami` is not needed to guess — it is used to confirm.
-Set it per command block below; unset it before the block that belongs to the
-other account.
+That is **not enough**, and this page used to claim it was. wrangler resolves the
+account in this order (verified in the source of wrangler 4.165.0,
+`getActiveAccountId`):
 
-**2. Two live Workers sending mail.** `runDigest()` dedupes with `mail_log`,
+```
+1. account_id in wrangler.jsonc        ← WINS, silently, over everything below
+2. CLOUDFLARE_ACCOUNT_ID               ← only used when the config has none
+3. the account you last picked in the dashboard / login
+```
+
+So the moment `account_id` is pinned in `wrangler.jsonc` — which Step 6 asks for —
+the environment variable becomes **decoration** on every command. A `d1 delete`
+run with the old account's id exported will still act on the pinned account, with
+no warning, and `wrangler whoami` will agree with you because `whoami` reads the
+same precedence.
+
+**The rule that follows from this:**
+
+- while the pin is absent, `CLOUDFLARE_ACCOUNT_ID` is the only thing keeping you
+  honest — set it, and check the name `wrangler whoami` prints
+- **while the pin is present, do not use `CLOUDFLARE_ACCOUNT_ID` to reach a
+  different account.** It cannot. Either edit or remove the pin first, or use an
+  API call with the account id hard-coded in the URL.
+- for the **irreversible** commands — `d1 delete`, `wrangler delete` — use the
+  API with the account id in the URL. Then nothing in the working tree can
+  out-vote you:
+
+```bash
+curl -s -H "Authorization: Bearer $CF_TOKEN" \
+  "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/d1/database/<DB_UUID>"
+# read .result.name and .result.uuid before the DELETE
+```
+
+**2. The same database name in both accounts.**
+
+`d1 delete <name>` resolves by **name**, not by uuid:
+
+```js
+const db = await getDatabaseByNameOrBinding(config, accountId, name);
+await fetchResult(config, `/accounts/${accountId}/d1/database/${db.uuid}`, {method: 'DELETE'});
+```
+
+The migration keeps the name `ars-solartech-crm` in both accounts on purpose —
+the uuid is what identifies a database, the name is only a label. That makes
+`d1 delete ars-solartech-crm` a command whose target depends entirely on which
+account won the precedence contest above.
+
+For anything irreversible, delete by **uuid**, in a URL that also names the
+account, after reading the response twice.
+
+**3. Two live Workers sending mail.** `runDigest()` dedupes with `mail_log`,
 which lives **inside the database**. Two Workers on two databases each keep their
 own log, so each decides its own briefing is due — and the people who get one
 mail a day get two. That is the exact bug the app was built to avoid.
@@ -470,19 +512,36 @@ Keep the `.sql` file anyway for a while. It costs nothing and it is a real backu
 
 ---
 
-## Step 6 — Pin the account so this cannot happen again
+## Step 6 — Pin the account, LAST
 
-With the ARS account settled, add next to `"name"` in `wrangler.jsonc`:
+**Do this only after every deletion on this page is finished.** Pinning earlier is
+what makes the other steps lie to you — see the precedence list at the top of this
+page. A pin turns `CLOUDFLARE_ACCOUNT_ID` into a no-op for this project, and the
+rest of the page depends on it working.
+
+When the old account holds nothing of this application any more, add next to
+`"name"` in `wrangler.jsonc`:
 
 ```jsonc
 "account_id": "<the ARS Account ID>"
 ```
 
-From then on, a deploy from the wrong login **fails** instead of succeeding
-quietly into the wrong account. It is one line, it is not a secret, and it is the
-difference between this being a one-off chore and being a recurring hazard.
+and commit it together with the new `database_id`.
 
-Commit it in the same change that updates `database_id`.
+What the pin buys: a deploy from the wrong login **fails** instead of succeeding
+quietly into the wrong account. That is exactly the hazard this page opened with.
+
+What the pin costs, and why the order matters:
+
+- `CLOUDFLARE_ACCOUNT_ID` no longer selects an account for this project. Anything
+  that relied on it — including a cleanup command copied from an earlier step —
+  will act on the pinned account instead.
+- `wrangler whoami` will keep reporting the pinned account, so it can no longer be
+  used to confirm which account a command will touch.
+
+That trade is worth making **once the destructive work is over**, and only then.
+For any future cross-account work, remove the pin first, or use the API with the
+account id in the URL.
 
 ---
 
@@ -501,6 +560,37 @@ touched by this migration — not one record, not one zone, not one setting.
 
 There is no "cleanup" in this step. If a page or a dashboard suggests something
 else can be tidied, that something is **not** this CRM's and it is left alone.
+
+### Delete by uuid over the API, not by name on the command line
+
+`d1 delete <name>` resolves the database by **name inside the resolved account**
+(see the top of this page). After Step 6 the account is pinned, and the name
+`ars-solartech-crm` exists in both accounts. Two ways to be certain the command
+cannot pick the wrong one:
+
+**Read first.** Both the id and the name come back in the response. If either is
+not what was expected, stop — do not delete:
+
+```bash
+curl -s -H "Authorization: Bearer $CF_TOKEN" \
+  "https://api.cloudflare.com/client/v4/accounts/$KTM/d1/database/$OLD_UUID"
+#    .result.name  must be ars-solartech-crm
+#    .result.uuid  must be $OLD_UUID
+#    .result.file_size should be non-zero
+```
+
+**Then delete, with the account and the uuid both in the URL.** Neither the
+working tree, nor `wrangler.jsonc`, nor any exported variable takes part in this
+call — the request can only mean one database:
+
+```bash
+curl -s -X DELETE -H "Authorization: Bearer $CF_TOKEN" \
+  "https://api.cloudflare.com/client/v4/accounts/$KTM/d1/database/$OLD_UUID"
+```
+
+Record `$OLD_UUID` from Step 2, and confirm it is the **old** one before running
+either command. If Step 6 has not been done, the CLI form works too — but only
+with the pin absent and `wrangler whoami` checked immediately before.
 
 ### Verify — this is the whole of Step 7
 
