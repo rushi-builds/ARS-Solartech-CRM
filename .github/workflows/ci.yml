@@ -48,6 +48,10 @@ jobs:
       # asserts the deployed HTML asks for a URL that changes with the file.
       - name: Smoke-test the deploy can reach the screen
         run: npm run smoke:asset-cache
+      # A 31-character account id is one character from disaster and looks
+      # normal. Checked mechanically, not by eye.
+      - name: Check the deployed config is the right shape
+        run: npm run check:config
       # Guards the helpers the smoke test needs on Windows: no npx, a tree kill
       # that works without POSIX process groups, no detached child, and JSON
       # parsing that tolerates warnings. CI is Linux, so without this a
