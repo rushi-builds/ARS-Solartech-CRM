@@ -64,3 +64,10 @@ jobs:
       # production asset config rather than the dev one.
       - name: Smoke-test that search engines are kept out
         run: npm run smoke:noindex
+      # A delta is only safe if applying it leaves the client in exactly the
+      # state a full snapshot would have produced. This applies every payload to
+      # a client-side copy and diffs it against a fresh snapshot — including the
+      # derived values (RAG, schedule, dashboard) that are recomputed locally.
+      # It also fails if a "delta" ever grows close to the snapshot it replaces.
+      - name: Smoke-test that deltas equal snapshots
+        run: npm run smoke:delta

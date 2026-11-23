@@ -29,6 +29,7 @@ import {
   verifyPassword,
 } from './auth';
 import { buildDigest, buildUrgentMail } from './mail';
+import { buildDelta, revisionValue, newestSeq } from './delta';
 import {
   ACCESS_ACTIONS,
   DEFAULT_ACCESS,
@@ -83,6 +84,8 @@ import {
   listOrderNotes,
   addOrderNote,
   deleteOrderNote,
+  listOrderRows,
+  scrubOrderDates,
   listOrderTags,
   setOrderTags,
   listAllTags,
@@ -110,7 +113,6 @@ import {
   listEvents,
   listEventEntities,
   listNotifications,
-  listOrderRows,
   listStageRows,
   listStakeholders,
   setOrderApproval,
@@ -814,7 +816,7 @@ app.post('/api/orders', async (c) => {
   const u: User = c.get('user');
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'create',
     `${u.name || u.email || 'user'} created order ${id} for ${str(body.customer) || 'customer'}`);
-  return c.json({ ok: true, id, snapshot: await snapshot(c) });
+  return c.json({ ok: true, id, ...await receipt(c) });
 });
 
 app.patch('/api/orders/:id', async (c) => {
@@ -827,7 +829,7 @@ app.patch('/api/orders/:id', async (c) => {
   await saveOrder(c.env.DB, id, body, c.get('user').sub, false);
   const u: User = c.get('user');
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'update', `${u.name || 'user'} updated order ${id}`);
-  return c.json({ ok: true, snapshot: await snapshot(c) });
+  return c.json({ ok: true, ...await receipt(c) });
 });
 
 app.delete('/api/orders/:id', async (c) => {
@@ -837,7 +839,7 @@ app.delete('/api/orders/:id', async (c) => {
   await deleteOrder(c.env.DB, id);
   const u: User = c.get('user');
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'delete', `${u.name || 'user'} deleted order ${id}`);
-  return c.json({ ok: true, snapshot: await snapshot(c) });
+  return c.json({ ok: true, ...await receipt(c) });
 });
 
 // Mark / clear a stage actual date.
@@ -877,7 +879,7 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, d ? 'stage_done' : 'stage_reopen',
     d ? `${label} - ${d}` : `${label} cleared`);
 
-  return c.json({ ok: true, snapshot: await snapshot(c) });
+  return c.json({ ok: true, ...await receipt(c) });
 });
 
 // Pick the person inside the department who works this stage.
@@ -912,7 +914,7 @@ app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
   if (target) {
     await notifyUser(c, target, `Task assigned: ${label}`, `${id} · ${label} is now on you. Open the CRM for the planned date.`, id);
   }
-  return c.json({ ok: true, snapshot: await snapshot(c) });
+  return c.json({ ok: true, ...await receipt(c) });
 });
 
 // Final sign-off from Admin / Manager once every department is finished.
@@ -945,7 +947,7 @@ app.post('/api/orders/:id/approval', async (c) => {
   await setOrderApproval(c.env.DB, id, approve ? 'approved' : 'pending', me.sub);
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, approve ? 'approved' : 'approval_reset',
     approve ? 'Final approval given' : 'Final approval reopened');
-  return c.json({ ok: true, snapshot: await snapshot(c) });
+  return c.json({ ok: true, ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- department people
@@ -965,7 +967,7 @@ app.post('/api/dept-people', async (c) => {
   await addDeptPerson(c.env.DB, { id: crypto.randomUUID(), dept, name, email, phone });
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'dept', dept, 'person_add',
     `${name || email || phone} added to ${dept}`);
-  return c.json({ ok: true, snapshot: await snapshot(c) });
+  return c.json({ ok: true, ...await receipt(c) });
 });
 
 app.delete('/api/dept-people/:id', async (c) => {
@@ -975,7 +977,7 @@ app.delete('/api/dept-people/:id', async (c) => {
   const me: User = c.get('user');
   await deleteDeptPerson(c.env.DB, id);
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'dept', id, 'person_remove', 'Department contact removed');
-  return c.json({ ok: true, snapshot: await snapshot(c) });
+  return c.json({ ok: true, ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- dispatches
@@ -995,7 +997,7 @@ app.post('/api/dispatches', async (c) => {
   const u: User = c.get('user');
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'dispatch', id, 'create',
     `${qty} MT for ${orderId}${body.invoice ? ' (invoice ' + body.invoice + ')' : ''}`);
-  return c.json({ ok: true, id, snapshot: await snapshot(c) });
+  return c.json({ ok: true, id, ...await receipt(c) });
 });
 
 app.patch('/api/dispatches/:id', async (c) => {
@@ -1006,7 +1008,7 @@ app.patch('/api/dispatches/:id', async (c) => {
   await saveDispatch(c.env.DB, { ...body, id }, c.get('user').sub, false);
   const u: User = c.get('user');
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'dispatch', id, 'update', `${u.name || 'user'} updated dispatch ${id}`);
-  return c.json({ ok: true, snapshot: await snapshot(c) });
+  return c.json({ ok: true, ...await receipt(c) });
 });
 
 app.delete('/api/dispatches/:id', async (c) => {
@@ -1016,7 +1018,7 @@ app.delete('/api/dispatches/:id', async (c) => {
   await deleteDispatch(c.env.DB, id);
   const u: User = c.get('user');
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'dispatch', id, 'delete', `${u.name || 'user'} deleted dispatch ${id}`);
-  return c.json({ ok: true, snapshot: await snapshot(c) });
+  return c.json({ ok: true, ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- settings
@@ -1211,7 +1213,7 @@ app.put('/api/settings', async (c) => {
   // which of the values they typed did not survive, so nothing important
   // quietly goes back to a default.
   const warnings = notifyWarnings(body);
-  return c.json({ ok: true, warnings, settings: s, snapshot: await snapshot(c) });
+  return c.json({ ok: true, warnings, settings: s, ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- stakeholders
@@ -1235,7 +1237,7 @@ app.put('/api/stakeholders', async (c) => {
   }
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'stakeholder', null, 'update',
     `${rows.length} department contacts saved`);
-  return c.json({ ok: true, snapshot: await snapshot(c) });
+  return c.json({ ok: true, ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- users
@@ -1271,7 +1273,7 @@ app.post('/api/users', async (c) => {
   });
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', user.sub, 'create',
     `${name} added as ${role}${dept ? ' · ' + dept : ''}${deptAdmin ? ' · department super admin' : ''}`);
-  return c.json({ ok: true, user, snapshot: await snapshot(c) });
+  return c.json({ ok: true, user, ...await receipt(c) });
 });
 
 app.patch('/api/users/:sub', async (c) => {
@@ -1336,7 +1338,7 @@ app.patch('/api/users/:sub', async (c) => {
   }
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', sub, 'update',
     `${target.name || target.email || sub}: role=${role ?? target.role}, dept=${dept ?? '-'}, active=${active ?? target.active}${deptAdmin !== undefined ? ', dept admin=' + (deptAdmin ? 'yes' : 'no') : ''}`);
-  return c.json({ ok: true, snapshot: await snapshot(c) });
+  return c.json({ ok: true, ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- access requests
@@ -1370,7 +1372,7 @@ app.post('/api/access-requests', async (c) => {
   });
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'access', me.sub, 'request',
     `${me.name || me.email || 'user'} requested ${askRole || 'access'}${askDept ? ' · ' + askDept : ''}${note ? ' — ' + note : ''}`);
-  return c.json({ ok: true, snapshot: await snapshot(c) });
+  return c.json({ ok: true, ...await receipt(c) });
 });
 
 app.post('/api/access-requests/:id/decision', async (c) => {
@@ -1400,7 +1402,7 @@ app.post('/api/access-requests/:id/decision', async (c) => {
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'access', req.sub,
     approve ? 'approved' : 'denied',
     `${who}: request ${approve ? 'approved' : 'denied'}${req.ask_role ? ' · role ' + req.ask_role : ''}${req.ask_dept ? ' · ' + req.ask_dept : ''}${note ? ' — ' + note : ''}`);
-  return c.json({ ok: true, snapshot: await snapshot(c) });
+  return c.json({ ok: true, ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- self password
@@ -1890,10 +1892,139 @@ app.post('/api/escalations/run', async (c) => {
   }
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'escalation',
     `${list.length} overdue order(s) checked, ${alerts} alert(s) queued`);
-  return c.json({ ok: true, orders: list.length, alerts, snapshot: await snapshot(c) });
+  return c.json({ ok: true, orders: list.length, alerts, ...await receipt(c) });
 });
 
 // Light poll target for the live-sync client (see revisionToken above).
+/**
+ * Delta sync. A client sends the revision it is known to match plus the newest
+ * activity id it has seen, and gets back only what moved — or a full snapshot
+ * when the change cannot be described cheaply (`note: 'full'`). Clients that
+ * omit `seq` get a full snapshot, so this is safe to call from anything.
+ */
+/**
+ * The receipt a mutation returns instead of the workspace.
+ *
+ * Mutations used to answer with a full snapshot — 78 KB at 60 orders — which
+ * made every edit cost more than the edit itself. The client now gets the new
+ * revision plus the delta that describes the write, and merges it locally.
+ */
+async function receipt(c: any) {
+  return { revision: await revisionValue(c.env.DB) };
+}
+
+/**
+ * Turns `changes` into the rows a browser needs, naming them the way the
+ * snapshot already does. The client then swaps exactly those keys, so the shape
+ * on the wire is identical whether the payload came whole or partial.
+ *
+ * Every key that was not requested is left out entirely: that is what keeps the
+ * payload small, and the client treats a missing key as "unchanged".
+ */
+async function expandDelta(c: any, changes: Record<string, any>) {
+  const env = c.env as Env;
+  const db = env.DB;
+  const user: User = c.get('user');
+  const out: Record<string, any> = {};
+  if (!changes || Object.keys(changes).length === 0) return out;
+
+  const settings = await getSettings(db);
+  const today = todayISO();
+  const users = await listUsers(db);
+
+  if (Array.isArray(changes.orders) && changes.orders.length) {
+    const ids = changes.orders.map(String);
+    const { results } = await db
+      .prepare(`SELECT * FROM orders WHERE id IN (${ids.map(() => '?').join(',')})`)
+      .bind(...ids)
+      .all<any>();
+    const heads = headsFrom(await deptRoster(db));
+    const enriched = enrich((results || []).map(scrubOrderDates), await listStageRows(db), await listDispatchRows(db), settings, heads, today);
+    const tags = await listOrderTags(db);
+    out.orders = enriched.map((o: any) => ({ ...o, tags: tags[o.id] || [] }));
+  }
+  if (Array.isArray(changes.dispatches) && changes.dispatches.length) {
+    const ids = changes.dispatches.map(String);
+    const all = await listDispatchRows(db);
+    out.dispatches = all.filter((d: any) => ids.includes(String(d.id)));
+  }
+  if (changes.tags) out.tags = await listAllTags(db);
+  if (changes.settings) out.settings = settings;
+  if (Array.isArray(changes.users) && changes.users.length) {
+    const subs = changes.users.map(String);
+    out.users = users.filter((u) => subs.includes(u.sub));
+  }
+  if (changes.meta) out.meta = await snapshotMeta(c, users, settings);
+  if (changes.deptPeople) out.deptPeople = await deptRoster(db);
+  if (changes.stakeholders) out.stakeholders = await listStakeholders(db);
+  if (changes.accessRequests) {
+    const caps = capabilities(user, settings.access);
+    out.accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
+    out.meta = { ...(out.meta || {}), pendingRequests: out.accessRequests.filter((r: any) => r.status === 'pending').length };
+  }
+  if (changes.notifications || changes.alerts) {
+    const caps = capabilities(user, settings.access);
+    const outbox = await listNotifications(db, 40, caps.users ? undefined : user.sub);
+    const myAlerts = await listAlerts(db, user.sub, 40);
+    const myReads = await readNotificationIds(db, user.sub);
+    out.notifications = outbox.map((n) => ({ ...n, unread: n.sub === user.sub && !myReads.has(n.id), mine: n.sub === user.sub }));
+    out.alerts = myAlerts.map((a) => ({ ...a, unread: !a.read_at }));
+    out.unreadAlerts = myAlerts.filter((a) => !a.read_at).length + outbox.filter((n) => n.sub === user.sub && !myReads.has(n.id)).length;
+  }
+  // Only the activity rows this client has not seen.
+  if (Array.isArray(changes.eventIds) && changes.eventIds.length) {
+    const ids = changes.eventIds.map(Number).filter(Number.isFinite);
+    if (ids.length) {
+      const { results } = await db
+        .prepare(`SELECT * FROM events WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY id DESC`)
+        .bind(...ids)
+        .all<any>();
+      out.activity = results || [];
+      out.activityAppend = true;      // client prepends, it does not replace
+    }
+  }
+  return out;
+}
+
+/** The `meta` block that depends on the user list, kept in one place. */
+async function snapshotMeta(c: any, users: User[], settings: Settings) {
+  const env = c.env as Env;
+  return {
+    stages: STAGE_META,
+    depts: [...new Set([...DEPTS, ...users.map((u) => u.dept).filter((d): d is string => !!d)])],
+    roles: ROLES,
+    accessRoles: Object.keys(settings.access),
+    customRoles: [...new Set(users.map((u) => u.role))].filter((r) => r && !ROLES.includes(r)),
+    aiConfigured: !!env.OPENAI_API_KEY,
+    channels: {
+      email: !!env.RESEND_API_KEY,
+      whatsapp: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID),
+      webhook: !!settings.notify.webhook,
+    },
+  };
+}
+
+app.get('/api/delta', async (c) => {
+  await ensureSchemaOnce(c.env.DB);
+  const db = c.env.DB;
+  const cursor = {
+    rev: String(c.req.query('rev') || ''),
+    seq: Number(c.req.query('seq')),
+  };
+  const delta = await buildDelta(db, cursor, todayISO(), () => snapshot(c));
+
+  // A delta is a fragment: it only means anything applied on top of the state a
+  // client already holds. Caching it, or letting a shared cache answer a second
+  // caller with it, would hand one user's rows to another.
+  c.header('Cache-Control', 'private, no-store');
+  if (delta.note !== 'delta') return c.json(delta);
+  const expanded = await expandDelta(c, delta.changes || {});
+  // `deleted` is a list of instructions, not rows: keep it out of `expanded` so
+  // the two never disagree about what a key means.
+  const deleted = delta.changes?.deleted;
+  return c.json({ ...delta, expanded, deleted });
+});
+
 app.get('/api/revision', async (c) => {
   const me: User = c.get('user');
   // A cold start on a fresh database reaches this poll before anything else has
@@ -1990,7 +2121,7 @@ app.post('/api/notifications/retry', async (c) => {
   }
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'notify', null, 'retry',
     `${sent} message(s) re-sent, ${still} still failing`);
-  return c.json({ ok: true, sent, still, snapshot: await snapshot(c) });
+  return c.json({ ok: true, sent, still, ...await receipt(c) });
 });
 
 app.post('/api/notifications/test', async (c) => {
@@ -1998,7 +2129,7 @@ app.post('/api/notifications/test', async (c) => {
   if (denied) return denied;
   const me: User = c.get('user');
   const channels = await notifyUser(c, me, 'ARS CRM test alert', 'If you received this, your notification channel is wired correctly.', null);
-  return c.json({ ok: true, channels, snapshot: await snapshot(c) });
+  return c.json({ ok: true, channels, ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- AI assistant
@@ -2305,7 +2436,7 @@ app.post('/api/attachments', async (c) => {
     ok: true,
     id,
     attachments: await listAttachments(c.env.DB, orderId ? { orderId } : { customerId }),
-    snapshot: await snapshot(c),
+    ...await receipt(c),
   });
 });
 
@@ -2346,7 +2477,7 @@ app.delete('/api/attachments/:id', async (c) => {
   return c.json({
     ok: true,
     attachments: await listAttachments(c.env.DB, row.order_id ? { orderId: row.order_id } : { customerId: row.customer_id || '' }),
-    snapshot: await snapshot(c),
+    ...await receipt(c),
   });
 });
 
@@ -2401,7 +2532,7 @@ app.post('/api/customers', async (c) => {
   const u: User = c.get('user');
   await saveCustomer(c.env.DB, id, { ...body, name }, true);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'customer', id, 'create', `${name} added to the customer master`);
-  return c.json({ ok: true, id, customers: await listCustomers(c.env.DB), missing: await missingCustomers(c.env.DB), snapshot: await snapshot(c) });
+  return c.json({ ok: true, id, customers: await listCustomers(c.env.DB), missing: await missingCustomers(c.env.DB), ...await receipt(c) });
 });
 
 app.patch('/api/customers/:id', async (c) => {
@@ -2414,7 +2545,7 @@ app.patch('/api/customers/:id', async (c) => {
   const u: User = c.get('user');
   await saveCustomer(c.env.DB, id, body, false);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'customer', id, 'update', `${existing.name} updated`);
-  return c.json({ ok: true, customer: await getCustomer(c.env.DB, id), customers: await listCustomers(c.env.DB), snapshot: await snapshot(c) });
+  return c.json({ ok: true, customer: await getCustomer(c.env.DB, id), customers: await listCustomers(c.env.DB), ...await receipt(c) });
 });
 
 app.delete('/api/customers/:id', async (c) => {
@@ -2438,7 +2569,7 @@ app.delete('/api/customers/:id', async (c) => {
   const u: User = c.get('user');
   await deleteCustomer(c.env.DB, id);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'customer', id, 'delete', `${existing.name} removed`);
-  return c.json({ ok: true, customers: await listCustomers(c.env.DB), missing: await missingCustomers(c.env.DB), snapshot: await snapshot(c) });
+  return c.json({ ok: true, customers: await listCustomers(c.env.DB), missing: await missingCustomers(c.env.DB), ...await receipt(c) });
 });
 
 /** One click: add every customer name that exists in the order book to the master. */
@@ -2459,7 +2590,7 @@ app.post('/api/customers/backfill', async (c) => {
     }
   }
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'customer', null, 'backfill', `${added} customers added from the order book`);
-  return c.json({ ok: true, added, customers: await listCustomers(c.env.DB), missing: await missingCustomers(c.env.DB), snapshot: await snapshot(c) });
+  return c.json({ ok: true, added, customers: await listCustomers(c.env.DB), missing: await missingCustomers(c.env.DB), ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- order notes
@@ -2484,7 +2615,7 @@ app.post('/api/orders/:id/notes', async (c) => {
     authorName: u.name || u.email || 'Someone',
   });
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'note', `Note added to ${order.customer || id}`);
-  return c.json({ ok: true, id: noteId, notes: await listOrderNotes(c.env.DB, id), snapshot: await snapshot(c) });
+  return c.json({ ok: true, id: noteId, notes: await listOrderNotes(c.env.DB, id), ...await receipt(c) });
 });
 
 app.delete('/api/orders/:id/notes/:noteId', async (c) => {
@@ -2513,7 +2644,7 @@ app.put('/api/orders/:id/tags', async (c) => {
   const tags = Array.isArray(body.tags) ? body.tags : [];
   const u: User = c.get('user');
   const clean = await setOrderTags(c.env.DB, id, tags, u.sub);
-  return c.json({ ok: true, tags: clean, snapshot: await snapshot(c) });
+  return c.json({ ok: true, tags: clean, ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- bulk actions
@@ -2576,7 +2707,7 @@ app.post('/api/orders/bulk', async (c) => {
 
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', null, 'bulk',
     `${changed} order(s): ${action}${body.value ? ' = ' + String(body.value).slice(0, 30) : ''}`);
-  return c.json({ ok: true, changed, snapshot: await snapshot(c) });
+  return c.json({ ok: true, changed, ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- static SPA
