@@ -159,13 +159,34 @@ async function main() {
   ok(/Second/.test(drawer.textContent), 'a different order shows its customer', '');
   ok(!/Stage-Zeta-7731/.test(drawer.textContent), 'and not the previous order\'s stage');
 
-  window.close();
+  /* ── 6. typing in the order search does not rebuild the page ── */
+  console.log('\ntyping filters without the page moving');
+  window.eval("closeDrawer(); location.hash = '#/orders'; render()");
+  await wait(30);
+  window.eval("S.d.orders.push(Object.assign({}, S.d.orders[0], { id: 'ARS-2627-009', customer: 'Zebra Solar' })); render()");
+  await wait(30);
 
-  /* ── 6. no live backdrop-filter left to recompute on scroll ── */
+  const box2 = d.querySelector('#q');
+  ok(!!box2, 'the search box exists');
+  box2.focus();
+  box2.value = 'Zeb';
+  const inputEv = new window.Event('input', { bubbles: true });
+  box2.dispatchEvent(inputEv);
+  await wait(30);
+
+  ok(d.querySelector('#q') === box2, 'typing keeps the same input node', '');
+  ok(d.activeElement === box2, 'and the caret stays in it', d.activeElement === d.body ? 'focus lost to body' : '');
+  ok(d.querySelector('#q').value === 'Zeb', 'and the text is still there', d.querySelector('#q').value);
+  ok(/Zebra Solar/.test(d.querySelector('#view').textContent), 'while the table still filters live');
+  ok(!/ECG Solar/.test(d.querySelector('#view').textContent), 'and hides what does not match');
+
+  /* ── 7. no live backdrop-filter left to recompute on scroll ── */
   console.log('\nno blur is recomputed while scrolling');
   const blurUses = css.split('\n').filter((line) => /backdrop-filter\s*:/.test(line) && !/^\s*(\/\*|\*)/.test(line));
   ok(blurUses.length === 0, 'no backdrop-filter is used anywhere',
     blurUses.length ? blurUses.join(' | ') : '');
+
+  window.close();
 }
 
 main()

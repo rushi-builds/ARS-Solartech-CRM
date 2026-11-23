@@ -1096,7 +1096,8 @@ function render() {
   // The transition now belongs to navigation only: the hash that the person
   // actually clicked. A background refresh repaints without moving.
   const changedView = viewEl.dataset.view !== S.view;
-  // Compare against what this renderer last produced, NOT against the live DOM.
+  // patchHtml() compares against what this renderer last produced, NOT against
+  // the live DOM.
   //
   // The obvious check is `viewEl.innerHTML !== html`, and it never matches: the
   // browser re-serialises what it parsed. `<path/>` comes back as
@@ -1109,9 +1110,15 @@ function render() {
   // the browser's hit-test cache is thrown away. render() runs on every poll
   // (~20s idle), on every optimistic write and on every mutation, so on an idle
   // tab this was rebuilding the whole screen every 20 seconds for nothing.
-  if (changedView || viewEl.__html !== html) {
+  //
+  // Navigating is a deliberate move, so it writes clean. Everything else — the
+  // poll, an optimistic write, a mutation — patches: only elements whose markup
+  // actually differs are swapped, and whatever has focus is left alone.
+  if (changedView) {
     viewEl.innerHTML = html;
     viewEl.__html = html;
+  } else {
+    patchHtml(viewEl, html);
   }
   viewEl.dataset.view = S.view;
   if (changedView) {
@@ -1788,9 +1795,21 @@ function openingTag(el) {
   return cut < 0 ? s : s.slice(0, cut + 1);
 }
 
+function isControl(el) {
+  return el.nodeType === 1 && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName);
+}
+
 function patchNode(node, next) {
   if (node.nodeType !== next.nodeType) {
     node.replaceWith(document.importNode(next, true));
+    return;
+  }
+  // Whatever has focus is never replaced, whatever its markup says. The caret
+  // position, the selection and the open dropdown live in the node, not in the
+  // string — and replacing it is what made typing in the order search feel
+  // heavy: every keystroke re-rendered the whole table, threw the box away and
+  // put focus back with a scroll into view.
+  if (isControl(node) && node === node.ownerDocument.activeElement && node.tagName === next.tagName) {
     return;
   }
   // Text and comments: the string is the whole node.
@@ -4410,11 +4429,11 @@ document.addEventListener('change', async (ev) => {
 
 document.addEventListener('input', (ev) => {
   if (ev.target.id === 'q') {
+    // The box itself survives render() now, so the caret, the selection and the
+    // scroll position are never touched — this used to rebuild the input and put
+    // focus back, which scrolled the page under the person as they typed.
     S.q = ev.target.value;
-    const pos = ev.target.selectionStart;
     render();
-    const q = $('#q');
-    if (q) { q.focus(); q.setSelectionRange(pos, pos); }
     return;
   }
   if (ev.target.id === 'fStatus') { S.status = ev.target.value; render(); }
