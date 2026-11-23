@@ -476,6 +476,9 @@ function nudgeLive(env: Env, ctx: ExecutionContext | undefined, revision: string
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ rev: revision, seq: head }),
+        // A sleeping object wakes in milliseconds; if it does not, the nudge is
+        // worthless anyway and must not hold the caller's request open.
+        signal: AbortSignal.timeout(5000),
       });
     } catch (e) {
       // The delta is still on the server; the next poll or reconnect finds it.
@@ -710,6 +713,21 @@ function emailHtml(title: string, body: string): string {
   </body></html>`;
 }
 
+/**
+ * `fetch` with a hard deadline.
+ *
+ * A bare `fetch` has no ceiling: if the provider accepts the connection and then
+ * says nothing, whatever is awaiting it never finishes, and a `setTimeout`-based
+ * race would leave a live timer (and an open socket) behind after the request
+ * that created it ended — the exact shape the runtime reports as "a promise was
+ * created by a request that has since ended". `AbortSignal.timeout` is enforced
+ * by the runtime, so when the deadline passes the request is aborted there and
+ * then; nothing is left over to settle in a later request.
+ */
+function timedFetch(input: RequestInfo | URL, init: RequestInit = {}, ms = 15000): Promise<Response> {
+  return fetch(input, { ...init, signal: AbortSignal.timeout(ms) });
+}
+
 async function deliverOne(
   env: Env,
   settings: Settings,
@@ -720,7 +738,7 @@ async function deliverOne(
     if (n.channel === 'email') {
       if (!env.RESEND_API_KEY) throw new Error('RESEND_API_KEY is not set on the Worker');
       const html = n.html || emailHtml(n.title, n.body);
-      const res = await fetch(env.RESEND_URL || 'https://api.resend.com/emails', {
+      const res = await timedFetch(env.RESEND_URL || 'https://api.resend.com/emails', {
         method: 'POST',
         headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -740,7 +758,7 @@ async function deliverOne(
         throw new Error('WHATSAPP_TOKEN / WHATSAPP_PHONE_ID are not set on the Worker');
       }
       const to = String(n.target || '').replace(/[^0-9]/g, '');
-      const res = await fetch(`${env.WHATSAPP_URL || 'https://graph.facebook.com/v20.0'}/${env.WHATSAPP_PHONE_ID}/messages`, {
+      const res = await timedFetch(`${env.WHATSAPP_URL || 'https://graph.facebook.com/v20.0'}/${env.WHATSAPP_PHONE_ID}/messages`, {
         method: 'POST',
         headers: { authorization: `Bearer ${env.WHATSAPP_TOKEN}`, 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -749,11 +767,11 @@ async function deliverOne(
           type: 'text',
           text: { body: `${n.title}\n${n.body}` },
         }),
-      });
+      }, 15000);
       if (!res.ok) throw new Error(`WhatsApp returned ${res.status}`);
     } else {
       if (!settings.notify.webhook) throw new Error('Webhook URL is not set');
-      const res = await fetch(settings.notify.webhook, {
+      const res = await timedFetch(settings.notify.webhook, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -763,7 +781,7 @@ async function deliverOne(
           text: n.body,
           at: new Date().toISOString(),
         }),
-      });
+      }, 10000);
       if (!res.ok) throw new Error(`Webhook returned ${res.status}`);
     }
   } catch (e) {
@@ -1850,7 +1868,7 @@ async function sendMail(
   const from = fromOverride || `${sender.name} <${sender.email}>`;
   const replyTo = replyAddress(env, settings);
   try {
-    const res = await fetch(env.RESEND_URL || 'https://api.resend.com/emails', {
+    const res = await timedFetch(env.RESEND_URL || 'https://api.resend.com/emails', {
       method: 'POST',
       headers: {
         authorization: `Bearer ${env.RESEND_API_KEY}`,
@@ -1871,7 +1889,7 @@ async function sendMail(
         // then the enquiry inbox as the last resort.
         reply_to: replyTo,
       }),
-    });
+    }, 20000);
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
       return fail(`provider ${res.status} ${detail.slice(0, 160)}`.trim());
@@ -2524,7 +2542,9 @@ app.post('/api/ai/chat', async (c) => {
   const base = String(c.env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
   const model = c.env.AI_MODEL || 'gpt-4o-mini';
   try {
-    const res = await fetch(base + '/chat/completions', {
+    // 45s is generous for a short answer, but it is a ceiling: without one a
+    // silent provider would hold the request open until the runtime kills it.
+    const res = await timedFetch(base + '/chat/completions', {
       method: 'POST',
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -2544,7 +2564,7 @@ app.post('/api/ai/chat', async (c) => {
           { role: 'user', content: message },
         ],
       }),
-    });
+    }, 45000);
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
       return c.json({ error: 'ai_failed', message: `Assistant provider returned ${res.status}: ${detail.slice(0, 200)}` }, 502);
@@ -2554,6 +2574,15 @@ app.post('/api/ai/chat', async (c) => {
     return c.json({ ok: true, reply: String(reply || '').slice(0, 8000), meta: { model } });
   } catch (e) {
     console.error('AI chat error:', String((e as Error)?.stack || (e as Error)?.message || e));
+    // A deadline we imposed is not a provider fault: say what happened in words
+    // the person can act on instead of surfacing "The operation was aborted".
+    const name = (e as Error)?.name || '';
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      return c.json(
+        { error: 'ai_timeout', message: 'The assistant took too long to answer. Try a shorter question, or ask again in a moment.' },
+        504,
+      );
+    }
     return c.json({ error: 'ai_failed', message: String((e as Error)?.message || e) }, 502);
   }
 });

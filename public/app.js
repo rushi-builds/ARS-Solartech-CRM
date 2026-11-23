@@ -706,7 +706,15 @@ async function api(path, method = 'GET', body, opts = {}) {
   let data = {};
   try { data = await res.json(); } catch { /* empty body */ }
   if (!res.ok) {
-    const err = new Error(data.message || data.error || `Request failed (${res.status})`);
+    let msg = data.message || data.error || `Request failed (${res.status})`;
+    // A runtime internal is not something the person can act on, and the exact
+    // wording ("a promise was created by a request that has since ended") reads
+    // like a bug in their browser. Keep it on the error object for the console,
+    // show a retryable sentence in the toast.
+    if (/promise was created by a request|has since ended/i.test(String(msg))) {
+      msg = 'The server restarted mid-request — please try that again.';
+    }
+    const err = new Error(msg);
     err.status = res.status;
     err.code = data.error;
     err.data = data;
