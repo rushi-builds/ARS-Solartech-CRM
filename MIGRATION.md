@@ -1,0 +1,365 @@
+# Move the CRM to the ARS account
+
+> ### ⛔ One application. Only this one.
+>
+> **`ars-solartech-crm`** — one Worker, one D1 database, both named
+> `ars-solartech-crm`. That is the entire subject of this page.
+>
+> The old account also holds other, unrelated applications that belong there and
+> stay there. They are not part of this migration and are **never** deleted,
+> renamed, redeployed or inspected as part of it. They include, at the time of
+> writing:
+>
+> ```
+> qs-studio-rushi
+> quotation-studio
+> ```
+>
+> and anything else in that account that is not named `ars-solartech-crm`.
+>
+> The test is the name, not the dashboard list. If a row does not say
+> `ars-solartech-crm`, this page has no instruction for it — leave it exactly as
+> it is.
+>
+> `arssolartech.com` is never touched in either account. Not its DNS, not its
+> nameservers, not its zone, not its mail.
+
+One page, in order. Every command says what it should print, so a step that
+half-works is caught before the next one starts.
+
+**What moves:** the Worker, its D1 database and every row in it (including
+attachments — there is no R2 bucket, so PO PDFs and drawings live in D1 and
+travel in the export), the Durable Object, and the secrets.
+
+**What does not move:** nothing automatically. Cloudflare has no "transfer
+account" button for a Worker or a D1 database. The data is exported from one
+account and imported into the other.
+
+**Code does not change.** One value in `wrangler.jsonc` is edited: the
+`database_id`. Nothing in `src/` or `public/`.
+
+---
+
+## ⛔ Two ways this page goes wrong
+
+**1. The wrong account.** `wrangler.jsonc` has **no `account_id`**. `wrangler
+deploy` therefore goes to whichever account is logged in at that moment —
+silently, with no prompt. Same for `d1 delete`.
+
+The fix used throughout this page is to **name the account explicitly** on every
+command:
+
+```bash
+export CLOUDFLARE_ACCOUNT_ID="<the id>"
+```
+
+With that set, wrangler **cannot** act on the other account, even if the login
+still has both. `wrangler whoami` is not needed to guess — it is used to confirm.
+Set it per command block below; unset it before the block that belongs to the
+other account.
+
+**2. Two live Workers sending mail.** `runDigest()` dedupes with `mail_log`,
+which lives **inside the database**. Two Workers on two databases each keep their
+own log, so each decides its own briefing is due — and the people who get one
+mail a day get two. That is the exact bug the app was built to avoid.
+
+So the old Worker is stopped **at the moment the new one starts taking real use**,
+not hours later. Step 4 handles this.
+
+---
+
+## Step 1 — Pick the account, and write its ID down
+
+The dashboard shows **two** accounts under the same login:
+
+```
+ARS Solartech
+Enquiry.arssolartech@gmail.com's Account
+```
+
+Pick **one**. Get its ID from the dashboard — account → **Account ID** in the
+right-hand panel — or:
+
+```bash
+npx wrangler whoami
+```
+
+Write it down. Below, it is called `$ARS`.
+
+```bash
+export ARS="<paste the Account ID here>"
+```
+
+Do not proceed with a half-used second account and a third one created later.
+Two accounts with half the pieces in each is the hardest state to recover from.
+
+---
+
+## Step 2 — Take the data out (read-only, old account)
+
+The only step that must run in the KTM account. Nothing here writes.
+
+```bash
+export KTM="<the KTM Account ID>"
+CLOUDFLARE_ACCOUNT_ID="$KTM" npx wrangler d1 list
+```
+
+`d1 list` must show `ars-solartech-crm`. If it does not, `$KTM` is the wrong id —
+fix that before going on.
+
+Export. Note the argument is the **database name**, not the binding:
+
+```bash
+CLOUDFLARE_ACCOUNT_ID="$KTM" npx wrangler d1 export ars-solartech-crm \
+  --remote --output ars-crm-$(date +%Y%m%d).sql
+```
+
+Prove the file is complete — a truncated export that looks fine is the failure
+this whole page exists to avoid:
+
+```bash
+ls -l ars-crm-*.sql
+grep -c "INSERT INTO" ars-crm-*.sql
+```
+
+- the file is **tens of KB**, not zero and not a few hundred bytes
+- `INSERT INTO` appears many times — that is the data
+
+Now record the counts, to compare on the other side:
+
+```bash
+CLOUDFLARE_ACCOUNT_ID="$KTM" npx wrangler d1 execute DB --remote --command \
+  "SELECT (SELECT COUNT(*) FROM users)        AS users,
+          (SELECT COUNT(*) FROM orders)       AS orders,
+          (SELECT COUNT(*) FROM order_stages) AS stages,
+          (SELECT COUNT(*) FROM events)       AS events,
+          (SELECT COUNT(*) FROM attachments)  AS files"
+```
+
+Write the five numbers down, and keep the `.sql` file somewhere real — not a
+downloads folder that gets cleared. Until Step 4 passes, it is the only copy of
+the business data outside Cloudflare.
+
+---
+
+## Step 3 — Create the database in the new account, and import
+
+```bash
+CLOUDFLARE_ACCOUNT_ID="$ARS" npx wrangler d1 create ars-solartech-crm
+```
+
+It prints a `database_id`. Put it in `wrangler.jsonc`:
+
+```jsonc
+"d1_databases": [
+  {
+    "binding": "DB",
+    "database_name": "ars-solartech-crm",
+    "database_id": "<the new id from that command>"
+  }
+]
+```
+
+The name stays the same on purpose; the id is what identifies it, and the old one
+lives in a different account where it cannot collide.
+
+```bash
+CLOUDFLARE_ACCOUNT_ID="$ARS" npx wrangler d1 execute DB --remote \
+  --file=./ars-crm-YYYYMMDD.sql
+```
+
+`ERROR` lines about objects that already exist are **normal and harmless** — a
+few `CREATE TABLE` / `CREATE INDEX` land on tables that are already there. What
+must **not** appear is an error on an `INSERT`.
+
+The check that decides whether this worked — same five numbers as Step 2:
+
+```bash
+CLOUDFLARE_ACCOUNT_ID="$ARS" npx wrangler d1 execute DB --remote --command \
+  "SELECT (SELECT COUNT(*) FROM users)        AS users,
+          (SELECT COUNT(*) FROM orders)       AS orders,
+          (SELECT COUNT(*) FROM order_stages) AS stages,
+          (SELECT COUNT(*) FROM events)       AS events,
+          (SELECT COUNT(*) FROM attachments)  AS files"
+```
+
+**If any number is lower, stop here.** Deploying on a partial import makes the
+missing rows much harder to find later — the app looks fine and simply lacks
+history.
+
+Drop the old sessions: they are signed against the old hostname and cannot work
+on the new one, so keeping them only invites a confusing half-login.
+
+```bash
+CLOUDFLARE_ACCOUNT_ID="$ARS" npx wrangler d1 execute DB --remote \
+  --command "DELETE FROM sessions"
+```
+
+Everyone signs in once more on the new address. Expected, not a fault.
+
+---
+
+## Step 4 — Deploy, set the secrets, then stop the old Worker
+
+### 4a. Deploy
+
+```bash
+export CLOUDFLARE_ACCOUNT_ID="$ARS"
+npm ci
+npm run build
+npx wrangler deploy
+```
+
+The Durable Object migration (`v1`) applies on its own. If it asks, accept —
+`new_sqlite_classes` is the only kind the free plan allows.
+
+Secrets do not travel with a deployment and are not account-wide. Set the ones
+the old Worker had:
+
+```bash
+npx wrangler secret list ars-solartech-crm
+```
+
+```bash
+npx wrangler secret put RESEND_API_KEY
+npx wrangler secret put NOTIFY_FROM
+npx wrangler secret put REPLY_TO
+```
+
+`REPLY_TO` is not optional — without it a reply to a briefing goes nowhere.
+
+**Verify, all three:**
+
+```bash
+curl -s  https://ars-solartech-crm.$ARS_SUBDOMAIN.workers.dev/healthz
+#    {"ok":true,"db":"ready","at":"…"}
+
+curl -sI https://ars-solartech-crm.$ARS_SUBDOMAIN.workers.dev/ | grep -i x-robots-tag
+#    X-Robots-Tag: noindex, nofollow, noarchive
+
+curl -s  https://ars-solartech-crm.$ARS_SUBDOMAIN.workers.dev/live
+#    {"error":"signin_required"}
+```
+
+`$ARS_SUBDOMAIN` is what the deploy just printed. It is almost certainly **not**
+`ktmenergyexperts` — that workers.dev name belonged to the old account and does
+not move.
+
+### 4b. Stop the old Worker — same session, not later
+
+```bash
+unset CLOUDFLARE_ACCOUNT_ID
+CLOUDFLARE_ACCOUNT_ID="$KTM" npx wrangler delete ars-solartech-crm
+```
+
+That removes the old Worker, its cron and its Durable Object storage. The old D1
+database is **not** deleted yet — Step 5 keeps it until a human has signed in.
+
+Do it now, not tonight. From 4a onwards there are two Workers that both think a
+briefing is theirs to send.
+
+Confirm it is really gone rather than assuming:
+
+```bash
+curl -sI https://ars-solartech-crm.ktmenergyexperts.workers.dev/ | head -1
+#    404 or 522 — not 200
+```
+
+Still 200 means something is still deployed. Stop and find out what.
+
+---
+
+## Step 5 — A human signs in, then the old data goes
+
+Sign in to the new address in a browser. **The owner does this, not an agent** —
+the password stays out of chat.
+
+The order `ARS-2627-001` must be there with its stages, notes and history. **That
+is the real proof the data arrived** — row counts alone do not prove the app can
+read it back.
+
+Only after that:
+
+```bash
+CLOUDFLARE_ACCOUNT_ID="$KTM" npx wrangler d1 list
+```
+
+Read the name it prints before confirming anything:
+
+```bash
+CLOUDFLARE_ACCOUNT_ID="$KTM" npx wrangler d1 delete ars-solartech-crm
+```
+
+Then verify the old account is clean of this application:
+
+```bash
+CLOUDFLARE_ACCOUNT_ID="$KTM" npx wrangler d1 list
+CLOUDFLARE_ACCOUNT_ID="$KTM" npx wrangler deployments list
+```
+
+Keep the `.sql` file anyway for a while. It costs nothing and it is a real backup.
+
+---
+
+## Step 6 — Pin the account so this cannot happen again
+
+With the ARS account settled, add next to `"name"` in `wrangler.jsonc`:
+
+```jsonc
+"account_id": "<the ARS Account ID>"
+```
+
+From then on, a deploy from the wrong login **fails** instead of succeeding
+quietly into the wrong account. It is one line, it is not a secret, and it is the
+difference between this being a one-off chore and being a recurring hazard.
+
+Commit it in the same change that updates `database_id`.
+
+---
+
+## Step 7 — Two deletions in the old account. Nothing else.
+
+The instruction is narrow, so this step is narrow. In the KTM account, **exactly two
+things are deleted**, both of them this CRM's:
+
+1. the Worker `ars-solartech-crm` (already gone from Step 4b)
+2. the D1 database `ars-solartech-crm` (already gone from Step 5)
+
+**Everything else in that account stays.** Its zones, its DNS records, its
+website, its mail, its other Workers, its other databases, its billing settings.
+KTM Energy Experts uses that account for its own business and nothing of KTM's is
+touched by this migration — not one record, not one zone, not one setting.
+
+There is no "cleanup" in this step. If a page or a dashboard suggests something
+else can be tidied, that something is **not** this CRM's and it is left alone.
+
+### Verify — this is the whole of Step 7
+
+```bash
+CLOUDFLARE_ACCOUNT_ID="$KTM" npx wrangler d1 list
+#    ars-solartech-crm is absent. Other databases, if any, are still listed.
+
+CLOUDFLARE_ACCOUNT_ID="$KTM" npx wrangler deployments list
+#    ars-solartech-crm is absent
+
+curl -sI https://ars-solartech-crm.ktmenergyexperts.workers.dev/ | head -1
+#    404 or 522 — not 200
+```
+
+Those three lines passing means the CRM is gone from the old account and exists
+in only one place. That is the definition of done for this page. The account
+itself is not emptied, and it should not be.
+
+---
+
+## What this page deliberately does not do
+
+- **It does not touch any domain.** `arssolartech.com` is never touched, in either
+  account — no record, no nameserver, no zone. The custom domain and the sending
+  domain are a separate decision on a separate page (`DEPLOY.md`, Step 2).
+- **It does not move Resend.** If Resend is its own account, the secrets in Step
+  4a must come from whichever Resend account owns the verified sending domain, or
+  from a new one. Neither `NOTIFY_FROM` nor `REPLY_TO` works against an
+  unverified domain.
+- **It does not delete the `.sql` file.** Keep it until the browser in Step 5
+  shows the real order.
