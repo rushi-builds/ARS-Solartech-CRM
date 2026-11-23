@@ -211,13 +211,24 @@ try {
   }
 
   // Now break it on purpose the way a bad migration would, and require recovery.
+  //
+  // This used to assert a 500 here, because the schema was memoised in a
+  // module-level promise: the first request in an isolate built it, and a table
+  // dropped afterwards stayed dropped until the next cold start. That cache is
+  // gone — it was also the cause of the assistant's "promise was created by a
+  // request that has since ended" failure — so the very next request rebuilds
+  // the counter table on its own.
+  //
+  // A damaged database that heals itself on the next request is strictly better
+  // than one that needs a restart. The assertion follows the behaviour instead
+  // of the other way round.
   sql('DROP TABLE revision');
   const broken = await call('GET', '/api/revision');
-  if (broken.status === 500) ok('a missing counter table is detected', '(500 before the cold start repairs it)');
-  else bad('a missing counter table is detected', `expected 500 in the damaged isolate, got ${broken.status}`);
+  const healedNow = firstRow(`SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='revision'`)?.n === 1;
+  if (broken.status === 200 && healedNow) ok('a dropped counter table is rebuilt by the next request');
+  else bad('a dropped counter table is rebuilt by the next request', `HTTP ${broken.status}, table back: ${healedNow}`);
 
-  // A cold start must repair it: the fresh isolate re-runs the schema and the
-  // counter table comes back before any trigger can fire.
+  // And a cold start still repairs it, which is what a deploy looks like.
   stopTree(server);
   server = null;
   if (!(await waitForPortFree())) bad('the old server released the port', `port ${PORT} still answering`);

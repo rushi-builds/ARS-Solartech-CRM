@@ -5,14 +5,12 @@ import { HTTPException } from 'hono/http-exception';
 
 import { ensureSchema } from './schema';
 
-// Schema setup is idempotent but still costs D1 queries, so it runs once per
-// isolate instead of on every single API request.
-let schemaReady = false;
-async function ensureSchemaOnce(db: D1Database): Promise<void> {
-  if (schemaReady) return;
-  await ensureSchema(db);
-  schemaReady = true;
-}
+// Schema setup is idempotent. It used to be memoised in a module-level flag,
+// which is cross-request state: the first request set it after an await, and a
+// request that arrived in between observed a half-initialised isolate. The
+// flag is gone; every call awaits its own work inside its own request, and the
+// DDL is a single batch of IF NOT EXISTS statements.
+const ensureSchemaOnce = (db: D1Database): Promise<void> => ensureSchema(db);
 import {
   clearSessionCookie,
   describeAgent,
@@ -484,11 +482,12 @@ function nudgeLive(env: Env, ctx: ExecutionContext | undefined, revision: string
       console.error('live nudge failed', (e as Error)?.message || e);
     }
   };
-  // Always await the broadcast rather than handing it to waitUntil: a promise
-  // that settles after the request ends is dropped by the runtime, which
-  // silently loses the live update (and logs the cross-request-promise error).
-  // The Durable Object broadcast is a single fast fetch, so the added latency
-  // is negligible, and correctness beats speed here.
+  // `waitUntil` keeps the response ahead of the fan-out, so a sleeping Durable
+  // Object never adds latency to a save. Where no context exists the promise
+  // must be *returned* and awaited: a floating promise is cancelled the moment
+  // the request finishes, and the nudge silently never arrives — which is
+  // exactly how this failed the first time.
+  if (ctx && typeof ctx.waitUntil === 'function') { ctx.waitUntil(send()); return Promise.resolve(); }
   return send();
 }
 
@@ -1210,8 +1209,28 @@ function sanitizeSettings(raw: any): Settings {
       testRecipient: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(raw?.notify?.testRecipient || ''))
         ? String(raw.notify.testRecipient).trim().toLowerCase().slice(0, 120)
         : '',
+      alertFromEmail: addr(raw?.notify?.alertFromEmail) || DEFAULT_SETTINGS.notify.alertFromEmail,
+      // 0 means unlimited. Anything else is clamped to 1..50: both a typo of 0
+      // and a huge number read as "no ceiling", and a ceiling is the only thing
+      // this field is for.
+      mailLimit: (() => {
+        const n = Math.round(Number(raw?.notify?.mailLimit));
+        if (!Number.isFinite(n) || n <= 0) return 0;
+        return Math.min(50, Math.max(1, n));
+      })(),
+      // A wrong-length array is ignored rather than half-applied: seven is the
+      // whole contract, and a short one would shift every day by one.
+      digestDays: Array.isArray(raw?.notify?.digestDays) && raw.notify.digestDays.length === 7
+        ? raw.notify.digestDays.map((v: any) => !!v)
+        : [...DEFAULT_SETTINGS.notify.digestDays],
     },
   };
+}
+
+/** One address, or empty. Kept in one place so every mail field agrees. */
+function addr(v: unknown): string {
+  const s = String(v ?? '').trim().toLowerCase();
+  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s) ? s.slice(0, 120) : '';
 }
 
 /**
@@ -1694,6 +1713,94 @@ async function logMail(
 }
 
 /**
+ * Which of the two sender identities a mail goes out as.
+ *
+ * The briefing and the alerts use different mailboxes on the same verified
+ * domain. The reason is recognition, not deliverability: a mail that starts
+ * "ARS Solartech Alerts" is understood to be urgent before it is opened, while
+ * a daily summary is understood to be a summary. Both share one reputation,
+ * because the domain is the unit the receiving mail server scores.
+ */
+type MailKind = 'digest' | 'alert';
+
+const DEFAULT_REPLY_TO = 'enquiry.arssolartech@gmail.com';
+
+/**
+ * The reply path. Always present, never empty.
+ *
+ * A mail with no Reply-To invites a reply to the From address, and that address
+ * may be a mailbox nobody reads - or, with `noreply`, one that does not exist.
+ * The reply then bounces and the reason a person was writing is lost. Settings
+ * wins, then the Worker secret, then the company enquiry inbox: something a
+ * human actually reads, in that order, on every single send.
+ */
+function replyAddress(env: Env, settings: Settings): string {
+  return addr(settings.notify.replyTo) || addr(env.REPLY_TO) || DEFAULT_REPLY_TO;
+}
+
+/** The From header for one kind of mail. */
+function senderFor(env: Env, settings: Settings, kind: MailKind): { name: string; email: string } {
+  const n = settings.notify;
+  const name = String(n.fromName || 'ARS Solartech').trim() || 'ARS Solartech';
+  if (kind === 'digest') {
+    return { name, email: addr(n.fromEmail) || addr(env.NOTIFY_FROM) || addr(DEFAULT_SETTINGS.notify.fromEmail) };
+  }
+  return { name: `${name} Alerts`, email: addr(n.alertFromEmail) || addr(DEFAULT_SETTINGS.notify.alertFromEmail) };
+}
+
+/**
+ * How many mails this person has already received today.
+ *
+ * A counter row rather than a COUNT over mail_log: the ceiling is read on every
+ * send, and a count would scan a table that grows for as long as the company
+ * exists. The increment is a single upsert, so two overlapping cron runs cannot
+ * both read "2" and both send the third and fourth mail.
+ */
+async function mailCountToday(db: D1Database, sub: string, day: string): Promise<number> {
+  const row = await db
+    .prepare('SELECT n FROM mail_counters WHERE sub = ? AND day = ?')
+    .bind(sub, day)
+    .first<{ n: number }>();
+  return Number(row?.n) || 0;
+}
+
+async function bumpMailCount(db: D1Database, sub: string, day: string): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO mail_counters (sub, day, n) VALUES (?, ?, 1)
+       ON CONFLICT(sub, day) DO UPDATE SET n = n + 1`,
+    )
+    .bind(sub, day)
+    .run();
+}
+
+/** Every send, one row, whatever happened. This is what View Dispatch Logs reads. */
+async function logDispatch(
+  db: D1Database,
+  row: {
+    kind: string; to: string; from: string; replyTo: string;
+    subject: string; status: 'sent' | 'failed'; error?: string | null; detail?: string | null;
+  },
+): Promise<void> {
+  try {
+    await db
+      .prepare(
+        `INSERT INTO dispatch_logs (at, kind, to_addr, from_addr, reply_to, subject, status, error, detail)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        new Date().toISOString().slice(0, 19).replace('T', ' '),
+        row.kind, row.to, row.from, row.replyTo, row.subject,
+        row.status, row.error || null, row.detail || null,
+      )
+      .run();
+  } catch (e) {
+    // A log write must never be the reason a mail is reported as failed.
+    console.error('dispatch log write failed', e);
+  }
+}
+
+/**
  * Sends one already-rendered mail through the configured provider and records
  * the outcome. Unlike the outbox path this does not go through the notification
  * queue: a digest is not an alert, and it should not clutter the bell.
@@ -1706,15 +1813,43 @@ async function sendMail(
   mail: { to: string; subject: string; html: string; text: string },
   idempotencyKey?: string,
   fromOverride?: string,
+  opts: { sub?: string; kind?: 'digest' | 'alert'; day?: string; bypassLimit?: boolean } = {},
 ): Promise<{ status: 'sent' | 'failed'; error: string | null }> {
-  if (!settings.notify.email) return { status: 'failed', error: 'email channel is off' };
-  if (!env.RESEND_API_KEY) return { status: 'failed', error: 'RESEND_API_KEY is not set on the Worker' };
+  const kind: 'digest' | 'alert' = opts.kind || 'digest';
+  const db = env.DB;
+
+  const fail = async (error: string) => {
+    if (db && opts.sub && opts.day) {
+      await logDispatch(db, {
+        kind, to: mail.to,
+        from: fromOverride || senderFor(env, settings, kind).email,
+        replyTo: replyAddress(env, settings), subject: mail.subject, status: 'failed', error,
+      });
+    }
+    return { status: 'failed' as const, error };
+  };
+
+  if (!settings.notify.email) return fail('email channel is off');
+  if (!env.RESEND_API_KEY) return fail('RESEND_API_KEY is not set on the Worker');
+
+  // The daily ceiling. It counts every mail, the briefing included, because the
+  // limit is a promise about how many envelopes arrive - not about how many of
+  // them happen to be urgent. Reserving a slot for the digest was tried and was
+  // wrong: the digest usually lands first, so the reservation subtracted an
+  // already-counted mail and blocked every alert on the day the briefing had
+  // just gone out. `bypassLimit` is for an explicit "Send test", which is a
+  // human asking for exactly one mail.
+  if (!opts.bypassLimit && kind === 'alert' && settings.notify.mailLimit > 0 && opts.sub && opts.day) {
+    const used = await mailCountToday(db, opts.sub, opts.day);
+    if (used >= settings.notify.mailLimit) {
+      return fail(`daily mail limit reached (${used}/${settings.notify.mailLimit})`);
+    }
+  }
+
+  const sender = senderFor(env, settings, kind);
+  const from = fromOverride || `${sender.name} <${sender.email}>`;
+  const replyTo = replyAddress(env, settings);
   try {
-    const from = fromOverride
-      || (settings.notify.fromEmail
-        ? `${settings.notify.fromName || 'ARS Solartech'} <${settings.notify.fromEmail}>`
-        : env.NOTIFY_FROM || 'ARS Solartech <onboarding@resend.dev>');
-    const replyTo = settings.notify.replyTo || env.REPLY_TO || 'enquiry.arssolartech@gmail.com';
     const res = await fetch(env.RESEND_URL || 'https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -1739,11 +1874,18 @@ async function sendMail(
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
-      return { status: 'failed', error: `provider ${res.status} ${detail.slice(0, 160)}`.trim() };
+      return fail(`provider ${res.status} ${detail.slice(0, 160)}`.trim());
+    }
+    if (db && opts.sub && opts.day) {
+      await bumpMailCount(db, opts.sub, opts.day);
+      await logDispatch(db, {
+        kind, to: mail.to, from: sender.email, replyTo,
+        subject: mail.subject, status: 'sent',
+      });
     }
     return { status: 'sent', error: null };
   } catch (e) {
-    return { status: 'failed', error: String((e as Error)?.message || e) };
+    return fail(String((e as Error)?.message || e));
   }
 }
 
@@ -1771,6 +1913,17 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
   const zone = settings.notify.tz || 'Asia/Kolkata';
   const { date: today, hour } = zonedNow(zone);
   const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
+
+  // Which weekday is it where the work is happening, not where the server is.
+  // 0 = Sunday, matching Date.getDay() and the digestDays array.
+  const weekday = new Date(today + 'T12:00:00Z').getUTCDay();
+  const days = Array.isArray(settings.notify.digestDays) && settings.notify.digestDays.length === 7
+    ? settings.notify.digestDays
+    : DEFAULT_SETTINGS.notify.digestDays;
+  if (!opts.force && !days[weekday]) {
+    return { skipped: `briefing is off on ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][weekday]}`, sent: 0, failed: 0, people: 0, day: today, hour };
+  }
+
   const active = users.filter((u) => u.active && u.email);
 
   const out = { skipped: '', sent: 0, failed: 0, people: active.length, day: today, hour, results: [] as any[] };
@@ -1786,7 +1939,7 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
         continue;
       }
     }
-    const r = await sendMail(env, settings, payload, `digest:${u.sub}:${today}`, 'ARS Solartech <noreply@arssolartech.co.in>');
+    const r = await sendMail(env, settings, payload, `digest:${u.sub}:${today}`, 'ARS Solartech <noreply@arssolartech.co.in>', { sub: u.sub, kind: 'digest', day: today });
     await logMail(db, {
       sub: u.sub, day: today, kind: 'digest', to: payload.to,
       subject: payload.subject, status: r.status, error: r.error,
@@ -1903,7 +2056,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
           if (recently) continue;
           const claimed = await claimMail(db, { sub: t.sub, day: today, kind: urgentKind, to: mail.to });
           if (!claimed) continue;
-          const r = await sendMail(env, settings, mail, `urgent:${t.sub}:${today}:${stageKey}:${o.id}:${kind}`, 'ARS Solartech Alerts <alerts@arssolartech.co.in>');
+          const r = await sendMail(env, settings, mail, `urgent:${t.sub}:${today}:${stageKey}:${o.id}:${kind}`, 'ARS Solartech Alerts <alerts@arssolartech.co.in>', { sub: t.sub, kind: 'alert', day: today });
           await logMail(db, {
             sub: t.sub, day: today, kind: `urgent:${stageKey}:${o.id}:${kind}`,
             to: mail.to, subject: mail.subject, status: r.status, error: r.error,
@@ -2182,6 +2335,80 @@ app.post('/api/digest/run', async (c) => {
  * instead of sent. Nothing leaves the building, so the layout can be checked
  * without spending a real message or trusting that the provider is configured.
  */
+/**
+ * "Send test" from the Settings card.
+ *
+ * Exactly one mail, to the person who clicked, and nobody else. It deliberately
+ * bypasses the daily ceiling - a human is asking for one mail - but it does not
+ * bypass the master switch, because a test that ignores the switch would prove
+ * the provider works while the workspace is paused, which is the wrong thing to
+ * prove. The result is returned inline so the button can report what happened
+ * instead of leaving the operator to check an inbox.
+ */
+app.post('/api/mail/test', async (c) => {
+  const me: User = c.get('user');
+  const caps = c.get('caps') as Record<string, boolean>;
+  if (!caps.settings && !caps.users) {
+    return c.json({ error: 'forbidden', message: 'Only an admin can send a test mail' }, 403);
+  }
+  const db = c.env.DB;
+  const [settings, orders, stages, dispatches, users] = await Promise.all([
+    getSettings(db), listOrderRows(db), listStageRows(db), listDispatchRows(db), listUsers(db),
+  ]);
+  const zone = settings.notify.tz || 'Asia/Kolkata';
+  const { date: today } = zonedNow(zone);
+  const roster = await deptRoster(db);
+  const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
+  const payload = buildDigest(me, enriched, settings, users, today);
+  if (!payload) {
+    return c.json({ error: 'nothing_to_send', message: 'No briefing has anything in it today, so there is nothing to test with.' }, 200);
+  }
+  const r = await sendMail(c.env, settings, payload, `test:${me.sub}:${today}:${Date.now()}`, {
+    sub: me.sub, kind: 'digest', day: today, bypassLimit: true,
+  });
+  return c.json({
+    ok: r.status === 'sent',
+    status: r.status,
+    error: r.error,
+    to: payload.to,
+    subject: payload.subject,
+    from: senderFor(c.env, settings, 'digest'),
+    replyTo: replyAddress(c.env, settings),
+  });
+});
+
+/**
+ * The dispatch log: what actually left, when, to whom, as which sender, and
+ * whether it worked. This is the data behind "View Dispatch Logs".
+ *
+ * Admin-only: it contains every recipient address and every provider error
+ * message, which is more than a normal account needs to see.
+ */
+app.get('/api/mail/logs', async (c) => {
+  const caps = c.get('caps') as Record<string, boolean>;
+  if (!caps.settings && !caps.users) {
+    return c.json({ error: 'forbidden', message: 'Only an admin can read the dispatch log' }, 403);
+  }
+  const limit = Math.min(200, Math.max(1, Number(c.req.query('limit')) || 50));
+  const rows = await c.env.DB
+    .prepare(
+      `SELECT at, kind, to_addr, from_addr, reply_to, subject, status, error, detail
+         FROM dispatch_logs ORDER BY id DESC LIMIT ?`,
+    )
+    .bind(limit)
+    .all();
+  const counts = await c.env.DB
+    .prepare(
+      `SELECT status, COUNT(*) AS n FROM (SELECT status FROM dispatch_logs ORDER BY id DESC LIMIT 500) GROUP BY status`,
+    )
+    .all();
+  return c.json({
+    logs: rows.results || [],
+    summary: Object.fromEntries((counts.results || []).map((r: any) => [r.status, r.n])),
+    limit,
+  });
+});
+
 app.get('/api/digest/preview', async (c) => {
   const me: User = c.get('user');
   const caps = c.get('caps') as Record<string, boolean>;
@@ -2327,7 +2554,7 @@ app.post('/api/ai/chat', async (c) => {
     return c.json({ ok: true, reply: String(reply || '').slice(0, 8000), meta: { model } });
   } catch (e) {
     console.error('AI chat error:', String((e as Error)?.stack || (e as Error)?.message || e));
-return c.json({ error: 'ai_failed', message: String((e as Error)?.message || e) }, 502);
+    return c.json({ error: 'ai_failed', message: String((e as Error)?.message || e) }, 502);
   }
 });
 

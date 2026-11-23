@@ -23,7 +23,9 @@
     "smoke:no-jank": "node scripts/smoke-no-jank.mjs",
     "smoke:asset-cache": "node scripts/smoke-asset-cache.mjs",
     "verify:deploy": "node scripts/verify-deploy.mjs",
-    "check:config": "node scripts/check-config.mjs"
+    "check:config": "node scripts/check-config.mjs",
+    "smoke:mail-dispatch": "node scripts/smoke-mail-dispatch.mjs",
+    "smoke:request-state": "node scripts/smoke-request-state.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"

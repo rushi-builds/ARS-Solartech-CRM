@@ -166,6 +166,10 @@ try {
     digestAt: '00:00', tz: 'UTC',
     fromName: 'ARS Solartech', fromEmail: 'alerts@arssolartech.in', replyTo: '',
     leadership: ['owner', 'admin', 'manager'],
+    // This file is about rationing *rules*, not the daily ceiling (which has
+    // its own test). Left at the default 3, the three briefings alone fill the
+    // day and no alert can be exercised.
+    mailLimit: 0,
   };
   await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(settings) }, cookie);
 
@@ -174,7 +178,12 @@ try {
   const d1 = await api('/api/digest/cron', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
   check(d1.json?.sent === 3, `digest went to all three people (sent ${d1.json?.sent})`);
   check(delivered.length === 3, `provider received exactly 3 messages (got ${delivered.length})`);
-  check(delivered.every((m) => m.from === 'ARS Solartech <alerts@arssolartech.in>'), 'mail comes from the verified sending domain');
+  // The briefing now goes out as the noreply mailbox on the verified domain,
+  // and only the alerts use the alerts mailbox. Both are asserted, here and in
+  // the section that sends an alert, so the split cannot silently collapse.
+  check(delivered.every((m) => m.from === 'ARS Solartech <noreply@arssolartech.co.in>'),
+    'the briefing comes from the noreply mailbox on the verified domain',
+    delivered[0] && delivered[0].from);
   check(delivered.every((m) => m.idem && m.idem.startsWith('digest:')), 'each digest carries an idempotency key');
   check(new Set(delivered.map((m) => m.to)).size === 3, 'no address got two copies');
   check(delivered.every((m) => m.replyTo === 'rushi@arssolartech.com'),
@@ -226,6 +235,9 @@ try {
   // designer owns the step, and nobody gets the same fact twice.
   check(urgent.length >= 1 && new Set(urgent.map((m) => m.to)).size === urgent.length,
     `one overdue mail per person, no duplicates (got ${urgent.length})`);
+  check(urgent.every((m) => m.from === 'ARS Solartech Alerts <alerts@arssolartech.co.in>'),
+    'and an alert says so in the From line', urgent[0] && urgent[0].from);
+  check(urgent.every((m) => m.replyTo), 'and every alert still carries a Reply-To');
   check(urgent.some((m) => m.to === 'ravi@arssolartech.com'), 'the person who owns the step is told');
   check(/^Overdue \d+ days: Sunrise Solar$/.test(urgent[0]?.subject || ''), `the subject says how late it is (${urgent[0]?.subject})`);
 
