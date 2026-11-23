@@ -2519,7 +2519,9 @@ app.post('/api/ai/chat', async (c) => {
     }))
     : [];
 
-  const quick = message.trim().length <= 80;
+  const t = message.trim().toLowerCase();
+  const isGreeting = /^(hi|hello|hey|hiya|yo|hola|namaste|sup|ok|okay|thanks|thank you|bye|good (morning|evening|afternoon|night))\b/.test(t);
+  const quick = isGreeting || t.length <= 8;
   const snap = await snapshot(c);
   const context = {
     today: snap.today,
