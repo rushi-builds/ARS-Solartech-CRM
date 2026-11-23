@@ -121,20 +121,82 @@ try {
     perTick.push(delivered.length - before);
   }
 
+  const firstDay = delivered.slice();
+  // A briefing subject is one of: "N tasks …", "N orders on the board", or
+  // "Nothing on you · N orders live". Everything else is an urgent alert.
+  const BRIEFING = /tasks?\b|orders on the board|Nothing on you/;
   const total = delivered.length;
   const byPerson = delivered.reduce((acc, m) => { acc[m.to] = (acc[m.to] || 0) + 1; return acc; }, {});
   // Digest subjects are "N tasks · M late", "1 task · 1 late", and
   // "Nothing on you · N orders live". Everything else is an urgent mail.
-  const digests = delivered.filter((m) => /tasks?\b|Nothing on you/.test(m.subject)).length;
+  const digests = delivered.filter((m) => BRIEFING.test(m.subject)).length;
   const overdue = delivered.filter((m) => /^Overdue/.test(m.subject)).length;
 
   console.log('    mails per tick:', perTick.join(','));
   console.log('    subjects:', JSON.stringify(delivered.map((m) => m.to.split('@')[0] + ': ' + m.subject)));
   console.log('    by person:', JSON.stringify(byPerson));
-  ok(digests === 3, `24 ticks produced exactly 3 briefings, one each (got ${digests})`);
+  // Not necessarily one each: only people with something to read are mailed, so
+  // a person whose department holds nothing gets no briefing at all. What must
+  // hold is one briefing per person who has work - never two for one person.
+  const briefingRecipients = Object.keys(byPerson).filter((to) =>
+    delivered.some((m) => m.to === to && BRIEFING.test(m.subject)));
+  ok(briefingRecipients.length >= 2 && digests === briefingRecipients.length,
+    `one briefing each for the ${briefingRecipients.length} people with work (got ${digests})`);
   ok(overdue <= 3, `overdue mails stayed bounded, one per person (got ${overdue})`);
   ok(Object.values(byPerson).every((n) => n <= 2), `nobody got more than 2 mails in the whole day (${JSON.stringify(byPerson)})`);
   ok(total <= 6, `a full day of hourly ticks sent ${total} mails total`);
+
+  // Suresh has no work at this point: nothing assigned to him and nothing in
+  // Production. He used to receive "Nothing on you · N orders live" every
+  // morning, which is the mail people learn to filter out.
+  ok(!firstDay.some((m) => m.to === 'suresh@arssolartech.com'),
+    `a person with nothing to read got no briefing (${JSON.stringify(firstDay.filter((m) => m.to === 'suresh@arssolartech.com'))})`);
+  ok(!firstDay.some((m) => /Nothing on you/.test(m.subject)),
+    'and no "nothing on you" mail was sent to anybody');
+
+  // ── a person switched off gets nothing, on either channel ────────────
+  // Suresh is given an order of his own first, so that without the mute he
+  // would certainly be mailed. Mute him and the day must pass in silence; take
+  // the mute off and the very same day must reach him. That pair is what makes
+  // this a test of the mute rather than of anything else - if the Worker
+  // ignored the list, he would be mailed in the silent half, his once-a-day
+  // claim would be spent, and the second half would prove nothing.
+  await api('/api/orders/ARS-2627-002/stages/sal', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+  await api('/api/orders/ARS-2627-002/stages/des/assign', { method: 'POST', headers: JSONH,
+    body: JSON.stringify({ sub: suresh.sub }) }, cookie);
+
+  const boot2 = await api('/api/bootstrap', {}, cookie);
+  const saveNotify = async (over) => {
+    const s = (await api('/api/bootstrap', {}, cookie)).json.settings;
+    s.notify = { ...s.notify, ...over };
+    return api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s) }, cookie);
+  };
+  const runDay = async () => {
+    delivered = [];
+    for (let hour = 0; hour < 24; hour += 1) {
+      await (await fetch(BASE + '/__scheduled?cron=0+*+*+*+*')).text();
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return delivered.filter((m) => m.to === 'suresh@arssolartech.com');
+  };
+
+  const saved = await saveNotify({ mailMute: [suresh.sub] });
+  ok(saved.status === 200, `muting one person saves (${saved.status})`);
+  const back = (await api('/api/bootstrap', {}, cookie)).json.settings.notify;
+  ok(JSON.stringify(back.mailMute) === JSON.stringify([suresh.sub]),
+    `and is stored as sent (${JSON.stringify(back.mailMute)})`);
+
+  const silent = await runDay();
+  ok(silent.length === 0, `a muted person with an overdue order of his own got nothing (${JSON.stringify(silent)})`);
+  ok(delivered.some((m) => m.to === 'owner@arssolartech.com'),
+    'while an unmuted colleague still did');
+
+  await saveNotify({ mailMute: [] });
+  const loud = await runDay();
+  ok(loud.length > 0,
+    `and taking the mute off reaches him the same day (${JSON.stringify(loud.map((m) => m.subject))})`);
+  ok(!delivered.some((m) => /Nothing on you/.test(m.subject)),
+    'and nobody got a "nothing on you" mail');
 } catch (e) {
   fail.push(e.message);
   console.log('  FAIL threw: ' + e.message);
