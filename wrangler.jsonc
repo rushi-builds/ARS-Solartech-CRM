@@ -13,8 +13,8 @@
   // Groq: the Worker speaks the OpenAI request shape, and this is only the base
   // URL it sends that shape to. Empty or absent falls back to api.openai.com.
   "vars": {
-    "AI_BASE_URL": "https://api.groq.com/openai/v1",
-    "AI_MODEL": "openai/gpt-oss-120b"
+    "AI_BASE_URL": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "AI_MODEL": "gemini-2.5-flash"
   },
   "assets": {
     "directory": "./dist/public",
