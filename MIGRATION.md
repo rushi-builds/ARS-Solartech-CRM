@@ -424,6 +424,41 @@ Read the name it prints before confirming anything:
 CLOUDFLARE_ACCOUNT_ID="$KTM" npx wrangler d1 delete ars-solartech-crm
 ```
 
+### Before deleting the old database — where did the Worker really write?
+
+The browser showing the new order proves the **new** Worker is reading the new
+database. It does not prove that it is the only thing that was ever written to.
+A deploy can succeed while its D1 binding still resolves to the old database, and
+the app then looks perfect while adding rows somewhere else.
+
+The new Worker's own database shows it in seconds. Find the id of the database the
+**deployed** Worker actually uses:
+
+```
+dash.cloudflare.com → ARS account → Workers & Pages → ars-solartech-crm
+→ Settings → Bindings (or "D1 Databases") → the database_id shown there
+```
+
+It must be `035d8591-07eb-459d-ba58-8774269410e9` — the migrated one. If it says
+anything else, **stop**: the Worker is writing to a database nobody is looking at,
+and deleting the old one would destroy the only copy of those writes.
+
+Then read the old database one last time and compare its counts with Step 3. If a
+number is **higher** than it was, something wrote there after the export:
+
+```bash
+CLOUDFLARE_ACCOUNT_ID="$KTM" npx wrangler d1 execute DB --remote --command \
+  "SELECT (SELECT COUNT(*) FROM users)        AS users,
+          (SELECT COUNT(*) FROM orders)       AS orders,
+          (SELECT COUNT(*) FROM order_stages) AS stages,
+          (SELECT COUNT(*) FROM events)       AS events,
+          (SELECT COUNT(*) FROM attachments)  AS files"
+```
+
+Higher is not automatically a problem — but the extra rows exist only there, so
+they must be carried over before the database is deleted. Stop and report the
+numbers rather than deleting on top of a difference.
+
 Then verify the old account is clean of this application:
 
 ```bash
