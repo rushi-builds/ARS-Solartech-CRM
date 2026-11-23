@@ -111,6 +111,18 @@ const SYNC_STUCK_MS = 6000;
  */
 const STALE_AFTER_MS = 45000;
 
+/**
+ * How long a socket may sit in handshake before the attempt is abandoned.
+ *
+ * A WebSocket that never completes its opening handshake — a proxy that does
+ * not upgrade, a cold Durable Object that never answers — fires neither `open`
+ * nor `close`. `liveStart()` returns early while the state is `connecting`, so
+ * one such handshake blocked every later attempt and the chip read "connecting"
+ * for the life of the page. Same shape as the bug that made the sync chip say
+ * "syncing" forever, in a different place.
+ */
+const LIVE_CONNECT_MS = 8000;
+
 /** True when the in-flight pull is older than SYNC_STUCK_MS. */
 function syncStuck() {
   return SYNC.inflight && SYNC.startedAt > 0 && Date.now() - SYNC.startedAt > SYNC_STUCK_MS;
@@ -442,6 +454,7 @@ const LIVE = {
   timer: 0,
   closed: false,        // set when we stop on purpose (sign-out, hidden tab)
   beat: 0,              // heartbeat interval id
+  openedAt: 0,          // when this socket attempt began shaking hands
   lastFrame: 0,
   here: [],             // presence entries from the server
 };
@@ -459,6 +472,8 @@ function liveUrl() {
 function liveStop() {
   LIVE.closed = true;
   clearTimeout(LIVE.timer);
+  clearTimeout(LIVE.openTimer);
+  LIVE.openTimer = 0;
   clearInterval(LIVE.beat);
   LIVE.beat = 0;
   if (LIVE.ws) {
@@ -485,8 +500,23 @@ function liveStart() {
     return;
   }
   LIVE.ws = ws;
+  LIVE.openedAt = Date.now();
+  clearTimeout(LIVE.openTimer);
+  // If the handshake never finishes, retire the socket so a later attempt can
+  // start. Without this the early return above makes "connecting" permanent.
+  LIVE.openTimer = setTimeout(() => {
+    if (LIVE.ws !== ws || ws.readyState === 1) return;
+    try { ws.close(); } catch { /* never opened */ }
+    LIVE.ws = null;
+    if (LIVE.closed) return;
+    LIVE.state = 'down';
+    LIVE.retry += 1;
+    livePaint();
+    LIVE.timer = setTimeout(liveStart, liveBackoff());
+  }, LIVE_CONNECT_MS);
 
   ws.onopen = () => {
+    clearTimeout(LIVE.openTimer);
     LIVE.state = 'open';
     LIVE.retry = 0;
     LIVE.lastFrame = Date.now();
@@ -521,6 +551,8 @@ function liveStart() {
     if (LIVE.ws !== ws) return;          // a newer socket took over
     LIVE.ws = null;
     clearInterval(LIVE.beat);
+    clearTimeout(LIVE.openTimer);
+    LIVE.openTimer = 0;
     if (LIVE.closed) { LIVE.state = 'idle'; livePaint(); return; }
     LIVE.state = 'down';
     LIVE.retry += 1;
@@ -550,9 +582,16 @@ function livePaint() {
   const on = LIVE.state === 'open';
   if (on) { el.hidden = true; return; }
   el.hidden = false;
-  el.dataset.state = LIVE.state === 'down' ? 'down' : 'connecting';
-  el.textContent = LIVE.state === 'down' ? 'reconnecting' : 'connecting';
-  el.title = LIVE.state === 'down'
+  // A handshake that has overrun is not "connecting" any more, it is late —
+  // and saying so is what stops the label from looking frozen if it ever is.
+  const slow = LIVE.state === 'connecting' && LIVE.openedAt > 0
+    && Date.now() - LIVE.openedAt > LIVE_CONNECT_MS;
+  const state = LIVE.state === 'down' || slow ? 'down' : 'connecting';
+  el.dataset.state = state;
+  el.textContent = state === 'down'
+    ? (LIVE.state === 'down' ? 'reconnecting' : 'reconnecting')
+    : 'connecting';
+  el.title = state === 'down'
     ? 'Live updates are reconnecting. Changes still arrive, just less promptly.'
     : 'Connecting the live channel…';
 }

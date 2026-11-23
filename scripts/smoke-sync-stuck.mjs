@@ -44,6 +44,39 @@ class DeadSocket {
   close() { this.readyState = 3; }
 }
 
+/**
+ * A socket that closes, or opens, on demand. `hang` is the interesting one: it
+ * fires neither `open` nor `close`, which is exactly the handshake a proxy
+ * refuses and the one that used to wedge `liveStart()` forever.
+ */
+function socketFactory(mode) {
+  return class TestSocket {
+    constructor() {
+      TestSocket.last = this;
+      this.readyState = 0;                      // CONNECTING
+      if (mode === 'open') {
+        setTimeout(() => {
+          if (this.readyState !== 0) return;
+          this.readyState = 1;
+          if (this.onopen) this.onopen();
+        }, 5);
+      } else if (mode === 'close') {
+        setTimeout(() => {
+          if (this.readyState === 3) return;
+          this.readyState = 3;
+          if (this.onclose) this.onclose();
+        }, 5);
+      }
+      // 'hang': neither open nor close, ever.
+    }
+    send() {}
+    close() {
+      this.readyState = 3;
+      if (this.onclose) this.onclose();
+    }
+  };
+}
+
 const fail = [];
 const ok = (cond, label, extra = '') => {
   console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${label}${extra ? '  ' + extra : ''}`);
@@ -58,10 +91,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
  *   'ok'      — a normal empty delta
  *   'slow'    — resolves after `slowMs`, well past the stuck threshold
  */
-function buildPage({ deltaBehaviour = 'ok', slowMs = 0 } = {}) {
+function buildPage({ deltaBehaviour = 'ok', slowMs = 0, socketMode = 'authority' } = {}) {
   const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously', pretendToBeVisual: true });
   const { window } = dom;
-  window.WebSocket = DeadSocket;
+  window.WebSocket = socketFactory(socketMode);
   window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
   window.open = () => ({});
   const state = { deltaCalls: 0, aborted: 0, sawSignal: false };
@@ -195,6 +228,40 @@ async function main() {
     ok(write === 8000, 'a save times out at 8s', String(write));
     ok(write > sync, 'a save is given more room than a poll', `${write} > ${sync}`);
     ok(read >= write, 'a one-off read is the most patient', `${read} >= ${write}`);
+    window.close();
+  }
+
+  /* ── 6. a socket stuck mid-handshake must not stay "connecting" forever ── */
+  {
+    console.log('\na dead socket handshake is retired, not waited on');
+    const { window, q } = buildPage({ socketMode: 'hang' });
+    await wait(220);
+    const chip = q('#liveChip');
+    ok(chip && !chip.hidden, 'the live chip is shown while the socket is not open',
+      chip ? `hidden=${chip.hidden}` : 'missing');
+    ok(window.eval('LIVE.state') === 'connecting' || window.eval('LIVE.state') === 'down',
+      'the socket is either still shaking hands or already retired',
+      window.eval('LIVE.state'));
+    ok(typeof window.eval('LIVE_CONNECT_MS') === 'number' && window.eval('LIVE_CONNECT_MS') > 0,
+      'there is a connect deadline', String(window.eval('LIVE_CONNECT_MS')));
+
+    // Age the attempt past the deadline: this is the state a stuck handshake
+    // sits in, and the one that used to block every later attempt.
+    window.eval('LIVE.openedAt = Date.now() - (LIVE_CONNECT_MS + 500); livePaint()');
+    await wait(30);
+    ok(q('#liveChip').dataset.state === 'down',
+      'an overrun handshake stops claiming to be "connecting"',
+      q('#liveChip').dataset.state);
+    window.close();
+  }
+
+  /* ── 7. a socket that does open is quiet ── */
+  {
+    console.log('\na working socket shows no chip at all');
+    const { window, q } = buildPage({ socketMode: 'open' });
+    await wait(200);
+    ok(window.eval('LIVE.state') === 'open', 'the socket reaches open', window.eval('LIVE.state'));
+    ok(q('#liveChip').hidden === true, 'the chip hides itself when the channel works');
     window.close();
   }
 }
