@@ -740,6 +740,12 @@ function cap(action) {
 function apply(payload) {
   const snap = payload && payload.snapshot ? payload.snapshot : payload;
   if (snap && snap.me) { S.d = snap; saveCache(); }
+  // Settings writes answer with `{ok, warnings, settings}` (no snapshot.me), so
+  // they have to land on the same place the read lands: S.d.settings. Without
+  // this the client kept the notify object it started the save with, and a later
+  // "Save planning settings" would push that stale notify back up and silently
+  // turn the mail channel off again.
+  else if (snap && snap.settings) { S.d = S.d || {}; S.d.settings = snap.settings; saveCache(); }
   // Any full snapshot is newer than a poll that is still in flight.
   SYNC.applySeq += 1;
   // The payload just told us where the server is, so the next check does not
