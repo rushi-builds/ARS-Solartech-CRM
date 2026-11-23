@@ -377,12 +377,7 @@ function liveStart() {
     clearInterval(LIVE.beat);
     LIVE.beat = setInterval(() => {
       if (document.hidden || !LIVE.ws || LIVE.ws.readyState !== 1) return;
-      LIVE.ws.send(JSON.stringify({
-        t: 'ping',
-        // `S.open` is the order id itself.
-        orderId: typeof S.open === 'string' ? S.open : undefined,
-        stage: typeof S.openStage === 'string' ? S.openStage : undefined,
-      }));
+      LIVE.ws.send(JSON.stringify({ t: 'ping', ...presencePayload() }));
     }, 30000);
     // Catch up on anything missed while the socket was being established.
     syncTick();
@@ -422,6 +417,14 @@ function liveStart() {
  * worth saying, because "WebSocket connected" is not interesting to a person
  * entering orders.
  */
+/** What the heartbeat publishes: the open order and stage, or nothing. */
+function presencePayload() {
+  return {
+    orderId: typeof S.open === 'string' ? S.open : undefined,
+    stage: typeof S.openStage === 'string' ? S.openStage : undefined,
+  };
+}
+
 function livePaint() {
   const el = $('#liveChip');
   if (!el) return;

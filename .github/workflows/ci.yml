@@ -78,3 +78,11 @@ jobs:
       # dropped frame costs latency rather than correctness.
       - name: Smoke-test the live channel
         run: npm run smoke:live
+      # Presence shipped broken and looked connected: the app published
+      # `S.open.id` where `S.open` is the id itself, so every frame carried
+      # `undefined`, no error was raised, and the avatar list stayed empty. A
+      # test that only checked "a frame arrived" passed. This one runs the real
+      # app.js and calls the app's own payload builder, so it fails on that bug —
+      # verified by reintroducing it.
+      - name: Smoke-test that presence publishes the open record
+        run: npm run smoke:presence
