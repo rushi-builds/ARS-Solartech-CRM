@@ -87,27 +87,35 @@ window.dispatchEvent(new window.HashChangeEvent('hashchange'));
 await wait(250);
 
 const text = window.document.body.textContent;
-ok(/Morning briefing/i.test(text), 'briefing card is on the Settings page');
+// The briefing controls moved into the Email & AI Dispatch card; the separate
+// briefing card is gone, and having both is what made two controls share one
+// data-notify key.
+ok(/Email & AI Dispatch/i.test(text), 'the dispatch card is on the Settings page');
 ok(!!q('[data-notify="digest"]'), 'digest on/off checkbox exists');
 ok(!!q('[data-notify="urgent"]'), 'urgent mail checkbox exists');
 ok(!!q('[data-notify="digestAt"]'), 'send-time input exists');
 ok(q('[data-notify="digestAt"]')?.value === '09:00', 'send time shows the saved 09:00');
-ok(q('[data-notify="tz"]')?.value === 'Asia/Kolkata', 'time zone shows the saved value');
-ok(q('[data-notify="fromEmail"]')?.value === 'alerts@arssolartech.in', 'from address shows the saved value');
-ok(!!q('[data-notify="replyTo"]'), 'reply-to input exists');
-ok(!!q('[data-lead="manager"]')?.checked, 'leadership roles are pre-ticked from settings');
-ok(!!q('[data-act="preview-digest"]'), 'preview button exists');
-ok(!!q('[data-act="run-digest"]'), 'send-now button exists');
+ok(!!q('[data-notify="mailLimit"]'), 'daily mail limit exists');
+ok(!!q('[data-notify="digestDays"]') || !!q('[data-act="mail-day"]'), 'active dispatch days exist');
+ok(!!q('[data-act="mail-role"]'), 'digest access roles are rendered');
+ok(q('[data-act="mail-day"][data-digest-day="0"]')?.classList.contains('off'),
+  'Sunday is off by default', q('[data-act="mail-day"][data-digest-day="0"]')?.className);
+ok(!!q('[data-act="mail-preview"]'), 'preview button exists');
+ok(!!q('[data-act="mail-test"]'), 'send-test button exists');
 
-// change a few things and press Save
+// Change a few things on the dispatch card and press ITS save. The card owns
+// the briefing time, the limits, the days, the roles and the two toggles.
 const set = (sel, val) => { const el = q(sel); if (!el) return; if (el.type === 'checkbox') el.checked = val; else el.value = val; };
 set('[data-notify="digestAt"]', '07:15');
-set('[data-notify="tz"]', 'Asia/Dubai');
 set('[data-notify="urgent"]', false);
-set('[data-notify="fromName"]', 'ARS Ops');
-set('[data-lead="editor"]', true);
+set('[data-notify="digest"]', true);
 
-const save = q('[data-act="save-alerts"]');
+const editorChip = q('[data-lead-toggle="editor"]');
+if (editorChip) editorChip.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+const sunday = q('[data-act="mail-day"][data-digest-day="0"]');
+if (sunday) sunday.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+const save = q('[data-act="mail-save"]');
 if (save) save.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 await wait(250);
 
@@ -115,13 +123,15 @@ const sent = puts[puts.length - 1];
 ok(!!sent, 'pressing Save sends a PUT /api/settings');
 const n = (sent && sent.notify) || {};
 ok(n.digestAt === '07:15', `Save carries the new time (got ${n.digestAt})`);
-ok(n.tz === 'Asia/Dubai', `Save carries the new zone (got ${n.tz})`);
 ok(n.urgent === false, `Save carries urgent=off (got ${n.urgent})`);
-ok(n.fromName === 'ARS Ops', `Save carries the from name (got ${n.fromName})`);
 ok(Array.isArray(n.leadership) && n.leadership.includes('editor'), `Save carries leadership roles (got ${JSON.stringify(n.leadership)})`);
+ok(Array.isArray(n.digestDays) && n.digestDays.length === 7 && n.digestDays[0] === true,
+  `Save carries the day the operator switched on (got ${JSON.stringify(n.digestDays)})`);
 ok(n.digest === true, 'digest flag survives the round trip');
-ok(n.email === true, 'plain email channel is untouched');
+ok(n.email === true, 'the master switch is untouched');
 ok(n.escalate === 2, 'escalation setting is untouched');
+ok(n.tz === 'Asia/Kolkata', `the timezone this card never shows is preserved (got ${n.tz})`);
+ok(n.fromName === 'ARS Solartech', `and so is the sender name (got ${n.fromName})`);
 
 console.log(fail.length ? `\n${fail.length} check(s) failed` : '\nall checks passed');
 process.exit(fail.length ? 1 : 0);

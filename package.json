@@ -25,7 +25,8 @@
     "verify:deploy": "node scripts/verify-deploy.mjs",
     "check:config": "node scripts/check-config.mjs",
     "smoke:mail-dispatch": "node scripts/smoke-mail-dispatch.mjs",
-    "smoke:request-state": "node scripts/smoke-request-state.mjs"
+    "smoke:request-state": "node scripts/smoke-request-state.mjs",
+    "smoke:mail-settings": "node scripts/smoke-mail-settings.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"

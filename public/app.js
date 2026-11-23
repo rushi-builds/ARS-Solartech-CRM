@@ -3069,7 +3069,7 @@ function viewSettings() {
     <div class="card-head">
       <div class="lead">
         <span class="head-ico grey">${icon('clock')}</span>
-        <div><p class="h-eyebrow">Alerts</p><h3>Email, WhatsApp &amp; escalation</h3></div>
+        <div><p class="h-eyebrow">Delivery</p><h3>WhatsApp, webhook &amp; escalation</h3></div>
       </div>
       <div class="inline">
         <span class="badge ${channels.email || channels.whatsapp || channels.webhook ? 'green' : 'grey'}">${channels.email || channels.whatsapp || channels.webhook ? 'Channel ready' : 'In-app only'}</span>
@@ -3080,7 +3080,6 @@ function viewSettings() {
       </div>
     </div>
     <div class="form-grid">
-      <label class="check"><input type="checkbox" data-notify="email" ${nfy.email ? 'checked' : ''} ${canEdit ? '' : 'disabled'} /> Email to the account address</label>
       <label class="check"><input type="checkbox" data-notify="whatsapp" ${nfy.whatsapp ? 'checked' : ''} ${canEdit ? '' : 'disabled'} /> WhatsApp to the account mobile</label>
       <label class="field"><span>Automation webhook (optional)</span>
         <input type="url" data-notify="webhook" value="${esc(nfy.webhook || '')}" placeholder="https://…" ${canEdit ? '' : 'disabled'} />
@@ -3090,7 +3089,7 @@ function viewSettings() {
       </label>
     </div>
     ${canEdit ? '<div class="form-actions" style="justify-content:flex-start"><button class="btn primary" data-act="save-alerts">Save alert settings</button></div>' : ''}
-    <p class="sub-line" style="margin:0 18px 14px">The bell always works. Email needs RESEND_API_KEY on the Worker (optional NOTIFY_FROM); WhatsApp needs WHATSAPP_TOKEN and WHATSAPP_PHONE_ID; the webhook receives JSON <span class="mono">{to, title, text}</span> for any SMS/WhatsApp gateway. Missing keys are recorded as a failed send, never a lost alert.</p>
+    <p class="sub-line" style="margin:0 18px 14px">The bell always works. Email is configured above; WhatsApp needs WHATSAPP_TOKEN and WHATSAPP_PHONE_ID on the Worker; the webhook receives JSON <span class="mono">{to, title, text}</span> for any SMS/WhatsApp gateway. Missing keys are recorded as a failed send, never a lost alert.</p>
     <div class="table-wrap">
       <table>
         <thead><tr><th>When</th><th>Channel</th><th>To</th><th>Alert</th><th>Status</th></tr></thead>
@@ -3106,47 +3105,7 @@ function viewSettings() {
       </table>
     </div>
   </div>
-    <div class="card" style="margin:0 18px 16px">
-      <div class="card-head"><div class="lead"><span class="head-ico">${icon('clock')}</span><div><p class="h-eyebrow">Email</p><h3>Morning briefing</h3></div></div><span class="hint">one mail a day</span></div>
-      <div class="form-grid">
-        <label class="check"><input type="checkbox" data-notify="digest" ${nfy.digest !== false ? 'checked' : ''} ${canEdit ? '' : 'disabled'} /> Send a daily briefing</label>
-        <label class="check"><input type="checkbox" data-notify="urgent" ${nfy.urgent !== false ? 'checked' : ''} ${canEdit ? '' : 'disabled'} /> Also mail the important stuff the moment it slips</label>
-        <label class="field"><span>Send at (local time)</span>
-          <input type="time" data-notify="digestAt" value="${esc(nfy.digestAt || '09:00')}" ${canEdit ? '' : 'disabled'} />
-        </label>
-        <label class="field"><span>Time zone</span>
-          <select data-notify="tz" ${canEdit ? '' : 'disabled'}>
-            ${[...new Set([tzNow, ...tzList])].map((z) => `<option value="${esc(z)}" ${z === tzNow ? 'selected' : ''}>${esc(z)}</option>`).join('')}
-          </select>
-        </label>
-        <label class="field"><span>From name</span>
-          <input type="text" maxlength="80" data-notify="fromName" value="${esc(nfy.fromName || 'ARS Solartech')}" ${canEdit ? '' : 'disabled'} />
-        </label>
-        <label class="field"><span>From address</span>
-          <input type="text" data-notify="fromEmail" value="${esc(nfy.fromEmail || '')}" placeholder="alerts@arssolartech.in" ${canEdit ? '' : 'disabled'} />
-        </label>
-        <label class="field"><span>Reply to (optional)</span>
-          <input type="text" data-notify="replyTo" value="${esc(nfy.replyTo || '')}" placeholder="you@arssolartech.in" ${canEdit ? '' : 'disabled'} />
-         </label>
-           <p style="margin-top:6px;font-size:12.5px;color:#c9d2e4;line-height:1.5">Morning briefing: <strong>ARS Solartech &lt;noreply@arssolartech.co.in&gt;</strong><br/>Urgent / slip alerts: <strong>ARS Solartech Alerts &lt;alerts@arssolartech.co.in&gt;</strong></p>
-         </div>
-         <label class="field"><span>Test mail recipient</span>
-           <input type="text" data-notify="testRecipient" value="${esc(nfy.testRecipient || '')}" placeholder="you@arssolartech.co.in" ${canEdit ? '' : 'disabled'} />
-        </label>
-        <label class="field"><span>Company-wide view goes to</span>
-          <div class="inline" style="flex-wrap:wrap;gap:6px">
-            ${[['owner', 'Owner'], ['admin', 'Admin'], ['manager', 'Manager'], ['editor', 'Editor'], ['viewer', 'Viewer']]
-              .map(([r, label]) => `<label class="check"><input type="checkbox" data-lead="${r}" ${leadRoles.includes(r) ? 'checked' : ''} ${canEdit ? '' : 'disabled'} /> ${label}</label>`)
-              .join('')}
-          </div>
-        </label>
-      </div>
-      ${canEdit ? `<div class="inline" style="padding:0 0 4px">
-        <button class="btn ghost small" data-act="preview-digest">Preview my briefing</button>
-        <button class="btn ghost small" data-act="run-digest">Send now (test)</button>
-      </div>` : ''}
-      <p class="sub-line" style="margin:0">Everyone with an email gets their own work plus their department's board; the roles ticked above see every department. Gone at the chosen hour, once a day, never repeated — a skipped cron still catches up the same day.</p>
-    </div>`;
+  </div>`;
 }
 
 function numField(label, name, value, enabled, step) {
@@ -4414,20 +4373,20 @@ const ACTIONS = {
   },
 
   'save-alerts': async () => {
+    // This button saves the *delivery channel* card. The email identity, the
+    // briefing time, the limits and the senders belong to the dispatch card and
+    // are saved by its own button. Reading them here read fields that are no
+    // longer on this card - which parsed as empty and silently wiped the
+    // timezone, the From name, the From address and the test recipient every
+    // time somebody pressed Save on this card. Start from the saved settings
+    // and overwrite only what this card actually owns.
+    const base = S.d.settings.notify || {};
     const val = (k) => (($(`[data-notify="${k}"]`) || {}).value || '').trim();
     const notify = {
-      email: !!($('[data-notify="email"]') || {}).checked,
+      ...base,
       whatsapp: !!($('[data-notify="whatsapp"]') || {}).checked,
       webhook: val('webhook'),
       escalate: Number(val('escalate')) || 2,
-      digest: !!($('[data-notify="digest"]') || {}).checked,
-      urgent: !!($('[data-notify="urgent"]') || {}).checked,
-      digestAt: val('digestAt') || '09:00',
-      tz: val('tz') || 'Asia/Kolkata',
-      fromName: val('fromName') || 'ARS Solartech',
-      fromEmail: val('fromEmail'),
-      replyTo: val('replyTo'),
-      testRecipient: val('testRecipient'),
       leadership: Array.from(document.querySelectorAll('[data-lead]'))
         .filter((el) => el.checked).map((el) => el.getAttribute('data-lead')),
     };

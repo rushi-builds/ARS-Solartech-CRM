@@ -59,6 +59,10 @@ jobs:
       # The Email & AI Dispatch card, and the mail rules it promises.
       - name: Smoke-test the mail dispatch card and its rules
         run: npm run smoke:mail-dispatch
+      # Two cards once rendered the same data-notify key, so one of them was
+      # invisible to every handler. Exactly one control per setting.
+      - name: Smoke-test the mail settings have one control each
+        run: npm run smoke:mail-settings
       # Guards the helpers the smoke test needs on Windows: no npx, a tree kill
       # that works without POSIX process groups, no detached child, and JSON
       # parsing that tolerates warnings. CI is Linux, so without this a
