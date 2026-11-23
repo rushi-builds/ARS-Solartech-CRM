@@ -136,6 +136,22 @@ npx wrangler d1 execute DB --remote --command \
 
 ---
 
+## Step 4 — The one check worth doing at the end
+
+Everything above can be verified with a command. The last thing is a human one,
+and it only needs doing once, when you are ready:
+
+Open the CRM in **two browser windows**, both signed in. Open the same order in
+one. In the other, change a remark and save.
+
+The first window should update **within about a second, without a reload**.
+
+If it takes up to a minute instead, the live socket is down and the poll is
+carrying it. **Nothing is lost or broken** — the top bar says `auto` instead of
+`live` in that case, and the socket reconnects on its own.
+
+That is the whole test. It is not a gate on anything else.
+
 ## What is already done and does not need touching
 
 | | |
