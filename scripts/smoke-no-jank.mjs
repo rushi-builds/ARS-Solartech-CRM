@@ -180,7 +180,23 @@ async function main() {
   ok(/Zebra Solar/.test(d.querySelector('#view').textContent), 'while the table still filters live');
   ok(!/ECG Solar/.test(d.querySelector('#view').textContent), 'and hides what does not match');
 
-  /* ── 7. no live backdrop-filter left to recompute on scroll ── */
+  /* ── 7. the customers search behaves the same way ── */
+  console.log('\nand so does the customers search');
+  window.eval("location.hash = '#/customers'; render()");
+  await wait(30);
+  const cq = d.querySelector('#custQ');
+  ok(!!cq, 'the customers search exists');
+  if (cq) {
+    cq.focus();
+    cq.value = 'Pune';
+    cq.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await wait(30);
+    ok(d.querySelector('#custQ') === cq && cq.value === 'Pune',
+      'typing there also keeps its node and text', '');
+    ok(d.activeElement === cq, 'and its caret', d.activeElement === d.body ? 'focus lost to body' : '');
+  }
+
+  /* ── 8. no live backdrop-filter left to recompute on scroll ── */
   console.log('\nno blur is recomputed while scrolling');
   const blurUses = css.split('\n').filter((line) => /backdrop-filter\s*:/.test(line) && !/^\s*(\/\*|\*)/.test(line));
   ok(blurUses.length === 0, 'no backdrop-filter is used anywhere',

@@ -4445,11 +4445,10 @@ document.addEventListener('input', (ev) => {
 // request per keystroke.
 document.addEventListener('input', (ev) => {
   if (ev.target.id === 'custQ') {
+    // Same as the order search: the box survives render(), so nothing has to be
+    // refocused and the caret is never moved.
     S.customers.q = ev.target.value;
-    const pos = ev.target.selectionStart;
     render();
-    const q = $('#custQ');
-    if (q) { q.focus(); q.setSelectionRange(pos, pos); }
   }
 });
 
