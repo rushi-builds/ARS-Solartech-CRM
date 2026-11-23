@@ -161,6 +161,11 @@ export interface Env {
   OPENAI_API_KEY?: string;
   AI_BASE_URL?: string;
   AI_MODEL?: string;
+  // Optional second model for the assistant: on any failure of the primary the
+  // Worker retries once here. `AI_MODEL1` is honoured too so an older dashboard
+  // value can act as the fallback without a redeploy.
+  AI_FALLBACK_MODEL?: string;
+  AI_MODEL1?: string;
   // Optional: the account that always stays owner (see db.rootAdminEmail).
   ROOT_ADMIN_EMAIL?: string;
   // Optional: bind a bucket and attachments are stored there instead of D1.
@@ -2540,8 +2545,8 @@ app.post('/api/ai/chat', async (c) => {
   // Any OpenAI-compatible endpoint works; the default is OpenAI itself, so no
   // third-party host is baked into the deployment.
   const base = String(c.env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
-  const model = c.env.AI_MODEL || 'gpt-4o-mini';
-  const FALLBACK_MODEL = 'gemini-3.8-flash-lite';
+  const primary = String(c.env.AI_MODEL || 'openai/gpt-oss-120b');
+  const fallback = String(c.env.AI_FALLBACK_MODEL || (c.env as any).AI_MODEL1 || 'openai/gpt-oss-20b');
   const ask = async (m: string) => timedFetch(base + '/chat/completions', {
       method: 'POST',
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
@@ -2568,15 +2573,20 @@ app.post('/api/ai/chat', async (c) => {
       }),
     }, 45000);
   try {
-    let res = await ask(model);
-    let used = model;
-    // 503 ("high demand") and 429 are transient: one automatic retry after a
-    // short pause, on the fallback model, so a busy primary never surfaces a raw
-    // provider error the person in front of the screen cannot act on.
-    if (res.status === 503 || res.status === 429) {
+    // Quick queries (short messages, greetings, simple status checks) go
+    // straight to the fast model; analytical ones start on the primary.
+    const quick = message.trim().length <= 80;
+    const first = quick ? fallback : primary;
+    const second = quick ? primary : fallback;
+    let res = await ask(first);
+    let used = first;
+    // A failed attempt (bad status, timeout, provider error) is retried once on
+    // the other model after a short pause, so a busy primary never surfaces a raw
+    // error the person in front of the screen cannot act on.
+    if (!res.ok) {
       await new Promise((r) => setTimeout(r, 1500));
-      res = await ask(FALLBACK_MODEL);
-      used = FALLBACK_MODEL;
+      res = await ask(second);
+      used = second;
     }
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
