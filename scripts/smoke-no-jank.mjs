@@ -1,0 +1,162 @@
+/**
+ * Proves the screen does not move under the person's hands during a refresh.
+ *
+ * This exists because render() is called by the poll, by every optimistic write
+ * and by every mutation — roughly every 20 seconds on an idle tab. Each call
+ * tore down #view and re-added the `.enter` class, which replays a staggered
+ * `rise` animation on the top four children: the whole screen shifted up 9px,
+ * faded in, and the content moved after the pointer had already decided where
+ * to click. That is the "jumps up and down" that made the app feel slow even
+ * when nothing was slow.
+ *
+ * Same class of bug in the drawer: openDrawer() rewrote its innerHTML on every
+ * render, so a refresh deleted the node holding the cursor, dropped the text
+ * being typed, and reset the slide-in transform.
+ *
+ * Both are now tied to a deliberate change — navigating, or opening a different
+ * order — instead of to a data refresh. These checks dispatch the real calls and
+ * watch the real DOM.
+ */
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+
+const html = readFileSync('public/index.html', 'utf8');
+const appJs = readFileSync('public/app.js', 'utf8');
+const css = readFileSync('public/styles.css', 'utf8');
+
+const order = {
+  id: 'ARS-2627-001', customer: 'ECG Solar', mt: 12, status: 'open', priority: 'High',
+  dept: 'Design', due_date: '2026-12-01', po_date: '2026-11-01', project: 'Rooftop',
+  live: { rag: 'GREEN', stage: 'Sales handover', plan: { stages: [] }, balance: 12 },
+  stages: [], tags: [],
+};
+const bootstrap = {
+  me: { sub: 'u1', name: 'Rushi', role: 'owner', dept: 'Admin', email: 'owner@e.com', active: true },
+  today: '2026-11-23', revision: '10',
+  settings: {
+    dur: { des: 5, apr: 3, pro: 10, qc: 2, dsp: 2 }, cap: 12, tight: 3, off: [], holidays: [],
+    access: { owner: ['approve', 'delete', 'ord', 'stg', 'dsp', 'usr', 'set'] },
+    notify: { email: false, digest: false, urgent: false, leadership: ['owner'], tz: 'Asia/Kolkata', digestAt: '09:00' },
+  },
+  users: [{ sub: 'u1', name: 'Rushi', role: 'owner', dept: 'Admin', email: 'owner@e.com', active: true }],
+  orders: [order], stages: [], dispatches: [], notifications: [], alerts: [],
+  dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [], sopAlerts: 0, red: 0 },
+  accessRequests: [], deptPeople: [], stakeholders: [], workload: [], escalations: [], activity: [],
+  tags: [], unreadAlerts: 0,
+  meta: { stages: [{ key: 'sal', label: 'Sales handover' }], depts: ['Design'], roles: ['owner'], channels: {} },
+  capabilities: { order: true, sal: true, des: true, apr: true, mat: true, ps: true, pf: true, qc: true, dsp: true, disp: true, ovr: true, users: true, settings: true, approve: true, delete: true },
+};
+
+const fail = [];
+const ok = (cond, label, extra = '') => {
+  console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${label}${extra ? '  ' + extra : ''}`);
+  if (!cond) fail.push(label);
+};
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function buildPage() {
+  const dom = new JSDOM(html, { url: 'https://crm.test/#/dashboard', runScripts: 'dangerously', pretendToBeVisual: true });
+  const { window } = dom;
+  window.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} };
+  window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+  window.open = () => ({});
+  window.fetch = async (path) => {
+    const url = String(path);
+    if (url.includes('/api/bootstrap')) return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(bootstrap)) };
+    if (url.includes('/api/delta')) return { ok: true, status: 200, json: async () => ({ note: 'delta', revision: '10', seq: 4, changes: {}, expanded: {} }) };
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  };
+  const script = window.document.createElement('script');
+  script.textContent = appJs;
+  window.document.body.appendChild(script);
+  return window;
+}
+
+async function main() {
+  const window = buildPage();
+  await wait(150);
+  const d = window.document;
+
+  /* ── 1. a refresh does not replay the entrance animation ── */
+  console.log('background refresh does not move the screen');
+  const view = d.querySelector('#view');
+  // A marker node: if #view is rebuilt, this node disappears. That is the exact
+  // symptom — the screen you were looking at is replaced under you.
+  view.classList.remove('enter');           // start from the settled state
+
+  // A node the view's own markup will never contain — appended AFTER the
+  // baseline is captured. If render() writes innerHTML unconditionally, this
+  // disappears; if it recognises the markup as unchanged, it survives. That is
+  // the difference between "nothing happened" and "the screen was replaced with
+  // an identical copy", and the second one is what people feel as lag: the node
+  // holding focus dies, scroll inside it resets, and the browser's hit-test
+  // cache is thrown away.
+  const htmlBefore = view.innerHTML;
+  const marker = d.createElement('span');
+  marker.id = 'marker';
+  view.appendChild(marker);
+
+  window.eval('render()');
+  await wait(20);
+  ok(view.innerHTML.replace('<span id="marker"></span>', '') === htmlBefore,
+    'a refresh produces the same markup');
+  ok(d.querySelector('#marker') === marker,
+    'and the nodes were reused rather than replaced',
+    d.querySelector('#marker') ? 'same node' : 'rebuilt');
+  ok(!view.classList.contains('enter'),
+    'and does not replay the rise animation', view.className);
+
+  /* ── 2. navigating DOES animate: that is a deliberate move ── */
+  console.log('\nnavigating still feels intentional');
+  window.location.hash = '#/orders';
+  d.dispatchEvent(new window.HashChangeEvent('hashchange'));
+  window.eval('render()');
+  await wait(20);
+  ok(view.classList.contains('enter'), 'changing screen plays the entrance',
+    view.dataset.view);
+  ok(view.dataset.view === 'orders', 'and records which screen it drew', view.dataset.view);
+
+  /* ── 3. the drawer is not torn down by a refresh ── */
+  console.log('\nthe open order is not rebuilt under the cursor');
+  window.eval("openDrawer('ARS-2627-001')");
+  await wait(30);
+  const drawer = d.querySelector('#drawer');
+  ok(!!drawer.querySelector('.drawer-panel'), 'the drawer opens');
+  const head = drawer.querySelector('.drawer-head h3');
+  ok(!!head, 'and has a header');
+
+  const before = drawer.querySelector('.drawer-panel');
+  window.eval('render()');
+  await wait(30);
+  ok(drawer.querySelector('.drawer-panel') === before,
+    'a background refresh leaves the panel node in place');
+
+  window.eval("openDrawer('ARS-2627-001', true)");
+  await wait(20);
+  ok(drawer.querySelector('.drawer-panel') === before,
+    'and a silent repaint of the same record does not rebuild it either');
+
+  /* ── 4. opening a DIFFERENT order still rebuilds ── */
+  window.eval("S.d.orders.push(Object.assign({}, S.d.orders[0], { id: 'ARS-2627-002', customer: 'Second' })); openDrawer('ARS-2627-002')");
+  await wait(30);
+  ok(drawer.querySelector('.drawer-panel') !== before, 'a different order does rebuild the panel');
+  ok(/Second/.test(drawer.textContent), 'and shows the new customer', '');
+
+  window.close();
+
+  /* ── 5. no live backdrop-filter left to recompute on scroll ── */
+  console.log('\nno blur is recomputed while scrolling');
+  const blurUses = css.split('\n').filter((line) => /backdrop-filter\s*:/.test(line) && !/^\s*(\/\*|\*)/.test(line));
+  ok(blurUses.length === 0, 'no backdrop-filter is used anywhere',
+    blurUses.length ? blurUses.join(' | ') : '');
+}
+
+main()
+  .then(() => {
+    console.log(fail.length ? `\n${fail.length} check(s) failed` : '\nall checks passed');
+    process.exit(fail.length ? 1 : 0);
+  })
+  .catch((e) => {
+    console.log('  FAIL threw: ' + (e && e.stack ? e.stack : e));
+    process.exit(1);
+  });

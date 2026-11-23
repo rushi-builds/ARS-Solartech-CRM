@@ -1088,10 +1088,37 @@ function render() {
     analytics: viewAnalytics,
   })[S.view]();
   const viewEl = $('#view');
-  viewEl.innerHTML = html;
-  viewEl.classList.remove('enter');
-  void viewEl.offsetWidth;
-  viewEl.classList.add('enter');
+  // The view used to be torn down and rebuilt with a staggered "rise" animation
+  // on every call, and render() is called by the poll, by every optimistic
+  // write and by every mutation. So the whole screen faded up and shifted under
+  // the pointer roughly every 20 seconds — the jumping the page was doing.
+  //
+  // The transition now belongs to navigation only: the hash that the person
+  // actually clicked. A background refresh repaints without moving.
+  const changedView = viewEl.dataset.view !== S.view;
+  // Compare against what this renderer last produced, NOT against the live DOM.
+  //
+  // The obvious check is `viewEl.innerHTML !== html`, and it never matches: the
+  // browser re-serialises what it parsed. `<path/>` comes back as
+  // `<path></path>`, attribute quoting and whitespace normalise, and every call
+  // therefore looks like a change. So the comparison has to be with the string
+  // we wrote last time.
+  //
+  // It matters because innerHTML replaces every node even when the markup is
+  // identical: the element with focus is destroyed, scroll inside it resets, and
+  // the browser's hit-test cache is thrown away. render() runs on every poll
+  // (~20s idle), on every optimistic write and on every mutation, so on an idle
+  // tab this was rebuilding the whole screen every 20 seconds for nothing.
+  if (changedView || viewEl.__html !== html) {
+    viewEl.innerHTML = html;
+    viewEl.__html = html;
+  }
+  viewEl.dataset.view = S.view;
+  if (changedView) {
+    viewEl.classList.remove('enter');
+    void viewEl.offsetWidth;
+    viewEl.classList.add('enter');
+  }
 
   if (S.open) openDrawer(S.open, true);
 }
@@ -1731,10 +1758,22 @@ async function uploadFile(orderId, file, kind) {
 }
 
 /* ── order drawer ──────────────────────────────────────────── */
+/**
+ * The drawer rebuilds its whole panel, which is fine on a deliberate open and
+ * destructive on a background refresh: replacing the node closes any input in
+ * it, drops the text being typed, moves focus to <body> and kills the
+ * slide-in transform so the panel re-renders in place with a flicker.
+ *
+ * `silent` already existed for this but was ignored. It now means what it says:
+ * repaint the same record without tearing the panel down. Nothing on this
+ * screen is worth a second `innerHTML` when the data merely refreshed.
+ */
 function openDrawer(id, silent) {
   const o = S.d.orders.find((x) => x.id === id);
   if (!o) return;
+  const sameRecord = S.open === id;
   S.open = id;
+  if (silent && sameRecord && $('#drawer').innerHTML) return;
   const host = $('#drawer');
   const plan = o.live.plan;
   const stages = S.d.meta.stages;
