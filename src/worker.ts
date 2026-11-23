@@ -803,11 +803,11 @@ async function notifyUser(
       orderId,
     });
     const row = { id, channel: ch.channel, target: ch.target, title, body };
-    try {
-      c.executionCtx.waitUntil(deliverOne(c.env, settings, row));
-    } catch {
-      await deliverOne(c.env, settings, row);
-    }
+    // Await the delivery instead of handing it to waitUntil: a promise that
+    // settles after the request ends is dropped by the runtime, which silently
+    // loses the email. Awaiting costs a little latency and guarantees the
+    // notification actually leaves the building.
+    await deliverOne(c.env, settings, row);
   }
   return channels.length;
 }
