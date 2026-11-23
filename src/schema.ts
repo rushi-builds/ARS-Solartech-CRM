@@ -186,6 +186,36 @@ const ALTERS: string[] = [
     PRIMARY KEY (sub, day, kind)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_mail_log_day ON mail_log(day, kind)`,
+  // Every mail that leaves, with the reason, the sender used and the outcome.
+  // mail_log is a rationing ledger keyed by (sub, day, kind) - it answers "may
+  // this go out", not "what went out". This answers the second question, which
+  // is the one the Settings footer asks when somebody clicks View Dispatch Logs.
+  //
+  // Deliberately append-only and indexed by time: reading the last page is one
+  // query no matter how many years of mail are behind it.
+  `CREATE TABLE IF NOT EXISTS dispatch_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    to_addr TEXT,
+    from_addr TEXT,
+    reply_to TEXT,
+    subject TEXT,
+    status TEXT NOT NULL,
+    error TEXT,
+    detail TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_dispatch_logs_at ON dispatch_logs(at DESC)`,
+  // Per-person, per-day send counter. mail_log's primary key is
+  // (sub, day, kind), so it can only ever hold one digest row and many urgent
+  // rows with distinct kinds; counting them is a scan. This is the cheap
+  // counter the daily ceiling reads, and the ceiling is checked on every send.
+  `CREATE TABLE IF NOT EXISTS mail_counters (
+    sub TEXT NOT NULL,
+    day TEXT NOT NULL,
+    n INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (sub, day)
+  )`,
 ];
 
 // ---------------------------------------------------------------- live sync counter
@@ -231,46 +261,53 @@ const POST_DDL: string[] = REVISION_TABLES.flatMap((table) => [
   END`,
 ]);
 
-let ready: Promise<void> | null = null;
-
-/** Creates the schema once per isolate; resolves immediately afterwards. */
-export function ensureSchema(db: D1Database): Promise<void> {
-  if (!ready) {
-    ready = (async () => {
-      // The counter table comes first, on its own, before any batch. Every one
-      // of the triggers writes to it, so if it is ever missing then every write
-      // to every watched table fails — including the writes that would rebuild
-      // the schema. Repairing it must not depend on a statement that can be
-      // rolled back by that same failure.
+/**
+ * Schema setup. Idempotent, and cheap to call repeatedly, but it used to be
+ * cached in a module-level promise so it ran once per isolate.
+ *
+ * That cache is what broke the assistant. A module-level promise is created
+ * inside one request; if a second request arrives while the first is still
+ * running, it awaits a promise it did not create. Cloudflare permits that only
+ * with `handle_cross_request_promise_resolution`, and without it the await can
+ * never settle - surfacing as "This promise was created by a request that has
+ * since ended", on a chat request that had nothing to do with the schema.
+ *
+ * So nothing is cached across requests any more. Everything here is awaited
+ * inside the caller's own lifetime. The DDL is a batch of `IF NOT EXISTS`
+ * statements, which costs one round trip and returns no rows; that is a fair
+ * price for never handing a promise to a request that did not create it.
+ */
+export async function ensureSchema(db: D1Database): Promise<void> {
+  {
+    // The counter table comes first, on its own, before any batch. Every one
+    // of the triggers writes to it, so if it is ever missing then every write
+    // to every watched table fails — including the writes that would rebuild
+    // the schema. Repairing it must not depend on a statement that can be
+    // rolled back by that same failure.
+    try {
+      await db
+        .prepare(
+          `CREATE TABLE IF NOT EXISTS revision (
+             id INTEGER PRIMARY KEY CHECK (id = 1),
+             n INTEGER NOT NULL DEFAULT 0,
+             updated_at TEXT
+           )`,
+        )
+        .run();
+      await db.prepare(`INSERT OR IGNORE INTO revision (id, n, updated_at) VALUES (1, 0, datetime('now'))`).run();
+    } catch (e) {
+      console.error('revision counter could not be created', e);
+    }
+    await db.batch(DDL.map((sql) => db.prepare(sql)));
+    for (const sql of ALTERS) {
       try {
-        await db
-          .prepare(
-            `CREATE TABLE IF NOT EXISTS revision (
-               id INTEGER PRIMARY KEY CHECK (id = 1),
-               n INTEGER NOT NULL DEFAULT 0,
-               updated_at TEXT
-             )`,
-          )
-          .run();
-        await db.prepare(`INSERT OR IGNORE INTO revision (id, n, updated_at) VALUES (1, 0, datetime('now'))`).run();
-      } catch (e) {
-        console.error('revision counter could not be created', e);
+        await db.prepare(sql).run();
+      } catch {
+        /* column already present on an older database */
       }
-      await db.batch(DDL.map((sql) => db.prepare(sql)));
-      for (const sql of ALTERS) {
-        try {
-          await db.prepare(sql).run();
-        } catch {
-          /* column already present on an older database */
-        }
-      }
-      // After ALTERS: every table the triggers reference now exists. Kept in
-      // one batch so it costs a single query against D1's per-invocation limit.
-      await db.batch(POST_DDL.map((sql) => db.prepare(sql)));
-    })().catch((err) => {
-      ready = null; // let a later request retry instead of caching the failure
-      throw err;
-    });
+    }
+    // After ALTERS: every table the triggers reference now exists. Kept in
+    // one batch so it costs a single query against D1's per-invocation limit.
+    await db.batch(POST_DDL.map((sql) => db.prepare(sql)));
   }
-  return ready;
 }

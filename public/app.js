@@ -2775,6 +2775,146 @@ function viewAnalytics() {
 }
 
 /* ── settings ──────────────────────────────────────────────── */
+/**
+ * "Email & AI Dispatch" — the card that answers one question: what mail will
+ * this workspace send, and who will receive it.
+ *
+ * Every control below is wired to something the Worker actually enforces, and
+ * every control that is not enforced is absent. A dropdown that saves a value
+ * nothing reads is worse than no dropdown: it teaches the operator that the
+ * screen lies, and they stop trusting the parts that work.
+ */
+function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
+  const dis = canEdit ? '' : 'disabled';
+  const days = Array.isArray(nfy.digestDays) && nfy.digestDays.length === 7
+    ? nfy.digestDays
+    : [false, true, true, true, true, true, true];
+  const limit = Number(nfy.mailLimit) || 0;
+  const LIMITS = [
+    [1, '1 mail / day (Digest only)'],
+    [3, 'Up to 3 mails / day'],
+    [5, 'Up to 5 mails / day'],
+    [0, 'Unlimited critical alerts'],
+  ];
+  const preset = LIMITS.some(([n]) => n === limit);
+  const ROLES = ['owner', 'admin', 'manager', 'editor', 'viewer'];
+  const lead = Array.isArray(nfy.leadership) && nfy.leadership.length ? nfy.leadership : ['owner', 'admin', 'manager'];
+  const live = !!nfy.email && !!nfy.digest;
+  const fromAddr = nfy.fromEmail || 'noreply@arssolartech.co.in';
+  const alertAddr = nfy.alertFromEmail || 'alerts@arssolartech.co.in';
+  const replyAddr = nfy.replyTo || 'enquiry.arssolartech@gmail.com';
+  const timeValue = (nfy.digestAt || '09:00');
+
+  return `
+  <div class="card mail-card" style="margin-top:14px">
+    <div class="mail-head">
+      <div class="lead">
+        <span class="mail-ico">${icon('send')}</span>
+        <div>
+          <div class="inline" style="gap:8px">
+            <h3 style="margin:0">Email &amp; AI Dispatch</h3>
+            <span class="pill-amber">Admin &amp; Owner Only</span>
+          </div>
+          <p class="sub-line" style="margin-top:3px">Automated morning briefings &amp; smart AI delay alerts</p>
+        </div>
+      </div>
+      <div class="inline" style="gap:10px">
+        <label class="switch" title="${live ? 'Pause all mail' : 'Turn mail on'}">
+          <input type="checkbox" data-notify="email" ${nfy.email ? 'checked' : ''} ${dis} />
+          <span class="switch-track"><span class="switch-dot"></span></span>
+        </label>
+        <span class="pill-status ${nfy.email ? 'on' : 'off'}" data-mail-status>
+          <span class="dot"></span>${nfy.email ? 'System Active' : 'System Paused'}
+        </span>
+      </div>
+    </div>
+
+    <div class="mail-grid">
+      <label class="field">
+        <span>Dispatch Time</span>
+        <span class="input-affix">
+          <span class="affix-l">${icon('clock')}</span>
+          <input type="time" data-notify="digestAt" value="${esc(timeValue)}" ${dis} />
+          <span class="affix-r">IST</span>
+        </span>
+      </label>
+
+      <div class="field">
+        <span>Company-Wide Digest Access</span>
+        <div class="multi" data-digest-roles>
+          ${ROLES.map((r) =>
+            `<button type="button" class="multi-chip ${lead.includes(r) ? 'on' : ''}"
+                     data-act="mail-role" data-on="${lead.includes(r) ? '1' : '0'}" data-lead-toggle="${esc(r)}" ${dis} title="${lead.includes(r) ? 'Remove' : 'Add'} ${esc(r)}">
+               ${esc(r[0].toUpperCase() + r.slice(1))}${lead.includes(r) ? ' ×' : ' +'}
+             </button>`).join('')}
+        </div>
+      </div>
+
+      <label class="field">
+        <span>Daily Mail Limit</span>
+        <select data-notify="mailLimit" ${dis}>
+          ${LIMITS.map(([n, label]) => `<option value="${n}" ${limit === n ? 'selected' : ''}>${esc(label)}</option>`).join('')}
+          <option value="custom" ${!preset ? 'selected' : ''}>Custom…</option>
+        </select>
+        <input type="number" min="1" max="50" step="1" data-notify="mailLimitCustom"
+               value="${!preset && limit > 0 ? limit : 3}"
+               style="margin-top:7px;${preset ? 'display:none' : ''}" ${dis}
+               aria-label="Custom daily mail limit" />
+      </label>
+
+      <div class="field">
+        <span>Active Dispatch Days</span>
+        <div class="day-row">
+          ${[1, 2, 3, 4, 5, 6, 0].map((d) =>
+            `<button type="button" class="day-pill ${days[d] ? 'on' : 'off'}" data-act="mail-day" data-digest-day="${d}" ${dis}
+                     title="${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d]}">
+               ${'MTWTFSS'[d === 0 ? 6 : d - 1]}
+             </button>`).join('')}
+        </div>
+        <p class="sub-line" style="margin-top:6px;font-size:11.5px">Urgent alerts still go out on a day the briefing is off. Only the summary waits.</p>
+      </div>
+    </div>
+
+    <div class="mail-feature">
+      <label class="switch small"><input type="checkbox" data-notify="digest" ${nfy.digest ? 'checked' : ''} ${dis} />
+        <span class="switch-track"><span class="switch-dot"></span></span></label>
+      <div class="feature-main">
+        <b>Daily Morning Briefing</b>
+        <p>Sends a personalised task &amp; board summary every morning.</p>
+      </div>
+      <span class="pill-time" data-digest-time>${esc(timeValue)}</span>
+    </div>
+
+    <div class="mail-feature">
+      <label class="switch small"><input type="checkbox" data-notify="urgent" ${nfy.urgent ? 'checked' : ''} ${dis} />
+        <span class="switch-track"><span class="switch-dot"></span></span></label>
+      <div class="feature-main">
+        <b>AI Smart Slip &amp; Escalation Routing</b>
+        <p>Delayed stages are detected and mailed only to the concerned team &amp; assignee.</p>
+      </div>
+      <span class="pill-ai">${nfy.urgent ? 'AI Enabled' : 'Off'}</span>
+    </div>
+
+    <div class="mail-foot">
+      <div>
+        <p class="mail-route">
+          <span class="ok-tick">✓</span>
+          Briefing: <b>${esc(fromAddr)}</b>
+          <span class="sep">|</span> Alerts: <b>${esc(alertAddr)}</b>
+          <span class="sep">|</span> Reply-To: <b>${esc(replyAddr)}</b>
+          <span class="sub-line">(every mail carries it, so no reply bounces)</span>
+        </p>
+        <button type="button" class="link-btn" data-act="mail-logs">View Dispatch Logs →</button>
+      </div>
+      <div class="inline" style="gap:8px">
+        <button type="button" class="btn ghost small" data-act="mail-preview">Preview Mail</button>
+        <button type="button" class="btn ghost small" data-act="mail-test" ${dis}>Send Test</button>
+        <button type="button" class="btn primary small" data-act="mail-save" ${dis}>Save Settings</button>
+      </div>
+    </div>
+  </div>`;
+}
+
 function viewSettings() {
   const s = S.d.settings;
   const canEdit = cap('settings');
@@ -2922,6 +3062,8 @@ function viewSettings() {
     </div>
     <p class="sub-line" style="margin:6px 18px 16px">Access control belongs to the <strong>Super Admin</strong> department. Owner is locked at full control. Users, Settings, final approval and Delete ticks need the Users power, so only an Admin can hand those out.</p>
   </div>` : ''}
+
+  ${mailDispatchCard(s, nfy, canEdit, tzNow, channels)}
 
   <div class="card" style="margin-top:14px">
     <div class="card-head">
@@ -4162,6 +4304,115 @@ const ACTIONS = {
       apply(res); render(); toast('Custom role removed', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
+  /* ── Email & AI Dispatch ─────────────────────────────────────────── */
+
+  // Save reads the card's own controls, not the whole notify object, so the
+  // legacy Alerts card below cannot overwrite a value this one just wrote.
+  // The day pills, role chips and the limit dropdown are pure UI state until
+  // Save — nothing is written to the server by clicking them. That is
+  // deliberate: half-applied mail settings are worse than an unsaved form.
+  'mail-day': (el) => {
+    if (el.disabled) return;
+    el.classList.toggle('on');
+    el.classList.toggle('off', !el.classList.contains('on'));
+  },
+
+  'mail-role': (el) => {
+    if (el.disabled) return;
+    const role = el.getAttribute('data-lead-toggle');
+    const on = el.classList.toggle('on');
+    el.setAttribute('data-on', on ? '1' : '0');
+    const label = role[0].toUpperCase() + role.slice(1);
+    el.textContent = on ? `${label} ×` : `${label} +`;
+  },
+
+  'mail-save': async () => {
+    const val = (k) => (($(`[data-notify="${k}"]`) || {}).value || '').trim();
+    const chk = (k) => !!($(`[data-notify="${k}"]`) || {}).checked;
+    const chosen = val('mailLimit');
+    const notify = {
+      ...S.d.settings.notify,
+      email: chk('email'),
+      digest: chk('digest'),
+      urgent: chk('urgent'),
+      digestAt: val('digestAt') || '09:00',
+      mailLimit: chosen === 'custom'
+        ? Math.max(1, Math.min(50, Number(val('mailLimitCustom')) || 3))
+        : Number(chosen) || 0,
+      leadership: Array.from(document.querySelectorAll('[data-lead-toggle][data-on="1"]'))
+        .map((el) => el.getAttribute('data-lead-toggle')),
+      digestDays: Array.from({ length: 7 }, (_, d) => {
+        const el = document.querySelector(`[data-digest-day="${d}"]`);
+        return el ? el.classList.contains('on') : d !== 0;
+      }),
+      fromEmail: val('fromEmail') || S.d.settings.notify.fromEmail || 'noreply@arssolartech.co.in',
+      alertFromEmail: val('alertFromEmail') || S.d.settings.notify.alertFromEmail || 'alerts@arssolartech.co.in',
+      replyTo: val('replyTo') || S.d.settings.notify.replyTo || '',
+    };
+    try {
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
+      apply(res); render();
+      const warn = (res && res.warnings) || [];
+      toast(warn.length ? warn[0] : 'Dispatch settings saved', warn.length ? 'err' : 'ok');
+    } catch (e) {
+      toast(e.message || 'Could not save', 'err');
+    }
+  },
+
+  // One mail, to the person who clicked. The server decides the recipient from
+  // the session, so this cannot be pointed at somebody else by editing the page.
+  'mail-test': async () => {
+    toast('Sending a test to your own address…', 'ok');
+    try {
+      const r = await api('/api/mail/test', 'POST', {});
+      if (r.ok) toast(`Test sent to ${r.to}`, 'ok');
+      else toast(`Not sent: ${r.error || r.message || 'unknown'}`, 'err');
+    } catch (e) {
+      toast(e.message || 'Test failed', 'err');
+    }
+  },
+
+  'mail-preview': async () => {
+    try {
+      const r = await api('/api/digest/preview');
+      if (!r || !r.html) { toast('Nothing to preview today', 'err'); return; }
+      modal({
+        title: 'Briefing preview',
+        body: `<p class="sub-line" style="margin-bottom:10px">This is exactly what a briefing looks like. Subject: <b>${esc(r.subject || '')}</b></p>
+               <iframe title="Briefing preview" style="width:100%;height:60vh;border:1px solid var(--line-2);border-radius:10px;background:#fff" sandbox srcdoc="${esc(r.html)}"></iframe>`,
+        actions: [{ label: 'Close', act: 'modal-close' }],
+      });
+    } catch (e) {
+      toast(e.message || 'Preview failed', 'err');
+    }
+  },
+
+  'mail-logs': async () => {
+    try {
+      const r = await api('/api/mail/logs?limit=80');
+      const rows = r.logs || [];
+      const body = rows.length
+        ? `<div class="table-wrap"><table>
+             <thead><tr><th>When</th><th>Kind</th><th>To</th><th>From</th><th>Status</th></tr></thead>
+             <tbody>${rows.map((l) => `<tr>
+               <td class="mono">${esc(String(l.at || '').slice(0, 16))}</td>
+               <td>${esc(l.kind || '')}</td>
+               <td>${esc(l.to_addr || '')}<small class="sub-line">${esc(l.subject || '')}</small></td>
+               <td>${esc(l.from_addr || '')}</td>
+               <td><span class="badge ${l.status === 'sent' ? 'green' : 'red'}">${esc(l.status || '')}</span>
+                 ${l.error ? `<small class="sub-line">${esc(l.error)}</small>` : ''}</td>
+             </tr>`).join('')}</tbody></table></div>`
+        : '<p class="sub-line">Nothing has been sent yet. A row appears here for every attempt, including failures.</p>';
+      modal({
+        title: 'Dispatch logs',
+        body: `<p class="sub-line" style="margin-bottom:10px">${r.summary && r.summary.sent ? `Sent: ${r.summary.sent}` : ''}${r.summary && r.summary.failed ? ` · Failed: ${r.summary.failed}` : ''}</p>${body}`,
+        actions: [{ label: 'Close', act: 'modal-close' }],
+      });
+    } catch (e) {
+      toast(e.message || 'Could not read the log', 'err');
+    }
+  },
+
   'save-alerts': async () => {
     const val = (k) => (($(`[data-notify="${k}"]`) || {}).value || '').trim();
     const notify = {
@@ -4430,6 +4681,33 @@ document.addEventListener('change', async (ev) => {
       const res = await apiWithDelta('/api/users/' + encodeURIComponent(deptSel.dataset.userDept), 'PATCH', { dept: deptSel.value || null });
       apply(res); render(); toast('Department updated', 'ok');
     } catch (e) { toast(e.message, 'err'); apply(await api('/api/bootstrap')); render(); }
+  }
+});
+
+/* The dispatch card keeps its own preview in step with its own controls. None
+ * of this saves anything; it exists so the operator sees what they are about to
+ * save instead of a stale label that only catches up after a reload. */
+document.addEventListener('change', (ev) => {
+  const t = ev.target;
+  if (t.getAttribute && t.getAttribute('data-notify') === 'digestAt') {
+    const pill = document.querySelector('[data-digest-time]');
+    if (pill) pill.textContent = t.value || '09:00';
+  }
+  if (t.getAttribute && t.getAttribute('data-notify') === 'mailLimit') {
+    const custom = document.querySelector('[data-notify="mailLimitCustom"]');
+    if (custom) custom.style.display = t.value === 'custom' ? '' : 'none';
+  }
+  if (t.getAttribute && t.getAttribute('data-notify') === 'email') {
+    const pill = document.querySelector('[data-mail-status]');
+    if (pill) {
+      pill.classList.toggle('on', t.checked);
+      pill.classList.toggle('off', !t.checked);
+      pill.innerHTML = `<span class="dot"></span>${t.checked ? 'System Active' : 'System Paused'}`;
+    }
+  }
+  if (t.getAttribute && t.getAttribute('data-notify') === 'urgent') {
+    const pill = document.querySelector('.pill-ai');
+    if (pill) pill.textContent = t.checked ? 'AI Enabled' : 'Off';
   }
 });
 

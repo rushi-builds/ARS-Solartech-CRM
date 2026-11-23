@@ -52,6 +52,13 @@ jobs:
       # normal. Checked mechanically, not by eye.
       - name: Check the deployed config is the right shape
         run: npm run check:config
+      # Nothing may be shared between requests: a module-level promise is what
+      # broke the assistant with "created by a request that has since ended".
+      - name: Smoke-test no request shares state with another
+        run: npm run smoke:request-state
+      # The Email & AI Dispatch card, and the mail rules it promises.
+      - name: Smoke-test the mail dispatch card and its rules
+        run: npm run smoke:mail-dispatch
       # Guards the helpers the smoke test needs on Windows: no npx, a tree kill
       # that works without POSIX process groups, no detached child, and JSON
       # parsing that tolerates warnings. CI is Linux, so without this a

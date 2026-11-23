@@ -166,6 +166,10 @@ try {
     digestAt: '00:00', tz: 'UTC',
     fromName: 'ARS Solartech', fromEmail: 'alerts@arssolartech.in', replyTo: '',
     leadership: ['owner', 'admin', 'manager'],
+    // This file is about rationing *rules*, not the daily ceiling (which has
+    // its own test). Left at the default 3, the three briefings alone fill the
+    // day and no alert can be exercised.
+    mailLimit: 0,
   };
   await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(settings) }, cookie);
 

@@ -40,15 +40,15 @@ export type NotifySettings = {
   // Who hears about the whole company rather than just their department.
   leadership: string[]; // role names, e.g. ['owner', 'admin', 'manager']
   fromName: string;     // sender name, e.g. 'ARS Solartech'
-  fromEmail: string;    // must be on a domain verified in the mail provider
-  replyTo: string;      // optional
-  testRecipient: string; // optional: where "Send now (test)" delivers
+  fromEmail: string;    // briefing sender; must be on a verified domain
   // Alerts go out as a different name so they are recognisable in a list. Same
   // domain, different mailbox: the split is by purpose, not by reputation.
   alertFromEmail: string;
+  replyTo: string;      // optional, but every send gets one regardless
+  testRecipient: string; // optional: where "Send now (test)" delivers
 
   // ── how much mail a person may receive in a day ─────────────────────
-  // The digest is already one per person per day and an urgent fact is mailed
+  // The digest is already one per person per day, and an urgent fact is mailed
   // at most once a week. What was missing is a ceiling on the total: a bad
   // morning can make many facts urgent at once, and fifteen mails train people
   // to filter the whole sender.   0 = unlimited.
@@ -56,8 +56,8 @@ export type NotifySettings = {
 
   // ── which days the briefing goes out ───────────────────────────────
   // 7 booleans, index 0 = Sunday .. 6 = Saturday, matching Date.getDay(). A day
-  // switched off still allows urgent mail: a slip on Sunday is still news, a
-  // summary on Sunday is noise.
+  // switched off here still allows urgent mail: a slip on Sunday is still news,
+  // a summary on Sunday is noise.
   digestDays: boolean[];
 };
 
@@ -82,8 +82,13 @@ export const DEFAULT_SETTINGS: Settings = {
     email: false, whatsapp: false, webhook: '', escalate: 2,
     digest: false, digestAt: '09:00', tz: 'Asia/Kolkata', urgent: false,
     leadership: ['owner', 'admin', 'manager'],
-    fromName: 'ARS Solartech', fromEmail: '', replyTo: '', testRecipient: '',
+    fromName: 'ARS Solartech',
+    // Both are on the sending domain. `noreply` on the briefing is deliberate:
+    // it carries the daily summary and has Reply-To, so a reply still reaches a
+    // human - the name only tells the reader they are not expected to answer it.
+    fromEmail: 'noreply@arssolartech.co.in',
     alertFromEmail: 'alerts@arssolartech.co.in',
+    replyTo: '', testRecipient: '',
     mailLimit: 3,
     // Monday to Saturday. Sunday off by default, switchable in Settings.
     digestDays: [false, true, true, true, true, true, true],

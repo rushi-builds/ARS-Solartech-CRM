@@ -5,14 +5,12 @@ import { HTTPException } from 'hono/http-exception';
 
 import { ensureSchema } from './schema';
 
-// Schema setup is idempotent but still costs D1 queries, so it runs once per
-// isolate instead of on every single API request.
-let schemaReady = false;
-async function ensureSchemaOnce(db: D1Database): Promise<void> {
-  if (schemaReady) return;
-  await ensureSchema(db);
-  schemaReady = true;
-}
+// Schema setup is idempotent. It used to be memoised in a module-level flag,
+// which is cross-request state: the first request set it after an await, and a
+// request that arrived in between observed a half-initialised isolate. The
+// flag is gone; every call awaits its own work inside its own request, and the
+// DDL is a single batch of IF NOT EXISTS statements.
+const ensureSchemaOnce = (db: D1Database): Promise<void> => ensureSchema(db);
 import {
   clearSessionCookie,
   describeAgent,
@@ -1715,6 +1713,94 @@ async function logMail(
 }
 
 /**
+ * Which of the two sender identities a mail goes out as.
+ *
+ * The briefing and the alerts use different mailboxes on the same verified
+ * domain. The reason is recognition, not deliverability: a mail that starts
+ * "ARS Solartech Alerts" is understood to be urgent before it is opened, while
+ * a daily summary is understood to be a summary. Both share one reputation,
+ * because the domain is the unit the receiving mail server scores.
+ */
+type MailKind = 'digest' | 'alert';
+
+const DEFAULT_REPLY_TO = 'enquiry.arssolartech@gmail.com';
+
+/**
+ * The reply path. Always present, never empty.
+ *
+ * A mail with no Reply-To invites a reply to the From address, and that address
+ * may be a mailbox nobody reads - or, with `noreply`, one that does not exist.
+ * The reply then bounces and the reason a person was writing is lost. Settings
+ * wins, then the Worker secret, then the company enquiry inbox: something a
+ * human actually reads, in that order, on every single send.
+ */
+function replyAddress(env: Env, settings: Settings): string {
+  return addr(settings.notify.replyTo) || addr(env.REPLY_TO) || DEFAULT_REPLY_TO;
+}
+
+/** The From header for one kind of mail. */
+function senderFor(env: Env, settings: Settings, kind: MailKind): { name: string; email: string } {
+  const n = settings.notify;
+  const name = String(n.fromName || 'ARS Solartech').trim() || 'ARS Solartech';
+  if (kind === 'digest') {
+    return { name, email: addr(n.fromEmail) || addr(env.NOTIFY_FROM) || addr(DEFAULT_SETTINGS.notify.fromEmail) };
+  }
+  return { name: `${name} Alerts`, email: addr(n.alertFromEmail) || addr(DEFAULT_SETTINGS.notify.alertFromEmail) };
+}
+
+/**
+ * How many mails this person has already received today.
+ *
+ * A counter row rather than a COUNT over mail_log: the ceiling is read on every
+ * send, and a count would scan a table that grows for as long as the company
+ * exists. The increment is a single upsert, so two overlapping cron runs cannot
+ * both read "2" and both send the third and fourth mail.
+ */
+async function mailCountToday(db: D1Database, sub: string, day: string): Promise<number> {
+  const row = await db
+    .prepare('SELECT n FROM mail_counters WHERE sub = ? AND day = ?')
+    .bind(sub, day)
+    .first<{ n: number }>();
+  return Number(row?.n) || 0;
+}
+
+async function bumpMailCount(db: D1Database, sub: string, day: string): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO mail_counters (sub, day, n) VALUES (?, ?, 1)
+       ON CONFLICT(sub, day) DO UPDATE SET n = n + 1`,
+    )
+    .bind(sub, day)
+    .run();
+}
+
+/** Every send, one row, whatever happened. This is what View Dispatch Logs reads. */
+async function logDispatch(
+  db: D1Database,
+  row: {
+    kind: string; to: string; from: string; replyTo: string;
+    subject: string; status: 'sent' | 'failed'; error?: string | null; detail?: string | null;
+  },
+): Promise<void> {
+  try {
+    await db
+      .prepare(
+        `INSERT INTO dispatch_logs (at, kind, to_addr, from_addr, reply_to, subject, status, error, detail)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        new Date().toISOString().slice(0, 19).replace('T', ' '),
+        row.kind, row.to, row.from, row.replyTo, row.subject,
+        row.status, row.error || null, row.detail || null,
+      )
+      .run();
+  } catch (e) {
+    // A log write must never be the reason a mail is reported as failed.
+    console.error('dispatch log write failed', e);
+  }
+}
+
+/**
  * Sends one already-rendered mail through the configured provider and records
  * the outcome. Unlike the outbox path this does not go through the notification
  * queue: a digest is not an alert, and it should not clutter the bell.
@@ -1827,6 +1913,17 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
   const zone = settings.notify.tz || 'Asia/Kolkata';
   const { date: today, hour } = zonedNow(zone);
   const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
+
+  // Which weekday is it where the work is happening, not where the server is.
+  // 0 = Sunday, matching Date.getDay() and the digestDays array.
+  const weekday = new Date(today + 'T12:00:00Z').getUTCDay();
+  const days = Array.isArray(settings.notify.digestDays) && settings.notify.digestDays.length === 7
+    ? settings.notify.digestDays
+    : DEFAULT_SETTINGS.notify.digestDays;
+  if (!opts.force && !days[weekday]) {
+    return { skipped: `briefing is off on ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][weekday]}`, sent: 0, failed: 0, people: 0, day: today, hour };
+  }
+
   const active = users.filter((u) => u.active && u.email);
 
   const out = { skipped: '', sent: 0, failed: 0, people: active.length, day: today, hour, results: [] as any[] };
@@ -2238,6 +2335,80 @@ app.post('/api/digest/run', async (c) => {
  * instead of sent. Nothing leaves the building, so the layout can be checked
  * without spending a real message or trusting that the provider is configured.
  */
+/**
+ * "Send test" from the Settings card.
+ *
+ * Exactly one mail, to the person who clicked, and nobody else. It deliberately
+ * bypasses the daily ceiling - a human is asking for one mail - but it does not
+ * bypass the master switch, because a test that ignores the switch would prove
+ * the provider works while the workspace is paused, which is the wrong thing to
+ * prove. The result is returned inline so the button can report what happened
+ * instead of leaving the operator to check an inbox.
+ */
+app.post('/api/mail/test', async (c) => {
+  const me: User = c.get('user');
+  const caps = c.get('caps') as Record<string, boolean>;
+  if (!caps.settings && !caps.users) {
+    return c.json({ error: 'forbidden', message: 'Only an admin can send a test mail' }, 403);
+  }
+  const db = c.env.DB;
+  const [settings, orders, stages, dispatches, users] = await Promise.all([
+    getSettings(db), listOrderRows(db), listStageRows(db), listDispatchRows(db), listUsers(db),
+  ]);
+  const zone = settings.notify.tz || 'Asia/Kolkata';
+  const { date: today } = zonedNow(zone);
+  const roster = await deptRoster(db);
+  const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
+  const payload = buildDigest(me, enriched, settings, users, today);
+  if (!payload) {
+    return c.json({ error: 'nothing_to_send', message: 'No briefing has anything in it today, so there is nothing to test with.' }, 200);
+  }
+  const r = await sendMail(c.env, settings, payload, `test:${me.sub}:${today}:${Date.now()}`, {
+    sub: me.sub, kind: 'digest', day: today, bypassLimit: true,
+  });
+  return c.json({
+    ok: r.status === 'sent',
+    status: r.status,
+    error: r.error,
+    to: payload.to,
+    subject: payload.subject,
+    from: senderFor(c.env, settings, 'digest'),
+    replyTo: replyAddress(c.env, settings),
+  });
+});
+
+/**
+ * The dispatch log: what actually left, when, to whom, as which sender, and
+ * whether it worked. This is the data behind "View Dispatch Logs".
+ *
+ * Admin-only: it contains every recipient address and every provider error
+ * message, which is more than a normal account needs to see.
+ */
+app.get('/api/mail/logs', async (c) => {
+  const caps = c.get('caps') as Record<string, boolean>;
+  if (!caps.settings && !caps.users) {
+    return c.json({ error: 'forbidden', message: 'Only an admin can read the dispatch log' }, 403);
+  }
+  const limit = Math.min(200, Math.max(1, Number(c.req.query('limit')) || 50));
+  const rows = await c.env.DB
+    .prepare(
+      `SELECT at, kind, to_addr, from_addr, reply_to, subject, status, error, detail
+         FROM dispatch_logs ORDER BY id DESC LIMIT ?`,
+    )
+    .bind(limit)
+    .all();
+  const counts = await c.env.DB
+    .prepare(
+      `SELECT status, COUNT(*) AS n FROM (SELECT status FROM dispatch_logs ORDER BY id DESC LIMIT 500) GROUP BY status`,
+    )
+    .all();
+  return c.json({
+    logs: rows.results || [],
+    summary: Object.fromEntries((counts.results || []).map((r: any) => [r.status, r.n])),
+    limit,
+  });
+});
+
 app.get('/api/digest/preview', async (c) => {
   const me: User = c.get('user');
   const caps = c.get('caps') as Record<string, boolean>;
