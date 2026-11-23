@@ -228,13 +228,13 @@ app.use('*', async (c, next) => {
   // a copy but has to revalidate, which costs one conditional request and saves
   // the whole document.
   const path = new URL(c.req.url).pathname;
-  if (!h.has('Cache-Control')) {
-    h.set(
-      'Cache-Control',
-      /\/(app\.js|styles\.css)$/.test(path) && c.req.query('v')
-        ? 'public, max-age=31536000, immutable'
-        : 'no-cache',
-    );
+  const isFingerprintedAsset = /\/(app\.js|styles\.css)$/.test(path) && !!c.req.query('v');
+  if (isFingerprintedAsset) {
+    // The asset layer may already have attached a Cache-Control; override it,
+    // because a fingerprinted asset is safe to cache forever.
+    h.set('Cache-Control', 'public, max-age=31536000, immutable');
+  } else if (!h.has('Cache-Control')) {
+    h.set('Cache-Control', 'no-cache');
   }
   // This is an internal tool behind a sign-in, not a website. It should never be
   // in a search result: a customer looking up "ARS Solartech" finding a login
