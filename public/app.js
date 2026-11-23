@@ -377,11 +377,7 @@ function liveStart() {
     clearInterval(LIVE.beat);
     LIVE.beat = setInterval(() => {
       if (document.hidden || !LIVE.ws || LIVE.ws.readyState !== 1) return;
-      LIVE.ws.send(JSON.stringify({
-        t: 'ping',
-        orderId: S.open && S.open.id ? S.open.id : undefined,
-        stage: S.open && S.open.stage ? S.open.stage : undefined,
-      }));
+      LIVE.ws.send(JSON.stringify({ t: 'ping', ...presencePayload() }));
     }, 30000);
     // Catch up on anything missed while the socket was being established.
     syncTick();
@@ -421,6 +417,14 @@ function liveStart() {
  * worth saying, because "WebSocket connected" is not interesting to a person
  * entering orders.
  */
+/** What the heartbeat publishes: the open order and stage, or nothing. */
+function presencePayload() {
+  return {
+    orderId: typeof S.open === 'string' ? S.open : undefined,
+    stage: typeof S.openStage === 'string' ? S.openStage : undefined,
+  };
+}
+
 function livePaint() {
   const el = $('#liveChip');
   if (!el) return;
@@ -440,7 +444,7 @@ function paintPresence() {
   if (!host) return;
   const me = S.d && S.d.me ? S.d.me.sub : null;
   const others = (LIVE.here || []).filter((p) => p.sub !== me);
-  const orderId = S.open && S.open.id;
+  const orderId = typeof S.open === 'string' ? S.open : null;
   const here = others.filter((p) => !orderId || p.orderId === orderId);
 
   if (!here.length) { host.hidden = true; host.innerHTML = ''; return; }
@@ -1795,7 +1799,8 @@ function stageRowHtml(o, m, plan) {
                   </select>`
                : (asg.name ? `<span class="sub-line">${esc(asg.name)}</span>` : `<span class="sub-line">${esc(m.dept)} only</span>`)}
              ${canDo
-               ? `<input type="date" data-stage-input="${m.key}" value="${S.d.today}" />
+               ? `<input type="date" data-stage-input="${m.key}" value="${S.d.today}"
+                        data-act="stage-focus" data-stage="${m.key}" />
                   <button class="btn small" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}">Mark done</button>`
                : asg.name ? `<span class="sub-line">${esc(asg.name)} marks it</span>` : ''}
            </div>`}
@@ -1824,6 +1829,7 @@ function stageCountdown(o, key) {
 
 function closeDrawer() {
   S.open = null;
+  S.openStage = null;
   const host = $('#drawer');
   host.classList.remove('open');
   host.innerHTML = '';
@@ -3773,6 +3779,9 @@ const ACTIONS = {
   },
   // Completing or reopening a step is the most common action in the app, so it
   // moves the screen first and only then confirms with the server.
+  'stage-focus': (el) => {
+    S.openStage = el.dataset.stage || null;
+  },
   'stage-set': async (el) => {
     const id = el.dataset.id;
     const stage = el.dataset.stage;
@@ -4037,6 +4046,12 @@ document.addEventListener('click', async (ev) => {
   ev.stopPropagation();
   if (!['notif', 'account', 'theme'].includes(el.dataset.act)) closePanels();
   await fn(el);
+});
+
+/* Focusing a stage date field is the signal that somebody is working on it. */
+document.addEventListener('focusin', (ev) => {
+  const el = ev.target && ev.target.closest ? ev.target.closest('[data-act="stage-focus"]') : null;
+  if (el) S.openStage = el.dataset.stage || null;
 });
 
 document.addEventListener('click', (ev) => {
