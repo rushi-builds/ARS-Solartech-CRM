@@ -808,8 +808,13 @@ async function notifyUser(
   // because alert email is sent once per day per reason separately. Everything
   // else (WhatsApp, webhook) still goes through here.
   const settings = override || (await getSettings(c.env.DB));
+  // A person switched off in Settings gets nothing on any channel. The check is
+  // here rather than at each call site because there are several - the sweep,
+  // the escalation path, manual nudge - and missing one is how somebody who
+  // asked for silence keeps getting mail.
+  const muted = (settings.notify.mailMute || []).some((s) => String(s) === String(target.sub));
   const channels: { channel: string; target: string | null }[] = [];
-  if (settings.notify.email && target.email) channels.push({ channel: 'email', target: target.email });
+  if (!muted && settings.notify.email && target.email) channels.push({ channel: 'email', target: target.email });
   if (settings.notify.whatsapp && target.phone) channels.push({ channel: 'whatsapp', target: target.phone });
   if (settings.notify.webhook) channels.push({ channel: 'webhook', target: target.phone || target.email || null });
   for (const ch of channels) {
@@ -1222,6 +1227,17 @@ function sanitizeSettings(raw: any): Settings {
       leadership: Array.isArray(raw?.notify?.leadership)
         ? [...new Set(raw.notify.leadership.map((r: any) => String(r).trim().toLowerCase()).filter(Boolean))].slice(0, 8)
         : DEFAULT_SETTINGS.notify.leadership,
+      // A blocklist: a person who joins tomorrow is on by default. Ids are
+      // matched against users.sub, and an unknown id is harmless - it simply
+      // mutes nobody, so a deleted user leaves no trap behind.
+      mailMute: Array.isArray(raw?.notify?.mailMute)
+        ? [...new Set(raw.notify.mailMute.map((v: any) => String(v).trim()).filter(Boolean))].slice(0, 500)
+        : DEFAULT_SETTINGS.notify.mailMute,
+      // Absent means on: settings saved before this field existed keep their
+      // current behaviour rather than silently starting to skip people.
+      digestOnlyWithWork: raw?.notify?.digestOnlyWithWork === undefined
+        ? DEFAULT_SETTINGS.notify.digestOnlyWithWork
+        : !!raw.notify.digestOnlyWithWork,
       fromName: String(raw?.notify?.fromName || DEFAULT_SETTINGS.notify.fromName).trim().slice(0, 80),
       fromEmail: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(raw?.notify?.fromEmail || ''))
         ? String(raw.notify.fromEmail).trim().toLowerCase().slice(0, 120)
@@ -1947,12 +1963,28 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
     return { skipped: `briefing is off on ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][weekday]}`, sent: 0, failed: 0, people: 0, day: today, hour };
   }
 
-  const active = users.filter((u) => u.active && u.email);
+  // Everyone who could get mail, minus the ones switched off. A muted person is
+  // skipped here and in the alert loop, so "off" means off on both channels
+  // rather than off for the summary and still on for the 6am slip.
+  const mute = new Set((settings.notify.mailMute || []).map(String));
+  const active = users.filter((u) => u.active && u.email && !mute.has(String(u.sub)));
 
-  const out = { skipped: '', sent: 0, failed: 0, people: active.length, day: today, hour, results: [] as any[] };
+  // People are counted, not just skipped, so the log can say why a briefing
+  // went to four people instead of six.
+  const quiet: string[] = [];
+  const out = { skipped: '', sent: 0, failed: 0, people: active.length, quiet: 0, day: today, hour, results: [] as any[] };
   for (const u of active) {
     const payload = buildDigest(u, enriched, settings, users, today);
     if (!payload) continue;
+    // A mail that opens with "nothing on you" teaches people to stop opening
+    // it. Only people with something to read get one, unless the operator
+    // turned that off. Forced runs ignore it - a test should always deliver.
+    // The quiet skip is a normal outcome, not an error: counted so the log can
+    // say why a briefing went to four people instead of six.
+    if (!opts.force && settings.notify.digestOnlyWithWork !== false && !payload.hasWork) {
+      quiet.push(payload.name);
+      continue;
+    }
     if (!opts.force) {
       // Claim first, then send. With force the operator is explicitly asking for
       // a second copy, so the claim is skipped.
@@ -1971,6 +2003,7 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
     else out.failed++;
     out.results.push({ sub: u.sub, to: payload.to, status: r.status, error: r.error, subject: payload.subject, ...payload.summary });
   }
+  out.quiet = quiet.length;
   return out;
 }
 
@@ -1999,7 +2032,10 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
   const roster = await deptRoster(db);
   const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
-  const active = users.filter((u) => u.active);
+  // Same mute list as the briefing: a person switched off in Settings should
+  // not start getting 6am slip alerts instead.
+  const mute = new Set((settings.notify.mailMute || []).map(String));
+  const active = users.filter((u) => u.active && !mute.has(String(u.sub)));
 
   const bySub = new Map(active.map((u) => [u.sub, u]));
   const deptAdmins = new Map<string, User[]>();

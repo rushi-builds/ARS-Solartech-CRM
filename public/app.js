@@ -2818,6 +2818,25 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
   // come straight from the saved setting, so a role added on another machine is
   // visible here without anything being re-saved.
   const custom = lead.filter((r) => !ROLES.includes(r));
+
+  // ── who gets mail ───────────────────────────────────────────────────
+  // A blocklist, not an allowlist: everyone with an address is on unless they
+  // are muted, so a person added to the CRM tomorrow starts getting the
+  // briefing without anyone remembering to switch them on. The list is built
+  // from S.d.users, which is the live roster - it is not a saved copy, so it
+  // cannot go stale as people join or leave.
+  const mute = new Set((nfy.mailMute || []).map(String));
+  const recipients = (S.d.users || [])
+    .filter((u) => u.active && u.email)
+    .sort((a, b) => String(a.dept || '~').localeCompare(String(b.dept || '~')) || String(a.name || a.email).localeCompare(String(b.name || b.email)));
+  const byDept = new Map();
+  for (const u of recipients) {
+    const key = u.dept ? String(u.dept) : 'No department';
+    if (!byDept.has(key)) byDept.set(key, []);
+    byDept.get(key).push(u);
+  }
+  const mutedCount = recipients.filter((u) => mute.has(String(u.sub))).length;
+  const activeNoEmail = (S.d.users || []).filter((u) => u.active && !u.email).length;
   const live = !!nfy.email && !!nfy.digest;
   const fromAddr = nfy.fromEmail || 'noreply@arssolartech.co.in';
   const alertAddr = nfy.alertFromEmail || 'alerts@arssolartech.co.in';
@@ -2859,7 +2878,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
       </label>
 
       <div class="field">
-        <span>Company-Wide Digest Access</span>
+        <span>Whose mail shows the whole company</span>
         <div class="multi" data-digest-roles>
           ${/* Preset roles, then any role this workspace added itself. A role is
                 just a name here — the Worker lowercases whatever is sent and the
@@ -2876,6 +2895,10 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
             + Custom…
           </button>
         </div>
+        <p class="sub-line" style="margin-top:6px;font-size:11.5px">
+          These roles see <b>every department</b> in their mail. Everyone else sees only their own.
+          It does not decide <b>who</b> gets mail — that is the list below.
+        </p>
         <div class="custom-role-row" data-custom-role-row hidden>
           <input type="text" maxlength="30" data-custom-role-input placeholder="Role name, e.g. Store Keeper"
                  autocomplete="off" spellcheck="false" ${dis} />
@@ -2929,6 +2952,69 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
       <span class="pill-ai">${nfy.urgent ? 'AI Enabled' : 'Off'}</span>
     </div>
 
+    <div class="mail-people">
+      <div class="mail-people-head">
+        <div>
+          <b>Who gets the morning briefing</b>
+          <p class="sub-line" style="margin-top:3px">
+            Everyone with an email address, grouped by department. A new team member is added to this
+            list automatically — set this only for the people who should <b>not</b> get mail.
+          </p>
+        </div>
+        <span class="pill-status ${mutedCount ? 'off' : 'on'}" data-mute-count>
+          <span class="dot"></span>${recipients.length - mutedCount} of ${recipients.length} on
+        </span>
+      </div>
+
+      ${recipients.length === 0
+        ? `<p class="sub-line" style="padding:10px 2px">Nobody has an email address yet. Add one on a person in <b>Users</b> and they will appear here automatically.</p>`
+        : `<div class="mail-people-list">
+            ${[...byDept.entries()].map(([dept, people]) => {
+              const on = people.filter((u) => !mute.has(String(u.sub))).length;
+              return `
+              <div class="mail-dept">
+                <div class="mail-dept-head">
+                  <span class="mail-dept-name">${esc(dept)}</span>
+                  <span class="mail-dept-count">${on}/${people.length}</span>
+                  <button type="button" class="link-btn small" data-act="mail-dept-all" data-dept="${esc(dept)}" ${dis}>
+                    All on
+                  </button>
+                  <button type="button" class="link-btn small" data-act="mail-dept-none" data-dept="${esc(dept)}" ${dis}>
+                    All off
+                  </button>
+                </div>
+                ${people.map((u) => {
+                  const off = mute.has(String(u.sub));
+                  return `
+                  <label class="mail-person ${off ? 'is-off' : ''}" title="${off ? 'Off — gets no mail at all' : 'On — gets the morning briefing'}">
+                    <span class="mail-person-name">
+                      ${esc(u.name || u.email)}
+                      <span class="mail-person-role">${esc(u.role || '')}</span>
+                    </span>
+                    <span class="mail-person-mail">${esc(u.email)}</span>
+                    <input type="checkbox" data-mail-person="${esc(u.sub)}" ${off ? '' : 'checked'} ${dis}
+                           aria-label="${esc(u.name || u.email)} gets mail" />
+                    <span class="switch-track"><span class="switch-dot"></span></span>
+                  </label>`;
+                }).join('')}
+              </div>`;
+            }).join('')}
+          </div>`}
+      ${activeNoEmail
+        ? `<p class="sub-line" style="margin-top:9px;font-size:11.5px">${activeNoEmail} active ${activeNoEmail === 1 ? 'person has' : 'people have'} no email address and cannot get mail.</p>`
+        : ''}
+    </div>
+
+    <label class="mail-feature">
+      <label class="switch small"><input type="checkbox" data-notify="digestOnlyWithWork" ${nfy.digestOnlyWithWork !== false ? 'checked' : ''} ${dis} />
+        <span class="switch-track"><span class="switch-dot"></span></span></label>
+      <div class="feature-main">
+        <b>Skip people who have nothing to read</b>
+        <p>No task of their own and nothing waiting in their department — no mail that morning. Keeps "nothing on you" out of the inbox.</p>
+      </div>
+      <span class="pill-time">${nfy.digestOnlyWithWork !== false ? 'Quiet' : 'Everyone'}</span>
+    </label>
+
     <div class="mail-foot">
       <div>
         <p class="mail-route">
@@ -2947,6 +3033,30 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
       </div>
     </div>
   </div>`;
+}
+
+// Switching a whole department on or off in one click. It only touches the
+// checkboxes in the DOM, exactly as if each had been clicked; nothing is saved
+// until the card's own Save, so a mis-click is one Cancel away.
+function toggleDept(dept, on) {
+  const boxes = Array.from(document.querySelectorAll('[data-mail-person]'));
+  if (!boxes.length) return;
+  const groups = document.querySelectorAll('[data-act="mail-dept-all"]');
+  let touched = 0;
+  for (const g of groups) {
+    if (g.getAttribute('data-dept') !== dept) continue;
+    const block = g.closest('.mail-dept');
+    if (!block) continue;
+    for (const b of block.querySelectorAll('[data-mail-person]')) {
+      if (b.checked !== on) { b.checked = on; touched++; }
+    }
+  }
+  // Keep the "on / off" look of each row in step with its checkbox.
+  for (const b of boxes) {
+    const row = b.closest('.mail-person');
+    if (row) row.classList.toggle('is-off', !b.checked);
+  }
+  if (touched) toast(`${dept}: ${on ? 'all on' : 'all off'} — press Save Settings to keep it`, 'ok');
 }
 
 function viewSettings() {
@@ -4301,6 +4411,11 @@ const ACTIONS = {
 
   // Save reads the card's own controls, not the whole notify object, so the
   // legacy Alerts card below cannot overwrite a value this one just wrote.
+  // Department-wide bulk: the reason to have a list at all is that clicking
+  // twelve switches is not something anyone does twice.
+  'mail-dept-all': (el) => toggleDept(el.getAttribute('data-dept'), true),
+  'mail-dept-none': (el) => toggleDept(el.getAttribute('data-dept'), false),
+
   // Adding a role that is not in the built-in five. The name is the whole
   // contract: the Worker lowercases it and the digest compares it to each
   // person's role, so nothing has to be declared anywhere else.
@@ -4383,6 +4498,12 @@ const ACTIONS = {
         : Number(chosen) || 0,
       leadership: Array.from(document.querySelectorAll('[data-lead-toggle][data-on="1"]'))
         .map((el) => el.getAttribute('data-lead-toggle')),
+      // Read straight off the checkboxes: whatever the operator left switched
+      // on is what gets mailed tomorrow.
+      mailMute: Array.from(document.querySelectorAll('[data-mail-person]'))
+        .filter((el) => !el.checked)
+        .map((el) => el.getAttribute('data-mail-person')),
+      digestOnlyWithWork: chk('digestOnlyWithWork'),
       digestDays: Array.from({ length: 7 }, (_, d) => {
         const el = document.querySelector(`[data-digest-day="${d}"]`);
         return el ? el.classList.contains('on') : d !== 0;

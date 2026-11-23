@@ -38,7 +38,14 @@ const bootstrap = {
       mailLimit: 3, digestDays: [false, true, true, true, true, true, true],
     },
   },
-  users: [], orders: [], stages: [], dispatches: [], notifications: [], alerts: [],
+  users: [
+    { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Super Admin', email: 'owner@ars.test', active: 1 },
+    { sub: 'u2', name: 'Ravi Deshmukh', role: 'editor', dept: 'Design', email: 'ravi@ars.test', active: 1 },
+    { sub: 'u3', name: 'Priya Nair', role: 'editor', dept: 'Design', email: 'priya@ars.test', active: 1 },
+    { sub: 'u4', name: 'Amit Shah', role: 'editor', dept: 'Sales', email: 'amit@ars.test', active: 1 },
+    { sub: 'u5', name: 'Gone Person', role: 'editor', dept: 'Design', email: 'gone@ars.test', active: 0 },
+  ],
+  orders: [], stages: [], dispatches: [], notifications: [], alerts: [],
   dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [], sopAlerts: 0, red: 0 },
   accessRequests: [], deptPeople: [], stakeholders: [], workload: [], escalations: [], activity: [],
   tags: [], unreadAlerts: 0,
@@ -130,6 +137,34 @@ ok(q('[data-custom-role-row]')?.hasAttribute('hidden'), 'and the input closes');
 // a role saved on another machine must show up here without re-saving
 ok(!!q('[data-lead-toggle="owner"]'), 'built-in roles are still listed');
 
+console.log('\nwho gets the briefing is a per-person list');
+ok(!!q('[data-mail-person]'), 'the roster is rendered');
+const people = [...d.querySelectorAll('[data-mail-person]')];
+ok(people.length === 4, 'one row per active person with an address (inactive excluded)', String(people.length));
+ok(!q('[data-mail-person="u5"]'), 'an inactive account is not listed');
+ok(people.some((el) => el.getAttribute('data-mail-person') === 'u2'), 'a designer is listed');
+
+console.log('\nswitching one person off is possible without touching the others');
+const ravi = q('[data-mail-person="u2"]');
+ok(ravi && ravi.checked, 'Ravi starts on, because he was never muted');
+ravi.checked = false;
+ok(q('[data-mail-person="u3"]').checked === true, 'turning Ravi off leaves Priya on');
+
+console.log('\na department can be switched in one go');
+q('[data-act="mail-dept-none"][data-dept="Design"]')
+  .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+ok(!q('[data-mail-person="u2"]').checked && !q('[data-mail-person="u3"]').checked,
+  'Design: both off');
+ok(q('[data-mail-person="u4"]').checked === true, 'Sales untouched');
+q('[data-act="mail-dept-all"][data-dept="Design"]')
+  .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+ok(q('[data-mail-person="u2"]').checked && q('[data-mail-person="u3"]').checked,
+  'and back on again');
+
+console.log('\nwhat Save sends');
+// leave Ravi muted on purpose
+q('[data-mail-person="u2"]').checked = false;
+
 console.log('\nand a custom role survives Save');
 const saveBtn = q('[data-act="mail-save"]');
 if (saveBtn) saveBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -137,6 +172,9 @@ await new Promise((r) => setTimeout(r, 250));
 const sentNotify = (puts[puts.length - 1] || {}).notify || {};
 ok(Array.isArray(sentNotify.leadership) && sentNotify.leadership.includes('store keeper'),
   'the custom role is in the settings payload', JSON.stringify(sentNotify.leadership));
+ok(JSON.stringify(sentNotify.mailMute) === JSON.stringify(['u2']),
+  'only the switched-off person is in mailMute', JSON.stringify(sentNotify.mailMute));
+ok(sentNotify.digestOnlyWithWork === true, 'and the quiet-morning option saves as on');
 
 console.log('\nsave does not blank fields its card does not own');
 const saveSrc = appJs.slice(appJs.indexOf("'save-alerts': async"), appJs.indexOf("'preview-digest'"));
