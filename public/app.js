@@ -2988,7 +2988,17 @@ function paletteRender() {
       <div class="palette-input">
         ${icon('search')}
         <input id="paletteQ" value="${esc(PALETTE.q)}" placeholder="Search orders, customers, screens, actions…" autocomplete="off" spellcheck="false" />
-        <kbd>esc</kbd>
+        <kbd class="palette-esc">esc</kbd>
+        <!-- A pointer user had no way out of this dialog. Esc, the backdrop and
+             ⌘K were all available and all invisible, so the only exit anyone
+             found was pressing Esc on a keyboard they were not using. -->
+        <button class="palette-x" type="button" data-act="palette-close"
+                aria-label="Close search" title="Close — Esc">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18"/>
+          </svg>
+        </button>
       </div>
       <div class="palette-list">
         ${items.length ? items.map((it, i) => `
@@ -3039,7 +3049,10 @@ function paletteRun(i) {
 function modal(opts) {
   const host = $('#modal');
   host.classList.add('open');
-  host.innerHTML = `<div class="modal-backdrop">
+  // data-modal-close on the backdrop: clicking outside a dialog is the first
+  // thing a pointer user tries, and it did nothing here — leaving Cancel as the
+  // only exit on a form that may be several fields long.
+  host.innerHTML = `<div class="modal-backdrop" data-modal-close>
     <form class="modal ${opts.wide ? 'wide' : ''}" id="modalForm" autocomplete="off">
       <h3>${esc(opts.title)}</h3>
       <p class="modal-sub">${esc(opts.sub || '')}</p>
@@ -3052,7 +3065,15 @@ function modal(opts) {
   </div>`;
   const form = $('#modalForm');
   wirePwMeters(host);
-  $$('[data-modal-close]', host).forEach((b) => b.addEventListener('click', closeModal));
+  // Only a click on the backdrop itself closes. `$$('[data-modal-close]')` would
+  // also bind the form's children, because a click inside the form bubbles to
+  // the backdrop — so Save, Cancel and every input would dismiss the dialog.
+  $$('[data-modal-close]', host).forEach((b) => {
+    b.addEventListener('click', (ev) => {
+      if (ev.target !== b) return;      // a click that landed inside the panel
+      closeModal();
+    });
+  });
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const data = Object.fromEntries(new FormData(form).entries());
