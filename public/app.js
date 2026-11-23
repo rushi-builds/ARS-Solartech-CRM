@@ -211,7 +211,7 @@ async function syncPull() {
       SYNC.lastSync = Date.now();
       SYNC.lastError = null;
       SYNC.failures = 0;
-      SYNC.pollMs = 20000;
+      SYNC.pollMs = pollInterval(20000);
       render();
     }
     SYNC.pending = false;
@@ -271,6 +271,9 @@ async function syncTick() {
 function stopSync() {
   clearTimeout(SYNC.timer);
   SYNC.timer = 0;
+  // One place starts the channel and one place stops it. Leaving a socket open
+  // after a sign-out would keep a Durable Object awake for nobody.
+  liveStop();
 }
 
 function startSync() {
@@ -278,6 +281,16 @@ function startSync() {
   SYNC.lastSync = Date.now();
   syncPaint(true);
   SYNC.timer = setTimeout(syncTick, SYNC.pollMs);
+  liveStart();
+}
+
+/**
+ * With a live socket open the poll is a safety net, not the mechanism: it stays
+ * because a dropped frame must cost latency rather than correctness, but it can
+ * afford to be slower than the 20s it needed when it was the only path.
+ */
+function pollInterval(base) {
+  return LIVE.state === 'open' ? Math.max(base, 60000) : base;
 }
 
 /* Coming back to the tab is the moment people expect freshness. */
@@ -287,6 +300,159 @@ document.addEventListener('visibilitychange', () => {
 
 /* Cheap freshness while idle: repaint the "just now / 2m ago" label. */
 setInterval(() => { if (S.d) syncPaint(); }, 15000);
+
+/* ── live channel ───────────────────────────────────────────────
+   A WebSocket from `/live` tells this tab *when* something changed. It never
+   carries the data: it says "the workspace is now at revision N", and the tab
+   fetches whatever rows it is missing over `/api/delta` — the same call the poll
+   makes. So a frame that is missed, or dropped during a laptop sleep, is
+   repaired by the next poll, and there is exactly one code path that knows how
+   to apply a change.
+
+   The socket also carries presence: who is looking at which order. That is a
+   social cue, never a permission — the server sends a name and a record id and
+   nothing else about the person.
+
+   Both are restartable: the tab reconnects with backoff, and while it is down
+   the poll underneath keeps it current. The socket makes it *fast*; the poll
+   makes it *correct*, and correctness must not depend on a socket. */
+const LIVE = {
+  ws: null,
+  state: 'idle',        // idle | connecting | open | down
+  retry: 0,
+  timer: 0,
+  closed: false,        // set when we stop on purpose (sign-out, hidden tab)
+  beat: 0,              // heartbeat interval id
+  lastFrame: 0,
+  here: [],             // presence entries from the server
+};
+
+/** How long for the Nth consecutive failure: 1s, 2s, 4s … 30s. */
+function liveBackoff() {
+  return Math.min(30000, 1000 * Math.pow(2, Math.min(6, LIVE.retry)));
+}
+
+function liveUrl() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${location.host}/live`;
+}
+
+function liveStop() {
+  LIVE.closed = true;
+  clearTimeout(LIVE.timer);
+  clearInterval(LIVE.beat);
+  LIVE.beat = 0;
+  if (LIVE.ws) {
+    try { LIVE.ws.close(); } catch { /* already closed */ }
+    LIVE.ws = null;
+  }
+  LIVE.state = 'idle';
+  LIVE.here = [];
+  paintPresence();
+  livePaint();
+}
+
+function liveStart() {
+  LIVE.closed = false;
+  if (LIVE.ws || LIVE.state === 'connecting') return;
+  LIVE.state = 'connecting';
+  livePaint();
+  let ws;
+  try {
+    ws = new WebSocket(liveUrl());
+  } catch (e) {
+    LIVE.state = 'down';
+    livePaint();
+    return;
+  }
+  LIVE.ws = ws;
+
+  ws.onopen = () => {
+    LIVE.state = 'open';
+    LIVE.retry = 0;
+    LIVE.lastFrame = Date.now();
+    livePaint();
+    // A heartbeat only every 30s, and only while the tab is visible: presence
+    // should not cost anything for a tab nobody is looking at.
+    clearInterval(LIVE.beat);
+    LIVE.beat = setInterval(() => {
+      if (document.hidden || !LIVE.ws || LIVE.ws.readyState !== 1) return;
+      LIVE.ws.send(JSON.stringify({
+        t: 'ping',
+        orderId: S.open && S.open.id ? S.open.id : undefined,
+        stage: S.open && S.open.stage ? S.open.stage : undefined,
+      }));
+    }, 30000);
+    // Catch up on anything missed while the socket was being established.
+    syncTick();
+  };
+
+  ws.onmessage = (ev) => {
+    LIVE.lastFrame = Date.now();
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.t === 'sync') {
+      // Somebody else wrote. Do not trust the revision in the frame: ask for the
+      // delta this tab is actually missing, exactly as the poll would.
+      if (msg.rev && String(msg.rev) === String(SYNC.token)) return;   // our own write
+      syncPull();
+    } else if (msg.t === 'presence') {
+      LIVE.here = Array.isArray(msg.here) ? msg.here : [];
+      paintPresence();
+    }
+  };
+
+  const retry = () => {
+    if (LIVE.ws !== ws) return;          // a newer socket took over
+    LIVE.ws = null;
+    clearInterval(LIVE.beat);
+    if (LIVE.closed) { LIVE.state = 'idle'; livePaint(); return; }
+    LIVE.state = 'down';
+    LIVE.retry += 1;
+    livePaint();
+    LIVE.timer = setTimeout(liveStart, liveBackoff());
+  };
+  ws.onclose = retry;
+  ws.onerror = () => { try { ws.close(); } catch { /* ignore */ } };
+}
+
+/**
+ * The channel indicator. Deliberately quiet: it only appears when something is
+ * worth saying, because "WebSocket connected" is not interesting to a person
+ * entering orders.
+ */
+function livePaint() {
+  const el = $('#liveChip');
+  if (!el) return;
+  const on = LIVE.state === 'open';
+  if (on) { el.hidden = true; return; }
+  el.hidden = false;
+  el.dataset.state = LIVE.state === 'down' ? 'down' : 'connecting';
+  el.textContent = LIVE.state === 'down' ? 'reconnecting' : 'connecting';
+  el.title = LIVE.state === 'down'
+    ? 'Live updates are reconnecting. Changes still arrive, just less promptly.'
+    : 'Connecting the live channel…';
+}
+
+/** Renders "who is here" beside the record being viewed. */
+function paintPresence() {
+  const host = $('#presence');
+  if (!host) return;
+  const me = S.d && S.d.me ? S.d.me.sub : null;
+  const others = (LIVE.here || []).filter((p) => p.sub !== me);
+  const orderId = S.open && S.open.id;
+  const here = others.filter((p) => !orderId || p.orderId === orderId);
+
+  if (!here.length) { host.hidden = true; host.innerHTML = ''; return; }
+  host.hidden = false;
+  // Initials in a small dot, the way Figma and Linear do it: readable at a
+  // glance, no layout shift, and nothing that looks like a control.
+  host.innerHTML = here.slice(0, 3).map((p) => {
+    const initials = String(p.name || '?').trim().split(/\s+/).slice(0, 2)
+      .map((w) => w[0] || '').join('').toUpperCase() || '?';
+    return `<span class="presence-dot" title="${esc(p.name || 'Someone')} is here${p.stage ? ' · ' + esc(p.stage) : ''}">${esc(initials)}</span>`;
+  }).join('') + (here.length > 3 ? `<span class="presence-more">+${here.length - 3}</span>` : '');
+}
 
 /* ── live timestamps ────────────────────────────────────────────
    Every relative time on screen ("just now", "9m ago") is a `<span data-rel>`
@@ -759,6 +925,9 @@ function render() {
   const menuAccess = $('#menuAccess');
   if (menuAccess) menuAccess.hidden = cap('users');
   renderNotifs();
+  // Presence is per record, so it is repainted whenever the open order changes.
+  paintPresence();
+  livePaint();
 
   renderNav();
 

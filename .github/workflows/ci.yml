@@ -71,3 +71,10 @@ jobs:
       # It also fails if a "delta" ever grows close to the snapshot it replaces.
       - name: Smoke-test that deltas equal snapshots
         run: npm run smoke:delta
+      # Realtime only counts if a *second* client is told about a write. This
+      # opens real WebSocket connections, writes through the normal HTTP path,
+      # and requires the push to arrive — small, without data, and with presence
+      # deduped per person. It also proves the poll underneath still works, so a
+      # dropped frame costs latency rather than correctness.
+      - name: Smoke-test the live channel
+        run: npm run smoke:live
