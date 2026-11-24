@@ -2406,7 +2406,9 @@ function viewUsers() {
                 </select>
               </td>
               <td>
-                ${`<select class="role-input" data-user-role="${esc(u.sub)}" data-current="${esc(u.role)}" ${canManage ? '' : 'disabled'}>
+                // Your own Admin role is fixed: it cannot be demoted from here.
+                const selfFixed = u.sub === S.d.me.sub && (u.role === 'admin' || u.role === 'owner');
+                ${`<select class="role-input" data-user-role="${esc(u.sub)}" data-current="${esc(u.role)}" ${canManage && !selfFixed ? '' : 'disabled'}${selfFixed ? ' title="Your own Admin role is fixed"' : ''}>
                        ${roleList(u.role)}
                      </select>`}
               </td>

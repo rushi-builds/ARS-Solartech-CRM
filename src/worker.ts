@@ -1470,6 +1470,11 @@ app.patch('/api/users/:sub', async (c) => {
     if ((owners?.n || 0) <= 1) return c.json({ error: 'last_owner', message: 'There must always be one active Admin account' }, 400);
   }
 
+  // Your own Admin role is fixed: you cannot demote yourself from Admin/Owner.
+  if (target.sub === me.sub && (target.role === 'admin' || target.role === 'owner') && role && role !== 'admin' && role !== 'owner') {
+    return c.json({ error: 'protected_account', message: 'Your own Admin role is fixed and cannot be changed from here' }, 403);
+  }
+
   if (target.sub === me.sub && active === 0) {
     return c.json({ error: 'self_disable', message: 'You cannot disable your own account' }, 400);
   }
