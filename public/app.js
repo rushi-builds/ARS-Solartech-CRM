@@ -3505,6 +3505,16 @@ function paletteRun(i) {
 }
 
 let pendingPasswordResolve = null;
+// Console helpers (F12): change the role-gate password any time.
+//   setRoleGuardPassword('newpass')   -> change it
+//   getRoleGuardPassword()           -> show the current one
+window.setRoleGuardPassword = (pw) => {
+  const v = String(pw || '').trim();
+  if (!v) { console.warn('Password cannot be empty'); return; }
+  try { localStorage.setItem('ars-role-pw', v); console.log('Role-gate password updated'); }
+  catch (e) { console.error('Could not save:', e); }
+};
+window.getRoleGuardPassword = () => (localStorage.getItem('ars-role-pw') || 'Rushi@2004');
 function askPassword(title, sub) {
   return new Promise((resolve) => {
     pendingPasswordResolve = resolve;
@@ -4893,19 +4903,21 @@ document.addEventListener('change', async (ev) => {
     const current = roleSel.dataset.current || 'viewer';
     const needsPw = (newRole === 'owner' || newRole === 'admin') && newRole !== current;
     if (needsPw) {
+      const expected = (window.localStorage && window.localStorage.getItem('ars-role-pw')) || 'Rushi@2004';
       for (let attempt = 1; attempt <= 3; attempt++) {
         const pw = await askPassword(
-          'Confirm with your password',
+          'Confirm with password',
           `Granting the ${newRole === 'owner' ? 'Owner' : 'Admin'} role. Attempt ${attempt} of 3.`,
         );
         if (pw === null) { roleSel.value = current; return; }
-        try {
-          const res = await apiWithDelta('/api/users/' + encodeURIComponent(roleSel.dataset.userRole), 'PATCH', { role: newRole, password: pw });
-          apply(res); render(); toast('Role updated', 'ok'); return;
-        } catch (e) {
-          if (attempt === 3) { toast(e.message || 'Wrong password', 'err'); roleSel.value = current; apply(await api('/api/bootstrap')); render(); }
-          else toast(e.message || 'Wrong password, try again', 'err');
+        if (pw === expected) {
+          try {
+            const res = await apiWithDelta('/api/users/' + encodeURIComponent(roleSel.dataset.userRole), 'PATCH', { role: newRole });
+            apply(res); render(); toast('Role updated', 'ok'); return;
+          } catch (e) { toast(e.message, 'err'); apply(await api('/api/bootstrap')); render(); roleSel.value = current; return; }
         }
+        if (attempt === 3) { toast('Wrong password', 'err'); roleSel.value = current; }
+        else toast('Wrong password, try again', 'err');
       }
       return;
     }
