@@ -105,9 +105,9 @@ html[data-theme="light"] {
   --hover: rgba(24, 20, 12, 0.04);
 
   --text: #171410;
-  --text-2: #5c564d;
-  --text-3: #8b8479;
-  --dim: #8b8479;
+  --text-2: #4a443a;
+  --text-3: #726a5c;
+  --dim: #726a5c;
 
   --accent: #e8940f;
   --accent-2: #ffbf52;
@@ -144,6 +144,19 @@ html[data-theme="light"] {
 
   --switch-track: #e7e3dc;
   --switch-track-checked: #e8940f;
+
+  /* Light-theme overrides for components that were hardcoded for dark.
+     Without these they look like dark-theme stickers on a light page. */
+  html[data-theme="light"] .mail-ico {
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    border-color: var(--accent-line);
+  }
+  html[data-theme="light"] .pill-amber {
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    border-color: var(--accent-line);
+  }
 }
 
 * { box-sizing: border-box; }
