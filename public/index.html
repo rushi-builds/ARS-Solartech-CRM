@@ -1,9 +1,14 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<!-- No data-theme here on purpose. It used to say "dark", which meant the first
+     paint of every load was dark for everybody - the stylesheet's :root block is
+     the dark palette, so an attribute was not needed to get it. The inline
+     script below sets the attribute before the stylesheet is even requested, so
+     a light-theme user never sees a dark frame. -->
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="color-scheme" content="dark light" />
+<meta name="color-scheme" content="light dark" />
 <meta name="theme-color" content="#08090c" />
 <title>ARS Solartech · Order to Dispatch</title>
 <link rel="icon" type="image/png" href="favicon.png" />
@@ -11,10 +16,26 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@500;600;700&display=swap" />
 <script>
-  try {
-    var t = localStorage.getItem('ars-theme');
-    if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
-  } catch (e) {}
+  /* Runs before the stylesheet below, so the attribute is already right when the
+     browser first paints. Order matters: this must stay above styles.css. */
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem('ars-theme'); } catch (e) {}
+    // Nothing stored means this browser has not chosen yet. Follow the system
+    // rather than forcing dark, which is what made the app open dark on a
+    // machine set to light.
+    if (t !== 'light' && t !== 'dark') {
+      t = 'dark';
+      try {
+        if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) t = 'light';
+      } catch (e) {}
+    }
+    document.documentElement.setAttribute('data-theme', t);
+    // The address bar / title bar of a phone, and the colour the browser uses
+    // for overscroll, should match what was just chosen.
+    var m = document.querySelector('meta[name="theme-color"]');
+    if (m) m.setAttribute('content', t === 'light' ? '#f4f2ee' : '#08090c');
+  })();
 </script>
 <link rel="stylesheet" href="styles.css" />
 </head>
