@@ -2122,6 +2122,7 @@ function stageRowHtml(o, m, plan) {
              ${canDo
                ? `<button class="btn small" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}">Mark done</button>`
                 : asg.name ? `<span class="sub-line">${esc(asg.name)} marks it</span>` : ''}
+      </div>`}
     </div>
   </div>`;
 }
