@@ -2613,9 +2613,16 @@ app.post('/api/ai/chat', async (c) => {
               'You are the ARS Solartech CRM assistant. Answer only from the CRM data supplied. ' +
               'Be short, factual and useful: name the order id, stage, department and dates. ' +
               'If the data does not contain the answer, say so plainly. Never invent orders, people or dates. ' +
-              'You cannot change data; tell the user which screen to use for a change.',
+              'When the user asks you to DO something (create order, mark stage done, assign, dispatch, create user), ' +
+              'reply with ONLY a JSON object in this exact shape, no extra text: ' +
+              '{"act":"create_order|update_order|set_stage|assign_stage|create_dispatch|create_user|update_user","desc":"short human summary","params":{...}} ' +
+              'Valid params: create_order->{customer,project,structure_type,kwp,mt,po_date,conf_date,due_date,priority,sales_owner,remarks}, ' +
+              'update_order->{id plus any order fields}, set_stage->{id,stage,date}, assign_stage->{id,stage,sub,name}, ' +
+              'create_dispatch->{order_id,batch,qty,pdate,adate,vehicle,transporter,invoice,eway,lr,qc_ref,remarks}, ' +
+              'create_user->{email,password,name,role,dept,phone}, update_user->{sub plus role/dept/active/phone}. ' +
+              'Dates must be YYYY-MM-DD. If unsure, ask the user first instead of acting.',
           },
-          { role: 'system', content: 'CRM snapshot JSON:\n' + JSON.stringify(context).slice(0, 60000) },
+          { role: 'system', content: 'CRM snapshot JSON:\n' + JSON.stringify(context).slice(0, 15000) },
           ...history,
           { role: 'user', content: message },
         ],
@@ -2658,7 +2665,162 @@ app.post('/api/ai/chat', async (c) => {
   }
 });
 
-// ---------------------------------------------------------------- activity
+// ---------------------------------------------------------------- ai act
+// The assistant proposes an action; this endpoint validates permissions
+// server-side and executes it, so the AI can never do what the signed-in user
+// could not do themselves.
+app.post('/api/ai/act', async (c) => {
+  const me: User = c.get('user');
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  const body = await jsonBody(c).catch(() => ({}));
+  const act: string = String(body.act || '');
+  const desc: string = str(body.desc, 200) || '';
+  const p = body.params || {};
+
+  if (!act) return c.json({ error: 'bad_request', message: 'No action specified' }, 400);
+
+  const run = async (): Promise<{ ok: boolean; id?: string; snapshot?: any }> => {
+    switch (act) {
+      case 'create_order': {
+        if (!caps.order) throw new Error('You cannot create orders');
+        const id = str(p.id, 40) || (await nextId(c.env.DB, fyPrefix(), 'orders'));
+        const exists = await c.env.DB.prepare('SELECT 1 AS x FROM orders WHERE id = ?').bind(id).first();
+        if (exists) return { ok: false, id };
+        await saveOrder(c.env.DB, id, { ...p, status: str(p.status) || 'open' }, me.sub, true);
+        await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'create', desc || `AI created order ${id}`);
+        return { ok: true, id };
+      }
+      case 'update_order': {
+        if (!caps.order) throw new Error('You cannot update orders');
+        const id = str(p.id, 40);
+        if (!id) throw new Error('Order id required');
+        const exists = await c.env.DB.prepare('SELECT 1 AS x FROM orders WHERE id = ?').bind(id).first();
+        if (!exists) return { ok: false, id };
+        const { id: _, ...fields } = p;
+        await saveOrder(c.env.DB, id, fields, me.sub, false);
+        await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'update', desc || `AI updated order ${id}`);
+        return { ok: true, id };
+      }
+      case 'set_stage': {
+        const stage = p.stage as StageKey;
+        if (!(STAGES as readonly string[]).includes(stage)) throw new Error('Bad stage');
+        if (!caps[stage as Action]) throw new Error(`You cannot set ${stage}`);
+        const id = str(p.id, 40);
+        if (!id) throw new Error('Order id required');
+        const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
+        if (!order) return { ok: false, id };
+        const d = p.date === null || p.date === '' ? null : validDate(p.date) || todayISO();
+        const settings = await getSettings(c.env.DB);
+        const stageRows = await c.env.DB.prepare('SELECT stage, actual_date FROM order_stages WHERE order_id = ?').bind(id).all<any>();
+        const actuals: any = {};
+        for (const r of stageRows.results || []) if (r.actual_date) actuals[r.stage] = r.actual_date;
+        const enriched = enrich([order], [{ order_id: id, stage, actual_date: d } as any], [], settings, {})[0];
+        const plan: any = enriched.live.plan;
+        const planned = plan ? plan[stage] : null;
+        const full = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
+        const assigned = await c.env.DB
+          .prepare('SELECT assigned_sub, assigned_name FROM order_stages WHERE order_id = ? AND stage = ?')
+          .bind(id, stage)
+          .first<{ assigned_sub: string | null; assigned_name: string | null }>();
+        if (d && assigned?.assigned_sub && assigned.assigned_sub !== me.sub && !full) {
+          throw new Error(`${assigned.assigned_name || 'Someone else'} is handling this stage`);
+        }
+        await setStage(c.env.DB, id, stage, d, planned ?? null, me.sub, me.name);
+        await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, d ? 'stage_done' : 'stage_reopen', desc || `AI set stage ${stage}`);
+        return { ok: true, id };
+      }
+      case 'assign_stage': {
+        const stage = p.stage as StageKey;
+        if (!(STAGES as readonly string[]).includes(stage)) throw new Error('Bad stage');
+        if (!caps[stage as Action]) throw new Error(`You cannot assign ${stage}`);
+        const id = str(p.id, 40);
+        if (!id) throw new Error('Order id required');
+        const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+        if (!order) return { ok: false, id };
+        const sub = str(p.sub, 60);
+        const full = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
+        let name: string | null = null;
+        if (sub) {
+          const target = await getUser(c.env.DB, sub);
+          if (!target || !target.active) throw new Error('Pick an active account');
+          if (!full && target.dept !== me.dept) throw new Error('You can only assign people from your own department');
+          name = target.name || target.email;
+        }
+        await assignStage(c.env.DB, id, stage, sub, name);
+        await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'assign', desc || `AI assigned ${stage}`);
+        return { ok: true, id };
+      }
+      case 'create_dispatch': {
+        if (!caps.disp) throw new Error('You cannot create dispatches');
+        const orderId = str(p.order_id, 40);
+        if (!orderId) throw new Error('Order id required');
+        const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(orderId).first();
+        if (!order) return { ok: false, id: orderId };
+        const qty = Number(p.qty);
+        if (!qty || qty <= 0) throw new Error('Quantity must be greater than zero');
+        const id = str(p.id, 40) || (await nextId(c.env.DB, 'DSP-', 'dispatches'));
+        await saveDispatch(c.env.DB, { ...p, id, order_id: orderId, qty }, me.sub, true);
+        await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'dispatch', id, 'create', desc || `AI created dispatch ${id}`);
+        return { ok: true, id };
+      }
+      case 'create_user': {
+        if (!caps.users) throw new Error('You cannot create users');
+        const email = validEmail(p.email);
+        if (!email) throw new Error('Valid email required');
+        const problem = passwordProblem(p.password);
+        if (problem) throw new Error(problem);
+        if (await findUserByEmail(c.env.DB, email)) throw new Error('Email already has an account');
+        const role: Role = roleValue(p.role) || 'viewer';
+        const dept = deptName(p.dept);
+        const user = await createUser(c.env.DB, {
+          sub: crypto.randomUUID(),
+          email,
+          name: str(p.name, 80) || email.split('@')[0],
+          dept,
+          phone: str(p.phone, 30) || null,
+          role,
+          passHash: await hashPassword(String(p.password)),
+        });
+        await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', user.sub, 'create', desc || `AI created user ${email}`);
+        return { ok: true, id: user.sub };
+      }
+      case 'update_user': {
+        if (!caps.users) throw new Error('You cannot update users');
+        const sub = str(p.sub, 60);
+        if (!sub) throw new Error('User id required');
+        const target = await getUser(c.env.DB, sub);
+        if (!target) throw new Error('User not found');
+        const patch: { dept?: string | null; role?: Role; active?: number; phone?: string | null; deptAdmin?: number } = {};
+        if (p.dept !== undefined) patch.dept = deptName(p.dept);
+        if (p.role !== undefined) patch.role = roleValue(p.role);
+        if (p.active !== undefined) patch.active = p.active ? 1 : 0;
+        if (p.phone !== undefined) patch.phone = str(p.phone, 30) || null;
+        if (p.dept_admin !== undefined) patch.deptAdmin = p.dept_admin ? 1 : 0;
+        await updateUser(c.env.DB, sub, patch);
+        if (p.password) {
+          const problem = passwordProblem(p.password);
+          if (problem) throw new Error(problem);
+          await setPassword(c.env.DB, sub, await hashPassword(p.password));
+        }
+        await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', sub, 'update', desc || `AI updated user ${sub}`);
+        return { ok: true, id: sub };
+      }
+      default:
+        throw new Error(`Unknown action: ${act}`);
+    }
+  };
+
+  let result: { ok: boolean; id?: string; snapshot?: any };
+  try {
+    result = await run();
+  } catch (err) {
+    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'ai', null, 'act_failed', `${act}: ${(err as Error)?.message || err}`);
+    return c.json({ ok: false, error: (err as Error)?.message || 'Action failed' }, 400);
+  }
+
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'ai', null, 'act', `${act} ${desc ? '— ' + desc : ''}`);
+  return c.json({ ok: true, ...(result.id ? { id: result.id } : {}), snapshot: await snapshot(c) });
+});
 // ---------------------------------------------------------------- sessions
 app.get('/api/sessions', async (c) => {
   const me: User = c.get('user');
