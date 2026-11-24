@@ -95,6 +95,11 @@ for (const [sel, label] of [
 ok(/\.switch input \{ position: absolute; opacity: 0/.test(css) && /input:checked \+ \.switch-track/.test(css),
   'the toggle is a real checkbox, styled by sibling selector');
 
+ok(/\.mail-head \.lead \{ display: flex/.test(css),
+  'the header icon sits beside the title, not above it');
+ok(/\.mail-head \.lead \{[^}]*align-items: center/.test(css),
+  'and it is vertically centred with the title');
+
 // The "6 of 6 on" badge is drawn from the checkboxes. If a click does not
 // recompute it, the card counts people it will not mail - the operator reads a
 // number that is wrong until they reload.
