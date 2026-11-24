@@ -63,6 +63,10 @@ jobs:
       # invisible to every handler. Exactly one control per setting.
       - name: Smoke-test the mail settings have one control each
         run: npm run smoke:mail-settings
+      # Every active user used to be mailed, always. Muting and the
+      # "nothing to read" skip are what keep the inbox worth reading.
+      - name: Smoke-test who receives the briefing
+        run: npm run smoke:mail-recipients
       # Guards the helpers the smoke test needs on Windows: no npx, a tree kill
       # that works without POSIX process groups, no detached child, and JSON
       # parsing that tolerates warnings. CI is Linux, so without this a

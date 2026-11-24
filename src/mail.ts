@@ -42,6 +42,13 @@ export type DigestPayload = {
   text: string;
   /** Work, department rows and totals, for the log and for tests. */
   summary: { mine: number; late: number; dueToday: number; deptRows: number; orders: number };
+  /**
+   * Whether this person has anything of their own to read: a task assigned to
+   * them, or something sitting in their department. `orders` does not count —
+   * the all-orders table is in every mail, so it would make every mail look
+   * worth sending and the check would mean nothing.
+   */
+  hasWork: boolean;
 };
 
 const URGENT_LABEL: Record<string, string> = {
@@ -88,8 +95,12 @@ export function buildDigest(
 ): DigestPayload | null {
   if (!user.email) return null;
 
-  const leadershipRoles = (settings.notify.leadership || []).map((r) => String(r).toLowerCase().trim());
-  const isLeadership = leadershipRoles.includes(String(user.role).toLowerCase());
+  // Roles whose mail shows the whole company's board instead of just their own
+  // department. It is a width-of-view setting, not a recipients setting: the
+  // person is on this list if they already get mail like everyone else. Being
+  // listed here must never be the reason somebody receives a mail.
+  const wideRoles = (settings.notify.leadership || []).map((r) => String(r).toLowerCase().trim());
+  const seesWholeCompany = wideRoles.includes(String(user.role).toLowerCase());
   const dept = user.dept ? String(user.dept) : '';
   // Stores works the same material step as Purchase, mirroring the permission map.
   const deptKey = dept === 'Stores' ? 'Purchase' : dept;
@@ -115,7 +126,7 @@ export function buildDigest(
     // The department board: everything my department is holding, whoever has it.
     // Leadership sees every department, which is the point of leadership.
     const inMyDept = deptKey && (pending.dept === deptKey || (pending.dept === 'Design' && deptKey === 'Design'));
-    if (isLeadership || inMyDept) {
+    if (seesWholeCompany || inMyDept) {
       deptRows.push({ orderId: o.id, customer: o.customer || o.id, step: stepLabel, assignee: asg.name || '', days, due });
     }
   }
@@ -134,12 +145,21 @@ export function buildDigest(
   const bits: string[] = [];
   if (late) bits.push(`${late} late`);
   if (dueToday) bits.push(`${dueToday} due today`);
+  // The subject used to look only at the person's own tasks, so somebody whose
+  // board is full of other people's work read "Nothing on you" over a mail with
+  // two orders in it. Their department's rows count as something to read.
   const subject = mine.length
     ? `${mine.length} task${mine.length === 1 ? '' : 's'}${bits.length ? ' · ' + bits.join(', ') : ' · on track'}`
-    : `Nothing on you · ${live.length} order${live.length === 1 ? '' : 's'} live`;
+    : deptRows.length
+      ? `${deptRows.length} order${deptRows.length === 1 ? '' : 's'} on the board${bits.length ? ' · ' + bits.join(', ') : ''}`
+      : `Nothing on you · ${live.length} order${live.length === 1 ? '' : 's'} live`;
 
   const name = (user.name || user.email || 'there').split(/[\s@]/)[0];
-  const deptLabel = dept || (isLeadership ? 'Leadership' : 'Company');
+  // The board table's heading. It has to describe what is actually inside it:
+  // a person whose mail shows every department used to get "PRODUCTION - OPEN
+  // WORK" with Design's rows underneath, which reads as a bug. Their own
+  // department is still named in the powering table and in the subject.
+  const deptLabel = dept || 'Company';
 
   // ── HTML ──────────────────────────────────────────────────────────────
   const row = (cells: string[], tone = '#374151') =>
@@ -207,7 +227,8 @@ export function buildDigest(
         ${head('On you')}
         <tr>${th('Order')}${th('Step')}${th('Planned')}${th('Countdown')}</tr>
         ${mineHtml}
-        ${head(deptLabel, isLeadership ? 'every department' : 'your department')}
+        ${head(seesWholeCompany ? 'All departments' : deptLabel,
+                seesWholeCompany ? 'whole company' : 'your department')}
         <tr>${th('Order')}${th('Step')}${th('With')}${th('Countdown')}</tr>
         ${deptHtml}
         ${head('All live orders', 'where every order stands')}
@@ -246,12 +267,21 @@ export function buildDigest(
     'One briefing a day. Open the CRM for the full order.',
   ].join('\n');
 
+  // Whether this mail has anything worth opening. A person with neither a
+  // department nor a wide view (the owner has dept: null) has an empty board on
+  // a morning when nothing is assigned: their department's rows come out empty,
+  // so "no work" would be a lie - they are simply the one person who sees the
+  // whole plant. For them the signal is the company: any live order at all.
+  const seesBoard = seesWholeCompany || !!dept;
+  const hasWork = mine.length > 0 || (seesBoard ? deptRows.length > 0 : live.length > 0);
+
   return {
     to: user.email,
     name: user.name || user.email,
     subject,
     html,
     text,
+    hasWork,
     summary: { mine: mine.length, late, dueToday, deptRows: deptRows.length, orders: live.length },
   };
 }
@@ -299,6 +329,8 @@ export function buildUrgentMail(
     subject,
     html,
     text: `${title}\n\n${body}\n\n${orderId ? orderId + '\n\n' : ''}Open the CRM to act on this.${kind === 'overdue' ? ' You will not get another mail about it this week.' : ''}`,
+    // An alert exists because there is something to act on, by definition.
+    hasWork: true,
     summary: { mine: 1, late: 0, dueToday: 0, deptRows: 0, orders: 0 },
   };
 }

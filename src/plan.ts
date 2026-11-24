@@ -37,8 +37,16 @@ export type NotifySettings = {
   // Urgent mail is everything a digest is not: sent the moment something becomes
   // true, at most once per person per order per day per reason.
   urgent: boolean;
-  // Who hears about the whole company rather than just their department.
-  leadership: string[]; // role names, e.g. ['owner', 'admin', 'manager']
+  // Whose mail shows the whole company rather than just their department.
+  // Roles, not people: every Designer sees only Design's board unless their role
+  // is listed here. (The key keeps its old name so saved settings stay valid;
+  // the Settings page calls it "Whose mail shows the whole company".)
+  leadership: string[];
+  // Sub ids of people who receive no mail at all — no briefing, no alerts.
+  // A blocklist rather than an allowlist on purpose: a person added to the CRM
+  // tomorrow must start hearing the briefing without anyone remembering to
+  // switch them on. Muted is the exception, so it is what gets stored.
+  mailMute: string[];
   fromName: string;     // sender name, e.g. 'ARS Solartech'
   fromEmail: string;    // briefing sender; must be on a verified domain
   // Alerts go out as a different name so they are recognisable in a list. Same
@@ -46,6 +54,11 @@ export type NotifySettings = {
   alertFromEmail: string;
   replyTo: string;      // optional, but every send gets one regardless
   testRecipient: string; // optional: where "Send now (test)" delivers
+
+  // Skip people whose morning would say nothing: no task of their own and
+  // nothing waiting in their department. The order list is still in the mail
+  // for everyone who gets one; this only stops the empty ones.
+  digestOnlyWithWork: boolean;
 
   // ── how much mail a person may receive in a day ─────────────────────
   // The digest is already one per person per day, and an urgent fact is mailed
@@ -92,6 +105,11 @@ export const DEFAULT_SETTINGS: Settings = {
     mailLimit: 3,
     // Monday to Saturday. Sunday off by default, switchable in Settings.
     digestDays: [false, true, true, true, true, true, true],
+    // Nobody muted. See NotifySettings.mailMute for why this is a blocklist.
+    mailMute: [],
+    // A mail that opens with "nothing on you" is a mail people learn to ignore,
+    // so by default only people with something to read are written to.
+    digestOnlyWithWork: true,
   },
 };
 

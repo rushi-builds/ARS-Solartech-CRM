@@ -1448,6 +1448,56 @@ kbd {
 }
 .custom-role-row input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 
+/* ── who gets the briefing ────────────────────────────────────────────
+   A roster is long by nature (six designers, four in sales), so it is grouped
+   by department and each group is collapsible in the reader's eye rather than
+   in the DOM: the department name is a heading, not a control. */
+.mail-people { border-top: 1px solid var(--line); margin-top: 4px; padding: 15px 18px 4px; }
+.mail-people-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.mail-people-head b { font-size: 13.5px; }
+.mail-people-head .sub-line { max-width: 62ch; }
+
+.mail-people-list { margin-top: 12px; display: grid; gap: 14px; }
+.mail-dept-head {
+  display: flex; align-items: center; gap: 8px; padding: 0 2px 6px;
+  border-bottom: 1px solid var(--line);
+}
+.mail-dept-name {
+  font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase;
+  font-weight: 700; color: var(--text-3);
+}
+.mail-dept-count {
+  font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums;
+  background: var(--bg-raise); border-radius: 999px; padding: 1px 7px;
+}
+.mail-dept-head .link-btn.small { margin-left: auto; font-size: 11.5px; }
+.mail-dept-head .link-btn.small + .link-btn.small { margin-left: 0; }
+
+/* One row per person: name and role on the left, address under it, switch on
+   the right. Everything on one line would squeeze four designers into a table
+   nobody can read on a laptop. */
+.mail-person {
+  display: grid; grid-template-columns: 1fr auto; align-items: center;
+  gap: 2px 10px; padding: 6px 2px; cursor: pointer; border-radius: 7px;
+}
+.mail-person:hover { background: var(--bg-raise); }
+.mail-person-name { font-size: 13px; color: var(--text); display: flex; align-items: baseline; gap: 7px; }
+.mail-person-role {
+  font-size: 10px; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-3); border: 1px solid var(--line-2); border-radius: 5px; padding: 0 4px;
+}
+.mail-person-mail {
+  grid-column: 1; font-size: 11px; color: var(--text-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* The checkbox is the state, the span is the drawing. Same rule as the other
+   switches, so a row that is off looks off at a glance. */
+.mail-person input { position: absolute; opacity: 0; pointer-events: none; }
+.mail-person input:checked + .switch-track { background: var(--accent); }
+.mail-person input:checked + .switch-track .switch-dot { transform: translateX(14px); }
+.mail-person.is-off .mail-person-name { color: var(--text-3); }
+.mail-person.is-off .mail-person-role { opacity: .5; }
+
 .day-row { display: flex; gap: 6px; }
 .day-pill {
   flex: 1; min-width: 0; padding: 8px 0; border-radius: 9px; font: inherit;

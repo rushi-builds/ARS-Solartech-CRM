@@ -157,6 +157,15 @@ try {
   await api('/api/orders/ARS-2627-001/stages/des/assign', {
     method: 'POST', headers: JSONH, body: JSON.stringify({ sub: ravi.sub }),
   }, cookie);
+  // Give the owner and the Production person something of their own. Without
+  // this, only Ravi has work and the "nothing to read, no mail" rule skips the
+  // other two - which is correct behaviour and is covered by
+  // smoke-mail-recipients, but it would make the rationing rules below
+  // untestable because there would be nothing to ration.
+  await api('/api/orders/ARS-2627-002/stages/sal', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+  await api('/api/orders/ARS-2627-002/stages/des/assign', {
+    method: 'POST', headers: JSONH, body: JSON.stringify({ sub: ravi.sub }),
+  }, cookie);
 
   const boot = await api('/api/bootstrap', {}, cookie);
   const settings = boot.json.settings;
@@ -175,9 +184,14 @@ try {
 
   /* ── 1. the digest reaches each person exactly once ─────────────── */
   delivered = [];
+  // Only people with something to read are mailed, and Suresh has nothing -
+  // Production holds no order. That rule has its own test
+  // (smoke-mail-recipients); here the point is the rationing, so the number
+  // asserted is "one briefing each for the people who have work".
   const d1 = await api('/api/digest/cron', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
-  check(d1.json?.sent === 3, `digest went to all three people (sent ${d1.json?.sent})`);
-  check(delivered.length === 3, `provider received exactly 3 messages (got ${delivered.length})`);
+  check(d1.json?.sent === 2, `digest went to the two people with work (sent ${d1.json?.sent})`);
+  check(delivered.length === 2, `provider received exactly 2 messages (got ${delivered.length})`);
+  check(d1.json?.quiet === 1, `and one person was skipped for having nothing (quiet ${d1.json?.quiet})`);
   // The briefing now goes out as the noreply mailbox on the verified domain,
   // and only the alerts use the alerts mailbox. Both are asserted, here and in
   // the section that sends an alert, so the split cannot silently collapse.
@@ -185,7 +199,7 @@ try {
     'the briefing comes from the noreply mailbox on the verified domain',
     delivered[0] && delivered[0].from);
   check(delivered.every((m) => m.idem && m.idem.startsWith('digest:')), 'each digest carries an idempotency key');
-  check(new Set(delivered.map((m) => m.to)).size === 3, 'no address got two copies');
+  check(new Set(delivered.map((m) => m.to)).size === delivered.length, 'no address got two copies');
   check(delivered.every((m) => m.replyTo === 'rushi@arssolartech.com'),
     'a reply goes to the REPLY_TO secret even with nothing set in Settings');
 
@@ -210,7 +224,7 @@ try {
   delivered = [];
   await Promise.all(Array.from({ length: 6 }, () =>
     api('/api/digest/cron', { method: 'POST', headers: JSONH, body: '{}' }, cookie)));
-  check(delivered.length === 3, `six simultaneous runs still sent 3 mails (got ${delivered.length})`);
+  check(delivered.length === 2, `six simultaneous runs still sent one mail each, not six (got ${delivered.length})`);
 
   /* ── 3b. nothing urgent before the day's briefing ───────────────
      One morning mail. While the briefing has not gone out yet, the sweep must
@@ -231,10 +245,12 @@ try {
   delivered = [];
   await api('/api/alerts/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
   const urgent = delivered.filter((m) => /^Overdue/.test(m.subject));
-  // One mail per person per late fact: the owner sees every department, the
-  // designer owns the step, and nobody gets the same fact twice.
-  check(urgent.length >= 1 && new Set(urgent.map((m) => m.to)).size === urgent.length,
-    `one overdue mail per person, no duplicates (got ${urgent.length})`);
+  // One mail per person per late fact - not per person. Two different orders
+  // can both be late at the same step, and those are two separate facts. The
+  // thing that must never happen is the same order mailed twice.
+  const facts = urgent.map((m) => m.to + '|' + m.subject);
+  check(urgent.length >= 1 && new Set(facts).size === urgent.length,
+    `one overdue mail per late fact, no duplicates (${urgent.length} mails, ${new Set(facts).size} distinct)`);
   check(urgent.every((m) => m.from === 'ARS Solartech Alerts <alerts@arssolartech.co.in>'),
     'and an alert says so in the From line', urgent[0] && urgent[0].from);
   check(urgent.every((m) => m.replyTo), 'and every alert still carries a Reply-To');
