@@ -1,12 +1,83 @@
-:root,
-html[data-theme="light"] {
+/* ══════════════════════════════════════════════════════════════
+   ARS Solartech · Order to Dispatch
+   Design system v2 — "control tower"
 
-}
+   Deep graphite surfaces, hairline structure, a warm solar accent
+   and one display face for numbers and headings. Dark by default,
+   html[data-theme="light"] swaps the tokens for a warm paper look.
+   ══════════════════════════════════════════════════════════════ */
 
 html[data-theme="dark"] {
-h
+  color-scheme: dark;
+
+  --bg: #08090c;
+  --bg-deep: #06070a;
+  --surface: #0e1015;
+  --surface-2: #14171e;
+  --surface-3: #1b1f28;
+  --field: #0a0c11;
+  --popover: #12151b;
+  --panel: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0) 46%), #0e1015;
+  --panel-2: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0) 46%), #12151b;
+  --topbar-bg: rgba(8, 9, 12, 0.72);
+  --sidebar-bg: linear-gradient(180deg, #0b0d11, #08090c 62%);
+  --scrim: rgba(4, 6, 10, 0.66);
+  --ambient:
+    radial-gradient(920px 520px at 82% -14%, rgba(245, 165, 36, 0.16), transparent 62%),
+    radial-gradient(760px 460px at 4% -8%, rgba(90, 169, 255, 0.10), transparent 60%);
+
+  --line: #1d212a;
+  --line-2: #2a2f3a;
+  --line-3: rgba(255, 255, 255, 0.06);
+  --hover: rgba(255, 255, 255, 0.045);
+
+  --text: #eef1f6;
+  --text-2: #a3acbb;
+  --text-3: #6b7484;
+  --dim: #6b7484;
+
+  --accent: #f5a524;
+  --accent-2: #ffcd6b;
+  --accent-3: #ffe4b0;
+  --accent-ink: #191208;
+  --accent-soft: rgba(245, 165, 36, 0.13);
+  --accent-line: rgba(245, 165, 36, 0.34);
+  --accent-text: #ffcf7d;
+
+  --ok: #3ad39c;
+  --ok-soft: rgba(58, 211, 156, 0.12);
+  --ok-line: rgba(58, 211, 156, 0.3);
+  --ok-ink: #86efc9;
+
+  --warn: #f0b429;
+  --warn-soft: rgba(240, 180, 41, 0.12);
+  --warn-line: rgba(240, 180, 41, 0.3);
+  --warn-ink: #ffd98c;
+
+  --bad: #ff6b6b;
+  --bad-soft: rgba(255, 107, 107, 0.12);
+  --bad-line: rgba(255, 107, 107, 0.3);
+  --bad-ink: #ffb0b0;
+
+  --info: #6aa8ff;
+  --info-soft: rgba(106, 168, 255, 0.12);
+  --info-line: rgba(106, 168, 255, 0.28);
+  --info-ink: #b3d3ff;
+
+  --shadow-sm: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 10px 24px -18px rgba(0, 0, 0, 0.9);
+  --shadow-md: 0 18px 40px -22px rgba(0, 0, 0, 0.9), 0 1px 0 rgba(255, 255, 255, 0.05) inset;
+  --shadow-lg: 0 40px 90px -30px rgba(0, 0, 0, 0.9), 0 1px 0 rgba(255, 255, 255, 0.06) inset;
+  --ring: 0 0 0 3px rgba(245, 165, 36, 0.18);
+
+  --radius: 18px;
+  --radius-sm: 12px;
+  --sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --display: "Sora", "Inter", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "Segoe UI Mono", Consolas, monospace;
 }
-ml[data-theme="light"] {
+
+:root,
+html[data-theme="light"] {
   color-scheme: light;
 
   --bg: #f4f2ee;
