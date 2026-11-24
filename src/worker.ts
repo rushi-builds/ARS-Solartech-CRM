@@ -210,7 +210,7 @@ app.use('*', async (c, next) => {
         "img-src 'self' data:",
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' https://fonts.gstatic.com",
-        "script-src 'self'",
+        "script-src 'self' 'unsafe-inline'",
         "connect-src 'self'",
         "frame-ancestors 'self'",
         "base-uri 'self'",

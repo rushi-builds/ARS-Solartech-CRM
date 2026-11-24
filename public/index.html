@@ -22,12 +22,11 @@
      not force the CRM open dark. A stored choice still wins - that is the
      whole point of storing it. */
   (function () {
-    var t = null;
-    try { t = localStorage.getItem('ars-theme'); } catch (e) {}
-    if (t !== 'light' && t !== 'dark') t = 'light';
+    // Always open in light (white) on every load/refresh.
+    var t = 'light';
     document.documentElement.setAttribute('data-theme', t);
     var m = document.querySelector('meta[name="theme-color"]');
-    if (m) m.setAttribute('content', t === 'light' ? '#f4f2ee' : '#08090c');
+    if (m) m.setAttribute('content', '#f4f2ee');
   })();
 </script>
 <link rel="stylesheet" href="styles.css" />
