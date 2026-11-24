@@ -1870,7 +1870,9 @@ async function sendMail(
   }
 
   const sender = senderFor(env, settings, kind);
-  const from = fromOverride || `${sender.name} <${sender.email}>`;
+  const from = typeof fromOverride === 'string' && fromOverride.trim()
+    ? fromOverride.trim()
+    : `${sender.name} <${sender.email}>`;
   const replyTo = replyAddress(env, settings);
   try {
     const res = await timedFetch(env.RESEND_URL || 'https://api.resend.com/emails', {
@@ -2386,7 +2388,8 @@ app.post('/api/mail/test', async (c) => {
   if (!payload) {
     return c.json({ error: 'nothing_to_send', message: 'No briefing has anything in it today, so there is nothing to test with.' }, 200);
   }
-  const r = await sendMail(c.env, settings, payload, `test:${me.sub}:${today}:${Date.now()}`, {
+  const testFrom = `${senderFor(c.env, settings, 'digest').name} <${senderFor(c.env, settings, 'digest').email}>`;
+  const r = await sendMail(c.env, settings, payload, `test:${me.sub}:${today}:${Date.now()}`, testFrom, {
     sub: me.sub, kind: 'digest', day: today, bypassLimit: true,
   });
   return c.json({
