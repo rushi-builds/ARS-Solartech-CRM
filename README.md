@@ -1,4 +1,4 @@
-# ARS Solartech — Order to Dispatch Management System
+# ARS Solartech — Sales, Orders and Management CRM
 
 Full-stack order tracking for ARS Solartech: orders, department stage approvals,
 working-day forecasts, capacity loading, dispatch log, per-user roles and an
