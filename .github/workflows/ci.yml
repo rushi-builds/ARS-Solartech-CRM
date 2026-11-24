@@ -67,6 +67,10 @@ jobs:
       # "nothing to read" skip are what keep the inbox worth reading.
       - name: Smoke-test who receives the briefing
         run: npm run smoke:mail-recipients
+      # Every load used to start dark: the attribute was hard-coded, and nothing
+      # asked the OS what the person actually preferred.
+      - name: Smoke-test the theme on load and after a reload
+        run: npm run smoke:theme
       # Guards the helpers the smoke test needs on Windows: no npx, a tree kill
       # that works without POSIX process groups, no detached child, and JSON
       # parsing that tolerates warnings. CI is Linux, so without this a

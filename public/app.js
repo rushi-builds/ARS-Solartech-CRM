@@ -43,12 +43,27 @@ const MOON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-
 function currentTheme() {
   return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
 }
+/** The colour of the browser chrome (phone title bar, overscroll edges). */
+function syncThemeColor(theme) {
+  const m = document.querySelector('meta[name="theme-color"]');
+  if (m) m.setAttribute('content', theme === 'light' ? '#f4f2ee' : '#08090c');
+}
 function paintTheme() {
   const btn = $('#themeBtn');
   if (!btn) return;
   const light = currentTheme() === 'light';
-  btn.innerHTML = light ? SUN : MOON;
+  // Only redraw when the glyph is actually wrong. Assigning innerHTML on every
+  // boot swapped the <svg> the pointer had just finished clicking for a new
+  // node, which is the kind of thing that makes one click in fifty land on
+  // nothing.
+  const wanted = light ? SUN : MOON;
+  if (btn.dataset.glyph !== (light ? 'sun' : 'moon') || !btn.firstElementChild) {
+    btn.innerHTML = wanted;
+    btn.dataset.glyph = light ? 'sun' : 'moon';
+  }
   btn.title = light ? 'Switch to dark theme' : 'Switch to light theme';
+  btn.setAttribute('aria-label', btn.title);
+  syncThemeColor(currentTheme());
 }
 function toggleTheme() {
   const next = currentTheme() === 'light' ? 'dark' : 'light';

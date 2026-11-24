@@ -27,7 +27,8 @@
     "smoke:mail-dispatch": "node scripts/smoke-mail-dispatch.mjs",
     "smoke:request-state": "node scripts/smoke-request-state.mjs",
     "smoke:mail-settings": "node scripts/smoke-mail-settings.mjs",
-    "smoke:mail-recipients": "node scripts/smoke-mail-recipients.mjs"
+    "smoke:mail-recipients": "node scripts/smoke-mail-recipients.mjs",
+    "smoke:theme": "node scripts/smoke-theme.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"
