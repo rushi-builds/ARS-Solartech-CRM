@@ -193,6 +193,12 @@ const chip = q('[data-mail-person="u1"]');
 const chipRole = chip ? chip.closest('.mail-person').querySelector('.mail-person-role') : null;
 ok(chipRole && /Admin/i.test(chipRole.textContent), 'a person chip shows Admin');
 ok(!/Owner/.test(chipRole ? chipRole.textContent : ''), 'and never Owner');
+// ...but the picker must still offer the real Owner role, otherwise nobody can
+// be given full built-in control.
+ok(/const list = \['owner', 'admin', 'manager', 'editor', 'viewer'\];/.test(appJs),
+  'the role picker still offers Owner');
+ok(/role === 'owner' \? 'Owner' : roleLabel\(role\)/.test(appJs),
+  'and calls it Owner where a role is chosen');
 
 console.log(fail.length ? `\n${fail.length} check(s) failed` : '\nall checks passed');
 window.close();

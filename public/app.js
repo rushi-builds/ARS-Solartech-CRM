@@ -1342,12 +1342,12 @@ function roleLabel(role) {
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
-/* Owner and Admin are the same full control, and they are shown as the same
- * word: Admin. The saved value stays `owner` for the account the server created
- * first (it refuses to demote the last one), but no screen calls it "Owner" -
- * the operator asked for one name, not two. */
+/* In a role *picker* the role keeps its own name: Owner is a real role that an
+ * Admin can hand to another account, so it needs an option of its own. Name
+ * chips and "signed in as" still say Admin, which is the one word the operator
+ * asked to read next to a name. */
 function roleOptionLabel(role) {
-  return roleLabel(role);
+  return role === 'owner' ? 'Owner' : roleLabel(role);
 }
 
 /* Department "Super Admin" (preset or typed by hand) opens advanced Settings. */
@@ -2303,10 +2303,10 @@ function viewUsers() {
   </div>`;
 
   const roleList = (current) => {
-    // Owner and Admin both read "Admin", so only one of the two is offered:
-    // the one this person's saved role already is. Otherwise a dropdown would
-    // list "Admin" twice and picking either would look like nothing happened.
-    let list = presets.filter((r) => (current === 'owner' ? r !== 'admin' : r !== 'owner'));
+    // Owner stays on the list: it is a real role, and the only way to give
+    // somebody full built-in control. It is shown as Owner here because this is
+    // where a role is chosen; the chip next to a name still reads Admin.
+    const list = presets.slice();
     for (const r of customs) if (!list.includes(r)) list.push(r);
     if (current && !list.includes(current)) list.push(current);
     return list.map((r) => `<option value="${esc(r)}" ${r === current ? 'selected' : ''}>${esc(roleOptionLabel(r))}</option>`).join('')
@@ -3132,7 +3132,7 @@ function viewSettings() {
   const presetAccess = ['owner', 'admin', 'manager', 'editor', 'viewer'];
   const customAccess = Object.keys(access).filter((r) => !presetAccess.includes(r));
   const accessRoles = [
-    ['owner', 'Admin (full)'], ['admin', 'Admin'], ['manager', 'Manager'], ['editor', 'Editor'], ['viewer', 'Viewer'],
+    ['owner', 'Owner (full)'], ['admin', 'Admin'], ['manager', 'Manager'], ['editor', 'Editor'], ['viewer', 'Viewer'],
     ...customAccess.map((r) => [r, r]),
   ];
   const nfy = s.notify || { email: false, whatsapp: false, webhook: '', escalate: 2 };
@@ -3231,7 +3231,7 @@ function viewSettings() {
         <div><p class="h-eyebrow">Access control</p><h3>Who can do what</h3></div>
       </div>
       <div class="inline">
-        <span class="hint">Admin is always full · add your own role below</span>
+        <span class="hint">Owner (full) is always ticked · add your own role below</span>
         ${canEdit ? '<button class="btn ghost small" data-act="add-access-role">+ Custom role</button>' : ''}
         ${canEdit ? '<button class="btn primary small" data-act="save-access">Save access rules</button>' : ''}
       </div>
@@ -3256,7 +3256,7 @@ function viewSettings() {
         </tbody>
       </table>
     </div>
-    <p class="sub-line" style="margin:6px 18px 16px">Access control belongs to the <strong>Super Admin</strong> department. The built-in Admin role is locked at full control. Users, Settings, final approval and Delete ticks need the Users power, so only an Admin can hand those out.</p>
+    <p class="sub-line" style="margin:6px 18px 16px">Access control belongs to the <strong>Super Admin</strong> department. The Owner role is locked at full control. Users, Settings, final approval and Delete ticks need the Users power, so only an Admin can hand those out.</p>
   </div>` : ''}
 
   ${mailDispatchCard(s, nfy, canEdit, tzNow, channels)}
@@ -3688,8 +3688,9 @@ function dispatchModal(orderId) {
 }
 
 function roleChoices(current) {
-  // Same rule as the Users table: "Admin" appears once, never twice.
-  const list = (current === 'owner' ? ['owner', 'manager', 'editor', 'viewer'] : ['admin', 'manager', 'editor', 'viewer']);
+  // Owner is offered here too: the first account and any second full-control
+  // account need a way to be given that role.
+  const list = ['owner', 'admin', 'manager', 'editor', 'viewer'];
   for (const r of S.d.meta.customRoles || []) if (!list.includes(r)) list.push(r);
   for (const u of S.d.users || []) if (u.role && !list.includes(u.role)) list.push(u.role);
   if (current && !list.includes(current)) list.push(current);
