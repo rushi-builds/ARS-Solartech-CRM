@@ -625,7 +625,7 @@ const S = {
 const FULL_ROLES = ['owner', 'admin', 'manager'];
 
 const VIEWS = {
-  dashboard: { title: 'Dashboard', sub: 'Live pipeline, overdue stages and plant load', icon: 'grid' },
+  dashboard: { title: 'Dashboard', sub: 'Sales · Orders · Management', icon: 'grid' },
   orders: { title: 'Orders', sub: 'Every order with its stage, forecast and buffer', icon: 'box' },
   dispatch: { title: 'Dispatch log', sub: 'Batches, vehicles, invoices and e-way bills', icon: 'truck' },
   capacity: { title: 'Capacity plan', sub: 'Working-day load against plant capacity', icon: 'chart' },
@@ -4849,6 +4849,26 @@ const ACTIONS = {
       const input = $('#aiInput');
       if (input) input.focus();
     }
+  },
+  'ai-confirm': async () => {
+    if (!AI.pending) return;
+    try {
+      const res = await apiWithDelta('/api/ai/act', 'POST', AI.pending, { timeout: 60000 });
+      AI.log.push({ role: 'assistant', content: `✅ Done: ${AI.pending.desc}` + (res.id ? ` (${res.id})` : '') });
+      await loadApp({ quiet: true });
+      toast('Action complete', 'ok');
+    } catch (e) {
+      AI.log.push({ role: 'assistant', content: '❌ ' + (e.message || 'Action failed'), error: true });
+      toast(e.message || 'Action failed', 'err');
+    } finally {
+      AI.pending = null;
+      renderAi();
+    }
+  },
+  'ai-cancel': () => {
+    AI.log.push({ role: 'assistant', content: 'Action cancelled.' });
+    AI.pending = null;
+    renderAi();
   },
 };
 
