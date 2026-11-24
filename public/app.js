@@ -2120,7 +2120,7 @@ function stageRowHtml(o, m, plan) {
                   </select>`
                : (asg.name ? `<span class="sub-line">${esc(asg.name)}</span>` : `<span class="sub-line">${esc(m.dept)} only</span>`)}
              ${canDo
-               ? `<input type="date" data-stage-input="${m.key}" value="${S.d.today}"
+               ? `<input type="date" data-stage-input="${m.key}" value="${planned || S.d.today}"
                         data-act="stage-focus" data-stage="${m.key}" />
                   <button class="btn small" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}">Mark done</button>`
                : asg.name ? `<span class="sub-line">${esc(asg.name)} marks it</span>` : ''}
