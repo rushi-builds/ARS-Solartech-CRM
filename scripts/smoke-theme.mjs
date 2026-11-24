@@ -53,8 +53,8 @@ ok(iScript > -1 && iStyles > -1 && iScript < iStyles,
 
 console.log('\nthe light palette exists and is what data-theme=light selects');
 ok(/html\[data-theme="light"\]\s*\{/.test(css), 'light tokens are defined');
-ok(/html\[data-theme="dark"\],\s*\n?:root|:root,\s*\n?html\[data-theme="dark"\]/.test(css),
-  'the default palette is the dark one, so no attribute is needed for dark');
+ok(/:root,\s*\n?html\[data-theme="light"\]/.test(css),
+  'the default palette is now the light one, so a missing attribute is never dark');
 
 /* ── the real page ─────────────────────────────────────────────────────── */
 const bootstrap = {
