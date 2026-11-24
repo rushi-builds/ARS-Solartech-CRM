@@ -1,0 +1,62 @@
+/**
+ * Exercise stageRowHtml with realistic plan data so markup regressions and
+ * missing inline icons are caught before they reach production.
+ */
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+
+const source = readFileSync('public/app.js', 'utf8');
+const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+  url: 'https://crm.test/',
+  runScripts: 'dangerously',
+});
+const { window } = dom;
+window.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: 'unauthorized' }) });
+const script = window.document.createElement('script');
+script.textContent = source;
+window.document.body.appendChild(script);
+
+const result = window.eval(`(() => {
+  const original = cap;
+  cap = () => true;
+  S.d = {
+    me: { sub: 'me', role: 'owner' },
+    deptPeople: [{ dept: 'Design', sub: 'designer', name: 'R. Designer' }],
+    meta: { stages: [{ key: 'des', no: 1 }] },
+  };
+  const order = {
+    id: 'TEST-1',
+    a: {},
+    asg: { des: { sub: 'designer', name: 'R. Designer' } },
+    verif: {},
+    live: { stageNo: 1, rag: 'GREEN', countdown: { des: 3 } },
+  };
+  const stage = { key: 'des', no: 1, actual: 'Design done', label: 'Design & BOM', dept: 'Design' };
+  const html = stageRowHtml(order, stage, { des: '2026-12-03' });
+  order.a.des = '2026-11-24';
+  const completed = stageRowHtml(order, stage, { des: '2026-12-03' });
+  cap = original;
+  return { html, completed };
+})()`);
+
+const host = window.document.createElement('div');
+host.innerHTML = result.html;
+const problems = [];
+if (host.querySelector('.stage-row')?.classList.contains('current') !== true) problems.push('current stage is not highlighted');
+if (!host.querySelector('.stage-assignee')?.textContent.includes('R. Designer')) problems.push('assignee label missing');
+if (!host.querySelector('.plan-date svg')) problems.push('planned date calendar icon missing');
+if (!host.querySelector('.stage-assign select[data-assign-stage="des"]')) problems.push('assignee selector missing');
+const done = host.querySelector('.stage-done-btn');
+if (!done || !done.querySelector('svg') || !done.textContent.includes('Mark done')) problems.push('Mark done control markup incomplete');
+if (host.querySelectorAll('.stage-row').length !== 1) problems.push('expected exactly one stage row');
+const completedHost = window.document.createElement('div');
+completedHost.innerHTML = result.completed;
+if (!completedHost.querySelector('.stage-row.done .stage-completion .badge svg')) problems.push('completed date/check markup missing');
+if (!completedHost.querySelector('.stage-row.done .stage-undo')) problems.push('undo control missing for a completed stage');
+if (problems.length) {
+  console.error('FAIL — stage row smoke test:');
+  problems.forEach((problem) => console.error('  • ' + problem));
+  process.exit(1);
+}
+console.log('ok — stage row renders plan, assignee, current status and working controls');
+process.exit(0);
