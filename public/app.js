@@ -3041,6 +3041,33 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
   </div>`;
 }
 
+// The "6 of 6 on" pill and each department's on/total counter are drawn from the
+// checkboxes, but a checkbox click does not rebuild the card. Recompute them in
+// place so the number the operator reads is the number they will save.
+function refreshMailPeopleCount() {
+  const boxes = Array.from(document.querySelectorAll('[data-mail-person]'));
+  if (!boxes.length) return;
+  const on = boxes.filter((b) => b.checked).length;
+  const total = boxes.length;
+  const pill = document.querySelector('[data-mute-count]');
+  if (pill) {
+    const allOn = on === total;
+    pill.classList.toggle('on', allOn);
+    pill.classList.toggle('off', !allOn);
+    pill.innerHTML = `<span class="dot"></span>${on} of ${total} on`;
+  }
+  for (const b of boxes) {
+    const row = b.closest('.mail-person');
+    if (row) row.classList.toggle('is-off', !b.checked);
+  }
+  for (const block of document.querySelectorAll('.mail-dept')) {
+    const list = Array.from(block.querySelectorAll('[data-mail-person]'));
+    const n = list.filter((b) => b.checked).length;
+    const counter = block.querySelector('.mail-dept-count');
+    if (counter) counter.textContent = `${n}/${list.length}`;
+  }
+}
+
 // Switching a whole department on or off in one click. It only touches the
 // checkboxes in the DOM, exactly as if each had been clicked; nothing is saved
 // until the card's own Save, so a mis-click is one Cancel away.
@@ -3057,11 +3084,9 @@ function toggleDept(dept, on) {
       if (b.checked !== on) { b.checked = on; touched++; }
     }
   }
-  // Keep the "on / off" look of each row in step with its checkbox.
-  for (const b of boxes) {
-    const row = b.closest('.mail-person');
-    if (row) row.classList.toggle('is-off', !b.checked);
-  }
+  // Keep the "on / off" look of each row in step with its checkbox, and the
+  // badge/counters above in step with the rows.
+  refreshMailPeopleCount();
   if (touched) toast(`${dept}: ${on ? 'all on' : 'all off'} — press Save Settings to keep it`, 'ok');
 }
 
@@ -4858,6 +4883,9 @@ document.addEventListener('change', async (ev) => {
  * save instead of a stale label that only catches up after a reload. */
 document.addEventListener('change', (ev) => {
   const t = ev.target;
+  if (t.getAttribute && t.getAttribute('data-mail-person')) {
+    refreshMailPeopleCount();
+  }
   if (t.getAttribute && t.getAttribute('data-notify') === 'digestAt') {
     const pill = document.querySelector('[data-digest-time]');
     if (pill) pill.textContent = t.value || '09:00';

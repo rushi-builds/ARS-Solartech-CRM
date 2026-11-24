@@ -95,5 +95,16 @@ for (const [sel, label] of [
 ok(/\.switch input \{ position: absolute; opacity: 0/.test(css) && /input:checked \+ \.switch-track/.test(css),
   'the toggle is a real checkbox, styled by sibling selector');
 
+// The "6 of 6 on" badge is drawn from the checkboxes. If a click does not
+// recompute it, the card counts people it will not mail - the operator reads a
+// number that is wrong until they reload.
+console.log('\nthe recipient count follows the switches, not the last render');
+ok(/function refreshMailPeopleCount\(\)/.test(appJs), 'there is one place that recounts the list');
+ok(/querySelector\('\[data-mute-count\]'\)/.test(appJs), 'and it writes the badge');
+ok(/getAttribute\('data-mail-person'\)\) \{\s*refreshMailPeopleCount\(\);/.test(appJs),
+  'a person switch recounts on change');
+ok(/refreshMailPeopleCount\(\);\s*if \(touched\)/.test(appJs),
+  'and "All on / All off" recounts too');
+
 console.log(fail.length ? `\n${fail.length} check(s) failed` : '\nall checks passed');
 process.exit(fail.length ? 1 : 0);
