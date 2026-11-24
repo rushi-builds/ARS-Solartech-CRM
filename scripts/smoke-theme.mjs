@@ -124,19 +124,19 @@ console.log('\na browser that has never chosen opens light - always, whatever th
   ok(atParse === 'light', 'system dark, nothing stored -> still light', atParse);
 }
 
-console.log('\na stored choice still wins over everything');
+console.log('\na stored choice is ignored - the workspace always opens light');
 {
   const { atParse } = buildPage({ stored: 'dark', systemLight: true });
-  ok(atParse === 'dark', 'dark stored -> dark wins (their choice)', atParse);
+  ok(atParse === 'light', 'dark stored -> still light (always white)', atParse);
 }
 {
   const { atParse } = buildPage({ stored: 'light', systemLight: false });
-  ok(atParse === 'light', 'light stored -> light wins', atParse);
+  ok(atParse === 'light', 'light stored -> light', atParse);
 }
 
-console.log('\nthe button still works, and survives a refresh');
+console.log('\nthe button still works during a session');
 {
-  const { window } = buildPage({ stored: 'dark' });
+  const { window } = buildPage({ stored: null });
   await wait(250);
   const d = window.document;
   const btn = d.getElementById('themeBtn');
@@ -144,10 +144,10 @@ console.log('\nthe button still works, and survives a refresh');
   const glyph = btn.querySelector('svg')?.outerHTML;
   btn.querySelector('svg').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(120);
-  ok(themeOf(window) === 'light', 'clicking it switches to light');
-  ok(window.localStorage.getItem('ars-theme') === 'light', 'and the choice is stored');
+  ok(themeOf(window) === 'dark', 'clicking it switches to dark');
+  ok(window.localStorage.getItem('ars-theme') === 'dark', 'and the choice is stored');
   ok(btn.querySelector('svg')?.outerHTML !== glyph, 'the glyph changed');
-  ok(d.querySelector('meta[name="theme-color"]').getAttribute('content') === '#f4f2ee',
+  ok(d.querySelector('meta[name="theme-color"]').getAttribute('content') === '#08090c',
     'the browser chrome colour followed',
     d.querySelector('meta[name="theme-color"]').getAttribute('content'));
 }

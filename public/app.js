@@ -3513,6 +3513,7 @@ function askPassword(title, sub) {
     });
   });
 }
+function modal(opts) {
   const host = $('#modal');
   host.classList.add('open');
   // data-modal-close on the backdrop: clicking outside a dialog is the first

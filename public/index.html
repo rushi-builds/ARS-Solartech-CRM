@@ -22,14 +22,13 @@
      not force the CRM open dark. A stored choice still wins - that is the
      whole point of storing it. */
   (function () {
-    var t = null;
-    try { t = localStorage.getItem('ars-theme'); } catch (e) {}
-    if (t !== 'light' && t !== 'dark') t = 'light';
+    // The workspace always opens in the light theme. A stored dark choice is
+    // ignored on purpose: refreshes and new tabs start white every time, as the
+    // operator asked. The in-session toggle still works for a quick look.
+    var t = 'light';
     document.documentElement.setAttribute('data-theme', t);
-    // The address bar / title bar of a phone, and the colour the browser uses
-    // for overscroll, should match what was just chosen.
     var m = document.querySelector('meta[name="theme-color"]');
-    if (m) m.setAttribute('content', t === 'light' ? '#f4f2ee' : '#08090c');
+    if (m) m.setAttribute('content', '#f4f2ee');
   })();
 </script>
 <link rel="stylesheet" href="styles.css" />
