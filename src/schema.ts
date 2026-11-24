@@ -278,6 +278,13 @@ const POST_DDL: string[] = REVISION_TABLES.flatMap((table) => [
  * price for never handing a promise to a request that did not create it.
  */
 export async function ensureSchema(db: D1Database): Promise<void> {
+  // Fast path: if the core table already exists, the schema is in place and
+  // there is nothing to (re)create. Running 50+ DDL statements on every
+  // request is what made each call take ~8s.
+  try {
+    const row = await db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='users'").first<{ ok: number }>();
+    if (row && row.ok === 1) return;
+  } catch { /* fall through and rebuild */ }
   {
     // The counter table comes first, on its own, before any batch. Every one
     // of the triggers writes to it, so if it is ever missing then every write
