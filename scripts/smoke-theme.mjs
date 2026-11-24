@@ -38,8 +38,8 @@ ok(!bare.window.document.documentElement.hasAttribute('data-theme'),
   'no data-theme attribute on <html>',
   JSON.stringify(bare.window.document.documentElement.getAttribute('data-theme')));
 
-console.log('\nthe system preference is honoured when nothing is stored');
-ok(/prefers-color-scheme/.test(html), 'the inline script asks the system');
+console.log('\nthe inline script no longer asks the OS - light is the flat default');
+ok(!/prefers-color-scheme/.test(html), 'no prefers-color-scheme consulted');
 
 console.log('\nthe inline script runs before the stylesheet is applied');
 const head = html.slice(0, html.indexOf('<body'));
@@ -114,24 +114,24 @@ console.log('\nthe first paint is already right, not corrected later');
   ok(window.localStorage.getItem('ars-theme') === 'light', 'nothing overwrote the stored choice');
 }
 
-console.log('\na browser that has never chosen follows the system');
+console.log('\na browser that has never chosen opens light - always, whatever the OS says');
 {
   const { atParse } = buildPage({ systemLight: true });
-  ok(atParse === 'light', 'system set to light -> the app opens light', atParse);
+  ok(atParse === 'light', 'system light, nothing stored -> light', atParse);
 }
 {
   const { atParse } = buildPage({ systemLight: false });
-  ok(atParse === 'dark', 'system set to dark -> the app opens dark', atParse);
+  ok(atParse === 'light', 'system dark, nothing stored -> still light', atParse);
 }
 
-console.log('\na stored choice beats the system');
+console.log('\na stored choice still wins over everything');
 {
   const { atParse } = buildPage({ stored: 'dark', systemLight: true });
-  ok(atParse === 'dark', 'dark stored, system light -> dark wins', atParse);
+  ok(atParse === 'dark', 'dark stored -> dark wins (their choice)', atParse);
 }
 {
   const { atParse } = buildPage({ stored: 'light', systemLight: false });
-  ok(atParse === 'light', 'light stored, system dark -> light wins', atParse);
+  ok(atParse === 'light', 'light stored -> light wins', atParse);
 }
 
 console.log('\nthe button still works, and survives a refresh');
