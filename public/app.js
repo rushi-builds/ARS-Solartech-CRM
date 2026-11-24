@@ -691,9 +691,9 @@ function anySignal(signals) {
  * longer because aborting a write the user actually made is worse than waiting
  * for it, and re-running it by hand invites a duplicate order.
  */
-const TIMEOUT_SYNC_MS = 5000;
-const TIMEOUT_WRITE_MS = 8000;
-const TIMEOUT_READ_MS = 15000;
+const TIMEOUT_SYNC_MS = 15000;
+const TIMEOUT_WRITE_MS = 30000;
+const TIMEOUT_READ_MS = 30000;
 
 async function api(path, method = 'GET', body, opts = {}) {
   const write = method !== 'GET';
