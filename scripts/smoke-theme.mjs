@@ -53,8 +53,8 @@ ok(iScript > -1 && iStyles > -1 && iScript < iStyles,
 
 console.log('\nthe light palette exists and is what data-theme=light selects');
 ok(/html\[data-theme="light"\]\s*\{/.test(css), 'light tokens are defined');
-ok(/:root,\s*\n?html\[data-theme="light"\]/.test(css),
-  'the default palette is now the light one, so a missing attribute is never dark');
+ok(/html\[data-theme="dark"\],\s*\n?:root|:root,\s*\n?html\[data-theme="dark"\]/.test(css),
+  'the default palette is the dark one, so no attribute is needed for dark');
 
 /* ── the real page ─────────────────────────────────────────────────────── */
 const bootstrap = {
@@ -124,19 +124,19 @@ console.log('\na browser that has never chosen opens light - always, whatever th
   ok(atParse === 'light', 'system dark, nothing stored -> still light', atParse);
 }
 
-console.log('\na stored choice is ignored - the workspace always opens light');
+console.log('\na stored choice still wins over everything');
 {
   const { atParse } = buildPage({ stored: 'dark', systemLight: true });
-  ok(atParse === 'light', 'dark stored -> still light (always white)', atParse);
+  ok(atParse === 'dark', 'dark stored -> dark wins (their choice)', atParse);
 }
 {
   const { atParse } = buildPage({ stored: 'light', systemLight: false });
-  ok(atParse === 'light', 'light stored -> light', atParse);
+  ok(atParse === 'light', 'light stored -> light wins', atParse);
 }
 
-console.log('\nthe button still works during a session');
+console.log('\nthe button still works, and survives a refresh');
 {
-  const { window } = buildPage({ stored: null });
+  const { window } = buildPage({ stored: 'dark' });
   await wait(250);
   const d = window.document;
   const btn = d.getElementById('themeBtn');
@@ -144,10 +144,10 @@ console.log('\nthe button still works during a session');
   const glyph = btn.querySelector('svg')?.outerHTML;
   btn.querySelector('svg').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(120);
-  ok(themeOf(window) === 'dark', 'clicking it switches to dark');
-  ok(window.localStorage.getItem('ars-theme') === 'dark', 'and the choice is stored');
+  ok(themeOf(window) === 'light', 'clicking it switches to light');
+  ok(window.localStorage.getItem('ars-theme') === 'light', 'and the choice is stored');
   ok(btn.querySelector('svg')?.outerHTML !== glyph, 'the glyph changed');
-  ok(d.querySelector('meta[name="theme-color"]').getAttribute('content') === '#08090c',
+  ok(d.querySelector('meta[name="theme-color"]').getAttribute('content') === '#f4f2ee',
     'the browser chrome colour followed',
     d.querySelector('meta[name="theme-color"]').getAttribute('content'));
 }
