@@ -1465,10 +1465,21 @@ app.patch('/api/users/:sub', async (c) => {
     }
   }
 
-  if (target.role === 'owner' && (role && role !== 'owner')) {
-    const owners = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'owner' AND active = 1").first<{ n: number }>();
-    if ((owners?.n || 0) <= 1) return c.json({ error: 'last_owner', message: 'There must always be one active Admin account' }, 400);
+  // Granting full control (Owner or Admin) is a sensitive act: confirm the
+  // operator's own password first, so a session left open on a shared machine
+  // cannot silently promote someone.
+  if (role && (role === 'owner' || role === 'admin') && role !== target.role) {
+    const supplied = typeof body.password === 'string' ? body.password : '';
+    if (!supplied) {
+      return c.json({ error: 'password_required', message: 'Your password is required to grant this role' }, 400);
+    }
+    const meRow = await c.env.DB.prepare('SELECT pass_hash FROM users WHERE sub = ?').bind(me.sub).first<{ pass_hash: string | null }>();
+    const ok = meRow ? await verifyPassword(supplied, meRow.pass_hash) : false;
+    if (!ok) {
+      return c.json({ error: 'wrong_password', message: 'That password is not correct' }, 403);
+    }
   }
+
   if (target.sub === me.sub && active === 0) {
     return c.json({ error: 'self_disable', message: 'You cannot disable your own account' }, 400);
   }

@@ -3383,6 +3383,7 @@ function viewActivity() {
    ══════════════════════════════════════════════════════════════ */
 function closeModal() {
   const host = $('#modal');
+  if (pendingPasswordResolve) { const r = pendingPasswordResolve; pendingPasswordResolve = null; r(null); }
   host.classList.remove('open');
   host.innerHTML = '';
 }
@@ -3503,7 +3504,15 @@ function paletteRun(i) {
   try { item.run(); } catch (e) { toast(e.message || 'Could not run that', 'err'); }
 }
 
-function modal(opts) {
+let pendingPasswordResolve = null;
+function askPassword(title, sub) {
+  return new Promise((resolve) => {
+    pendingPasswordResolve = resolve;
+    modal({ title, sub, body: field('Your password', 'pw', '', 'password', 'required autofocus'), submit: 'Confirm',
+      async onSubmit(data) { pendingPasswordResolve = null; resolve(String(data.pw || '')); closeModal(); }
+    });
+  });
+}
   const host = $('#modal');
   host.classList.add('open');
   // data-modal-close on the backdrop: clicking outside a dialog is the first
@@ -4879,8 +4888,28 @@ document.addEventListener('change', async (ev) => {
       customRoleModal(roleSel.dataset.userRole, u.name || u.email || '', current);
       return;
     }
+    const newRole = roleSel.value;
+    const current = roleSel.dataset.current || 'viewer';
+    const needsPw = (newRole === 'owner' || newRole === 'admin') && newRole !== current;
+    if (needsPw) {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        const pw = await askPassword(
+          'Confirm with your password',
+          `Granting the ${newRole === 'owner' ? 'Owner' : 'Admin'} role. Attempt ${attempt} of 3.`,
+        );
+        if (pw === null) { roleSel.value = current; return; }
+        try {
+          const res = await apiWithDelta('/api/users/' + encodeURIComponent(roleSel.dataset.userRole), 'PATCH', { role: newRole, password: pw });
+          apply(res); render(); toast('Role updated', 'ok'); return;
+        } catch (e) {
+          if (attempt === 3) { toast(e.message || 'Wrong password', 'err'); roleSel.value = current; apply(await api('/api/bootstrap')); render(); }
+          else toast(e.message || 'Wrong password, try again', 'err');
+        }
+      }
+      return;
+    }
     try {
-      const res = await apiWithDelta('/api/users/' + encodeURIComponent(roleSel.dataset.userRole), 'PATCH', { role: roleSel.value });
+      const res = await apiWithDelta('/api/users/' + encodeURIComponent(roleSel.dataset.userRole), 'PATCH', { role: newRole });
       apply(res); render(); toast('Role updated', 'ok');
     } catch (e) { toast(e.message, 'err'); apply(await api('/api/bootstrap')); render(); }
     return;
