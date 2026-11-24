@@ -2100,21 +2100,12 @@ function stageRowHtml(o, m, plan) {
   const full = FULL_ROLES.includes(S.d.me.role);
   const canDo = !!allowed && (!asg.sub || mine || full);
   const current = !actual && o.live.stageNo === m.no;
-  // Colour the plan chip only for the step that actually carries a countdown,
-  // otherwise a future step would look late just because an earlier one slipped.
-  const pendingKeys = S.d.meta.stages.filter((x) => x.key !== 'ps' && !(o.a || {})[x.key]).map((x) => x.key);
-  const cd = !actual && o.live.rag !== 'CLOSED' && pendingKeys[0] === m.key
-    ? (o.live.countdown || {})[m.key] : null;
-  const planTone = cd === null || cd === undefined ? '' : cd < 0 ? ' late' : cd === 0 ? ' today' : '';
   return `<div class="stage-row ${actual ? 'done' : ''} ${current ? 'current' : ''}">
     <div class="stage-no">${actual ? '✓' : m.no === 0 ? '★' : m.no}</div>
-    <div class="stage-body">
+    <div>
       <div class="stage-name">${esc(m.actual)}</div>
-      <div class="stage-meta">${esc(m.label)} · ${esc(m.dept)}${asg.name ? ' · ' + esc(asg.name) : ''}</div>
-      <div class="stage-plan-box${planned ? '' : ' empty'}${planTone}">
-        <svg class="sp-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="3.5" width="12" height="10.5" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M2 6.6h12M5.3 2v2.7M10.7 2v2.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-        <span class="sp-label">Plan</span>
-        <b class="sp-date">${planned ? fmt(planned) : 'Not planned'}</b>
+      <div class="stage-meta">
+        ${esc(m.label)} · ${esc(m.dept)}${planned ? ' · plan ' + fmt(planned) : ' · not planned'}${asg.name ? ' · ' + esc(asg.name) : ''}
         ${stageCountdown(o, m.key)}
       </div>
     </div>
@@ -2123,13 +2114,10 @@ function stageRowHtml(o, m, plan) {
         ? `<span class="badge green">${fmt(actual)}</span>${by.name ? `<small class="sub-line">by ${esc(by.name)}</small>` : ''}${allowed ? `<button class="btn ghost small" data-act="stage-clear" data-id="${esc(o.id)}" data-stage="${m.key}">Undo</button>` : ''}`
         : `<div class="stage-assign">
              ${allowed
-               ? `<label class="assign-field">
-                       <svg class="af-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="5.4" r="2.7" stroke="currentColor" stroke-width="1.4"/><path d="M2.8 14c.4-2.7 2.4-4.2 5.2-4.2s4.8 1.5 5.2 4.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-                       <select class="assign-select${asg.sub ? ' filled' : ''}" data-assign-stage="${m.key}" data-order="${esc(o.id)}">
+               ? `<select class="role-input" data-assign-stage="${m.key}" data-order="${esc(o.id)}">
                     <option value="" ${asg.sub ? '' : 'selected'}>Who works this?</option>
                     ${team.map((p) => `<option value="${esc(p.sub)}" ${asg.sub === p.sub ? 'selected' : ''}>${esc(p.name || p.email)}</option>`).join('')}
-                       <span class="af-chev" aria-hidden="true"></span>
-                     </label>`
+                  </select>`
                : (asg.name ? `<span class="sub-line">${esc(asg.name)}</span>` : `<span class="sub-line">${esc(m.dept)} only</span>`)}
              ${canDo
                ? `<button class="btn small" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}">Mark done</button>`
