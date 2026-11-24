@@ -2388,6 +2388,7 @@ function viewUsers() {
         <thead><tr><th>Person</th><th>Department</th><th>Role</th><th>Status</th><th class="num">Actions</th></tr></thead>
         <tbody>
           ${users.map((u) => {
+            const selfFixed = u.sub === S.d.me.sub && (u.role === 'admin' || u.role === 'owner');
             return `<tr>
               <td>
                 <div class="who">
@@ -2406,8 +2407,6 @@ function viewUsers() {
                 </select>
               </td>
               <td>
-                // Your own Admin role is fixed: it cannot be demoted from here.
-                const selfFixed = u.sub === S.d.me.sub && (u.role === 'admin' || u.role === 'owner');
                 ${`<select class="role-input" data-user-role="${esc(u.sub)}" data-current="${esc(u.role)}" ${canManage && !selfFixed ? '' : 'disabled'}${selfFixed ? ' title="Your own Admin role is fixed"' : ''}>
                        ${roleList(u.role)}
                      </select>`}
