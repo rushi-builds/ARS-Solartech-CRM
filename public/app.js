@@ -1338,13 +1338,16 @@ function renderNav() {
 }
 
 function roleLabel(role) {
-  return ({ owner: 'Admin', admin: 'Admin', manager: 'Manager', editor: 'Editor', viewer: 'Viewer' })[role] || role || 'Viewer';
+  const label = ({ owner: 'Admin', admin: 'Admin', manager: 'Manager', editor: 'Editor', viewer: 'Viewer' })[role] || String(role || 'Viewer');
+  return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
-/* Owner and Admin are the same full control; the dropdown says "Owner · Admin"
-   so the two rows stay distinguishable while every label still reads Admin. */
+/* Owner and Admin are the same full control, and they are shown as the same
+ * word: Admin. The saved value stays `owner` for the account the server created
+ * first (it refuses to demote the last one), but no screen calls it "Owner" -
+ * the operator asked for one name, not two. */
 function roleOptionLabel(role) {
-  return role === 'owner' ? 'Owner · Admin' : roleLabel(role);
+  return roleLabel(role);
 }
 
 /* Department "Super Admin" (preset or typed by hand) opens advanced Settings. */
@@ -1978,7 +1981,7 @@ function openDrawer(id, silent) {
            </div>`
         : `<div class="card tight" style="margin-bottom:14px;border-color:rgba(251,191,36,.4)">
              <b>Waiting for final approval</b>
-             <p class="sub-line" style="margin-top:4px">Every department has finished. Owner / Admin / Manager signs off to close the order.</p>
+             <p class="sub-line" style="margin-top:4px">Every department has finished. Admin / Manager signs off to close the order.</p>
              <div class="inline" style="margin-top:10px">
                ${cap('approve')
                  ? `<button class="btn primary small" data-act="approve-order" data-id="${esc(o.id)}">Give final approval</button>`
@@ -2300,7 +2303,10 @@ function viewUsers() {
   </div>`;
 
   const roleList = (current) => {
-    const list = presets.slice();
+    // Owner and Admin both read "Admin", so only one of the two is offered:
+    // the one this person's saved role already is. Otherwise a dropdown would
+    // list "Admin" twice and picking either would look like nothing happened.
+    let list = presets.filter((r) => (current === 'owner' ? r !== 'admin' : r !== 'owner'));
     for (const r of customs) if (!list.includes(r)) list.push(r);
     if (current && !list.includes(current)) list.push(current);
     return list.map((r) => `<option value="${esc(r)}" ${r === current ? 'selected' : ''}>${esc(roleOptionLabel(r))}</option>`).join('')
@@ -2872,7 +2878,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
         <div>
           <div class="inline" style="gap:8px">
             <h3 style="margin:0">Email &amp; AI Dispatch</h3>
-            <span class="pill-amber">Admin &amp; Owner Only</span>
+            <span class="pill-amber">Admin Only</span>
           </div>
           <p class="sub-line" style="margin-top:3px">Automated morning briefings &amp; smart AI delay alerts</p>
         </div>
@@ -2909,8 +2915,8 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
           ${[...ROLES, ...custom].map((r) =>
             `<button type="button" class="multi-chip ${lead.includes(r) ? 'on' : ''} ${ROLES.includes(r) ? '' : 'is-custom'}"
                      data-act="mail-role" data-on="${lead.includes(r) ? '1' : '0'}" data-lead-toggle="${esc(r)}" ${dis}
-                     title="${lead.includes(r) ? 'Remove' : 'Add'} ${esc(r)}${ROLES.includes(r) ? '' : ' (custom role)'}">
-               ${esc(r[0].toUpperCase() + r.slice(1))}${lead.includes(r) ? ' ×' : ' +'}
+                     title="${lead.includes(r) ? 'Remove' : 'Add'} ${esc(roleLabel(r))}${ROLES.includes(r) ? '' : ' (custom role)'}">
+               ${esc(roleLabel(r))}${lead.includes(r) ? ' ×' : ' +'}
              </button>`).join('')}
           <button type="button" class="multi-chip add" data-act="mail-role-add" ${dis} title="Add a role that is not listed">
             + Custom…
@@ -3010,7 +3016,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
                   <label class="mail-person ${off ? 'is-off' : ''}" title="${off ? 'Off — gets no mail at all' : 'On — gets the morning briefing'}">
                     <span class="mail-person-name">
                       ${esc(u.name || u.email)}
-                      <span class="mail-person-role">${esc(u.role || '')}</span>
+                      <span class="mail-person-role">${esc(roleLabel(u.role))}</span>
                     </span>
                     <span class="mail-person-mail">${esc(u.email)}</span>
                     <input type="checkbox" data-mail-person="${esc(u.sub)}" ${off ? '' : 'checked'} ${dis}
@@ -3126,7 +3132,7 @@ function viewSettings() {
   const presetAccess = ['owner', 'admin', 'manager', 'editor', 'viewer'];
   const customAccess = Object.keys(access).filter((r) => !presetAccess.includes(r));
   const accessRoles = [
-    ['owner', 'Owner · Admin'], ['admin', 'Admin'], ['manager', 'Manager'], ['editor', 'Editor'], ['viewer', 'Viewer'],
+    ['owner', 'Admin (full)'], ['admin', 'Admin'], ['manager', 'Manager'], ['editor', 'Editor'], ['viewer', 'Viewer'],
     ...customAccess.map((r) => [r, r]),
   ];
   const nfy = s.notify || { email: false, whatsapp: false, webhook: '', escalate: 2 };
@@ -3225,7 +3231,7 @@ function viewSettings() {
         <div><p class="h-eyebrow">Access control</p><h3>Who can do what</h3></div>
       </div>
       <div class="inline">
-        <span class="hint">Owner is always full · add your own role below</span>
+        <span class="hint">Admin is always full · add your own role below</span>
         ${canEdit ? '<button class="btn ghost small" data-act="add-access-role">+ Custom role</button>' : ''}
         ${canEdit ? '<button class="btn primary small" data-act="save-access">Save access rules</button>' : ''}
       </div>
@@ -3250,7 +3256,7 @@ function viewSettings() {
         </tbody>
       </table>
     </div>
-    <p class="sub-line" style="margin:6px 18px 16px">Access control belongs to the <strong>Super Admin</strong> department. Owner is locked at full control. Users, Settings, final approval and Delete ticks need the Users power, so only an Admin can hand those out.</p>
+    <p class="sub-line" style="margin:6px 18px 16px">Access control belongs to the <strong>Super Admin</strong> department. The built-in Admin role is locked at full control. Users, Settings, final approval and Delete ticks need the Users power, so only an Admin can hand those out.</p>
   </div>` : ''}
 
   ${mailDispatchCard(s, nfy, canEdit, tzNow, channels)}
@@ -3682,7 +3688,8 @@ function dispatchModal(orderId) {
 }
 
 function roleChoices(current) {
-  const list = ['owner', 'admin', 'manager', 'editor', 'viewer'];
+  // Same rule as the Users table: "Admin" appears once, never twice.
+  const list = (current === 'owner' ? ['owner', 'manager', 'editor', 'viewer'] : ['admin', 'manager', 'editor', 'viewer']);
   for (const r of S.d.meta.customRoles || []) if (!list.includes(r)) list.push(r);
   for (const u of S.d.users || []) if (u.role && !list.includes(u.role)) list.push(u.role);
   if (current && !list.includes(current)) list.push(current);
@@ -3809,7 +3816,7 @@ async function addAccessRole(name) {
   const role = String(name || '').trim();
   if (!role) throw new Error('Type a role name');
   if (!/^[A-Za-z][A-Za-z0-9 &/._-]{0,39}$/.test(role)) throw new Error('Use letters, digits, spaces or & / . _ -');
-  if (role.toLowerCase() === 'owner') throw new Error('Owner is reserved');
+  if (role.toLowerCase() === 'owner') throw new Error('Admin is reserved');
   const access = { ...(S.d.settings.access || {}) };
   if (access[role]) throw new Error(`"${role}" is already in the matrix`);
   access[role] = [];

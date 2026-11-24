@@ -183,6 +183,17 @@ for (const key of ['digestAt', 'fromName', 'fromEmail', 'testRecipient', 'tz']) 
   ok(!new RegExp(`^\\s*${key}: val\\(`, 'm').test(saveSrc), `${key} is not written from a missing input`);
 }
 
+// The account the server creates first is stored as `owner`, but the operator
+// asked for one word on screen: Admin. Nobody should ever read "Owner" as a
+// role next to a name, and the dropdown must not offer Admin twice.
+console.log('\nrole labels say Admin, never Owner');
+ok(!/Owner · Admin/.test(appJs), 'the "Owner · Admin" label is gone');
+ok(/owner: 'Admin', admin: 'Admin'/.test(appJs), 'owner and admin both read Admin');
+const chip = q('[data-mail-person="u1"]');
+const chipRole = chip ? chip.closest('.mail-person').querySelector('.mail-person-role') : null;
+ok(chipRole && /Admin/i.test(chipRole.textContent), 'a person chip shows Admin');
+ok(!/Owner/.test(chipRole ? chipRole.textContent : ''), 'and never Owner');
+
 console.log(fail.length ? `\n${fail.length} check(s) failed` : '\nall checks passed');
 window.close();
 process.exit(fail.length ? 1 : 0);

@@ -417,7 +417,7 @@ app.post('/api/auth/login', async (c) => {
     await updateUser(c.env.DB, user.sub, { role: 'owner' });
     user.role = 'owner';
     await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'user', user.sub, 'role',
-      'Super admin restored to owner');
+      'Super admin restored to Admin');
   }
   await startSession(c, user);
   await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'user', user.sub, 'signin',
