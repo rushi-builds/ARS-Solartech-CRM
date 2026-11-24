@@ -2105,7 +2105,7 @@ function stageRowHtml(o, m, plan) {
     <div>
       <div class="stage-name">${esc(m.actual)}</div>
       <div class="stage-meta">
-        ${esc(m.label)} · ${esc(m.dept)}${planned ? ' · plan ' + fmt(planned) : ''}${asg.name ? ' · ' + esc(asg.name) : ''}
+        ${esc(m.label)} · ${esc(m.dept)}${planned ? ' · plan ' + fmt(planned) : ' · not planned'}${asg.name ? ' · ' + esc(asg.name) : ''}
         ${stageCountdown(o, m.key)}
       </div>
     </div>
