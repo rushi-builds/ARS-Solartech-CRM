@@ -91,7 +91,7 @@ html[data-theme="light"] {
   --field: #ffffff;
   --popover: #ffffff;
   --panel: linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0) 40%), #ffffff;
-  --panel-2: #fbfaf8;
+  --panel-2: #ede9e2;
   --topbar-bg: rgba(244, 242, 238, 0.78);
   --sidebar-bg: linear-gradient(180deg, #fbf9f6, #f4f2ee 62%);
   --scrim: rgba(23, 20, 14, 0.32);
