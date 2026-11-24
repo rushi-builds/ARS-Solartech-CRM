@@ -1,7 +1,7 @@
 'use strict';
 
 /* ══════════════════════════════════════════════════════════════════
-   ARS Solartech · Order to Dispatch — front end
+   ARS Solartech · Sales · Orders · Management — front end
    All authorisation is enforced by the Worker; this file only renders
    the capabilities the server hands it.
    ══════════════════════════════════════════════════════════════════ */
