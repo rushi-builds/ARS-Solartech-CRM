@@ -1522,15 +1522,6 @@ function viewDashboard() {
       </div>
       <p class="sub-line" style="margin-top:12px">Balance to dispatch: <strong style="color:var(--text)">${n1(k.balanceMt)} MT</strong> across ${k.active} open orders.</p>
     </div>
-    <div class="card tight">
-      <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('users')}</span><div><p class="h-eyebrow">Signed in as</p><h3>Your access</h3></div></div><span class="hint">${roleLabel(S.d.me.role)}</span></div>
-      <div class="inline">
-        ${Object.entries(S.d.capabilities).filter(([, v]) => v).map(([a]) => `<span class="badge blue">${esc(actionLabel(a))}</span>`).join('') || '<span class="sub-line">View only — ask an admin for a department.</span>'}
-      </div>
-      ${FULL_ROLES.includes(S.d.me.role)
-        ? '<p class="sub-line" style="margin-top:11px">Full control · you can change anyone\'s role from Users &amp; roles.</p>'
-        : '<button class="btn ghost small" data-act="request-access" style="margin-top:11px">Request more access</button>'}
-    </div>
     </div>
   </div>
 
@@ -3147,7 +3138,25 @@ function viewSettings() {
   <div class="split">
     <div style="display:grid;gap:14px">
       <div class="card">
-        <div class="card-head"><div class="lead"><span class="head-ico">${icon('clock')}</span><div><p class="h-eyebrow">Planning</p><h3>Durations</h3></div></div><span class="hint">working days</span></div>
+        <div class="card-head">
+          <div class="lead">
+            <span class="head-ico">${icon('users')}</span>
+            <div><p class="h-eyebrow">Signed in as</p><h3>${esc(S.d.me.name || S.d.me.email)}</h3></div>
+          </div>
+          <span class="badge blue">${esc(roleLabel(S.d.me.role))}</span>
+        </div>
+        <div class="inline" style="gap:6px;flex-wrap:wrap">
+          ${S.d.me.dept ? `<span class="badge grey">${esc(S.d.me.dept)}</span>` : ''}
+          ${S.d.me.email ? `<span class="badge grey">${esc(S.d.me.email)}</span>` : ''}
+        </div>
+        <div class="inline" style="gap:6px;flex-wrap:wrap;margin-top:10px">
+          ${Object.entries(S.d.capabilities).filter(([, v]) => v).map(([a]) => `<span class="badge blue">${esc(actionLabel(a))}</span>`).join('') || '<span class="sub-line">View only — ask an admin for a department.</span>'}
+        </div>
+        ${FULL_ROLES.includes(S.d.me.role)
+          ? '<p class="sub-line" style="margin-top:11px">Full control · change roles from <a href="#/users">Users &amp; roles</a>.</p>'
+          : '<button class="btn ghost small" data-act="request-access" style="margin-top:11px">Request more access</button>'}
+      </div>
+      <div class="card">
         <div class="form-grid">
           ${numField('Design & BOM', 'dur_des', s.dur.des, canEdit)}
           ${numField('Drawing approval', 'dur_apr', s.dur.apr, canEdit)}
