@@ -16,20 +16,15 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@500;600;700&display=swap" />
 <script>
-  /* Runs before the stylesheet below, so the attribute is already right when the
-     browser first paints. Order matters: this must stay above styles.css. */
+  /* Always opens light unless the person chose dark themselves.
+     Nothing stored means they haven't chosen - light is the default.
+     The system's dark/light setting is not consulted, so a dark-mode OS does
+     not force the CRM open dark. A stored choice still wins - that is the
+     whole point of storing it. */
   (function () {
     var t = null;
     try { t = localStorage.getItem('ars-theme'); } catch (e) {}
-    // Nothing stored means this browser has not chosen yet. Follow the system
-    // rather than forcing dark, which is what made the app open dark on a
-    // machine set to light.
-    if (t !== 'light' && t !== 'dark') {
-      t = 'dark';
-      try {
-        if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) t = 'light';
-      } catch (e) {}
-    }
+    if (t !== 'light' && t !== 'dark') t = 'light';
     document.documentElement.setAttribute('data-theme', t);
     // The address bar / title bar of a phone, and the colour the browser uses
     // for overscroll, should match what was just chosen.
