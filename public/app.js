@@ -375,6 +375,45 @@ function startSync() {
   syncWatch();
   SYNC.timer = setTimeout(syncTick, SYNC.pollMs);
   liveStart();
+  watchBuild();
+}
+
+/**
+ * Is there a newer build than the one this tab is running?
+ *
+ * A deployed Worker never reloads the tabs that are already open: the code that
+ * is running stays running until someone refreshes. That is why a deploy can
+ * look like it did nothing — the server has the new file, the screen does not.
+ * `/version.json` is written by build.mjs and served every time, so a small
+ * check every couple of minutes is enough to say so on screen.
+ */
+let BUILD_WATCH = null;
+function watchBuild() {
+  if (BUILD_WATCH) return;
+  const mine = buildInfo().app;
+  if (!mine) return;
+  BUILD_WATCH = setInterval(async () => {
+    if (document.hidden || S.buildNudge) return;
+    try {
+      const res = await fetch('version.json', { cache: 'no-store' });
+      if (!res.ok) return;
+      const v = await res.json();
+      if (!v || !v.app || v.app === mine) return;
+      S.buildNudge = true;
+      buildNudge(v);
+    } catch { /* offline, or an older deploy without version.json */ }
+  }, 120000);
+}
+
+/** A bar that stays until the page is reloaded — a toast would fade first. */
+function buildNudge(v) {
+  if (document.querySelector('.build-nudge')) return;
+  const el = document.createElement('div');
+  el.className = 'build-nudge';
+  el.innerHTML = `<span>A newer build is live${v.sha ? ` (${esc(v.sha)})` : ''}.</span>
+    <button type="button" class="btn primary small">Reload</button>`;
+  el.querySelector('button').addEventListener('click', () => location.reload());
+  document.body.appendChild(el);
 }
 
 /**
@@ -831,6 +870,34 @@ function toast(msg, kind = '', label = '') {
   const ms = kind === 'err' ? 6500 : 3600;
   setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; }, ms);
   setTimeout(kill, ms + 400);
+}
+
+/**
+ * Which build is this tab actually running?
+ *
+ * The HTML points at `app.js?v=<hash of the file>`, and the server also serves
+ * `/version.json` with the commit that hash came from. Reading the first one
+ * here means the answer is on screen: "I deployed and nothing changed" is
+ * usually either an old tab or an old build, and the two look identical.
+ */
+function buildInfo() {
+  const tag = document.querySelector('script[src^="app.js"]');
+  const m = /app\.js\?v=([a-f0-9]{6,})/.exec(tag ? tag.getAttribute('src') : '');
+  return { app: m ? m[1] : '', base: location.origin };
+}
+
+/** Fill the sign-in footer with the same fingerprint. */
+function paintBuild() {
+  const host = document.querySelector('[data-build-stamp]');
+  if (!host) return;
+  const b = buildInfo();
+  host.textContent = b.app ? `build ${b.app}` : '';
+}
+
+function buildBadge() {
+  const b = buildInfo();
+  if (!b.app) return '';
+  return `<span class="badge grey build-badge" title="The fingerprint of the app.js this tab loaded. Settings → Signed in as shows it too, and /version.json names the commit.">build ${esc(b.app)}</span>`;
 }
 
 function cap(action) {
@@ -3746,6 +3813,7 @@ function viewSettings() {
         <div class="inline" style="gap:6px;flex-wrap:wrap">
           ${S.d.me.dept ? `<span class="badge grey">${esc(S.d.me.dept)}</span>` : ''}
           ${S.d.me.email ? `<span class="badge grey">${esc(S.d.me.email)}</span>` : ''}
+          ${buildBadge()}
         </div>
         <div class="inline" style="gap:6px;flex-wrap:wrap;margin-top:10px">
           ${Object.entries(S.d.capabilities).filter(([, v]) => v).map(([a]) => `<span class="badge blue">${esc(actionLabel(a))}</span>`).join('') || '<span class="sub-line">View only — ask an admin for a department.</span>'}
@@ -6002,6 +6070,7 @@ window.renderBoot = function renderBoot(dom, snapshot) {
 
 async function boot() {
   paintTheme();
+  paintBuild();
   routeFromHash();
   wireAuthForms();
   wireAi();
