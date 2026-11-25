@@ -79,6 +79,9 @@ for (const [name, hash] of Object.entries(hashes)) {
 // Stamp the commit sha onto <body> so the on-screen build badge can show a
 // value that changes with every commit/deploy, not just when app.js changes.
 stamped = stamped.replace('<body>', `<body data-build="${version.sha}">`);
+// Keep the sidebar's build line in sync with this commit, so the version shown
+// there changes with every deploy instead of staying at a stale v1.2.
+stamped = stamped.replace('v1.2 · production build', `v${version.sha} · production build`);
 await writeFile('dist/public/index.html', stamped);
 await writeFile('dist/public/version.json', JSON.stringify(version, null, 2) + '\n');
 
