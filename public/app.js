@@ -597,12 +597,11 @@ const ICONS = {
   tag: '<path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9z"/><circle cx="8" cy="8" r="1.4"/>',
   note: '<path d="M20 4H8L4 8v12h16z"/><path d="M8 4v4H4"/><path d="M9 13h7M9 17h5"/>',
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
-  check: '<path d="m5 12 4 4L19 6"/>',
-  user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 21v-1a7 7 0 0 1 14 0v1"/>',
-  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
   // A paper plane. Used by the mail card; without it the badge rendered as an
   // empty square, because a missing key fell through to an empty <svg>.
   send: '<path d="M21.5 3.5L2.8 10.4c-.8.3-.8 1.4 0 1.7l6.1 2.1 2.1 6.1c.3.8 1.4.8 1.7 0z"/><path d="M8.9 12.2L21.5 3.5"/>',
+  // A tick inside a circle: the "Mark done" button on a stage row.
+  check: '<circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/>',
 };
 const MISSING_ICON = '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M10 10a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5"/><path d="M12 16.4h.01"/>';
 const icon = (name) => {
@@ -2000,7 +1999,7 @@ function openDrawer(id, silent) {
 
     <div class="card-head" style="margin-bottom:10px">
       <h3>Stages</h3>
-      <span class="hint ${o.live.daysOverdue > 0 ? 'is-overdue' : ''}">${o.live.daysOverdue > 0 ? `${o.live.daysOverdue} day(s) overdue at ${esc(o.live.stage)}` : 'On schedule'}</span>
+      <span class="hint">${o.live.daysOverdue > 0 ? `${o.live.daysOverdue} day(s) overdue at ${esc(o.live.stage)}` : 'On schedule'}</span>
     </div>
     <div class="stage-list">
       ${stages.map((m) => stageRowHtml(o, m, plan)).join('')}
@@ -2090,6 +2089,12 @@ async function loadNotes(orderId) {
   if (count) count.textContent = S.notes.rows ? S.notes.rows.length || '' : '';
 }
 
+/** "03 Dec 26" — the plan line keeps a two-digit day so dates line up. */
+function planTxt(d) {
+  const f = fmt(d);
+  return /^\d\s/.test(f) ? '0' + f : f;
+}
+
 function stageRowHtml(o, m, plan) {
   const actual = o.a ? o.a[m.key] : null;
   // The hand-over is due the moment the order is confirmed; every other stage
@@ -2105,26 +2110,25 @@ function stageRowHtml(o, m, plan) {
   const current = !actual && o.live.stageNo === m.no;
   return `<div class="stage-row ${actual ? 'done' : ''} ${current ? 'current' : ''}">
     <div class="stage-no">${actual ? '✓' : m.no === 0 ? '★' : m.no}</div>
-    <div>
+    <div class="stage-main">
       <div class="stage-name">${esc(m.actual)}</div>
       <div class="stage-meta">
-        <span>${esc(m.label)} · ${esc(m.dept)}</span>${asg.name ? '<span class="stage-assignee">' + icon('user') + esc(asg.name) + '</span>' : ''}
-        ${planned ? '<span class="plan-date">' + icon('calendar') + fmt(planned) + '</span>' : '<span class="stage-unplanned">Not planned</span>'}
-        ${stageCountdown(o, m.key)}
+        ${esc(m.label)} · ${esc(m.dept)}${planned ? ' · plan ' + planTxt(planned) : ' · not planned'}${asg.name ? ' · ' + esc(asg.name) : ''}${stageCountdown(o, m.key)}
       </div>
     </div>
     <div class="stage-act">
       ${actual
-        ? `<div class="stage-completion"><span class="badge green">${icon('check')} ${fmt(actual)}</span>${by.name ? `<small class="sub-line">by ${esc(by.name)}</small>` : ''}</div>${allowed ? `<button class="btn ghost small stage-undo" data-act="stage-clear" data-id="${esc(o.id)}" data-stage="${m.key}">Undo</button>` : ''}`
+        ? `<span class="done-date">✓ ${fmt(actual).toUpperCase()}</span>${by.name ? `<small class="stage-by">by ${esc(by.name)}</small>` : ''}${allowed ? `<button class="link-btn stage-undo" data-act="stage-clear" data-id="${esc(o.id)}" data-stage="${m.key}">Undo</button>` : ''}`
         : `<div class="stage-assign">
              ${allowed
-               ? `<select class="role-input" data-assign-stage="${m.key}" data-order="${esc(o.id)}">
+               ? `<select class="role-input stage-who" data-assign-stage="${m.key}" data-order="${esc(o.id)}">
                     <option value="" ${asg.sub ? '' : 'selected'}>Who works this?</option>
                     ${team.map((p) => `<option value="${esc(p.sub)}" ${asg.sub === p.sub ? 'selected' : ''}>${esc(p.name || p.email)}</option>`).join('')}
                   </select>`
                : (asg.name ? `<span class="sub-line">${esc(asg.name)}</span>` : `<span class="sub-line">${esc(m.dept)} only</span>`)}
              ${canDo
-               ? `<button class="btn small stage-done-btn" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}">${icon('check')}<span>Mark done</span></button>`
+               ? `<input type="date" class="stage-date-in" data-stage-input="${m.key}" value="${esc(S.d.today || '')}" title="Date this step was finished" aria-label="Date this step was finished" />
+                  <button class="btn small" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}"><span class="btn-ico">${icon('check')}</span>Mark done</button>`
                 : asg.name ? `<span class="sub-line">${esc(asg.name)} marks it</span>` : ''}
       </div>`}
     </div>
