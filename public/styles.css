@@ -716,12 +716,25 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-row.done .stage-no { background: var(--ok-soft); color: var(--ok-ink); border-color: var(--ok-line); }
 .stage-main { min-width: 0; }
 .stage-name { font-size: 13px; font-weight: 600; letter-spacing: -0.01em; }
+/**
+ * One line, always.
+ *
+ * The line used to wrap: a long "label · dept · plan date · person" broke after
+ * the plan date and left "· Suraj Chaudhari" and the countdown chip stranded on
+ * a second line, so every row was a different height and the panel looked
+ * ragged next to the tidy finished rows. The text now ends in an ellipsis and
+ * the countdown chip sits outside it, so the chip can never be cut off and
+ * every row is the same height.
+ */
 .stage-meta {
+  display: flex; align-items: center; min-width: 0;
   font-size: 11.5px; color: var(--text-3); margin-top: 3px; line-height: 1.45;
-  overflow-wrap: anywhere;
+}
+.stage-meta-txt {
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 /* the plan text no longer sits in a pill: it reads as part of the line */
-.stage-meta .cd { margin-left: 6px; }
+.stage-meta .cd { margin-left: 6px; flex: none; }
 .plan-date {
   display: inline; padding: 0; border: 0; background: none;
   font-size: inherit; font-weight: inherit; color: inherit; margin-left: 0;
@@ -745,6 +758,8 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   font-size: 10.5px; font-weight: 650; letter-spacing: .04em; white-space: nowrap;
 }
 .stage-by { font-size: 11px; color: var(--text-3); white-space: nowrap; }
+/* The row is one line tall in both states: number, name, meta, actions. */
+.stage-row .stage-act { flex: none; white-space: nowrap; }
 .stage-act .stage-undo {
   margin: 0; padding: 2px 4px; font-size: 12px; font-weight: 600;
   color: var(--text-2); background: none; border: 0; flex: none;
