@@ -610,6 +610,8 @@ const ICONS = {
   check: '<circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/>',
   calendar: '<rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/>',
   user: '<circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/>',
+  // The chevron on every picker, so a closed control reads as a list.
+  chevron: '<path d="M6 9.5l6 6 6-6"/>',
   // Show / hide what is being typed in a password field.
   eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.7"/>',
   eyeOff: '<path d="M4 4l16 16"/><path d="M9.5 5.8A9.9 9.9 0 0 1 12 5.5c6.4 0 10 6.5 10 6.5a17 17 0 0 1-3.4 4.2"/><path d="M6.3 8.1A17 17 0 0 0 2 12s3.6 6.5 10 6.5c1.2 0 2.3-.2 3.3-.6"/><path d="M10.1 10.3a2.7 2.7 0 0 0 3.7 3.7"/>',
@@ -2365,8 +2367,11 @@ function openDrawer(id, silent) {
         ? `<span class="badge amber">${o.live.daysOverdue} day(s) overdue at ${esc(o.live.stage)}</span>`
         : `<span class="badge green">On schedule</span>`}
     </div>
-    <div class="stage-list">
-      ${stages.map((m) => stageRowHtml(o, m, plan)).join('')}
+    <div class="stage-wrap">
+      ${stageHeadHtml()}
+      <div class="stage-list">
+        ${stages.map((m) => stageRowHtml(o, m, plan)).join('')}
+      </div>
     </div>
 
     <div class="card-head" style="margin:22px 0 10px">
@@ -2454,55 +2459,57 @@ async function loadNotes(orderId) {
 }
 
 /**
- * The date picked on a stage row, kept outside the DOM.
- *
- * The row is rebuilt by every poll (now every 7s), and the markup always wrote
- * "today" into the field — so a date chosen for a step was silently put back to
- * today a few seconds later, and "Mark done" then saved the wrong day. The pick
- * lives here until the write goes through.
+ * The column names above the rows. Written once, so the header and the rows can
+ * never drift apart.
  */
-const STAGE_DATE = new Map();
-
-function stageDateKey(orderId, stage) {
-  return `${orderId}\u0000${stage}`;
+function stageHeadHtml() {
+  return `<div class="stage-head">
+    <span>Stage</span><span>Team</span><span>Planned date</span>
+    <span>Done date</span><span>Assigned to</span><span>Action</span>
+  </div>`;
 }
 
 /**
- * The date in the box.
+ * Who works this step — a picker drawn by us rather than a native <select>.
  *
- * It starts on the day the step was **planned** for, because that is the day the
- * team is working to — and the plan date is no longer printed in the line above
- * it, so this box is where it is read. A date the person actually picked always
- * wins, and the last fallback is today (an order with no planner date yet).
+ * The native menu cannot be rounded, cannot show an avatar and drops a grey
+ * system list over a dark panel, so the closed control and the list are both
+ * ours. The value is applied on choose, exactly like the old select did.
  */
-function stageDateFor(orderId, stage, planned) {
-  return STAGE_DATE.get(stageDateKey(orderId, stage)) || planned || S.d.today || '';
-}
-
-function rememberStageDate(orderId, stage, value) {
-  if (!orderId || !stage) return;
-  if (!value) STAGE_DATE.delete(stageDateKey(orderId, stage));
-  else STAGE_DATE.set(stageDateKey(orderId, stage), value);
-}
-
-/** "03 Dec 26" — the plan line keeps a two-digit day so dates line up. */
-function planTxt(d) {
-  const f = fmt(d);
-  return /^\d\s/.test(f) ? '0' + f : f;
+function stagePickHtml(o, m, team, asg) {
+  const name = asg.name || '';
+  const attr = `data-order="${esc(o.id)}" data-stage="${m.key}"`;
+  return `<div class="pick">
+    <button type="button" class="pick-btn${name ? ' set' : ''}" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="Who works this step">
+      ${name ? `<span class="avatar xs">${esc(initials(name))}</span>` : icon('user')}
+      <span class="pick-lbl">${esc(name || 'Who works this?')}</span>
+      ${icon('chevron')}
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      <button type="button" class="pick-opt${asg.sub ? '' : ' on'}" role="option"
+        aria-selected="${asg.sub ? 'false' : 'true'}" data-act="assign-set" ${attr} data-sub="">
+        ${icon('user')}<span>Nobody yet</span>
+      </button>
+      ${team.map((p) => `
+        <button type="button" class="pick-opt${asg.sub === p.sub ? ' on' : ''}" role="option"
+          aria-selected="${asg.sub === p.sub ? 'true' : 'false'}" data-act="assign-set" ${attr} data-sub="${esc(p.sub)}">
+          <span class="avatar xs">${esc(initials(p.name, p.email))}</span><span>${esc(p.name || p.email)}</span>
+        </button>`).join('')}
+      ${team.length ? '' : '<span class="pick-empty">Nobody in this team yet</span>'}
+    </div>
+  </div>`;
 }
 
 /**
- * One stage, one line.
+ * One stage, one row of the little table.
  *
- * Every row states the same three things in the same places, so the eye can run
- * down the panel instead of reading it:
+ *   STAGE            TEAM       PLANNED   DONE      ASSIGNED TO      ACTION
+ *   (3) Drawing ok   Design     27 Nov    04 Dec    (RD) Rushi…      Mark done
  *
- *   [number]  name + what it is        [planned day]  [what happened]
- *
- * A pending row's day box is the day that will be saved when the step is marked
- * done — it starts on the planned day and the person can move it. A finished row
- * keeps the planned day as plain text beside the day it was signed off, the
- * initials of whoever signed it, and an Undo.
+ * Every cell is always there, even when it is empty, so the columns line up all
+ * the way down. The planned date is read-only on purpose: the plan is the
+ * promise made to the customer, not a value to nudge while closing a step.
  */
 function stageRowHtml(o, m, plan) {
   const actual = o.a ? o.a[m.key] : null;
@@ -2521,42 +2528,41 @@ function stageRowHtml(o, m, plan) {
   // never repeats — the plan model gave two steps the same one.
   const seq = (S.d.meta.stages.findIndex((s) => s.key === m.key) + 1) || m.no;
 
-  const picked = stageDateFor(o.id, m.key, planned);
-  const dayCell = actual
-    ? `<span class="plan-chip static">${icon('calendar')}<span class="plan-txt">${esc(planned ? fmt(planned) : 'not planned')}</span></span>`
-    : `<label class="plan-chip${canDo ? '' : ' static'}" title="Date this step was finished">
-         ${icon('calendar')}<span class="plan-txt">${esc(fmt(picked))}</span>
-         ${canDo ? `<input type="date" class="plan-in" data-stage-input="${m.key}" data-stage-order="${esc(o.id)}" value="${esc(picked)}" aria-label="Date this step was finished" />` : ''}
-       </label>`;
+  const planCell = `<span class="date-chip">${icon('calendar')}<span class="date-txt">${esc(planned ? fmt(planned) : '—')}</span></span>`;
+  const doneCell = actual
+    ? `<span class="date-chip ok">${icon('check')}<span class="date-txt">${esc(fmt(actual))}</span></span>`
+    : '<span class="date-none">—</span>';
 
-  const right = actual
-    ? `<span class="done-date">✓ ${fmt(actual)}</span>
-       ${by.name ? `<span class="stage-by" title="${esc(by.name)}"><span class="avatar xs">${esc(initials(by.name))}</span><span class="stage-by-name">${esc(by.name)}</span></span>` : ''}
-       ${allowed ? `<button class="link-btn stage-undo" data-act="stage-clear" data-id="${esc(o.id)}" data-stage="${m.key}">Undo</button>` : ''}`
-    : `<div class="stage-assign">
-         ${allowed
-           ? `<span class="who-wrap">${icon('user')}<select class="role-input stage-who" data-assign-stage="${m.key}" data-order="${esc(o.id)}">
-                <option value="" ${asg.sub ? '' : 'selected'}>Who works this?</option>
-                ${team.map((p) => `<option value="${esc(p.sub)}" ${asg.sub === p.sub ? 'selected' : ''}>${esc(p.name || p.email)}</option>`).join('')}
-              </select></span>`
-           : (asg.name ? `<span class="sub-line">${esc(asg.name)}</span>` : `<span class="sub-line">${esc(m.dept)} only</span>`)}
-         ${canDo
-           ? `<button class="btn small stage-done" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}"><span class="btn-ico">${icon('check')}</span>Mark done</button>`
-           : asg.name ? `<span class="sub-line">${esc(asg.name)} marks it</span>` : ''}
-       </div>`;
+  // On a finished step the name that matters is the one who signed it off; on an
+  // open one it is the person it is sitting with.
+  const who = actual ? by.name || asg.name || '' : asg.name || '';
+  const asgCell = allowed && !actual
+    ? stagePickHtml(o, m, team, asg)
+    : who
+      ? `<span class="who-line" title="${esc(who)}"><span class="avatar xs">${esc(initials(who))}</span><span class="who-name">${esc(who)}</span></span>`
+      : `<span class="who-line muted">${esc(m.dept)} only</span>`;
+
+  const actCell = actual
+    ? allowed
+      ? `<button type="button" class="stage-btn" data-act="stage-clear" data-id="${esc(o.id)}" data-stage="${m.key}">Undo</button>`
+      : '<span class="date-none">—</span>'
+    : canDo
+      ? `<button type="button" class="stage-btn ok" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}">${icon('check')}Mark done</button>`
+      : `<span class="date-none" title="${esc(asg.name ? asg.name + ' marks this one' : m.dept + ' team')}">—</span>`;
 
   return `<div class="stage-row ${actual ? 'done' : ''} ${current ? 'current' : ''}">
-    <div class="stage-no">${actual ? '✓' : esc(String(seq))}</div>
-    <div class="stage-main">
-      <div class="stage-name">${esc(m.actual)}</div>
-      <div class="stage-meta">
-        <span class="stage-meta-txt">${esc(m.label)}</span>
-        <span class="stage-dept">${esc(m.dept)}</span>
-        ${asg.name ? `<span class="stage-meta-txt">· ${esc(asg.name)}</span>` : ''}${stageCountdown(o, m.key)}
-      </div>
+    <div class="stage-cell">
+      <span class="stage-no">${actual ? icon('check') : esc(String(seq))}</span>
+      <span class="stage-text">
+        <span class="stage-name">${esc(m.actual)}</span>
+        <span class="stage-meta"><span class="stage-meta-txt">${esc(m.label)}</span>${stageCountdown(o, m.key)}</span>
+      </span>
     </div>
-    <div class="stage-day">${dayCell}</div>
-    <div class="stage-act">${right}</div>
+    <div class="stage-team" title="${esc(m.dept)}">${esc(m.dept)}</div>
+    <div class="stage-plan">${planCell}</div>
+    <div class="stage-done-cell">${doneCell}</div>
+    <div class="stage-who">${asgCell}</div>
+    <div class="stage-act">${actCell}</div>
   </div>`;
 }
 
@@ -2577,6 +2583,17 @@ function stageCountdown(o, key) {
   if (d < 0) return `<span class="cd late">${Math.abs(d)}d late</span>`;
   if (d === 0) return '<span class="cd today">due today</span>';
   return `<span class="cd">${d}d left</span>`;
+}
+
+/** Shut every open picker. Cheap enough to call on any click. */
+function closePicks() {
+  $$('.pick.open').forEach((wrap) => {
+    wrap.classList.remove('open');
+    const menu = wrap.querySelector('.pick-menu');
+    if (menu) menu.hidden = true;
+    const btn = wrap.querySelector('.pick-btn');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  });
 }
 
 function closeDrawer() {
@@ -4964,20 +4981,45 @@ const ACTIONS = {
   'stage-set': async (el) => {
     const id = el.dataset.id;
     const stage = el.dataset.stage;
-    const input = $(`[data-stage-input="${stage}"]`, $('#drawer'));
-    // An empty date is "no date", which the API reads as *reopen this step*.
-    // Clicking "Mark done" with the field cleared must never undo the work, so
-    // an empty field means today.
-    const date = (input && input.value) ? input.value : S.d.today;
+    // The planned date is read-only and there is no second date box: the day a
+    // step is signed off is the day the button is pressed.
+    const date = S.d.today;
     el.disabled = true;
     const preview = optimistic(() => { previewStage(id, stage, date); });
     try {
       const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/${stage}`, 'POST', { date });
       preview.commit();
-      rememberStageDate(id, stage, null);
       apply(res); render();
       toast(`Stage marked done on ${fmt(date)}`, 'ok');
     } catch (e) { preview.rollback(); toast(e.message, 'err'); el.disabled = false; }
+  },
+  // The picker is drawn by us, so opening and closing it is ours to handle too.
+  'pick-open': (el) => {
+    const wrap = el.closest('.pick');
+    if (!wrap) return;
+    const wasOpen = wrap.classList.contains('open');
+    closePicks();
+    if (wasOpen) return;
+    wrap.classList.add('open');
+    const menu = wrap.querySelector('.pick-menu');
+    if (menu) menu.hidden = false;
+    el.setAttribute('aria-expanded', 'true');
+  },
+  'assign-set': async (el) => {
+    const { order, stage, sub } = el.dataset;
+    closePicks();
+    try {
+      const res = await api(
+        `/api/orders/${encodeURIComponent(order)}/stages/${encodeURIComponent(stage)}/assign`,
+        'POST',
+        { sub: sub || null },
+      );
+      apply(res); render(); if (S.open === order) openDrawer(order, true);
+      toast(sub ? 'Stage assigned' : 'Assignment cleared', 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+      if (S.open) openDrawer(S.open, true);
+    }
   },
   'stage-clear': async (el) => {
     const id = el.dataset.id;
@@ -5476,8 +5518,13 @@ document.addEventListener('focusin', (ev) => {
 });
 
 document.addEventListener('click', (ev) => {
+  if (!ev.target.closest('.pick')) closePicks();
   if (ev.target.closest('.popover') || ev.target.closest('[data-act="notif"]') || ev.target.closest('[data-act="account"]')) return;
   closePanels();
+});
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') closePicks();
 });
 
 document.addEventListener('change', async (ev) => {
@@ -5563,16 +5610,6 @@ document.addEventListener('change', async (ev) => {
  * save instead of a stale label that only catches up after a reload. */
 document.addEventListener('change', (ev) => {
   const t = ev.target;
-  // Remember the date picked on a stage row, so the next repaint (a poll, a
-  // toast, anything) does not put it back to today under the pointer.
-  if (t.getAttribute && t.getAttribute('data-stage-input')) {
-    rememberStageDate(t.getAttribute('data-stage-order'), t.getAttribute('data-stage-input'), t.value);
-    // The box is a native input sitting invisibly on top of a printed chip, so
-    // the chip has to be told what was picked — otherwise the person chooses a
-    // day and nothing on screen moves until the next repaint.
-    const chip = t.parentElement && t.parentElement.querySelector('.plan-txt');
-    if (chip && t.value) chip.textContent = fmt(t.value);
-  }
   if (t.getAttribute && t.getAttribute('data-mail-person')) {
     refreshMailPeopleCount();
   }

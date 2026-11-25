@@ -113,33 +113,24 @@ const toastText = q('#toasts')?.textContent || '';
 ok(/created/i.test(toastText), 'the order was created', toastText.trim().slice(0, 40));
 ok(submit.disabled === false || !submit.isConnected, 'the button was re-armed afterwards');
 
-/* ── 2. the picked date survives a repaint ──────────────────── */
-console.log('a picked date is not thrown away by the next repaint');
+/* ── 2. the plan is printed, and it cannot be edited ────────── */
+console.log('the planned day is printed and cannot be changed on the row');
 window.location.hash = '#/orders';
 await sleep(50);
-const row = q('[data-order-open], [data-open-order], .order-row, tbody tr');
 const openBtn = q('[data-act="open-order"]') || q('[data-open]');
 if (openBtn) openBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 await sleep(150);
-const dateIn = qa('[data-stage-input]').find((i) => i.getAttribute('data-stage-input') === 'mat');
-ok(!!dateIn, 'the material row has a date field');
-if (dateIn) {
-  dateIn.value = '2026-11-21';
-  dateIn.dispatchEvent(new window.Event('change', { bubbles: true }));
-  window.eval('render()');
-  await sleep(40);
-  const again = qa('[data-stage-input]').find((i) => i.getAttribute('data-stage-input') === 'mat');
-  ok(again?.value === '2026-11-21', 'the row still shows the day that was picked', again?.value);
-}
+const planChip = qa('.stage-plan .date-chip');
+ok(planChip.length > 0, 'the planned day is shown as a chip');
+ok(qa('[data-stage-input]').length === 0, 'no stage row offers a date field');
+ok(qa('.stage-plan input').length === 0, 'the planned day is not editable');
+ok(qa('.stage-plan label, .stage-plan button').length === 0, 'the planned day is not clickable');
 
-/* ── 3. an empty date must not reopen the step ─────────────── */
-console.log('an empty date field means today, never "reopen"');
+/* ── 3. mark done writes today, never an empty date ─────────── */
+console.log('mark done writes today, never an empty date');
 const markBtn = qa('[data-act="stage-set"]').find((b) => b.getAttribute('data-stage') === 'mat');
 ok(!!markBtn, 'the mark-done button is there');
-if (markBtn && dateIn) {
-  const now = qa('[data-stage-input]').find((i) => i.getAttribute('data-stage-input') === 'mat');
-  now.value = '';
-  now.dispatchEvent(new window.Event('change', { bubbles: true }));
+if (markBtn) {
   markBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await sleep(400);
   const last = posted[posted.length - 1];

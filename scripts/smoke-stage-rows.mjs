@@ -1,6 +1,11 @@
 /**
- * Exercise stageRowHtml with realistic plan data so markup regressions and
+ * Exercise the stage table with realistic plan data so markup regressions and
  * missing inline icons are caught before they reach production.
+ *
+ * The row is a small table now — header, then six cells on every row — so the
+ * things worth guarding are the ones that make it a table and not a pile:
+ * the header exists and names all six columns, every row carries all six cells,
+ * the planned date is read-only, and the picker is ours (not a native select).
  */
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
@@ -21,7 +26,11 @@ const result = window.eval(`(() => {
   cap = () => true;
   S.d = {
     me: { sub: 'me', role: 'owner' },
-    deptPeople: [{ dept: 'Design', sub: 'designer', name: 'R. Designer' }],
+    today: '2026-11-25',
+    deptPeople: [
+      { dept: 'Design', sub: 'designer', name: 'R. Designer' },
+      { dept: 'Design', sub: 'other', name: 'P. Other' },
+    ],
     meta: { stages: [{ key: 'des', no: 1 }] },
   };
   const order = {
@@ -33,60 +42,109 @@ const result = window.eval(`(() => {
   };
   const stage = { key: 'des', no: 1, actual: 'Design done', label: 'Design & BOM', dept: 'Design' };
   const html = stageRowHtml(order, stage, { des: '2026-12-03' });
+  const head = stageHeadHtml();
   order.a.des = '2026-11-24';
   order.verif = { des: { sub: 'checker', name: 'R. Checker' } };
   const completed = stageRowHtml(order, stage, { des: '2026-12-03' });
   cap = original;
-  return { html, completed };
+  return { html, head, completed };
 })()`);
 
-const host = window.document.createElement('div');
-host.innerHTML = result.html;
+const box = (html) => {
+  const el = window.document.createElement('div');
+  el.innerHTML = html;
+  return el;
+};
+
 const problems = [];
-if (host.querySelector('.stage-row')?.classList.contains('current') !== true) problems.push('current stage is not highlighted');
-if (!host.querySelector('.stage-meta')?.textContent.includes('R. Designer')) problems.push('assignee label missing');
-/* The plan date lives in the date box for a pending step, not in the line above
-   it: the box is where the day is read, and printing it twice made the line
-   wrap. A finished step has no box, so there the plan stays in the line — that
-   is what makes plan-vs-actual readable. */
-/* The planned day is printed in its own chip and the invisible date input over
-   it starts on that same day — a date the person picks replaces it. */
-const chip = host.querySelector('.stage-day .plan-chip .plan-txt');
-if (!chip) problems.push('planned-day chip missing');
-else if (!/03 Dec 26/.test(chip.textContent)) problems.push('chip does not show the planned date (' + chip.textContent + ')');
-const dateIn = host.querySelector('.stage-day input[type=date]');
-if (!dateIn) problems.push('date box missing for a pending stage');
-else if (dateIn.value !== '2026-12-03') problems.push('date box does not start on the planned date (' + dateIn.value + ')');
-if (host.querySelector('.stage-meta')?.textContent.includes('plan')) problems.push('planned date is printed twice');
-if (host.querySelector('.stage-day .plan-chip')?.classList.contains('static')) problems.push('a pending stage must stay pickable');
-if (!host.querySelector('.stage-meta .stage-dept')) problems.push('department is not shown as a label');
-// The label is a drawn box: it must sit beside the ellipsised sentence, never
-// inside it, or a long label clips the box and the border ends mid-word.
-if (host.querySelector('.stage-meta-txt .stage-dept')) problems.push('department label sits inside the ellipsised text and can be clipped');
-if (!host.querySelector('.stage-act .btn.stage-done')) problems.push('Mark done is not the emphasised button');
-if (!host.querySelector('.stage-assign select[data-assign-stage="des"]')) problems.push('assignee selector missing');
-const done = host.querySelector('.stage-act .btn');
-if (!done || !done.querySelector('svg') || !done.textContent.includes('Mark done')) problems.push('Mark done control markup incomplete');
+
+/* ── the header ─────────────────────────────────────────────── */
+const headHost = box(result.head);
+const head = headHost.querySelector('.stage-head');
+if (!head) problems.push('column header row missing');
+else {
+  const labels = Array.from(head.querySelectorAll('span')).map((s) => s.textContent.trim().toLowerCase());
+  const want = ['stage', 'team', 'planned date', 'done date', 'assigned to', 'action'];
+  if (labels.length !== 6) problems.push('header has ' + labels.length + ' columns, expected 6');
+  want.forEach((w, i) => { if (labels[i] !== w) problems.push(`header column ${i + 1} is "${labels[i]}", expected "${w}"`); });
+}
+
+/* ── a pending stage ────────────────────────────────────────── */
+const host = box(result.html);
+const row = host.querySelector('.stage-row');
+if (!row) problems.push('no stage row rendered');
+if (!row.classList.contains('current')) problems.push('current stage is not highlighted');
+const cells = ['.stage-cell', '.stage-team', '.stage-plan', '.stage-done-cell', '.stage-who', '.stage-act'];
+cells.forEach((c) => { if (!row.querySelector(c)) problems.push('pending row is missing its ' + c + ' cell'); });
+
+const chip = row.querySelector('.stage-plan .date-chip .date-txt');
+if (!chip) problems.push('planned-date chip missing');
+else if (!/03 Dec 26/.test(chip.textContent)) problems.push('planned chip does not show the plan (' + chip.textContent + ')');
+// The plan is the promise to the customer; nothing on the row may change it.
+if (row.querySelector('.stage-plan input')) problems.push('the planned date still carries a date input');
+if (row.querySelector('.stage-plan button, .stage-plan label')) problems.push('the planned date is still clickable');
+if (row.querySelector('.stage-plan .date-chip')?.getAttribute('contenteditable')) problems.push('planned date is editable');
+
+if (!/Design/.test(row.querySelector('.stage-team')?.textContent || '')) problems.push('team column is empty');
+if (!row.querySelector('.stage-done-cell .date-none')) problems.push('an open step should show a dash for the done date');
+
+if (!row.querySelector('.stage-who .pick')) problems.push('assignee picker missing');
+if (row.querySelector('.stage-who select')) problems.push('the picker is still a native select (it cannot be rounded)');
+const pickBtn = row.querySelector('.stage-who .pick-btn');
+if (!pickBtn) problems.push('picker button missing');
+else {
+  if (!pickBtn.querySelector('svg')) problems.push('picker button has no chevron/user icon');
+  if (!/R\. Designer/.test(pickBtn.textContent)) problems.push('picker does not show the current person');
+  if (pickBtn.getAttribute('aria-haspopup') !== 'listbox') problems.push('picker does not advertise itself as a list');
+}
+const menu = row.querySelector('.stage-who .pick-menu');
+if (!menu) problems.push('picker list missing');
+else {
+  if (!menu.hasAttribute('hidden')) problems.push('picker list should start closed');
+  const opts = Array.from(menu.querySelectorAll('.pick-opt'));
+  if (opts.length !== 3) problems.push('picker should offer clear + 2 people, got ' + opts.length);
+  opts.forEach((o) => {
+    if (o.dataset.act !== 'assign-set') problems.push('picker option does not carry assign-set');
+    if (!o.dataset.order || !o.dataset.stage) problems.push('picker option does not say which order/stage');
+  });
+  if (!opts.some((o) => o.dataset.sub === '')) problems.push('picker cannot clear the assignment');
+}
+
+const doneBtn = row.querySelector('.stage-act .stage-btn');
+if (!doneBtn) problems.push('Mark done control missing');
+else {
+  if (!doneBtn.classList.contains('ok')) problems.push('Mark done is not in the green style');
+  if (!doneBtn.querySelector('svg')) problems.push('Mark done has no icon');
+  if (!/Mark done/.test(doneBtn.textContent)) problems.push('Mark done label missing');
+  if (doneBtn.dataset.act !== 'stage-set') problems.push('Mark done does not set the stage');
+}
 if (host.querySelectorAll('.stage-row').length !== 1) problems.push('expected exactly one stage row');
-const completedHost = window.document.createElement('div');
-completedHost.innerHTML = result.completed;
-if (!completedHost.querySelector('.stage-row.done .done-date')) problems.push('completed date/check markup missing');
-const doneChip = completedHost.querySelector('.stage-row.done .plan-chip');
-if (!doneChip) problems.push('a finished step should still show the planned day (plan vs actual)');
-else if (!doneChip.classList.contains('static')) problems.push('the planned day on a finished step must not be editable');
-else if (!/03 Dec 26/.test(doneChip.textContent)) problems.push('finished plan chip is empty (' + doneChip.textContent + ')');
-if (completedHost.querySelector('input[type=date]')) problems.push('a finished step must not offer a date box');
-const av = completedHost.querySelector('.stage-by .avatar.xs');
+if (!/Design & BOM/.test(row.querySelector('.stage-meta')?.textContent || '')) problems.push('stage label missing under the name');
+
+/* ── a finished stage ───────────────────────────────────────── */
+const doneHost = box(result.completed);
+const doneRow = doneHost.querySelector('.stage-row.done');
+if (!doneRow) problems.push('done row is not marked done');
+if (!doneRow.querySelector('.stage-no svg')) problems.push('a finished step should show a tick, not a number');
+const doneChip = doneRow.querySelector('.stage-done-cell .date-chip.ok');
+if (!doneChip) problems.push('done-date chip missing');
+else if (!/24 Nov 26/.test(doneChip.textContent)) problems.push('done chip shows the wrong day (' + doneChip.textContent + ')');
+const planChip = doneRow.querySelector('.stage-plan .date-chip');
+if (!planChip) problems.push('a finished step should still show the planned day (plan vs actual)');
+else if (!/03 Dec 26/.test(planChip.textContent)) problems.push('finished plan chip is empty (' + planChip.textContent + ')');
+if (doneRow.querySelector('.stage-who .pick')) problems.push('a finished step must not offer the picker');
+const av = doneRow.querySelector('.stage-who .avatar.xs');
 if (!av) problems.push('initials of whoever signed it off are missing');
 else if (av.textContent.trim() !== 'RC') problems.push('initials are not from the signer (' + av.textContent.trim() + ')');
-if (!/R\. Checker/.test(completedHost.querySelector('.stage-by')?.textContent || '')) problems.push('signer name missing beside the initials');
-if (!completedHost.querySelector('.stage-by .stage-by-name')) problems.push('signer name is not wrapped for ellipsis');
-if (!/Undo/.test(completedHost.querySelector('.stage-undo')?.textContent || '')) problems.push('undo control missing');
-if (!completedHost.querySelector('.stage-row.done .stage-undo')) problems.push('undo control missing for a completed stage');
+if (!/R\. Checker/.test(doneRow.querySelector('.stage-who')?.textContent || '')) problems.push('signer name missing beside the initials');
+const undo = doneRow.querySelector('.stage-act .stage-btn');
+if (!/Undo/.test(undo?.textContent || '')) problems.push('undo control missing');
+else if (undo.dataset.act !== 'stage-clear') problems.push('undo does not clear the stage');
+
 if (problems.length) {
   console.error('FAIL — stage row smoke test:');
   problems.forEach((problem) => console.error('  • ' + problem));
   process.exit(1);
 }
-console.log('ok — stage row renders plan, assignee, current status and working controls');
+console.log('ok — stage table renders header, plan, done, picker and actions');
 process.exit(0);
