@@ -95,6 +95,7 @@ import {
   getAttachment,
   deleteAttachment,
   reviewAttachment,
+  recordDrawing,
   departmentOf,
   listSavedViews,
   createSavedView,
@@ -139,6 +140,7 @@ import {
   type User,
 } from './db';
 import { inspectFile } from './files';
+import { checkDrawing, checkAttachment, type PageText } from './drawing';
 
 export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -3082,7 +3084,12 @@ async function withReviewRights(db: D1Database, rows: any[], u: User, caps: Reco
     out.push({
       ...r,
       checker: dept,
-      can_review: !!caps.approve || (!!dept && dept === departmentOf(u)),
+      // A file whose weight/grade is missing, or that failed the drawing check,
+      // is not the next team's to accept: nothing to accept yet.
+      can_review: (r.status === 'verified' || r.status === 'approved' || r.status === 'rejected')
+        && (!!caps.approve || (!!dept && dept === departmentOf(u))),
+      // Weight/grade are the uploader's to fill (or an admin's, to unblock).
+      can_fill: r.uploaded_by === u.sub || !!caps.delete,
     });
   }
   return out;
@@ -3209,6 +3216,89 @@ app.get('/api/attachments/:id/file', async (c) => {
 });
 
 /**
+ * The designer's step, and the drawing check.
+ *
+ * The file is already stored by the time this arrives — the flow the shop asked
+ * for is: attach, then fill the weight and grade, then Verify & upload. The
+ * browser read the PDF's text (pdf.js, lazily, only for PDFs) and sends the
+ * items here, so the judging happens on the server: the same report is what the
+ * reviewer later sees, and it is stored, not recomputed.
+ *
+ * Status after this call:
+ *   check_failed    — the drawing check found something that must be fixed
+ *   verified        — the paperwork is complete and the check passed; the next
+ *                     department can accept the file
+ */
+app.post('/api/attachments/:id/verify', async (c) => {
+  const u: User = c.get('user');
+  const caps = c.get('caps') as Record<string, boolean>;
+  const row = await getAttachment(c.env.DB, c.req.param('id'));
+  if (!row) return c.json({ error: 'not_found' }, 404);
+  if (row.uploaded_by !== u.sub && !caps.delete) {
+    return c.json({ error: 'forbidden', message: 'Only the uploader or an admin can fill in these details' }, 403);
+  }
+
+  const body = await jsonBody(c);
+  const weightRaw = Number(body.weightKg);
+  const weightKg = Number.isFinite(weightRaw) && weightRaw > 0 ? Math.round(weightRaw * 100) / 100 : null;
+  if (weightKg !== null && weightKg > 1e6) {
+    return c.json({ error: 'bad_request', message: 'That weight is not believable.' }, 400);
+  }
+  const grade = str(body.grade, 40);
+
+  // The analysis is untrusted input: it is capped before it reaches the rules.
+  const pages: PageText[] = [];
+  if (Array.isArray(body.pages)) {
+    for (const p of body.pages.slice(0, 8)) {
+      if (!p || typeof p !== 'object') continue;
+      const w = Number(p.w);
+      const h = Number(p.h);
+      const items = Array.isArray(p.items) ? p.items.slice(0, 4000) : [];
+      pages.push({
+        w: Number.isFinite(w) ? w : 0,
+        h: Number.isFinite(h) ? h : 0,
+        items: items
+          .filter((it: any) => it && Number.isFinite(Number(it.x)) && Number.isFinite(Number(it.y)))
+          .map((it: any) => ({
+            x: Number(it.x), y: Number(it.y), t: String(it.t ?? '').slice(0, 200),
+          })),
+      });
+    }
+  }
+
+  // A drawing is read and judged; a PO or a photo has no title block, so only the
+  // two numbers are judged there rather than failing a file for having no BOM.
+  const isPdf = /pdf/i.test(String(row.mime || '')) || /\.pdf$/i.test(String(row.filename || ''));
+  const report = isPdf
+    ? checkDrawing(pages, { weightKg, grade })
+    : checkAttachment({ weightKg, grade });
+  const status = report.fails > 0 ? 'check_failed' : 'verified';
+  await recordDrawing(c.env.DB, row.id, {
+    weightKg,
+    grade,
+    drawingNo: str(body.drawingNo, 60) || report.meta.drawingNo,
+    rev: str(body.rev, 12) || report.meta.rev,
+    checkJson: JSON.stringify(report),
+    fails: report.fails,
+    warns: report.warns,
+    status,
+    by: u.sub,
+  });
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'attachment', row.order_id || row.customer_id,
+    'file_checked', `${row.filename}: ${report.fails} problem(s), ${report.warns} warning(s)`
+      + `${weightKg ? ', ' + weightKg + ' kg' : ''}${grade ? ', ' + grade : ''}`);
+
+  const rows = await listAttachments(c.env.DB, row.order_id ? { orderId: row.order_id } : { customerId: row.customer_id || '' });
+  return c.json({
+    ok: true,
+    status,
+    report,
+    attachments: await withReviewRights(c.env.DB, rows, u, caps),
+    ...await receipt(c),
+  });
+});
+
+/**
  * The human half of the check.
  *
  * The Worker already read the bytes; what it cannot judge is whether this is the
@@ -3226,6 +3316,17 @@ app.post('/api/attachments/:id/review', async (c) => {
   const verdict = body.ok === false || body.verdict === 'rejected' ? 'rejected' : 'approved';
   const note = str(body.note, 300);
 
+  if (row.status === 'details_pending' || row.status === 'check_failed') {
+    return c.json(
+      {
+        error: 'not_ready',
+        message: row.status === 'details_pending'
+          ? 'Weight aur grade pehle bharo — tab hi ye file accept ho sakti hai.'
+          : 'Is file me check fail hua hai — pehle wo theek karo, phir accept karo.',
+      },
+      409,
+    );
+  }
   const nextDept = row.order_id ? await nextDeptForOrder(c.env.DB, row.order_id) : null;
   const inDept = !!nextDept && departmentOf(u) === nextDept;
   if (!caps.approve && !inDept) {

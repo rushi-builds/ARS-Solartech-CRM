@@ -1877,6 +1877,16 @@ function fileState(f) {
       line: `${f.review_note || 'Not the right file'} — ${who}${on ? ' · ' + on : ''}`,
     };
   }
+  if (s === 'details_pending') {
+    return { tone: 'amber', label: 'Details pending', line: 'Weight aur grade bharo — phir drawing check chalega' };
+  }
+  if (s === 'check_failed') {
+    return {
+      tone: 'red',
+      label: `Check failed${f.check_fails ? ' — ' + f.check_fails : ''}`,
+      line: 'Neeche report dekho, theek karke dobara upload karo',
+    };
+  }
   return {
     tone: 'amber',
     label: 'Check pending',
@@ -1884,6 +1894,146 @@ function fileState(f) {
       ? `The file itself is fine — ${f.checker} still has to accept it`
       : 'The file itself is fine — a team member still has to accept it',
   };
+}
+
+/**
+ * The drawing check's report, folded away behind a summary.
+ *
+ * Only failures are worth opening for, but warnings are what stops the same
+ * mistake next month ("title alag hai", "BOM me 4 lines ek hi material"), so
+ * both are listed and the passes are counted, not printed.
+ */
+function fileReportHtml(f) {
+  if (!f.check_json) return '';
+  let rep;
+  try { rep = JSON.parse(f.check_json); } catch { return ''; }
+  const checks = Array.isArray(rep && rep.checks) ? rep.checks : [];
+  if (!checks.length) return '';
+  const fails = checks.filter((c) => c.level === 'fail');
+  const warns = checks.filter((c) => c.level === 'warn');
+  const passes = checks.length - fails.length - warns.length;
+  const head = [
+    fails.length ? `${fails.length} problem` : '',
+    warns.length ? `${warns.length} warning` : '',
+    `${passes} passed`,
+  ].filter(Boolean).join(' · ');
+  const row = (c) => `<li class="${c.level}"><b>${esc(c.title)}</b>${c.detail ? `<span>${esc(c.detail)}</span>` : ''}</li>`;
+  return `<details class="file-report">
+    <summary>${esc(head)}</summary>
+    <ul>${[...fails, ...warns].map(row).join('')}</ul>
+    ${f.drawing_no || f.rev ? `<small>${esc(f.drawing_no || 'no drawing no.')}${f.rev ? ' · ' + esc(f.rev) : ''}${f.weight_kg ? ' · ' + esc(String(f.weight_kg)) + ' kg' : ''}${f.grade ? ' · ' + esc(f.grade) : ''}</small>` : ''}
+  </details>`;
+}
+
+/* ── reading the PDF ─────────────────────────────────────────────
+   A CAD export carries the title block and the BOM as text, so the drawing can
+   be read instead of photographed. pdf.js is 1.7 MB, so it is fetched only when
+   a PDF is actually attached — the rest of the app never pays for it.
+
+   The reading happens here, in the browser, because the Worker has no PDF
+   engine; the judging happens on the server (src/drawing.ts), so the report the
+   reviewer sees is the one the server produced. */
+const PDFJS_V = '4.8.69';
+let pdfjsLib = null;
+async function loadPdfjs() {
+  if (!pdfjsLib) {
+    pdfjsLib = await import(`/vendor/pdfjs/pdf.min.mjs?v=${PDFJS_V}`);
+    pdfjsLib.GlobalWorkerOptions.workerSrc = `/vendor/pdfjs/pdf.worker.min.mjs?v=${PDFJS_V}`;
+  }
+  return pdfjsLib;
+}
+
+/** Pages with their text items and coordinates, or null if it is not a PDF. */
+async function readDrawing(file) {
+  const name = String((file && file.name) || '').toLowerCase();
+  if (!file || !name.endsWith('.pdf')) return null;
+  try {
+    const lib = await loadPdfjs();
+    const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+    const pages = [];
+    for (let i = 1; i <= doc.numPages && i <= 8; i++) {
+      const pg = await doc.getPage(i);
+      const v = pg.view;
+      const tc = await pg.getTextContent();
+      const items = (tc.items || [])
+        .filter((it) => it.str && it.str.trim())
+        .map((it) => ({
+          x: Math.round(it.transform[4] * 10) / 10,
+          y: Math.round(it.transform[5] * 10) / 10,
+          t: it.str.trim().slice(0, 200),
+        }));
+      pages.push({ w: v[2] - v[0], h: v[3] - v[1], items });
+    }
+    return pages;
+  } catch {
+    return null;
+  }
+}
+
+/** Files still in this tab's memory, so a re-check does not ask for the PDF again. */
+const FILES_HELD = new Map();
+
+const GRADES = ['E250', 'E350', 'E410', 'MS', 'IS 2062', 'SS304', 'SS316', 'SS202', 'GI', 'Aluminium'];
+
+/**
+ * The step between "uploaded" and "verified".
+ *
+ * The file is already stored when this opens — that is the flow: attach, then
+ * weight and grade, then Verify & upload, and only then does the drawing check
+ * run. A designer who closes this box leaves the file in `details_pending`,
+ * visibly amber, with the same box one click away.
+ */
+function openFileDetails(orderId, att, file, analysis) {
+  const id = att && att.id;
+  const held = file || FILES_HELD.get(id) || null;
+  modal({
+    title: 'Weight aur grade bharo',
+    sub: 'File upload ho gayi hai. Ye do cheezein designer ke paas hoti hain — iske baad system poora drawing check chalayega.',
+    submit: 'Verify & upload',
+    body: `
+      <input type="hidden" name="id" value="${esc(id)}" />
+      <input type="hidden" name="order" value="${esc(orderId)}" />
+      <div class="form-grid">
+        <label class="field"><span>Weight (kg) *</span>
+          <input name="weightKg" type="number" step="0.01" min="0.01" required
+            value="${att && att.weight_kg ? esc(String(att.weight_kg)) : ''}" placeholder="e.g. 1240" /></label>
+        <label class="field"><span>Material grade *</span>
+          <input name="grade" list="gradeList" required
+            value="${att && att.grade ? esc(att.grade) : ''}" placeholder="E250 / SS304 …" />
+          <datalist id="gradeList">${GRADES.map((g) => `<option value="${esc(g)}"></option>`).join('')}</datalist></label>
+        <label class="field"><span>Drawing no.</span>
+          <input name="drawingNo" value="${esc((att && att.drawing_no) || '')}" placeholder="ARS-…" /></label>
+        <label class="field"><span>Revision</span>
+          <input name="rev" value="${esc((att && att.rev) || '')}" placeholder="R1" /></label>
+      </div>
+      ${held ? '' : `<label class="field"><span>PDF dobara chuno (sirf check ke liye)</span>
+        <input type="file" name="pdf" accept=".pdf" /></label>`}
+      <p class="fine">Check ke baad report save hoti hai aur next team ko wahi dikhti hai.</p>`,
+    onSubmit: async (data, form) => {
+      const btn = form.querySelector('button[type="submit"]');
+      let pages = analysis || null;
+      const picked = data.pdf;
+      if ((!pages || !pages.length) && picked && picked.size) pages = await readDrawing(picked);
+      if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+      const res = await api('/api/attachments/' + encodeURIComponent(data.id) + '/verify', 'POST', {
+        weightKg: Number(data.weightKg),
+        grade: String(data.grade || '').trim(),
+        drawingNo: String(data.drawingNo || '').trim(),
+        rev: String(data.rev || '').trim(),
+        pages: pages || undefined,
+      });
+      FILES_HELD.delete(data.id);
+      closeModal();
+      paintFiles(data.order, res.attachments || []);
+      apply(res.snapshot);
+      const rep = res.report || {};
+      if (res.status === 'check_failed') {
+        toast(`${rep.fails || 0} problem mile — report khol ke dekho`, 'err', 'Check failed');
+      } else {
+        toast(`Drawing verified — ${rep.passes || 0} checks pass${rep.warns ? ', ' + rep.warns + ' warning' : ''}`, 'ok', 'Verified');
+      }
+    },
+  });
 }
 
 function attachmentsHtml(orderId) {
@@ -1923,8 +2073,12 @@ function attachmentsHtml(orderId) {
           <span class="badge ${st.tone}">${esc(st.label)}</span>
           <small>${esc(st.line)}</small>
         </div>
+        ${fileReportHtml(f)}
       </div>
       <div class="file-acts">
+        ${f.can_fill && (f.status === 'details_pending' || f.status === 'check_failed')
+          ? `<button class="btn ghost small" data-act="file-details" data-id="${esc(f.id)}" data-order="${esc(orderId)}">${f.status === 'details_pending' ? 'Fill weight & grade' : 'Fix & re-check'}</button>`
+          : ''}
         ${f.can_review
           ? `<button class="btn ghost small" data-act="file-ok" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="This is the right file">Looks right</button>
              <button class="btn ghost small" data-act="file-no" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="Ask for the correct file">Reject</button>`
@@ -4613,6 +4767,11 @@ const ACTIONS = {
       toast('File removed', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
+  'file-details': (el) => {
+    const id = el.dataset.id;
+    const att = (S.files.rows || []).find((f) => f.id === id) || { id };
+    openFileDetails(el.dataset.order, att, FILES_HELD.get(id) || null);
+  },
   'file-ok': async (el) => {
     const order = el.dataset.order;
     el.disabled = true;
@@ -5441,9 +5600,14 @@ document.addEventListener('change', async (ev) => {
     toast(`The system is checking ${file.name}…`, 'warn', 'Checking');
     try {
       const body = await uploadFile(orderId, file);
-      const who = body && body.checker ? `${body.checker} will check it` : 'a team member will check it';
-      const design = ['IMG', 'DWG', 'PDF'].includes(FILE_ICON(file.name, file.type));
-      toast(`${design ? 'Design uploaded successfully' : 'File uploaded successfully'} — ${who}`, 'ok', 'Uploaded');
+      const id = body && body.id;
+      if (id) FILES_HELD.set(id, file);
+      const att = ((body && body.attachments) || []).find((a) => a.id === id) || { id };
+      toast(`${file.name} upload ho gayi — ab weight aur grade bharo`, 'ok', 'Uploaded');
+      // The PDF is read here, once, so the box opens already knowing what is in
+      // the title block; for anything else there is nothing to read.
+      const analysis = await readDrawing(file);
+      openFileDetails(orderId, att, file, analysis);
     } catch (e) {
       toast(`${file.name} was not attached — ${e.message || 'try again'}`, 'err', 'Refused');
     }
