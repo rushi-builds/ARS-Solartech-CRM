@@ -67,6 +67,10 @@ jobs:
       # "nothing to read" skip are what keep the inbox worth reading.
       - name: Smoke-test who receives the briefing
         run: npm run smoke:mail-recipients
+      # A save must not wait for the refresh: one slow read used to hold the
+      # toast and the table, and people refreshed to find out if it had worked.
+      - name: Smoke-test a save does not wait for the refresh
+        run: npm run smoke:snappy-save
       # Access control spoke only in roles, so one person could not differ from
       # their role — and an Editor in Sales could not raise an order at all.
       - name: Smoke-test per-person access and the department rule
