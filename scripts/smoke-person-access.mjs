@@ -154,18 +154,20 @@ const d = window.document;
 const fire = (el, type) => el.dispatchEvent(new window.Event(type, { bubbles: true }));
 const tickBoxes = () => [...d.querySelectorAll('[data-access-tick]')];
 const tickOf = (key) => tickBoxes().find((b) => b.getAttribute('data-access-tick') === key);
-const chooseDept = async (dept) => {
-  const sel = d.querySelector('[data-access-dept]');
-  sel.value = dept;
-  fire(sel, 'change');
+// Both are the app's own picker now: click the button, then the option — the
+// same two clicks a person makes.
+const pickOption = async (hook, value) => {
+  const wrap = d.querySelector(hook);
+  if (!wrap) return;
+  const btn = wrap.querySelector('[data-act="pick-open"]');
+  if (btn) btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  const opt = [...wrap.querySelectorAll('.pick-opt')].find((o) => o.dataset.value === value);
+  if (opt) opt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 40));
 };
-const chooseWho = async (sub) => {
-  const sel = d.querySelector('[data-access-person-pick]');
-  sel.value = sub;
-  fire(sel, 'change');
-  await new Promise((r) => setTimeout(r, 40));
-};
+const chooseDept = (dept) => pickOption('[data-access-dept]', dept);
+const chooseWho = (sub) => pickOption('[data-access-person-pick]', sub);
 const save = async () => {
   d.querySelector('[data-act="save-access"]')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 150));
@@ -174,14 +176,20 @@ const save = async () => {
 console.log('the screen is a department, then All-or-a-person, then their ticks');
 const deptPick = d.querySelector('[data-access-dept]');
 const whoPick = d.querySelector('[data-access-person-pick]');
-ok(!!deptPick, 'the department dropdown is there');
-ok(!!whoPick, 'the person dropdown is there');
-const deptOptions = [...(deptPick?.options || [])].map((o) => o.value);
+ok(!!deptPick, 'the department picker is there');
+ok(!!whoPick, 'the members picker is there');
+ok(!!deptPick?.querySelector('.pick-btn') && !deptPick.querySelector('select'),
+  'drawn by the app, not a native select — the same picker as Who works this step');
+deptPick.querySelector('[data-act="pick-open"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await new Promise((r) => setTimeout(r, 30));
+const deptOptions = [...deptPick.querySelectorAll('.pick-opt')].map((o) => o.dataset.value);
+ok(deptPick.querySelector('.pick-menu')?.hidden === false, 'clicking it opens the list');
 ok(JSON.stringify(deptOptions.slice(0, -1)) === JSON.stringify(EIGHT), 'it offers exactly the eight departments', deptOptions.join(' · '));
 ok(deptOptions[deptOptions.length - 1] === '__custom__', 'with + Custom department… as the last thing in the list');
 ok(!deptOptions.includes('Super Admin') && !deptOptions.includes('Production Planning') && !deptOptions.includes('Inventory'),
   'and none of the retired names');
-ok(whoPick?.options[0]?.textContent === 'All (Everyone in this department)', 'All is the first choice');
+ok(whoPick?.querySelector('.pick-lbl')?.textContent === 'All (Everyone in this department)',
+  'the closed control shows the whole label, unclipped');
 ok(/Members/.test(d.querySelector('[data-access-card]')?.textContent || ''), 'the second picker is labelled Members');
 ok(tickBoxes().length >= 15, 'the actions are a list of ticks', `(${tickBoxes().length})`);
 ok(tickBoxes().some((b) => b.getAttribute('data-access-tick') === 'delete'), 'Delete is in the list');
@@ -190,7 +198,11 @@ ok(!/changes apply live/.test(d.querySelector('[data-access-card]')?.textContent
 
 console.log('a department lists its own active people');
 await chooseDept('Design');
-const whoOpts = [...d.querySelector('[data-access-person-pick]').options].map((o) => o.value);
+whoPick.querySelector('[data-act="pick-open"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await new Promise((r) => setTimeout(r, 30));
+const whoOpts = [...whoPick.querySelectorAll('.pick-opt')].map((o) => o.dataset.value);
+ok(whoPick.querySelector('.pick-opt.on')?.dataset.value === '', 'All is the one marked as chosen');
+ok(whoPick.querySelectorAll('.pick-opt')[0].dataset.value === '', 'and it is the first row');
 ok(whoOpts.includes('u2'), 'an active Design editor is in the list');
 ok(whoOpts.includes('u4'), 'so is a Design admin');
 ok(!whoOpts.includes('u3'), 'a disabled account is left out');
@@ -248,6 +260,35 @@ if (newInput) {
     'it is saved as a real control named Login', JSON.stringify(added?.accessCustom));
   ok(!!tickOf('login'), 'a tick box for it appears in the list');
   ok(!!d.querySelector('[data-act="del-access-key"]'), 'an invented control can be removed again');
+}
+
+console.log('a department that does not exist yet is still in the picker');
+const dWrap = d.querySelector('[data-access-dept]');
+const wasDept = dWrap.querySelector('.pick-lbl').textContent;
+dWrap.querySelector('[data-act="pick-open"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await new Promise((r) => setTimeout(r, 20));
+const customOpt = [...dWrap.querySelectorAll('.pick-opt')].find((o) => o.dataset.value === '__custom__');
+ok(!!customOpt, '+ Custom department… is the last option in that list');
+ok([...dWrap.querySelectorAll('.pick-opt')].pop()?.dataset.value === '__custom__', 'and the very last one');
+if (customOpt) {
+  customOpt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 120));
+  const m = d.querySelector('#modal');
+  ok(!!m && /Custom department/.test(m.textContent), 'choosing it opens the dialog');
+  const input = m && m.querySelector('input[name="dept"]');
+  if (input) { input.value = 'Fabrication'; }
+  const form = m && m.querySelector('#modalForm');
+  if (form) form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await new Promise((r) => setTimeout(r, 150));
+  ok(d.querySelector('[data-access-dept] .pick-lbl')?.textContent === 'Fabrication',
+    'and the name typed there is what the card then shows');
+  const kept = d.querySelector('[data-access-dept]').querySelector('[data-act="pick-open"]');
+  kept.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  ok([...d.querySelectorAll('[data-access-dept] .pick-opt')].some((o) => o.dataset.value === 'Fabrication'),
+    'and it is in the list, so it can be edited instead of vanishing');
+  kept.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await chooseDept(wasDept);
 }
 
 // The booted app keeps its sync timers alive, so the run has to end itself.
