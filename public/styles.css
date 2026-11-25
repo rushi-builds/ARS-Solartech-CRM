@@ -943,7 +943,6 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
     padding: 9px 12px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line);
   }
   .brand { height: 52px; padding: 0 8px 0 0; border: 0; flex: none; width: clamp(150px, 24vw, 218px); max-width: 218px; overflow: visible; background: none; }
-  .brand-mark { width: min(100%, 180px); max-height: 40px; }
   .side-foot { display: none; }
   .nav { flex-direction: row; gap: 5px; overflow-x: auto; padding: 0; flex: 1; }
   .nav a { padding: 8px 11px; border-radius: 999px; }
@@ -960,7 +959,6 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 @media (max-width: 640px) {
   .sidebar { gap: 7px; padding-right: 8px; padding-left: 8px; }
   .brand { width: clamp(116px, 32vw, 174px); max-width: 174px; padding-right: 1px; }
-  .brand-mark { width: 100%; max-height: 58px; }
   .nav { min-width: 0; }
   .acct-txt, .account-chip .chev { display: none; }
   .account-chip { padding: 4px; }
