@@ -82,7 +82,7 @@ for (const [name, hash] of Object.entries(hashes)) {
 stamped = stamped.replace('<body>', `<body data-build="${version.sha}">`);
 // Keep the sidebar's build line in sync with this commit, so the version shown
 // there changes with every deploy instead of staying at a stale v1.2.
-stamped = stamped.replace('v1.2 · production build', `v1.${version.build} · ${version.sha}`);
+stamped = stamped.replace('v1.2 · 322683c0', `v1.${version.build} · ${version.sha}`);
 await writeFile('dist/public/index.html', stamped);
 await writeFile('dist/public/version.json', JSON.stringify(version, null, 2) + '\n');
 
