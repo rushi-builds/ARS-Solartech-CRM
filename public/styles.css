@@ -338,14 +338,14 @@ html[data-theme="light"] .brand { background: linear-gradient(135deg, rgba(255, 
   border: 1px solid var(--line); background: var(--panel-2);
   text-align: center;
 }
-.side-status { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-2); font-weight: 550; }
+.side-status { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 11.5px; color: var(--text-2); font-weight: 550; }
 .pulse {
   width: 6px; height: 6px; border-radius: 50%; background: var(--ok);
   box-shadow: 0 0 0 3px var(--ok-soft), 0 0 10px var(--ok); flex: none;
   animation: breathe 2.8s ease-in-out infinite;
 }
 @keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
-.side-card small { color: var(--text-3); font-size: 10px; letter-spacing: .04em; }
+.side-card small { color: var(--text-3); font-size: 10px; letter-spacing: .04em; padding-left: 14px; }
 
 .main { grid-column: 2; min-width: 0; display: flex; flex-direction: column; }
 .topbar {
