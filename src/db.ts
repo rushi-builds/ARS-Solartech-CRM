@@ -2,6 +2,7 @@ import {
   DEFAULT_ACCESS, DEFAULT_SETTINGS, STAGES, STAGE_META, validDate, dayDiff, todayISO,
   type AccessMap, type PeopleAccess, type Actuals, type Settings,
   type StageKey, liveStatus, planOrder, capacityPlan, type PlanOrder, NUMBERED_STAGES,
+  withAccessVersion,
 } from './plan';
 
 /** Presets plus any custom job title an admin typed (e.g. "Store Keeper"). */
@@ -119,6 +120,11 @@ export function can(
       if (!dept) return false;
       const mapped = DEPT_ACTIONS[dept];
       if (!mapped) return false;
+      // Two answers, both required. The matrix says what an Editor may do and
+      // the department says where. Asking only the department — what this did
+      // before — meant unticking "New order" for Editor saved perfectly and
+      // changed nothing, which is exactly how a permission screen loses trust.
+      if (!preset.includes(action)) return false;
       return mapped.includes(action) || STAGE_DEPT[action] === dept;
     }
     if (!preset.includes(action)) return false;
@@ -207,6 +213,12 @@ export async function getSettings(db: D1Database): Promise<Settings> {
       notify: { ...DEFAULT_SETTINGS.notify, ...(parsed.notify || {}) },
       access: { ...DEFAULT_SETTINGS.access, ...(parsed.access || {}) },
       accessPeople: { ...(parsed.accessPeople || {}) },
+      // Read through the upgrade, so a row written before the matrix governed
+      // order shows the tick its editors already had instead of a lie.
+      ...withAccessVersion({
+        access: { ...DEFAULT_SETTINGS.access, ...(parsed.access || {}) },
+        accessVersion: Number(parsed.accessVersion || 0),
+      }),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

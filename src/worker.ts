@@ -41,6 +41,8 @@ import {
   validDate,
   zonedNow,
   digestIsDue,
+  ACCESS_VERSION,
+  withAccessVersion,
   type Settings,
   type StageKey,
 } from './plan';
@@ -1242,6 +1244,13 @@ function sanitizeSettings(raw: any): Settings {
   // their keys, or every custom tick would be wiped on the next save.
   const customKeys = sanitizeAccessCustom(raw?.accessCustom);
   const allowed = [...(ACCESS_ACTIONS as readonly string[]), ...customKeys.map((d) => d.key)];
+  // A tab opened before this build sends the matrix it was written under: its
+  // Editor list has no `order` because the tick never governed order back then.
+  // Upgrading the *incoming* list, not just the stored one, is what keeps that
+  // save from taking order entry away from every Sales editor.
+  const sentAccess = raw && raw.access && typeof raw.access === 'object'
+    ? withAccessVersion({ access: raw.access, accessVersion: Number(raw.accessVersion || 0) }).access
+    : raw?.access;
   return {
     dur: {
       des: Math.round(clamp(d.des, 0, 60, DEFAULT_SETTINGS.dur.des)),
@@ -1254,7 +1263,8 @@ function sanitizeSettings(raw: any): Settings {
     tight: Math.round(clamp(raw?.tight, 0, 60, DEFAULT_SETTINGS.tight)),
     off: [...new Set(off as number[])].sort(),
     holidays: [...new Set(holidays as string[])].sort(),
-    access: sanitizeAccess(raw?.access, allowed),
+    access: sanitizeAccess(sentAccess, allowed),
+    accessVersion: ACCESS_VERSION,
     accessPeople: sanitizePeopleAccess(raw?.accessPeople, allowed),
     accessCustom: customKeys,
     notify: {
@@ -1450,7 +1460,12 @@ app.put('/api/settings', async (c) => {
   if (!body || body.accessCustom === undefined) s.accessCustom = before.accessCustom || [];
   // Access control belongs to the Super Admin department. Everyone else keeps
   // the rest of Settings but cannot change the matrix, even through the API.
-  if (!isDeptSuperAdmin(u)) {
+  // The owner is never limited by a department label. Before this, a first-run
+  // workspace (whose owner has no department) could not save Access control at
+  // all: the screen said "Only the Super Admin department can change Access
+  // control", the tick stayed as it was, and after a reload it looked as if the
+  // change had undone itself.
+  if (!isDeptSuperAdmin(u) && u.role !== 'owner') {
     s.access = before.access;
     s.accessPeople = before.accessPeople;
     s.accessCustom = before.accessCustom || [];
@@ -2375,7 +2390,15 @@ app.post('/api/escalations/run', async (c) => {
  * revision plus the delta that describes the write, and merges it locally.
  */
 async function receipt(c: any) {
-  return { revision: await revisionValue(c.env.DB) };
+  const revision = await revisionValue(c.env.DB);
+  // Tell every open tab now instead of waiting for someone's next poll to
+  // notice. The person who saved sees it immediately; the other fourteen should
+  // not be up to a poll interval behind. Scheduled, never awaited: a save must
+  // not wait on a Durable Object.
+  let ctx: ExecutionContext | undefined;
+  try { ctx = c.executionCtx; } catch { ctx = undefined; }
+  try { void nudgeLive(c.env, ctx, revision).catch(() => {}); } catch { /* never fatal */ }
+  return { revision };
 }
 
 /**

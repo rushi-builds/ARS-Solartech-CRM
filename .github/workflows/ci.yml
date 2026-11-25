@@ -111,6 +111,12 @@ jobs:
 
       - name: A mail switch saves when it is clicked
         run: npm run smoke:mail-toggle
+
+      - name: Unticking New order stops editors
+        run: npm run smoke:access-matrix
+
+      - name: A reload asks the server
+        run: npm run smoke:reload-fresh
       # Guards the helpers the smoke test needs on Windows: no npx, a tree kill
       # that works without POSIX process groups, no detached child, and JSON
       # parsing that tolerates warnings. CI is Linux, so without this a
