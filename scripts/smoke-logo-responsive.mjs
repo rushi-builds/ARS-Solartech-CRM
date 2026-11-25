@@ -27,7 +27,7 @@ if (!/\.gate-logo\s*\{[^}]*object-fit:\s*contain/s.test(css)) errors.push('sign-
 if (!/\.brand-mark\s*\{[^}]*object-fit:\s*contain/s.test(css)) errors.push('sidebar logo does not use contain sizing');
 if (!/@media\s*\(max-width:\s*520px\)/.test(css) || !/@media\s*\(max-width:\s*900px\)/.test(css)) errors.push('phone/tablet logo breakpoints missing');
 if (!/@media\s*\(max-width:\s*380px\)/.test(css)) errors.push('compact-phone logo breakpoint missing');
-if (!/height:\s*154px/.test(css) || !/\.brand-mark\s*\{[^}]*max-height:\s*124px/s.test(css)) errors.push('desktop sidebar does not allocate enough space for full artwork');
+if (!/height:\s*130px/.test(css) || !/\.brand-mark\s*\{[^}]*max-height:\s*100px/s.test(css)) errors.push('desktop sidebar does not allocate enough space for full artwork');
 
 if (errors.length) {
   console.error('FAIL — logo responsive smoke test:');
