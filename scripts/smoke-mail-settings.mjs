@@ -193,12 +193,14 @@ const chip = q('[data-mail-person="u1"]');
 const chipRole = chip ? chip.closest('.mail-person').querySelector('.mail-person-role') : null;
 ok(chipRole && /Admin/i.test(chipRole.textContent), 'a person chip shows Admin');
 ok(!/Owner/.test(chipRole ? chipRole.textContent : ''), 'and never Owner');
-// ...but the picker must still offer the real Owner role, otherwise nobody can
-// be given full built-in control.
-ok(/const list = \['owner', 'admin', 'manager', 'editor', 'viewer'\];/.test(appJs),
-  'the role picker still offers Owner');
-ok(/role === 'owner' \? 'Owner' : roleLabel\(role\)/.test(appJs),
-  'and calls it Owner where a role is chosen');
+// The picker offers the four an admin hands out. Owner is not one of them: the
+// first account already is one, and full control should not be one dropdown
+// click away. An account that *is* the owner still reads Owner.
+ok(/const list = \['admin', 'manager', 'editor', 'viewer'\];/.test(appJs),
+  'the role picker offers Admin, Manager, Editor and Viewer');
+ok(!/const list = \['owner', 'admin'/.test(appJs), 'and does not offer Owner as a choice');
+ok(/current === 'owner' \? \['owner', \.\.\.presets\] : presets\.slice\(\)/.test(appJs),
+  'while an existing owner still reads Owner');
 
 console.log(fail.length ? `\n${fail.length} check(s) failed` : '\nall checks passed');
 window.close();

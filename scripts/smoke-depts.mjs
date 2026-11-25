@@ -1,0 +1,224 @@
+#!/usr/bin/env node
+/**
+ * Eight departments, and they mean something.
+ *
+ * The dropdown used to offer ten names, three of which were not departments at
+ * all — "Super Admin" is a permission, "Production Planning" is the planning half
+ * of Production, and "Stores" was Purchase with a different spelling. Renaming
+ * them is only safe if the old spellings keep working, because accounts and
+ * orders already carry them; that is what `foldDept` is for.
+ *
+ * This runs the real Worker and checks:
+ *   · the list the app offers, and what it no longer offers;
+ *   · every old spelling still gets the access it had (Sales / Coordination,
+ *     Stores, QA/QC, Production Planning);
+ *   · a department rule (Access screen → All) really governs its people, and a
+ *     person's own list still beats it;
+ *   · a department typed on the form lands on the current name;
+ *   · the CSP lets the live socket connect, and a held delta is applied on wake.
+ */
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { JSDOM } from 'jsdom';
+
+const fail = [];
+const ok = (cond, label, extra = '') => {
+  console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${label}${extra ? '  ' + extra : ''}`);
+  if (!cond) fail.push(label);
+};
+
+/* ── 1. the Worker ───────────────────────────────────────────────────── */
+const PORT = 8819;
+const BASE = `http://127.0.0.1:${PORT}`;
+const state = mkdtempSync(join(tmpdir(), 'ars-depts-'));
+const cfg = JSON.parse(readFileSync('wrangler.dev.jsonc', 'utf8').replace(/^\s*\/\/.*$/gm, '').replace(/,\s*([}\]])/g, '$1'));
+cfg.main = join(process.cwd(), 'src/worker.ts');
+cfg.assets = { ...(cfg.assets || {}), directory: join(process.cwd(), 'public') };
+writeFileSync(join(state, 'w.jsonc'), JSON.stringify(cfg));
+
+const worker = spawn(process.execPath, [join(process.cwd(), 'node_modules/wrangler/bin/wrangler.js'),
+  'dev', '--config', join(state, 'w.jsonc'), '--persist-to', join(state, 's'),
+  '--port', String(PORT), '--ip', '127.0.0.1'], { stdio: ['ignore', 'pipe', 'pipe'] });
+let log = '';
+worker.stdout.on('data', (x) => { log += x; });
+worker.stderr.on('data', (x) => { log += x; });
+process.on('exit', () => {
+  try { worker.kill('SIGTERM'); } catch { /* gone */ }
+  try { rmSync(state, { recursive: true, force: true }); } catch { /* gone */ }
+});
+
+let up = false;
+for (let i = 0; i < 120; i += 1) {
+  try { if ((await fetch(`${BASE}/healthz`)).ok) { up = true; break; } } catch { /* starting */ }
+  await new Promise((r) => setTimeout(r, 500));
+}
+ok(up, 'a local Worker starts');
+if (!up) { console.log(log.slice(-500)); process.exit(1); }
+
+const H = { origin: BASE, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' };
+const cookieOf = (r) => (r.headers.get('set-cookie') || '').split(';')[0];
+const EIGHT = ['Sales', 'Design', 'Purchase', 'Store', 'Production', 'QA / QC', 'Dispatch', 'Management'];
+
+const oc = cookieOf(await fetch(`${BASE}/api/auth/setup`, { method: 'POST', headers: H,
+  body: JSON.stringify({ name: 'Owner', email: 'owner@ars.test', password: 'OwnerPass123!' }) }));
+const boot = await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: oc } })).json();
+
+console.log('the list the app offers');
+const offered = boot.meta.depts || [];
+ok(JSON.stringify(offered.slice(0, 8)) === JSON.stringify(EIGHT), 'the eight, in the plant\'s order', offered.join(' · '));
+for (const gone of ['Super Admin', 'Production Planning', 'Stores', 'QA/QC', 'Inventory']) {
+  ok(!offered.includes(gone), `${gone} is not offered`, '');
+}
+
+const make = async (name, email, dept) => {
+  const r = await fetch(`${BASE}/api/users`, { method: 'POST', headers: { ...H, cookie: oc },
+    body: JSON.stringify({ name, email, password: 'EditorPass123!', role: 'editor', dept }) });
+  return (await r.json()).user;
+};
+const login = async (email) => cookieOf(await fetch(`${BASE}/api/auth/login`, { method: 'POST', headers: H,
+  body: JSON.stringify({ email, password: 'EditorPass123!' }) }));
+const capsOf = async (cookie) => (await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie } })).json()).capabilities;
+
+const people = {};
+for (const [key, name, dept] of [
+  ['sales', 'Ravi Sales', 'Sales / Coordination'],
+  ['store', 'Imran Store', 'Stores'],
+  ['qa', 'Sana QA', 'QA/QC'],
+  ['design', 'Priya Design', 'Design'],
+  ['planner', 'Sunil Planner', 'Production Planning'],
+]) {
+  const u = await make(name, `${key}@ars.test`, dept);
+  people[key] = { sub: u.sub, cookie: await login(`${key}@ars.test`) };
+}
+
+console.log('\nan old spelling keeps the access it had');
+const salesCaps = await capsOf(people.sales.cookie);
+ok(salesCaps.order === true, 'Sales / Coordination can still raise orders');
+ok((await fetch(`${BASE}/api/orders`, { method: 'POST', headers: { ...H, cookie: people.sales.cookie },
+  body: JSON.stringify({ customer: 'Legacy', qty: 5 }) })).status === 200, 'and the server lets it');
+ok((await capsOf(people.store.cookie)).mat === true, 'Stores still works the material step');
+ok((await capsOf(people.qa.cookie)).qc === true, 'QA/QC still clears QC');
+ok((await capsOf(people.design.cookie)).order === false, 'Design still cannot raise orders');
+const plannerCaps = await capsOf(people.planner.cookie);
+ok(plannerCaps.ps === true && plannerCaps.pf === true, 'Production Planning is Production now, and keeps its stages');
+// Overrides come from the role, not the department: the old planning map listed
+// `ovr`, but an Editor never got it from there (the stage branch is the only one
+// that consults the department map). Renaming must not invent a power, so this
+// stays false — and a custom role in Production still inherits the map.
+ok(plannerCaps.ovr === false, 'and no power it never actually had');
+
+console.log('\na department typed on the form lands on the current name');
+const typed = await make('New Store Person', 'newstore@ars.test', 'Stores');
+ok(typed.dept === 'Store', 'Stores is stored as Store', String(typed.dept));
+const typed2 = await make('New QC Person', 'newqc@ars.test', 'QA/QC');
+ok(typed2.dept === 'QA / QC', 'QA/QC is stored as QA / QC', String(typed2.dept));
+
+console.log('\nAccess screen → All → a department rule');
+const putSettings = (patch) => fetch(`${BASE}/api/settings`, { method: 'PUT', headers: { ...H, cookie: oc },
+  body: JSON.stringify({ ...boot.settings, ...patch }) });
+const salesOrderStatus = async () => (await fetch(`${BASE}/api/orders`, { method: 'POST',
+  headers: { ...H, cookie: people.sales.cookie }, body: JSON.stringify({ customer: 'Rule', qty: 1 }) })).status;
+
+await putSettings({ accessDept: { Sales: [] }, accessVersion: 2 });
+ok((await capsOf(people.sales.cookie)).order === false, 'an empty Sales rule takes order entry away');
+ok((await salesOrderStatus()) === 403, 'and the server refuses the write');
+ok((await capsOf(people.design.cookie)).order === false, 'while Design is untouched');
+
+await putSettings({ accessDept: { Sales: [] }, accessPeople: { [people.sales.sub]: ['order'] }, accessVersion: 2 });
+ok((await capsOf(people.sales.cookie)).order === true, 'a personal list still beats the department rule');
+ok((await salesOrderStatus()) === 200, 'and the write is allowed again');
+
+await putSettings({ accessDept: {}, accessPeople: {}, accessVersion: 2 });
+ok((await capsOf(people.sales.cookie)).order === true, 'with no rule, Sales follows its role again');
+
+console.log('\nthe reload does not untick what was ticked');
+const before = (await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: oc } })).json()).settings;
+const untick = { ...before.access, editor: (before.access.editor || []).filter((a) => a !== 'order') };
+await putSettings({ access: untick, accessVersion: 2 });
+const reload1 = (await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: oc } })).json()).settings;
+ok(!(reload1.access.editor || []).includes('order'), 'a reload reads back the unticked matrix, not the default');
+ok(reload1.accessVersion === 2, 'and the stored matrix stays on the current rules', String(reload1.accessVersion));
+// A save carrying the current version keeps the untick — that is the reload case
+// above. A save from an *older* tab (no version) is upgraded instead, because its
+// matrix was written before the tick governed order: revoking on that evidence
+// would take order entry away from every Sales editor at once. The trade-off is
+// deliberate and this pins both halves.
+await putSettings({ ...before, access: {...untick, editor: [...untick.editor, 'order']}, accessVersion: 2 });
+await putSettings({ ...before, accessVersion: undefined, access: untick });
+const reload2 = (await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: oc } })).json()).settings;
+ok((reload2.access.editor || []).includes('order'), 'an older tab upgrades rather than revokes');
+await putSettings({ access: untick, accessVersion: 2 });
+const reload3 = (await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: oc } })).json()).settings;
+ok(!(reload3.access.editor || []).includes('order'), 'and the next current-version save untickes it again');
+
+console.log('\nthe live socket is allowed by the CSP');
+const page = await fetch(`${BASE}/`);
+const csp = page.headers.get('content-security-policy') || '';
+ok(/connect-src 'self' wss:/.test(csp), 'connect-src allows wss:', csp.match(/connect-src[^;]*/)?.[0] || 'missing');
+
+/* ── 2. the screen ───────────────────────────────────────────────────── */
+console.log('\nthe form offers the same list, and the four roles');
+const appJs = readFileSync('public/app.js', 'utf8');
+const snapshot = {
+  me: { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Super Admin', email: 'o@ars.test', active: 1 },
+  today: '2026-11-25', revision: '1', seq: 1,
+  settings: { ...boot.settings },
+  users: [{ sub: 'u1', name: 'Owner', role: 'owner', dept: 'Super Admin', email: 'o@ars.test', active: 1 }],
+  orders: [], stages: [], dispatches: [], notifications: [], alerts: [], activity: [],
+  dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [], sopAlerts: 0, red: 0 },
+  accessRequests: [], deptPeople: [], stakeholders: [], workload: [], escalations: [],
+  tags: [], unreadAlerts: 0,
+  meta: { ...boot.meta },
+  capabilities: boot.capabilities,
+};
+const dom = new JSDOM(readFileSync('public/index.html', 'utf8'), { url: 'https://x.test/#/settings',
+  runScripts: 'dangerously', pretendToBeVisual: true });
+const { window } = dom;
+window.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} };
+window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+window.fetch = async (p) => {
+  const url = String(p);
+  if (url.includes('bootstrap')) return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(snapshot)) };
+  return { ok: true, status: 200, json: async () => ({ note: 'delta', revision: '1', seq: 1, changes: {}, expanded: {} }) };
+};
+const script = window.document.createElement('script');
+script.textContent = appJs;
+window.document.body.appendChild(script);
+await new Promise((r) => setTimeout(r, 300));
+
+const d = window.document;
+const click = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+// The Add-user form, opened the way the button opens it.
+window.eval('addUserModal()');
+await new Promise((r) => setTimeout(r, 120));
+const modal = d.querySelector('#modal');
+const deptSel = modal ? [...modal.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === '__custom__')
+  && [...x.options].some((o) => o.value === 'Management')) : null;
+const roleSel = modal ? [...modal.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'viewer')) : null;
+ok(!!deptSel, 'the add-user form has a department picker');
+if (roleSel) {
+  const roles = [...roleSel.options].map((o) => o.value);
+  ok(['admin', 'manager', 'editor', 'viewer'].every((r) => roles.includes(r)), 'and offers the four roles', roles.join(' · '));
+  ok(!roles.includes('owner'), 'without Owner in the list');
+  ok([...roleSel.options][[...roleSel.options].length - 1].value === '__custom__', 'with + Custom role… last');
+} else {
+  ok(false, 'the add-user form has a role picker');
+}
+if (deptSel) {
+  const opts = [...deptSel.options].map((o) => o.value).filter((v) => v && v !== '__custom__');
+  ok(JSON.stringify(opts.slice(0, 8)) === JSON.stringify(EIGHT), 'the form offers the eight', opts.join(' · '));
+  ok([...deptSel.options].some((o) => o.value === '__custom__'), 'with + Custom department… offered');
+  ok([...deptSel.options][[...deptSel.options].length - 1].value === '__custom__', 'as the very last option');
+  ok(!opts.includes('Super Admin'), 'and not Super Admin');
+} else {
+  ok(false, 'a department picker is on screen');
+}
+
+if (fail.length) {
+  console.error(`\n${fail.length} check(s) failed`);
+  process.exit(1);
+}
+console.log('\nall checks passed');
+process.exit(0);

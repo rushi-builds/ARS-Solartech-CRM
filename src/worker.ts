@@ -43,6 +43,8 @@ import {
   digestIsDue,
   ACCESS_VERSION,
   withAccessVersion,
+  foldDept,
+  sameDept,
   type Settings,
   type StageKey,
 } from './plan';
@@ -220,7 +222,10 @@ app.use('*', async (c, next) => {
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' https://fonts.gstatic.com",
         "script-src 'self' 'unsafe-inline'",
-        "connect-src 'self'",
+        // The live channel is a WebSocket on this same origin; without `wss:`
+        // a browser that enforces connect-src kills it while https pages try to
+        // upgrade, and live sync silently falls back to the seven-second poll.
+        "connect-src 'self' wss:",
         "frame-ancestors 'self'",
         "base-uri 'self'",
         "form-action 'self'",
@@ -542,7 +547,7 @@ app.use('/api/*', async (c, next) => {
   // Permissions come from the matrix an admin edits in Settings, resolved once
   // per request so every guard below sees the same answer.
   const settings = await getSettings(c.env.DB);
-  c.set('caps', capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key)));
+  c.set('caps', capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept));
   await next();
 });
 
@@ -597,10 +602,23 @@ const str = (v: unknown, max = 500): string | null => {
 };
 
 // A department is either a preset or any name an admin typed by hand.
+// A department is either a preset or any name an admin typed by hand. An old
+// spelling of a preset is stored as the preset's current name, so the rename
+// stops spreading the moment it ships instead of needing a data migration.
+/** The dropdown's departments: the eight, then anything an account really uses. */
+function deptChoicesFor(users: User[]): string[] {
+  const out: string[] = [...DEPTS];
+  for (const u of users) {
+    const d = foldDept(u.dept);
+    if (d && !out.some((x) => x.toLowerCase() === d.toLowerCase())) out.push(d);
+  }
+  return out;
+}
+
 const deptName = (v: unknown): string | null => {
   const s = str(v, 60);
   if (!s) return null;
-  return /^[A-Za-z0-9][A-Za-z0-9 &/._()+-]{0,59}$/.test(s) ? s : null;
+  return /^[A-Za-z0-9][A-Za-z0-9 &/._()+-]{0,59}$/.test(s) ? foldDept(s) : null;
 };
 
 const num = (v: unknown): number | null => {
@@ -896,7 +914,7 @@ async function snapshot(c: any) {
   const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, heads, today);
   const dash = dashboard(enriched, 16, settings);
-  const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key));
+  const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept);
   // Admins see every request; everyone else only sees their own.
   const accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
   const loads = workload(enriched, users, today);
@@ -928,7 +946,7 @@ async function snapshot(c: any) {
     today,
     meta: {
       stages: STAGE_META,
-      depts: [...new Set([...DEPTS, ...users.map((u) => u.dept).filter((d): d is string => !!d)])],
+      depts: deptChoicesFor(users),
       roles: ROLES,
       accessRoles: Object.keys(settings.access),
       customRoles: [...new Set(users.map((u) => u.role))]
@@ -1050,7 +1068,7 @@ app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
   if (sub) {
     target = await getUser(c.env.DB, sub);
     if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
-    if (!full && target.dept !== me.dept) {
+    if (!full && !sameDept(target.dept, me.dept)) {
       return c.json({ error: 'wrong_dept', message: 'You can only assign people from your own department' }, 400);
     }
     name = target.name || target.email;
@@ -1266,6 +1284,9 @@ function sanitizeSettings(raw: any): Settings {
     access: sanitizeAccess(sentAccess, allowed),
     accessVersion: ACCESS_VERSION,
     accessPeople: sanitizePeopleAccess(raw?.accessPeople, allowed),
+    // Department rules are stored the way they were typed, then matched by name
+    // at every check, so an old spelling in a stored row keeps working.
+    accessDept: sanitizeDeptAccess(raw?.accessDept, allowed),
     accessCustom: customKeys,
     notify: {
       email: !!raw?.notify?.email,
@@ -1368,6 +1389,19 @@ function sanitizeAccess(raw: any, allowed: string[] = [...ACCESS_ACTIONS]): Reco
  * account; an empty list is a real decision ("nothing at all"), so the key is
  * kept. Unknown action names are dropped, exactly as they are for roles.
  */
+/** Department rules: same shape and same rules as the per-person ones. */
+function sanitizeDeptAccess(raw: any, allowed: string[] = [...ACCESS_ACTIONS]): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [name, list] of Object.entries(raw)) {
+    const dept = deptName(name);
+    // An empty list is a decision ("nobody in this department") and is kept.
+    if (!dept || !Array.isArray(list)) continue;
+    out[dept] = allowed.filter((a) => (list as any[]).map(String).includes(a));
+  }
+  return out;
+}
+
 function sanitizePeopleAccess(raw: any, allowed: string[] = [...ACCESS_ACTIONS]): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   if (!raw || typeof raw !== 'object') return out;
@@ -1406,6 +1440,15 @@ const POWER_ACTIONS = ['users', 'settings', 'delete', 'approve'];
  * saving the planning settings (the client posts the whole matrix) silently
  * demoted every admin. Now a no-op save is a no-op.
  */
+function restrictDeptAccess(before: Record<string, string[]>, next: Record<string, string[]>): Record<string, string[]> {
+  const outitem: Record<string, string[]> = {};
+  for (const [dept, list] of Object.entries(next)) {
+    const kept = before[dept] || [];
+    outitem[dept] = list.filter((a) => !POWER_ACTIONS.includes(a) || kept.includes(a));
+  }
+  return outitem;
+}
+
 function restrictAccess(before: Record<string, string[]>, next: Record<string, string[]>): Record<string, string[]> {
   const out: Record<string, string[]> = { ...next };
   for (const role of ['admin', 'manager']) {
@@ -1455,6 +1498,9 @@ app.put('/api/settings', async (c) => {
   // every personal list, or every custom role, on an unrelated save.
   if (!body || body.access === undefined) s.access = before.access;
   if (!body || body.accessPeople === undefined) s.accessPeople = before.accessPeople;
+  // The department rules are a third way to answer the same question, so a card
+  // that does not send them must not delete them either.
+  if (!body || body.accessDept === undefined) s.accessDept = before.accessDept || {};
   // Same rule for the invented controls: a card that does not send them (the
   // planning form, an older tab) must not delete every one of them.
   if (!body || body.accessCustom === undefined) s.accessCustom = before.accessCustom || [];
@@ -1468,6 +1514,7 @@ app.put('/api/settings', async (c) => {
   if (!isDeptSuperAdmin(u) && u.role !== 'owner') {
     s.access = before.access;
     s.accessPeople = before.accessPeople;
+    s.accessDept = before.accessDept || {};
     s.accessCustom = before.accessCustom || [];
     // Say so, instead of saving the plan and quietly dropping the matrix — that
     // silent drop is what made the form look like it had worked.
@@ -1482,18 +1529,24 @@ app.put('/api/settings', async (c) => {
     const sentCustom = !body || body.accessCustom === undefined
       ? null
       : JSON.stringify(before.accessCustom || []) !== JSON.stringify(asked.accessCustom || []);
-    if (sentAccess === true || sentPeople === true || sentCustom === true) {
+    const sentDept = !body || body.accessDept === undefined
+      ? null
+      : JSON.stringify(before.accessDept || {}) !== JSON.stringify(asked.accessDept || {});
+    if (sentAccess === true || sentPeople === true || sentCustom === true || sentDept === true) {
       return c.json(
         {
           error: 'matrix_locked',
-          message: 'Only the Super Admin department can change Access control. Your planning settings were not saved.',
+          message: 'You do not have access to change Access control. Your other settings were not saved.',
         },
         403,
       );
     }
-  } else if (!can(u, 'users', before.access, before.accessPeople)) {
+  } else if (!can(u, 'users', before.access, before.accessPeople, before.accessDept)) {
     s.access = restrictAccess(before.access, s.access);
     s.accessPeople = restrictPeople(before.accessPeople, s.accessPeople);
+    // Same rule for a department: the powerful actions survive only where they
+    // already were, so nobody can hand their department more than they hold.
+    s.accessDept = restrictDeptAccess(before.accessDept || {}, s.accessDept || {});
   }
   await saveSettings(c.env.DB, s, u.sub);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'settings', '1', 'update',
@@ -2209,7 +2262,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
   const deptAdmins = new Map<string, User[]>();
   for (const u of active) {
     if (isDeptSuperAdmin(u) && u.dept) {
-      const key = String(u.dept);
+      const key = foldDept(String(u.dept));
       deptAdmins.set(key, [...(deptAdmins.get(key) || []), u]);
     }
   }
@@ -2221,7 +2274,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
   for (const o of enriched) {
     if (o.status !== 'open' || o.live.rag === 'CLOSED') continue;
     const meta = STAGE_META.find((m) => m.actual === o.live.stage) ||
-      STAGE_META.find((m) => m.dept === o.live.dept && !(o.a as any)[m.key]);
+      STAGE_META.find((m) => sameDept(m.dept, o.live.dept) && !(o.a as any)[m.key]);
     const stageKey = meta?.key;
     const days = o.live.daysLeft;
     if (days === null || days === undefined || !stageKey) continue;
@@ -2246,7 +2299,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
     const targets: User[] = [];
     if (assigned) targets.push(assigned);
     else {
-      const admins = deptAdmins.get(String(o.live.dept)) || [];
+      const admins = deptAdmins.get(foldDept(String(o.live.dept))) || [];
       if (admins.length) targets.push(...admins);
       else targets.push(...active.filter((u) => ['owner', 'admin', 'manager'].includes(u.role)));
     }
@@ -2450,7 +2503,7 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     out.settings = settings;
     // The matrix just moved, so the caller's own powers moved with it — without
     // this, an admin who ticked a box kept the old buttons until a reload.
-    out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key));
+    out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept);
   }
   if (Array.isArray(changes.users) && changes.users.length) {
     const subs = changes.users.map(String);
@@ -2458,19 +2511,19 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     // Our own row moved: recompute what we may do, so the buttons change in
     // that person's browser without a reload.
     if (subs.includes(user.sub)) {
-      out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key));
+      out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept);
     }
   }
   if (changes.meta) out.meta = await snapshotMeta(c, users, settings);
   if (changes.deptPeople) out.deptPeople = await deptRoster(db);
   if (changes.stakeholders) out.stakeholders = await listStakeholders(db);
   if (changes.accessRequests) {
-    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key));
+    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept);
     out.accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
     out.meta = { ...(out.meta || {}), pendingRequests: out.accessRequests.filter((r: any) => r.status === 'pending').length };
   }
   if (changes.notifications || changes.alerts) {
-    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key));
+    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept);
     const outbox = await listNotifications(db, 40, caps.users ? undefined : user.sub);
     const myAlerts = await listAlerts(db, user.sub, 40);
     const myReads = await readNotificationIds(db, user.sub);
@@ -2500,7 +2553,7 @@ async function snapshotMeta(c: any, users: User[], settings: Settings) {
   const env = c.env as Env;
   return {
     stages: STAGE_META,
-    depts: [...new Set([...DEPTS, ...users.map((u) => u.dept).filter((d): d is string => !!d)])],
+    depts: deptChoicesFor(users),
     roles: ROLES,
     accessRoles: Object.keys(settings.access),
     customRoles: [...new Set(users.map((u) => u.role))].filter((r) => r && !ROLES.includes(r)),
@@ -2984,7 +3037,7 @@ app.post('/api/ai/act', async (c) => {
         if (sub) {
           const target = await getUser(c.env.DB, sub);
           if (!target || !target.active) throw new Error('Pick an active account');
-          if (!full && target.dept !== me.dept) throw new Error('You can only assign people from your own department');
+          if (!full && !sameDept(target.dept, me.dept)) throw new Error('You can only assign people from your own department');
           name = target.name || target.email;
         }
         await assignStage(c.env.DB, id, stage, sub, name);
@@ -3253,7 +3306,7 @@ async function withReviewRights(db: D1Database, rows: any[], u: User, caps: Reco
       // A file whose weight/grade is missing, or that failed the drawing check,
       // is not the next team's to accept: nothing to accept yet.
       can_review: (r.status === 'verified' || r.status === 'approved' || r.status === 'rejected')
-        && (!!caps.approve || (!!dept && dept === departmentOf(u))),
+        && (!!caps.approve || (!!dept && sameDept(dept, departmentOf(u)))),
       // Weight/grade are the uploader's to fill (or an admin's, to unblock).
       can_fill: r.uploaded_by === u.sub || !!caps.delete,
     });

@@ -3,6 +3,8 @@ import {
   type AccessMap, type PeopleAccess, type Actuals, type Settings,
   type StageKey, liveStatus, planOrder, capacityPlan, type PlanOrder, NUMBERED_STAGES,
   withAccessVersion,
+  foldDept,
+  sameDept,
 } from './plan';
 
 /** Presets plus any custom job title an admin typed (e.g. "Store Keeper"). */
@@ -40,15 +42,18 @@ export type User = {
 // Department -> what they are allowed to touch.
 const DEPT_ACTIONS: Record<string, string[]> = {
   // Sales owns both the order entry and the hand-over that puts it in the plant.
-  'Sales / Coordination': ['order', 'sal'],
-  'Design': ['des', 'apr'],
-  'Production Planning': ['ovr', 'settings'],
-  'Purchase': ['mat'],
-  'Stores': ['mat'],
-  'Production': ['ps', 'pf'],
-  'QA/QC': ['qc'],
-  'Dispatch': ['dsp', 'disp'],
-  'Management': [],
+  Sales: ['order', 'sal'],
+  Design: ['des', 'apr'],
+  // Production now covers the planning that used to be its own department: the
+  // override it had (capacity, holidays, the plan) travels with the name, while
+  // the backend Settings stay with the department super admin flag — that power
+  // was never a department's to hand out.
+  Production: ['ps', 'pf', 'ovr'],
+  Purchase: ['mat'],
+  Store: ['mat'],
+  'QA / QC': ['qc'],
+  Dispatch: ['dsp', 'disp'],
+  Management: [],
 };
 
 export type Action =
@@ -73,20 +78,17 @@ export function isDeptSuperAdmin(u: { dept?: string | null; dept_admin?: number 
 // department" (the rule the README states) is expressible without touching the
 // editable matrix, which stays the authority for the broader actions.
 const STAGE_DEPT: Record<string, string> = {
-  sal: 'Sales / Coordination',
+  sal: 'Sales',
   des: 'Design', apr: 'Design', mat: 'Purchase', ps: 'Production', pf: 'Production',
-  qc: 'QA/QC', dsp: 'Dispatch', disp: 'Dispatch',
+  qc: 'QA / QC', dsp: 'Dispatch', disp: 'Dispatch',
 };
-
-/** Stores keeps the same material action as Purchase. */
-const DEPT_ALIAS: Record<string, string> = { Stores: 'Purchase' };
 
 /** Departments that never had a preset keep the stage-level default. */
 const STAGE_ACTIONS: Action[] = ['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'];
 
 export function departmentOf(u: User | null): string | null {
   const d = String(u?.dept || '').trim();
-  return d ? DEPT_ALIAS[d] || d : null;
+  return d ? foldDept(d) : null;
 }
 
 export function can(
@@ -94,6 +96,7 @@ export function can(
   action: Action | string,
   access?: AccessMap,
   people?: PeopleAccess,
+  deptAccess?: Record<string, string[]>,
 ): boolean {
   if (!u || !u.active) return false;
   // The owner is never limited, whatever the matrix says.
@@ -106,6 +109,15 @@ export function can(
   // for that account alone, and the role's list still governs everyone else.
   const mine = people && u.sub ? people[u.sub] : undefined;
   if (Array.isArray(mine)) return mine.includes(action);
+  // Then the department's own rule, which is what the Access screen edits when
+  // "All" is selected. It is a real answer — an empty list means "nobody in this
+  // department" — so it must be checked by presence, not by truthiness.
+  const deptKey = departmentOf(u);
+  if (deptKey && deptAccess) {
+    for (const [name, list] of Object.entries(deptAccess)) {
+      if (sameDept(name, deptKey) && Array.isArray(list)) return list.includes(action);
+    }
+  }
   const map = access || DEFAULT_ACCESS;
   const preset = map[u.role];
   if (preset) {
@@ -125,7 +137,7 @@ export function can(
       // before — meant unticking "New order" for Editor saved perfectly and
       // changed nothing, which is exactly how a permission screen loses trust.
       if (!preset.includes(action)) return false;
-      return mapped.includes(action) || STAGE_DEPT[action] === dept;
+      return mapped.includes(action) || sameDept(STAGE_DEPT[action], dept);
     }
     if (!preset.includes(action)) return false;
     return true;
@@ -160,13 +172,15 @@ export function capabilities(
   access?: AccessMap,
   people?: PeopleAccess,
   custom?: string[],
+  deptAccess?: Record<string, string[]>,
 ): Record<string, boolean> {
   const all: string[] = ['order', 'ovr', 'settings', 'users', 'delete', 'approve', 'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'];
   const out: Record<string, boolean> = {};
-  for (const a of all) out[a] = can(u, a, access, people);
+  for (const a of all) out[a] = can(u, a, access, people, deptAccess);
   // Access controls an admin invented behave like the built-in ones: the answer
-  // for this account comes from their own list, else their role's.
-  for (const a of custom || []) if (!(a in out)) out[a] = can(u, a, access, people);
+  // for this account comes from their own list, else their department's, else
+  // their role's.
+  for (const a of custom || []) if (!(a in out)) out[a] = can(u, a, access, people, deptAccess);
   return out;
 }
 
@@ -249,11 +263,15 @@ export async function getUser(db: D1Database, sub: string): Promise<User | null>
 
 /** Every super admin of one department, used for escalation alerts. */
 export async function listDeptAdmins(db: D1Database, dept: string): Promise<User[]> {
+  // Matched on the folded name, not on the text: a department that was renamed
+  // ("Sales / Coordination" → "Sales", "Stores" → "Store") is the same place,
+  // and its super admin must keep receiving what it always received. The table
+  // only ever holds the flagged few, so reading them all costs nothing extra.
   const { results } = await db
-    .prepare('SELECT sub, email, name, dept, phone, role, active, dept_admin FROM users WHERE dept = ? AND dept_admin = 1 AND active = 1')
-    .bind(dept)
+    .prepare('SELECT sub, email, name, dept, phone, role, active, dept_admin FROM users WHERE dept_admin = 1 AND active = 1')
     .all<User>();
-  return results || [];
+  const want = foldDept(dept);
+  return (results || []).filter((u) => !!want && sameDept(u.dept, want));
 }
 
 export type AuthRow = User & { pass_hash: string | null };
