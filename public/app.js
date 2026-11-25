@@ -806,14 +806,14 @@ async function api(path, method = 'GET', body, opts = {}) {
  * mark, a word for what happened, and its own dismiss button; a failure stays put
  * for longer than a success, because that is the one worth reading.
  */
-function toast(msg, kind = '') {
+function toast(msg, kind = '', label = '') {
   const host = $('#toasts');
   if (!host) return;
   const el = document.createElement('div');
   el.className = 'toast ' + kind;
   el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
-  const mark = kind === 'ok' ? '✓' : kind === 'err' ? '!' : 'i';
-  const word = kind === 'ok' ? 'Saved' : kind === 'err' ? 'Failed' : '';
+  const mark = kind === 'ok' ? '✓' : kind === 'err' ? '!' : kind === 'warn' ? '…' : 'i';
+  const word = label || (kind === 'ok' ? 'Saved' : kind === 'err' ? 'Failed' : '');
   el.innerHTML = `<span class="toast-mark">${mark}</span>
     <span class="toast-body">${word ? `<b>${word}</b>` : ''}<span>${esc(msg)}</span></span>
     <button type="button" class="toast-x" aria-label="Dismiss">×</button>`;
@@ -828,6 +828,18 @@ function toast(msg, kind = '') {
 
 function cap(action) {
   return !!(S.d && S.d.capabilities && S.d.capabilities[action]);
+}
+
+/**
+ * The activity log answers "who did what" for the whole company, so it is the
+ * owner's and the admins' screen — not a menu item for everyone. The Worker
+ * applies the same rule to the endpoint and to the snapshot; this only decides
+ * what is drawn, so a hand-typed `#/activity` meets a redirect instead of an
+ * empty table.
+ */
+function canSeeActivity() {
+  const me = (S.d && S.d.me) || null;
+  return !!me && me.active !== 0 && (me.role === 'owner' || me.role === 'admin');
 }
 
 /**
@@ -854,6 +866,10 @@ function apply(payload) {
   // "Save planning settings" would push that stale notify back up and silently
   // turn the mail channel off again.
   else if (snap && snap.settings) { S.d = S.d || {}; S.d.settings = snap.settings; saveCache(); }
+  // The cached snapshot in this browser may hold a trail from an account that
+  // was an admin. Drop it for anyone who is not, so the log cannot survive a
+  // role change inside localStorage.
+  if (S.d && S.d.me && !canSeeActivity()) S.d.activity = [];
   // Any full snapshot is newer than a poll that is still in flight.
   SYNC.applySeq += 1;
   // The payload just told us where the server is, so the next check does not
@@ -1169,6 +1185,14 @@ function wireAuthForms() {
    ══════════════════════════════════════════════════════════════ */
 function render() {
   if (!S.d) return;
+  // The hash is read before the snapshot arrives (the shell paints first), so a
+  // hand-typed #/activity has to be turned away here as well, once we know who
+  // is signed in.
+  if (S.view === 'activity' && !canSeeActivity()) {
+    S.view = 'dashboard';
+    if (location.hash && location.hash !== '#/dashboard') history.replaceState(null, '', '#/dashboard');
+    toast('The activity log is for the owner and admins', 'warn', 'Not for you');
+  }
   const me = S.d.me;
   const who = me.name || me.email || 'Signed in';
   const role = `${roleLabel(me.role)}${me.dept ? ' · ' + me.dept : ''}`;
@@ -1186,6 +1210,11 @@ function render() {
   paintToday();
   const canUsers = cap('users') || cap('settings');
   $('#menuUsers').hidden = !canUsers;
+  // The two "Activity log" links live in index.html (the account menu and the
+  // notifications footer), so they are hidden here rather than deleted — an id
+  // on each would be two more ids to keep in step with the markup.
+  const audit = canSeeActivity();
+  $$('a[href="#/activity"]').forEach((a) => { a.hidden = !audit; });
   $('#menuSettings').hidden = !cap('settings') && !cap('users');
   const menuAccess = $('#menuAccess');
   if (menuAccess) menuAccess.hidden = cap('users');
@@ -1414,7 +1443,7 @@ function renderNav() {
     { sep: 'Administration' },
     { id: 'users', hide: !cap('users') && !cap('settings') },
     { id: 'settings', hide: !cap('settings') && !cap('users') },
-    { id: 'activity' },
+    { id: 'activity', hide: !canSeeActivity() },
     { id: 'sessions' },
   ];
   $('#nav').innerHTML = items.map((it) => {
@@ -1826,23 +1855,102 @@ const FILE_ICON = (name, mime) => {
   return 'FILE';
 };
 
+/* How a file is doing, in three states — and each one names who is next.
+ *
+ * `verified` is the machine's word: the Worker read the bytes and they match the
+ * name, so the file is real, safe to keep and safe to open. It is not the same
+ * as "this is the right drawing", which only a person can say. So an uploaded
+ * file sits in amber until someone in the department the order is waiting on
+ * accepts it (or an Admin does).
+ */
+function fileState(f) {
+  const s = f.status || 'verified';
+  const on = f.reviewed_at ? String(f.reviewed_at).slice(0, 10) : '';
+  const who = f.reviewed_name || 'a team member';
+  if (s === 'approved') {
+    return { tone: 'green', label: 'Accepted', line: `Accepted by ${who}${on ? ' · ' + on : ''}` };
+  }
+  if (s === 'rejected') {
+    return {
+      tone: 'red',
+      label: 'Rejected',
+      line: `${f.review_note || 'Not the right file'} — ${who}${on ? ' · ' + on : ''}`,
+    };
+  }
+  return {
+    tone: 'amber',
+    label: 'Check pending',
+    line: f.checker
+      ? `The file itself is fine — ${f.checker} still has to accept it`
+      : 'The file itself is fine — a team member still has to accept it',
+  };
+}
+
 function attachmentsHtml(orderId) {
   if (S.files.orderId !== orderId) {
     if (!S.files.loading) loadAttachments(orderId);
     return '<div class="empty" style="padding:12px">Loading files…</div>';
   }
   const rows = S.files.rows || [];
-  if (!rows.length) return '<div class="empty" style="padding:12px">No files yet. Attach the PO, a drawing or a site photo.</div>';
-  return `<div class="file-list">${rows.map((f) => `
-    <div class="file-row">
+  const wait = S.files.pending && S.files.pending.orderId === orderId ? S.files.pending : null;
+  // While the bytes are in flight the row is visible and orange, so nobody is
+  // left wondering whether the click landed.
+  const pendingRow = wait
+    ? `<div class="file-row pending">
+         <span class="file-kind">…</span>
+         <div class="file-main">
+           <b>${esc(wait.name)}</b>
+           <small>The system is checking the file before it is kept.</small>
+         </div>
+         <span class="badge amber">Checking</span>
+       </div>`
+    : '';
+  if (!rows.length) {
+    return (
+      (pendingRow || '') +
+      '<div class="empty" style="padding:12px">No files yet. Attach the PO, a drawing or a site photo.</div>'
+    );
+  }
+  const list = rows.map((f) => {
+    const st = fileState(f);
+    return `
+    <div class="file-row${st.tone === 'red' ? ' refused' : ''}">
       <span class="file-kind">${esc(FILE_ICON(f.filename, f.mime))}</span>
       <div class="file-main">
         <b>${esc(f.filename)}</b>
         <small>${fmtBytes(f.size)} · ${esc(f.uploaded_name || 'Someone')} · ${esc(String(f.created_at).slice(0, 10))}</small>
+        <div class="file-check">
+          <span class="badge ${st.tone}">${esc(st.label)}</span>
+          <small>${esc(st.line)}</small>
+        </div>
       </div>
-      <a class="btn ghost small" href="/api/attachments/${esc(f.id)}/file" download>Download</a>
-      <button class="icon-btn" data-act="del-file" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="Remove">×</button>
-    </div>`).join('')}</div>`;
+      <div class="file-acts">
+        ${f.can_review
+          ? `<button class="btn ghost small" data-act="file-ok" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="This is the right file">Looks right</button>
+             <button class="btn ghost small" data-act="file-no" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="Ask for the correct file">Reject</button>`
+          : ''}
+        <a class="btn ghost small" href="/api/attachments/${esc(f.id)}/file" download>Download</a>
+        <button class="icon-btn" data-act="del-file" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="Remove">×</button>
+      </div>
+    </div>`;
+  }).join('');
+  return `<div class="file-list">${pendingRow}${list}</div>`;
+}
+
+/**
+ * Put a new list on screen without a second request.
+ * The upload and review endpoints both answer with the whole list, already
+ * carrying `can_review` per row, so the buttons a person sees are the ones the
+ * server will honour.
+ */
+function paintFiles(orderId, rows) {
+  if (!orderId) return;
+  if (S.files.orderId !== orderId) S.files.rows = [];
+  S.files.orderId = orderId;
+  if (rows) S.files.rows = rows;
+  S.files.loading = false;
+  const host = document.querySelector(`[data-files="${orderId}"]`);
+  if (host) host.innerHTML = attachmentsHtml(orderId);
 }
 
 async function loadAttachments(orderId) {
@@ -1869,15 +1977,25 @@ async function uploadFile(orderId, file, kind) {
   fd.append('file', file);
   fd.append('order_id', orderId);
   if (kind) fd.append('kind', kind);
-  // No Content-Type header: the browser must set the multipart boundary.
-  const res = await fetch('/api/attachments', { method: 'POST', body: fd, credentials: 'same-origin' });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.message || 'Upload failed');
-  S.files.orderId = orderId;
-  S.files.rows = body.attachments || [];
-  S.files.loading = false;
-  const host = document.querySelector(`[data-files="${orderId}"]`);
-  if (host) host.innerHTML = attachmentsHtml(orderId);
+  // Show the row before the request leaves: the check is on the server, and a
+  // file that is being read byte by byte deserves a visible state, not a toast
+  // that fades while nothing has happened yet.
+  S.files.pending = { orderId, name: file.name };
+  paintFiles(orderId);
+  let res;
+  let body = {};
+  try {
+    // No Content-Type header: the browser must set the multipart boundary.
+    res = await fetch('/api/attachments', { method: 'POST', body: fd, credentials: 'same-origin' });
+    body = await res.json().catch(() => ({}));
+  } finally {
+    S.files.pending = null;
+  }
+  if (!res || !res.ok) {
+    paintFiles(orderId);
+    throw new Error(body.message || 'Upload failed');
+  }
+  paintFiles(orderId, body.attachments || []);
   if (body.snapshot) apply(body.snapshot);
   return body;
 }
@@ -2043,10 +2161,12 @@ function openDrawer(id, silent) {
     <div class="card tight" style="margin-bottom:14px">
       <div class="card-head" style="margin-bottom:10px">
         <div class="lead"><span class="head-ico grey">${icon('file')}</span>
-          <div><p class="h-eyebrow">Documents</p><h3>Files</h3></div></div>
-        <label class="btn ghost small" style="cursor:pointer">
+          <div><p class="h-eyebrow">Documents</p><h3>Files</h3>
+            <small class="sub-line">Drawings, PDFs, photos or sheets — each one is checked before it is kept</small></div></div>
+        <label class="btn ghost small" style="cursor:pointer" title="Drawings, PDFs, photos, sheets or a zip">
           + Attach
-          <input type="file" data-file-input="${esc(o.id)}" hidden />
+          <input type="file" data-file-input="${esc(o.id)}" hidden
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.heic,.dwg,.dxf,.stp,.step,.igs,.iges,.xlsx,.xls,.csv,.ods,.docx,.doc,.odt,.txt,.rtf,.zip,.rar,.7z" />
         </label>
       </div>
       <div data-files="${esc(o.id)}">${attachmentsHtml(o.id)}</div>
@@ -3482,6 +3602,7 @@ function numField(label, name, value, enabled, step) {
 /* ── activity ──────────────────────────────────────────────── */
 async function loadActivity(append = false) {
   const A = S.activity;
+  if (!canSeeActivity()) { A.rows = []; return; }
   if (A.loading) return;
   A.loading = true;
   try {
@@ -4492,6 +4613,41 @@ const ACTIONS = {
       toast('File removed', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
+  'file-ok': async (el) => {
+    const order = el.dataset.order;
+    el.disabled = true;
+    try {
+      const res = await apiWithDelta('/api/attachments/' + encodeURIComponent(el.dataset.id) + '/review', 'POST', { verdict: 'approved' });
+      paintFiles(order, res.attachments || []);
+      apply(res.snapshot);
+      toast('File accepted — the team can use it', 'ok', 'Checked');
+    } catch (e) {
+      el.disabled = false;
+      toast(e.message, 'err');
+    }
+  },
+  'file-no': (el) => {
+    const order = el.dataset.order;
+    const id = el.dataset.id;
+    modal({
+      title: 'Reject this file',
+      sub: 'Say what is wrong, so the uploader knows what to send instead.',
+      submit: 'Reject file',
+      body: `<label class="field"><span>Reason</span>
+        <input name="note" maxlength="120" placeholder="Wrong drawing / old revision / cut-off page 2…" required />
+      </label>`,
+      onSubmit: async (data) => {
+        const res = await apiWithDelta('/api/attachments/' + encodeURIComponent(id) + '/review', 'POST', {
+          verdict: 'rejected',
+          note: data.note,
+        });
+        closeModal();
+        paintFiles(order, res.attachments || []);
+        apply(res.snapshot);
+        toast('File rejected — it stays on the order, marked rejected', 'warn', 'Rejected');
+      },
+    });
+  },
   'palette-open': () => paletteOpen(),
   'palette-close': () => paletteClose(),
   'print': () => window.print(),
@@ -5275,20 +5431,22 @@ document.addEventListener('change', async (ev) => {
     const orderId = input.dataset.fileInput;
     const file = input.files && input.files[0];
     if (!file) return;
+    input.value = '';
     const limit = S.files.maxBytes || 1048576;
     if (file.size > limit) {
       toast(`That file is ${fmtBytes(file.size)} — the limit is ${fmtBytes(limit)}${S.files.storage === 'd1' ? ' without a storage bucket bound' : ''}`, 'err');
-      input.value = '';
       return;
     }
-    toast(`Uploading ${file.name}…`, 'ok');
+    // Orange while the Worker is reading the bytes, green once it has kept them.
+    toast(`The system is checking ${file.name}…`, 'warn', 'Checking');
     try {
-      await uploadFile(orderId, file);
-      toast('File attached', 'ok');
+      const body = await uploadFile(orderId, file);
+      const who = body && body.checker ? `${body.checker} will check it` : 'a team member will check it';
+      const design = ['IMG', 'DWG', 'PDF'].includes(FILE_ICON(file.name, file.type));
+      toast(`${design ? 'Design uploaded successfully' : 'File uploaded successfully'} — ${who}`, 'ok', 'Uploaded');
     } catch (e) {
-      toast(e.message || 'Upload failed', 'err');
+      toast(`${file.name} was not attached — ${e.message || 'try again'}`, 'err', 'Refused');
     }
-    input.value = '';
     return;
   }
   if (ev.target.id === 'auditEntity') {
@@ -5369,7 +5527,16 @@ document.addEventListener('visibilitychange', () => {
 
 function routeFromHash() {
   const h = (location.hash || '').replace(/^#\/?/, '').replace(/\/.*$/, '');
-  S.view = VIEWS[h] ? h : 'dashboard';
+  const want = VIEWS[h] ? h : 'dashboard';
+  if (want === 'activity' && S.d && !canSeeActivity()) {
+    S.view = 'dashboard';
+    if (location.hash && location.hash !== '#/dashboard') {
+      history.replaceState(null, '', '#/dashboard');
+      toast('The activity log is for the owner and admins', 'warn', 'Not for you');
+    }
+    return;
+  }
+  S.view = want;
 }
 
 window.addEventListener('hashchange', () => {

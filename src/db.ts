@@ -83,8 +83,8 @@ const DEPT_ALIAS: Record<string, string> = { Stores: 'Purchase' };
 /** Departments that never had a preset keep the stage-level default. */
 const STAGE_ACTIONS: Action[] = ['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'];
 
-function deptFor(u: User): string | null {
-  const d = String(u.dept || '').trim();
+export function departmentOf(u: User | null): string | null {
+  const d = String(u?.dept || '').trim();
   return d ? DEPT_ALIAS[d] || d : null;
 }
 
@@ -115,7 +115,7 @@ export function can(
     // missing department must never widen access, which is what the old
     // fall-through to `true` did.
     if (u.role === 'editor' && (action === 'order' || STAGE_ACTIONS.includes(action))) {
-      const dept = deptFor(u);
+      const dept = departmentOf(u);
       if (!dept) return false;
       const mapped = DEPT_ACTIONS[dept];
       if (!mapped) return false;
@@ -133,6 +133,19 @@ export function can(
   // actions only, never settings, accounts or deletion.
   if (!dept) return (['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'] as Action[]).includes(action);
   return dept.includes(action);
+}
+
+/**
+ * The activity log is the company's audit trail — every order that moved, every
+ * password that was reset, who did it and when. It is read by the owner and the
+ * admins, and by nobody else: a stage designer does not need the whole company's
+ * history, and the snapshot must not ship it to their browser either.
+ *
+ * Kept as a plain role test (not a matrix entry) because this is a fixed rule,
+ * not a permission an admin can hand out.
+ */
+export function canSeeActivity(u: User | null): boolean {
+  return !!u && !!u.active && (u.role === 'owner' || u.role === 'admin');
 }
 
 /** Everything this user may do, for the UI to enable/disable controls. */
@@ -897,6 +910,16 @@ export type Attachment = {
   uploaded_by: string | null;
   uploaded_name: string | null;
   created_at: string;
+  /**
+   * 'verified' — the Worker read the bytes and they are what the name says.
+   * 'approved' — a person checked it and it is good.
+   * 'rejected' — a person checked it and it is not.
+   */
+  status: string;
+  reviewed_by: string | null;
+  reviewed_name: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
 };
 
 /** Everything except the blob, which is fetched separately on download. */
@@ -909,7 +932,8 @@ export async function listAttachments(
   const { results } = await db
     .prepare(
       `SELECT id, order_id, customer_id, filename, mime, size, kind, storage, r2_key, note,
-              uploaded_by, uploaded_name, created_at
+              uploaded_by, uploaded_name, created_at, status,
+              reviewed_by, reviewed_name, reviewed_at, review_note
          FROM attachments WHERE ${col} = ? ORDER BY created_at DESC`,
     )
     .bind(value)
@@ -946,13 +970,34 @@ export async function saveAttachment(
 ) {
   await db
     .prepare(
-      `INSERT INTO attachments (id, order_id, customer_id, filename, mime, size, kind, storage, r2_key, data, note, uploaded_by, uploaded_name, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO attachments (id, order_id, customer_id, filename, mime, size, kind, storage, r2_key, data, note, uploaded_by, uploaded_name, created_at, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       row.id, row.orderId, row.customerId, row.filename, row.mime, row.size, row.kind,
       row.storage, row.r2Key, row.data, row.note, row.by, row.byName, nowISO(),
+      // It only gets here after the Worker read the bytes, so "verified" is a
+      // statement about that check, not a wish. A person still has to look.
+      'verified',
     )
+    .run();
+}
+
+/** A person looked at the file: good, or not. */
+export async function reviewAttachment(
+  db: D1Database,
+  id: string,
+  verdict: 'approved' | 'rejected',
+  by: string,
+  byName: string,
+  note: string | null,
+) {
+  await db
+    .prepare(
+      `UPDATE attachments SET status = ?, reviewed_by = ?, reviewed_name = ?, reviewed_at = ?, review_note = ?
+        WHERE id = ?`,
+    )
+    .bind(verdict, by, byName, nowISO(), note, id)
     .run();
 }
 
