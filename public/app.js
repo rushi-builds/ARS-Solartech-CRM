@@ -891,7 +891,11 @@ function toast(msg, kind = '', label = '') {
 function buildInfo() {
   const tag = document.querySelector('script[src^="app.js"]');
   const m = /app\.js\?v=([a-f0-9]{6,})/.exec(tag ? tag.getAttribute('src') : '');
-  return { app: m ? m[1] : '', base: location.origin };
+  // Prefer the commit sha stamped onto <body> at build time: it changes with
+  // every commit/deploy, even when app.js itself did not change. Fall back to
+  // the app.js fingerprint for older builds that lack the attribute.
+  const sha = document.body ? (document.body.dataset.build || '') : '';
+  return { app: m ? m[1] : '', sha, base: location.origin };
 }
 
 /** Fill the sign-in footer with the same fingerprint. */
@@ -899,13 +903,15 @@ function paintBuild() {
   const host = document.querySelector('[data-build-stamp]');
   if (!host) return;
   const b = buildInfo();
-  host.textContent = b.app ? `build ${b.app}` : '';
+  const v = b.sha || b.app;
+  host.textContent = v ? `build ${v}` : '';
 }
 
 function buildBadge() {
   const b = buildInfo();
-  if (!b.app) return '';
-  return `<span class="badge grey build-badge" title="The fingerprint of the app.js this tab loaded. Settings → Signed in as shows it too, and /version.json names the commit.">build ${esc(b.app)}</span>`;
+  const v = b.sha || b.app;
+  if (!v) return '';
+  return `<span class="badge grey build-badge" title="The commit this tab came from (changes every deploy). Settings → Signed in as shows it too, and /version.json names the commit.">build ${esc(v)}</span>`;
 }
 
 function cap(action) {

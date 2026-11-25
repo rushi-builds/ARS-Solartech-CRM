@@ -49,22 +49,8 @@ for (const name of assets) {
   const normalised = bytes.toString('utf8').replace(/\r\n/g, '\n');
   hashes[name] = createHash('sha256').update(normalised).digest('hex').slice(0, 10);
 }
-const index = await readFile('public/index.html', 'utf8');
-let stamped = index;
-for (const [name, hash] of Object.entries(hashes)) {
-  // Anchor on the exact quote and filename so a stray mention in a comment is
-  // never rewritten.
-  const re = new RegExp(`(href|src)=(["'])${name.replace('.', '\\.')}\\2`, 'g');
-  stamped = stamped.replace(re, (_, attr, q) => `${attr}=${q}${name}?v=${hash}${q}`);
-}
-await writeFile('dist/public/index.html', stamped);
 
-/* What this build *is*, as a file the deployed site serves.
- *
- * The fingerprints say which assets are live; this says which commit they came
- * from, and whether the tree that built them had uncommitted edits. "I deployed
- * but nothing changed" is the question this answers without a browser: fetch
- * /version.json from the site and compare it with `git log -1`. */
+/* What this build *is*, as a file the deployed site serves. */
 const git = (args) => {
   try {
     return execFileSync('git', args, { encoding: 'utf8' }).trim();
@@ -81,6 +67,19 @@ const version = {
   dirty: git(['status', '--porcelain']) ? true : false,
   built: new Date().toISOString().slice(0, 19) + 'Z',
 };
+
+const index = await readFile('public/index.html', 'utf8');
+let stamped = index;
+for (const [name, hash] of Object.entries(hashes)) {
+  // Anchor on the exact quote and filename so a stray mention in a comment is
+  // never rewritten.
+  const re = new RegExp(`(href|src)=(["'])${name.replace('.', '\\.')}\\2`, 'g');
+  stamped = stamped.replace(re, (_, attr, q) => `${attr}=${q}${name}?v=${hash}${q}`);
+}
+// Stamp the commit sha onto <body> so the on-screen build badge can show a
+// value that changes with every commit/deploy, not just when app.js changes.
+stamped = stamped.replace('<body>', `<body data-build="${version.sha}">`);
+await writeFile('dist/public/index.html', stamped);
 await writeFile('dist/public/version.json', JSON.stringify(version, null, 2) + '\n');
 
 console.log('assets stamped: ' + Object.entries(hashes).map(([n, h]) => `${n}?v=${h}`).join(' '));
