@@ -159,6 +159,21 @@ try {
     ok(JSON.stringify(pushed[0] || {}).length < 120, 'and it is small',
       `${JSON.stringify(pushed[0] || {}).length} B`);
 
+    // A settings write is the case that fell through every earlier net: its
+    // delta answers with a whole snapshot, so the delta route never nudged for
+    // it — only the write receipt can. When that nudge was queued on
+    // `waitUntil` it was dropped and the frame never left, which is exactly
+    // "I changed the matrix and nobody else's screen moved".
+    const beforeSettings = b.frames.length;
+    const sBoot = await fetch(BASE + '/api/bootstrap', { headers: HA }).then(j);
+    const putSettings = await fetch(BASE + '/api/settings', { method: 'PUT', headers: HA,
+      body: JSON.stringify({ ...sBoot.settings, cap: Number(sBoot.settings.cap || 12) + 1 }) });
+    ok(putSettings.status === 200, 'a settings save is accepted', `status ${putSettings.status}`);
+    await wait(900);
+    const pushedSettings = b.frames.slice(beforeSettings).filter((f) => f.t === 'sync');
+    ok(pushedSettings.length > 0, 'and it pushes a frame too, without waiting for a poll',
+      `${pushedSettings.length} frame(s)`);
+
     a.ws.close(); b.ws.close();
     await wait(300);
   }

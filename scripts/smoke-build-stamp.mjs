@@ -32,21 +32,50 @@ ok(html.includes(`app.js?v=${version.app}`), 'index.html requests this app.js');
 ok(html.includes(`styles.css?v=${version.css}`), 'index.html requests this stylesheet');
 ok(!/app\.js\?v=(?![\w]*)[a-f0-9]+/.test('') , 'no placeholder fingerprint left behind');
 ok(/data-build-stamp/.test(html), 'the sign-in screen has a place to print it');
+// The on-screen version is the *commit*, not the fingerprint: it has to change
+// on a deploy that touched no asset, which is exactly the deploy a fingerprint
+// cannot describe.
+ok(html.includes(`data-build="${version.sha}"`), 'and the page is stamped with the commit', version.sha);
+
+/**
+ * Boot the app the way the browser does. Loading the real thing matters: these
+ * values are read out of the DOM the Worker actually serves, not off an object
+ * the test made up.
+ */
+function boot(markup) {
+  const dom = new JSDOM(markup, { url: 'https://crm.test/', runScripts: 'dangerously' });
+  const { window } = dom;
+  window.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: 'unauthorized' }) });
+  // The app opens its live socket on boot. Left real, this reached for
+  // wss://crm.test and the outcome depended on how fast the runner's DNS gave
+  // up — a check about build stamps that failed for a reason with nothing to do
+  // with stamps. There is no server here to talk to.
+  window.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} };
+  window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+  const script = window.document.createElement('script');
+  script.textContent = readFileSync('public/app.js', 'utf8');
+  window.document.body.appendChild(script);
+  return window;
+}
 
 console.log('the running tab can read it back');
-const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously' });
-const { window } = dom;
-window.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: 'unauthorized' }) });
-const script = window.document.createElement('script');
-script.textContent = readFileSync('public/app.js', 'utf8');
-window.document.body.appendChild(script);
+const window = boot(html);
 const seen = window.eval('buildInfo()');
 ok(seen.app === version.app, 'the app reads the fingerprint it was loaded from', seen.app);
+ok(seen.sha === version.sha, 'and the commit the page was built from', seen.sha);
 const badge = window.eval('buildBadge()');
-ok(badge.includes(version.app), 'and can print it as a badge');
+ok(badge.includes(version.sha), 'and can print it as a badge', version.sha);
 window.eval('paintBuild()');
 const stamp = window.document.querySelector('[data-build-stamp]')?.textContent || '';
-ok(stamp.includes(version.app), 'the sign-in footer is filled in', stamp);
+ok(stamp.includes(version.sha), 'the sign-in footer is filled in', stamp);
+
+// A deploy that changed no asset keeps the same fingerprint. Without this
+// fallback the badge would go blank in an older build — and a build that cannot
+// say what it is, is the state this whole file exists to prevent.
+console.log('a page without the commit stamp still names itself');
+const legacy = boot(html.replace(/<body[^>]*>/, '<body>'));
+const legacyBadge = legacy.eval('buildBadge()');
+ok(legacyBadge.includes(version.app), 'the badge falls back to the fingerprint', version.app);
 
 console.log('a new deploy is noticed by a tab that is already open');
 ok(/version\.json/.test(readFileSync('public/app.js', 'utf8')), 'the app asks the site which build is live');
