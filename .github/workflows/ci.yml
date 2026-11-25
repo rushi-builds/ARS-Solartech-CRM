@@ -102,6 +102,9 @@ jobs:
 
       - name: The deploy names the build it shipped
         run: npm run build && npm run smoke:build-stamp
+
+      - name: A new person gets mail on their first morning
+        run: npm run smoke:mail-new-people
       # Guards the helpers the smoke test needs on Windows: no npx, a tree kill
       # that works without POSIX process groups, no detached child, and JSON
       # parsing that tolerates warnings. CI is Linux, so without this a

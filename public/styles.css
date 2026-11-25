@@ -835,6 +835,19 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   .stage-head span:last-child, .stage-act { justify-content: flex-end; }
 }
 
+/* ── what happened to today's mail ───────────────────────────── */
+/* One small mark beside the address: sent, or failed with the provider's words
+   on hover. Without it, "his mail did not come" is answerable only by reading
+   the code — and the answer is usually "it went, or it had nothing to say". */
+.mail-person-mail .mail-sent {
+  display: inline-block; margin-left: 7px; padding: 1px 6px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 700; letter-spacing: .02em; vertical-align: 1px;
+  color: var(--muted); background: rgba(127, 127, 127, .12);
+}
+.mail-person-mail .mail-sent.ok { color: #067647; background: rgba(6, 118, 71, .12); }
+.mail-person-mail .mail-sent.bad { color: #b42318; background: rgba(180, 35, 24, .12); cursor: help; }
+.mail-person-mail .mail-sent.none { opacity: .45; }
+
 /* ── a newer build than this tab ─────────────────────────────── */
 /* Sits above everything: a deploy does not reload open tabs, and a screen that
    silently keeps running old code is what "the deploy did nothing" looks like. */

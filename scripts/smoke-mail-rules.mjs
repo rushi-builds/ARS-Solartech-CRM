@@ -187,11 +187,13 @@ try {
   // Only people with something to read are mailed, and Suresh has nothing -
   // Production holds no order. That rule has its own test
   // (smoke-mail-recipients); here the point is the rationing, so the number
-  // asserted is "one briefing each for the people who have work".
+  // asserted is "one briefing each for the people who have work", plus the one
+  // first-ever briefing a person who has never had mail always gets.
   const d1 = await api('/api/digest/cron', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
-  check(d1.json?.sent === 2, `digest went to the two people with work (sent ${d1.json?.sent})`);
-  check(delivered.length === 2, `provider received exactly 2 messages (got ${delivered.length})`);
-  check(d1.json?.quiet === 1, `and one person was skipped for having nothing (quiet ${d1.json?.quiet})`);
+  check(d1.json?.sent === 3, `digest went to the two people with work plus one first briefing (sent ${d1.json?.sent})`);
+  check(delivered.length === 3, `provider received exactly 3 messages (got ${delivered.length})`);
+  check(d1.json?.quiet === 0 && d1.json?.firsts === 1,
+    `and the quiet person got a first briefing instead of being skipped (quiet ${d1.json?.quiet}, firsts ${d1.json?.firsts})`);
   // The briefing now goes out as the noreply mailbox on the verified domain,
   // and only the alerts use the alerts mailbox. Both are asserted, here and in
   // the section that sends an alert, so the split cannot silently collapse.
@@ -224,7 +226,7 @@ try {
   delivered = [];
   await Promise.all(Array.from({ length: 6 }, () =>
     api('/api/digest/cron', { method: 'POST', headers: JSONH, body: '{}' }, cookie)));
-  check(delivered.length === 2, `six simultaneous runs still sent one mail each, not six (got ${delivered.length})`);
+  check(delivered.length === 3, `six simultaneous runs still sent one mail each, not six (got ${delivered.length})`);
 
   /* ── 3b. nothing urgent before the day's briefing ───────────────
      One morning mail. While the briefing has not gone out yet, the sweep must

@@ -59,6 +59,31 @@ const URGENT_LABEL: Record<string, string> = {
   order: 'New order',
 };
 
+/**
+ * Department names as typed, mapped to the department that owns a stage.
+ *
+ * The picker offers "Sales / Coordination" while half the company says "Sales";
+ * "Stores" and "Purchase" are the same team for material. Without this, the
+ * stage board matched on exact text, so two people doing the same job got
+ * different mail depending on which spelling their account was created with.
+ */
+const DEPT_ALIASES: Record<string, string> = {
+  stores: 'Purchase', store: 'Purchase', purchase: 'Purchase', procurement: 'Purchase',
+  sales: 'Sales / Coordination', coordination: 'Sales / Coordination',
+  'sales coordination': 'Sales / Coordination',
+  qa: 'QA/QC', qc: 'QA/QC', quality: 'QA/QC', 'qa qc': 'QA/QC',
+  design: 'Design', designs: 'Design', designing: 'Design',
+  production: 'Production', 'shop floor': 'Production', fabrication: 'Production',
+  dispatch: 'Dispatch', packing: 'Dispatch', logistics: 'Dispatch',
+};
+
+function stageDeptFor(dept: string): string {
+  const raw = String(dept || '').trim();
+  if (!raw) return '';
+  const key = raw.toLowerCase().replace(/[/&]/g, ' ').replace(/\s+/g, ' ').trim();
+  return DEPT_ALIASES[key] || raw;
+}
+
 /** Human countdown. Negative is late, zero is today, null is "not planned yet". */
 function daysLine(days: number | null): string {
   if (days === null || days === undefined) return 'not planned yet';
@@ -92,6 +117,13 @@ export function buildDigest(
   settings: Settings,
   allUsers: User[],
   today: string,
+  /**
+   * `first` marks the one briefing somebody gets before they have ever had mail
+   * from the CRM. It exists because a new joiner in a quiet department otherwise
+   * hears nothing at all for weeks, and nobody discovers their address is wrong.
+   * The wording says so, so it does not read like the "nothing on you" mail.
+   */
+  opts: { first?: boolean } = {},
 ): DigestPayload | null {
   if (!user.email) return null;
 
@@ -102,8 +134,28 @@ export function buildDigest(
   const wideRoles = (settings.notify.leadership || []).map((r) => String(r).toLowerCase().trim());
   const seesWholeCompany = wideRoles.includes(String(user.role).toLowerCase());
   const dept = user.dept ? String(user.dept) : '';
-  // Stores works the same material step as Purchase, mirroring the permission map.
-  const deptKey = dept === 'Stores' ? 'Purchase' : dept;
+  // The department that owns a stage. "Stores" works the material step like
+  // Purchase (the permission map does the same), and the names people actually
+  // type are folded onto the department that owns the stage: a person added as
+  // "Sales" had a permanently empty board next to a colleague added as
+  // "Sales / Coordination" whose board worked, which nobody could explain.
+  const deptKey = stageDeptFor(dept);
+
+  /**
+   * A department can only have a board if a stage belongs to it.
+   *
+   * "Super Admin", "Management" and "Production Planning" are real departments
+   * in the picker and own no stage, so their rows could never be anything but
+   * empty. The mail then said "Nothing open in Super Admin" every morning, and
+   * on the default "skip people who have nothing to read" that person never
+   * received a single briefing — a new joiner added to Super Admin heard nothing
+   * from the CRM at all, while everyone in Design or Production got theirs. For
+   * them the useful board is the plant, exactly like leadership's.
+   */
+  const stageDepts = new Set(STAGE_META.map((m) => m.dept));
+  const deptOnBoard = !!deptKey && stageDepts.has(deptKey);
+  /** Their department owns no stage, so show every department instead. */
+  const companyBoard = seesWholeCompany || (!!dept && !deptOnBoard);
 
   const live = enriched.filter((o) => o.status === 'open' && o.live.rag !== 'CLOSED');
   const mine: DigestWork[] = [];
@@ -126,7 +178,7 @@ export function buildDigest(
     // The department board: everything my department is holding, whoever has it.
     // Leadership sees every department, which is the point of leadership.
     const inMyDept = deptKey && (pending.dept === deptKey || (pending.dept === 'Design' && deptKey === 'Design'));
-    if (seesWholeCompany || inMyDept) {
+    if (companyBoard || inMyDept) {
       deptRows.push({ orderId: o.id, customer: o.customer || o.id, step: stepLabel, assignee: asg.name || '', days, due });
     }
   }
@@ -148,7 +200,9 @@ export function buildDigest(
   // The subject used to look only at the person's own tasks, so somebody whose
   // board is full of other people's work read "Nothing on you" over a mail with
   // two orders in it. Their department's rows count as something to read.
-  const subject = mine.length
+  const subject = opts.first && !mine.length
+    ? `First briefing · ${live.length} order${live.length === 1 ? '' : 's'} live`
+    : mine.length
     ? `${mine.length} task${mine.length === 1 ? '' : 's'}${bits.length ? ' · ' + bits.join(', ') : ' · on track'}`
     : deptRows.length
       ? `${deptRows.length} order${deptRows.length === 1 ? '' : 's'} on the board${bits.length ? ' · ' + bits.join(', ') : ''}`
@@ -159,7 +213,13 @@ export function buildDigest(
   // a person whose mail shows every department used to get "PRODUCTION - OPEN
   // WORK" with Design's rows underneath, which reads as a bug. Their own
   // department is still named in the powering table and in the subject.
-  const deptLabel = dept || 'Company';
+  const deptLabel = companyBoard ? 'Company' : dept;
+  const deptHead = companyBoard ? 'All departments' : deptLabel;
+  const deptHint = seesWholeCompany
+    ? 'whole company'
+    : companyBoard
+      ? 'no stage of its own — the whole plant'
+      : 'your department';
 
   // ── HTML ──────────────────────────────────────────────────────────────
   const row = (cells: string[], tone = '#374151') =>
@@ -218,7 +278,9 @@ export function buildDigest(
       <p style="margin:0;font-size:13px;line-height:1.6;color:#4b5563">
         ${mine.length
           ? `<b>${mine.length}</b> task${mine.length === 1 ? '' : 's'} on you${late ? ` · <b style="color:#b42318">${late} late</b>` : ''}${dueToday ? ` · <b style="color:#b54708">${dueToday} due today</b>` : ''}.`
-          : 'Nothing is assigned to you right now.'}
+          : opts.first
+            ? 'This is your first briefing — you will get one every working morning.'
+            : 'Nothing is assigned to you right now.'}
         ${live.length} order${live.length === 1 ? '' : 's'} live across the plant.
       </p>
     </td></tr>
@@ -227,8 +289,7 @@ export function buildDigest(
         ${head('On you')}
         <tr>${th('Order')}${th('Step')}${th('Planned')}${th('Countdown')}</tr>
         ${mineHtml}
-        ${head(seesWholeCompany ? 'All departments' : deptLabel,
-                seesWholeCompany ? 'whole company' : 'your department')}
+        ${head(deptHead, deptHint)}
         <tr>${th('Order')}${th('Step')}${th('With')}${th('Countdown')}</tr>
         ${deptHtml}
         ${head('All live orders', 'where every order stands')}
@@ -248,13 +309,14 @@ export function buildDigest(
   const text = [
     `Good morning, ${name}`,
     `${today} · ${deptLabel}`,
+    ...(opts.first && !mine.length ? ['This is your first briefing — you will get one every working morning.'] : []),
     '',
     'ON YOU',
     mine.length
       ? mine.map((m) => line(m.customer, m.step, daysLine(m.days))).join('\n')
       : '  Nothing is assigned to you right now.',
     '',
-    `${deptLabel.toUpperCase()} — OPEN WORK`,
+    `${(companyBoard ? 'ALL DEPARTMENTS' : deptLabel.toUpperCase())} — OPEN WORK`,
     deptRows.length
       ? deptRows.slice(0, 24).map((d) => line(d.customer, d.step, `${d.assignee || 'unassigned'} · ${daysLine(d.days)}`)).join('\n')
       : '  Nothing open.',
@@ -272,7 +334,7 @@ export function buildDigest(
   // a morning when nothing is assigned: their department's rows come out empty,
   // so "no work" would be a lie - they are simply the one person who sees the
   // whole plant. For them the signal is the company: any live order at all.
-  const seesBoard = seesWholeCompany || !!dept;
+  const seesBoard = companyBoard || !!dept;
   const hasWork = mine.length > 0 || (seesBoard ? deptRows.length > 0 : live.length > 0);
 
   return {

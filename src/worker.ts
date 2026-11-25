@@ -1827,6 +1827,22 @@ async function urgentAlreadySent(
   return !!row;
 }
 
+/**
+ * Has this person ever had a mail from the CRM?
+ *
+ * It decides one thing only: whether the "nothing to read" skip may silence
+ * them. Somebody who has never received a single briefing gets the next one
+ * whatever it says, because otherwise a new joiner in a quiet department learns
+ * nothing for a week and nobody finds out that their address was wrong.
+ */
+async function mailEverSent(db: D1Database, sub: string): Promise<boolean> {
+  const row = await db
+    .prepare("SELECT 1 AS one FROM mail_log WHERE sub = ? AND status = 'sent' LIMIT 1")
+    .bind(sub)
+    .first();
+  return !!row;
+}
+
 async function mailAlreadySent(db: D1Database, sub: string, day: string, kind: string): Promise<boolean> {
   const row = await db
     .prepare('SELECT status FROM mail_log WHERE sub = ? AND day = ? AND kind = ?')
@@ -2100,9 +2116,9 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
   // People are counted, not just skipped, so the log can say why a briefing
   // went to four people instead of six.
   const quiet: string[] = [];
-  const out = { skipped: '', sent: 0, failed: 0, people: active.length, quiet: 0, day: today, hour, results: [] as any[] };
+  const out = { skipped: '', sent: 0, failed: 0, people: active.length, quiet: 0, firsts: 0, day: today, hour, results: [] as any[] };
   for (const u of active) {
-    const payload = buildDigest(u, enriched, settings, users, today);
+    let payload = buildDigest(u, enriched, settings, users, today);
     if (!payload) continue;
     // A mail that opens with "nothing on you" teaches people to stop opening
     // it. Only people with something to read get one, unless the operator
@@ -2110,8 +2126,17 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
     // The quiet skip is a normal outcome, not an error: counted so the log can
     // say why a briefing went to four people instead of six.
     if (!opts.force && settings.notify.digestOnlyWithWork !== false && !payload.hasWork) {
-      quiet.push(payload.name);
-      continue;
+      // Their first mail is exempt: an address nobody has ever written to is
+      // unproven, and a person who joins in a quiet week should still get one.
+      // After that the rule applies as written.
+      if (await mailEverSent(db, u.sub)) {
+        quiet.push(payload.name);
+        continue;
+      }
+      // Their one silent-morning mail is written as a first briefing, so it does
+      // not read like the "nothing on you" mail the rule exists to prevent.
+      out.firsts++;
+      payload = buildDigest(u, enriched, settings, users, today, { first: true }) || payload;
     }
     if (!opts.force) {
       // Claim first, then send. With force the operator is explicitly asking for
@@ -2575,6 +2600,28 @@ app.post('/api/mail/test', async (c) => {
     from: senderFor(c.env, settings, 'digest'),
     replyTo: replyAddress(c.env, settings),
   });
+});
+
+/**
+ * Today's mail, one line per person.
+ *
+ * "His mail did not come" is answered from data rather than from the code: this
+ * says, for each account, whether today's mail was sent, is still going, or
+ * failed and with which provider error — and says nothing at all for a person
+ * who was skipped because there was nothing to read.
+ */
+app.get('/api/mail/today', async (c) => {
+  const caps = c.get('caps') as Record<string, boolean>;
+  if (!caps.settings && !caps.users) {
+    return c.json({ error: 'forbidden', message: 'Only an admin can read the mail log' }, 403);
+  }
+  const settings = await getSettings(c.env.DB);
+  const { date: day } = zonedNow(settings.notify.tz || 'Asia/Kolkata');
+  const rows = await c.env.DB
+    .prepare('SELECT sub, kind, to_addr, status, error, sent_at FROM mail_log WHERE day = ? ORDER BY sent_at DESC')
+    .bind(day)
+    .all();
+  return c.json({ day, rows: rows.results || [] });
 });
 
 /**
