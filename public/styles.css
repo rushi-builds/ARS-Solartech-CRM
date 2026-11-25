@@ -1161,8 +1161,8 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   background: linear-gradient(160deg, var(--surface-3), var(--surface-2)); border: 1px solid var(--line-2);
 }
 .role-input {
-  max-width: 170px;
-  padding: 6px 10px;
+  max-width: 190px;
+  padding: 6px 34px 6px 10px;
   font-size: 11.5px;
   border: 1px solid var(--line-2);
   border-radius: 9px;
@@ -1812,6 +1812,12 @@ kbd {
   color: var(--accent); font: inherit; font-size: 12px; font-weight: 650; cursor: pointer;
 }
 .link-btn:hover { text-decoration: underline; }
+.link-btn.access-default {
+  display: inline-flex; align-items: center; margin-top: 0; padding: 6px 9px;
+  border: 1px solid var(--line-2); border-radius: 9px; font-size: 11px; line-height: 1.2;
+  white-space: nowrap;
+}
+.link-btn.access-default:hover { background: var(--surface-2); text-decoration: none; }
 
 /* the toggle: a real checkbox, so it is keyboard-operable and announced */
 .switch { position: relative; display: inline-flex; cursor: pointer; }

@@ -99,6 +99,7 @@ const bootstrap = {
     { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Super Admin', email: 'o@ars.test', active: 1 },
     { sub: 'u2', name: 'Ravi Deshmukh', role: 'editor', dept: 'Design', email: 'ravi@ars.test', active: 1 },
     { sub: 'u3', name: 'Gone Person', role: 'editor', dept: 'Design', email: 'gone@ars.test', active: 0 },
+    { sub: 'u4', name: 'Admin', role: 'admin', dept: 'Super Admin', email: 'admin@ars.test', active: 1 },
   ],
   orders: [], stages: [], dispatches: [], notifications: [], alerts: [],
   dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [], sopAlerts: 0, red: 0 },
@@ -139,6 +140,7 @@ const whoPick = d.querySelector('[data-access-person-pick]');
 ok(!!rolePick, 'the role dropdown is there');
 ok(!!whoPick, 'the person dropdown is there');
 ok(rolePick && rolePick.options.length >= 5, 'every role is offered', `(${rolePick ? rolePick.options.length : 0})`);
+ok(whoPick?.options[0]?.textContent === 'Default-owner', 'owner default is short and unambiguous');
 ok(tickBoxes().length >= 15, 'the actions are a list of ticks, Delete last', `(${tickBoxes().length})`);
 ok(tickBoxes().length && tickBoxes()[tickBoxes().length - 1].getAttribute('data-access-tick') === 'delete'
   || tickBoxes().some((b) => b.getAttribute('data-access-tick') === 'delete'), 'Delete is in the list');
@@ -149,8 +151,15 @@ ok(tickBoxes().every((b) => b.checked), 'the owner default starts fully ticked')
 ok(tickBoxes().every((b) => b.disabled), 'and cannot be edited');
 
 console.log('choosing a role then a person shows that one person');
-rolePick.value = 'editor';
-fire(rolePick, 'change');
+const chooseRole = async (role) => {
+  const select = d.querySelector('[data-access-role]');
+  select.value = role;
+  fire(select, 'change');
+  await new Promise((r) => setTimeout(r, 40));
+};
+await chooseRole('admin');
+ok(d.querySelector('[data-access-person-pick]')?.options[0]?.textContent === 'Default-admin', 'admin selection changes it to Default-admin');
+await chooseRole('editor');
 await new Promise((r) => setTimeout(r, 40));
 const who = d.querySelector('[data-access-person-pick]');
 const opts = [...who.options].map((o) => o.value);

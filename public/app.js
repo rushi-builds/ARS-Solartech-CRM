@@ -1533,6 +1533,10 @@ function roleLabel(role) {
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
+function accessDefaultLabel(role) {
+  return String(role || 'viewer').toLowerCase();
+}
+
 /* In a role *picker* the role keeps its own name: Owner is a real role that an
  * Admin can hand to another account, so it needs an option of its own. Name
  * chips and "signed in as" still say Admin, which is the one word the operator
@@ -3725,7 +3729,7 @@ function accessCardHtml(canEdit, canPower) {
     .map((r) => `<option value="${esc(r)}" ${r === ui.role ? 'selected' : ''}>${esc(roleOptionLabel(r))}${r === 'owner' ? ' (full)' : ''}</option>`)
     .join('');
   const personOptions = [
-    `<option value="" ${ui.sub ? '' : 'selected'}>Role default — every ${esc(roleLabel(ui.role))}</option>`,
+    `<option value="" ${ui.sub ? '' : 'selected'}>Default-${esc(accessDefaultLabel(ui.role))}</option>`,
     ...people.map((p) => `<option value="${esc(p.sub)}" ${ui.sub === p.sub ? 'selected' : ''}>${esc(p.name || p.email || 'Unnamed')}</option>`),
   ].join('');
 
@@ -3764,7 +3768,7 @@ function accessCardHtml(canEdit, canPower) {
         <select class="role-input" data-access-person-pick ${canEdit ? '' : 'disabled'}>${personOptions}</select>
       </label>
       ${canEdit ? '<button class="btn ghost small" data-act="add-access-role">+ Custom role</button>' : ''}
-      ${person && ownList && !isMe && canEdit ? `<button class="link-btn" data-act="reset-person-access" data-sub="${esc(person.sub)}" data-role="${esc(roleLabel(person.role))}">Use ${esc(roleLabel(person.role))} default</button>` : ''}
+      ${person && ownList && !isMe && canEdit ? `<button class="link-btn access-default" data-act="reset-person-access" data-sub="${esc(person.sub)}" data-role="${esc(accessDefaultLabel(person.role))}" aria-label="Use ${esc(accessDefaultLabel(person.role))} role default">Default-${esc(accessDefaultLabel(person.role))}</button>` : ''}
     </div>
     <div class="access-person">${who}</div>
     <div class="access-ticks">${ticks}
