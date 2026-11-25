@@ -2679,6 +2679,42 @@ function stageCountdown(o, key) {
   return `<span class="cd">${d}d left</span>`;
 }
 
+/**
+ * How tall a picker's list may be without leaving the card it lives in.
+ *
+ * Nine departments under a button near the bottom of a card used to run straight
+ * past the card's edge and off the screen, with the last row — "+ Custom
+ * department…" — out of reach. The list now stops at the card, stops at the
+ * window if the card runs past it, and scrolls inside itself instead. A long list
+ * of members is a scroll, never a menu hanging over the page.
+ */
+function pickMenuCap(hostBottom, menuTop, viewportBottom, gap = 10) {
+  const bottom = Math.min(hostBottom || 0, viewportBottom || 0);
+  const room = Math.floor(bottom - menuTop - gap);
+  // Never smaller than a glance, never taller than the screen can take.
+  return Math.max(140, Math.min(320, room));
+}
+
+/** Sets that height on a real menu (and opens it upwards if the card is short). */
+function fitPickMenu(menu, wrap) {
+  menu.style.maxHeight = '';
+  menu.style.top = '';
+  menu.style.bottom = '';
+  const host = wrap.closest('.card, .modal, .drawer, .sheet') || document.body;
+  const box = host.getBoundingClientRect();
+  const top = menu.getBoundingClientRect().top;
+  const viewBottom = window.innerHeight || 0;
+  menu.style.maxHeight = pickMenuCap(box.bottom, top, viewBottom) + 'px';
+  menu.style.overflowY = 'auto';
+  const below = Math.min(box.bottom || 0, viewBottom || 0) - top - 10;
+  const above = top - 6 - Math.max(box.top || 0, 0);
+  if (below < 160 && above > below) {
+    menu.style.top = 'auto';
+    menu.style.bottom = 'calc(100% + 6px)';
+    menu.style.maxHeight = Math.max(140, Math.min(320, Math.floor(above))) + 'px';
+  }
+}
+
 /** Shut every open picker. Cheap enough to call on any click. */
 function closePicks() {
   $$('.pick.open').forEach((wrap) => {
@@ -5470,7 +5506,7 @@ const ACTIONS = {
     if (wasOpen) return;
     wrap.classList.add('open');
     const menu = wrap.querySelector('.pick-menu');
-    if (menu) menu.hidden = false;
+    if (menu) { menu.hidden = false; fitPickMenu(menu, wrap); }
     el.setAttribute('aria-expanded', 'true');
   },
   'assign-set': async (el) => {

@@ -790,6 +790,8 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .pick-menu {
   position: absolute; z-index: 8; top: calc(100% + 6px); left: 0;
   min-width: 216px; max-width: 286px; padding: 6px;
+  max-height: min(320px, 60vh); overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin;
   border-radius: 14px; background: var(--surface); border: 1px solid var(--line-2);
   box-shadow: 0 28px 52px -28px rgba(0, 0, 0, .62), 0 2px 8px rgba(0, 0, 0, .18);
   display: grid; gap: 2px;
@@ -1317,10 +1319,11 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .access-top .access-pick .pick-btn .pick-lbl { color: var(--text); }
 .access-top .access-pick .pick-btn:disabled { opacity: .55; cursor: not-allowed; }
-.access-top .access-pick .pick-menu { min-width: 100%; max-width: 340px; max-height: min(70vh, 460px); overflow: auto; }
-/* The access card is a .card.flush, whose overflow:hidden clipped the picker
-   menus at the card edge — Custom department, the last option, was unreachable.
-   Let this one card show its menus; they float above the cards below. */
+.access-top .access-pick .pick-menu { min-width: 100%; max-width: 340px; }
+/* The access card is a .card.flush; letting it show its menus keeps the list's
+   shadow and its rounded corners whole instead of sliced at the card edge. The
+   height is still taken from the card itself, in fitPickMenu, so the list never
+   reaches past the card's bottom. */
 .card.flush.access-card { overflow: visible; }
 .access-top .access-pick .pick-opt { font-size: 12.5px; }
 .access-person { padding: 12px 18px 2px; min-height: 26px; }
