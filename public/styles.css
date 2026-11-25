@@ -706,6 +706,11 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-head span:last-child { text-align: right; }
 
 .stage-list { display: grid; gap: 8px; }
+.sop-list { min-width: 0; }
+.sop-list .stage-row {
+  grid-template-columns: 34px minmax(0, 1fr); column-gap: 10px; min-width: 0;
+}
+.sop-list .stage-row > div:last-child { min-width: 0; }
 .stage-row {
   padding: 11px 14px; border: 1px solid var(--line); border-radius: 16px;
   background: var(--surface); transition: border-color .16s, background .16s;
@@ -826,7 +831,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
    rather than squeeze the dates into unreadable stubs. */
 @media (max-width: 900px) {
   .stage-wrap { overflow-x: auto; }
-  .stage-head, .stage-list { min-width: 800px; }
+  .stage-head, .stage-wrap .stage-list { min-width: 800px; }
   .stage-head span:last-child, .stage-act { justify-content: flex-end; }
 }
 

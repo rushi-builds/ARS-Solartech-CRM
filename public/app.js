@@ -3666,7 +3666,7 @@ function viewSettings() {
 
     <div class="card">
       <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('gear')}</span><div><p class="h-eyebrow">Reference</p><h3>The SOP</h3></div></div></div>
-      <div class="stage-list">
+      <div class="stage-list sop-list">
         <div class="stage-row"><div class="stage-no">1</div><div><div class="stage-name">Design &amp; BOM</div><div class="stage-meta">${s.dur.des} working days after confirmation</div></div></div>
         <div class="stage-row"><div class="stage-no">2</div><div><div class="stage-name">Drawing approval + procurement</div><div class="stage-meta">parallel · approval ${s.dur.apr}d, materials ${s.dur.pro}d</div></div></div>
         <div class="stage-row"><div class="stage-no">3</div><div><div class="stage-name">Production</div><div class="stage-meta">starts next working day · ${n1(s.cap)} MT/day</div></div></div>
