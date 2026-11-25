@@ -866,7 +866,7 @@ function toast(msg, kind = '', label = '') {
   const el = document.createElement('div');
   el.className = 'toast ' + kind;
   el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
-  const mark = kind === 'ok' ? '✓' : kind === 'err' ? '!' : kind === 'warn' ? '…' : 'i';
+  const mark = kind === 'ok' ? '✓' : kind === 'err' ? '✕' : kind === 'warn' ? '…' : 'i';
   const word = label || (kind === 'ok' ? 'Saved' : kind === 'err' ? 'Failed' : '');
   el.innerHTML = `<span class="toast-mark">${mark}</span>
     <span class="toast-body">${word ? `<b>${word}</b>` : ''}<span>${esc(msg)}</span></span>

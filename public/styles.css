@@ -917,9 +917,9 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .toast.ok { background: #14532d; border-color: #166534; color: #f0fdf4; }
 .toast.warn { background: #78350f; border-color: #92400e; color: #fffbeb; }
 .toast-mark {
-  flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
-  font-size: 11px; font-weight: 800; line-height: 1;
-  background: var(--surface); border: 1px solid currentColor;
+  flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 13px; font-weight: 800; line-height: 1;
+  background: rgba(255, 255, 255, .12); border: 1px solid rgba(255, 255, 255, .25);
 }
 .toast-body { display: grid; gap: 1px; min-width: 0; }
 .toast-body b { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; opacity: .85; }
