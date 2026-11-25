@@ -71,6 +71,11 @@ jobs:
       # toast and the table, and people refreshed to find out if it had worked.
       - name: Smoke-test a save does not wait for the refresh
         run: npm run smoke:snappy-save
+      # Three ways a save could still store the wrong thing: a double-click
+      # making two orders, a repaint resetting the picked date, and an emptied
+      # date field reopening a finished step.
+      - name: Smoke-test a save stores what was meant
+        run: npm run smoke:wrong-save
       # Access control spoke only in roles, so one person could not differ from
       # their role — and an Editor in Sales could not raise an order at all.
       - name: Smoke-test per-person access and the department rule

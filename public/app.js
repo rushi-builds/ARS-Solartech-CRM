@@ -2175,6 +2175,30 @@ async function loadNotes(orderId) {
   if (count) count.textContent = S.notes.rows ? S.notes.rows.length || '' : '';
 }
 
+/**
+ * The date picked on a stage row, kept outside the DOM.
+ *
+ * The row is rebuilt by every poll (now every 7s), and the markup always wrote
+ * "today" into the field — so a date chosen for a step was silently put back to
+ * today a few seconds later, and "Mark done" then saved the wrong day. The pick
+ * lives here until the write goes through.
+ */
+const STAGE_DATE = new Map();
+
+function stageDateKey(orderId, stage) {
+  return `${orderId}\u0000${stage}`;
+}
+
+function stageDateFor(orderId, stage) {
+  return STAGE_DATE.get(stageDateKey(orderId, stage)) || S.d.today || '';
+}
+
+function rememberStageDate(orderId, stage, value) {
+  if (!orderId || !stage) return;
+  if (!value) STAGE_DATE.delete(stageDateKey(orderId, stage));
+  else STAGE_DATE.set(stageDateKey(orderId, stage), value);
+}
+
 /** "03 Dec 26" — the plan line keeps a two-digit day so dates line up. */
 function planTxt(d) {
   const f = fmt(d);
@@ -2213,7 +2237,7 @@ function stageRowHtml(o, m, plan) {
                   </select>`
                : (asg.name ? `<span class="sub-line">${esc(asg.name)}</span>` : `<span class="sub-line">${esc(m.dept)} only</span>`)}
              ${canDo
-               ? `<input type="date" class="stage-date-in" data-stage-input="${m.key}" value="${esc(S.d.today || '')}" title="Date this step was finished" aria-label="Date this step was finished" />
+               ? `<input type="date" class="stage-date-in" data-stage-input="${m.key}" data-stage-order="${esc(o.id)}" value="${esc(stageDateFor(o.id, m.key))}" title="Date this step was finished" aria-label="Date this step was finished" />
                   <button class="btn small" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}"><span class="btn-ico">${icon('check')}</span>Mark done</button>`
                 : asg.name ? `<span class="sub-line">${esc(asg.name)} marks it</span>` : ''}
       </div>`}
@@ -3699,11 +3723,23 @@ function modal(opts) {
   });
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
+    // A second click while the first is still in flight used to post twice.
+    // The server owns the order id, so "Create order" pressed twice really did
+    // make two orders. One submit at a time, and the button says so.
+    if (form.dataset.busy === '1') return;
     const data = Object.fromEntries(new FormData(form).entries());
+    const btn = form.querySelector('button[type="submit"]');
+    const label = btn ? btn.textContent : '';
+    form.dataset.busy = '1';
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
     try {
       await opts.onSubmit(data, form);
     } catch (err) {
       toast(err.message || 'Something went wrong', 'err');
+    } finally {
+      // The dialog may already be gone on success, so guard the button too.
+      form.dataset.busy = '';
+      if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = label; }
     }
   });
 }
@@ -4573,13 +4609,18 @@ const ACTIONS = {
     const id = el.dataset.id;
     const stage = el.dataset.stage;
     const input = $(`[data-stage-input="${stage}"]`, $('#drawer'));
-    const date = input ? input.value : S.d.today;
+    // An empty date is "no date", which the API reads as *reopen this step*.
+    // Clicking "Mark done" with the field cleared must never undo the work, so
+    // an empty field means today.
+    const date = (input && input.value) ? input.value : S.d.today;
     el.disabled = true;
     const preview = optimistic(() => { previewStage(id, stage, date); });
     try {
       const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/${stage}`, 'POST', { date });
       preview.commit();
-      apply(res); render(); toast('Stage updated', 'ok');
+      rememberStageDate(id, stage, null);
+      apply(res); render();
+      toast(`Stage marked done on ${fmt(date)}`, 'ok');
     } catch (e) { preview.rollback(); toast(e.message, 'err'); el.disabled = false; }
   },
   'stage-clear': async (el) => {
@@ -5166,6 +5207,11 @@ document.addEventListener('change', async (ev) => {
  * save instead of a stale label that only catches up after a reload. */
 document.addEventListener('change', (ev) => {
   const t = ev.target;
+  // Remember the date picked on a stage row, so the next repaint (a poll, a
+  // toast, anything) does not put it back to today under the pointer.
+  if (t.getAttribute && t.getAttribute('data-stage-input')) {
+    rememberStageDate(t.getAttribute('data-stage-order'), t.getAttribute('data-stage-input'), t.value);
+  }
   if (t.getAttribute && t.getAttribute('data-mail-person')) {
     refreshMailPeopleCount();
   }
