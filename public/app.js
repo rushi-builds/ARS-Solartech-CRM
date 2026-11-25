@@ -608,6 +608,8 @@ const ICONS = {
   send: '<path d="M21.5 3.5L2.8 10.4c-.8.3-.8 1.4 0 1.7l6.1 2.1 2.1 6.1c.3.8 1.4.8 1.7 0z"/><path d="M8.9 12.2L21.5 3.5"/>',
   // A tick inside a circle: the "Mark done" button on a stage row.
   check: '<circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/>',
+  calendar: '<rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/>',
+  user: '<circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/>',
   // Show / hide what is being typed in a password field.
   eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.7"/>',
   eyeOff: '<path d="M4 4l16 16"/><path d="M9.5 5.8A9.9 9.9 0 0 1 12 5.5c6.4 0 10 6.5 10 6.5a17 17 0 0 1-3.4 4.2"/><path d="M6.3 8.1A17 17 0 0 0 2 12s3.6 6.5 10 6.5c1.2 0 2.3-.2 3.3-.6"/><path d="M10.1 10.3a2.7 2.7 0 0 0 3.7 3.7"/>',
@@ -2359,7 +2361,9 @@ function openDrawer(id, silent) {
 
     <div class="card-head" style="margin-bottom:10px">
       <h3>Stages</h3>
-      <span class="hint">${o.live.daysOverdue > 0 ? `${o.live.daysOverdue} day(s) overdue at ${esc(o.live.stage)}` : 'On schedule'}</span>
+      ${o.live.daysOverdue > 0
+        ? `<span class="badge amber">${o.live.daysOverdue} day(s) overdue at ${esc(o.live.stage)}</span>`
+        : `<span class="badge green">On schedule</span>`}
     </div>
     <div class="stage-list">
       ${stages.map((m) => stageRowHtml(o, m, plan)).join('')}
@@ -2487,6 +2491,19 @@ function planTxt(d) {
   return /^\d\s/.test(f) ? '0' + f : f;
 }
 
+/**
+ * One stage, one line.
+ *
+ * Every row states the same three things in the same places, so the eye can run
+ * down the panel instead of reading it:
+ *
+ *   [number]  name + what it is        [planned day]  [what happened]
+ *
+ * A pending row's day box is the day that will be saved when the step is marked
+ * done — it starts on the planned day and the person can move it. A finished row
+ * keeps the planned day as plain text beside the day it was signed off, the
+ * initials of whoever signed it, and an Undo.
+ */
 function stageRowHtml(o, m, plan) {
   const actual = o.a ? o.a[m.key] : null;
   // The hand-over is due the moment the order is confirmed; every other stage
@@ -2500,30 +2517,44 @@ function stageRowHtml(o, m, plan) {
   const full = FULL_ROLES.includes(S.d.me.role);
   const canDo = !!allowed && (!asg.sub || mine || full);
   const current = !actual && o.live.stageNo === m.no;
+  // Steps are numbered by where they sit in the pipeline, 1..8, so a number
+  // never repeats — the plan model gave two steps the same one.
+  const seq = (S.d.meta.stages.findIndex((s) => s.key === m.key) + 1) || m.no;
+
+  const picked = stageDateFor(o.id, m.key, planned);
+  const dayCell = actual
+    ? `<span class="plan-chip static">${icon('calendar')}<span class="plan-txt">${esc(planned ? fmt(planned) : 'not planned')}</span></span>`
+    : `<label class="plan-chip${canDo ? '' : ' static'}" title="Date this step was finished">
+         ${icon('calendar')}<span class="plan-txt">${esc(fmt(picked))}</span>
+         ${canDo ? `<input type="date" class="plan-in" data-stage-input="${m.key}" data-stage-order="${esc(o.id)}" value="${esc(picked)}" aria-label="Date this step was finished" />` : ''}
+       </label>`;
+
+  const right = actual
+    ? `<span class="done-date">✓ ${fmt(actual)}</span>
+       ${by.name ? `<span class="stage-by"><span class="avatar xs">${esc(initials(by.name))}</span>${esc(by.name)}</span>` : ''}
+       ${allowed ? `<button class="link-btn stage-undo" data-act="stage-clear" data-id="${esc(o.id)}" data-stage="${m.key}">Undo</button>` : ''}`
+    : `<div class="stage-assign">
+         ${allowed
+           ? `<span class="who-wrap">${icon('user')}<select class="role-input stage-who" data-assign-stage="${m.key}" data-order="${esc(o.id)}">
+                <option value="" ${asg.sub ? '' : 'selected'}>Who works this?</option>
+                ${team.map((p) => `<option value="${esc(p.sub)}" ${asg.sub === p.sub ? 'selected' : ''}>${esc(p.name || p.email)}</option>`).join('')}
+              </select></span>`
+           : (asg.name ? `<span class="sub-line">${esc(asg.name)}</span>` : `<span class="sub-line">${esc(m.dept)} only</span>`)}
+         ${canDo
+           ? `<button class="btn small stage-done" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}"><span class="btn-ico">${icon('check')}</span>Mark done</button>`
+           : asg.name ? `<span class="sub-line">${esc(asg.name)} marks it</span>` : ''}
+       </div>`;
+
   return `<div class="stage-row ${actual ? 'done' : ''} ${current ? 'current' : ''}">
-    <div class="stage-no">${actual ? '✓' : m.no === 0 ? '★' : m.no}</div>
+    <div class="stage-no">${actual ? '✓' : esc(String(seq))}</div>
     <div class="stage-main">
       <div class="stage-name">${esc(m.actual)}</div>
       <div class="stage-meta">
-        <span class="stage-meta-txt">${esc(m.label)} · ${esc(m.dept)}${actual ? (planned ? ' · plan ' + planTxt(planned) : ' · not planned') : ''}${asg.name ? ' · ' + esc(asg.name) : ''}</span>${stageCountdown(o, m.key)}
+        <span class="stage-meta-txt">${esc(m.label)} · <span class="stage-dept">${esc(m.dept)}</span>${asg.name ? ' · ' + esc(asg.name) : ''}</span>${stageCountdown(o, m.key)}
       </div>
     </div>
-    <div class="stage-act">
-      ${actual
-        ? `<span class="done-date">✓ ${fmt(actual).toUpperCase()}</span>${by.name ? `<small class="stage-by">by ${esc(by.name)}</small>` : ''}${allowed ? `<button class="link-btn stage-undo" data-act="stage-clear" data-id="${esc(o.id)}" data-stage="${m.key}">Undo</button>` : ''}`
-        : `<div class="stage-assign">
-             ${allowed
-               ? `<select class="role-input stage-who" data-assign-stage="${m.key}" data-order="${esc(o.id)}">
-                    <option value="" ${asg.sub ? '' : 'selected'}>Who works this?</option>
-                    ${team.map((p) => `<option value="${esc(p.sub)}" ${asg.sub === p.sub ? 'selected' : ''}>${esc(p.name || p.email)}</option>`).join('')}
-                  </select>`
-               : (asg.name ? `<span class="sub-line">${esc(asg.name)}</span>` : `<span class="sub-line">${esc(m.dept)} only</span>`)}
-             ${canDo
-               ? `<input type="date" class="stage-date-in" data-stage-input="${m.key}" data-stage-order="${esc(o.id)}" value="${esc(stageDateFor(o.id, m.key, planned))}" title="Date this step was finished" aria-label="Date this step was finished" />
-                  <button class="btn small" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}"><span class="btn-ico">${icon('check')}</span>Mark done</button>`
-                : asg.name ? `<span class="sub-line">${esc(asg.name)} marks it</span>` : ''}
-      </div>`}
-    </div>
+    <div class="stage-day">${dayCell}</div>
+    <div class="stage-act">${right}</div>
   </div>`;
 }
 
@@ -5534,6 +5565,11 @@ document.addEventListener('change', (ev) => {
   // toast, anything) does not put it back to today under the pointer.
   if (t.getAttribute && t.getAttribute('data-stage-input')) {
     rememberStageDate(t.getAttribute('data-stage-order'), t.getAttribute('data-stage-input'), t.value);
+    // The box is a native input sitting invisibly on top of a printed chip, so
+    // the chip has to be told what was picked — otherwise the person chooses a
+    // day and nothing on screen moves until the next repaint.
+    const chip = t.parentElement && t.parentElement.querySelector('.plan-txt');
+    if (chip && t.value) chip.textContent = fmt(t.value);
   }
   if (t.getAttribute && t.getAttribute('data-mail-person')) {
     refreshMailPeopleCount();
