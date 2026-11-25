@@ -2463,8 +2463,16 @@ function stageDateKey(orderId, stage) {
   return `${orderId}\u0000${stage}`;
 }
 
-function stageDateFor(orderId, stage) {
-  return STAGE_DATE.get(stageDateKey(orderId, stage)) || S.d.today || '';
+/**
+ * The date in the box.
+ *
+ * It starts on the day the step was **planned** for, because that is the day the
+ * team is working to — and the plan date is no longer printed in the line above
+ * it, so this box is where it is read. A date the person actually picked always
+ * wins, and the last fallback is today (an order with no planner date yet).
+ */
+function stageDateFor(orderId, stage, planned) {
+  return STAGE_DATE.get(stageDateKey(orderId, stage)) || planned || S.d.today || '';
 }
 
 function rememberStageDate(orderId, stage, value) {
@@ -2497,7 +2505,7 @@ function stageRowHtml(o, m, plan) {
     <div class="stage-main">
       <div class="stage-name">${esc(m.actual)}</div>
       <div class="stage-meta">
-        <span class="stage-meta-txt">${esc(m.label)} · ${esc(m.dept)}${planned ? ' · plan ' + planTxt(planned) : ' · not planned'}${asg.name ? ' · ' + esc(asg.name) : ''}</span>${stageCountdown(o, m.key)}
+        <span class="stage-meta-txt">${esc(m.label)} · ${esc(m.dept)}${actual ? (planned ? ' · plan ' + planTxt(planned) : ' · not planned') : ''}${asg.name ? ' · ' + esc(asg.name) : ''}</span>${stageCountdown(o, m.key)}
       </div>
     </div>
     <div class="stage-act">
@@ -2511,7 +2519,7 @@ function stageRowHtml(o, m, plan) {
                   </select>`
                : (asg.name ? `<span class="sub-line">${esc(asg.name)}</span>` : `<span class="sub-line">${esc(m.dept)} only</span>`)}
              ${canDo
-               ? `<input type="date" class="stage-date-in" data-stage-input="${m.key}" data-stage-order="${esc(o.id)}" value="${esc(stageDateFor(o.id, m.key))}" title="Date this step was finished" aria-label="Date this step was finished" />
+               ? `<input type="date" class="stage-date-in" data-stage-input="${m.key}" data-stage-order="${esc(o.id)}" value="${esc(stageDateFor(o.id, m.key, planned))}" title="Date this step was finished" aria-label="Date this step was finished" />
                   <button class="btn small" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}"><span class="btn-ico">${icon('check')}</span>Mark done</button>`
                 : asg.name ? `<span class="sub-line">${esc(asg.name)} marks it</span>` : ''}
       </div>`}

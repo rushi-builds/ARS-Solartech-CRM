@@ -44,7 +44,14 @@ host.innerHTML = result.html;
 const problems = [];
 if (host.querySelector('.stage-row')?.classList.contains('current') !== true) problems.push('current stage is not highlighted');
 if (!host.querySelector('.stage-meta')?.textContent.includes('R. Designer')) problems.push('assignee label missing');
-if (!host.querySelector('.stage-meta')?.textContent.includes('plan')) problems.push('planned date missing');
+/* The plan date lives in the date box for a pending step, not in the line above
+   it: the box is where the day is read, and printing it twice made the line
+   wrap. A finished step has no box, so there the plan stays in the line — that
+   is what makes plan-vs-actual readable. */
+const dateIn = host.querySelector('.stage-act input[type=date]');
+if (!dateIn) problems.push('date box missing for a pending stage');
+else if (dateIn.value !== '2026-12-03') problems.push('date box does not start on the planned date (' + dateIn.value + ')');
+if (host.querySelector('.stage-meta')?.textContent.includes('plan')) problems.push('planned date is printed twice');
 if (!host.querySelector('.stage-assign select[data-assign-stage="des"]')) problems.push('assignee selector missing');
 const done = host.querySelector('.stage-act .btn');
 if (!done || !done.querySelector('svg') || !done.textContent.includes('Mark done')) problems.push('Mark done control markup incomplete');
@@ -52,6 +59,8 @@ if (host.querySelectorAll('.stage-row').length !== 1) problems.push('expected ex
 const completedHost = window.document.createElement('div');
 completedHost.innerHTML = result.completed;
 if (!completedHost.querySelector('.stage-row.done .done-date')) problems.push('completed date/check markup missing');
+if (!completedHost.querySelector('.stage-row.done .stage-meta')?.textContent.includes('plan')) problems.push('a finished step should still show the plan date (plan vs actual)');
+if (completedHost.querySelector('.stage-act input[type=date]')) problems.push('a finished step must not offer a date box');
 if (!completedHost.querySelector('.stage-row.done .stage-undo')) problems.push('undo control missing for a completed stage');
 if (problems.length) {
   console.error('FAIL — stage row smoke test:');
