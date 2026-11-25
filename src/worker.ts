@@ -2393,11 +2393,20 @@ async function receipt(c: any) {
   const revision = await revisionValue(c.env.DB);
   // Tell every open tab now instead of waiting for someone's next poll to
   // notice. The person who saved sees it immediately; the other fourteen should
-  // not be up to a poll interval behind. Scheduled, never awaited: a save must
-  // not wait on a Durable Object.
+  // not be up to a poll interval behind.
+  //
+  // Awaited, not `waitUntil`: a task queued there to wake a Durable Object is
+  // dropped before it runs in more than one runtime — the frame simply never
+  // leaves and this reads as "live sync does not work". Bounded to a quarter of
+  // a second, so a sick object can only ever cost a save that much.
   let ctx: ExecutionContext | undefined;
   try { ctx = c.executionCtx; } catch { ctx = undefined; }
-  try { void nudgeLive(c.env, ctx, revision).catch(() => {}); } catch { /* never fatal */ }
+  try {
+    await Promise.race([
+      nudgeLive(c.env, ctx, revision),
+      new Promise((r) => setTimeout(r, 250)),
+    ]);
+  } catch { /* never fatal */ }
   return { revision };
 }
 
