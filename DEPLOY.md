@@ -184,6 +184,34 @@ carrying it. **Nothing is lost or broken** — the top bar says `auto` instead o
 
 That is the whole test. It is not a gate on anything else.
 
+## The D1 row budget (free plan: 5,000,000 rows read a day)
+
+The app is chatty by design — every open tab asks "anything new?" every seven
+seconds, because a screen that lags behind its colleague is the thing people
+complain about. On the free plan that budget has to be spent carefully, so the
+arithmetic is written down here rather than discovered from a Cloudflare warning:
+
+| what | rows per unit | per day |
+|---|---|---|
+| one poll, nothing changed | ~8 (session, user, settings, counter, probe) | ~100,000 per tab open 24h |
+| the schema probe alone, before it was fixed | ~50 | ~600,000 per tab — this was the warning |
+| one full snapshot (`/api/bootstrap`, or a delta that cannot be scoped) | ~1,500 at 100 orders | only on load and after the few changes that rewrite everything |
+| the hourly cron (sweep, plus the digest once a day) | ~1,000 | ~25,000 |
+
+Two rules follow, and both are enforced by `npm run smoke:db-budget`:
+
+1. **Nothing on the poll path may scan a table.** The schema probe is a
+   primary-key lookup on `users` and `revision` — two rows — not a `COUNT(*)`
+   over `sqlite_master`, which walks every table, index and trigger.
+2. **An event that changes nothing anyone holds must not send a snapshot.**
+   Attachments, AI slips and session revokes are mapped to an empty delta scope;
+   an unknown writer still forces a full snapshot, because being slow is better
+   than being wrong.
+
+If usage climbs again, look at `dash.cloudflare.com → Workers & Pages → D1 →
+{rows read}`, sort by rows, and check the two numbers above before changing
+anything else: the poll is 95% of the traffic when nothing is happening.
+
 ## What is already done and does not need touching
 
 | | |

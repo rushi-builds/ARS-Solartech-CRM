@@ -37,7 +37,8 @@
     "smoke:file-check": "node scripts/smoke-file-check.mjs",
     "smoke:drawing-check": "node scripts/smoke-drawing-check.mjs",
     "smoke:build-stamp": "node scripts/smoke-build-stamp.mjs",
-    "smoke:mail-new-people": "node scripts/smoke-mail-new-people.mjs"
+    "smoke:mail-new-people": "node scripts/smoke-mail-new-people.mjs",
+    "smoke:db-budget": "node scripts/smoke-db-budget.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"

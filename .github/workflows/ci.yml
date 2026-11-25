@@ -105,6 +105,9 @@ jobs:
 
       - name: A new person gets mail on their first morning
         run: npm run smoke:mail-new-people
+
+      - name: One poll stays inside the D1 free tier
+        run: npm run smoke:db-budget
       # Guards the helpers the smoke test needs on Windows: no npx, a tree kill
       # that works without POSIX process groups, no detached child, and JSON
       # parsing that tolerates warnings. CI is Linux, so without this a

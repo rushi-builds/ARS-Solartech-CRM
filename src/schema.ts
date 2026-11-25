@@ -303,25 +303,36 @@ const POST_DDL: string[] = REVISION_TABLES.flatMap((table) => [
  * price for never handing a promise to a request that did not create it.
  */
 export async function ensureSchema(db: D1Database): Promise<void> {
-  // Fast path: if the core table already exists, the schema is in place and
-  // there is nothing to (re)create. Running 50+ DDL statements on every
-  // request is what made each call take ~8s.
+  // Fast path: if the two tables every request depends on are there, the schema
+  // is in place and there is nothing to (re)create. Running 50+ DDL statements on
+  // every request is what made each call take ~8s.
   //
-  // The counter table is part of "in place". It used to be checked on its own
-  // only during a rebuild, so dropping just `revision` — the one table every
-  // trigger writes to — left `users` present, the fast path said "fine", and
-  // every write afterwards answered 500 with no way back. One extra subquery
-  // here is what makes that repairable: a missing table makes this statement
-  // throw, and the throw is the signal to rebuild.
+  // The probe itself has to be cheap in *rows*, not just in time, and this one
+  // was not. `SELECT COUNT(*) FROM sqlite_master WHERE ...` walks the whole
+  // schema — every table, index and trigger, ~50 rows — and it ran on every
+  // request: `/api/delta` is polled every seven seconds per open tab, so the
+  // probe alone cost roughly 600,000 rows a day per tab, which is what put the
+  // workspace at 77% of the D1 free-tier daily ceiling.
+  //
+  // Both tables are probed with a primary-key lookup instead: a missing table
+  // still throws, and the throw is still the signal to rebuild, so the repair
+  // path of `smoke-live-sync` is untouched. Two rows, every request, forever —
+  // and no flag cached between requests, which is a rule in this Worker for a
+  // reason (a promise from one request may not be awaited by another).
+  //
+  // The counter part is deliberate. It used to be checked only during a rebuild,
+  // so dropping just `revision` — the one table every trigger writes to — left
+  // `users` present, the fast path said "fine", and every write afterwards
+  // answered 500 with no way back. A missing `revision` now throws here.
   try {
     const row = await db
       .prepare(
-        `SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='users') AS core,
-                (SELECT COUNT(*) FROM revision) AS counter`,
+        `SELECT (SELECT 1 FROM users LIMIT 1) AS core,
+                (SELECT n FROM revision WHERE id = 1) AS counter`,
       )
-      .first<{ core: number; counter: number }>();
-    if (row && row.core === 1 && Number(row.counter) > 0) return;
-  } catch { /* counter missing: fall through and rebuild */ }
+      .first<{ core: number | null; counter: number | null }>();
+    if (row && Number(row.counter) > 0) return;
+  } catch { /* a missing table throws here: fall through and rebuild */ }
   {
     // The counter table comes first, on its own, before any batch. Every one
     // of the triggers writes to it, so if it is ever missing then every write
