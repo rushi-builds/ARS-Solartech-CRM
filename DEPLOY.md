@@ -184,6 +184,23 @@ carrying it. **Nothing is lost or broken** — the top bar says `auto` instead o
 
 That is the whole test. It is not a gate on anything else.
 
+## Schema: bump the version when you add a column
+
+`src/schema.ts` carries `SCHEMA_VERSION`. **Whenever `DDL` or `ALTERS` gains a
+statement, bump it.** The Worker's fast path is one statement reading three
+single rows — `users`, the `revision` counter and `schema_meta.version` — and a
+database whose version is behind is repaired in full on its next request (every
+`CREATE TABLE IF NOT EXISTS`, every `ALTER TABLE ... ADD COLUMN`, every trigger),
+after which the new version is written and the fast path resumes.
+
+Skipping the bump is how a live workspace ended up with an `attachments` table
+from an older release and every upload failing with
+`table attachments has no column named status: SQLITE_ERROR`, on code that was
+correct. The repair costs one slow request per workspace, once.
+
+`npm run smoke:schema` pins all of it: a current database runs nothing, a stale
+one gets every column, and the version is written only after the statements run.
+
 ## Caching: nothing needs to be disabled, and one thing must not be
 
 "Do the changes show?" is not a caching problem in this app, and the fix for it

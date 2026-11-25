@@ -65,6 +65,12 @@ const DDL: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_disp_order ON dispatches(order_id)`,
   `CREATE INDEX IF NOT EXISTS idx_events_at ON events(at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)`,
+  // Which shape this database is in. Bumped by hand whenever DDL/ALTERS grows.
+  `CREATE TABLE IF NOT EXISTS schema_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    version INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT
+  )`,
   `CREATE INDEX IF NOT EXISTS idx_dept_people_dept ON dept_people(dept, sort)`,
   // One-off copy of the old single-head rows so nobody disappears.
   `INSERT INTO dept_people (id, dept, name, email, phone, sub, sort, created_at)
@@ -271,6 +277,33 @@ const REVISION_TABLES = [
   'customers', 'attachments', 'saved_views', 'notification_reads',
 ] as const;
 
+/**
+ * The shape this file describes.
+ *
+ * **Bump it whenever DDL or ALTERS gains a statement.** It exists because of a
+ * bug that cost a day: the fast path used to answer "schema is fine" from two
+ * tables alone, so a database created by an earlier release never got the
+ * columns added since — `attachments` had no `status`, and every upload died
+ * with `table attachments has no column named status: SQLITE_ERROR`, on a
+ * deployment where the code was perfectly correct.
+ *
+ * A version in the probe costs one row, exactly like the revision counter, and
+ * it is the difference between a schema that repairs itself and one that has to
+ * be rebuilt by hand.
+ */
+export const SCHEMA_VERSION = 2;
+
+/** Whether this database is already in the shape above. Pure, so it is testable. */
+export function schemaIsCurrent(
+  row: { counter?: number | null; version?: number | null } | null | undefined,
+): boolean {
+  if (!row) return false;
+  // The counter is the canary: without it every write in the app fails. A
+  // database missing it needs the repair path even if its version says otherwise.
+  if (!(Number(row.counter) > 0)) return false;
+  return Number(row.version) >= SCHEMA_VERSION;
+}
+
 // Runs after ALTERS because some of these tables are created there, and a
 // trigger cannot be attached to a table that does not exist yet. The counter
 // table lives in DDL; only the triggers are here.
@@ -328,10 +361,14 @@ export async function ensureSchema(db: D1Database): Promise<void> {
     const row = await db
       .prepare(
         `SELECT (SELECT 1 FROM users LIMIT 1) AS core,
-                (SELECT n FROM revision WHERE id = 1) AS counter`,
+                (SELECT n FROM revision WHERE id = 1) AS counter,
+                (SELECT version FROM schema_meta WHERE id = 1) AS version`,
       )
-      .first<{ core: number | null; counter: number | null }>();
-    if (row && Number(row.counter) > 0) return;
+      .first<{ core: number | null; counter: number | null; version: number | null }>();
+    // Still one statement, still a handful of rows — but now it also answers
+    // "is this database the shape the code expects", so a release that adds a
+    // column repairs itself on the first request instead of failing every write.
+    if (schemaIsCurrent(row)) return;
   } catch { /* a missing table throws here: fall through and rebuild */ }
   {
     // The counter table comes first, on its own, before any batch. Every one
@@ -364,5 +401,14 @@ export async function ensureSchema(db: D1Database): Promise<void> {
     // After ALTERS: every table the triggers reference now exists. Kept in
     // one batch so it costs a single query against D1's per-invocation limit.
     await db.batch(POST_DDL.map((sql) => db.prepare(sql)));
+    // Only once the shape is really there. A write that failed above leaves the
+    // version behind, so the next request tries again instead of pretending.
+    await db
+      .prepare(
+        `INSERT INTO schema_meta (id, version, updated_at) VALUES (1, ?, datetime('now'))
+         ON CONFLICT(id) DO UPDATE SET version = excluded.version, updated_at = excluded.updated_at`,
+      )
+      .bind(SCHEMA_VERSION)
+      .run();
   }
 }

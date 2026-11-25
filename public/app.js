@@ -2124,12 +2124,9 @@ function openFileDetails(orderId, att, file, analysis) {
       closeModal();
       paintFiles(data.order, res.attachments || []);
       apply(res.snapshot);
-      const rep = res.report || {};
-      if (res.status === 'check_failed') {
-        toast(`${rep.fails || 0} problem mile — report khol ke dekho`, 'err', 'Check failed');
-      } else {
-        toast(`Drawing verified — ${rep.passes || 0} checks pass${rep.warns ? ', ' + rep.warns + ' warning' : ''}`, 'ok', 'Verified');
-      }
+      // Every check the server ran, revealed one line at a time, ending in either
+      // "Uploaded successfully" or the count of problems still to fix.
+      await showCheckReport(res, data.id, { weightKg: Number(data.weightKg), grade: String(data.grade || '').trim() });
     },
   });
 }
@@ -2250,6 +2247,285 @@ async function uploadFile(orderId, file, kind) {
   paintFiles(orderId, body.attachments || []);
   if (body.snapshot) apply(body.snapshot);
   return body;
+}
+
+/* ── the checking panel ──────────────────────────────────────────
+   A file upload is not one event, it is a queue of small ones: the name and the
+   size, the bytes (is this really a PDF?), the pages inside it, and the row on
+   the order. All of that used to happen in one silent second behind an orange
+   toast that said "checking" and a second toast that said something else — noise
+   that told nobody what had actually been looked at.
+
+   Now each one is a line: it spins while it is happening and then turns into a
+   tick with what it found. The pause between them is deliberate — a check that
+   finishes before the eye reaches it may as well not have run — but nothing is
+   invented: every line is the result of the work it names, and a line goes red
+   with the reason when that work fails.
+*/
+const CHECK_ICON = {
+  idle: '<span class="check-dot"></span>',
+  run: '<span class="check-spin"></span>',
+  done: icon('check'),
+  warn: '<span class="check-mark">!</span>',
+  fail: '<span class="check-mark">✕</span>',
+};
+const CHECK_RING = 2 * Math.PI * 18;
+
+function openCheckPanel(opts) {
+  const host = $('#modal');
+  host.classList.add('open');
+  host.innerHTML = `
+    <div class="modal-backdrop">
+      <div class="modal check-panel">
+        <h3>${esc(opts.title)}</h3>
+        <p class="modal-sub">${esc(opts.sub || '')}</p>
+        <div class="check-hero" data-tone="run">
+          <span class="check-ring">
+            <svg viewBox="0 0 44 44" aria-hidden="true">
+              <circle class="ring-bg" cx="22" cy="22" r="18"></circle>
+              <circle class="ring-fg" cx="22" cy="22" r="18"></circle>
+            </svg>
+            <b data-check-pct>0%</b>
+          </span>
+          <span class="check-file"><b>${esc(opts.name || '')}</b><small>${esc(opts.meta || '')}</small></span>
+        </div>
+        <ul class="check-list">
+          ${(opts.steps || []).map((st) => `
+            <li class="check-step" data-step="${esc(st.id)}" data-state="idle">
+              <span class="check-ico">${CHECK_ICON.idle}</span>
+              <div><b>${esc(st.label)}</b><small></small></div>
+            </li>`).join('')}
+        </ul>
+        <div class="check-sum" data-check-sum hidden></div>
+        <div class="form-actions" data-check-foot></div>
+      </div>
+    </div>`;
+
+  const pctEl = host.querySelector('[data-check-pct]');
+  const ring = host.querySelector('.ring-fg');
+  const hero = host.querySelector('.check-hero');
+  const shell = host.querySelector('.check-panel');
+  if (ring) {
+    ring.style.strokeDasharray = String(CHECK_RING);
+    ring.style.strokeDashoffset = String(CHECK_RING);
+  }
+
+  return {
+    step(id, state, detail) {
+      const li = host.querySelector(`[data-step="${id}"]`);
+      if (!li) return;
+      li.dataset.state = state;
+      const ico = li.querySelector('.check-ico');
+      if (ico) ico.innerHTML = CHECK_ICON[state] || CHECK_ICON.idle;
+      const small = li.querySelector('small');
+      if (small && detail !== undefined) small.textContent = detail || '';
+    },
+    pct(n) {
+      const v = Math.max(0, Math.min(100, Math.round(n)));
+      if (pctEl) pctEl.textContent = v + '%';
+      if (ring) ring.style.strokeDashoffset = String(CHECK_RING - (CHECK_RING * v) / 100);
+    },
+    tone(t) {
+      if (hero) hero.dataset.tone = t;
+      // On the panel as well, so the summary below can take its colour without
+      // relying on :has() — the one selector older engines still stumble on.
+      if (shell) shell.dataset.tone = t;
+    },
+    summary(html) {
+      const box = host.querySelector('[data-check-sum]');
+      if (!box) return;
+      box.hidden = !html;
+      box.innerHTML = html || '';
+    },
+    foot(html) {
+      const f = host.querySelector('[data-check-foot]');
+      if (f) f.innerHTML = html;
+      return f;
+    },
+    close() { closeModal(); },
+  };
+}
+
+/**
+ * Runs the lines one at a time, each held on screen long enough to be read.
+ *
+ * `stopOnFail` is for the upload: once the bytes are refused there is nothing
+ * after that to check. The report keeps going, because the reason a drawing is
+ * refused is usually the third line, not the first.
+ */
+async function runCheckSteps(panel, steps, opts = {}) {
+  const stopOnFail = opts.stopOnFail !== false;
+  let done = 0;
+  let failed = false;
+  for (const st of steps) {
+    panel.step(st.id, 'run');
+    const started = Date.now();
+    let state = 'done';
+    let detail = '';
+    try {
+      const out = await st.run();
+      if (out && typeof out === 'object') {
+        state = out.state || 'done';
+        detail = out.detail || '';
+      } else {
+        detail = out ? String(out) : '';
+      }
+    } catch (e) {
+      state = 'fail';
+      detail = (e && e.message) || 'Something went wrong';
+    }
+    const dwell = st.dwell || 800;
+    const wait = dwell - (Date.now() - started);
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    panel.step(st.id, state, detail);
+    done += 1;
+    panel.pct((done / steps.length) * 100);
+    if (state === 'fail') {
+      failed = true;
+      if (stopOnFail) break;
+    }
+  }
+  return { failed, done };
+}
+
+/**
+ * Attach a file, and say what is happening while it happens.
+ *
+ * The order of these four lines is the order the work happens in: the name and
+ * size are read here, the bytes are judged and stored by the Worker, the PDF is
+ * read here, and only then is the file a row on the order.
+ */
+async function uploadWithChecks(orderId, file) {
+  const kind = (String(file.type || '').split('/')[1] || 'file').toUpperCase();
+  const panel = openCheckPanel({
+    title: 'File check ho rahi hai',
+    sub: 'Har cheez alag se verify hoti hai — kuch bhi skip nahi hota.',
+    name: file.name,
+    meta: `${kind} · ${fmtBytes(file.size)}`,
+    steps: [
+      { id: 'name', label: 'Naam aur size padha' },
+      { id: 'bytes', label: 'Bytes check, phir save' },
+      { id: 'pages', label: 'PDF ke pages padhe' },
+      { id: 'ready', label: 'File order par taiyaar' },
+    ],
+  });
+  let att = null;
+  let analysis = null;
+  const { failed } = await runCheckSteps(panel, [
+    {
+      id: 'name', dwell: 800,
+      run: () => {
+        if (!file.size) throw new Error('File khaali hai — 0 bytes');
+        return `${file.name} · ${fmtBytes(file.size)}`;
+      },
+    },
+    {
+      id: 'bytes', dwell: 1900,
+      run: async () => {
+        const body = await uploadFile(orderId, file);
+        const id = body && body.id;
+        att = ((body && body.attachments) || []).find((a) => a.id === id) || { id };
+        if (id) FILES_HELD.set(id, file);
+        return `${att.mime || 'file'} — bytes naam se match hue`;
+      },
+    },
+    {
+      id: 'pages', dwell: 1300,
+      run: async () => {
+        analysis = await readDrawing(file);
+        if (!analysis || !analysis.length) return 'PDF nahi hai — reading skip';
+        const items = analysis.reduce((n, pg) => n + pg.items.length, 0);
+        return `${analysis.length} page, ${items} text items`;
+      },
+    },
+    { id: 'ready', dwell: 700, run: () => `Order ${orderId} par save` },
+  ]);
+
+  if (failed) {
+    panel.tone('bad');
+    const f = panel.foot('<button type="button" class="btn ghost" data-check-close>Close</button>');
+    const b = f && f.querySelector('[data-check-close]');
+    if (b) b.addEventListener('click', () => panel.close());
+    return;
+  }
+
+  panel.pct(100);
+  panel.tone('ok');
+  panel.summary('<b>File upload ho gayi</b><small>Ab weight aur grade — uske baad poora drawing check chalega.</small>');
+  let went = false;
+  const next = () => {
+    if (went) return;
+    went = true;
+    panel.close();
+    openFileDetails(orderId, att, file, analysis);
+  };
+  const f = panel.foot('<button type="button" class="btn primary" data-check-next>Aage: weight aur grade</button>');
+  const b = f && f.querySelector('[data-check-next]');
+  if (b) b.addEventListener('click', next);
+  setTimeout(next, 1500);
+}
+
+/**
+ * The drawing check, shown as it is read out.
+ *
+ * The server judged the file in one go and returned the whole report; each line
+ * here is one of its real checks, revealed in order so the eye can follow, with
+ * a tick, a warning or a cross of its own. The last thing on screen is either
+ * "Uploaded successfully" or the count of problems to fix — never a toast that
+ * fades before it can be read.
+ */
+async function showCheckReport(res, id, entered = {}) {
+  const rep = (res && res.report) || {};
+  const checks = Array.isArray(rep.checks) ? rep.checks : [];
+  const row = ((res && res.attachments) || []).find((a) => a.id === id) || {};
+  const stateFor = (level) => (level === 'fail' ? 'fail' : level === 'warn' ? 'warn' : 'done');
+  const meta = [
+    entered.weightKg ? `${entered.weightKg} kg` : '',
+    entered.grade ? String(entered.grade) : '',
+    rep.meta && rep.meta.pieces ? `${rep.meta.pieces} pieces` : '',
+  ].filter(Boolean).join(' · ');
+
+  const panel = openCheckPanel({
+    title: 'Drawing verify ho rahi hai',
+    sub: 'Server ne file padhi — ab har check ek-ek karke khul raha hai.',
+    name: row.filename || 'file',
+    meta,
+    steps: checks.length
+      ? checks.map((c, i) => ({ id: 'c' + i, label: c.title || c.id || 'check' }))
+      : [{ id: 'c0', label: 'Report' }],
+  });
+
+  const steps = checks.length
+    ? checks.map((c, i) => ({ id: 'c' + i, dwell: 600, run: () => ({ state: stateFor(c.level), detail: c.detail || '' }) }))
+    : [{ id: 'c0', dwell: 500, run: () => ({ state: 'warn', detail: 'Report khaali aayi' }) }];
+
+  await runCheckSteps(panel, steps, { stopOnFail: false });
+
+  const fails = Number(rep.fails || 0);
+  const warns = Number(rep.warns || 0);
+  const passes = Number(rep.passes || 0);
+  const bad = (res && res.status === 'check_failed') || fails > 0;
+  panel.pct(100);
+  panel.tone(bad ? 'bad' : 'ok');
+  if (bad) {
+    panel.summary(`<b>${fails} problem${fails === 1 ? '' : 's'} mile</b>
+      <small>Upar red line dekho — theek karke dobara bhejo.</small>`);
+  } else {
+    panel.summary(`<b>Uploaded successfully</b>
+      <small>${passes} check${passes === 1 ? '' : 's'} pass${warns ? `, ${warns} warning` : ''}${meta ? ' · ' + esc(meta) : ''}</small>`);
+  }
+  const f = panel.foot(bad
+    ? '<button type="button" class="btn ghost" data-check-close>Close</button><button type="button" class="btn primary" data-check-fix>Fix &amp; re-check</button>'
+    : '<button type="button" class="btn primary" data-check-close>Done</button>');
+  const closeBtn = f && f.querySelector('[data-check-close]');
+  if (closeBtn) closeBtn.addEventListener('click', () => panel.close());
+  const fixBtn = f && f.querySelector('[data-check-fix]');
+  if (fixBtn) {
+    fixBtn.addEventListener('click', () => {
+      panel.close();
+      ACTIONS['file-details']({ dataset: { id, order: row.order_id || row.customer_id || '' } });
+    });
+  }
 }
 
 /* ── order drawer ──────────────────────────────────────────── */
@@ -6309,21 +6585,9 @@ document.addEventListener('change', async (ev) => {
       toast(`That file is ${fmtBytes(file.size)} — the limit is ${fmtBytes(limit)}${S.files.storage === 'd1' ? ' without a storage bucket bound' : ''}`, 'err');
       return;
     }
-    // Orange while the Worker is reading the bytes, green once it has kept them.
-    toast(`The system is checking ${file.name}…`, 'warn', 'Checking');
-    try {
-      const body = await uploadFile(orderId, file);
-      const id = body && body.id;
-      if (id) FILES_HELD.set(id, file);
-      const att = ((body && body.attachments) || []).find((a) => a.id === id) || { id };
-      toast(`${file.name} upload ho gayi — ab weight aur grade bharo`, 'ok', 'Uploaded');
-      // The PDF is read here, once, so the box opens already knowing what is in
-      // the title block; for anything else there is nothing to read.
-      const analysis = await readDrawing(file);
-      openFileDetails(orderId, att, file, analysis);
-    } catch (e) {
-      toast(`${file.name} was not attached — ${e.message || 'try again'}`, 'err', 'Refused');
-    }
+    // Every step of the check is shown while it runs, and a refusal is a red
+    // line with the reason on it — not a toast that fades before it is read.
+    await uploadWithChecks(orderId, file);
     return;
   }
   if (ev.target.id === 'auditEntity') {

@@ -36,13 +36,13 @@ const ok = (cond, label, extra = '') => {
 /* ── 1. the schema probe is measured in rows, not in time ─────────────── */
 console.log('the schema check is two rows, not the whole schema');
 {
-  const { ensureSchema } = await bundle('src/schema.ts');
+  const { ensureSchema, SCHEMA_VERSION } = await bundle('src/schema.ts');
   const seen = [];
   const db = {
     prepare(sql) {
       seen.push(sql);
       return {
-        first: async () => (/#/.test(sql) ? null : { core: 1, counter: 1 }),
+        first: async () => (/#/.test(sql) ? null : { core: 1, counter: 1, version: SCHEMA_VERSION }),
         all: async () => ({ results: [] }),
         run: async () => ({ meta: { changes: 0 } }),
         bind() { return this; },
@@ -55,6 +55,11 @@ console.log('the schema check is two rows, not the whole schema');
   ok(!/sqlite_master/.test(probe), 'the probe does not walk sqlite_master', probe.replace(/\s+/g, ' ').slice(0, 60));
   ok(/FROM users LIMIT 1/.test(probe), 'users is probed with one row');
   ok(/FROM revision WHERE id = 1/.test(probe), 'and revision by primary key');
+  // The version is what stops a release that adds a column from being invisible
+  // on every database that already existed (see smoke-schema). It is a single
+  // row in the same statement, not a second query.
+  ok(/FROM schema_meta WHERE id = 1/.test(probe), 'and the schema version, in the same statement');
+  ok(!/;/.test(probe.trim().replace(/;\s*$/, '')), 'and it is still one statement, not three round trips');
   // Per-request, deliberately: a dropped table must be rebuilt by the next call
   // (smoke-live-sync pins that), so there is no flag cached between requests.
   const before = seen.length;
