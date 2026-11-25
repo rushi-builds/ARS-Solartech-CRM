@@ -147,12 +147,22 @@ try {
   ok(total <= 6, `a full day of hourly ticks sent ${total} mails total`);
 
   // Suresh has no work at this point: nothing assigned to him and nothing in
-  // Production. He used to receive "Nothing on you · N orders live" every
-  // morning, which is the mail people learn to filter out.
-  ok(!firstDay.some((m) => m.to === 'suresh@arssolartech.com'),
-    `a person with nothing to read got no briefing (${JSON.stringify(firstDay.filter((m) => m.to === 'suresh@arssolartech.com'))})`);
+  // Production. He must not receive "Nothing on you · N orders live" every
+  // morning - that is the mail people learn to filter out - but a person who has
+  // never had a single mail gets exactly one, worded as a first briefing, so a
+  // new joiner is not silent for a week and a wrong address is found out.
+  const sureshMails = firstDay.filter((m) => m.to === 'suresh@arssolartech.com');
+  ok(sureshMails.length === 1,
+    `a person with nothing to read got exactly one first-ever briefing across 24 ticks (${JSON.stringify(sureshMails.map((m) => m.subject))})`);
+  ok(/^First briefing/.test(sureshMails[0]?.subject || ''),
+    'and it is worded as a first briefing, not as "nothing on you"');
   ok(!firstDay.some((m) => /Nothing on you/.test(m.subject)),
     'and no "nothing on you" mail was sent to anybody');
+
+  // The exemption is once per person, not once per morning: a second day of
+  // ticks must not produce a second one.
+  const secondTick = delivered.filter((m) => m.to === 'suresh@arssolartech.com').length;
+  ok(secondTick === 1, 'and never a second one', String(secondTick));
 
   // ── a person switched off gets nothing, on either channel ────────────
   // Suresh is given an order of his own first, so that without the mute he

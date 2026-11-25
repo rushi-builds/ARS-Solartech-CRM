@@ -3359,6 +3359,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
   // briefing without anyone remembering to switch them on. The list is built
   // from S.d.users, which is the live roster - it is not a saved copy, so it
   // cannot go stale as people join or leave.
+  loadMailToday();
   const mute = new Set((nfy.mailMute || []).map(String));
   const recipients = (S.d.users || [])
     .filter((u) => u.active && u.email)
@@ -3525,7 +3526,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
                       ${esc(u.name || u.email)}
                       <span class="mail-person-role">${esc(roleLabel(u.role))}</span>
                     </span>
-                    <span class="mail-person-mail">${esc(u.email)}</span>
+                    <span class="mail-person-mail">${esc(u.email)}${mailTodayChip(u.sub)}</span>
                     <input type="checkbox" data-mail-person="${esc(u.sub)}" ${off ? '' : 'checked'} ${dis}
                            aria-label="${esc(u.name || u.email)} gets mail" />
                     <span class="switch-track"><span class="switch-dot"></span></span>
@@ -3778,6 +3779,47 @@ function accessCardHtml(canEdit, canPower) {
       unticked, they follow the role. <b>Login</b> is enforced at the door: once that control exists, only a ticked account
       (and the Admin) can sign in. Anything added after Delete is a real tick — the same one the server checks.
     </p>`;
+}
+
+/**
+ * What actually happened to today's mail, per person.
+ *
+ * The card already said who is switched on; it could not say who received
+ * anything, so "his mail did not come" had to be answered by reading the code
+ * and guessing. This is one small read of mail_log for the current day, shown
+ * next to each person: sent, failed with the provider's own words, or nothing
+ * yet. A person who was skipped because there was nothing to read shows nothing,
+ * which is exactly what happened to them.
+ */
+let MAIL_TODAY_AT = 0;
+async function loadMailToday() {
+  if (Date.now() - MAIL_TODAY_AT < 60000) return;
+  MAIL_TODAY_AT = Date.now();
+  try {
+    const res = await api('/api/mail/today');
+    const rows = (res && res.rows) || [];
+    const key = JSON.stringify(rows.map((r) => [r.sub, r.status, r.error]));
+    if (key === S.mailTodayKey) return;
+    S.mailTodayKey = key;
+    S.mailToday = rows;
+    if (S.view === 'settings') render();
+  } catch { /* not an admin, or offline: the card simply shows no status */ }
+}
+
+/** One person's row for today, or null when they were not mailed. */
+function mailTodayFor(sub) {
+  for (const r of S.mailToday || []) if (String(r.sub) === String(sub) && r.kind === 'digest') return r;
+  return null;
+}
+
+/** The little mark after a person's address. */
+function mailTodayChip(sub) {
+  const r = mailTodayFor(sub);
+  if (!r) return '<span class="mail-sent none" title="No mail for this person today — either skipped because there was nothing to read, or not sent yet.">—</span>';
+  if (r.status === 'sent') return `<span class="mail-sent ok" title="Sent at ${esc(r.sent_at || '')} to ${esc(r.to_addr || '')}">✓ sent</span>`;
+  if (r.status === 'failed') return `<span class="mail-sent bad" title="${esc(r.error || 'Failed')}">! failed</span>`;
+  if (r.status === 'sending') return '<span class="mail-sent" title="A send is in flight">… sending</span>';
+  return `<span class="mail-sent">${esc(r.status)}</span>`;
 }
 
 function viewSettings() {
@@ -5415,7 +5457,12 @@ const ACTIONS = {
     el.disabled = true;
     try {
       const res = await apiWithDelta('/api/digest/run', 'POST', {});
-      toast(res.failed ? `Sent ${res.sent}, failed ${res.failed} — check the outbox` : `Briefing sent to ${res.sent} ${res.sent === 1 ? 'person' : 'people'}`, res.failed ? 'err' : 'ok');
+      const skipped = res.quiet ? ` · ${res.quiet} skipped (nothing to read)` : '';
+      const firsts = res.firsts ? ` · ${res.firsts} first-ever${res.firsts === 1 ? '' : 's'} sent anyway` : '';
+      toast(res.failed
+        ? `Sent ${res.sent}, failed ${res.failed} — check the outbox`
+        : `Briefing sent to ${res.sent} ${res.sent === 1 ? 'person' : 'people'}${skipped}${firsts}`,
+      res.failed ? 'err' : 'ok');
       render();
     } catch (e) { toast(e.message, 'err'); } finally { el.disabled = false; }
   },
