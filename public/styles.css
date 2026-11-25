@@ -694,8 +694,11 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-list { display: grid; gap: 8px; }
 .stage-row {
   display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) auto auto;
-  gap: 14px; align-items: center;
+  /* Fixed tracks, so the day and the action of every row sit on the same two
+     lines all the way down the list. A per-row `auto` would let each row size
+     itself and the column would come out ragged. */
+  grid-template-columns: 30px minmax(0, 1fr) 114px 290px;
+  column-gap: 12px; row-gap: 6px; align-items: center;
   padding: 11px 14px; border: 1px solid var(--line); border-radius: 14px;
   background: var(--surface); transition: border-color .16s, background .16s;
 }
@@ -726,13 +729,15 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 /* One line, always. The text ends in an ellipsis and the countdown chip sits
    outside it, so the chip can never be cut and every row is the same height. */
 .stage-meta {
-  display: flex; align-items: center; min-width: 0;
+  display: flex; align-items: center; gap: 7px; min-width: 0;
   font-size: 11.5px; color: var(--text-3); margin-top: 3px; line-height: 1.45;
 }
-.stage-meta-txt { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Each piece may shrink and ellipsise on its own, so a long label never eats
+   the department label, which is a drawn box and must stay whole. */
+.stage-meta-txt { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The department, as a label rather than a word inside the sentence. */
 .stage-dept {
-  display: inline-block; padding: 1px 7px; border-radius: 6px;
+  flex: none; padding: 1px 7px; border-radius: 6px; line-height: 1.5;
   font-size: 10.5px; font-weight: 500; color: var(--text-2);
   border: 1px solid var(--line-2, var(--line)); background: var(--surface);
 }
@@ -742,10 +747,10 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 /* A printed chip with a real date input laid over it, invisible: the row reads
    "23 Nov 26" like the rest of the app, but clicking it still opens a picker and
    the picked day is what gets saved. */
-.stage-day { flex: none; }
+.stage-day { display: flex; min-width: 0; }
 .plan-chip {
-  position: relative; display: inline-flex; align-items: center; gap: 7px;
-  padding: 6px 11px; border-radius: 9px; min-width: 106px;
+  position: relative; display: flex; align-items: center; gap: 7px; width: 100%;
+  padding: 6px 10px; border-radius: 9px;
   border: 1px solid var(--line-2, var(--line)); background: var(--surface);
   font-size: 11.5px; font-weight: 500; color: var(--text-2);
   font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;
@@ -765,7 +770,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .plan-chip:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
 
 /* ── what happened ───────────────────────────────────────────── */
-.stage-act { display: flex; gap: 9px; align-items: center; justify-content: flex-end; flex: none; white-space: nowrap; }
+.stage-act { display: flex; gap: 8px; align-items: center; justify-content: flex-end; min-width: 0; white-space: nowrap; }
 /* The day a finished step was signed off on. */
 .done-date {
   display: inline-flex; align-items: center; gap: 5px; flex: none;
@@ -773,14 +778,16 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   background: var(--ok-soft); border: 1px solid var(--ok-line); color: var(--ok-ink);
   font-size: 10.5px; font-weight: 650; letter-spacing: .04em; white-space: nowrap;
 }
-.stage-by { display: inline-flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
+.stage-by { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font-size: 11.5px; color: var(--text-2); }
+/* A long name gives way rather than pushing the row wider. */
+.stage-by-name { min-width: 0; max-width: 128px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stage-act .stage-undo {
   margin: 0; padding: 2px 4px; font-size: 12px; font-weight: 600;
   color: var(--text-2); background: none; border: 0; flex: none;
 }
 .stage-act .stage-undo:hover { color: var(--text); text-decoration: underline; }
 
-.stage-assign { display: flex; flex-wrap: nowrap; align-items: center; gap: 9px; justify-content: flex-end; }
+.stage-assign { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; justify-content: flex-end; min-width: 0; }
 /* A person icon inside the pick, so the control reads as "who", not "what". */
 .who-wrap { position: relative; display: inline-flex; align-items: center; flex: none; }
 .who-wrap > svg {
@@ -788,7 +795,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   color: var(--text-3); pointer-events: none;
 }
 .stage-assign .role-input {
-  flex: none; width: 168px; max-width: 168px;
+  flex: 1 1 auto; width: 160px; max-width: 160px; min-width: 0;
   padding: 6px 26px 6px 30px; font-size: 11.5px;
   text-overflow: ellipsis;
 }
@@ -801,9 +808,10 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-act .btn.stage-done:hover .btn-ico svg { color: inherit; }
 
 @media (max-width: 1080px) {
-  .stage-row { grid-template-columns: 30px minmax(0, 1fr); row-gap: 9px; }
+  .stage-row { grid-template-columns: 30px minmax(0, 1fr); row-gap: 8px; column-gap: 12px; }
   .stage-day { grid-column: 2; }
-  .stage-act { grid-column: 2; justify-content: flex-start; }
+  .plan-chip { width: auto; min-width: 114px; }
+  .stage-act { grid-column: 2; justify-content: flex-start; flex-wrap: wrap; }
   .stage-assign { justify-content: flex-start; flex-wrap: wrap; }
 }
 

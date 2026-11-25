@@ -2531,7 +2531,7 @@ function stageRowHtml(o, m, plan) {
 
   const right = actual
     ? `<span class="done-date">✓ ${fmt(actual)}</span>
-       ${by.name ? `<span class="stage-by"><span class="avatar xs">${esc(initials(by.name))}</span>${esc(by.name)}</span>` : ''}
+       ${by.name ? `<span class="stage-by" title="${esc(by.name)}"><span class="avatar xs">${esc(initials(by.name))}</span><span class="stage-by-name">${esc(by.name)}</span></span>` : ''}
        ${allowed ? `<button class="link-btn stage-undo" data-act="stage-clear" data-id="${esc(o.id)}" data-stage="${m.key}">Undo</button>` : ''}`
     : `<div class="stage-assign">
          ${allowed
@@ -2550,7 +2550,9 @@ function stageRowHtml(o, m, plan) {
     <div class="stage-main">
       <div class="stage-name">${esc(m.actual)}</div>
       <div class="stage-meta">
-        <span class="stage-meta-txt">${esc(m.label)} · <span class="stage-dept">${esc(m.dept)}</span>${asg.name ? ' · ' + esc(asg.name) : ''}</span>${stageCountdown(o, m.key)}
+        <span class="stage-meta-txt">${esc(m.label)}</span>
+        <span class="stage-dept">${esc(m.dept)}</span>
+        ${asg.name ? `<span class="stage-meta-txt">· ${esc(asg.name)}</span>` : ''}${stageCountdown(o, m.key)}
       </div>
     </div>
     <div class="stage-day">${dayCell}</div>
