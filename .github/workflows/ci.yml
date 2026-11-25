@@ -108,6 +108,9 @@ jobs:
 
       - name: One poll stays inside the D1 free tier
         run: npm run smoke:db-budget
+
+      - name: A mail switch saves when it is clicked
+        run: npm run smoke:mail-toggle
       # Guards the helpers the smoke test needs on Windows: no npx, a tree kill
       # that works without POSIX process groups, no detached child, and JSON
       # parsing that tolerates warnings. CI is Linux, so without this a

@@ -3786,6 +3786,127 @@ function accessCardHtml(canEdit, canPower) {
 }
 
 /**
+ * Everything the mail card would save, read straight off its own controls.
+ *
+ * Both entry points use it: the Save button (which is there for the text fields
+ * — sender address, reply-to, send time) and the four switches, which now save
+ * themselves. A key whose control is not on screen keeps what is stored, because
+ * "absent" must never mean "off": that is how a card that edits one thing wipes
+ * another.
+ */
+function mailNotifyFromDom() {
+  const stored = (S.d && S.d.settings && S.d.settings.notify) || {};
+  const val = (k, fallback) => {
+    const el = $(`[data-notify="${k}"]`);
+    return el && el.value !== undefined ? String(el.value).trim() : (fallback || '');
+  };
+  const chk = (k) => {
+    const el = $(`[data-notify="${k}"]`);
+    return el ? !!el.checked : !!stored[k];
+  };
+  const chosen = val('mailLimit', String(stored.mailLimit ?? 3));
+  const leads = document.querySelectorAll('[data-lead-toggle][data-on="1"]');
+  const people = document.querySelectorAll('[data-mail-person]');
+  const days = Array.from({ length: 7 }, (_, d) => {
+    const el = document.querySelector(`[data-digest-day="${d}"]`);
+    return el ? el.classList.contains('on') : (Array.isArray(stored.digestDays) ? stored.digestDays[d] !== false : d !== 0);
+  });
+  return {
+    ...stored,
+    email: chk('email'),
+    digest: chk('digest'),
+    urgent: chk('urgent'),
+    digestAt: val('digestAt', stored.digestAt || '09:00') || '09:00',
+    mailLimit: chosen === 'custom'
+      ? Math.max(1, Math.min(50, Number(val('mailLimitCustom')) || 3))
+      : Number(chosen) || 0,
+    leadership: leads.length
+      ? Array.from(leads).map((el) => el.getAttribute('data-lead-toggle'))
+      : (stored.leadership || []),
+    // Read straight off the checkboxes: whatever the operator left switched on is
+    // what gets mailed tomorrow.
+    mailMute: people.length
+      ? Array.from(people).filter((el) => !el.checked).map((el) => el.getAttribute('data-mail-person'))
+      : (stored.mailMute || []),
+    digestOnlyWithWork: chk('digestOnlyWithWork'),
+    digestDays: days,
+    fromEmail: val('fromEmail', stored.fromEmail) || stored.fromEmail || 'noreply@arssolartech.co.in',
+    alertFromEmail: val('alertFromEmail', stored.alertFromEmail) || stored.alertFromEmail || 'alerts@arssolartech.co.in',
+    replyTo: val('replyTo', stored.replyTo) || stored.replyTo || '',
+  };
+}
+
+/** The switches that save the moment they are clicked, and what to say about it. */
+const MAIL_TOGGLES = ['email', 'digest', 'urgent', 'digestOnlyWithWork'];
+
+/**
+ * A single person switched on or off.
+ *
+ * Same argument as the master switches: it is a switch, it is three screens away
+ * from the Save button, and it looked like it did nothing. The whole list travels
+ * with the save — that is what makes "switch on while a colleague switches off"
+ * order-independent instead of last-save-wins on one entry.
+ */
+async function saveMailPerson(sub, on) {
+  if (!S.d || !S.d.settings) return;
+  const before = { ...S.d.settings.notify };
+  const notify = mailNotifyFromDom();
+  S.d.settings.notify = { ...before, mailMute: notify.mailMute };
+  try {
+    const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
+    apply(res);
+    render();
+    toast(on ? 'They will get the briefing.' : 'They will get no mail at all.', on ? 'ok' : 'warn');
+  } catch (e) {
+    S.d.settings.notify = before;
+    render();
+    toast(e.message || 'That person could not be saved', 'err');
+  }
+}
+
+function mailToggleMessage(key, on) {
+  if (key === 'digestOnlyWithWork') {
+    return on
+      ? 'Only people with something to read get the briefing.'
+      : 'Everyone gets the briefing from now on — even with nothing to read.';
+  }
+  if (key === 'email') {
+    return on ? 'Mail is on: briefings and alerts will go out.' : 'Mail is off: no briefing and no alert will be sent.';
+  }
+  if (key === 'digest') {
+    return on ? 'Daily briefing is on.' : 'Daily briefing is off: nobody gets the morning briefing.';
+  }
+  return on ? 'Urgent alerts are on.' : 'Urgent alerts are off.';
+}
+
+/**
+ * Save one switch immediately.
+ *
+ * These four decide whether people get mail at all, and until now they only took
+ * effect if the operator found the Save button in the far corner of the card:
+ * clicking a switch changed a checkbox, showed nothing, and the next reload put
+ * it back. It read as "the toggle is broken" — from the outside that is exactly
+ * what it was. The local copy is updated before the request, so a reload straight
+ * after a click cannot show the old value even if the tab is closed mid-save.
+ */
+async function saveMailToggle(key, on) {
+  if (!S.d || !S.d.settings) return;
+  const before = { ...S.d.settings.notify };
+  const notify = { ...mailNotifyFromDom(), [key]: on };
+  S.d.settings.notify = { ...before, [key]: on };
+  try {
+    const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
+    apply(res);
+    render();
+    toast(mailToggleMessage(key, on), key === 'email' && !on ? 'warn' : 'ok');
+  } catch (e) {
+    S.d.settings.notify = before;
+    render();
+    toast(e.message || 'That switch could not be saved', 'err');
+  }
+}
+
+/**
  * What actually happened to today's mail, per person.
  *
  * The card already said who is switched on; it could not say who received
@@ -5348,34 +5469,7 @@ const ACTIONS = {
   },
 
   'mail-save': async () => {
-    const val = (k) => (($(`[data-notify="${k}"]`) || {}).value || '').trim();
-    const chk = (k) => !!($(`[data-notify="${k}"]`) || {}).checked;
-    const chosen = val('mailLimit');
-    const notify = {
-      ...S.d.settings.notify,
-      email: chk('email'),
-      digest: chk('digest'),
-      urgent: chk('urgent'),
-      digestAt: val('digestAt') || '09:00',
-      mailLimit: chosen === 'custom'
-        ? Math.max(1, Math.min(50, Number(val('mailLimitCustom')) || 3))
-        : Number(chosen) || 0,
-      leadership: Array.from(document.querySelectorAll('[data-lead-toggle][data-on="1"]'))
-        .map((el) => el.getAttribute('data-lead-toggle')),
-      // Read straight off the checkboxes: whatever the operator left switched
-      // on is what gets mailed tomorrow.
-      mailMute: Array.from(document.querySelectorAll('[data-mail-person]'))
-        .filter((el) => !el.checked)
-        .map((el) => el.getAttribute('data-mail-person')),
-      digestOnlyWithWork: chk('digestOnlyWithWork'),
-      digestDays: Array.from({ length: 7 }, (_, d) => {
-        const el = document.querySelector(`[data-digest-day="${d}"]`);
-        return el ? el.classList.contains('on') : d !== 0;
-      }),
-      fromEmail: val('fromEmail') || S.d.settings.notify.fromEmail || 'noreply@arssolartech.co.in',
-      alertFromEmail: val('alertFromEmail') || S.d.settings.notify.alertFromEmail || 'alerts@arssolartech.co.in',
-      replyTo: val('replyTo') || S.d.settings.notify.replyTo || '',
-    };
+    const notify = mailNotifyFromDom();
     try {
       const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
       apply(res); render();
@@ -5897,6 +5991,14 @@ document.addEventListener('change', (ev) => {
   if (t.getAttribute && t.getAttribute('data-notify') === 'mailLimit') {
     const custom = document.querySelector('[data-notify="mailLimitCustom"]');
     if (custom) custom.style.display = t.value === 'custom' ? '' : 'none';
+  }
+  if (t.getAttribute && t.getAttribute('data-mail-person') && !t.disabled) {
+    saveMailPerson(t.getAttribute('data-mail-person'), !!t.checked);
+    return;
+  }
+  const notifyKey = t.getAttribute && t.getAttribute('data-notify');
+  if (notifyKey && MAIL_TOGGLES.includes(notifyKey) && t.type === 'checkbox' && !t.disabled) {
+    saveMailToggle(notifyKey, !!t.checked);
   }
   if (t.getAttribute && t.getAttribute('data-notify') === 'email') {
     const pill = document.querySelector('[data-mail-status]');

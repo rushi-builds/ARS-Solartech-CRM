@@ -1,0 +1,194 @@
+#!/usr/bin/env node
+/**
+ * The mail switches must save when they are clicked.
+ *
+ * "Skip people who have nothing to read" is the switch that decides whether a
+ * person with nothing assigned hears from the CRM at all. It looked like it did
+ * nothing: clicking it changed a checkbox, showed no message, and the next reload
+ * put it back. It was not broken in the Worker — a PUT with
+ * `digestOnlyWithWork: false` has always saved — it was never *sent*: only the
+ * small Save button in the corner of the card sent anything, and a switch with no
+ * feedback is indistinguishable from a switch that does not work.
+ *
+ * Two halves, because the failure lived between them:
+ *   1. the card: clicking the switch must send a PUT that carries the new value,
+ *      say so on screen, and hold that value across the re-render;
+ *   2. the Worker: that value must survive a reload.
+ */
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { JSDOM } from 'jsdom';
+
+const fail = [];
+const ok = (cond, label, extra = '') => {
+  console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${label}${extra ? '  ' + extra : ''}`);
+  if (!cond) fail.push(label);
+};
+
+/* ── 1. the card ──────────────────────────────────────────────────────── */
+console.log('clicking a mail switch sends the change');
+
+const appJs = readFileSync('public/app.js', 'utf8');
+const bootstrap = {
+  me: { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Super Admin', email: 'owner@ars.test', active: 1 },
+  today: '2026-11-25', revision: '1', seq: 1,
+  settings: {
+    dur: { des: 5, apr: 3, pro: 10, qc: 2, dsp: 2 }, cap: 12, tight: 3, off: [0], holidays: [],
+    access: {}, accessPeople: {}, accessCustom: [],
+    notify: {
+      email: true, whatsapp: false, webhook: '', escalate: 2,
+      digest: true, digestAt: '09:00', tz: 'Asia/Kolkata', urgent: true,
+      leadership: ['owner'], fromName: 'ARS Solartech',
+      fromEmail: 'noreply@arssolartech.co.in', alertFromEmail: 'alerts@arssolartech.co.in',
+      replyTo: '', testRecipient: '', mailLimit: 3,
+      digestDays: [false, true, true, true, true, true, true], mailMute: [],
+      digestOnlyWithWork: true,
+    },
+  },
+  users: [
+    { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Super Admin', email: 'owner@ars.test', active: 1 },
+    { sub: 'u2', name: 'Ravi', role: 'editor', dept: 'Design', email: 'ravi@ars.test', active: 1 },
+  ],
+  orders: [], stages: [], dispatches: [], notifications: [], alerts: [], activity: [],
+  dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [], sopAlerts: 0, red: 0 },
+  accessRequests: [], deptPeople: [], stakeholders: [], workload: [], escalations: [],
+  tags: [], unreadAlerts: 0,
+  meta: { stages: [], depts: ['Design'], roles: ['owner'], channels: { email: true } },
+  capabilities: { settings: true, users: true, order: true },
+};
+
+const dom = new JSDOM(readFileSync('public/index.html', 'utf8'), {
+  url: 'https://x.test/#/settings', runScripts: 'dangerously', pretendToBeVisual: true,
+});
+const { window } = dom;
+const d = window.document;
+window.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} };
+window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+window.open = () => ({});
+const puts = [];
+window.fetch = async (p, opts = {}) => {
+  const url = String(p);
+  const json = (body) => ({ ok: true, status: 200, json: async () => body });
+  if (url.includes('/api/bootstrap')) return json(JSON.parse(JSON.stringify(bootstrap)));
+  if (opts.method === 'PUT' && url.includes('/api/settings')) {
+    let body = null;
+    try { body = JSON.parse(opts.body || '{}'); } catch { /* recorded as null */ }
+    puts.push(body);
+    return json({ ok: true, warnings: [], settings: body, note: 'delta', revision: '2', seq: 1, changes: {} });
+  }
+  return json({ note: 'delta', revision: '1', seq: 1, changes: {}, expanded: {} });
+};
+const script = d.createElement('script');
+script.textContent = appJs;
+d.body.appendChild(script);
+await new Promise((r) => setTimeout(r, 350));
+
+const toggle = () => d.querySelector('[data-notify="digestOnlyWithWork"]');
+ok(!!toggle(), 'the skip switch is on the card');
+ok(toggle()?.checked === true, 'and starts on, as stored');
+
+// Turn it off, exactly as a click does.
+toggle().checked = false;
+toggle().dispatchEvent(new window.Event('change', { bubbles: true }));
+await new Promise((r) => setTimeout(r, 120));
+
+ok(puts.length === 1, 'one click sends one save', `${puts.length}`);
+ok(puts[0]?.notify?.digestOnlyWithWork === false, 'and the save carries the new value',
+  JSON.stringify(puts[0]?.notify?.digestOnlyWithWork));
+ok(/Everyone gets the briefing/.test(d.body.textContent || ''), 'the screen says what changed');
+ok(toggle()?.checked === false, 'the switch stays off after the card re-renders');
+
+// And back on.
+toggle().checked = true;
+toggle().dispatchEvent(new window.Event('change', { bubbles: true }));
+await new Promise((r) => setTimeout(r, 120));
+ok(puts.length === 2 && puts[1]?.notify?.digestOnlyWithWork === true, 'turning it back on saves that too');
+ok(/Only people with something to read/.test(d.body.textContent || ''), 'and says so');
+
+// The other three switches behave the same way; a switch that only some of them
+// save is the same bug for whoever clicks the exception.
+for (const key of ['email', 'digest', 'urgent']) {
+  const el = d.querySelector(`[data-notify="${key}"]`);
+  if (!el) { ok(false, `${key} switch exists`); continue; }
+  const was = el.checked;
+  el.checked = !was;
+  el.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 120));
+  const last = puts[puts.length - 1];
+  ok(last?.notify?.[key] === !was, `${key} saves on click`, JSON.stringify(last?.notify?.[key]));
+}
+
+// A person, not a master switch: the same silent no-save applied to the list.
+{
+  const person = d.querySelector('[data-mail-person="u2"]');
+  ok(!!person, 'each person has their own switch');
+  if (person) {
+    const before = puts.length;
+    person.checked = false;
+    person.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 120));
+    const last = puts[puts.length - 1];
+    ok(puts.length === before + 1, 'switching one person off saves immediately', `${puts.length - before} save(s)`);
+    ok(Array.isArray(last?.notify?.mailMute) && last.notify.mailMute.includes('u2'),
+      'and their sub is in the muted list', JSON.stringify(last?.notify?.mailMute));
+    ok(/get no mail/.test(d.body.textContent || ''), 'and the screen says so');
+  }
+}
+
+/* ── 2. the Worker ────────────────────────────────────────────────────── */
+console.log('\nand the Worker keeps it');
+const PORT = 8816;
+const BASE = `http://127.0.0.1:${PORT}`;
+const state = mkdtempSync(join(tmpdir(), 'ars-toggle-'));
+const WRANGLER = join(process.cwd(), 'node_modules/wrangler/bin/wrangler.js');
+const cfgPath = join(state, 'wrangler.toggle.jsonc');
+const cfg = JSON.parse(readFileSync('wrangler.dev.jsonc', 'utf8').replace(/^\s*\/\/.*$/gm, '').replace(/,\s*([}\]])/g, '$1'));
+// The config lives in a temp folder, so every path inside it must be absolute.
+cfg.main = join(process.cwd(), 'src/worker.ts');
+cfg.assets = { ...(cfg.assets || {}), directory: join(process.cwd(), 'public') };
+writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
+
+const worker = spawn(process.execPath, [WRANGLER, 'dev', '--config', cfgPath,
+  '--persist-to', join(state, 's'), '--port', String(PORT), '--ip', '127.0.0.1'],
+{ cwd: process.cwd(), env: { ...process.env, WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', 'pipe', 'pipe'] });
+let log = '';
+worker.stdout.on('data', (x) => { log += x; });
+worker.stderr.on('data', (x) => { log += x; });
+process.on('exit', () => {
+  try { worker.kill('SIGTERM'); } catch { /* gone */ }
+  try { rmSync(state, { recursive: true, force: true }); } catch { /* gone */ }
+});
+
+let up = false;
+for (let i = 0; i < 120; i += 1) {
+  try { if ((await fetch(BASE + '/healthz')).ok) { up = true; break; } } catch { /* starting */ }
+  await new Promise((r) => setTimeout(r, 500));
+}
+ok(up, 'a local Worker starts');
+if (up) {
+  const H = { origin: BASE, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' };
+  const setup = await fetch(BASE + '/api/auth/setup', { method: 'POST', headers: H,
+    body: JSON.stringify({ name: 'Owner', email: 'owner@ars.test', password: 'OwnerPass123!' }) });
+  const cookie = (setup.headers.get('set-cookie') || '').split(';')[0];
+  const boot = await (await fetch(BASE + '/api/bootstrap', { headers: { cookie } })).json();
+  ok(boot.settings.notify.digestOnlyWithWork === true, 'it starts on, by default');
+
+  const put = async (on) => fetch(BASE + '/api/settings', { method: 'PUT', headers: { ...H, cookie },
+    body: JSON.stringify({ ...boot.settings, notify: { ...boot.settings.notify, digestOnlyWithWork: on } }) });
+  await put(false);
+  const off = await (await fetch(BASE + '/api/bootstrap', { headers: { cookie } })).json();
+  ok(off.settings.notify.digestOnlyWithWork === false, 'off survives a reload');
+  await put(true);
+  const on = await (await fetch(BASE + '/api/bootstrap', { headers: { cookie } })).json();
+  ok(on.settings.notify.digestOnlyWithWork === true, 'and on survives a reload');
+}
+
+if (!up) console.log(log.slice(-400));
+if (fail.length) {
+  console.error(`\n${fail.length} check(s) failed`);
+  process.exit(1);
+}
+console.log('\nall checks passed');
+process.exit(0);
