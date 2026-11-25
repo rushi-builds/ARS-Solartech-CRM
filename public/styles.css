@@ -814,6 +814,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .toast.err { background: var(--bad-soft); border-color: var(--bad-line); color: var(--bad-ink); }
 .toast.ok { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok-ink); }
+.toast.warn { background: var(--warn-soft); border-color: var(--warn-line); color: var(--warn-ink); }
 .toast-mark {
   flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
   font-size: 11px; font-weight: 800; line-height: 1;
@@ -1444,6 +1445,18 @@ kbd {
 .file-main { flex: 1; min-width: 0; }
 .file-main b { display: block; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-main small { display: block; font-size: 10.5px; color: var(--text-3); }
+
+/* ── the check on a file ─────────────────────────────────────── */
+/* Two questions per file, and the row answers both: is the file itself sound
+   (the amber/green badge) and is it the right drawing (the line under it). */
+.file-row { flex-wrap: wrap; }
+.file-check { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 5px; }
+.file-check small { font-size: 10.5px; color: var(--text-3); line-height: 1.4; }
+.file-acts { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-left: auto; }
+.file-row.pending { border-color: var(--warn-line); background: var(--warn-soft); }
+.file-row.pending .file-kind { color: var(--warn-ink); border-color: var(--warn-line); }
+.file-row.refused { border-color: var(--bad-line); }
+.file-row.refused .file-kind { color: var(--bad-ink); border-color: var(--bad-line); }
 
 /* ── countdowns ──────────────────────────────────────────────── */
 .cd {

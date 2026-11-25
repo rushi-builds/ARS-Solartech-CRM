@@ -76,6 +76,12 @@ jobs:
       # date field reopening a finished step.
       - name: Smoke-test a save stores what was meant
         run: npm run smoke:wrong-save
+      # An attachment is checked twice: the Worker reads the bytes (nothing
+      # renamed or executable gets stored) and then a person in the department
+      # the order is waiting on accepts or rejects it. The activity log is
+      # owner/admin only.
+      - name: Smoke-test the file check and the activity gate
+        run: npm run smoke:file-check
       # Access control spoke only in roles, so one person could not differ from
       # their role — and an Editor in Sales could not raise an order at all.
       - name: Smoke-test per-person access and the department rule

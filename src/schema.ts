@@ -89,6 +89,14 @@ const ALTERS: string[] = [
   `ALTER TABLE orders ADD COLUMN approved_by TEXT`,
   `ALTER TABLE orders ADD COLUMN approved_at TEXT`,
   `ALTER TABLE users ADD COLUMN dept_admin INTEGER NOT NULL DEFAULT 0`,
+  // Attachment checking: what the Worker made of the bytes, and the person who
+  // looked at it after that. `status` is 'verified' when the file passed the
+  // automatic check and no human has ruled on it yet.
+  `ALTER TABLE attachments ADD COLUMN status TEXT NOT NULL DEFAULT 'verified'`,
+  `ALTER TABLE attachments ADD COLUMN reviewed_by TEXT`,
+  `ALTER TABLE attachments ADD COLUMN reviewed_name TEXT`,
+  `ALTER TABLE attachments ADD COLUMN reviewed_at TEXT`,
+  `ALTER TABLE attachments ADD COLUMN review_note TEXT`,
   `CREATE TABLE IF NOT EXISTS notifications (
     id TEXT PRIMARY KEY, at TEXT NOT NULL, channel TEXT NOT NULL, target TEXT,
     title TEXT, body TEXT, status TEXT NOT NULL DEFAULT 'queued', error TEXT,
@@ -143,7 +151,9 @@ const ALTERS: string[] = [
     filename TEXT NOT NULL, mime TEXT, size INTEGER NOT NULL DEFAULT 0,
     kind TEXT NOT NULL DEFAULT 'file', storage TEXT NOT NULL DEFAULT 'd1',
     r2_key TEXT, data TEXT, note TEXT,
-    uploaded_by TEXT, uploaded_name TEXT, created_at TEXT NOT NULL
+    uploaded_by TEXT, uploaded_name TEXT, created_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'verified', reviewed_by TEXT, reviewed_name TEXT,
+    reviewed_at TEXT, review_note TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_attachments_order ON attachments(order_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_attachments_customer ON attachments(customer_id, created_at DESC)`,
