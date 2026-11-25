@@ -33,7 +33,8 @@
     "smoke:person-access": "node scripts/smoke-person-access.mjs",
     "smoke:snappy-save": "node scripts/smoke-snappy-save.mjs",
     "smoke:wrong-save": "node scripts/smoke-wrong-save.mjs",
-    "smoke:file-check": "node scripts/smoke-file-check.mjs"
+    "smoke:file-check": "node scripts/smoke-file-check.mjs",
+    "smoke:logo-responsive": "node scripts/smoke-logo-responsive.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"
