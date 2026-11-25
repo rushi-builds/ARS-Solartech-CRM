@@ -62,6 +62,7 @@ const version = {
   app: hashes['app.js'],
   css: hashes['styles.css'],
   sha: git(['rev-parse', '--short=8', 'HEAD']) || 'unknown',
+  build: git(['rev-list', '--count', 'HEAD']) || '0',
   branch: git(['rev-parse', '--abbrev-ref', 'HEAD']) || 'unknown',
   subject: git(['log', '-1', '--format=%s']) || '',
   dirty: git(['status', '--porcelain']) ? true : false,
@@ -81,7 +82,7 @@ for (const [name, hash] of Object.entries(hashes)) {
 stamped = stamped.replace('<body>', `<body data-build="${version.sha}">`);
 // Keep the sidebar's build line in sync with this commit, so the version shown
 // there changes with every deploy instead of staying at a stale v1.2.
-stamped = stamped.replace('v1.2 · production build', `v${version.sha} · production build`);
+stamped = stamped.replace('v1.2 · production build', `v1.${version.build} · production build`);
 await writeFile('dist/public/index.html', stamped);
 await writeFile('dist/public/version.json', JSON.stringify(version, null, 2) + '\n');
 
