@@ -3801,7 +3801,7 @@ async function loadMailToday() {
   MAIL_TODAY_AT = Date.now();
   try {
     const res = await api('/api/mail/today');
-    const rows = (res && res.rows) || [];
+    const rows = (res && res.people) || [];
     const key = JSON.stringify(rows.map((r) => [r.sub, r.status, r.error]));
     if (key === S.mailTodayKey) return;
     S.mailTodayKey = key;
@@ -3810,19 +3810,29 @@ async function loadMailToday() {
   } catch { /* not an admin, or offline: the card simply shows no status */ }
 }
 
-/** One person's row for today, or null when they were not mailed. */
+/** One person's state for today, or null while the card is still loading. */
 function mailTodayFor(sub) {
-  for (const r of S.mailToday || []) if (String(r.sub) === String(sub) && r.kind === 'digest') return r;
+  for (const r of S.mailToday || []) if (String(r.sub) === String(sub)) return r;
   return null;
 }
 
-/** The little mark after a person's address. */
+/**
+ * The little mark after a person's address.
+ *
+ * Five states, because each one needs a different answer: sent (nothing to do),
+ * failed (the provider said why - hover it), sending (wait), quiet (nothing to
+ * read today and the skip switch is on - turn it off to change that), off (an
+ * admin switched this person off), pending (not reached yet today).
+ */
 function mailTodayChip(sub) {
   const r = mailTodayFor(sub);
-  if (!r) return '<span class="mail-sent none" title="No mail for this person today — either skipped because there was nothing to read, or not sent yet.">—</span>';
-  if (r.status === 'sent') return `<span class="mail-sent ok" title="Sent at ${esc(r.sent_at || '')} to ${esc(r.to_addr || '')}">✓ sent</span>`;
-  if (r.status === 'failed') return `<span class="mail-sent bad" title="${esc(r.error || 'Failed')}">! failed</span>`;
-  if (r.status === 'sending') return '<span class="mail-sent" title="A send is in flight">… sending</span>';
+  if (!r) return '';
+  if (r.status === 'sent') return `<span class="mail-sent ok" title="Sent to ${esc(r.to || '')}${r.sent_at ? ' at ' + esc(String(r.sent_at).slice(11, 16)) : ''}">✓ sent</span>`;
+  if (r.status === 'failed') return `<span class="mail-sent bad" title="${esc(r.error || 'The provider refused it')} — hover for the exact error">! failed</span>`;
+  if (r.status === 'sending') return '<span class="mail-sent" title="A send is in flight right now">… sending</span>';
+  if (r.status === 'quiet') return '<span class="mail-sent quiet" title="Nothing assigned to them and nothing waiting in their department — so no mail today. Turn off “Skip people who have nothing to read” above to mail everyone regardless.">· skipped</span>';
+  if (r.status === 'muted') return '<span class="mail-sent none" title="Switched off above: gets no mail at all, on any channel.">off</span>';
+  if (r.status === 'pending') return '<span class="mail-sent" title="No mail yet today. The briefing has not run at their hour yet, or the run is still going.">… not sent yet</span>';
   return `<span class="mail-sent">${esc(r.status)}</span>`;
 }
 

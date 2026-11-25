@@ -847,6 +847,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .mail-person-mail .mail-sent.ok { color: #067647; background: rgba(6, 118, 71, .12); }
 .mail-person-mail .mail-sent.bad { color: #b42318; background: rgba(180, 35, 24, .12); cursor: help; }
 .mail-person-mail .mail-sent.none { opacity: .45; }
+.mail-person-mail .mail-sent.quiet { color: #b54708; background: rgba(181, 71, 8, .12); cursor: help; }
 
 /* ── a newer build than this tab ─────────────────────────────── */
 /* Sits above everything: a deploy does not reload open tabs, and a screen that

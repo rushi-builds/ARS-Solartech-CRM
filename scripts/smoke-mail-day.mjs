@@ -110,6 +110,14 @@ try {
     fromEmail: 'alerts@arssolartech.in', replyTo: '', leadership: ['owner', 'admin', 'manager'] };
   await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(settings) }, cookie);
 
+  // Before anything runs, the card has to be able to tell "not sent yet" from
+  // "skipped because there was nothing to read" - a blank line was the reason
+  // this took a day to explain by hand.
+  const pre = await api('/api/mail/today', {}, cookie);
+  const preState = Object.fromEntries((pre.json?.people || []).map((p) => [p.sub, p.status]));
+  ok(preState[ravi.sub] === 'pending', `before the run the card says \"not sent yet\" (${preState[ravi.sub]})`);
+  ok(preState[suresh.sub] === 'quiet', `and \"skipped, nothing to read\" for the quiet person (${preState[suresh.sub]})`);
+
   delivered = [];
   const perTick = [];
   for (let hour = 0; hour < 24; hour += 1) {
@@ -163,6 +171,11 @@ try {
   // ticks must not produce a second one.
   const secondTick = delivered.filter((m) => m.to === 'suresh@arssolartech.com').length;
   ok(secondTick === 1, 'and never a second one', String(secondTick));
+
+  const post = await api('/api/mail/today', {}, cookie);
+  const postState = Object.fromEntries((post.json?.people || []).map((p) => [p.sub, p.status]));
+  ok(postState[suresh.sub] === 'sent', `after the run the quiet person's card says sent (${postState[suresh.sub]})`);
+  ok(postState[ravi.sub] === 'sent', 'and so does the one with work');
 
   // ── a person switched off gets nothing, on either channel ────────────
   // Suresh is given an order of his own first, so that without the mute he

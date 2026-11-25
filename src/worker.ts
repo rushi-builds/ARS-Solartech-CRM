@@ -2621,7 +2621,37 @@ app.get('/api/mail/today', async (c) => {
     .prepare('SELECT sub, kind, to_addr, status, error, sent_at FROM mail_log WHERE day = ? ORDER BY sent_at DESC')
     .bind(day)
     .all();
-  return c.json({ day, rows: rows.results || [] });
+
+  // A blank line in the log is not an answer. Somebody with no row today was
+  // either switched off, skipped because there was nothing to read, or simply
+  // not reached yet - and those three need three different fixes. The state is
+  // worked out for every active account here, so the card can say which one.
+  const [orders, stages, dispatches, users] = await Promise.all([
+    listOrderRows(c.env.DB), listStageRows(c.env.DB), listDispatchRows(c.env.DB), listUsers(c.env.DB),
+  ]);
+  const roster = await deptRoster(c.env.DB);
+  const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), day);
+  const mute = new Set((settings.notify.mailMute || []).map(String));
+  const bySub = new Map((rows.results || []).filter((r: any) => r.kind === 'digest').map((r: any) => [String(r.sub), r]));
+  const people = users
+    .filter((u) => u.active && u.email)
+    .map((u) => {
+      const row: any = bySub.get(String(u.sub));
+      let status = row ? String(row.status) : '';
+      let error = row?.error || null;
+      if (!status) {
+        if (mute.has(String(u.sub))) status = 'muted';
+        else {
+          const payload = buildDigest(u, enriched, settings, users, day);
+          const quiet = settings.notify.digestOnlyWithWork !== false && !!payload && !payload.hasWork;
+          status = quiet ? 'quiet' : 'pending';
+        }
+      }
+      return { sub: u.sub, name: u.name || u.email, to: u.email, status, error, sent_at: row?.sent_at || null };
+    })
+    .sort((a, b) => ('sent,failed,sending,pending,quiet,muted'.indexOf(a.status) - 'sent,failed,sending,pending,quiet,muted'.indexOf(b.status))
+      || String(a.name).localeCompare(String(b.name)));
+  return c.json({ day, rows: rows.results || [], people });
 });
 
 /**

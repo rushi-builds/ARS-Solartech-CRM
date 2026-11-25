@@ -106,6 +106,8 @@ ok(/await mailEverSent\(db, u\.sub\)/.test(worker), 'and runDigest asks before s
 
 console.log('the answer is on the card, not only in the code');
 ok(/app\.get\('\/api\/mail\/today'/.test(worker), 'the worker exposes today\'s mail per person');
+ok(/status = quiet \? 'quiet' : 'pending'/.test(worker), 'and works out quiet vs not-sent-yet, not just blank');
+ok(/status = 'muted'/.test(worker), 'and who an admin switched off');
 const app = readFileSync('public/app.js', 'utf8');
 ok(/function mailTodayChip\(/.test(app), 'the settings card marks each person sent / failed / —');
 ok(/loadMailToday\(\)/.test(app), 'and loads it without blocking the render');
