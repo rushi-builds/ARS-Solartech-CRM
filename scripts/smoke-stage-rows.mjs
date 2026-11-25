@@ -34,6 +34,7 @@ const result = window.eval(`(() => {
   const stage = { key: 'des', no: 1, actual: 'Design done', label: 'Design & BOM', dept: 'Design' };
   const html = stageRowHtml(order, stage, { des: '2026-12-03' });
   order.a.des = '2026-11-24';
+  order.verif = { des: { sub: 'checker', name: 'R. Checker' } };
   const completed = stageRowHtml(order, stage, { des: '2026-12-03' });
   cap = original;
   return { html, completed };
@@ -48,10 +49,18 @@ if (!host.querySelector('.stage-meta')?.textContent.includes('R. Designer')) pro
    it: the box is where the day is read, and printing it twice made the line
    wrap. A finished step has no box, so there the plan stays in the line — that
    is what makes plan-vs-actual readable. */
-const dateIn = host.querySelector('.stage-act input[type=date]');
+/* The planned day is printed in its own chip and the invisible date input over
+   it starts on that same day — a date the person picks replaces it. */
+const chip = host.querySelector('.stage-day .plan-chip .plan-txt');
+if (!chip) problems.push('planned-day chip missing');
+else if (!/03 Dec 26/.test(chip.textContent)) problems.push('chip does not show the planned date (' + chip.textContent + ')');
+const dateIn = host.querySelector('.stage-day input[type=date]');
 if (!dateIn) problems.push('date box missing for a pending stage');
 else if (dateIn.value !== '2026-12-03') problems.push('date box does not start on the planned date (' + dateIn.value + ')');
 if (host.querySelector('.stage-meta')?.textContent.includes('plan')) problems.push('planned date is printed twice');
+if (host.querySelector('.stage-day .plan-chip')?.classList.contains('static')) problems.push('a pending stage must stay pickable');
+if (!host.querySelector('.stage-meta .stage-dept')) problems.push('department is not shown as a label');
+if (!host.querySelector('.stage-act .btn.stage-done')) problems.push('Mark done is not the emphasised button');
 if (!host.querySelector('.stage-assign select[data-assign-stage="des"]')) problems.push('assignee selector missing');
 const done = host.querySelector('.stage-act .btn');
 if (!done || !done.querySelector('svg') || !done.textContent.includes('Mark done')) problems.push('Mark done control markup incomplete');
@@ -59,8 +68,16 @@ if (host.querySelectorAll('.stage-row').length !== 1) problems.push('expected ex
 const completedHost = window.document.createElement('div');
 completedHost.innerHTML = result.completed;
 if (!completedHost.querySelector('.stage-row.done .done-date')) problems.push('completed date/check markup missing');
-if (!completedHost.querySelector('.stage-row.done .stage-meta')?.textContent.includes('plan')) problems.push('a finished step should still show the plan date (plan vs actual)');
-if (completedHost.querySelector('.stage-act input[type=date]')) problems.push('a finished step must not offer a date box');
+const doneChip = completedHost.querySelector('.stage-row.done .plan-chip');
+if (!doneChip) problems.push('a finished step should still show the planned day (plan vs actual)');
+else if (!doneChip.classList.contains('static')) problems.push('the planned day on a finished step must not be editable');
+else if (!/03 Dec 26/.test(doneChip.textContent)) problems.push('finished plan chip is empty (' + doneChip.textContent + ')');
+if (completedHost.querySelector('input[type=date]')) problems.push('a finished step must not offer a date box');
+const av = completedHost.querySelector('.stage-by .avatar.xs');
+if (!av) problems.push('initials of whoever signed it off are missing');
+else if (av.textContent.trim() !== 'RC') problems.push('initials are not from the signer (' + av.textContent.trim() + ')');
+if (!/R\. Checker/.test(completedHost.querySelector('.stage-by')?.textContent || '')) problems.push('signer name missing beside the initials');
+if (!/Undo/.test(completedHost.querySelector('.stage-undo')?.textContent || '')) problems.push('undo control missing');
 if (!completedHost.querySelector('.stage-row.done .stage-undo')) problems.push('undo control missing for a completed stage');
 if (problems.length) {
   console.error('FAIL — stage row smoke test:');
