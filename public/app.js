@@ -3729,9 +3729,17 @@ function accessUi() {
   if (!S.accessUI) S.accessUI = { dept: '', sub: '', draft: null };
   const ui = S.accessUI;
   const depts = accessDepts();
-  if (!depts.some((d) => d.toLowerCase() === String(ui.dept || '').toLowerCase())) {
+  const shown = foldDeptUi(ui.dept);
+  const hit = depts.find((d) => d.toLowerCase() === String(shown).toLowerCase());
+  if (hit) ui.dept = hit;
+  else if (shown && /^[A-Za-z0-9]/.test(shown)) ui.dept = shown;
+  else {
     const mine = foldDeptUi(S.d.me.dept);
-    ui.dept = depts.find((d) => d.toLowerCase() === mine.toLowerCase()) || depts[0];
+    // Own department first; failing that the first one that actually has people
+    // in it, so the card opens on something real instead of an empty Sales.
+    ui.dept = depts.find((d) => d.toLowerCase() === mine.toLowerCase())
+      || depts.find((d) => accessPeopleInDept(d).length)
+      || depts[0];
   }
   const people = accessPeopleInDept(ui.dept);
   if (ui.sub && !people.some((p) => p.sub === ui.sub)) ui.sub = '';
@@ -3775,6 +3783,15 @@ function accessTicked(ui) {
   const own = (s.accessPeople || {})[ui.sub];
   if (Array.isArray(own)) return own.slice();
   const person = (S.d.users || []).find((p) => p.sub === ui.sub);
+  // No list of their own, so they follow their department's rule — take it off
+  // the screen the same way the server reads it, in the same order: own list,
+  // then department, then role. Showing the role here was the lie that made
+  // "untick New order for Design" look like it had not worked: the department
+  // had already lost it, and this panel kept drawing the role's tick.
+  const rules = (s && s.accessDept) || {};
+  const dept = foldDeptUi(person && person.dept) || ui.dept;
+  const ruleKey = Object.keys(rules).find((k) => foldDeptUi(k).toLowerCase() === String(dept).toLowerCase());
+  if (ruleKey && Array.isArray(rules[ruleKey])) return rules[ruleKey].filter((k) => cat.includes(k));
   return (((s.access || {})[person ? person.role : 'editor'] || []).slice());
 }
 
@@ -3819,9 +3836,16 @@ function accessCardHtml(canEdit, canPower) {
   const roleLocked = !canPower && (!!person && (person.role === 'admin' || person.role === 'manager'));
   const customKeys = new Set(((s.accessCustom) || []).map((d) => d.key));
 
-  const deptOptions = accessDepts()
+  // Whatever is on screen stays in the list — including a department typed here a
+  // moment ago, which has no account and no rule of its own yet.
+  const deptList = accessDepts();
+  if (!deptList.some((d) => d.toLowerCase() === String(ui.dept).toLowerCase())) deptList.push(ui.dept);
+  const deptOptions = deptList
     .map((d) => `<option value="${esc(d)}" ${d === ui.dept ? 'selected' : ''}>${esc(d)}</option>`)
-    .join('');
+    .join('')
+    // Custom is the last thing in the list, the way it reads in every other
+    // picker here — not a button off to the side.
+    + (canEdit ? '<option value="__custom__">+ Custom department…</option>' : '');
   const personOptions = [
     `<option value="" ${ui.sub ? '' : 'selected'}>All (Everyone in this department)</option>`,
     ...people.map((p) => `<option value="${esc(p.sub)}" ${ui.sub === p.sub ? 'selected' : ''}>${esc(p.name || p.email || 'Unnamed')} · ${esc(roleLabel(p.role))}</option>`),
@@ -3860,10 +3884,9 @@ function accessCardHtml(canEdit, canPower) {
       <label class="field"><span>Department</span>
         <select class="role-input" data-access-dept ${canEdit ? '' : 'disabled'}>${deptOptions}</select>
       </label>
-      <label class="field"><span>Who</span>
+      <label class="field wide"><span>Members</span>
         <select class="role-input" data-access-person-pick ${canEdit ? '' : 'disabled'}>${personOptions}</select>
       </label>
-      ${canEdit ? '<button class="btn ghost small" data-act="add-access-dept">+ Custom department…</button>' : ''}
       ${!person && deptRule && canEdit ? `<button class="link-btn access-default" data-act="reset-dept-access" data-dept="${esc(ui.dept)}" aria-label="Let ${esc(ui.dept)} follow their roles">Follow roles instead</button>` : ''}
       ${person && ownList && !isMe && canEdit ? `<button class="link-btn access-default" data-act="reset-person-access" data-sub="${esc(person.sub)}" data-role="${esc(accessDefaultLabel(person.role))}" aria-label="Use ${esc(accessDefaultLabel(person.role))} role default">Default-${esc(accessDefaultLabel(person.role))}</button>` : ''}
     </div>
@@ -3873,10 +3896,7 @@ function accessCardHtml(canEdit, canPower) {
         <input class="role-input" data-access-new maxlength="40" autocomplete="off" placeholder="New access, e.g. Login" ${canEdit ? '' : 'disabled'} />
         <button class="btn ghost small" data-act="add-access-key" ${canEdit ? '' : 'disabled'}>+ Add access</button>
       </div>
-    </div>
-    <p class="sub-line" style="margin:4px 18px 16px">
-      Select "All" to update the whole department, or pick a person for individual access — changes apply live.
-    </p>`;
+    </div>`;
 }
 
 /**
@@ -5756,7 +5776,15 @@ const ACTIONS = {
     } else {
       const person = (S.d.users || []).find((p) => p.sub === ui.sub) || {};
       const ownRole = person.role || 'editor';
-      const roleKeys = ownRole === 'owner' ? cat : ((s0.access || {})[ownRole] || []);
+      // What they would have without a list of their own: the department's rule
+      // when there is one, their role when there is not. Comparing against the
+      // role alone would have written a frozen copy of the department's rule the
+      // moment someone pressed Save without changing anything.
+      const personDept = foldDeptUi(person.dept) || ui.dept;
+      const ruleKey = Object.keys(s0.accessDept || {})
+        .find((k) => foldDeptUi(k).toLowerCase() === String(personDept).toLowerCase());
+      const roleKeys = ownRole === 'owner' ? cat
+        : (ruleKey && Array.isArray(s0.accessDept[ruleKey]) ? s0.accessDept[ruleKey] : ((s0.access || {})[ownRole] || []));
       const same = keys.length === roleKeys.length && keys.every((k) => roleKeys.includes(k));
       // Matching their role means "no list of my own", so a person needs no setup
       // at all and an account can never be stranded on an old list.
@@ -5809,7 +5837,7 @@ const ACTIONS = {
         if (!name) throw new Error('Type a department name');
         if (!/^[A-Za-z0-9][A-Za-z0-9 &/._()+-]{0,39}$/.test(name)) throw new Error('Use letters, digits and spaces');
         accessUi();
-        S.accessUI.dept = foldDeptUi(name) === name ? name : name;
+        S.accessUI.dept = foldDeptUi(name);
         S.accessUI.sub = '';
         S.accessUI.draft = null;
         closeModal();
@@ -6034,6 +6062,13 @@ document.addEventListener('change', async (ev) => {
   const accessDept = ev.target.closest('[data-access-dept]');
   if (accessDept) {
     const ui = accessUi();
+    if (accessDept.value === '__custom__') {
+      // Put the picker back before the dialog opens, so cancelling leaves the
+      // screen exactly as it was.
+      accessDept.value = ui.dept;
+      ACTIONS['add-access-dept']();
+      return;
+    }
     ui.dept = accessDept.value;
     ui.sub = '';
     S.accessUI.draft = null;

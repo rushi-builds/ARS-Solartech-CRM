@@ -177,14 +177,16 @@ const whoPick = d.querySelector('[data-access-person-pick]');
 ok(!!deptPick, 'the department dropdown is there');
 ok(!!whoPick, 'the person dropdown is there');
 const deptOptions = [...(deptPick?.options || [])].map((o) => o.value);
-ok(JSON.stringify(deptOptions) === JSON.stringify(EIGHT), 'it offers exactly the eight departments', deptOptions.join(' · '));
+ok(JSON.stringify(deptOptions.slice(0, -1)) === JSON.stringify(EIGHT), 'it offers exactly the eight departments', deptOptions.join(' · '));
+ok(deptOptions[deptOptions.length - 1] === '__custom__', 'with + Custom department… as the last thing in the list');
 ok(!deptOptions.includes('Super Admin') && !deptOptions.includes('Production Planning') && !deptOptions.includes('Inventory'),
   'and none of the retired names');
 ok(whoPick?.options[0]?.textContent === 'All (Everyone in this department)', 'All is the first choice');
+ok(/Members/.test(d.querySelector('[data-access-card]')?.textContent || ''), 'the second picker is labelled Members');
 ok(tickBoxes().length >= 15, 'the actions are a list of ticks', `(${tickBoxes().length})`);
 ok(tickBoxes().some((b) => b.getAttribute('data-access-tick') === 'delete'), 'Delete is in the list');
-ok(/Select "All" to update the whole department/.test(d.querySelector('[data-access-card]')?.textContent || ''),
-  'one line explains the screen');
+ok(!/changes apply live/.test(d.querySelector('[data-access-card]')?.textContent || ''),
+  'the instruction paragraph is gone — the two pickers say it themselves');
 
 console.log('a department lists its own active people');
 await chooseDept('Design');
@@ -218,6 +220,20 @@ ok(!!deptSaved && Array.isArray(deptSaved.accessDept?.Design), 'saving All sends
   JSON.stringify(deptSaved?.accessDept));
 ok(!!deptSaved && deptSaved.accessDept.Design.includes('mat') && deptSaved.accessDept.Design.includes('des'),
   'with exactly the ticks on screen');
+
+console.log('a person with no list of their own shows what the department allows');
+await chooseDept('Design');
+await chooseWho('');
+if (tickOf('order')) { tickOf('order').checked = false; fire(tickOf('order'), 'change'); }
+await save();
+await chooseWho('u4');
+ok(tickOf('order')?.checked === false,
+  'what All took away is gone for the person too — they follow the department');
+ok(tickOf('mat')?.checked === true, 'and everything the department still allows is still ticked');
+await save();
+const unchanged = puts[puts.length - 1];
+ok(!!unchanged && !unchanged.accessPeople?.u4,
+  'saving without a change leaves them following the department, not frozen on a copy');
 
 console.log('a new access control can be added after Delete');
 const newInput = d.querySelector('[data-access-new]');
