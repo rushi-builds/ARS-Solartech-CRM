@@ -10,6 +10,14 @@ export const ACCESS_ACTIONS = [
 export type AccessAction = (typeof ACCESS_ACTIONS)[number];
 export type AccessMap = Record<string, string[]>;
 
+/**
+ * Per-person overrides, keyed by account sub. A key that is present replaces
+ * the role's list for that one account; no key means "follow the role". An
+ * empty list is a real value — it takes one person down to read-only without
+ * changing what the rest of their role may do.
+ */
+export type PeopleAccess = Record<string, string[]>;
+
 // Presets. Owner is never limited; custom roles follow their department.
 export const DEFAULT_ACCESS: AccessMap = {
   owner: [...ACCESS_ACTIONS],
@@ -81,6 +89,7 @@ export type Settings = {
   off: number[];        // 0=Sun .. 6=Sat
   holidays: string[];   // YYYY-MM-DD
   access: AccessMap;    // role -> allowed actions
+  accessPeople: PeopleAccess; // account sub -> exactly what that person may do
   notify: NotifySettings;
 };
 
@@ -91,6 +100,7 @@ export const DEFAULT_SETTINGS: Settings = {
   off: [0],
   holidays: [],
   access: { ...DEFAULT_ACCESS },
+  accessPeople: {},
   notify: {
     email: false, whatsapp: false, webhook: '', escalate: 2,
     digest: false, digestAt: '09:00', tz: 'Asia/Kolkata', urgent: false,

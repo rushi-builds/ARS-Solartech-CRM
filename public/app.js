@@ -832,6 +832,8 @@ function applyDelta(payload) {
     snap.dispatches = (snap.dispatches || []).filter((d) => !seen.has(d.id)).concat(ex.dispatches);
   }
   if (ex.settings) snap.settings = ex.settings;
+  // Sent when the matrix, or this account's own row, just moved.
+  if (ex.capabilities) snap.capabilities = ex.capabilities;
   if (Array.isArray(ex.users)) {
     const map = new Map((snap.users || []).map((u) => [u.sub, u]));
     for (const u of ex.users) map.set(u.sub, u);
@@ -3133,6 +3135,8 @@ function viewSettings() {
     ['owner', 'Owner (full)'], ['admin', 'Admin'], ['manager', 'Manager'], ['editor', 'Editor'], ['viewer', 'Viewer'],
     ...customAccess.map((r) => [r, r]),
   ];
+  const peopleAccess = s.accessPeople || {};
+  const accessPeopleRows = (S.d.users || []).filter((p) => p.active !== 0);
   const nfy = s.notify || { email: false, whatsapp: false, webhook: '', escalate: 2 };
   const DIGEST_ROLES = ['owner', 'admin', 'manager'];
   const leadRoles = Array.isArray(nfy.leadership) && nfy.leadership.length ? nfy.leadership : DIGEST_ROLES;
@@ -3273,6 +3277,51 @@ function viewSettings() {
       </table>
     </div>
     <p class="sub-line" style="margin:6px 18px 16px">Access control belongs to the <strong>Super Admin</strong> department. The Owner role is locked at full control. Users, Settings, final approval and Delete ticks need the Users power, so only an Admin can hand those out.</p>
+  </div>
+
+  <div class="card flush" style="margin-top:14px">
+    <div class="card-head">
+      <div class="lead">
+        <span class="head-ico grey">${icon('users')}</span>
+        <div><p class="h-eyebrow">One person at a time</p><h3>Personal access</h3></div>
+      </div>
+      <div class="inline">
+        <span class="hint">Tick a person and only that account changes — everyone else keeps their role</span>
+        ${canEdit ? '<button class="btn ghost small" data-act="save-access">Save access rules</button>' : ''}
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="access-table">
+        <thead><tr><th>Person</th>${accessCols.map(([, label]) => `<th>${esc(label)}</th>`).join('')}</tr></thead>
+        <tbody>
+          ${accessPeopleRows.length ? accessPeopleRows.map((p) => {
+            const own = Array.isArray(peopleAccess[p.sub]) ? peopleAccess[p.sub] : null;
+            const roleDefaults = p.role === 'owner' ? accessCols.map(([k]) => k) : (access[p.role] || []);
+            const isMe = p.sub === S.d.me.sub;
+            const locked = p.role === 'owner' || isMe || !canEdit
+              || (!canPower && (p.role === 'admin' || p.role === 'manager'));
+            return `<tr>
+              <td class="cust">
+                <div class="who">
+                  <span class="team-ava">${esc(initials(p.name, p.email))}</span>
+                  <span>
+                    <span class="cust">${esc(p.name || p.email || 'Unnamed')}${isMe ? ' <span class="badge blue">you</span>' : ''}${own ? ' <span class="badge amber">own list</span>' : ''}</span>
+                    <small class="sub-line">${esc(roleLabel(p.role))}${p.dept ? ' · ' + esc(p.dept) : ' · no department'}</small>
+                  </span>
+                </div>
+                ${own && !isMe && canEdit ? `<button class="link-btn" data-act="reset-person-access" data-sub="${esc(p.sub)}" data-role="${esc(roleLabel(p.role))}">Use ${esc(roleLabel(p.role))} default</button>` : ''}
+              </td>
+              ${accessCols.map(([key]) => {
+                const on = own ? own.includes(key) : roleDefaults.includes(key);
+                const off = locked || (!canPower && POWER_KEYS.includes(key) && !isMe && p.role !== 'owner');
+                return `<td><input type="checkbox" data-access-person="${esc(p.sub)}" data-person-role="${esc(p.role)}" data-act-key="${key}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''} /></td>`;
+              }).join('')}
+            </tr>`;
+          }).join('') : '<tr><td colspan="' + (accessCols.length + 1) + '"><div class="empty">No active accounts yet.</div></td></tr>'}
+        </tbody>
+      </table>
+    </div>
+    <p class="sub-line" style="margin:6px 18px 16px">A person with no ticks of their own follows their role, so a new team member needs nothing set up here. Ticking anything gives that one account its own list — the role keeps governing everybody else. Your own row is locked so you cannot take your own access away.</p>
   </div>` : ''}
 
   ${mailDispatchCard(s, nfy, canEdit, tzNow, channels)}
@@ -4767,9 +4816,43 @@ const ACTIONS = {
       if (!box.checked && has) list.splice(list.indexOf(key), 1);
       access[role] = list;
     });
+    // Personal lists: a person whose ticks match their role's ticks keeps no
+    // list of their own, so they stay in step with the role from now on. That
+    // is what makes a new team member need no setup at all.
+    const groups = new Map();
+    $$('[data-access-person]').forEach((box) => {
+      const sub = box.dataset.accessPerson;
+      if (!groups.has(sub)) groups.set(sub, { role: box.dataset.personRole, keys: [] });
+      const g = groups.get(sub);
+      if (box.checked) g.keys.push(box.dataset.actKey);
+    });
+    // Column order, once: the same 15 keys repeat in every row.
+    const ordered = [...new Set($$('[data-access-person]').map((b) => b.dataset.actKey))];
+    const accessPeople = {};
+    groups.forEach((g, sub) => {
+      const picked = ordered.filter((k) => g.keys.includes(k));
+      const roleList = g.role === 'owner' ? ordered.slice() : (access[g.role] || []);
+      const roleSet = roleList.filter((k) => ordered.includes(k));
+      const same = picked.length === roleSet.length && picked.every((k) => roleSet.includes(k));
+      // Owner is always full and never needs a list of its own.
+      if (!same && g.role !== 'owner') accessPeople[sub] = picked;
+    });
     try {
-      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, access });
-      apply(res); render(); toast('Access rules saved', 'ok');
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, access, accessPeople });
+      apply(res); render();
+      const n = Object.keys(accessPeople).length;
+      toast(n ? `Access saved — ${n} personal list${n === 1 ? '' : 's'} in use` : 'Access saved — everyone follows their role', 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  // Back to the role: drop this person's own list, so the role decides again.
+  'reset-person-access': async (el) => {
+    const sub = el.dataset.sub;
+    const accessPeople = { ...(S.d.settings.accessPeople || {}) };
+    if (!(sub in accessPeople)) return;
+    delete accessPeople[sub];
+    try {
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, accessPeople });
+      apply(res); render(); toast(`Back to ${el.dataset.role || 'role'} default`, 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
   'save-stakeholders': async () => {

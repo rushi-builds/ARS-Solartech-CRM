@@ -1,6 +1,6 @@
 import {
   DEFAULT_ACCESS, DEFAULT_SETTINGS, STAGES, STAGE_META, validDate, dayDiff, todayISO,
-  type AccessMap, type Actuals, type Settings,
+  type AccessMap, type PeopleAccess, type Actuals, type Settings,
   type StageKey, liveStatus, planOrder, capacityPlan, type PlanOrder, NUMBERED_STAGES,
 } from './plan';
 
@@ -88,23 +88,40 @@ function deptFor(u: User): string | null {
   return d ? DEPT_ALIAS[d] || d : null;
 }
 
-export function can(u: User | null, action: Action, access?: AccessMap): boolean {
+export function can(
+  u: User | null,
+  action: Action,
+  access?: AccessMap,
+  people?: PeopleAccess,
+): boolean {
   if (!u || !u.active) return false;
   // The owner is never limited, whatever the matrix says.
   if (u.role === 'owner') return true;
   // A department super admin opens the advanced backend settings (planning,
   // working days, teams, alerts and the access matrix).
   if (isDeptSuperAdmin(u) && action === 'settings') return true;
+  // One person's own list, when an admin has set one, beats their role. This
+  // is the whole point of the per-person block in Access control: it decides
+  // for that account alone, and the role's list still governs everyone else.
+  const mine = people && u.sub ? people[u.sub] : undefined;
+  if (Array.isArray(mine)) return mine.includes(action);
   const map = access || DEFAULT_ACCESS;
   const preset = map[u.role];
   if (preset) {
-    if (!preset.includes(action)) return false;
-    // An Editor is scoped to its own department; managers and above are not.
-    // A department the matrix has no rule for keeps Editor-level stage access.
-    if (u.role === 'editor' && STAGE_ACTIONS.includes(action)) {
+    // An Editor is scoped to its own department: Sales raises the orders and
+    // works the hand-over, every other department works its own stage. Checked
+    // before the preset list because `order` is not in the Editor preset — the
+    // department is what decides it. A department with no rule gets nothing: a
+    // missing department must never widen access, which is what the old
+    // fall-through to `true` did.
+    if (u.role === 'editor' && (action === 'order' || STAGE_ACTIONS.includes(action))) {
       const dept = deptFor(u);
-      if (dept && DEPT_ACTIONS[dept]) return STAGE_DEPT[action] === dept;
+      if (!dept) return false;
+      const mapped = DEPT_ACTIONS[dept];
+      if (!mapped) return false;
+      return mapped.includes(action) || STAGE_DEPT[action] === dept;
     }
+    if (!preset.includes(action)) return false;
     return true;
   }
   // Any custom role falls through to the department rules below, i.e. it has
@@ -119,10 +136,14 @@ export function can(u: User | null, action: Action, access?: AccessMap): boolean
 }
 
 /** Everything this user may do, for the UI to enable/disable controls. */
-export function capabilities(u: User | null, access?: AccessMap): Record<string, boolean> {
+export function capabilities(
+  u: User | null,
+  access?: AccessMap,
+  people?: PeopleAccess,
+): Record<string, boolean> {
   const all: Action[] = ['order', 'ovr', 'settings', 'users', 'delete', 'approve', 'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'];
   const out: Record<string, boolean> = {};
-  for (const a of all) out[a] = can(u, a, access);
+  for (const a of all) out[a] = can(u, a, access, people);
   return out;
 }
 
@@ -140,6 +161,7 @@ export async function getSettings(db: D1Database): Promise<Settings> {
       dur: { ...DEFAULT_SETTINGS.dur, ...(parsed.dur || {}) },
       notify: { ...DEFAULT_SETTINGS.notify, ...(parsed.notify || {}) },
       access: { ...DEFAULT_SETTINGS.access, ...(parsed.access || {}) },
+      accessPeople: { ...(parsed.accessPeople || {}) },
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
