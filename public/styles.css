@@ -294,17 +294,19 @@ small { font-size: 11.5px; }
   height: 78px; flex: none; padding: 8px 16px 8px; border-bottom: 1px solid var(--line);
   background: radial-gradient(ellipse at 50% 0%, rgba(245, 165, 36, .09), transparent 72%), linear-gradient(180deg, rgba(255, 255, 255, .018), transparent);
 }
-.brand-mark { display: block; width: min(44%, 106px); max-height: 66px; height: auto; object-fit: contain; object-position: center; flex: none; }
+.brand-mark { display: block; width: 66px; height: 66px; object-fit: contain; object-position: center; flex: none; }
 .brand-copy { min-width: 0; display: flex; flex-direction: column; white-space: nowrap; }
 .brand-copy strong { color: var(--text); font-family: var(--display); font-size: 13px; font-weight: 700; letter-spacing: -0.04em; }
 .brand-copy span { margin-top: 2px; color: var(--text-2); font-size: 8px; letter-spacing: -0.02em; }
 @media (max-width: 900px) {
   .brand { width: clamp(150px, 24vw, 218px); max-width: 218px; }
+  .brand-mark { width: 40px; height: 40px; }
   .brand-copy strong { font-size: 9px; }
   .brand-copy span { font-size: 6px; }
 }
 @media (max-width: 520px) {
   .brand { width: clamp(116px, 32vw, 174px); max-width: 174px; padding-right: 3px; }
+  .brand-mark { width: clamp(34px, 10vw, 52px); height: clamp(34px, 10vw, 52px); }
   .brand-copy strong { font-size: 7px; }
   .brand-copy span { font-size: 5.5px; }
 }
