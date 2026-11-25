@@ -12,7 +12,7 @@
  * stop reading those. Anything urgent gets its own short mail, at most once a
  * day per reason, from `buildUrgentMail` below.
  */
-import { STAGE_META, type Settings } from './plan';
+import { STAGE_META, foldDept, sameDept, type Settings } from './plan';
 import type { EnrichedOrder, User } from './db';
 
 type DigestWork = {
@@ -68,12 +68,16 @@ const URGENT_LABEL: Record<string, string> = {
  * different mail depending on which spelling their account was created with.
  */
 const DEPT_ALIASES: Record<string, string> = {
-  stores: 'Purchase', store: 'Purchase', purchase: 'Purchase', procurement: 'Purchase',
-  sales: 'Sales / Coordination', coordination: 'Sales / Coordination',
-  'sales coordination': 'Sales / Coordination',
-  qa: 'QA/QC', qc: 'QA/QC', quality: 'QA/QC', 'qa qc': 'QA/QC',
+  // Store works the material step like Purchase, and keeps its own name on the
+  // dropdown: both spellings land on the department that owns `mat`.
+  stores: 'Store', store: 'Store', 'store keeper': 'Store', 'store keepers': 'Store',
+  purchase: 'Purchase', procurement: 'Purchase',
+  sales: 'Sales', coordination: 'Sales', 'sales coordination': 'Sales',
+  'sales / coordination': 'Sales',
+  qa: 'QA / QC', qc: 'QA / QC', quality: 'QA / QC', 'qa qc': 'QA / QC', 'qa / qc': 'QA / QC',
   design: 'Design', designs: 'Design', designing: 'Design',
-  production: 'Production', 'shop floor': 'Production', fabrication: 'Production',
+  production: 'Production', 'production planning': 'Production', planning: 'Production',
+  'shop floor': 'Production', fabrication: 'Production',
   dispatch: 'Dispatch', packing: 'Dispatch', logistics: 'Dispatch',
 };
 
@@ -152,10 +156,23 @@ export function buildDigest(
    * from the CRM at all, while everyone in Design or Production got theirs. For
    * them the useful board is the plant, exactly like leadership's.
    */
-  const stageDepts = new Set(STAGE_META.map((m) => m.dept));
-  const deptOnBoard = !!deptKey && stageDepts.has(deptKey);
+  // Store owns `mat` the way Purchase does, so its board is the material step
+  // rather than the whole plant.
+  const stageDepts = new Set(STAGE_META.map((m) => foldDept(m.dept)));
+  const deptOnBoard = !!deptKey && (stageDepts.has(deptKey) || deptKey === 'Store');
+  /**
+   * The planner.
+   *
+   * "Production Planning" is no longer a department on the dropdown — the plan is
+   * part of Production now — but the person doing it plans across the whole
+   * plant, so their briefing keeps the company board. Without this, folding the
+   * name would quietly take a planner's only reason to open the mail away: they
+   * would see Production rows only, and a quiet morning would then skip them
+   * entirely on the default setting.
+   */
+  const isPlanner = /planning/i.test(dept);
   /** Their department owns no stage, so show every department instead. */
-  const companyBoard = seesWholeCompany || (!!dept && !deptOnBoard);
+  const companyBoard = seesWholeCompany || isPlanner || (!!dept && !deptOnBoard);
 
   const live = enriched.filter((o) => o.status === 'open' && o.live.rag !== 'CLOSED');
   const mine: DigestWork[] = [];
@@ -177,7 +194,9 @@ export function buildDigest(
 
     // The department board: everything my department is holding, whoever has it.
     // Leadership sees every department, which is the point of leadership.
-    const inMyDept = deptKey && (pending.dept === deptKey || (pending.dept === 'Design' && deptKey === 'Design'));
+    // Spelled either way — an old order keeps the department name it was raised
+    // with, and "Sales / Coordination" is the same place as "Sales".
+    const inMyDept = !!deptKey && sameDept(pending.dept, deptKey);
     if (companyBoard || inMyDept) {
       deptRows.push({ orderId: o.id, customer: o.customer || o.id, step: stepLabel, assignee: asg.name || '', days, due });
     }

@@ -60,6 +60,23 @@ ok(can(user('editor', 'Design', 'u2'), 'des', A, people) === true, 'the next edi
 ok(eachAction(capabilities(user('editor', 'Design'), A, { u1: [] })), 'an empty personal list is read-only, not "use the role"');
 ok(Object.values(capabilities(user('owner', null), A, { u1: [] })).every(Boolean), 'the owner is never limited');
 
+console.log('a department rule speaks for everyone in it');
+const deptRule = (dept, keys) => ({ [dept]: keys });
+ok(can(user('editor', 'Design'), 'mat', A, {}, deptRule('Design', ['mat'])) === true,
+  'a department rule can grant what the role does not have');
+ok(can(user('editor', 'Design'), 'des', A, {}, deptRule('Design', [])) === false,
+  'and an empty rule takes the department down to nothing');
+ok(can(user('editor', 'Design', 'u2'), 'des', A, { u2: ['des'] }, deptRule('Design', [])) === true,
+  'a person\'s own list still beats their department');
+ok(can(user('editor', 'Design'), 'des', A, {}, {}) === true,
+  'a department with no rule of its own follows its role, as before');
+ok(can(user('editor', 'QA / QC'), 'qc', A, {}, deptRule('QA/QC', ['qc'])) === true,
+  'an old spelling of the department name still matches');
+ok(can(user('editor', 'Stores'), 'mat', A, {}, deptRule('Store', ['mat'])) === true,
+  'and so does the Store/Stores pair');
+ok(can(user('editor', 'Sales / Coordination'), 'order', A, {}, deptRule('Sales', ['order'])) === true,
+  'Sales / Coordination is Sales');
+
 console.log('an invented access control is a real tick');
 const LOGIN = [{ key: 'login', label: 'Login' }];
 const withLogin = { ...A, editor: [...(A.editor || []), 'login'] };
@@ -80,14 +97,17 @@ ok(loginAllowed(null, A, {}, LOGIN) === false, 'a stranger is still a stranger')
 
 /* ── 2. the screen ───────────────────────────────────────────── */
 const appJs = readFileSync('public/app.js', 'utf8');
+const EIGHT = ['Sales', 'Design', 'Purchase', 'Store', 'Production', 'QA / QC', 'Dispatch', 'Management'];
 const bootstrap = {
   me: { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Super Admin', email: 'o@ars.test', active: true },
   today: '2026-11-23', revision: '1',
   settings: {
     dur: { des: 5, apr: 3, pro: 10, qc: 2, dsp: 2 }, cap: 12, tight: 3, off: [0], holidays: [],
-    access: { owner: ['order'], editor: ['des', 'apr'], viewer: [] },
+    access: { owner: ['order'], editor: ['des', 'apr'], admin: ['des', 'apr', 'mat'], viewer: [] },
     accessPeople: {},
+    accessDept: {},
     accessCustom: [],
+    accessVersion: 2,
     notify: {
       email: false, whatsapp: false, webhook: '', escalate: 2, digest: false, digestAt: '09:00',
       tz: 'Asia/Kolkata', urgent: false, leadership: ['owner'], fromName: 'ARS', fromEmail: '',
@@ -99,13 +119,14 @@ const bootstrap = {
     { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Super Admin', email: 'o@ars.test', active: 1 },
     { sub: 'u2', name: 'Ravi Deshmukh', role: 'editor', dept: 'Design', email: 'ravi@ars.test', active: 1 },
     { sub: 'u3', name: 'Gone Person', role: 'editor', dept: 'Design', email: 'gone@ars.test', active: 0 },
-    { sub: 'u4', name: 'Admin', role: 'admin', dept: 'Super Admin', email: 'admin@ars.test', active: 1 },
+    { sub: 'u4', name: 'Amit Shah', role: 'admin', dept: 'Design', email: 'amit@ars.test', active: 1 },
+    { sub: 'u5', name: 'Sana Qadri', role: 'editor', dept: 'QA / QC', email: 'sana@ars.test', active: 1 },
   ],
   orders: [], stages: [], dispatches: [], notifications: [], alerts: [],
   dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [], sopAlerts: 0, red: 0 },
   accessRequests: [], deptPeople: [], stakeholders: [], workload: [], escalations: [], activity: [],
   tags: [], unreadAlerts: 0,
-  meta: { stages: [], depts: ['Design', 'Sales / Coordination'], roles: ['owner'], channels: {} },
+  meta: { stages: [], depts: EIGHT, roles: ['owner', 'admin', 'manager', 'editor', 'viewer'], channels: {} },
   capabilities: { settings: true, users: true, order: true },
 };
 
@@ -133,60 +154,70 @@ const d = window.document;
 const fire = (el, type) => el.dispatchEvent(new window.Event(type, { bubbles: true }));
 const tickBoxes = () => [...d.querySelectorAll('[data-access-tick]')];
 const tickOf = (key) => tickBoxes().find((b) => b.getAttribute('data-access-tick') === key);
-
-console.log('the screen is a role, then a person, then their ticks');
-const rolePick = d.querySelector('[data-access-role]');
-const whoPick = d.querySelector('[data-access-person-pick]');
-ok(!!rolePick, 'the role dropdown is there');
-ok(!!whoPick, 'the person dropdown is there');
-ok(rolePick && rolePick.options.length >= 5, 'every role is offered', `(${rolePick ? rolePick.options.length : 0})`);
-ok(whoPick?.options[0]?.textContent === 'Default-owner', 'owner default is short and unambiguous');
-ok(tickBoxes().length >= 15, 'the actions are a list of ticks, Delete last', `(${tickBoxes().length})`);
-ok(tickBoxes().length && tickBoxes()[tickBoxes().length - 1].getAttribute('data-access-tick') === 'delete'
-  || tickBoxes().some((b) => b.getAttribute('data-access-tick') === 'delete'), 'Delete is in the list');
-ok(!d.querySelector('.access-table'), 'the old all-roles grid is gone');
-
-// The owner is full and locked, whichever person is chosen.
-ok(tickBoxes().every((b) => b.checked), 'the owner default starts fully ticked');
-ok(tickBoxes().every((b) => b.disabled), 'and cannot be edited');
-
-console.log('choosing a role then a person shows that one person');
-const chooseRole = async (role) => {
-  const select = d.querySelector('[data-access-role]');
-  select.value = role;
-  fire(select, 'change');
+const chooseDept = async (dept) => {
+  const sel = d.querySelector('[data-access-dept]');
+  sel.value = dept;
+  fire(sel, 'change');
   await new Promise((r) => setTimeout(r, 40));
 };
-await chooseRole('admin');
-ok(d.querySelector('[data-access-person-pick]')?.options[0]?.textContent === 'Default-admin', 'admin selection changes it to Default-admin');
-await chooseRole('editor');
-await new Promise((r) => setTimeout(r, 40));
-const who = d.querySelector('[data-access-person-pick]');
-const opts = [...who.options].map((o) => o.value);
-ok(opts.includes(''), 'the role default is the first choice');
-ok(opts.includes('u2'), 'an active editor is in the list');
-ok(!opts.includes('u3'), 'a disabled account is left out');
-ok(tickOf('des')?.checked === true, 'the role ticks are shown ticked');
-ok(tickOf('mat')?.checked === false, 'and what the role lacks is unticked');
-ok(tickOf('des')?.disabled === false, 'an admin can change them');
+const chooseWho = async (sub) => {
+  const sel = d.querySelector('[data-access-person-pick]');
+  sel.value = sub;
+  fire(sel, 'change');
+  await new Promise((r) => setTimeout(r, 40));
+};
+const save = async () => {
+  d.querySelector('[data-act="save-access"]')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 150));
+};
 
-who.value = 'u2';
-fire(who, 'change');
-await new Promise((r) => setTimeout(r, 40));
+console.log('the screen is a department, then All-or-a-person, then their ticks');
+const deptPick = d.querySelector('[data-access-dept]');
+const whoPick = d.querySelector('[data-access-person-pick]');
+ok(!!deptPick, 'the department dropdown is there');
+ok(!!whoPick, 'the person dropdown is there');
+const deptOptions = [...(deptPick?.options || [])].map((o) => o.value);
+ok(JSON.stringify(deptOptions) === JSON.stringify(EIGHT), 'it offers exactly the eight departments', deptOptions.join(' · '));
+ok(!deptOptions.includes('Super Admin') && !deptOptions.includes('Production Planning') && !deptOptions.includes('Inventory'),
+  'and none of the retired names');
+ok(whoPick?.options[0]?.textContent === 'All (Everyone in this department)', 'All is the first choice');
+ok(tickBoxes().length >= 15, 'the actions are a list of ticks', `(${tickBoxes().length})`);
+ok(tickBoxes().some((b) => b.getAttribute('data-access-tick') === 'delete'), 'Delete is in the list');
+ok(/Select "All" to update the whole department/.test(d.querySelector('[data-access-card]')?.textContent || ''),
+  'one line explains the screen');
+
+console.log('a department lists its own active people');
+await chooseDept('Design');
+const whoOpts = [...d.querySelector('[data-access-person-pick]').options].map((o) => o.value);
+ok(whoOpts.includes('u2'), 'an active Design editor is in the list');
+ok(whoOpts.includes('u4'), 'so is a Design admin');
+ok(!whoOpts.includes('u3'), 'a disabled account is left out');
+ok(!whoOpts.includes('u5'), 'and someone from another department is not here');
+
+console.log('All edits the department rule; a person edits themselves');
+ok(tickOf('des')?.checked === true, 'the department preview shows what its roles allow');
+ok(tickOf('des')?.disabled === false, 'and an admin can change it');
+await chooseWho('u2');
 ok(/Ravi/.test(d.querySelector('.access-person')?.textContent || ''), 'the person on screen is named');
-
-console.log('save sends a list only for the person who differs');
+ok(tickOf('mat')?.checked === false, 'their own ticks start from their role');
 tickOf('mat').checked = true;
 fire(tickOf('mat'), 'change');
-const saveBtn = [...d.querySelectorAll('[data-act="save-access"]')][0];
-saveBtn?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-await new Promise((r) => setTimeout(r, 150));
-const sent = puts[puts.length - 1];
-ok(!!sent, 'a settings write went out');
-ok(!!sent && !!sent.accessPeople && Array.isArray(sent.accessPeople.u2), 'it carries a personal list');
-ok(!!sent && sent.accessPeople.u2.includes('mat') && sent.accessPeople.u2.includes('des'), 'with the ticks that were made');
-ok(!!sent && !('u1' in (sent.accessPeople || {})), 'and nothing for the account that matched its role');
-ok(!!sent && Array.isArray(sent.accessCustom), 'and the invented controls are kept');
+await save();
+const personal = puts[puts.length - 1];
+ok(!!personal && Array.isArray(personal.accessPeople?.u2), 'saving a person sends a personal list');
+ok(!!personal && personal.accessPeople.u2.includes('mat'), 'with the tick that was made');
+ok(!!personal && !personal.accessDept?.Design, 'and does not touch the department rule');
+
+await chooseDept('Design');
+await chooseWho('');
+tickOf('mat').checked = true;
+fire(tickOf('mat'), 'change');
+await save();
+const deptSaved = puts[puts.length - 1];
+ok(!!deptSaved && Array.isArray(deptSaved.accessDept?.Design), 'saving All sends a department rule',
+  JSON.stringify(deptSaved?.accessDept));
+ok(!!deptSaved && deptSaved.accessDept.Design.includes('mat') && deptSaved.accessDept.Design.includes('des'),
+  'with exactly the ticks on screen');
 
 console.log('a new access control can be added after Delete');
 const newInput = d.querySelector('[data-access-new]');
@@ -200,7 +231,6 @@ if (newInput) {
   ok(!!added && Array.isArray(added.accessCustom) && added.accessCustom.some((x) => x.key === 'login' && x.label === 'Login'),
     'it is saved as a real control named Login', JSON.stringify(added?.accessCustom));
   ok(!!tickOf('login'), 'a tick box for it appears in the list');
-  ok(tickOf('login')?.checked === true, 'and it starts ticked for the person on screen');
   ok(!!d.querySelector('[data-act="del-access-key"]'), 'an invented control can be removed again');
 }
 

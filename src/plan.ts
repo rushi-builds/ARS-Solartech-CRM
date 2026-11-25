@@ -131,6 +131,15 @@ export type Settings = {
   off: number[];        // 0=Sun .. 6=Sat
   holidays: string[];   // YYYY-MM-DD
   access: AccessMap;    // role -> allowed actions
+  /**
+   * Department -> allowed actions.
+   *
+   * The Access screen is organised by department, because that is how the plant
+   * is organised: "everyone in Store may book material" is a sentence an admin
+   * says, and "the Editor role may book material" is not. A department that has
+   * no entry here keeps the old behaviour exactly: its people follow their role.
+   */
+  accessDept?: Record<string, string[]>;
   accessVersion?: number; // rules the stored matrix was written under
   accessPeople: PeopleAccess; // account sub -> exactly what that person may do
   accessCustom: AccessDef[];  // access controls an admin added, e.g. Login
@@ -144,6 +153,9 @@ export const DEFAULT_SETTINGS: Settings = {
   off: [0],
   holidays: [],
   access: { ...DEFAULT_ACCESS },
+  // Empty means "no department rule yet": every department follows its roles,
+  // which is exactly what every existing workspace does today.
+  accessDept: {},
   accessVersion: ACCESS_VERSION,
   accessPeople: {},
   accessCustom: [],
@@ -176,39 +188,91 @@ export const STAGES = ['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp'] as c
 export type StageKey = (typeof STAGES)[number];
 
 export const STAGE_META: { key: StageKey; no: number; label: string; actual: string; dept: string }[] = [
-  { key: 'sal', no: 0, label: 'Order handed over',    actual: 'Sales handover',         dept: 'Sales / Coordination' },
+  { key: 'sal', no: 0, label: 'Order handed over',    actual: 'Sales handover',         dept: 'Sales' },
   { key: 'des', no: 1, label: 'Design & BOM',        actual: 'Design done',            dept: 'Design' },
   { key: 'apr', no: 2, label: 'Drawing approval',    actual: 'Drawing approved',       dept: 'Design' },
   { key: 'mat', no: 3, label: 'Material procurement', actual: 'Material received',      dept: 'Purchase' },
   { key: 'ps',  no: 4, label: 'Production',          actual: 'Production started',     dept: 'Production' },
   { key: 'pf',  no: 4, label: 'Production',          actual: 'Production done',        dept: 'Production' },
-  { key: 'qc',  no: 5, label: 'QC inspection',       actual: 'QC cleared',             dept: 'QA/QC' },
+  { key: 'qc',  no: 5, label: 'QC inspection',       actual: 'QC cleared',             dept: 'QA / QC' },
   { key: 'dsp', no: 6, label: 'Packing & dispatch',  actual: 'Dispatch done',          dept: 'Dispatch' },
 ];
 
 export const NUMBERED_STAGES = [
-  { no: 0, name: 'Sales handover', dept: 'Sales / Coordination' },
+  { no: 0, name: 'Sales handover', dept: 'Sales' },
   { no: 1, name: 'Design & BOM', dept: 'Design' },
   { no: 2, name: 'Drawing Approval', dept: 'Design' },
   { no: 3, name: 'Material Procurement', dept: 'Purchase' },
   { no: 4, name: 'Production', dept: 'Production' },
-  { no: 5, name: 'QC Inspection', dept: 'QA/QC' },
+  { no: 5, name: 'QC Inspection', dept: 'QA / QC' },
   { no: 6, name: 'Packing & Dispatch', dept: 'Dispatch' },
   { no: 7, name: 'Closed (Dispatched)', dept: '-' },
 ];
 
+/**
+ * The departments on the dropdown — eight, in the order the plant reads them.
+ *
+ * Two names that used to be here are gone on purpose: "Super Admin" was never a
+ * department, it was a permission (the per-account flag does that job), and
+ * "Production Planning" is the planning half of Production. Both still *work*:
+ * see DEPT_ALIAS, which folds the old spellings onto these names so no existing
+ * account changes behaviour because a dropdown got shorter.
+ */
 export const DEPTS = [
-  'Super Admin',
-  'Sales / Coordination',
+  'Sales',
   'Design',
-  'Production Planning',
   'Purchase',
-  'Stores',
+  'Store',
   'Production',
-  'QA/QC',
+  'QA / QC',
   'Dispatch',
   'Management',
-];
+] as const;
+
+/**
+ * Old spelling → current name.
+ *
+ * Accounts store their department as typed, and orders store the stage's
+ * department as it was when the order was raised, so both old and new spellings
+ * will be in the database for a long time. Folding at every comparison is what
+ * makes the rename a rename instead of a migration that has to be perfect on the
+ * first try.
+ */
+export const DEPT_ALIAS: Record<string, string> = {
+  'Sales / Coordination': 'Sales',
+  'Sales Coordination': 'Sales',
+  'Coordination': 'Sales',
+  'Production Planning': 'Production',
+  'Planning': 'Production',
+  'Stores': 'Store',
+  'Store Keepers': 'Store',
+  'QA/QC': 'QA / QC',
+  'QA-QC': 'QA / QC',
+  'QA QC': 'QA / QC',
+  'Qc': 'QA / QC',
+};
+
+/** One spelling for a department, whichever era it was written in. */
+export function foldDept(name: string | null | undefined): string {
+  const raw = String(name ?? '').trim();
+  if (!raw) return '';
+  // Squash runs of spaces and slashes so "QA  /  QC" is the same place as "QA / QC".
+  const tidy = raw.replace(/\s+/g, ' ');
+  const alias = DEPT_ALIAS[tidy] || DEPT_ALIAS[raw] || '';
+  if (alias) return alias;
+  const lower = tidy.toLowerCase();
+  const builtin = (DEPTS as readonly string[]).find((d) => d.toLowerCase() === lower);
+  if (builtin) return builtin;
+  // A department typed by hand keeps its spelling; matching is case-insensitive.
+  return tidy;
+}
+
+/** True when two department strings name the same place, in any spelling. */
+export function sameDept(a: string | null | undefined, b: string | null | undefined): boolean {
+  const fa = foldDept(a);
+  const fb = foldDept(b);
+  return !!fa && fa === fb;
+}
 
 // ---------- dates (all dates are plain YYYY-MM-DD, treated as UTC) ----------
 export const iso = (d: Date): string => d.toISOString().slice(0, 10);
