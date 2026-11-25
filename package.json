@@ -41,7 +41,9 @@
     "smoke:db-budget": "node scripts/smoke-db-budget.mjs",
     "smoke:mail-toggle": "node scripts/smoke-mail-toggle.mjs",
     "smoke:access-matrix": "node scripts/smoke-access-matrix.mjs",
-    "smoke:reload-fresh": "node scripts/smoke-reload-fresh.mjs"
+    "smoke:reload-fresh": "node scripts/smoke-reload-fresh.mjs",
+    "smoke:depts": "node scripts/smoke-depts.mjs",
+    "smoke:live-perms": "node scripts/smoke-live-perms.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"

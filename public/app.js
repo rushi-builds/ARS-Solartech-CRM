@@ -259,7 +259,13 @@ async function syncPull() {
     if (SYNC.applySeq !== seqAtStart) { SYNC.pending = true; return; }
     if (delta) {
       const payload = delta;
-      if (syncBusy()) {
+      // Who may do what is not a screen detail: a tab in the background still has
+      // to be right the moment it is looked at, and a permission that was taken
+      // away must not sit in this tab until someone clicks it. So a payload that
+      // moves powers is applied even when repainting is otherwise forbidden —
+      // including while the tab is hidden, where the repaint costs nothing.
+      const movesPowers = !!(payload.expanded && (payload.expanded.capabilities || payload.expanded.settings));
+      if (syncBusy() && !movesPowers) {
         // Never repaint under someone's hands: hold the change and retry.
         S.d.__pending = payload;
         SYNC.pending = true;
@@ -2807,7 +2813,9 @@ function viewUsers() {
   const canManage = cap('users');
   const depts = S.d.meta.depts;
   const owner = users.find((u) => u.role === 'owner');
-  const presets = ['owner', 'admin', 'manager', 'editor', 'viewer'];
+  // The four an admin hands out; an account that is already the owner keeps
+  // reading Owner, but Owner is not offered as a choice here.
+  const presets = ['admin', 'manager', 'editor', 'viewer'];
   const customs = [...new Set(users.map((u) => u.role))]
     .filter((r) => r && r !== 'owner' && !presets.includes(r));
   const reqs = S.d.accessRequests || [];
@@ -2830,10 +2838,8 @@ function viewUsers() {
   </div>`;
 
   const roleList = (current) => {
-    // Owner stays on the list: it is a real role, and the only way to give
-    // somebody full built-in control. It is shown as Owner here because this is
-    // where a role is chosen; the chip next to a name still reads Admin.
-    const list = presets.slice();
+    // An existing owner keeps the value it has, so the row still says Owner.
+    const list = current === 'owner' ? ['owner', ...presets] : presets.slice();
     for (const r of customs) if (!list.includes(r)) list.push(r);
     if (current && !list.includes(current)) list.push(current);
     return list.map((r) => `<option value="${esc(r)}" ${r === current ? 'selected' : ''}>${esc(roleOptionLabel(r))}</option>`).join('')
@@ -2966,7 +2972,7 @@ function viewUsers() {
       <p class="sub-line" style="margin:0">
         Department mapping: ${S.d.meta.depts.map((d) => esc(d)).join(' · ')}.
         A custom role keeps Editor-level access inside that department.
-        A department super admin gets advanced Settings; Access control opens for the Super Admin department.
+        A department super admin gets advanced Settings, and Access control is edited here per department.
       </p>
     </div>
   </div>`;
@@ -3665,29 +3671,91 @@ function accessRoles() {
 }
 
 /**
- * Which role is open and, inside it, which person.
+ * Old department spellings, folded onto the eight the dropdown shows.
  *
- * One at a time, always: the screen used to draw every role and every account as
- * a grid of ticks, which nobody could read. A role is a choice, a person is a
- * choice inside it, and what is left on screen is that one person's ticks.
+ * The server owns this rule (`foldDept` in plan.ts) and every permission check
+ * goes through it; this copy exists only so the Access screen can group people
+ * into the right department. If the two ever disagree, the server's answer is
+ * the one that counts.
+ */
+const DEPT_FOLD = {
+  'Sales / Coordination': 'Sales', 'Sales Coordination': 'Sales', Coordination: 'Sales',
+  'Production Planning': 'Production', Planning: 'Production',
+  Stores: 'Store', 'Store Keepers': 'Store',
+  'QA/QC': 'QA / QC', 'QA-QC': 'QA / QC', 'QA QC': 'QA / QC', Qc: 'QA / QC',
+};
+/** The eight, in the plant's order. The server's DEPTS is the same list. */
+const DEPT_BUILTINS = ['Sales', 'Design', 'Purchase', 'Store', 'Production', 'QA / QC', 'Dispatch', 'Management'];
+
+/** One spelling for a department. Pure: no lookups, so it cannot recurse. */
+function foldDeptUi(name) {
+  const raw = String(name == null ? '' : name).trim().replace(/\s+/g, ' ');
+  if (!raw) return '';
+  if (DEPT_FOLD[raw]) return DEPT_FOLD[raw];
+  return DEPT_BUILTINS.find((d) => d.toLowerCase() === raw.toLowerCase()) || raw;
+}
+
+/** The departments this screen offers: the eight, then anything in use. */
+function accessDepts() {
+  const meta = (S.d && S.d.meta && Array.isArray(S.d.meta.depts)) ? S.d.meta.depts : [];
+  const used = (S.d.users || []).map((u) => u.dept).filter(Boolean);
+  const rules = Object.keys((S.d.settings && S.d.settings.accessDept) || {});
+  const seen = new Set();
+  const out = [];
+  for (const d of [...DEPT_BUILTINS, ...meta, ...used, ...rules]) {
+    const f = foldDeptUi(d);
+    if (!f) continue;
+    // "Super Admin" is a permission an account carries, not a place people work,
+    // so it is not offered as a department any more. Those accounts still get
+    // their powers from the flag; nothing about them is edited here.
+    if (SUPER_ADMIN_DEPT.test(f)) continue;
+    const k = f.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(f);
+  }
+  return out;
+}
+
+/**
+ * Which department is open and, inside it, whose ticks.
+ *
+ * The screen is organised the way the plant is: a department first, because
+ * "everyone in Store may book material" is a sentence someone says, and a role is
+ * a second question that most people never ask. Inside a department "All" edits
+ * the department's own rule; picking a person edits that one account.
  */
 function accessUi() {
-  if (!S.accessUI) S.accessUI = { role: '', sub: '', draft: null };
+  if (!S.accessUI) S.accessUI = { dept: '', sub: '', draft: null };
   const ui = S.accessUI;
-  const roles = accessRoles();
-  if (!roles.includes(ui.role)) ui.role = roles.includes(S.d.me.role) ? S.d.me.role : 'editor';
-  const people = accessPeopleInRole(ui.role);
+  const depts = accessDepts();
+  if (!depts.some((d) => d.toLowerCase() === String(ui.dept || '').toLowerCase())) {
+    const mine = foldDeptUi(S.d.me.dept);
+    ui.dept = depts.find((d) => d.toLowerCase() === mine.toLowerCase()) || depts[0];
+  }
+  const people = accessPeopleInDept(ui.dept);
   if (ui.sub && !people.some((p) => p.sub === ui.sub)) ui.sub = '';
   return ui;
 }
 
-function accessPeopleInRole(role) {
-  return (S.d.users || []).filter((p) => p.active !== 0 && p.role === role);
+function accessPeopleInDept(dept) {
+  const want = String(dept || '').toLowerCase();
+  return (S.d.users || []).filter((p) => p.active !== 0 && String(foldDeptUi(p.dept)).toLowerCase() === want);
+}
+
+/** The role list a department's people follow, unioned — only as a preview. */
+function accessRolePreview(dept) {
+  const access = (S.d.settings && S.d.settings.access) || {};
+  const out = new Set();
+  for (const p of accessPeopleInDept(dept)) {
+    for (const k of access[p.role] || []) out.add(k);
+  }
+  return [...out];
 }
 
 /** One selection's key, so a draft of unsaved ticks cannot follow you around. */
 function accessSelKey(ui) {
-  return ui.sub ? 'sub:' + ui.sub : 'role:' + ui.role;
+  return ui.sub ? 'sub:' + ui.sub : 'dept:' + ui.dept;
 }
 
 function accessTicked(ui) {
@@ -3695,10 +3763,19 @@ function accessTicked(ui) {
   const cat = accessCatalogue().map(([k]) => k);
   const sel = accessSelKey(ui);
   if (S.accessUI && S.accessUI.draft && S.accessUI.draft.sel === sel) return S.accessUI.draft.keys.slice();
-  if (!ui.sub) return ui.role === 'owner' ? cat : ((s.access || {})[ui.role] || []).slice();
+  if (!ui.sub) {
+    // "All" edits the department's own rule. With no rule yet, the screen shows
+    // what those people can do today (their roles) so nothing looks empty that
+    // is not — saving is what turns the preview into a rule.
+    const rules = s.accessDept || {};
+    const key = Object.keys(rules).find((d) => foldDeptUi(d).toLowerCase() === String(ui.dept).toLowerCase());
+    if (key && Array.isArray(rules[key])) return rules[key].filter((k) => cat.includes(k));
+    return accessRolePreview(ui.dept).filter((k) => cat.includes(k));
+  }
   const own = (s.accessPeople || {})[ui.sub];
   if (Array.isArray(own)) return own.slice();
-  return (((s.access || {})[ui.role] || []).slice());
+  const person = (S.d.users || []).find((p) => p.sub === ui.sub);
+  return (((s.access || {})[person ? person.role : 'editor'] || []).slice());
 }
 
 /** Remember the ticks on screen, so a repaint mid-edit cannot lose them. */
@@ -3719,44 +3796,48 @@ function refreshAccessCard() {
 /**
  * The access card.
  *
- * Role dropdown → person dropdown → that one person's ticks. "Role default" is
- * the first choice in the person list and edits what every account with that
- * role gets, so the old all-rows matrix is not needed to set a default.
+ * Department → (All | one person) → the ticks that apply. "All" edits the
+ * department's own rule, which every account in that department follows; a person
+ * overrides it for themselves. The screen says which of the two is in force.
  */
 function accessCardHtml(canEdit, canPower) {
   const s = (S.d && S.d.settings) || {};
-  const access = s.access || {};
   const peopleAccess = s.accessPeople || {};
+  const deptRules = s.accessDept || {};
   const ui = accessUi();
   const cat = accessCatalogue();
   const body = accessTicked(ui);
-  const people = accessPeopleInRole(ui.role);
+  const people = accessPeopleInDept(ui.dept);
   const person = ui.sub ? people.find((p) => p.sub === ui.sub) : null;
   const isMe = !!(person && person.sub === S.d.me.sub);
   const ownList = !!(person && Array.isArray(peopleAccess[person.sub]));
+  const ruleKey = Object.keys(deptRules).find((d) => foldDeptUi(d).toLowerCase() === String(ui.dept).toLowerCase());
+  const deptRule = ruleKey ? deptRules[ruleKey] : null;
   // Owner is full by definition, and nobody may edit their own ticks — the one
   // account you can lock out of the access screen is your own.
-  const locked = !canEdit || ui.role === 'owner' || isMe;
-  const roleLocked = !canPower && (ui.role === 'admin' || ui.role === 'manager');
+  const locked = !canEdit || isMe || (!!person && person.role === 'owner');
+  const roleLocked = !canPower && (!!person && (person.role === 'admin' || person.role === 'manager'));
   const customKeys = new Set(((s.accessCustom) || []).map((d) => d.key));
 
-  const roleOptions = accessRoles()
-    .map((r) => `<option value="${esc(r)}" ${r === ui.role ? 'selected' : ''}>${esc(roleOptionLabel(r))}${r === 'owner' ? ' (full)' : ''}</option>`)
+  const deptOptions = accessDepts()
+    .map((d) => `<option value="${esc(d)}" ${d === ui.dept ? 'selected' : ''}>${esc(d)}</option>`)
     .join('');
   const personOptions = [
-    `<option value="" ${ui.sub ? '' : 'selected'}>Default-${esc(accessDefaultLabel(ui.role))}</option>`,
-    ...people.map((p) => `<option value="${esc(p.sub)}" ${ui.sub === p.sub ? 'selected' : ''}>${esc(p.name || p.email || 'Unnamed')}</option>`),
+    `<option value="" ${ui.sub ? '' : 'selected'}>All (Everyone in this department)</option>`,
+    ...people.map((p) => `<option value="${esc(p.sub)}" ${ui.sub === p.sub ? 'selected' : ''}>${esc(p.name || p.email || 'Unnamed')} · ${esc(roleLabel(p.role))}</option>`),
   ].join('');
 
   const who = person
     ? `<span class="access-who"><span class="team-ava">${esc(initials(person.name, person.email))}</span>
         <span><b>${esc(person.name || person.email || 'Unnamed')}</b>${isMe ? ' <span class="badge blue">you</span>' : ''}
-        <small class="sub-line">${esc(roleLabel(person.role))}${person.dept ? ' · ' + esc(person.dept) : ' · no department'}${ownList ? ' · own list' : ' · follows the role'}</small></span></span>`
-    : `<span class="access-who muted">Everyone with ${esc(roleLabel(ui.role))} — a person ticked here and there overrides this list.</span>`;
+        <small class="sub-line">${esc(roleLabel(person.role))} · ${esc(foldDeptUi(person.dept) || 'no department')}${ownList ? ' · own list' : (deptRule ? ' · follows the department' : ' · follows the role')}</small></span></span>`
+    : `<span class="access-who"><span class="team-ava">${esc(initials(ui.dept, ''))}</span>
+        <span><b>All of ${esc(ui.dept)}</b>
+        <small class="sub-line">${people.length} active ${people.length === 1 ? 'person' : 'people'}${deptRule ? ' · department rule' : ' · no department rule yet — everyone here follows their role'}</small></span></span>`;
 
   const ticks = cat.map(([key, label]) => {
     const on = body.includes(key);
-    const off = locked || roleLocked || (!canPower && ACCESS_POWER.includes(key)) || (ui.role === 'owner');
+    const off = locked || roleLocked || (!canPower && ACCESS_POWER.includes(key)) || (!!person && person.role === 'owner');
     const custom = customKeys.has(key);
     return `<label class="access-tick${on ? ' on' : ''}${custom ? ' custom' : ''}">
       <input type="checkbox" data-access-tick="${esc(key)}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''} />
@@ -3769,20 +3850,21 @@ function accessCardHtml(canEdit, canPower) {
     <div class="card-head">
       <div class="lead">
         <span class="head-ico grey">${icon('gear')}</span>
-        <div><p class="h-eyebrow">One person at a time</p><h3>Access control</h3></div>
+        <div><p class="h-eyebrow">By department</p><h3>Access control</h3></div>
       </div>
       <div class="inline">
         ${canEdit ? `<button class="btn primary small" data-act="save-access">Save access</button>` : ''}
       </div>
     </div>
     <div class="access-top">
-      <label class="field"><span>Role</span>
-        <select class="role-input" data-access-role ${canEdit ? '' : 'disabled'}>${roleOptions}</select>
+      <label class="field"><span>Department</span>
+        <select class="role-input" data-access-dept ${canEdit ? '' : 'disabled'}>${deptOptions}</select>
       </label>
-      <label class="field"><span>Person</span>
+      <label class="field"><span>Who</span>
         <select class="role-input" data-access-person-pick ${canEdit ? '' : 'disabled'}>${personOptions}</select>
       </label>
-      ${canEdit ? '<button class="btn ghost small" data-act="add-access-role">+ Custom role</button>' : ''}
+      ${canEdit ? '<button class="btn ghost small" data-act="add-access-dept">+ Custom department…</button>' : ''}
+      ${!person && deptRule && canEdit ? `<button class="link-btn access-default" data-act="reset-dept-access" data-dept="${esc(ui.dept)}" aria-label="Let ${esc(ui.dept)} follow their roles">Follow roles instead</button>` : ''}
       ${person && ownList && !isMe && canEdit ? `<button class="link-btn access-default" data-act="reset-person-access" data-sub="${esc(person.sub)}" data-role="${esc(accessDefaultLabel(person.role))}" aria-label="Use ${esc(accessDefaultLabel(person.role))} role default">Default-${esc(accessDefaultLabel(person.role))}</button>` : ''}
     </div>
     <div class="access-person">${who}</div>
@@ -3793,9 +3875,7 @@ function accessCardHtml(canEdit, canPower) {
       </div>
     </div>
     <p class="sub-line" style="margin:4px 18px 16px">
-      Tick what this person may do, then Save. A ticked person keeps their own list and the role stops applying to them;
-      unticked, they follow the role. <b>Login</b> is enforced at the door: once that control exists, only a ticked account
-      (and the Admin) can sign in. Anything added after Delete is a real tick — the same one the server checks.
+      Select "All" to update the whole department, or pick a person for individual access — changes apply live.
     </p>`;
 }
 
@@ -4561,18 +4641,26 @@ function dispatchModal(orderId) {
 }
 
 function roleChoices(current) {
-  // Owner is offered here too: the first account and any second full-control
-  // account need a way to be given that role.
-  const list = ['owner', 'admin', 'manager', 'editor', 'viewer'];
-  for (const r of S.d.meta.customRoles || []) if (!list.includes(r)) list.push(r);
-  for (const u of S.d.users || []) if (u.role && !list.includes(u.role)) list.push(u.role);
+  // The four an admin hands out. Owner is deliberately absent: the first account
+  // already is one, and handing full control to a second person is not a thing a
+  // dropdown should make one click away. An existing owner still shows as owner.
+  const list = ['admin', 'manager', 'editor', 'viewer'];
+  if (current === 'owner') list.unshift('owner');
+  for (const r of S.d.meta.customRoles || []) if (r !== 'owner' && !list.includes(r)) list.push(r);
+  // An account that is already the owner does not put Owner back on the menu for
+  // everybody else — that is the whole point of leaving it out above.
+  for (const u of S.d.users || []) if (u.role && u.role !== 'owner' && !list.includes(u.role)) list.push(u.role);
   if (current && !list.includes(current)) list.push(current);
   return list;
 }
 
 function deptChoices(current) {
-  const list = [...(S.d.meta.depts || [])];
-  if (current && !list.includes(current)) list.push(current);
+  // The eight, in the plant's order, plus any department actually in use and the
+  // one this account already has (even if it is an old spelling).
+  const list = (S.d.meta.depts || []).map((d) => foldDeptUi(d))
+    .filter((d, i, all) => all.findIndex((x) => x.toLowerCase() === d.toLowerCase()) === i);
+  const mine = foldDeptUi(current);
+  if (mine && !list.some((d) => d.toLowerCase() === mine.toLowerCase())) list.push(mine);
   return list;
 }
 
@@ -5655,26 +5743,80 @@ const ACTIONS = {
     const fromDom = Array.from(document.querySelectorAll('[data-access-tick]'))
       .filter((b) => b.checked).map((b) => b.dataset.accessTick);
     const keys = (draft || fromDom).filter((k) => cat.includes(k));
-    const access = { ...(s0.access || {}) };
+    const accessDept = { ...(s0.accessDept || {}) };
     const accessPeople = { ...(s0.accessPeople || {}) };
     if (!ui.sub) {
-      if (ui.role !== 'owner') access[ui.role] = keys;
+      // "All": the department's own rule, which every account in it follows.
+      // Old spellings of the same department are dropped as they are replaced,
+      // so a rule cannot exist twice under two names.
+      for (const name of Object.keys(accessDept)) {
+        if (foldDeptUi(name).toLowerCase() === String(ui.dept).toLowerCase()) delete accessDept[name];
+      }
+      accessDept[ui.dept] = keys;
     } else {
-      const roleKeys = ui.role === 'owner' ? cat : (access[ui.role] || []);
+      const person = (S.d.users || []).find((p) => p.sub === ui.sub) || {};
+      const ownRole = person.role || 'editor';
+      const roleKeys = ownRole === 'owner' ? cat : ((s0.access || {})[ownRole] || []);
       const same = keys.length === roleKeys.length && keys.every((k) => roleKeys.includes(k));
-      // Matching the role means "no list of my own", so a new person needs no
-      // setup at all and an account can never be stranded on an old list.
-      if (same || ui.role === 'owner') delete accessPeople[ui.sub];
+      // Matching their role means "no list of my own", so a person needs no setup
+      // at all and an account can never be stranded on an old list.
+      if (same || ownRole === 'owner') delete accessPeople[ui.sub];
       else accessPeople[ui.sub] = keys;
     }
     try {
       const res = await apiWithDelta('/api/settings', 'PUT', {
-        ...s0, access, accessPeople, accessCustom: s0.accessCustom || [],
+        ...s0, accessPeople, accessDept, accessCustom: s0.accessCustom || [],
       });
       if (S.accessUI) S.accessUI.draft = null;
       apply(res); render();
-      toast(ui.sub ? 'Access saved for this person' : `Access saved for every ${roleLabel(ui.role)}`, 'ok');
+      toast(ui.sub
+        ? 'Access saved for this person'
+        : `Access saved for everyone in ${ui.dept}`, 'ok');
     } catch (e) { toast(e.message, 'err'); }
+  },
+
+  // Undo a department rule: everyone in it goes back to following their role,
+  // which is the state every workspace was in before this screen existed.
+  'reset-dept-access': async (el) => {
+    const dept = el.dataset.dept;
+    const accessDept = { ...(S.d.settings.accessDept || {}) };
+    for (const name of Object.keys(accessDept)) {
+      if (foldDeptUi(name).toLowerCase() === String(dept).toLowerCase()) delete accessDept[name];
+    }
+    try {
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, accessDept });
+      apply(res); render();
+      toast(`${dept} follows its roles again`, 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+
+  // A department that has no account yet — the rule can exist before the people
+  // do, which is how a new team is set up on purpose rather than by accident.
+  'add-access-dept': () => {
+    const body = `<div class="form-grid">
+      <label class="field wide"><span>Department name *</span>
+        <input name="dept" autocomplete="off" placeholder="e.g. Fabrication" required maxlength="40" />
+      </label>
+    </div>
+    <p class="sub-line" style="margin-top:10px">The name is saved on the first person you put in it. Picking it here lets you set its access first.</p>`;
+    modal({
+      title: 'Custom department',
+      sub: 'Any name the plant actually uses.',
+      body,
+      submit: 'Use this department',
+      onSubmit(data) {
+        const name = String(data.dept || '').trim().replace(/\s+/g, ' ');
+        if (!name) throw new Error('Type a department name');
+        if (!/^[A-Za-z0-9][A-Za-z0-9 &/._()+-]{0,39}$/.test(name)) throw new Error('Use letters, digits and spaces');
+        accessUi();
+        S.accessUI.dept = foldDeptUi(name) === name ? name : name;
+        S.accessUI.sub = '';
+        S.accessUI.draft = null;
+        closeModal();
+        refreshAccessCard();
+        toast(`${name} selected — tick what it may do, then Save`, 'ok');
+      },
+    });
   },
   // A new access control, added under the last one — "Login" is the example the
   // operator gave. The slug is derived from what they type, so the tick the
@@ -5889,10 +6031,10 @@ document.addEventListener('keydown', (ev) => {
 document.addEventListener('change', async (ev) => {
   // Access control: the two dropdowns decide whose ticks are on screen, and a
   // tick is remembered as a draft so the next repaint cannot lose it.
-  const accessRole = ev.target.closest('[data-access-role]');
-  if (accessRole) {
+  const accessDept = ev.target.closest('[data-access-dept]');
+  if (accessDept) {
     const ui = accessUi();
-    ui.role = accessRole.value;
+    ui.dept = accessDept.value;
     ui.sub = '';
     S.accessUI.draft = null;
     refreshAccessCard();
@@ -6143,6 +6285,17 @@ document.addEventListener('change', async (ev) => {
  */
 function syncRecover(why) {
   if (!S.d) return;                       // signed out, or never loaded
+  // A delta that arrived while the tab was hidden/busy is already fetched and
+  // already paid for: apply it before asking the server for another one.
+  if (S.d.__pending) {
+    const held = S.d.__pending;
+    delete S.d.__pending;
+    try {
+      applyDelta(held);
+      SYNC.applySeq = (SYNC.applySeq || 0) + 1;
+      saveCache();
+    } catch { /* a bad held payload must not stop the recovery */ }
+  }
   syncAbandon();                          // a pre-outage request is not evidence
   SYNC.pollMs = 20000;                    // backoff resets: the outage is over
   SYNC.lastError = null;

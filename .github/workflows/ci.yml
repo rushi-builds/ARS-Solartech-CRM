@@ -117,6 +117,12 @@ jobs:
 
       - name: A reload asks the server
         run: npm run smoke:reload-fresh
+
+      - name: The eight departments, and what the old names still do
+        run: npm run smoke:depts
+
+      - name: A permission change reaches a hidden tab
+        run: npm run smoke:live-perms
       # Guards the helpers the smoke test needs on Windows: no npx, a tree kill
       # that works without POSIX process groups, no detached child, and JSON
       # parsing that tolerates warnings. CI is Linux, so without this a
