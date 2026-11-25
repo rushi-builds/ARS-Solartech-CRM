@@ -60,6 +60,9 @@ else if (dateIn.value !== '2026-12-03') problems.push('date box does not start o
 if (host.querySelector('.stage-meta')?.textContent.includes('plan')) problems.push('planned date is printed twice');
 if (host.querySelector('.stage-day .plan-chip')?.classList.contains('static')) problems.push('a pending stage must stay pickable');
 if (!host.querySelector('.stage-meta .stage-dept')) problems.push('department is not shown as a label');
+// The label is a drawn box: it must sit beside the ellipsised sentence, never
+// inside it, or a long label clips the box and the border ends mid-word.
+if (host.querySelector('.stage-meta-txt .stage-dept')) problems.push('department label sits inside the ellipsised text and can be clipped');
 if (!host.querySelector('.stage-act .btn.stage-done')) problems.push('Mark done is not the emphasised button');
 if (!host.querySelector('.stage-assign select[data-assign-stage="des"]')) problems.push('assignee selector missing');
 const done = host.querySelector('.stage-act .btn');
@@ -77,6 +80,7 @@ const av = completedHost.querySelector('.stage-by .avatar.xs');
 if (!av) problems.push('initials of whoever signed it off are missing');
 else if (av.textContent.trim() !== 'RC') problems.push('initials are not from the signer (' + av.textContent.trim() + ')');
 if (!/R\. Checker/.test(completedHost.querySelector('.stage-by')?.textContent || '')) problems.push('signer name missing beside the initials');
+if (!completedHost.querySelector('.stage-by .stage-by-name')) problems.push('signer name is not wrapped for ellipsis');
 if (!/Undo/.test(completedHost.querySelector('.stage-undo')?.textContent || '')) problems.push('undo control missing');
 if (!completedHost.querySelector('.stage-row.done .stage-undo')) problems.push('undo control missing for a completed stage');
 if (problems.length) {
