@@ -18,6 +18,17 @@ export type AccessMap = Record<string, string[]>;
  */
 export type PeopleAccess = Record<string, string[]>;
 
+/**
+ * An access control the admin invented, e.g. "Login" or "Store entry".
+ *
+ * The fifteen built-in actions are compiled into the app; these are not. They
+ * are still real ticks: they are stored per role and per person exactly like the
+ * built-ins, they come back in the capabilities map, and the ones the server
+ * knows how to enforce (`login`) are enforced at the door. A key is a slug made
+ * from the label, so the same label always lands on the same tick.
+ */
+export type AccessDef = { key: string; label: string };
+
 // Presets. Owner is never limited; custom roles follow their department.
 export const DEFAULT_ACCESS: AccessMap = {
   owner: [...ACCESS_ACTIONS],
@@ -90,6 +101,7 @@ export type Settings = {
   holidays: string[];   // YYYY-MM-DD
   access: AccessMap;    // role -> allowed actions
   accessPeople: PeopleAccess; // account sub -> exactly what that person may do
+  accessCustom: AccessDef[];  // access controls an admin added, e.g. Login
   notify: NotifySettings;
 };
 
@@ -101,6 +113,7 @@ export const DEFAULT_SETTINGS: Settings = {
   holidays: [],
   access: { ...DEFAULT_ACCESS },
   accessPeople: {},
+  accessCustom: [],
   notify: {
     email: false, whatsapp: false, webhook: '', escalate: 2,
     digest: false, digestAt: '09:00', tz: 'Asia/Kolkata', urgent: false,

@@ -117,6 +117,7 @@ import {
   listNotifications,
   listStageRows,
   listStakeholders,
+  loginAllowed,
   setOrderApproval,
   listUsers,
   getUser,
@@ -425,6 +426,21 @@ app.post('/api/auth/login', async (c) => {
     await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'user', user.sub, 'role',
       'Super admin restored to Admin');
   }
+  // An admin who added a "Login" access control means it: only ticked accounts
+  // get a session. The owner and anyone who can hand out access are exempt, so
+  // the gate can never lock the person who set it out of their own CRM.
+  const gate = await getSettings(c.env.DB);
+  if (!loginAllowed(user, gate.access, gate.accessPeople, gate.accessCustom)) {
+    await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'user', user.sub, 'signin',
+      `${user.name || email} was turned away — no Login access`);
+    return c.json(
+      {
+        error: 'login_access',
+        message: 'Your account does not have the Login access. Ask an admin to tick it in Settings → Access control.',
+      },
+      403,
+    );
+  }
   await startSession(c, user);
   await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'user', user.sub, 'signin',
     `${user.name || email} signed in`);
@@ -524,7 +540,7 @@ app.use('/api/*', async (c, next) => {
   // Permissions come from the matrix an admin edits in Settings, resolved once
   // per request so every guard below sees the same answer.
   const settings = await getSettings(c.env.DB);
-  c.set('caps', capabilities(user, settings.access, settings.accessPeople));
+  c.set('caps', capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key)));
   await next();
 });
 
@@ -878,7 +894,7 @@ async function snapshot(c: any) {
   const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, heads, today);
   const dash = dashboard(enriched, 16, settings);
-  const caps = capabilities(user, settings.access, settings.accessPeople);
+  const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key));
   // Admins see every request; everyone else only sees their own.
   const accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
   const loads = workload(enriched, users, today);
@@ -1183,6 +1199,35 @@ function notifyWarnings(raw: any): string[] {
   return out;
 }
 
+/**
+ * Access controls an admin invented — "Login", "Store entry", anything.
+ *
+ * The key is a slug of the label so the same name always lands on the same tick;
+ * the label is what is drawn. Nothing else accepts an arbitrary string, so this
+ * is the only door a new permission can come through.
+ */
+function sanitizeAccessCustom(raw: any): { key: string; label: string }[] {
+  const out: { key: string; label: string }[] = [];
+  if (!Array.isArray(raw)) return out;
+  for (const item of raw) {
+    const label = String(item?.label ?? item?.key ?? '').trim().slice(0, 40);
+    if (!label) continue;
+    const key = String(item?.key || label)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 24);
+    if (!/^[a-z][a-z0-9_]{1,23}$/.test(key)) continue;
+    // A built-in action cannot be redefined from here, and two controls cannot
+    // share a key: the second one could never be ticked.
+    if ((ACCESS_ACTIONS as readonly string[]).includes(key)) continue;
+    if (out.some((d) => d.key === key)) continue;
+    out.push({ key, label });
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
 function sanitizeSettings(raw: any): Settings {
   const d = raw?.dur || {};
   const off = Array.isArray(raw?.off) ? raw.off.map(Number).filter((n: number) => Number.isInteger(n) && n >= 0 && n <= 6) : DEFAULT_SETTINGS.off;
@@ -1193,6 +1238,10 @@ function sanitizeSettings(raw: any): Settings {
     const n = Number(v);
     return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
   };
+  // Invented controls are validated first: the two lists below have to accept
+  // their keys, or every custom tick would be wiped on the next save.
+  const customKeys = sanitizeAccessCustom(raw?.accessCustom);
+  const allowed = [...(ACCESS_ACTIONS as readonly string[]), ...customKeys.map((d) => d.key)];
   return {
     dur: {
       des: Math.round(clamp(d.des, 0, 60, DEFAULT_SETTINGS.dur.des)),
@@ -1205,8 +1254,9 @@ function sanitizeSettings(raw: any): Settings {
     tight: Math.round(clamp(raw?.tight, 0, 60, DEFAULT_SETTINGS.tight)),
     off: [...new Set(off as number[])].sort(),
     holidays: [...new Set(holidays as string[])].sort(),
-    access: sanitizeAccess(raw?.access),
-    accessPeople: sanitizePeopleAccess(raw?.accessPeople),
+    access: sanitizeAccess(raw?.access, allowed),
+    accessPeople: sanitizePeopleAccess(raw?.accessPeople, allowed),
+    accessCustom: customKeys,
     notify: {
       email: !!raw?.notify?.email,
       whatsapp: !!raw?.notify?.whatsapp,
@@ -1285,7 +1335,7 @@ function addr(v: unknown): string {
  * Who may do what. Owner stays full; a role missing from the payload keeps its
  * default. Any extra key is a custom role added from the matrix.
  */
-function sanitizeAccess(raw: any): Record<string, string[]> {
+function sanitizeAccess(raw: any, allowed: string[] = [...ACCESS_ACTIONS]): Record<string, string[]> {
   const roles = new Set(['owner', 'admin', 'manager', 'editor', 'viewer']);
   if (raw && typeof raw === 'object') {
     for (const key of Object.keys(raw)) {
@@ -1297,7 +1347,7 @@ function sanitizeAccess(raw: any): Record<string, string[]> {
     if (role.toLowerCase() === 'owner') continue;
     const given = raw && Array.isArray(raw[role]) ? raw[role].map(String) : null;
     const list = given || (DEFAULT_SETTINGS.access as any)[role] || [];
-    out[role] = (ACCESS_ACTIONS as readonly string[]).filter((a) => list.includes(a));
+    out[role] = allowed.filter((a) => list.includes(a));
   }
   out.owner = [...ACCESS_ACTIONS];
   return out;
@@ -1308,7 +1358,7 @@ function sanitizeAccess(raw: any): Record<string, string[]> {
  * account; an empty list is a real decision ("nothing at all"), so the key is
  * kept. Unknown action names are dropped, exactly as they are for roles.
  */
-function sanitizePeopleAccess(raw: any): Record<string, string[]> {
+function sanitizePeopleAccess(raw: any, allowed: string[] = [...ACCESS_ACTIONS]): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   if (!raw || typeof raw !== 'object') return out;
   for (const [sub, list] of Object.entries(raw)) {
@@ -1317,7 +1367,7 @@ function sanitizePeopleAccess(raw: any): Record<string, string[]> {
     if (!/^[A-Za-z0-9._:@|-]{1,80}$/.test(sub)) continue;
     if (!Array.isArray(list)) continue;
     const keep = list.map(String);
-    out[sub] = (ACCESS_ACTIONS as readonly string[]).filter((a) => keep.includes(a));
+    out[sub] = allowed.filter((a) => keep.includes(a));
   }
   return out;
 }
@@ -1395,11 +1445,15 @@ app.put('/api/settings', async (c) => {
   // every personal list, or every custom role, on an unrelated save.
   if (!body || body.access === undefined) s.access = before.access;
   if (!body || body.accessPeople === undefined) s.accessPeople = before.accessPeople;
+  // Same rule for the invented controls: a card that does not send them (the
+  // planning form, an older tab) must not delete every one of them.
+  if (!body || body.accessCustom === undefined) s.accessCustom = before.accessCustom || [];
   // Access control belongs to the Super Admin department. Everyone else keeps
   // the rest of Settings but cannot change the matrix, even through the API.
   if (!isDeptSuperAdmin(u)) {
     s.access = before.access;
     s.accessPeople = before.accessPeople;
+    s.accessCustom = before.accessCustom || [];
     // Say so, instead of saving the plan and quietly dropping the matrix — that
     // silent drop is what made the form look like it had worked.
     //
@@ -1410,7 +1464,10 @@ app.put('/api/settings', async (c) => {
     const asked = sanitizeSettings(body);
     const sentAccess = !body || body.access === undefined ? null : !sameAccess(before.access, asked.access);
     const sentPeople = !body || body.accessPeople === undefined ? null : !sameAccess(before.accessPeople, asked.accessPeople);
-    if (sentAccess === true || sentPeople === true) {
+    const sentCustom = !body || body.accessCustom === undefined
+      ? null
+      : JSON.stringify(before.accessCustom || []) !== JSON.stringify(asked.accessCustom || []);
+    if (sentAccess === true || sentPeople === true || sentCustom === true) {
       return c.json(
         {
           error: 'matrix_locked',
@@ -2336,7 +2393,7 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     out.settings = settings;
     // The matrix just moved, so the caller's own powers moved with it — without
     // this, an admin who ticked a box kept the old buttons until a reload.
-    out.capabilities = capabilities(user, settings.access, settings.accessPeople);
+    out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key));
   }
   if (Array.isArray(changes.users) && changes.users.length) {
     const subs = changes.users.map(String);
@@ -2344,19 +2401,19 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     // Our own row moved: recompute what we may do, so the buttons change in
     // that person's browser without a reload.
     if (subs.includes(user.sub)) {
-      out.capabilities = capabilities(user, settings.access, settings.accessPeople);
+      out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key));
     }
   }
   if (changes.meta) out.meta = await snapshotMeta(c, users, settings);
   if (changes.deptPeople) out.deptPeople = await deptRoster(db);
   if (changes.stakeholders) out.stakeholders = await listStakeholders(db);
   if (changes.accessRequests) {
-    const caps = capabilities(user, settings.access, settings.accessPeople);
+    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key));
     out.accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
     out.meta = { ...(out.meta || {}), pendingRequests: out.accessRequests.filter((r: any) => r.status === 'pending').length };
   }
   if (changes.notifications || changes.alerts) {
-    const caps = capabilities(user, settings.access, settings.accessPeople);
+    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key));
     const outbox = await listNotifications(db, 40, caps.users ? undefined : user.sub);
     const myAlerts = await listAlerts(db, user.sub, 40);
     const myReads = await readNotificationIds(db, user.sub);
