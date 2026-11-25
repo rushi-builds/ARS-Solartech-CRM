@@ -97,6 +97,18 @@ const ALTERS: string[] = [
   `ALTER TABLE attachments ADD COLUMN reviewed_name TEXT`,
   `ALTER TABLE attachments ADD COLUMN reviewed_at TEXT`,
   `ALTER TABLE attachments ADD COLUMN review_note TEXT`,
+  // What the designer filled in after the upload, and what the drawing check
+  // made of the file. The report is stored, not recomputed, so what the reviewer
+  // saw is what was judged.
+  `ALTER TABLE attachments ADD COLUMN weight_kg REAL`,
+  `ALTER TABLE attachments ADD COLUMN grade TEXT`,
+  `ALTER TABLE attachments ADD COLUMN drawing_no TEXT`,
+  `ALTER TABLE attachments ADD COLUMN rev TEXT`,
+  `ALTER TABLE attachments ADD COLUMN check_json TEXT`,
+  `ALTER TABLE attachments ADD COLUMN check_fails INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE attachments ADD COLUMN check_warns INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE attachments ADD COLUMN details_by TEXT`,
+  `ALTER TABLE attachments ADD COLUMN details_at TEXT`,
   `CREATE TABLE IF NOT EXISTS notifications (
     id TEXT PRIMARY KEY, at TEXT NOT NULL, channel TEXT NOT NULL, target TEXT,
     title TEXT, body TEXT, status TEXT NOT NULL DEFAULT 'queued', error TEXT,
@@ -153,7 +165,10 @@ const ALTERS: string[] = [
     r2_key TEXT, data TEXT, note TEXT,
     uploaded_by TEXT, uploaded_name TEXT, created_at TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'verified', reviewed_by TEXT, reviewed_name TEXT,
-    reviewed_at TEXT, review_note TEXT
+    reviewed_at TEXT, review_note TEXT,
+    weight_kg REAL, grade TEXT, drawing_no TEXT, rev TEXT,
+    check_json TEXT, check_fails INTEGER NOT NULL DEFAULT 0,
+    check_warns INTEGER NOT NULL DEFAULT 0, details_by TEXT, details_at TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_attachments_order ON attachments(order_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_attachments_customer ON attachments(customer_id, created_at DESC)`,

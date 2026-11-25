@@ -920,6 +920,17 @@ export type Attachment = {
   reviewed_name: string | null;
   reviewed_at: string | null;
   review_note: string | null;
+  /** What only the designer knows: filled in right after the upload. */
+  weight_kg: number | null;
+  grade: string | null;
+  drawing_no: string | null;
+  rev: string | null;
+  /** The drawing check's report, as JSON, exactly as it was judged. */
+  check_json: string | null;
+  check_fails: number;
+  check_warns: number;
+  details_by: string | null;
+  details_at: string | null;
 };
 
 /** Everything except the blob, which is fetched separately on download. */
@@ -933,7 +944,9 @@ export async function listAttachments(
     .prepare(
       `SELECT id, order_id, customer_id, filename, mime, size, kind, storage, r2_key, note,
               uploaded_by, uploaded_name, created_at, status,
-              reviewed_by, reviewed_name, reviewed_at, review_note
+              reviewed_by, reviewed_name, reviewed_at, review_note,
+              weight_kg, grade, drawing_no, rev, check_json, check_fails, check_warns,
+              details_by, details_at
          FROM attachments WHERE ${col} = ? ORDER BY created_at DESC`,
     )
     .bind(value)
@@ -976,9 +989,45 @@ export async function saveAttachment(
     .bind(
       row.id, row.orderId, row.customerId, row.filename, row.mime, row.size, row.kind,
       row.storage, row.r2Key, row.data, row.note, row.by, row.byName, nowISO(),
-      // It only gets here after the Worker read the bytes, so "verified" is a
-      // statement about that check, not a wish. A person still has to look.
-      'verified',
+      // The bits are safe to keep, but the paperwork is not done: the designer
+      // still has to give the weight and grade, and the drawing check has not run
+      // yet. `details_pending` is that state, and it cannot be accepted until it
+      // is filled in.
+      'details_pending',
+    )
+    .run();
+}
+
+/**
+ * The designer's half of the paperwork, and the drawing check's verdict.
+ *
+ * Called after the file is already stored — the upload comes first, the weight
+ * and grade second — which is why the row is updated rather than inserted.
+ */
+export async function recordDrawing(
+  db: D1Database,
+  id: string,
+  row: {
+    weightKg: number | null;
+    grade: string | null;
+    drawingNo: string | null;
+    rev: string | null;
+    checkJson: string | null;
+    fails: number;
+    warns: number;
+    status: string;
+    by: string;
+  },
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE attachments SET weight_kg = ?, grade = ?, drawing_no = ?, rev = ?, check_json = ?,
+              check_fails = ?, check_warns = ?, status = ?, details_by = ?, details_at = ?
+        WHERE id = ?`,
+    )
+    .bind(
+      row.weightKg, row.grade, row.drawingNo, row.rev, row.checkJson,
+      row.fails, row.warns, row.status, row.by, nowISO(), id,
     )
     .run();
 }

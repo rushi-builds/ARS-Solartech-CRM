@@ -5,8 +5,9 @@
  *     and not `File.type`, so a renamed program, a web page, an SVG, an empty
  *     file or a name that lies about its contents never reaches storage.
  *  2. The upload is orange while the bytes are being read and green once they
- *     are kept — then the file waits in amber for a person to accept it, and is
- *     green (accepted) or red (rejected, with the reason) after that.
+ *     are kept — then the designer fills the weight and grade, Verify & upload
+ *     runs the drawing check, and only a file that passes reaches the next
+ *     team's amber "check pending". A failed check is red and lists the reasons.
  *
  * Also: the activity log is the owner's and the admins' screen only.
  */
@@ -160,7 +161,18 @@ const w = boot(owner, '#/orders');
 await sleep(400);
 const d = w.document;
 
+const report = {
+  checks: [
+    { id: 'drawing_no', level: 'fail', title: 'DRAWING NO. khaali hai', detail: 'Bina number ka drawing track nahi ho sakta.' },
+    { id: 'scale', level: 'warn', title: 'SCALE “N.T.S.” hai', detail: 'Fabrication drawing me scale hona behtar hai.' },
+    { id: 'bom', level: 'pass', title: 'BOM mila — 18 line, 381 pieces' },
+  ],
+  fails: 1, warns: 1, passes: 1,
+  meta: { pieces: 381, perPieceKg: 3.25 },
+};
 const rows = [
+  { id: 'f0', filename: 'TDS_Leakproof.pdf', mime: 'application/pdf', size: 642038, uploaded_name: 'Rushi', created_at: '2026-11-21T10:00:00Z', status: 'details_pending', can_review: false, can_fill: true },
+  { id: 'f4', filename: 'TDS_rev2.pdf', mime: 'application/pdf', size: 512000, uploaded_name: 'Neha', created_at: '2026-11-21T08:00:00Z', status: 'check_failed', check_fails: 1, check_warns: 1, check_json: JSON.stringify(report), can_review: false, can_fill: true },
   { id: 'f1', filename: 'PO-2241.pdf', mime: 'application/pdf', size: 40210, uploaded_name: 'Rushi', created_at: '2026-11-21T09:00:00Z', status: 'verified', checker: 'Purchase', can_review: true },
   { id: 'f2', filename: 'front-elevation.png', mime: 'image/png', size: 910200, uploaded_name: 'Rushi', created_at: '2026-11-20T09:00:00Z', status: 'approved', reviewed_name: 'Amit', reviewed_at: '2026-11-20T12:00:00Z', can_review: false },
   { id: 'f3', filename: 'old-plan.pdf', mime: 'application/pdf', size: 1200, uploaded_name: 'Neha', created_at: '2026-11-19T09:00:00Z', status: 'rejected', reviewed_name: 'Amit', reviewed_at: '2026-11-19T15:00:00Z', review_note: 'Old revision', can_review: true },
@@ -169,7 +181,7 @@ const markup = w.eval(`(function(){
   S.files = { orderId: 'KTM-1', rows: ${JSON.stringify(rows)}, loading: false, maxBytes: ${8 * MB}, storage: 'r2' };
   return attachmentsHtml('KTM-1');
 })()`);
-ok(/Check pending/.test(markup), 'the unchecked file says the team still has to accept it');
+ok(/Details pending/.test(markup), 'a file whose weight/grade is missing says so');
 ok(/badge amber/.test(markup), 'and it is amber, not green');
 ok(/Accepted/.test(markup) && /badge green/.test(markup), 'an accepted file is green and says who accepted it');
 ok(/Amit/.test(markup), 'the name of the person who accepted it is on screen');
@@ -177,6 +189,11 @@ ok(/Rejected/.test(markup) && /Old revision/.test(markup) && /badge red/.test(ma
 ok(/data-act="file-ok"/.test(markup), 'a person who may check the file gets a button for it');
 ok(!/data-act="file-ok"[^]*data-act="file-ok"[^]*old-plan/.test(markup.replace(/data-act="file-ok"/g, 'OK')), 'no stray check buttons');
 ok((markup.match(/data-act="file-ok"/g) || []).length === 2, 'exactly the two rows this person may call have the button');
+ok(/Check failed — 1/.test(markup), 'a failed check is counted on the row');
+ok(/DRAWING NO. khaali hai/.test(markup), 'and the report lists the problem');
+ok(/SCALE “N.T.S.” hai/.test(markup), 'warnings are listed too');
+ok(/Fill weight & grade/.test(markup), 'the uploader gets a button to finish the paperwork');
+ok(!/data-act="file-ok"[^>]*data-id="f4"/.test(markup), 'a failed file cannot be accepted');
 
 /* ── 2. orange while it is being read, green when it is kept ───────────── */
 console.log('an upload is orange while the system checks it, green once it is kept');
@@ -189,15 +206,42 @@ let release;
 const heldFetch = new Promise((r) => { release = r; });
 const w2 = w; // same window; swap the fetch for a held response
 const realFetch = w2.fetch;
+let verifyBody = null;
+const finalReport = {
+  checks: [
+    { id: 'bom', level: 'pass', title: 'BOM mila — 18 line, 381 pieces' },
+    { id: 'weight', level: 'pass', title: '1240 kg — 3.25 kg per piece (381 pieces)' },
+  ],
+  fails: 0, warns: 0, passes: 9, meta: { pieces: 381, perPieceKg: 3.25 },
+};
 w2.fetch = async (p, o = {}) => {
   const url = String(p);
+  if (/\/api\/attachments\/[^/]+\/verify$/.test(url)) {
+    verifyBody = JSON.parse(o.body || '{}');
+    return {
+      ok: true, status: 200,
+      json: async () => ({
+        ok: true, status: 'verified', revision: '3', report: finalReport,
+        attachments: [{
+          id: 'f9', filename: 'layout.pdf', mime: 'application/pdf', size: 900,
+          uploaded_name: 'Rushi', created_at: '2026-11-21T10:00:00Z', status: 'verified',
+          checker: 'Purchase', can_review: true, can_fill: true,
+          weight_kg: 1240, grade: 'E250', check_json: JSON.stringify(finalReport),
+        }],
+      }),
+    };
+  }
   if (url.includes('/api/attachments') && (o.method || 'GET') === 'POST') {
     await heldFetch;
     return {
       ok: true, status: 200,
       json: async () => ({
-        ok: true, revision: '2', status: 'verified', checker: 'Purchase',
-        attachments: [{ id: 'f9', filename: 'layout.pdf', mime: 'application/pdf', size: 900, uploaded_name: 'Rushi', created_at: '2026-11-21T10:00:00Z', status: 'verified', checker: 'Purchase', can_review: true }],
+        ok: true, id: 'f9', revision: '2', status: 'details_pending',
+        attachments: [{
+          id: 'f9', filename: 'layout.pdf', mime: 'application/pdf', size: 900,
+          uploaded_name: 'Rushi', created_at: '2026-11-21T10:00:00Z',
+          status: 'details_pending', can_review: false, can_fill: true,
+        }],
       }),
     };
   }
@@ -219,13 +263,36 @@ ok(!!d.querySelector('.toast.warn'), 'the toast is the orange one, not the green
 ok(/checking/i.test(d.querySelector('.toast.warn')?.textContent || ''), 'the orange toast says the system is checking');
 
 release();
-await sleep(250);
+await sleep(300);
 ok(!/file-row pending/.test(host.innerHTML), 'the pending row goes away when the answer arrives');
-ok(/Check pending/.test(host.innerHTML), 'the kept file waits in amber for a person');
-const toasts = [...d.querySelectorAll('.toast')].map((t) => t.textContent).join(' | ');
-ok(/Design uploaded successfully/i.test(toasts), 'a drawing is reported as "Design uploaded successfully"');
-ok(/Purchase will check it/i.test(toasts), 'and it names the department that will check it');
-ok(!d.querySelector('.toast.err'), 'nothing failed');
+ok(/Details pending/.test(host.innerHTML), 'the kept file asks for the weight and grade first');
+const toasts = [...d.querySelectorAll('.toast')].map((x) => x.textContent).join(' | ');
+ok(/upload ho gayi/i.test(toasts), 'the upload is reported, then the paperwork is asked for');
+ok(/weight aur grade/i.test(toasts), 'the toast names what is missing');
+
+/* the file is uploaded first, then the details, then the check */
+console.log('\nfile upload hoti hai, phir weight/grade, phir check');
+const form = d.querySelector('#modalForm');
+ok(!!form, 'the weight/grade box opened after the upload');
+const wIn = form && form.querySelector('input[name="weightKg"]');
+const gIn = form && form.querySelector('input[name="grade"]');
+ok(!!wIn && !!gIn, 'weight and grade are asked for');
+ok(form && form.querySelector('input[name="id"]')?.value === 'f9', 'the box is tied to the file just uploaded');
+ok(!verifyBody, 'nothing has been checked yet — the details come first');
+if (form) {
+  wIn.value = '1240';
+  gIn.value = 'E250';
+  form.dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  await sleep(300);
+}
+ok(!!verifyBody, 'Verify & upload called the check');
+ok(verifyBody && verifyBody.weightKg === 1240, 'the weight reaches the server', String(verifyBody && verifyBody.weightKg));
+ok(verifyBody && verifyBody.grade === 'E250', 'and so does the grade', String(verifyBody && verifyBody.grade));
+const after = [...d.querySelectorAll('.toast')].map((x) => x.textContent).join(' | ');
+ok(/Drawing verified/i.test(after), 'a passing drawing is reported as verified');
+ok(/9 checks pass/i.test(after), 'and says how many checks ran');
+ok(/Check pending/.test(host.innerHTML), 'only then does it wait for the next team to accept it');
+ok(!d.querySelector('#modal.open'), 'the box closes after the check');
 
 /* ── 3. a refused file never becomes a row ─────────────────────────────── */
 console.log('a refused file is explained and not listed');
@@ -239,7 +306,7 @@ w2.fetch = async (p, o = {}) => {
   }
   return realFetch(p, o);
 };
-const before = (host.innerHTML.match(/file-row/g) || []).length;
+const rowsBefore = (host.innerHTML.match(/file-row/g) || []).length;
 const bad2 = d.createElement('input');
 bad2.type = 'file';
 bad2.setAttribute('data-file-input', 'KTM-1');
@@ -248,8 +315,8 @@ Object.defineProperty(bad2, 'files', { value: [liar], configurable: true });
 d.body.appendChild(bad2);
 bad2.dispatchEvent(new w.Event('change', { bubbles: true }));
 await sleep(250);
-const after = (host.innerHTML.match(/file-row/g) || []).length;
-ok(after === before, 'no row was added for the refused file', `${before} → ${after}`);
+const rowsAfter = (host.innerHTML.match(/file-row/g) || []).length;
+ok(rowsAfter === rowsBefore, 'no row was added for the refused file', `${rowsBefore} → ${rowsAfter}`);
 const errToast = d.querySelector('.toast.err');
 ok(!!errToast, 'the person is told why');
 ok(/was not attached/i.test(errToast?.textContent || ''), 'the message says it was not attached');
