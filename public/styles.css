@@ -1305,10 +1305,20 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
    decision. */
 .access-top { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; padding: 4px 18px 0; }
 .access-top .field { min-width: 210px; max-width: 260px; }
-/* The Members picker carries "All (Everyone in this department)" — a clipped
-   label there is the one sentence that explains the screen. */
-.access-top .field.wide { min-width: 268px; max-width: 360px; }
-.access-top .field.wide select { width: 100%; }
+/* Both pickers are the app's own .pick component, sized like the form fields
+   beside them. "All (Everyone in this department)" is the one label that must not
+   be clipped — it is the sentence that explains the screen. */
+.access-top .field.wide { min-width: 268px; max-width: 340px; }
+.access-top .access-pick { width: 100%; }
+.access-top .access-pick .pick-btn {
+  width: 100%; justify-content: space-between; gap: 10px;
+  min-height: 36px; padding: 8px 11px; border-radius: 11px;
+  font-size: 12.5px; font-weight: 500;
+}
+.access-top .access-pick .pick-btn .pick-lbl { color: var(--text); }
+.access-top .access-pick .pick-btn:disabled { opacity: .55; cursor: not-allowed; }
+.access-top .access-pick .pick-menu { min-width: 100%; max-width: 340px; max-height: 280px; overflow: auto; }
+.access-top .access-pick .pick-opt { font-size: 12.5px; }
 .access-person { padding: 12px 18px 2px; min-height: 26px; }
 .access-who { display: inline-flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--text-2); }
 .access-who b { color: var(--text); font-weight: 650; }

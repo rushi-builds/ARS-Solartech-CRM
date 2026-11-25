@@ -3761,6 +3761,31 @@ function accessRolePreview(dept) {
   return [...out];
 }
 
+/**
+ * The two pickers on the access card, drawn with the same component as the
+ * "Who works this step" picker rather than a native select.
+ *
+ * A native select could not show "All (Everyone in this department)" without
+ * clipping it, and its list was the one thing on this card that looked nothing
+ * like the rest of the app — the browser's blue highlight over a page that is
+ * otherwise ours.
+ */
+function accessPickHtml(hook, act, current, options, opts = {}) {
+  const cur = options.find((o) => o.value === current) || options[0] || { value: '', label: '' };
+  return `<div class="pick access-pick" ${hook}>
+    <button type="button" class="pick-btn set" data-act="pick-open" aria-haspopup="listbox" aria-expanded="false"
+      title="${esc(opts.title || '')}" ${opts.disabled ? 'disabled' : ''}>
+      <span class="pick-lbl">${esc(cur.label)}</span>
+      ${icon('chevron')}
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="${esc(opts.title || '')}" hidden>
+      ${options.map((o) => `<button type="button" class="pick-opt${o.value === current ? ' on' : ''}" role="option"
+        aria-selected="${o.value === current ? 'true' : 'false'}" data-act="${esc(act)}" data-value="${esc(o.value)}">
+        <span>${esc(o.label)}</span></button>`).join('')}
+    </div>
+  </div>`;
+}
+
 /** One selection's key, so a draft of unsaved ticks cannot follow you around. */
 function accessSelKey(ui) {
   return ui.sub ? 'sub:' + ui.sub : 'dept:' + ui.dept;
@@ -3840,16 +3865,14 @@ function accessCardHtml(canEdit, canPower) {
   // moment ago, which has no account and no rule of its own yet.
   const deptList = accessDepts();
   if (!deptList.some((d) => d.toLowerCase() === String(ui.dept).toLowerCase())) deptList.push(ui.dept);
-  const deptOptions = deptList
-    .map((d) => `<option value="${esc(d)}" ${d === ui.dept ? 'selected' : ''}>${esc(d)}</option>`)
-    .join('')
-    // Custom is the last thing in the list, the way it reads in every other
-    // picker here — not a button off to the side.
-    + (canEdit ? '<option value="__custom__">+ Custom department…</option>' : '');
+  const deptOptions = deptList.map((d) => ({ value: d, label: d }));
+  // Custom is the last thing in the list, the way it reads in every other
+  // picker here — not a button off to the side.
+  if (canEdit) deptOptions.push({ value: '__custom__', label: '+ Custom department…' });
   const personOptions = [
-    `<option value="" ${ui.sub ? '' : 'selected'}>All (Everyone in this department)</option>`,
-    ...people.map((p) => `<option value="${esc(p.sub)}" ${ui.sub === p.sub ? 'selected' : ''}>${esc(p.name || p.email || 'Unnamed')} · ${esc(roleLabel(p.role))}</option>`),
-  ].join('');
+    { value: '', label: 'All (Everyone in this department)' },
+    ...people.map((p) => ({ value: p.sub, label: `${p.name || p.email || 'Unnamed'} · ${roleLabel(p.role)}` })),
+  ];
 
   const who = person
     ? `<span class="access-who"><span class="team-ava">${esc(initials(person.name, person.email))}</span>
@@ -3881,12 +3904,14 @@ function accessCardHtml(canEdit, canPower) {
       </div>
     </div>
     <div class="access-top">
-      <label class="field"><span>Department</span>
-        <select class="role-input" data-access-dept ${canEdit ? '' : 'disabled'}>${deptOptions}</select>
-      </label>
-      <label class="field wide"><span>Members</span>
-        <select class="role-input" data-access-person-pick ${canEdit ? '' : 'disabled'}>${personOptions}</select>
-      </label>
+      <div class="field"><span>Department</span>
+        ${accessPickHtml('data-access-dept', 'access-dept-set', ui.dept, deptOptions,
+          { title: 'Department', disabled: !canEdit })}
+      </div>
+      <div class="field wide"><span>Members</span>
+        ${accessPickHtml('data-access-person-pick', 'access-person-set', ui.sub, personOptions,
+          { title: 'Members', disabled: !canEdit })}
+      </div>
       ${!person && deptRule && canEdit ? `<button class="link-btn access-default" data-act="reset-dept-access" data-dept="${esc(ui.dept)}" aria-label="Let ${esc(ui.dept)} follow their roles">Follow roles instead</button>` : ''}
       ${person && ownList && !isMe && canEdit ? `<button class="link-btn access-default" data-act="reset-person-access" data-sub="${esc(person.sub)}" data-role="${esc(accessDefaultLabel(person.role))}" aria-label="Use ${esc(accessDefaultLabel(person.role))} role default">Default-${esc(accessDefaultLabel(person.role))}</button>` : ''}
     </div>
@@ -5818,6 +5843,27 @@ const ACTIONS = {
     } catch (e) { toast(e.message, 'err'); }
   },
 
+  // The department picker: switching department drops the person selection,
+  // because a person belongs to exactly one of places.
+  'access-dept-set': (el) => {
+    const ui = accessUi();
+    const value = el.dataset.value || '';
+    closePicks();
+    if (value === '__custom__') { ACTIONS['add-access-dept'](); return; }
+    ui.dept = value;
+    ui.sub = '';
+    S.accessUI.draft = null;
+    refreshAccessCard();
+  },
+  // The members picker: "" is All of them, anything else is one account.
+  'access-person-set': (el) => {
+    const ui = accessUi();
+    closePicks();
+    ui.sub = el.dataset.value || '';
+    S.accessUI.draft = null;
+    refreshAccessCard();
+  },
+
   // A department that has no account yet — the rule can exist before the people
   // do, which is how a new team is set up on purpose rather than by accident.
   'add-access-dept': () => {
@@ -6059,30 +6105,8 @@ document.addEventListener('keydown', (ev) => {
 document.addEventListener('change', async (ev) => {
   // Access control: the two dropdowns decide whose ticks are on screen, and a
   // tick is remembered as a draft so the next repaint cannot lose it.
-  const accessDept = ev.target.closest('[data-access-dept]');
-  if (accessDept) {
-    const ui = accessUi();
-    if (accessDept.value === '__custom__') {
-      // Put the picker back before the dialog opens, so cancelling leaves the
-      // screen exactly as it was.
-      accessDept.value = ui.dept;
-      ACTIONS['add-access-dept']();
-      return;
-    }
-    ui.dept = accessDept.value;
-    ui.sub = '';
-    S.accessUI.draft = null;
-    refreshAccessCard();
-    return;
-  }
-  const accessWho = ev.target.closest('[data-access-person-pick]');
-  if (accessWho) {
-    const ui = accessUi();
-    ui.sub = accessWho.value;
-    S.accessUI.draft = null;
-    refreshAccessCard();
-    return;
-  }
+  // The access pickers are buttons we draw ourselves, so they act on click
+  // (access-dept-set / access-person-set) rather than on a change event.
   const accessTick = ev.target.closest('[data-access-tick]');
   if (accessTick) {
     rememberAccessTicks();
