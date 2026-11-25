@@ -257,18 +257,33 @@ d.body.appendChild(input);
 input.dispatchEvent(new w.Event('change', { bubbles: true }));
 await sleep(120);
 
-ok(/file-row pending/.test(host.innerHTML) && /Checking/.test(host.innerHTML), 'the row is on screen, marked as being checked');
+// The checking panel, not a toast: every step of the work is a line on screen.
+const panel = d.querySelector('.check-panel');
+ok(!!panel, 'a checking panel opens instead of a toast');
+ok(!d.querySelector('.toast.warn'), 'and nothing is said twice in a toast');
+const stepEls = [...((panel && panel.querySelectorAll('.check-step')) || [])];
+ok(stepEls.length === 4, 'the four things that happen are listed', String(stepEls.length));
+ok(stepEls[0] && stepEls[0].dataset.state === 'run', 'the first one is spinning while it runs');
+ok(!!(stepEls[0] && stepEls[0].querySelector('.check-spin')), 'the spinner sits on the line being worked on');
+ok(panel && panel.querySelector('[data-check-pct]').textContent === '0%', 'the ring starts at zero');
+
+// The row appears when the bytes actually start moving, not before: a row that
+// says "checking" while nothing is being sent is the same lie the toast told.
+await sleep(1000);
+ok(/file-row pending/.test(host.innerHTML) && /Checking/.test(host.innerHTML), 'the row shows up once the bytes are in flight');
 ok(/badge amber/.test(host.innerHTML), 'that state is orange/amber');
-ok(!!d.querySelector('.toast.warn'), 'the toast is the orange one, not the green "Saved"');
-ok(/checking/i.test(d.querySelector('.toast.warn')?.textContent || ''), 'the orange toast says the system is checking');
 
 release();
-await sleep(300);
+// 800 + 1900 + 1300 + 700ms of pacing, and the upload itself
+await sleep(3900);
 ok(!/file-row pending/.test(host.innerHTML), 'the pending row goes away when the answer arrives');
 ok(/Details pending/.test(host.innerHTML), 'the kept file asks for the weight and grade first');
-const toasts = [...d.querySelectorAll('.toast')].map((x) => x.textContent).join(' | ');
-ok(/upload ho gayi/i.test(toasts), 'the upload is reported, then the paperwork is asked for');
-ok(/weight aur grade/i.test(toasts), 'the toast names what is missing');
+const states = [...d.querySelectorAll('.check-step')].map((x) => x.dataset.state);
+ok(states.length === 4 && states.every((x) => x === 'done'), 'every line ends on a tick', states.join(','));
+ok(/100%/.test(d.querySelector('[data-check-pct]')?.textContent || ''), 'the ring is full');
+ok(/File upload ho gayi/.test(d.querySelector('[data-check-sum]')?.textContent || ''),
+  'and the panel says the file is in');
+await sleep(2200); // the panel hands over to the weight/grade box on its own
 
 /* the file is uploaded first, then the details, then the check */
 console.log('\nfile upload hoti hai, phir weight/grade, phir check');
@@ -288,11 +303,21 @@ if (form) {
 ok(!!verifyBody, 'Verify & upload called the check');
 ok(verifyBody && verifyBody.weightKg === 1240, 'the weight reaches the server', String(verifyBody && verifyBody.weightKg));
 ok(verifyBody && verifyBody.grade === 'E250', 'and so does the grade', String(verifyBody && verifyBody.grade));
-const after = [...d.querySelectorAll('.toast')].map((x) => x.textContent).join(' | ');
-ok(/Drawing verified/i.test(after), 'a passing drawing is reported as verified');
-ok(/9 checks pass/i.test(after), 'and says how many checks ran');
+ok(!!d.querySelector('.check-panel'), 'the drawing check reads itself out, line by line');
+ok(/layout\.pdf/.test(d.querySelector('.check-file')?.textContent || ''), 'and names the file it is checking');
+await sleep(1800);
+const sum = d.querySelector('[data-check-sum]')?.textContent || '';
+ok(/Uploaded successfully/.test(sum), 'the last thing on screen is "Uploaded successfully"',
+  sum.replace(/\s+/g, ' ').trim().slice(0, 58));
+ok(/9 checks pass/.test(sum), 'with what was checked and what was found');
+const settled = [...d.querySelectorAll('.check-step')].map((x) => x.dataset.state);
+ok(settled.every((x) => x !== 'idle' && x !== 'run'), 'no line is left spinning', settled.join(','));
+const doneBtn = d.querySelector('[data-check-close]');
+ok(!!doneBtn, 'Done is offered');
+if (doneBtn) doneBtn.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+await sleep(80);
+ok(!d.querySelector('#modal.open'), 'the panel closes on Done');
 ok(/Check pending/.test(host.innerHTML), 'only then does it wait for the next team to accept it');
-ok(!d.querySelector('#modal.open'), 'the box closes after the check');
 
 /* ── 3. a refused file never becomes a row ─────────────────────────────── */
 console.log('a refused file is explained and not listed');
@@ -314,13 +339,17 @@ const liar = new w.File([Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03])], 'invoice.
 Object.defineProperty(bad2, 'files', { value: [liar], configurable: true });
 d.body.appendChild(bad2);
 bad2.dispatchEvent(new w.Event('change', { bubbles: true }));
-await sleep(250);
+// 800ms on the name, then the Worker refuses the bytes and the line holds for
+// its 1.9s before turning red — the wait is the point, not lag.
+await sleep(3100);
 const rowsAfter = (host.innerHTML.match(/file-row/g) || []).length;
 ok(rowsAfter === rowsBefore, 'no row was added for the refused file', `${rowsBefore} → ${rowsAfter}`);
-const errToast = d.querySelector('.toast.err');
-ok(!!errToast, 'the person is told why');
-ok(/was not attached/i.test(errToast?.textContent || ''), 'the message says it was not attached');
-ok(/picture/i.test(errToast?.textContent || ''), 'and repeats the server’s reason');
+const panel3 = d.querySelector('.check-panel');
+ok(!!panel3, 'the panel stays up with the reason instead of fading away');
+const failedStep = panel3 && panel3.querySelector('.check-step[data-state="fail"]');
+ok(!!failedStep, 'the line that failed is red');
+ok(/picture/i.test(failedStep?.textContent || ''), 'and it repeats the server’s reason');
+ok(!d.querySelector('.toast.err'), 'without a toast saying the same thing underneath it');
 
 /* ── 4. the activity log is for the owner and admins ───────────────────── */
 console.log('the activity log is owner/admin only');
