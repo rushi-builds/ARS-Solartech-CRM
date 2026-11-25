@@ -29,7 +29,8 @@
     "smoke:mail-settings": "node scripts/smoke-mail-settings.mjs",
     "smoke:mail-recipients": "node scripts/smoke-mail-recipients.mjs",
     "smoke:theme": "node scripts/smoke-theme.mjs",
-    "smoke:stage-rows": "node scripts/smoke-stage-rows.mjs"
+    "smoke:stage-rows": "node scripts/smoke-stage-rows.mjs",
+    "smoke:logo-responsive": "node scripts/smoke-logo-responsive.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"

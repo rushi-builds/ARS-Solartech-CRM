@@ -1,0 +1,37 @@
+/** Ensure the real full logo lockup is used, never a cropped symbol/text redraw. */
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+
+const html = readFileSync('public/index.html', 'utf8');
+const css = readFileSync('public/styles.css', 'utf8');
+const app = readFileSync('public/app.js', 'utf8');
+const logoHeader = readFileSync('public/ars-logo-full.png').subarray(0, 8).toString('hex');
+const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously' });
+const { window } = dom;
+window.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: 'unauthorized' }) });
+const script = window.document.createElement('script');
+script.textContent = app;
+window.document.body.appendChild(script);
+
+const errors = [];
+const gate = window.document.querySelector('.gate-logo');
+const sidebar = window.document.querySelector('.brand-mark');
+for (const [name, image] of [['sign-in', gate], ['sidebar', sidebar]]) {
+  if (!image) errors.push(`${name} logo element missing`);
+  else if (image.getAttribute('src') !== 'ars-logo-full.png') errors.push(`${name} does not use the supplied full lockup`);
+  else if (image.getAttribute('alt') !== 'ARS Solartech — All Renewable Solutions') errors.push(`${name} logo alt text missing`);
+}
+if (/brand-lockup|logo-crop/.test(html + css)) errors.push('legacy cropped/reconstructed lockup still present');
+if (logoHeader !== '89504e470d0a1a0a') errors.push('full logo asset is not a PNG');
+if (!/\.gate-logo\s*\{[^}]*object-fit:\s*contain/s.test(css)) errors.push('sign-in logo does not use contain sizing');
+if (!/\.brand-mark\s*\{[^}]*object-fit:\s*contain/s.test(css)) errors.push('sidebar logo does not use contain sizing');
+if (!/@media\s*\(max-width:\s*520px\)/.test(css) || !/@media\s*\(max-width:\s*900px\)/.test(css)) errors.push('phone/tablet logo breakpoints missing');
+if (!/@media\s*\(max-width:\s*380px\)/.test(css)) errors.push('compact-phone logo breakpoint missing');
+
+if (errors.length) {
+  console.error('FAIL — logo responsive smoke test:');
+  errors.forEach((error) => console.error('  • ' + error));
+  process.exit(1);
+}
+console.log('ok — full original logo lockup is uncropped on sign-in and responsive sidebar');
+process.exit(0);

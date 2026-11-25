@@ -73,6 +73,8 @@ jobs:
         run: npm run smoke:theme
       - name: Smoke-test premium stage rows
         run: npm run smoke:stage-rows
+      - name: Smoke-test complete responsive brand lockup
+        run: npm run smoke:logo-responsive
       # Guards the helpers the smoke test needs on Windows: no npx, a tree kill
       # that works without POSIX process groups, no detached child, and JSON
       # parsing that tolerates warnings. CI is Linux, so without this a
