@@ -260,9 +260,10 @@ small { font-size: 11.5px; }
 .gate-brand > * { position: relative; z-index: 1; }
 .gate-brand-top { display: flex; flex-direction: column; gap: 18px; }
 .gate-lockup { display: flex; align-items: center; gap: 14px; width: min(390px, 100%); }
-.logo-crop { position: relative; display: block; overflow: hidden; flex: none; }
-.gate-lockup .logo-crop { width: 132px; height: 84px; }
-.gate-logo { position: absolute; width: 215px; height: 170px; max-width: none; object-fit: fill; left: -4px; top: -35px; }
+/* The mark is a complete, square artwork: never crop it, always contain it. */
+.logo-crop { display: block; flex: none; }
+.gate-lockup .logo-crop { width: 92px; height: 92px; }
+.gate-logo { display: block; width: 100%; height: 100%; max-width: 100%; object-fit: contain; }
 .lockup-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .lockup-copy strong { color: var(--text); font-size: 19px; line-height: 1.2; font-weight: 650; letter-spacing: -.035em; }
 .lockup-copy > span { color: var(--text-2); font-size: 12px; line-height: 1.35; }
@@ -299,8 +300,8 @@ small { font-size: 11.5px; }
   background: radial-gradient(ellipse at 50% 0%, rgba(245, 165, 36, .09), transparent 72%), linear-gradient(180deg, rgba(255, 255, 255, .018), transparent);
 }
 .brand-lockup { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 244px; min-width: 0; }
-.brand-lockup .logo-crop { width: 86px; height: 68px; }
-.brand-mark { position: absolute; width: 140px; height: 112px; max-width: none; object-fit: fill; left: -3px; top: -23px; }
+.brand-lockup .logo-crop { width: 64px; height: 64px; }
+.brand-mark { display: block; width: 100%; height: 100%; max-width: 100%; object-fit: contain; }
 .brand .lockup-copy { gap: 3px; }
 .brand .lockup-copy strong { font-size: 16px; white-space: nowrap; }
 .brand .lockup-copy > span { font-size: 10.5px; white-space: nowrap; }
@@ -826,8 +827,8 @@ html[data-theme="light"] .stage-row.current { box-shadow: 0 8px 24px -18px rgba(
   .gate-card { grid-template-columns: minmax(0, 1fr); border-radius: 20px; }
   .gate-brand { border-right: 0; border-bottom: 1px solid var(--line); padding: 26px; gap: 18px; }
   .gate-lockup { width: min(390px, 100%); }
-  .gate-lockup .logo-crop { width: 112px; height: 72px; }
-  .gate-logo { width: 182px; height: 146px; left: -3px; top: -30px; }
+  .gate-lockup .logo-crop { width: 76px; height: 76px; }
+  .gate-logo { width: 100%; height: 100%; }
   .gate-points, .gate-foot { display: none; }
   .gate-panel { padding: 26px; }
 }
@@ -839,8 +840,8 @@ html[data-theme="light"] .stage-row.current { box-shadow: 0 8px 24px -18px rgba(
   }
   .brand { height: 52px; padding: 0 8px 0 0; border: 0; flex: none; width: 218px; max-width: 218px; overflow: visible; background: none; }
   .brand-lockup { gap: 8px; max-width: none; }
-  .brand-lockup .logo-crop { width: 62px; height: 48px; }
-  .brand-mark { width: 101px; height: 80px; left: -2px; top: -17px; }
+  .brand-lockup .logo-crop { width: 44px; height: 44px; }
+  .brand-mark { width: 100%; height: 100%; }
   .brand .lockup-copy strong { font-size: 14px; }
   .brand .lockup-copy > span { font-size: 9px; }
   .side-foot { display: none; }
