@@ -184,6 +184,35 @@ deptPick.querySelector('[data-act="pick-open"]').dispatchEvent(new window.MouseE
 await new Promise((r) => setTimeout(r, 30));
 const deptOptions = [...deptPick.querySelectorAll('.pick-opt')].map((o) => o.dataset.value);
 ok(deptPick.querySelector('.pick-menu')?.hidden === false, 'clicking it opens the list');
+
+console.log('a long list stops at the card and scrolls inside itself');
+// jsdom has no layout, so the card's edge is stated outright: 440px down, and the
+// list would start at 170. Anything below 440 is outside the card, which is the
+// thing that put "+ Custom department…" out of reach.
+const proto = window.Element.prototype;
+const realRect = proto.getBoundingClientRect;
+proto.getBoundingClientRect = function () {
+  if (this.classList && this.classList.contains('access-card')) {
+    return { top: 0, bottom: 440, left: 0, right: 900, height: 440, width: 900 };
+  }
+  if (this.classList && this.classList.contains('pick-menu')) {
+    return { top: 170, bottom: 170, left: 0, right: 0, height: 0, width: 0 };
+  }
+  return { top: 0, bottom: 0, left: 0, right: 0, height: 0, width: 0 };
+};
+const deptBtn = deptPick.querySelector('[data-act="pick-open"]');
+deptBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+deptBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await new Promise((r) => setTimeout(r, 30));
+const opened = deptPick.querySelector('.pick-menu');
+ok(/^\d+px$/.test(opened.style.maxHeight || ''), 'the list is given a height when it opens', opened.style.maxHeight);
+ok(parseInt(opened.style.maxHeight, 10) <= 440 - 170, 'and that height ends before the card does');
+ok(opened.style.overflowY === 'auto', 'so a longer list scrolls instead of spilling out');
+ok(window.eval('pickMenuCap(440, 170, 900)') === 260, 'the cap is the card edge, not a guess');
+ok(window.eval('pickMenuCap(2000, 170, 900)') === 320, 'capped at 320px however tall the card is');
+ok(window.eval('pickMenuCap(300, 290, 900)') === 140, 'and never squashed to nothing');
+proto.getBoundingClientRect = realRect;
+d.body.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 ok(JSON.stringify(deptOptions.slice(0, -1)) === JSON.stringify(EIGHT), 'it offers exactly the eight departments', deptOptions.join(' · '));
 ok(deptOptions[deptOptions.length - 1] === '__custom__', 'with + Custom department… as the last thing in the list');
 ok(!deptOptions.includes('Super Admin') && !deptOptions.includes('Production Planning') && !deptOptions.includes('Inventory'),
