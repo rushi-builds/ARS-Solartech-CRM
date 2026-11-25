@@ -33,7 +33,8 @@
     "smoke:person-access": "node scripts/smoke-person-access.mjs",
     "smoke:snappy-save": "node scripts/smoke-snappy-save.mjs",
     "smoke:wrong-save": "node scripts/smoke-wrong-save.mjs",
-    "smoke:file-check": "node scripts/smoke-file-check.mjs"
+    "smoke:file-check": "node scripts/smoke-file-check.mjs",
+    "smoke:drawing-check": "node scripts/smoke-drawing-check.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"
@@ -41,6 +42,7 @@
   "devDependencies": {
     "esbuild": "^0.28.2",
     "jsdom": "^25.0.1",
+    "pdfjs-dist": "^4.8.69",
     "wrangler": "^4.165.0"
   }
 }

@@ -1455,6 +1455,22 @@ kbd {
 .file-acts { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-left: auto; }
 .file-row.pending { border-color: var(--warn-line); background: var(--warn-soft); }
 .file-row.pending .file-kind { color: var(--warn-ink); border-color: var(--warn-line); }
+/* ── the drawing check's report ──────────────────────────────── */
+/* Folded away by default: what matters on the row is the badge; the report is
+   for when something is wrong and the designer needs to know what to fix. */
+.file-report { margin-top: 6px; font-size: 11px; color: var(--text-2); }
+.file-report summary { cursor: pointer; color: var(--text-3); font-size: 10.5px; letter-spacing: .01em; }
+.file-report summary:hover { color: var(--text); }
+.file-report ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 5px; }
+.file-report li { padding: 5px 8px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line-2, var(--line)); line-height: 1.45; }
+.file-report li b { display: block; font-weight: 600; color: var(--text); font-size: 11px; }
+.file-report li span { display: block; color: var(--text-3); font-size: 10.5px; margin-top: 2px; }
+.file-report li.fail { border-color: var(--bad-line); background: var(--bad-soft); }
+.file-report li.fail b { color: var(--bad-ink); }
+.file-report li.warn { border-color: var(--warn-line); background: var(--warn-soft); }
+.file-report li.warn b { color: var(--warn-ink); }
+.file-report > small { display: block; margin-top: 6px; color: var(--text-3); font-size: 10px; }
+
 .file-row.refused { border-color: var(--bad-line); }
 .file-row.refused .file-kind { color: var(--bad-ink); border-color: var(--bad-line); }
 

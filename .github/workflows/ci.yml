@@ -82,6 +82,11 @@ jobs:
       # owner/admin only.
       - name: Smoke-test the file check and the activity gate
         run: npm run smoke:file-check
+      # The drawing check, run against a real 2-sheet CAD export: the BOM has to
+      # parse to 18 lines, the title block fields to be read, and the five real
+      # defects in that file to be caught.
+      - name: Smoke-test the drawing check on a real sheet
+        run: npm run smoke:drawing-check
       # Access control spoke only in roles, so one person could not differ from
       # their role — and an Editor in Sales could not raise an order at all.
       - name: Smoke-test per-person access and the department rule
