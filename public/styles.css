@@ -835,6 +835,19 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   .stage-head span:last-child, .stage-act { justify-content: flex-end; }
 }
 
+/* ── a newer build than this tab ─────────────────────────────── */
+/* Sits above everything: a deploy does not reload open tabs, and a screen that
+   silently keeps running old code is what "the deploy did nothing" looks like. */
+.build-nudge {
+  position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 90;
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px 10px 16px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--accent-line);
+  box-shadow: 0 24px 48px -24px rgba(0, 0, 0, .7);
+  font-size: 12.5px; color: var(--text-2);
+}
+.build-nudge .btn { flex: none; }
+
 /* ── drawer ──────────────────────────────────────────────────── */
 .drawer { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
 .drawer.open { pointer-events: auto; }

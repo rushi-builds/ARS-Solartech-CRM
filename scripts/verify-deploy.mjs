@@ -62,6 +62,38 @@ for (const name of ['app.js', 'styles.css']) {
   }
 }
 
+/* Which commit is live?
+ *
+ * The fingerprints prove the assets match; this says which commit they were
+ * built from, and whether the tree had uncommitted edits. Without it, "I
+ * deployed but nothing changed" has two identical-looking causes — an old tab
+ * and an old build — and no way to tell them apart from the outside.
+ */
+let localVersion = null;
+try {
+  localVersion = JSON.parse(await (await import('node:fs/promises')).readFile('dist/public/version.json', 'utf8'));
+} catch {
+  localVersion = null;
+}
+const versionRes = await get(base + '/version.json').catch(() => null);
+if (!versionRes || !versionRes.ok) {
+  ok(false, 'the site publishes /version.json', versionRes ? String(versionRes.status) : 'unreachable');
+} else {
+  const live = await versionRes.json().catch(() => null);
+  ok(!!live && !!live.app, 'the site publishes its build', live ? `app ${live.app}` : 'unreadable');
+  if (live && localVersion) {
+    ok(live.app === localVersion.app && live.css === localVersion.css,
+      'the live build is this build', `live ${live.app}/${live.css} vs local ${localVersion.app}/${localVersion.css}`);
+    ok(live.sha === localVersion.sha, 'and it came from this commit',
+      `live ${live.sha}${live.dirty ? ' (dirty tree)' : ''} vs local ${localVersion.sha}`);
+    if (live.dirty) {
+      ok(false, 'the live build was made from a tree with uncommitted changes',
+        'commit or stash them, then deploy again');
+    }
+    console.log(`  live build: ${live.sha} on ${live.branch} — ${live.subject || 'no subject'} (built ${live.built})`);
+  }
+}
+
 const assetRes = await get(base + '/app.js?v=' + want('app.js')).catch(() => null);
 if (assetRes) {
   const ct = assetRes.headers.get('content-type') || '';
