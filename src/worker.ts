@@ -1542,7 +1542,10 @@ app.patch('/api/users/:sub', async (c) => {
   }
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', sub, 'update',
     `${target.name || target.email || sub}: role=${role ?? target.role}, dept=${dept ?? '-'}, active=${active ?? target.active}${deptAdmin !== undefined ? ', dept admin=' + (deptAdmin ? 'yes' : 'no') : ''}`);
-  return c.json({ ok: true, ...await receipt(c) });
+  // The row as it now stands. The browser patches its own copy from this, so a
+  // role or department change shows on the screen that made it immediately
+  // instead of waiting for the next read.
+  return c.json({ ok: true, user: await getUser(c.env.DB, sub), ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- access requests

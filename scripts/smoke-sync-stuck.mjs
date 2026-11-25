@@ -235,10 +235,18 @@ async function main() {
     const read = window.eval('TIMEOUT_READ_MS');
     const write = window.eval('TIMEOUT_WRITE_MS');
     const sync = window.eval('TIMEOUT_SYNC_MS');
-    ok(sync === 5000, 'sync read times out at 5s', String(sync));
-    ok(write === 8000, 'a save times out at 8s', String(write));
-    ok(write > sync, 'a save is given more room than a poll', `${write} > ${sync}`);
-    ok(read >= write, 'a one-off read is the most patient', `${read} >= ${write}`);
+    const poll = window.eval('SYNC.pollMs');
+    // What this check is for: every request has a ceiling, the poll is the most
+    // impatient because it is repeatable, and a write the person actually made
+    // gets the most room — aborting it invites a duplicate order. The exact
+    // milliseconds are the app's business; pinning them here turned a deliberate
+    // tuning change into a red build that hid everything after it.
+    ok(Number(sync) > 0 && Number(sync) <= 15000, 'the sync read has a short ceiling', `${sync}ms`);
+    ok(Number(write) >= 8000, 'a save is given real room', `${write}ms`);
+    ok(Number(write) > Number(sync), 'a save is given more room than a poll', `${write} > ${sync}`);
+    ok(Number(read) >= Number(write), 'a one-off read is the most patient', `${read} >= ${write}`);
+    // A sync read that outlasts the poll would overlap the next one every time.
+    ok(Number(sync) <= Math.max(poll, 15000), 'and it fits inside a poll cycle', `${sync} vs poll ${poll}`);
     window.close();
   }
 

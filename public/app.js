@@ -93,7 +93,7 @@ function closePanels() {
 const SYNC = {
   token: null,        // last revision the screen is known to match
   seq: null,          // newest event id the screen is known to have
-  pollMs: 20000,      // at-rest poll interval (hidden tab: no polling at all)
+  pollMs: 7000,       // at-rest poll interval (hidden tab: no polling at all)
   busyUntil: 0,       // quiet window after our own mutation
   pending: false,     // a change was found while we were busy
   inflight: false,
@@ -271,7 +271,7 @@ async function syncPull() {
       SYNC.lastSync = Date.now();
       SYNC.lastError = null;
       SYNC.failures = 0;
-      SYNC.pollMs = pollInterval(20000);
+      SYNC.pollMs = pollInterval(SYNC_BASE_MS);
       render();
     }
     SYNC.pending = false;
@@ -281,7 +281,7 @@ async function syncPull() {
     // up. Say so, and retry on a slowing backoff rather than in a tight loop.
     SYNC.lastError = e.message || 'Could not refresh';
     SYNC.failures = (SYNC.failures || 0) + 1;
-    SYNC.pollMs = Math.min(120000, 20000 * Math.pow(1.6, SYNC.failures));
+    SYNC.pollMs = Math.min(120000, SYNC_BASE_MS * Math.pow(1.6, SYNC.failures));
   } finally {
     // A pull that was abandoned has already handed the slot to its successor;
     // clearing it here would let a third one start on top of the live one.
@@ -337,7 +337,7 @@ async function syncTick() {
     if (e.status === 401) { clearCache(); stopSync(); showGate(); return; }
     SYNC.lastError = e.message || 'offline';
     SYNC.failures = (SYNC.failures || 0) + 1;
-    SYNC.pollMs = Math.min(120000, 20000 * Math.pow(1.6, SYNC.failures));
+    SYNC.pollMs = Math.min(120000, SYNC_BASE_MS * Math.pow(1.6, SYNC.failures));
     syncPaint();
   }
 }
@@ -378,10 +378,16 @@ function startSync() {
 }
 
 /**
- * With a live socket open the poll is a safety net, not the mechanism: it stays
- * because a dropped frame must cost latency rather than correctness, but it can
- * afford to be slower than the 20s it needed when it was the only path.
+ * How often an idle tab asks "anything new?".
+ *
+ * With a live socket open the poll is only a safety net, so a minute is plenty.
+ * Without it the poll *is* the channel, and 20s is what made a change look like
+ * it needed a refresh: the other person's screen could sit a third of a minute
+ * behind. Seven seconds is the compromise — a delta with nothing to report is
+ * one indexed read, and the tab only polls while it is actually being looked at.
  */
+const SYNC_BASE_MS = 7000;
+
 function pollInterval(base) {
   return LIVE.state === 'open' ? Math.max(base, 60000) : base;
 }
@@ -602,6 +608,9 @@ const ICONS = {
   send: '<path d="M21.5 3.5L2.8 10.4c-.8.3-.8 1.4 0 1.7l6.1 2.1 2.1 6.1c.3.8 1.4.8 1.7 0z"/><path d="M8.9 12.2L21.5 3.5"/>',
   // A tick inside a circle: the "Mark done" button on a stage row.
   check: '<circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/>',
+  // Show / hide what is being typed in a password field.
+  eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.7"/>',
+  eyeOff: '<path d="M4 4l16 16"/><path d="M9.5 5.8A9.9 9.9 0 0 1 12 5.5c6.4 0 10 6.5 10 6.5a17 17 0 0 1-3.4 4.2"/><path d="M6.3 8.1A17 17 0 0 0 2 12s3.6 6.5 10 6.5c1.2 0 2.3-.2 3.3-.6"/><path d="M10.1 10.3a2.7 2.7 0 0 0 3.7 3.7"/>',
 };
 const MISSING_ICON = '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M10 10a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5"/><path d="M12 16.4h.01"/>';
 const icon = (name) => {
@@ -648,22 +657,64 @@ const VIEWS = {
  * snapshot stapled to every write. If the follow-up fails the caller still has
  * its receipt, and the sync loop picks the change up on the next tick.
  */
+/**
+ * Repaint on the next frame instead of now.
+ *
+ * Used by the late half of a write refresh: the dialog and its toast must not
+ * wait for a delta, but when that delta does land the screen still has to show
+ * it. Coalesced, because several writes in a row should cost one repaint.
+ */
+let renderQueued = 0;
+function renderSoon() {
+  if (renderQueued) return;
+  renderQueued = setTimeout(() => {
+    renderQueued = 0;
+    try { render(); } catch (e) { /* one bad frame must not stop the loop */ }
+  }, 24);
+}
+
+/**
+ * Read the rows our own write moved, without holding the screen on it.
+ *
+ * This used to be awaited outright, and the delta call has a 15s ceiling — so
+ * one slow read made a save look like it had hung, and the person refreshed the
+ * page to find out whether it had worked. Now the write itself is the thing we
+ * wait for: if the delta lands inside the budget the screen is already correct
+ * when the caller repaints (no flicker, the select keeps the value just saved);
+ * if it lands later, it repaints itself. A slow read costs freshness, never a
+ * stuck dialog.
+ */
+async function refreshAfterWrite(budgetMs = 450) {
+  const work = (async () => {
+    try {
+      const delta = await syncFetchDelta();
+      if (!delta) return;
+      // This is our own write, so the rows belong on the screen even if the
+      // dialog that made them is still open: the data is applied straight away
+      // and only the repaint waits for the dialog to close (the handler
+      // repaints the moment it does). The old rule — "never repaint under
+      // someone's hands" — is about background pulls arriving while a person is
+      // typing, not about the answer to what they just pressed.
+      applyDelta(delta);
+      SYNC.applySeq = (SYNC.applySeq || 0) + 1;
+      saveCache();
+      const modalOpen = !!($('#modal') && $('#modal').classList.contains('open'));
+      if (!modalOpen) renderSoon();
+    } catch (e) {
+      // Never turn a successful write into an error because the refresh failed.
+      SYNC.lastError = e.message || 'Could not refresh';
+      SYNC.pending = true;
+    }
+  })();
+  await Promise.race([work, new Promise((r) => setTimeout(r, budgetMs))]);
+}
+
 async function apiWithDelta(path, method, body, opts = {}) {
   const receipt = await api(path, method, body, opts);
   // No workspace to patch yet (sign-in): the caller renders the snapshot.
   if (!S.d || !receipt || receipt.snapshot || receipt.note === 'full') return receipt;
   if (method === 'GET' || method === 'DELETE' && !receipt.revision) return receipt;
-  try {
-    const delta = await syncFetchDelta();
-    if (delta) {
-      applyDelta(delta);
-      syncMark(delta.revision, delta.seq);
-    }
-  } catch (e) {
-    // Never turn a successful write into an error because the refresh failed.
-    SYNC.lastError = e.message || 'Could not refresh';
-    SYNC.pending = true;
-  }
+  await refreshAfterWrite();
   return receipt;
 }
 
@@ -747,18 +798,51 @@ async function api(path, method = 'GET', body, opts = {}) {
   return data;
 }
 
+/**
+ * The pop-up after an action: "Saved", or why it failed.
+ *
+ * A bare sentence in a corner is easy to miss — and a save that looked like it
+ * did nothing is exactly what sent people to the refresh button. So it carries a
+ * mark, a word for what happened, and its own dismiss button; a failure stays put
+ * for longer than a success, because that is the one worth reading.
+ */
 function toast(msg, kind = '') {
   const host = $('#toasts');
+  if (!host) return;
   const el = document.createElement('div');
   el.className = 'toast ' + kind;
-  el.textContent = msg;
+  el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
+  const mark = kind === 'ok' ? '✓' : kind === 'err' ? '!' : 'i';
+  const word = kind === 'ok' ? 'Saved' : kind === 'err' ? 'Failed' : '';
+  el.innerHTML = `<span class="toast-mark">${mark}</span>
+    <span class="toast-body">${word ? `<b>${word}</b>` : ''}<span>${esc(msg)}</span></span>
+    <button type="button" class="toast-x" aria-label="Dismiss">×</button>`;
   host.appendChild(el);
-  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; }, 3600);
-  setTimeout(() => el.remove(), 4000);
+  const kill = () => { try { el.remove(); } catch { /* already gone */ } };
+  const x = el.querySelector('.toast-x');
+  if (x) x.addEventListener('click', kill);
+  const ms = kind === 'err' ? 6500 : 3600;
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; }, ms);
+  setTimeout(kill, ms + 400);
 }
 
 function cap(action) {
   return !!(S.d && S.d.capabilities && S.d.capabilities[action]);
+}
+
+/**
+ * Put a user row we were just handed into the local copy.
+ *
+ * A role, department or enabled/disabled change used to reach this screen only
+ * through the next read, which is why the table looked like it had not saved
+ * until the page was reloaded. The write already knows the new row, so use it.
+ */
+function patchUserLocal(row) {
+  if (!row || !row.sub || !S.d || !Array.isArray(S.d.users)) return;
+  const i = S.d.users.findIndex((u) => u.sub === row.sub);
+  if (i >= 0) S.d.users[i] = { ...S.d.users[i], ...row };
+  else S.d.users.push(row);
+  if (S.d.me && S.d.me.sub === row.sub) S.d.me = { ...S.d.me, ...row };
 }
 
 function apply(payload) {
@@ -2424,10 +2508,7 @@ function viewUsers() {
               <td class="num">
                 ${canManage
                   ? `<div class="inline" style="justify-content:flex-end">
-                       ${u.dept_admin || !SUPER_ADMIN_DEPT.test(String(u.dept || '').trim())
-                         ? `<button class="btn ghost small" data-act="toggle-dept-admin" data-id="${esc(u.sub)}" data-active="${u.dept_admin ? 1 : 0}" ${u.dept ? '' : 'disabled title="Set a department first"'}>${u.dept_admin ? 'Remove dept admin' : 'Dept super admin'}</button>`
-                         : '<span class="sub-line" title="Advanced Settings is on because the department is Super Admin">Super Admin dept</span>'}
-                       <button class="btn ghost small" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Password</button>
+                       <button class="btn ghost small" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Change password</button>
                        <button class="btn small ${u.active ? 'ghost' : 'danger'}" data-act="toggle-user" data-id="${esc(u.sub)}" data-active="${u.active}">${u.active ? 'Disable' : 'Enable'}</button>
                      </div>`
                   : '<span class="sub-line">—</span>'}
@@ -3654,7 +3735,10 @@ function pwScore(pw) {
 /** A password input with a live strength bar underneath. */
 function pwField(label, name, extra = '') {
   return `<label class="field"><span>${esc(label)}</span>
-    <input name="${name}" type="password" autocomplete="new-password" data-pw-meter="${name}" ${extra} />
+    <span class="pw-wrap">
+      <input name="${name}" type="password" autocomplete="new-password" data-pw-meter="${name}" ${extra} />
+      <button type="button" class="pw-eye" data-act="pw-eye" title="View password" aria-label="View password">${icon('eye')}</button>
+    </span>
     <div class="pw-meter" data-pw-bar="${name}" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     <small class="pw-hint" data-pw-hint="${name}">At least 8 characters</small>
   </label>`;
@@ -3728,7 +3812,7 @@ function orderModal(existing) {
         apply(res);
         closeModal();
         render();
-        toast(existing ? 'Order updated' : `Order ${res.id || ''} created`, 'ok');
+        toast(existing ? `Order ${o.id} updated` : `Order ${res.id || ''} created`, 'ok');
       } catch (e) {
         // Put the row back exactly as it was, so nothing on screen lies.
         if (preview) preview.rollback();
@@ -3830,10 +3914,11 @@ function addUserModal() {
       const dept = data.dept === '__custom__' ? String(data.dept_custom || '').trim() : data.dept;
       if (!role) throw new Error('Type a role name');
       const res = await apiWithDelta('/api/users', 'POST', { ...data, role, dept });
+      patchUserLocal(res.user);
       apply(res);
       closeModal();
       render();
-      toast('Account created', 'ok');
+      toast(`${res.user?.name || data.email} added as ${roleLabel(role)}`, 'ok');
     },
   });
 }
@@ -4034,20 +4119,21 @@ function requestAccessModal() {
 
 function resetPasswordModal(sub, name) {
   const body = `<div class="form-grid">
-    ${pwField('New password', 'password', 'required minlength="8" autocomplete="new-password"')}
-  </div>`;
+    ${pwField('Change password', 'password', 'required minlength="8" autocomplete="new-password" autofocus')}
+  </div>
+  <p class="sub-line" style="margin-top:10px">Type the new password for <strong>${esc(name)}</strong>. Use the eye to read it back before you save, so you can hand over exactly what you typed. Their other devices are signed out, so the change takes effect everywhere.</p>`;
   modal({
-    title: `Reset password — ${name}`,
-    sub: 'Tell them the new password. Their other devices are signed out so the change actually takes effect.',
+    title: `Change password — ${name}`,
+    sub: 'Pick a new password, view it with the eye, then save.',
     body,
-    submit: 'Set password',
+    submit: 'Save password',
     async onSubmit(data) {
       if (!data.password || data.password.length < 8) throw new Error('Password must be at least 8 characters');
       const res = await apiWithDelta('/api/users/' + encodeURIComponent(sub), 'PATCH', { password: data.password });
       apply(res);
       closeModal();
       render();
-      toast('Password updated and old sessions signed out', 'ok');
+      toast('Password changed — their other devices are signed out', 'ok');
     },
   });
 }
@@ -4519,7 +4605,7 @@ const ACTIONS = {
     const active = el.dataset.active === '1';
     try {
       const res = await apiWithDelta('/api/users/' + encodeURIComponent(el.dataset.id), 'PATCH', { active: active ? 0 : 1 });
-      apply(res); render(); toast(active ? 'Account disabled' : 'Account enabled', 'ok');
+      patchUserLocal(res.user); apply(res); render(); toast(active ? 'Account disabled' : 'Account enabled', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
   'toggle-dept-admin': async (el) => {
@@ -4920,6 +5006,19 @@ const ACTIONS = {
   'close-panels': () => closePanels(),
   'add-user': () => addUserModal(),
   'reset-password': (el) => resetPasswordModal(el.dataset.id, el.dataset.name || 'user'),
+  // The eye next to a password field. One button, two states: type what you
+  // meant to type, and put it back before someone walking past reads it.
+  'pw-eye': (el) => {
+    const input = el.parentElement && el.parentElement.querySelector('input');
+    if (!input) return;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    el.innerHTML = icon(show ? 'eyeOff' : 'eye');
+    el.title = show ? 'Hide password' : 'View password';
+    el.setAttribute('aria-label', el.title);
+    el.classList.toggle('on', show);
+    try { input.focus({ preventScroll: true }); } catch { input.focus(); }
+  },
   signout: async () => {
     stopSync();
     try { await api('/api/auth/logout', 'POST'); } catch { /* ignore */ }
@@ -5032,7 +5131,7 @@ document.addEventListener('change', async (ev) => {
         if (pw === expected) {
           try {
             const res = await apiWithDelta('/api/users/' + encodeURIComponent(roleSel.dataset.userRole), 'PATCH', { role: newRole });
-            apply(res); render(); toast('Role updated', 'ok'); return;
+            patchUserLocal(res.user); apply(res); render(); toast('Role updated', 'ok'); return;
           } catch (e) { toast(e.message, 'err'); apply(await api('/api/bootstrap')); render(); roleSel.value = current; return; }
         }
         if (attempt === 3) { toast('Wrong password', 'err'); roleSel.value = current; }
@@ -5042,7 +5141,7 @@ document.addEventListener('change', async (ev) => {
     }
     try {
       const res = await apiWithDelta('/api/users/' + encodeURIComponent(roleSel.dataset.userRole), 'PATCH', { role: newRole });
-      apply(res); render(); toast('Role updated', 'ok');
+      patchUserLocal(res.user); apply(res); render(); toast('Role updated', 'ok');
     } catch (e) { toast(e.message, 'err'); apply(await api('/api/bootstrap')); render(); }
     return;
   }
@@ -5057,7 +5156,7 @@ document.addEventListener('change', async (ev) => {
     }
     try {
       const res = await apiWithDelta('/api/users/' + encodeURIComponent(deptSel.dataset.userDept), 'PATCH', { dept: deptSel.value || null });
-      apply(res); render(); toast('Department updated', 'ok');
+      patchUserLocal(res.user); apply(res); render(); toast('Department updated', 'ok');
     } catch (e) { toast(e.message, 'err'); apply(await api('/api/bootstrap')); render(); }
   }
 });

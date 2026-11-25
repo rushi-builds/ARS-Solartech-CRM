@@ -281,10 +281,22 @@ export async function ensureSchema(db: D1Database): Promise<void> {
   // Fast path: if the core table already exists, the schema is in place and
   // there is nothing to (re)create. Running 50+ DDL statements on every
   // request is what made each call take ~8s.
+  //
+  // The counter table is part of "in place". It used to be checked on its own
+  // only during a rebuild, so dropping just `revision` — the one table every
+  // trigger writes to — left `users` present, the fast path said "fine", and
+  // every write afterwards answered 500 with no way back. One extra subquery
+  // here is what makes that repairable: a missing table makes this statement
+  // throw, and the throw is the signal to rebuild.
   try {
-    const row = await db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='users'").first<{ ok: number }>();
-    if (row && row.ok === 1) return;
-  } catch { /* fall through and rebuild */ }
+    const row = await db
+      .prepare(
+        `SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='users') AS core,
+                (SELECT COUNT(*) FROM revision) AS counter`,
+      )
+      .first<{ core: number; counter: number }>();
+    if (row && row.core === 1 && Number(row.counter) > 0) return;
+  } catch { /* counter missing: fall through and rebuild */ }
   {
     // The counter table comes first, on its own, before any batch. Every one
     // of the triggers writes to it, so if it is ever missing then every write

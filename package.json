@@ -30,7 +30,8 @@
     "smoke:mail-recipients": "node scripts/smoke-mail-recipients.mjs",
     "smoke:theme": "node scripts/smoke-theme.mjs",
     "smoke:stage-rows": "node scripts/smoke-stage-rows.mjs",
-    "smoke:person-access": "node scripts/smoke-person-access.mjs"
+    "smoke:person-access": "node scripts/smoke-person-access.mjs",
+    "smoke:snappy-save": "node scripts/smoke-snappy-save.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"
