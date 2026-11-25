@@ -47,6 +47,7 @@ import {
 import {
   can,
   capabilities,
+  canSeeActivity,
   createAccessRequest,
   finishNotification,
   listDeptAdmins,
@@ -93,6 +94,8 @@ import {
   saveAttachment,
   getAttachment,
   deleteAttachment,
+  reviewAttachment,
+  departmentOf,
   listSavedViews,
   createSavedView,
   deleteSavedView,
@@ -135,6 +138,7 @@ import {
   type Role,
   type User,
 } from './db';
+import { inspectFile } from './files';
 
 export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -891,7 +895,9 @@ async function snapshot(c: any) {
     stakeholders,
     deptPeople: roster,
     users,
-    activity: await listEvents(db, 120),
+    // Not shipped to people who may not read it: the audit trail is the most
+    // sensitive list in the app and it used to arrive with every snapshot.
+    activity: canSeeActivity(user) ? await listEvents(db, 120) : [],
     dashboard: dash,
     accessRequests,
     workload: loads,
@@ -1382,6 +1388,10 @@ app.put('/api/settings', async (c) => {
   // An older tab, or a card that only edits the plan, does not send this key at
   // all. Treating "absent" as "empty" would wipe every personal list on an
   // unrelated save, so only an explicit value replaces what is stored.
+  // Absent keys keep what is stored. An older tab, or a card that only edits the
+  // plan, does not send these at all — treating "absent" as "empty" would wipe
+  // every personal list, or every custom role, on an unrelated save.
+  if (!body || body.access === undefined) s.access = before.access;
   if (!body || body.accessPeople === undefined) s.accessPeople = before.accessPeople;
   // Access control belongs to the Super Admin department. Everyone else keeps
   // the rest of Settings but cannot change the matrix, even through the API.
@@ -1390,8 +1400,15 @@ app.put('/api/settings', async (c) => {
     s.accessPeople = before.accessPeople;
     // Say so, instead of saving the plan and quietly dropping the matrix — that
     // silent drop is what made the form look like it had worked.
+    //
+    // A key the caller did not send is "unchanged", not "empty": the planning
+    // card posts only the plan, and comparing its absent `accessPeople` against
+    // the stored lists would refuse a perfectly ordinary save with a message
+    // about access control.
     const asked = sanitizeSettings(body);
-    if (!sameAccess(before.access, asked.access) || !sameAccess(before.accessPeople, asked.accessPeople)) {
+    const sentAccess = !body || body.access === undefined ? null : !sameAccess(before.access, asked.access);
+    const sentPeople = !body || body.accessPeople === undefined ? null : !sameAccess(before.accessPeople, asked.accessPeople);
+    if (sentAccess === true || sentPeople === true) {
       return c.json(
         {
           error: 'matrix_locked',
@@ -1542,7 +1559,10 @@ app.patch('/api/users/:sub', async (c) => {
   }
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', sub, 'update',
     `${target.name || target.email || sub}: role=${role ?? target.role}, dept=${dept ?? '-'}, active=${active ?? target.active}${deptAdmin !== undefined ? ', dept admin=' + (deptAdmin ? 'yes' : 'no') : ''}`);
-  return c.json({ ok: true, ...await receipt(c) });
+  // The row as it now stands. The browser patches its own copy from this, so a
+  // role or department change shows on the screen that made it immediately
+  // instead of waiting for the next read.
+  return c.json({ ok: true, user: await getUser(c.env.DB, sub), ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- access requests
@@ -2342,8 +2362,10 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     out.alerts = myAlerts.map((a) => ({ ...a, unread: !a.read_at }));
     out.unreadAlerts = myAlerts.filter((a) => !a.read_at).length + outbox.filter((n) => n.sub === user.sub && !myReads.has(n.id)).length;
   }
-  // Only the activity rows this client has not seen.
-  if (Array.isArray(changes.eventIds) && changes.eventIds.length) {
+  // Only the activity rows this client has not seen — and only for the people
+  // allowed to read them, so the live sync cannot become a side door into the
+  // audit trail the snapshot withholds.
+  if (Array.isArray(changes.eventIds) && changes.eventIds.length && canSeeActivity(user)) {
     const ids = changes.eventIds.map(Number).filter(Number.isFinite);
     if (ids.length) {
       const { results } = await db
@@ -2919,6 +2941,10 @@ app.post('/api/sessions/revoke-others', async (c) => {
 
 // ---------------------------------------------------------------- activity
 app.get('/api/activity', async (c) => {
+  const u: User = c.get('user');
+  if (!canSeeActivity(u)) {
+    return c.json({ error: 'forbidden', message: 'The activity log is for the owner and admins.' }, 403);
+  }
   const limit = Math.min(500, Math.max(1, Number(c.req.query('limit')) || 200));
   // The audit trail is the first place anyone looks after a mistake, so it can
   // be narrowed to one entity, one person, or a phrase — and paged backwards.
@@ -3008,20 +3034,70 @@ const MAX_FILE = 8 * 1024 * 1024;          // 8 MB per file
 const D1_FILE_LIMIT = 1024 * 1024;         // 1 MB when there is no bucket
 
 function safeName(name: string): string {
-  return String(name || 'file')
+  const clean = String(name || 'file')
     .replace(/[\u0000-\u001f<>:"/\\|?*]+/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 120) || 'file';
+    .trim();
+  // Keep the extension when a long name has to be cut: it is what the file
+  // check reads and what the person downloading it needs to open the thing.
+  const m = /\.([A-Za-z0-9]{1,8})$/.exec(clean);
+  const ext = m ? m[1] : '';
+  const base = ext ? clean.slice(0, -(ext.length + 1)) : clean;
+  const cut = base.slice(0, ext ? 120 - ext.length - 1 : 120).trim() || 'file';
+  return ext ? `${cut}.${ext}` : cut;
+}
+
+/**
+ * The department whose turn it is on this order: the team that owns the next
+ * unfinished step, i.e. the people who actually use the drawing that was just
+ * attached. Empty means every step is done and the file is for whoever signs
+ * the order off.
+ */
+async function nextDeptForOrder(db: D1Database, orderId: string): Promise<string | null> {
+  const order = await db.prepare('SELECT * FROM orders WHERE id = ?').bind(orderId).first<any>();
+  if (!order) return null;
+  const settings = await getSettings(db);
+  const stageRows = await db.prepare('SELECT stage, actual_date, planned_date FROM order_stages WHERE order_id = ?').bind(orderId).all<any>();
+  const enriched = enrich([scrubOrderDates(order)], stageRows.results as any[], [], settings, {}, todayISO())[0];
+  const meta = STAGE_META.find((m) => m.no === enriched.live.stageNo && !(enriched.a || {})[m.key]);
+  return meta ? meta.dept : null;
+}
+
+/**
+ * Tell the browser, per file, whether *this* person is the one who calls it.
+ *
+ * The rule lives on the server so the button and the endpoint can never
+ * disagree: an Admin always may, and a member of the department the order is
+ * waiting on may — nobody else gets a button that answers 403.
+ */
+async function withReviewRights(db: D1Database, rows: any[], u: User, caps: Record<string, boolean>) {
+  const seen = new Map<string, string | null>();
+  const out: any[] = [];
+  for (const r of rows) {
+    let dept: string | null = null;
+    if (r.order_id) {
+      if (!seen.has(r.order_id)) seen.set(r.order_id, await nextDeptForOrder(db, r.order_id));
+      dept = seen.get(r.order_id) ?? null;
+    }
+    out.push({
+      ...r,
+      checker: dept,
+      can_review: !!caps.approve || (!!dept && dept === departmentOf(u)),
+    });
+  }
+  return out;
 }
 
 /** Attachments for one order or one customer, without the blobs. */
 app.get('/api/attachments', async (c) => {
+  const u: User = c.get('user');
+  const caps = c.get('caps') as Record<string, boolean>;
   const orderId = c.req.query('order');
   const customerId = c.req.query('customer');
   if (!orderId && !customerId) return c.json({ error: 'bad_request', message: 'Which order or customer?' }, 400);
+  const rows = await listAttachments(c.env.DB, orderId ? { orderId } : { customerId });
   return c.json({
-    attachments: await listAttachments(c.env.DB, orderId ? { orderId } : { customerId }),
+    attachments: await withReviewRights(c.env.DB, rows, u, caps),
     storage: c.env.FILES ? 'r2' : 'd1',
     maxBytes: c.env.FILES ? MAX_FILE : D1_FILE_LIMIT,
   });
@@ -3033,6 +3109,7 @@ app.get('/api/attachments', async (c) => {
  */
 app.post('/api/attachments', async (c) => {
   const u: User = c.get('user');
+  const caps = c.get('caps') as Record<string, boolean>;
   const form = await c.req.formData().catch(() => null);
   if (!form) return c.json({ error: 'bad_request', message: 'Expected a file upload' }, 400);
 
@@ -3043,9 +3120,9 @@ app.post('/api/attachments', async (c) => {
   const customerId = String(form.get('customer_id') || '') || null;
   if (!orderId && !customerId) return c.json({ error: 'bad_request', message: 'Which order or customer?' }, 400);
 
-  const size = (file as File).size || 0;
+  const declared = (file as File).size || 0;
   const limit = c.env.FILES ? MAX_FILE : D1_FILE_LIMIT;
-  if (size > limit) {
+  if (declared > limit) {
     return c.json(
       {
         error: 'too_large',
@@ -3056,10 +3133,23 @@ app.post('/api/attachments', async (c) => {
   }
 
   const filename = safeName((file as File).name);
-  const mime = (file as File).type || 'application/octet-stream';
   const id = crypto.randomUUID();
-  const kind = String(form.get('kind') || 'file').slice(0, 24);
   const note = String(form.get('note') || '').trim().slice(0, 300) || null;
+
+  // Read the bytes once, here, because the decision has to be made on them and
+  // not on the name or on `File.type`, both of which the client chooses. A
+  // drawing, a PO, a photo, a sheet or an archive is allowed; a renamed program,
+  // a script or a web page is refused before anything is stored.
+  const bytes = new Uint8Array(await (file as File).arrayBuffer());
+  const seen = inspectFile(bytes, filename, limit);
+  if (!seen.ok) {
+    return c.json({ error: 'file_rejected', message: seen.reason || 'That file was refused.' }, 415);
+  }
+  const mime = seen.mime;
+  // What is stored as the size is what was actually read, not what the browser
+  // said it would send.
+  const size = bytes.length || declared;
+  const kind = String(form.get('kind') || '').slice(0, 24) || seen.kind;
 
   let storage = 'd1';
   let r2Key: string | null = null;
@@ -3067,15 +3157,13 @@ app.post('/api/attachments', async (c) => {
 
   if (c.env.FILES) {
     r2Key = `attachments/${id}/${filename}`;
-    await c.env.FILES.put(r2Key, await (file as File).arrayBuffer(), {
+    await c.env.FILES.put(r2Key, bytes, {
       httpMetadata: { contentType: mime },
       customMetadata: { order: orderId || '', customer: customerId || '', by: u.sub },
     });
     storage = 'r2';
   } else {
     // Base64 in D1, deliberately small: enough for a PO PDF or a drawing photo.
-    const buf = await (file as File).arrayBuffer();
-    const bytes = new Uint8Array(buf);
     let bin = '';
     for (let i = 0; i < bytes.length; i += 0x8000) {
       bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -3089,10 +3177,13 @@ app.post('/api/attachments', async (c) => {
   });
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'attachment', orderId || customerId, 'upload',
     `${filename} attached${orderId ? ' to ' + orderId : ''}`);
+  const rows = await listAttachments(c.env.DB, orderId ? { orderId } : { customerId });
   return c.json({
     ok: true,
     id,
-    attachments: await listAttachments(c.env.DB, orderId ? { orderId } : { customerId }),
+    status: 'verified',
+    checker: orderId ? await nextDeptForOrder(c.env.DB, orderId) : null,
+    attachments: await withReviewRights(c.env.DB, rows, u, caps),
     ...await receipt(c),
   });
 });
@@ -3117,6 +3208,51 @@ app.get('/api/attachments/:id/file', async (c) => {
   return new Response(bytes, { headers });
 });
 
+/**
+ * The human half of the check.
+ *
+ * The Worker already read the bytes; what it cannot judge is whether this is the
+ * *right* drawing. That belongs to the team the file is handed to: the
+ * department of the step the order is sitting on. Admin and Manager can also
+ * rule, because somebody has to be able to clear a jam.
+ */
+app.post('/api/attachments/:id/review', async (c) => {
+  const u: User = c.get('user');
+  const caps = c.get('caps') as Record<string, boolean>;
+  const row = await getAttachment(c.env.DB, c.req.param('id'));
+  if (!row) return c.json({ error: 'not_found' }, 404);
+
+  const body = await jsonBody(c);
+  const verdict = body.ok === false || body.verdict === 'rejected' ? 'rejected' : 'approved';
+  const note = str(body.note, 300);
+
+  const nextDept = row.order_id ? await nextDeptForOrder(c.env.DB, row.order_id) : null;
+  const inDept = !!nextDept && departmentOf(u) === nextDept;
+  if (!caps.approve && !inDept) {
+    return c.json(
+      {
+        error: 'not_your_call',
+        message: nextDept
+          ? `This file is checked by ${nextDept}, or by an Admin.`
+          : 'Only an Admin or Manager can check this file.',
+      },
+      403,
+    );
+  }
+
+  await reviewAttachment(c.env.DB, row.id, verdict, u.sub, u.name || u.email || '', note);
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'attachment', row.order_id || row.customer_id,
+    verdict === 'approved' ? 'file_approved' : 'file_rejected',
+    `${row.filename} ${verdict === 'approved' ? 'checked and accepted' : 'checked and rejected'}${note ? ' — ' + note : ''}`);
+  const rows = await listAttachments(c.env.DB, row.order_id ? { orderId: row.order_id } : { customerId: row.customer_id || '' });
+  return c.json({
+    ok: true,
+    verdict,
+    attachments: await withReviewRights(c.env.DB, rows, u, caps),
+    ...await receipt(c),
+  });
+});
+
 app.delete('/api/attachments/:id', async (c) => {
   const u: User = c.get('user');
   const caps = c.get('caps') as Record<string, boolean>;
@@ -3131,9 +3267,10 @@ app.delete('/api/attachments/:id', async (c) => {
   await deleteAttachment(c.env.DB, row.id);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'attachment', row.order_id || row.customer_id, 'delete',
     `${row.filename} removed`);
+  const left = await listAttachments(c.env.DB, row.order_id ? { orderId: row.order_id } : { customerId: row.customer_id || '' });
   return c.json({
     ok: true,
-    attachments: await listAttachments(c.env.DB, row.order_id ? { orderId: row.order_id } : { customerId: row.customer_id || '' }),
+    attachments: await withReviewRights(c.env.DB, left, u, c.get('caps') as Record<string, boolean>),
     ...await receipt(c),
   });
 });

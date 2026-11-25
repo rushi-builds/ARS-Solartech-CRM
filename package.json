@@ -31,7 +31,10 @@
     "smoke:theme": "node scripts/smoke-theme.mjs",
     "smoke:stage-rows": "node scripts/smoke-stage-rows.mjs",
     "smoke:person-access": "node scripts/smoke-person-access.mjs",
-    "smoke:logo-responsive": "node scripts/smoke-logo-responsive.mjs"
+    "smoke:logo-responsive": "node scripts/smoke-logo-responsive.mjs",
+    "smoke:snappy-save": "node scripts/smoke-snappy-save.mjs",
+    "smoke:wrong-save": "node scripts/smoke-wrong-save.mjs",
+    "smoke:file-check": "node scripts/smoke-file-check.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"

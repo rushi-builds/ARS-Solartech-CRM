@@ -93,7 +93,7 @@ function closePanels() {
 const SYNC = {
   token: null,        // last revision the screen is known to match
   seq: null,          // newest event id the screen is known to have
-  pollMs: 20000,      // at-rest poll interval (hidden tab: no polling at all)
+  pollMs: 7000,       // at-rest poll interval (hidden tab: no polling at all)
   busyUntil: 0,       // quiet window after our own mutation
   pending: false,     // a change was found while we were busy
   inflight: false,
@@ -271,7 +271,7 @@ async function syncPull() {
       SYNC.lastSync = Date.now();
       SYNC.lastError = null;
       SYNC.failures = 0;
-      SYNC.pollMs = pollInterval(20000);
+      SYNC.pollMs = pollInterval(SYNC_BASE_MS);
       render();
     }
     SYNC.pending = false;
@@ -281,7 +281,7 @@ async function syncPull() {
     // up. Say so, and retry on a slowing backoff rather than in a tight loop.
     SYNC.lastError = e.message || 'Could not refresh';
     SYNC.failures = (SYNC.failures || 0) + 1;
-    SYNC.pollMs = Math.min(120000, 20000 * Math.pow(1.6, SYNC.failures));
+    SYNC.pollMs = Math.min(120000, SYNC_BASE_MS * Math.pow(1.6, SYNC.failures));
   } finally {
     // A pull that was abandoned has already handed the slot to its successor;
     // clearing it here would let a third one start on top of the live one.
@@ -337,7 +337,7 @@ async function syncTick() {
     if (e.status === 401) { clearCache(); stopSync(); showGate(); return; }
     SYNC.lastError = e.message || 'offline';
     SYNC.failures = (SYNC.failures || 0) + 1;
-    SYNC.pollMs = Math.min(120000, 20000 * Math.pow(1.6, SYNC.failures));
+    SYNC.pollMs = Math.min(120000, SYNC_BASE_MS * Math.pow(1.6, SYNC.failures));
     syncPaint();
   }
 }
@@ -378,10 +378,16 @@ function startSync() {
 }
 
 /**
- * With a live socket open the poll is a safety net, not the mechanism: it stays
- * because a dropped frame must cost latency rather than correctness, but it can
- * afford to be slower than the 20s it needed when it was the only path.
+ * How often an idle tab asks "anything new?".
+ *
+ * With a live socket open the poll is only a safety net, so a minute is plenty.
+ * Without it the poll *is* the channel, and 20s is what made a change look like
+ * it needed a refresh: the other person's screen could sit a third of a minute
+ * behind. Seven seconds is the compromise — a delta with nothing to report is
+ * one indexed read, and the tab only polls while it is actually being looked at.
  */
+const SYNC_BASE_MS = 7000;
+
 function pollInterval(base) {
   return LIVE.state === 'open' ? Math.max(base, 60000) : base;
 }
@@ -602,6 +608,9 @@ const ICONS = {
   send: '<path d="M21.5 3.5L2.8 10.4c-.8.3-.8 1.4 0 1.7l6.1 2.1 2.1 6.1c.3.8 1.4.8 1.7 0z"/><path d="M8.9 12.2L21.5 3.5"/>',
   // A tick inside a circle: the "Mark done" button on a stage row.
   check: '<circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/>',
+  // Show / hide what is being typed in a password field.
+  eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.7"/>',
+  eyeOff: '<path d="M4 4l16 16"/><path d="M9.5 5.8A9.9 9.9 0 0 1 12 5.5c6.4 0 10 6.5 10 6.5a17 17 0 0 1-3.4 4.2"/><path d="M6.3 8.1A17 17 0 0 0 2 12s3.6 6.5 10 6.5c1.2 0 2.3-.2 3.3-.6"/><path d="M10.1 10.3a2.7 2.7 0 0 0 3.7 3.7"/>',
 };
 const MISSING_ICON = '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M10 10a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5"/><path d="M12 16.4h.01"/>';
 const icon = (name) => {
@@ -648,22 +657,64 @@ const VIEWS = {
  * snapshot stapled to every write. If the follow-up fails the caller still has
  * its receipt, and the sync loop picks the change up on the next tick.
  */
+/**
+ * Repaint on the next frame instead of now.
+ *
+ * Used by the late half of a write refresh: the dialog and its toast must not
+ * wait for a delta, but when that delta does land the screen still has to show
+ * it. Coalesced, because several writes in a row should cost one repaint.
+ */
+let renderQueued = 0;
+function renderSoon() {
+  if (renderQueued) return;
+  renderQueued = setTimeout(() => {
+    renderQueued = 0;
+    try { render(); } catch (e) { /* one bad frame must not stop the loop */ }
+  }, 24);
+}
+
+/**
+ * Read the rows our own write moved, without holding the screen on it.
+ *
+ * This used to be awaited outright, and the delta call has a 15s ceiling — so
+ * one slow read made a save look like it had hung, and the person refreshed the
+ * page to find out whether it had worked. Now the write itself is the thing we
+ * wait for: if the delta lands inside the budget the screen is already correct
+ * when the caller repaints (no flicker, the select keeps the value just saved);
+ * if it lands later, it repaints itself. A slow read costs freshness, never a
+ * stuck dialog.
+ */
+async function refreshAfterWrite(budgetMs = 450) {
+  const work = (async () => {
+    try {
+      const delta = await syncFetchDelta();
+      if (!delta) return;
+      // This is our own write, so the rows belong on the screen even if the
+      // dialog that made them is still open: the data is applied straight away
+      // and only the repaint waits for the dialog to close (the handler
+      // repaints the moment it does). The old rule — "never repaint under
+      // someone's hands" — is about background pulls arriving while a person is
+      // typing, not about the answer to what they just pressed.
+      applyDelta(delta);
+      SYNC.applySeq = (SYNC.applySeq || 0) + 1;
+      saveCache();
+      const modalOpen = !!($('#modal') && $('#modal').classList.contains('open'));
+      if (!modalOpen) renderSoon();
+    } catch (e) {
+      // Never turn a successful write into an error because the refresh failed.
+      SYNC.lastError = e.message || 'Could not refresh';
+      SYNC.pending = true;
+    }
+  })();
+  await Promise.race([work, new Promise((r) => setTimeout(r, budgetMs))]);
+}
+
 async function apiWithDelta(path, method, body, opts = {}) {
   const receipt = await api(path, method, body, opts);
   // No workspace to patch yet (sign-in): the caller renders the snapshot.
   if (!S.d || !receipt || receipt.snapshot || receipt.note === 'full') return receipt;
   if (method === 'GET' || method === 'DELETE' && !receipt.revision) return receipt;
-  try {
-    const delta = await syncFetchDelta();
-    if (delta) {
-      applyDelta(delta);
-      syncMark(delta.revision, delta.seq);
-    }
-  } catch (e) {
-    // Never turn a successful write into an error because the refresh failed.
-    SYNC.lastError = e.message || 'Could not refresh';
-    SYNC.pending = true;
-  }
+  await refreshAfterWrite();
   return receipt;
 }
 
@@ -747,18 +798,63 @@ async function api(path, method = 'GET', body, opts = {}) {
   return data;
 }
 
-function toast(msg, kind = '') {
+/**
+ * The pop-up after an action: "Saved", or why it failed.
+ *
+ * A bare sentence in a corner is easy to miss — and a save that looked like it
+ * did nothing is exactly what sent people to the refresh button. So it carries a
+ * mark, a word for what happened, and its own dismiss button; a failure stays put
+ * for longer than a success, because that is the one worth reading.
+ */
+function toast(msg, kind = '', label = '') {
   const host = $('#toasts');
+  if (!host) return;
   const el = document.createElement('div');
   el.className = 'toast ' + kind;
-  el.textContent = msg;
+  el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
+  const mark = kind === 'ok' ? '✓' : kind === 'err' ? '!' : kind === 'warn' ? '…' : 'i';
+  const word = label || (kind === 'ok' ? 'Saved' : kind === 'err' ? 'Failed' : '');
+  el.innerHTML = `<span class="toast-mark">${mark}</span>
+    <span class="toast-body">${word ? `<b>${word}</b>` : ''}<span>${esc(msg)}</span></span>
+    <button type="button" class="toast-x" aria-label="Dismiss">×</button>`;
   host.appendChild(el);
-  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; }, 3600);
-  setTimeout(() => el.remove(), 4000);
+  const kill = () => { try { el.remove(); } catch { /* already gone */ } };
+  const x = el.querySelector('.toast-x');
+  if (x) x.addEventListener('click', kill);
+  const ms = kind === 'err' ? 6500 : 3600;
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; }, ms);
+  setTimeout(kill, ms + 400);
 }
 
 function cap(action) {
   return !!(S.d && S.d.capabilities && S.d.capabilities[action]);
+}
+
+/**
+ * The activity log answers "who did what" for the whole company, so it is the
+ * owner's and the admins' screen — not a menu item for everyone. The Worker
+ * applies the same rule to the endpoint and to the snapshot; this only decides
+ * what is drawn, so a hand-typed `#/activity` meets a redirect instead of an
+ * empty table.
+ */
+function canSeeActivity() {
+  const me = (S.d && S.d.me) || null;
+  return !!me && me.active !== 0 && (me.role === 'owner' || me.role === 'admin');
+}
+
+/**
+ * Put a user row we were just handed into the local copy.
+ *
+ * A role, department or enabled/disabled change used to reach this screen only
+ * through the next read, which is why the table looked like it had not saved
+ * until the page was reloaded. The write already knows the new row, so use it.
+ */
+function patchUserLocal(row) {
+  if (!row || !row.sub || !S.d || !Array.isArray(S.d.users)) return;
+  const i = S.d.users.findIndex((u) => u.sub === row.sub);
+  if (i >= 0) S.d.users[i] = { ...S.d.users[i], ...row };
+  else S.d.users.push(row);
+  if (S.d.me && S.d.me.sub === row.sub) S.d.me = { ...S.d.me, ...row };
 }
 
 function apply(payload) {
@@ -770,6 +866,10 @@ function apply(payload) {
   // "Save planning settings" would push that stale notify back up and silently
   // turn the mail channel off again.
   else if (snap && snap.settings) { S.d = S.d || {}; S.d.settings = snap.settings; saveCache(); }
+  // The cached snapshot in this browser may hold a trail from an account that
+  // was an admin. Drop it for anyone who is not, so the log cannot survive a
+  // role change inside localStorage.
+  if (S.d && S.d.me && !canSeeActivity()) S.d.activity = [];
   // Any full snapshot is newer than a poll that is still in flight.
   SYNC.applySeq += 1;
   // The payload just told us where the server is, so the next check does not
@@ -1085,6 +1185,14 @@ function wireAuthForms() {
    ══════════════════════════════════════════════════════════════ */
 function render() {
   if (!S.d) return;
+  // The hash is read before the snapshot arrives (the shell paints first), so a
+  // hand-typed #/activity has to be turned away here as well, once we know who
+  // is signed in.
+  if (S.view === 'activity' && !canSeeActivity()) {
+    S.view = 'dashboard';
+    if (location.hash && location.hash !== '#/dashboard') history.replaceState(null, '', '#/dashboard');
+    toast('The activity log is for the owner and admins', 'warn', 'Not for you');
+  }
   const me = S.d.me;
   const who = me.name || me.email || 'Signed in';
   const role = `${roleLabel(me.role)}${me.dept ? ' · ' + me.dept : ''}`;
@@ -1102,6 +1210,11 @@ function render() {
   paintToday();
   const canUsers = cap('users') || cap('settings');
   $('#menuUsers').hidden = !canUsers;
+  // The two "Activity log" links live in index.html (the account menu and the
+  // notifications footer), so they are hidden here rather than deleted — an id
+  // on each would be two more ids to keep in step with the markup.
+  const audit = canSeeActivity();
+  $$('a[href="#/activity"]').forEach((a) => { a.hidden = !audit; });
   $('#menuSettings').hidden = !cap('settings') && !cap('users');
   const menuAccess = $('#menuAccess');
   if (menuAccess) menuAccess.hidden = cap('users');
@@ -1330,7 +1443,7 @@ function renderNav() {
     { sep: 'Administration' },
     { id: 'users', hide: !cap('users') && !cap('settings') },
     { id: 'settings', hide: !cap('settings') && !cap('users') },
-    { id: 'activity' },
+    { id: 'activity', hide: !canSeeActivity() },
     { id: 'sessions' },
   ];
   $('#nav').innerHTML = items.map((it) => {
@@ -1742,23 +1855,102 @@ const FILE_ICON = (name, mime) => {
   return 'FILE';
 };
 
+/* How a file is doing, in three states — and each one names who is next.
+ *
+ * `verified` is the machine's word: the Worker read the bytes and they match the
+ * name, so the file is real, safe to keep and safe to open. It is not the same
+ * as "this is the right drawing", which only a person can say. So an uploaded
+ * file sits in amber until someone in the department the order is waiting on
+ * accepts it (or an Admin does).
+ */
+function fileState(f) {
+  const s = f.status || 'verified';
+  const on = f.reviewed_at ? String(f.reviewed_at).slice(0, 10) : '';
+  const who = f.reviewed_name || 'a team member';
+  if (s === 'approved') {
+    return { tone: 'green', label: 'Accepted', line: `Accepted by ${who}${on ? ' · ' + on : ''}` };
+  }
+  if (s === 'rejected') {
+    return {
+      tone: 'red',
+      label: 'Rejected',
+      line: `${f.review_note || 'Not the right file'} — ${who}${on ? ' · ' + on : ''}`,
+    };
+  }
+  return {
+    tone: 'amber',
+    label: 'Check pending',
+    line: f.checker
+      ? `The file itself is fine — ${f.checker} still has to accept it`
+      : 'The file itself is fine — a team member still has to accept it',
+  };
+}
+
 function attachmentsHtml(orderId) {
   if (S.files.orderId !== orderId) {
     if (!S.files.loading) loadAttachments(orderId);
     return '<div class="empty" style="padding:12px">Loading files…</div>';
   }
   const rows = S.files.rows || [];
-  if (!rows.length) return '<div class="empty" style="padding:12px">No files yet. Attach the PO, a drawing or a site photo.</div>';
-  return `<div class="file-list">${rows.map((f) => `
-    <div class="file-row">
+  const wait = S.files.pending && S.files.pending.orderId === orderId ? S.files.pending : null;
+  // While the bytes are in flight the row is visible and orange, so nobody is
+  // left wondering whether the click landed.
+  const pendingRow = wait
+    ? `<div class="file-row pending">
+         <span class="file-kind">…</span>
+         <div class="file-main">
+           <b>${esc(wait.name)}</b>
+           <small>The system is checking the file before it is kept.</small>
+         </div>
+         <span class="badge amber">Checking</span>
+       </div>`
+    : '';
+  if (!rows.length) {
+    return (
+      (pendingRow || '') +
+      '<div class="empty" style="padding:12px">No files yet. Attach the PO, a drawing or a site photo.</div>'
+    );
+  }
+  const list = rows.map((f) => {
+    const st = fileState(f);
+    return `
+    <div class="file-row${st.tone === 'red' ? ' refused' : ''}">
       <span class="file-kind">${esc(FILE_ICON(f.filename, f.mime))}</span>
       <div class="file-main">
         <b>${esc(f.filename)}</b>
         <small>${fmtBytes(f.size)} · ${esc(f.uploaded_name || 'Someone')} · ${esc(String(f.created_at).slice(0, 10))}</small>
+        <div class="file-check">
+          <span class="badge ${st.tone}">${esc(st.label)}</span>
+          <small>${esc(st.line)}</small>
+        </div>
       </div>
-      <a class="btn ghost small" href="/api/attachments/${esc(f.id)}/file" download>Download</a>
-      <button class="icon-btn" data-act="del-file" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="Remove">×</button>
-    </div>`).join('')}</div>`;
+      <div class="file-acts">
+        ${f.can_review
+          ? `<button class="btn ghost small" data-act="file-ok" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="This is the right file">Looks right</button>
+             <button class="btn ghost small" data-act="file-no" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="Ask for the correct file">Reject</button>`
+          : ''}
+        <a class="btn ghost small" href="/api/attachments/${esc(f.id)}/file" download>Download</a>
+        <button class="icon-btn" data-act="del-file" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="Remove">×</button>
+      </div>
+    </div>`;
+  }).join('');
+  return `<div class="file-list">${pendingRow}${list}</div>`;
+}
+
+/**
+ * Put a new list on screen without a second request.
+ * The upload and review endpoints both answer with the whole list, already
+ * carrying `can_review` per row, so the buttons a person sees are the ones the
+ * server will honour.
+ */
+function paintFiles(orderId, rows) {
+  if (!orderId) return;
+  if (S.files.orderId !== orderId) S.files.rows = [];
+  S.files.orderId = orderId;
+  if (rows) S.files.rows = rows;
+  S.files.loading = false;
+  const host = document.querySelector(`[data-files="${orderId}"]`);
+  if (host) host.innerHTML = attachmentsHtml(orderId);
 }
 
 async function loadAttachments(orderId) {
@@ -1785,15 +1977,25 @@ async function uploadFile(orderId, file, kind) {
   fd.append('file', file);
   fd.append('order_id', orderId);
   if (kind) fd.append('kind', kind);
-  // No Content-Type header: the browser must set the multipart boundary.
-  const res = await fetch('/api/attachments', { method: 'POST', body: fd, credentials: 'same-origin' });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.message || 'Upload failed');
-  S.files.orderId = orderId;
-  S.files.rows = body.attachments || [];
-  S.files.loading = false;
-  const host = document.querySelector(`[data-files="${orderId}"]`);
-  if (host) host.innerHTML = attachmentsHtml(orderId);
+  // Show the row before the request leaves: the check is on the server, and a
+  // file that is being read byte by byte deserves a visible state, not a toast
+  // that fades while nothing has happened yet.
+  S.files.pending = { orderId, name: file.name };
+  paintFiles(orderId);
+  let res;
+  let body = {};
+  try {
+    // No Content-Type header: the browser must set the multipart boundary.
+    res = await fetch('/api/attachments', { method: 'POST', body: fd, credentials: 'same-origin' });
+    body = await res.json().catch(() => ({}));
+  } finally {
+    S.files.pending = null;
+  }
+  if (!res || !res.ok) {
+    paintFiles(orderId);
+    throw new Error(body.message || 'Upload failed');
+  }
+  paintFiles(orderId, body.attachments || []);
   if (body.snapshot) apply(body.snapshot);
   return body;
 }
@@ -1959,10 +2161,12 @@ function openDrawer(id, silent) {
     <div class="card tight" style="margin-bottom:14px">
       <div class="card-head" style="margin-bottom:10px">
         <div class="lead"><span class="head-ico grey">${icon('file')}</span>
-          <div><p class="h-eyebrow">Documents</p><h3>Files</h3></div></div>
-        <label class="btn ghost small" style="cursor:pointer">
+          <div><p class="h-eyebrow">Documents</p><h3>Files</h3>
+            <small class="sub-line">Drawings, PDFs, photos or sheets — each one is checked before it is kept</small></div></div>
+        <label class="btn ghost small" style="cursor:pointer" title="Drawings, PDFs, photos, sheets or a zip">
           + Attach
-          <input type="file" data-file-input="${esc(o.id)}" hidden />
+          <input type="file" data-file-input="${esc(o.id)}" hidden
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.heic,.dwg,.dxf,.stp,.step,.igs,.iges,.xlsx,.xls,.csv,.ods,.docx,.doc,.odt,.txt,.rtf,.zip,.rar,.7z" />
         </label>
       </div>
       <div data-files="${esc(o.id)}">${attachmentsHtml(o.id)}</div>
@@ -2091,6 +2295,30 @@ async function loadNotes(orderId) {
   if (count) count.textContent = S.notes.rows ? S.notes.rows.length || '' : '';
 }
 
+/**
+ * The date picked on a stage row, kept outside the DOM.
+ *
+ * The row is rebuilt by every poll (now every 7s), and the markup always wrote
+ * "today" into the field — so a date chosen for a step was silently put back to
+ * today a few seconds later, and "Mark done" then saved the wrong day. The pick
+ * lives here until the write goes through.
+ */
+const STAGE_DATE = new Map();
+
+function stageDateKey(orderId, stage) {
+  return `${orderId}\u0000${stage}`;
+}
+
+function stageDateFor(orderId, stage) {
+  return STAGE_DATE.get(stageDateKey(orderId, stage)) || S.d.today || '';
+}
+
+function rememberStageDate(orderId, stage, value) {
+  if (!orderId || !stage) return;
+  if (!value) STAGE_DATE.delete(stageDateKey(orderId, stage));
+  else STAGE_DATE.set(stageDateKey(orderId, stage), value);
+}
+
 /** "03 Dec 26" — the plan line keeps a two-digit day so dates line up. */
 function planTxt(d) {
   const f = fmt(d);
@@ -2129,7 +2357,7 @@ function stageRowHtml(o, m, plan) {
                   </select>`
                : (asg.name ? `<span class="sub-line">${esc(asg.name)}</span>` : `<span class="sub-line">${esc(m.dept)} only</span>`)}
              ${canDo
-               ? `<input type="date" class="stage-date-in" data-stage-input="${m.key}" value="${esc(S.d.today || '')}" title="Date this step was finished" aria-label="Date this step was finished" />
+               ? `<input type="date" class="stage-date-in" data-stage-input="${m.key}" data-stage-order="${esc(o.id)}" value="${esc(stageDateFor(o.id, m.key))}" title="Date this step was finished" aria-label="Date this step was finished" />
                   <button class="btn small" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}"><span class="btn-ico">${icon('check')}</span>Mark done</button>`
                 : asg.name ? `<span class="sub-line">${esc(asg.name)} marks it</span>` : ''}
       </div>`}
@@ -2424,10 +2652,7 @@ function viewUsers() {
               <td class="num">
                 ${canManage
                   ? `<div class="inline" style="justify-content:flex-end">
-                       ${u.dept_admin || !SUPER_ADMIN_DEPT.test(String(u.dept || '').trim())
-                         ? `<button class="btn ghost small" data-act="toggle-dept-admin" data-id="${esc(u.sub)}" data-active="${u.dept_admin ? 1 : 0}" ${u.dept ? '' : 'disabled title="Set a department first"'}>${u.dept_admin ? 'Remove dept admin' : 'Dept super admin'}</button>`
-                         : '<span class="sub-line" title="Advanced Settings is on because the department is Super Admin">Super Admin dept</span>'}
-                       <button class="btn ghost small" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Password</button>
+                       <button class="btn ghost small" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Change password</button>
                        <button class="btn small ${u.active ? 'ghost' : 'danger'}" data-act="toggle-user" data-id="${esc(u.sub)}" data-active="${u.active}">${u.active ? 'Disable' : 'Enable'}</button>
                      </div>`
                   : '<span class="sub-line">—</span>'}
@@ -3377,6 +3602,7 @@ function numField(label, name, value, enabled, step) {
 /* ── activity ──────────────────────────────────────────────── */
 async function loadActivity(append = false) {
   const A = S.activity;
+  if (!canSeeActivity()) { A.rows = []; return; }
   if (A.loading) return;
   A.loading = true;
   try {
@@ -3618,11 +3844,23 @@ function modal(opts) {
   });
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
+    // A second click while the first is still in flight used to post twice.
+    // The server owns the order id, so "Create order" pressed twice really did
+    // make two orders. One submit at a time, and the button says so.
+    if (form.dataset.busy === '1') return;
     const data = Object.fromEntries(new FormData(form).entries());
+    const btn = form.querySelector('button[type="submit"]');
+    const label = btn ? btn.textContent : '';
+    form.dataset.busy = '1';
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
     try {
       await opts.onSubmit(data, form);
     } catch (err) {
       toast(err.message || 'Something went wrong', 'err');
+    } finally {
+      // The dialog may already be gone on success, so guard the button too.
+      form.dataset.busy = '';
+      if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = label; }
     }
   });
 }
@@ -3654,7 +3892,10 @@ function pwScore(pw) {
 /** A password input with a live strength bar underneath. */
 function pwField(label, name, extra = '') {
   return `<label class="field"><span>${esc(label)}</span>
-    <input name="${name}" type="password" autocomplete="new-password" data-pw-meter="${name}" ${extra} />
+    <span class="pw-wrap">
+      <input name="${name}" type="password" autocomplete="new-password" data-pw-meter="${name}" ${extra} />
+      <button type="button" class="pw-eye" data-act="pw-eye" title="View password" aria-label="View password">${icon('eye')}</button>
+    </span>
     <div class="pw-meter" data-pw-bar="${name}" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     <small class="pw-hint" data-pw-hint="${name}">At least 8 characters</small>
   </label>`;
@@ -3728,7 +3969,7 @@ function orderModal(existing) {
         apply(res);
         closeModal();
         render();
-        toast(existing ? 'Order updated' : `Order ${res.id || ''} created`, 'ok');
+        toast(existing ? `Order ${o.id} updated` : `Order ${res.id || ''} created`, 'ok');
       } catch (e) {
         // Put the row back exactly as it was, so nothing on screen lies.
         if (preview) preview.rollback();
@@ -3830,10 +4071,11 @@ function addUserModal() {
       const dept = data.dept === '__custom__' ? String(data.dept_custom || '').trim() : data.dept;
       if (!role) throw new Error('Type a role name');
       const res = await apiWithDelta('/api/users', 'POST', { ...data, role, dept });
+      patchUserLocal(res.user);
       apply(res);
       closeModal();
       render();
-      toast('Account created', 'ok');
+      toast(`${res.user?.name || data.email} added as ${roleLabel(role)}`, 'ok');
     },
   });
 }
@@ -4034,20 +4276,21 @@ function requestAccessModal() {
 
 function resetPasswordModal(sub, name) {
   const body = `<div class="form-grid">
-    ${pwField('New password', 'password', 'required minlength="8" autocomplete="new-password"')}
-  </div>`;
+    ${pwField('Change password', 'password', 'required minlength="8" autocomplete="new-password" autofocus')}
+  </div>
+  <p class="sub-line" style="margin-top:10px">Type the new password for <strong>${esc(name)}</strong>. Use the eye to read it back before you save, so you can hand over exactly what you typed. Their other devices are signed out, so the change takes effect everywhere.</p>`;
   modal({
-    title: `Reset password — ${name}`,
-    sub: 'Tell them the new password. Their other devices are signed out so the change actually takes effect.',
+    title: `Change password — ${name}`,
+    sub: 'Pick a new password, view it with the eye, then save.',
     body,
-    submit: 'Set password',
+    submit: 'Save password',
     async onSubmit(data) {
       if (!data.password || data.password.length < 8) throw new Error('Password must be at least 8 characters');
       const res = await apiWithDelta('/api/users/' + encodeURIComponent(sub), 'PATCH', { password: data.password });
       apply(res);
       closeModal();
       render();
-      toast('Password updated and old sessions signed out', 'ok');
+      toast('Password changed — their other devices are signed out', 'ok');
     },
   });
 }
@@ -4370,6 +4613,41 @@ const ACTIONS = {
       toast('File removed', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
+  'file-ok': async (el) => {
+    const order = el.dataset.order;
+    el.disabled = true;
+    try {
+      const res = await apiWithDelta('/api/attachments/' + encodeURIComponent(el.dataset.id) + '/review', 'POST', { verdict: 'approved' });
+      paintFiles(order, res.attachments || []);
+      apply(res.snapshot);
+      toast('File accepted — the team can use it', 'ok', 'Checked');
+    } catch (e) {
+      el.disabled = false;
+      toast(e.message, 'err');
+    }
+  },
+  'file-no': (el) => {
+    const order = el.dataset.order;
+    const id = el.dataset.id;
+    modal({
+      title: 'Reject this file',
+      sub: 'Say what is wrong, so the uploader knows what to send instead.',
+      submit: 'Reject file',
+      body: `<label class="field"><span>Reason</span>
+        <input name="note" maxlength="120" placeholder="Wrong drawing / old revision / cut-off page 2…" required />
+      </label>`,
+      onSubmit: async (data) => {
+        const res = await apiWithDelta('/api/attachments/' + encodeURIComponent(id) + '/review', 'POST', {
+          verdict: 'rejected',
+          note: data.note,
+        });
+        closeModal();
+        paintFiles(order, res.attachments || []);
+        apply(res.snapshot);
+        toast('File rejected — it stays on the order, marked rejected', 'warn', 'Rejected');
+      },
+    });
+  },
   'palette-open': () => paletteOpen(),
   'palette-close': () => paletteClose(),
   'print': () => window.print(),
@@ -4487,13 +4765,18 @@ const ACTIONS = {
     const id = el.dataset.id;
     const stage = el.dataset.stage;
     const input = $(`[data-stage-input="${stage}"]`, $('#drawer'));
-    const date = input ? input.value : S.d.today;
+    // An empty date is "no date", which the API reads as *reopen this step*.
+    // Clicking "Mark done" with the field cleared must never undo the work, so
+    // an empty field means today.
+    const date = (input && input.value) ? input.value : S.d.today;
     el.disabled = true;
     const preview = optimistic(() => { previewStage(id, stage, date); });
     try {
       const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/${stage}`, 'POST', { date });
       preview.commit();
-      apply(res); render(); toast('Stage updated', 'ok');
+      rememberStageDate(id, stage, null);
+      apply(res); render();
+      toast(`Stage marked done on ${fmt(date)}`, 'ok');
     } catch (e) { preview.rollback(); toast(e.message, 'err'); el.disabled = false; }
   },
   'stage-clear': async (el) => {
@@ -4519,7 +4802,7 @@ const ACTIONS = {
     const active = el.dataset.active === '1';
     try {
       const res = await apiWithDelta('/api/users/' + encodeURIComponent(el.dataset.id), 'PATCH', { active: active ? 0 : 1 });
-      apply(res); render(); toast(active ? 'Account disabled' : 'Account enabled', 'ok');
+      patchUserLocal(res.user); apply(res); render(); toast(active ? 'Account disabled' : 'Account enabled', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
   'toggle-dept-admin': async (el) => {
@@ -4920,6 +5203,19 @@ const ACTIONS = {
   'close-panels': () => closePanels(),
   'add-user': () => addUserModal(),
   'reset-password': (el) => resetPasswordModal(el.dataset.id, el.dataset.name || 'user'),
+  // The eye next to a password field. One button, two states: type what you
+  // meant to type, and put it back before someone walking past reads it.
+  'pw-eye': (el) => {
+    const input = el.parentElement && el.parentElement.querySelector('input');
+    if (!input) return;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    el.innerHTML = icon(show ? 'eyeOff' : 'eye');
+    el.title = show ? 'Hide password' : 'View password';
+    el.setAttribute('aria-label', el.title);
+    el.classList.toggle('on', show);
+    try { input.focus({ preventScroll: true }); } catch { input.focus(); }
+  },
   signout: async () => {
     stopSync();
     try { await api('/api/auth/logout', 'POST'); } catch { /* ignore */ }
@@ -5032,7 +5328,7 @@ document.addEventListener('change', async (ev) => {
         if (pw === expected) {
           try {
             const res = await apiWithDelta('/api/users/' + encodeURIComponent(roleSel.dataset.userRole), 'PATCH', { role: newRole });
-            apply(res); render(); toast('Role updated', 'ok'); return;
+            patchUserLocal(res.user); apply(res); render(); toast('Role updated', 'ok'); return;
           } catch (e) { toast(e.message, 'err'); apply(await api('/api/bootstrap')); render(); roleSel.value = current; return; }
         }
         if (attempt === 3) { toast('Wrong password', 'err'); roleSel.value = current; }
@@ -5042,7 +5338,7 @@ document.addEventListener('change', async (ev) => {
     }
     try {
       const res = await apiWithDelta('/api/users/' + encodeURIComponent(roleSel.dataset.userRole), 'PATCH', { role: newRole });
-      apply(res); render(); toast('Role updated', 'ok');
+      patchUserLocal(res.user); apply(res); render(); toast('Role updated', 'ok');
     } catch (e) { toast(e.message, 'err'); apply(await api('/api/bootstrap')); render(); }
     return;
   }
@@ -5057,7 +5353,7 @@ document.addEventListener('change', async (ev) => {
     }
     try {
       const res = await apiWithDelta('/api/users/' + encodeURIComponent(deptSel.dataset.userDept), 'PATCH', { dept: deptSel.value || null });
-      apply(res); render(); toast('Department updated', 'ok');
+      patchUserLocal(res.user); apply(res); render(); toast('Department updated', 'ok');
     } catch (e) { toast(e.message, 'err'); apply(await api('/api/bootstrap')); render(); }
   }
 });
@@ -5067,6 +5363,11 @@ document.addEventListener('change', async (ev) => {
  * save instead of a stale label that only catches up after a reload. */
 document.addEventListener('change', (ev) => {
   const t = ev.target;
+  // Remember the date picked on a stage row, so the next repaint (a poll, a
+  // toast, anything) does not put it back to today under the pointer.
+  if (t.getAttribute && t.getAttribute('data-stage-input')) {
+    rememberStageDate(t.getAttribute('data-stage-order'), t.getAttribute('data-stage-input'), t.value);
+  }
   if (t.getAttribute && t.getAttribute('data-mail-person')) {
     refreshMailPeopleCount();
   }
@@ -5130,20 +5431,22 @@ document.addEventListener('change', async (ev) => {
     const orderId = input.dataset.fileInput;
     const file = input.files && input.files[0];
     if (!file) return;
+    input.value = '';
     const limit = S.files.maxBytes || 1048576;
     if (file.size > limit) {
       toast(`That file is ${fmtBytes(file.size)} — the limit is ${fmtBytes(limit)}${S.files.storage === 'd1' ? ' without a storage bucket bound' : ''}`, 'err');
-      input.value = '';
       return;
     }
-    toast(`Uploading ${file.name}…`, 'ok');
+    // Orange while the Worker is reading the bytes, green once it has kept them.
+    toast(`The system is checking ${file.name}…`, 'warn', 'Checking');
     try {
-      await uploadFile(orderId, file);
-      toast('File attached', 'ok');
+      const body = await uploadFile(orderId, file);
+      const who = body && body.checker ? `${body.checker} will check it` : 'a team member will check it';
+      const design = ['IMG', 'DWG', 'PDF'].includes(FILE_ICON(file.name, file.type));
+      toast(`${design ? 'Design uploaded successfully' : 'File uploaded successfully'} — ${who}`, 'ok', 'Uploaded');
     } catch (e) {
-      toast(e.message || 'Upload failed', 'err');
+      toast(`${file.name} was not attached — ${e.message || 'try again'}`, 'err', 'Refused');
     }
-    input.value = '';
     return;
   }
   if (ev.target.id === 'auditEntity') {
@@ -5224,7 +5527,16 @@ document.addEventListener('visibilitychange', () => {
 
 function routeFromHash() {
   const h = (location.hash || '').replace(/^#\/?/, '').replace(/\/.*$/, '');
-  S.view = VIEWS[h] ? h : 'dashboard';
+  const want = VIEWS[h] ? h : 'dashboard';
+  if (want === 'activity' && S.d && !canSeeActivity()) {
+    S.view = 'dashboard';
+    if (location.hash && location.hash !== '#/dashboard') {
+      history.replaceState(null, '', '#/dashboard');
+      toast('The activity log is for the owner and admins', 'warn', 'Not for you');
+    }
+    return;
+  }
+  S.view = want;
 }
 
 window.addEventListener('hashchange', () => {
