@@ -184,6 +184,33 @@ carrying it. **Nothing is lost or broken** — the top bar says `auto` instead o
 
 That is the whole test. It is not a gate on anything else.
 
+## Caching: nothing needs to be disabled, and one thing must not be
+
+"Do the changes show?" is not a caching problem in this app, and the fix for it
+is not a `_headers` file. Three facts cover it:
+
+1. `index.html` is served `Cache-Control: no-cache`, so a browser always
+   revalidates it. A stale `index.html` is the only way an old app can be
+   loaded, and it cannot happen.
+2. `app.js` and `styles.css` are requested with `?v=<sha256 of the file>`, and
+   `build.mjs` rewrites both hashes on every build. A new build is a **different
+   URL**, so the year-long cache on the old one is irrelevant — it can never be
+   served in place of the new one.
+3. `npm run verify:deploy` compares the live fingerprints *and* the commit the
+   live `/version.json` names with this build, and fails loudly when they differ.
+
+So a `_headers` file adding `Cache-Control: no-store` — for `/assets/*`, which
+does not exist in this project (assets live at the root of `public/`), or for
+everything — would either do nothing or make every reload fetch 279 KB of
+`app.js`, 101 KB of CSS and 1.4 MB of PDF.js again. The "deploy did nothing"
+incident it is meant to prevent was a **stale build being deployed**, which no
+cache header can fix: the served fingerprints matched no commit in the
+repository.
+
+That policy is pinned by `npm run smoke:asset-cache` (immutable for a
+fingerprinted asset, revalidation for everything else). If a future change wants
+to disable caching, it has to explain what the fingerprint is not already doing.
+
 ## The D1 row budget (free plan: 5,000,000 rows read a day)
 
 The app is chatty by design — every open tab asks "anything new?" every seven
