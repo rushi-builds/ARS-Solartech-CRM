@@ -84,8 +84,25 @@ if (!versionRes || !versionRes.ok) {
   if (live && localVersion) {
     ok(live.app === localVersion.app && live.css === localVersion.css,
       'the live build is this build', `live ${live.app}/${live.css} vs local ${localVersion.app}/${localVersion.css}`);
-    ok(live.sha === localVersion.sha, 'and it came from this commit',
-      `live ${live.sha}${live.dirty ? ' (dirty tree)' : ''} vs local ${localVersion.sha}`);
+    /* The commit, with one honest exception.
+     *
+     * The fingerprints above are the truth about what the browser loads: if
+     * app.js and styles.css are byte-identical, the deploy *is* current in every
+     * way a user can see. A commit that touches only docs, tests or the README
+     * leaves them identical, and failing on that would send somebody hunting a
+     * problem that does not exist — exactly the kind of false alarm that teaches
+     * people to ignore a red check. A different commit with *different* assets is
+     * still a failure. */
+    const sameAssets = live.app === localVersion.app && live.css === localVersion.css;
+    if (live.sha === localVersion.sha) {
+      ok(true, 'and it came from this commit', live.sha);
+    } else if (sameAssets) {
+      ok(true, 'and it came from a different commit that changed no asset',
+        `live ${live.sha} vs local ${localVersion.sha} — same app.js and styles.css`);
+    } else {
+      ok(false, 'and it came from this commit',
+        `live ${live.sha}${live.dirty ? ' (dirty tree)' : ''} vs local ${localVersion.sha}`);
+    }
     if (live.dirty) {
       ok(false, 'the live build was made from a tree with uncommitted changes',
         'commit or stash them, then deploy again');
