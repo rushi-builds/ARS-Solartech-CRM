@@ -86,6 +86,23 @@ const ENTITY_SCOPE: Record<string, Scope[]> = {
   // Per-recipient: the shape depends on who is asking, so never diffed.
   notify: [{ whole: 'notifications' }, { whole: 'alerts' }],
   alert: [{ whole: 'notifications' }, { whole: 'alerts' }],
+
+  /* Nothing in the snapshot changes, and an unmapped entity costs everybody a
+   * full snapshot.
+   *
+   * That is what these three were doing: an upload, an AI slip and a session
+   * revoke each fell through to "the change list cannot describe this", so every
+   * open tab had to re-download the whole workspace — orders, stages,
+   * dispatches, tags, notifications — to learn that an attachment had a name.
+   * With the AI in use and the hourly sweep writing its own event, that pattern
+   * is most of why the daily D1 row quota was being reached.
+   *
+   * An attachment is loaded per order from `/api/attachments`, sessions from
+   * `/api/sessions`, and an AI slip changes no stored row the client holds. So
+   * the honest delta for them is "nothing you have has changed". */
+  attachment: [],
+  ai: [],
+  session: [],
 };
 
 /** Above this many distinct rows, a full snapshot is the cheaper payload. */

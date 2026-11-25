@@ -3797,7 +3797,9 @@ function accessCardHtml(canEdit, canPower) {
  */
 let MAIL_TODAY_AT = 0;
 async function loadMailToday() {
-  if (Date.now() - MAIL_TODAY_AT < 60000) return;
+  // Five minutes, not one: the answer only changes when the briefing runs, and
+  // working it out costs a full read of the order book for every person on it.
+  if (Date.now() - MAIL_TODAY_AT < 300000) return;
   MAIL_TODAY_AT = Date.now();
   try {
     const res = await api('/api/mail/today');
