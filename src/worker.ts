@@ -1382,6 +1382,10 @@ app.put('/api/settings', async (c) => {
   // An older tab, or a card that only edits the plan, does not send this key at
   // all. Treating "absent" as "empty" would wipe every personal list on an
   // unrelated save, so only an explicit value replaces what is stored.
+  // Absent keys keep what is stored. An older tab, or a card that only edits the
+  // plan, does not send these at all — treating "absent" as "empty" would wipe
+  // every personal list, or every custom role, on an unrelated save.
+  if (!body || body.access === undefined) s.access = before.access;
   if (!body || body.accessPeople === undefined) s.accessPeople = before.accessPeople;
   // Access control belongs to the Super Admin department. Everyone else keeps
   // the rest of Settings but cannot change the matrix, even through the API.
@@ -1390,8 +1394,15 @@ app.put('/api/settings', async (c) => {
     s.accessPeople = before.accessPeople;
     // Say so, instead of saving the plan and quietly dropping the matrix — that
     // silent drop is what made the form look like it had worked.
+    //
+    // A key the caller did not send is "unchanged", not "empty": the planning
+    // card posts only the plan, and comparing its absent `accessPeople` against
+    // the stored lists would refuse a perfectly ordinary save with a message
+    // about access control.
     const asked = sanitizeSettings(body);
-    if (!sameAccess(before.access, asked.access) || !sameAccess(before.accessPeople, asked.accessPeople)) {
+    const sentAccess = !body || body.access === undefined ? null : !sameAccess(before.access, asked.access);
+    const sentPeople = !body || body.accessPeople === undefined ? null : !sameAccess(before.accessPeople, asked.accessPeople);
+    if (sentAccess === true || sentPeople === true) {
       return c.json(
         {
           error: 'matrix_locked',
