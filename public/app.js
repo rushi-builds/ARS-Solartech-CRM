@@ -759,6 +759,14 @@ async function apiWithDelta(path, method, body, opts = {}) {
   const receipt = await api(path, method, body, opts);
   // No workspace to patch yet (sign-in): the caller renders the snapshot.
   if (!S.d || !receipt || receipt.snapshot || receipt.note === 'full') return receipt;
+  // Settings answers already carry the saved settings, so the tick that was just
+  // pressed is applied now instead of after the follow-up delta. The delta is
+  // still fetched below for everything else it moves.
+  if (receipt.settings && typeof receipt.settings === 'object') {
+    S.d.settings = receipt.settings;
+    renderSoon();
+    saveCache();
+  }
   if (method === 'GET' || method === 'DELETE' && !receipt.revision) return receipt;
   await refreshAfterWrite();
   return receipt;
@@ -6241,14 +6249,24 @@ async function boot() {
   wireAi();
   const cached = readCache();
   if (cached) {
-    // Render the last snapshot instantly. Only ask the server when it is stale,
-    // so repeat opens/reloads cost zero Worker requests.
+    // Paint the last snapshot instantly — that is what keeps a reload looking
+    // immediate — and then ask the server anyway.
+    //
+    // It used to stop here while the snapshot was under five minutes old, so a
+    // reload showed what the screen already knew and nothing else: an access
+    // change made a minute ago was still unticked, a permission that had been
+    // taken away still worked. Pressing reload is a request for the truth, and a
+    // delta is the cheap way to answer it.
     S.d = cached.snap;
     SYNC.token = cached.rev ? String(cached.rev) : null;
     SYNC.seq = cached.seq;
     render();
     startSync();
-    if (Date.now() - cached.at < CACHE_TTL) return;
+    if (Date.now() - cached.at < CACHE_TTL) {
+      // Catch up in the background: only the delta, never the full snapshot.
+      if (!syncBusy()) syncPull();
+      return;
+    }
   }
   await loadApp();
   startSync();

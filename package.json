@@ -39,7 +39,9 @@
     "smoke:build-stamp": "node scripts/smoke-build-stamp.mjs",
     "smoke:mail-new-people": "node scripts/smoke-mail-new-people.mjs",
     "smoke:db-budget": "node scripts/smoke-db-budget.mjs",
-    "smoke:mail-toggle": "node scripts/smoke-mail-toggle.mjs"
+    "smoke:mail-toggle": "node scripts/smoke-mail-toggle.mjs",
+    "smoke:access-matrix": "node scripts/smoke-access-matrix.mjs",
+    "smoke:reload-fresh": "node scripts/smoke-reload-fresh.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"

@@ -34,9 +34,40 @@ export const DEFAULT_ACCESS: AccessMap = {
   owner: [...ACCESS_ACTIONS],
   admin: [...ACCESS_ACTIONS],
   manager: [...ACCESS_ACTIONS],
-  editor: ['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'],
+  // `order` is listed even though the department also has to allow it: the tick
+  // is what an admin unticks to take order entry away, and a default that leaves
+  // it out would show the box empty while every Sales editor raised orders.
+  editor: ['order', 'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'],
   viewer: [],
 };
+
+/**
+ * The Access screen's rules, versioned.
+ *
+ * v1 (everything before this) let an Editor's department decide `order` and the
+ * stage actions on its own: the matrix had no say, so unticking "New order" for
+ * Editor saved fine and changed nothing. From v2 the tick decides, together with
+ * the department (both must agree). A stored list written under v1 therefore has
+ * to gain the tick the role already had, or the upgrade itself would take order
+ * entry away from every Sales editor — the opposite of a fix.
+ */
+export const ACCESS_VERSION = 2;
+
+/** Bring a stored settings row up to the Access rules in this build. */
+export function withAccessVersion<S extends { access?: AccessMap; accessVersion?: number }>(s: S): S {
+  if (Number(s.accessVersion || 0) >= ACCESS_VERSION) return s;
+  const access: AccessMap = {};
+  for (const [role, list] of Object.entries(s.access || {})) {
+    access[role] = Array.isArray(list) ? [...list] : [];
+  }
+  // Only the built-in Editor role ever had this shortcut.
+  if (access.editor) {
+    if (!access.editor.includes('order')) access.editor = ['order', ...access.editor];
+  } else {
+    access.editor = [...DEFAULT_ACCESS.editor];
+  }
+  return { ...s, access, accessVersion: ACCESS_VERSION };
+}
 
 export type NotifySettings = {
   email: boolean;       // send to the account email (needs RESEND_API_KEY)
@@ -100,6 +131,7 @@ export type Settings = {
   off: number[];        // 0=Sun .. 6=Sat
   holidays: string[];   // YYYY-MM-DD
   access: AccessMap;    // role -> allowed actions
+  accessVersion?: number; // rules the stored matrix was written under
   accessPeople: PeopleAccess; // account sub -> exactly what that person may do
   accessCustom: AccessDef[];  // access controls an admin added, e.g. Login
   notify: NotifySettings;
@@ -112,6 +144,7 @@ export const DEFAULT_SETTINGS: Settings = {
   off: [0],
   holidays: [],
   access: { ...DEFAULT_ACCESS },
+  accessVersion: ACCESS_VERSION,
   accessPeople: {},
   accessCustom: [],
   notify: {
