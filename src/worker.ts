@@ -518,7 +518,7 @@ app.use('/api/*', async (c, next) => {
   // Permissions come from the matrix an admin edits in Settings, resolved once
   // per request so every guard below sees the same answer.
   const settings = await getSettings(c.env.DB);
-  c.set('caps', capabilities(user, settings.access));
+  c.set('caps', capabilities(user, settings.access, settings.accessPeople));
   await next();
 });
 
@@ -872,7 +872,7 @@ async function snapshot(c: any) {
   const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, heads, today);
   const dash = dashboard(enriched, 16, settings);
-  const caps = capabilities(user, settings.access);
+  const caps = capabilities(user, settings.access, settings.accessPeople);
   // Admins see every request; everyone else only sees their own.
   const accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
   const loads = workload(enriched, users, today);
@@ -1198,6 +1198,7 @@ function sanitizeSettings(raw: any): Settings {
     off: [...new Set(off as number[])].sort(),
     holidays: [...new Set(holidays as string[])].sort(),
     access: sanitizeAccess(raw?.access),
+    accessPeople: sanitizePeopleAccess(raw?.accessPeople),
     notify: {
       email: !!raw?.notify?.email,
       whatsapp: !!raw?.notify?.whatsapp,
@@ -1294,6 +1295,25 @@ function sanitizeAccess(raw: any): Record<string, string[]> {
   return out;
 }
 
+/**
+ * Per-person overrides. A key that is present is a decision for that one
+ * account; an empty list is a real decision ("nothing at all"), so the key is
+ * kept. Unknown action names are dropped, exactly as they are for roles.
+ */
+function sanitizePeopleAccess(raw: any): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [sub, list] of Object.entries(raw)) {
+    // Account ids are opaque strings; anything that is not a plausible one is
+    // dropped rather than stored, so a typo cannot sit in the settings forever.
+    if (!/^[A-Za-z0-9._:@|-]{1,80}$/.test(sub)) continue;
+    if (!Array.isArray(list)) continue;
+    const keep = list.map(String);
+    out[sub] = (ACCESS_ACTIONS as readonly string[]).filter((a) => keep.includes(a));
+  }
+  return out;
+}
+
 /** Same role -> same actions, ignoring the order the browser sent them in. */
 function sameAccess(a: Record<string, string[]>, b: Record<string, string[]>): boolean {
   const keys = new Set([...Object.keys(a || {}), ...Object.keys(b || {})]);
@@ -1336,6 +1356,20 @@ function restrictAccess(before: Record<string, string[]>, next: Record<string, s
   return out;
 }
 
+/**
+ * The same "powerful actions only survive if they were already there" rule,
+ * applied per person: a department super admin who is not an Admin can hand out
+ * stages but cannot hand out Users/Settings/Delete/approval to an account.
+ */
+function restrictPeople(before: Record<string, string[]>, next: Record<string, string[]>): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [sub, list] of Object.entries(next || {})) {
+    const had = before?.[sub] || [];
+    out[sub] = list.filter((a) => !POWER_ACTIONS.includes(a) || had.includes(a));
+  }
+  return out;
+}
+
 app.put('/api/settings', async (c) => {
   const denied = guard(c, 'settings');
   if (denied) return denied;
@@ -1345,13 +1379,19 @@ app.put('/api/settings', async (c) => {
   // Without the Users power (a department super admin on a lower role) the
   // access matrix cannot move Users/Settings/Delete/Approval or the top roles.
   const before = await getSettings(c.env.DB);
+  // An older tab, or a card that only edits the plan, does not send this key at
+  // all. Treating "absent" as "empty" would wipe every personal list on an
+  // unrelated save, so only an explicit value replaces what is stored.
+  if (!body || body.accessPeople === undefined) s.accessPeople = before.accessPeople;
   // Access control belongs to the Super Admin department. Everyone else keeps
   // the rest of Settings but cannot change the matrix, even through the API.
   if (!isDeptSuperAdmin(u)) {
     s.access = before.access;
+    s.accessPeople = before.accessPeople;
     // Say so, instead of saving the plan and quietly dropping the matrix — that
     // silent drop is what made the form look like it had worked.
-    if (!sameAccess(before.access, sanitizeSettings(body).access)) {
+    const asked = sanitizeSettings(body);
+    if (!sameAccess(before.access, asked.access) || !sameAccess(before.accessPeople, asked.accessPeople)) {
       return c.json(
         {
           error: 'matrix_locked',
@@ -1360,8 +1400,9 @@ app.put('/api/settings', async (c) => {
         403,
       );
     }
-  } else if (!can(u, 'users', before.access)) {
+  } else if (!can(u, 'users', before.access, before.accessPeople)) {
     s.access = restrictAccess(before.access, s.access);
+    s.accessPeople = restrictPeople(before.accessPeople, s.accessPeople);
   }
   await saveSettings(c.env.DB, s, u.sub);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'settings', '1', 'update',
@@ -2269,21 +2310,31 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     out.dispatches = all.filter((d: any) => ids.includes(String(d.id)));
   }
   if (changes.tags) out.tags = await listAllTags(db);
-  if (changes.settings) out.settings = settings;
+  if (changes.settings) {
+    out.settings = settings;
+    // The matrix just moved, so the caller's own powers moved with it — without
+    // this, an admin who ticked a box kept the old buttons until a reload.
+    out.capabilities = capabilities(user, settings.access, settings.accessPeople);
+  }
   if (Array.isArray(changes.users) && changes.users.length) {
     const subs = changes.users.map(String);
     out.users = users.filter((u) => subs.includes(u.sub));
+    // Our own row moved: recompute what we may do, so the buttons change in
+    // that person's browser without a reload.
+    if (subs.includes(user.sub)) {
+      out.capabilities = capabilities(user, settings.access, settings.accessPeople);
+    }
   }
   if (changes.meta) out.meta = await snapshotMeta(c, users, settings);
   if (changes.deptPeople) out.deptPeople = await deptRoster(db);
   if (changes.stakeholders) out.stakeholders = await listStakeholders(db);
   if (changes.accessRequests) {
-    const caps = capabilities(user, settings.access);
+    const caps = capabilities(user, settings.access, settings.accessPeople);
     out.accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
     out.meta = { ...(out.meta || {}), pendingRequests: out.accessRequests.filter((r: any) => r.status === 'pending').length };
   }
   if (changes.notifications || changes.alerts) {
-    const caps = capabilities(user, settings.access);
+    const caps = capabilities(user, settings.access, settings.accessPeople);
     const outbox = await listNotifications(db, 40, caps.users ? undefined : user.sub);
     const myAlerts = await listAlerts(db, user.sub, 40);
     const myReads = await readNotificationIds(db, user.sub);
