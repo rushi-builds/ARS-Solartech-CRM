@@ -635,6 +635,9 @@ const S = {
   picked: new Set(),
   analytics: { data: null, loading: false },
   files: { orderId: null, rows: null, loading: false, maxBytes: 1048576, storage: 'd1' },
+  // Access control is edited one role, then one person, at a time; `draft`
+  // holds unsaved ticks so a repaint cannot quietly undo them.
+  accessUI: { role: '', sub: '', draft: null },
 };
 
 const FULL_ROLES = ['owner', 'admin', 'manager'];
@@ -3548,6 +3551,168 @@ function toggleDept(dept, on) {
   if (touched) toast(`${dept}: ${on ? 'all on' : 'all off'} — press Save Settings to keep it`, 'ok');
 }
 
+/* ── access control, one person at a time ─────────────────────── */
+
+/**
+ * The fifteen actions the app itself checks, in the order the floor reads them:
+ * what comes in (New order), the stages in order, the paper, then the powers.
+ * Delete is last on purpose — everything an admin invents is added under it.
+ */
+const ACCESS_BASE = [
+  ['order', 'New order'], ['sal', 'Sales handover'], ['des', 'Design'], ['apr', 'Drawing'],
+  ['mat', 'Material'], ['ps', 'Prod start'], ['pf', 'Prod done'], ['qc', 'QC'],
+  ['dsp', 'Dispatch ready'], ['disp', 'Dispatch log'], ['ovr', 'Overrides'], ['users', 'Users'],
+  ['settings', 'Settings'], ['approve', 'Final approval'], ['delete', 'Delete'],
+];
+const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
+const ACCESS_PRESET_ROLES = ['owner', 'admin', 'manager', 'editor', 'viewer'];
+
+/** Everything tickable: the built-ins, then whatever the admin invented. */
+function accessCatalogue() {
+  const defs = (S.d && S.d.settings && Array.isArray(S.d.settings.accessCustom)) ? S.d.settings.accessCustom : [];
+  return [...ACCESS_BASE, ...defs.map((d) => [d.key, d.label])];
+}
+
+function accessRoles() {
+  const map = (S.d && S.d.settings && S.d.settings.access) || {};
+  return [...ACCESS_PRESET_ROLES, ...Object.keys(map).filter((r) => !ACCESS_PRESET_ROLES.includes(r))];
+}
+
+/**
+ * Which role is open and, inside it, which person.
+ *
+ * One at a time, always: the screen used to draw every role and every account as
+ * a grid of ticks, which nobody could read. A role is a choice, a person is a
+ * choice inside it, and what is left on screen is that one person's ticks.
+ */
+function accessUi() {
+  if (!S.accessUI) S.accessUI = { role: '', sub: '', draft: null };
+  const ui = S.accessUI;
+  const roles = accessRoles();
+  if (!roles.includes(ui.role)) ui.role = roles.includes(S.d.me.role) ? S.d.me.role : 'editor';
+  const people = accessPeopleInRole(ui.role);
+  if (ui.sub && !people.some((p) => p.sub === ui.sub)) ui.sub = '';
+  return ui;
+}
+
+function accessPeopleInRole(role) {
+  return (S.d.users || []).filter((p) => p.active !== 0 && p.role === role);
+}
+
+/** One selection's key, so a draft of unsaved ticks cannot follow you around. */
+function accessSelKey(ui) {
+  return ui.sub ? 'sub:' + ui.sub : 'role:' + ui.role;
+}
+
+function accessTicked(ui) {
+  const s = (S.d && S.d.settings) || {};
+  const cat = accessCatalogue().map(([k]) => k);
+  const sel = accessSelKey(ui);
+  if (S.accessUI && S.accessUI.draft && S.accessUI.draft.sel === sel) return S.accessUI.draft.keys.slice();
+  if (!ui.sub) return ui.role === 'owner' ? cat : ((s.access || {})[ui.role] || []).slice();
+  const own = (s.accessPeople || {})[ui.sub];
+  if (Array.isArray(own)) return own.slice();
+  return (((s.access || {})[ui.role] || []).slice());
+}
+
+/** Remember the ticks on screen, so a repaint mid-edit cannot lose them. */
+function rememberAccessTicks() {
+  const ui = accessUi();
+  const keys = Array.from(document.querySelectorAll('[data-access-tick]'))
+    .filter((b) => b.checked)
+    .map((b) => b.dataset.accessTick);
+  S.accessUI.draft = { sel: accessSelKey(ui), keys };
+}
+
+function refreshAccessCard() {
+  const host = document.querySelector('[data-access-card]');
+  if (!host) return;
+  host.innerHTML = accessCardHtml(cap('settings'), cap('users'));
+}
+
+/**
+ * The access card.
+ *
+ * Role dropdown → person dropdown → that one person's ticks. "Role default" is
+ * the first choice in the person list and edits what every account with that
+ * role gets, so the old all-rows matrix is not needed to set a default.
+ */
+function accessCardHtml(canEdit, canPower) {
+  const s = (S.d && S.d.settings) || {};
+  const access = s.access || {};
+  const peopleAccess = s.accessPeople || {};
+  const ui = accessUi();
+  const cat = accessCatalogue();
+  const body = accessTicked(ui);
+  const people = accessPeopleInRole(ui.role);
+  const person = ui.sub ? people.find((p) => p.sub === ui.sub) : null;
+  const isMe = !!(person && person.sub === S.d.me.sub);
+  const ownList = !!(person && Array.isArray(peopleAccess[person.sub]));
+  // Owner is full by definition, and nobody may edit their own ticks — the one
+  // account you can lock out of the access screen is your own.
+  const locked = !canEdit || ui.role === 'owner' || isMe;
+  const roleLocked = !canPower && (ui.role === 'admin' || ui.role === 'manager');
+  const customKeys = new Set(((s.accessCustom) || []).map((d) => d.key));
+
+  const roleOptions = accessRoles()
+    .map((r) => `<option value="${esc(r)}" ${r === ui.role ? 'selected' : ''}>${esc(roleOptionLabel(r))}${r === 'owner' ? ' (full)' : ''}</option>`)
+    .join('');
+  const personOptions = [
+    `<option value="" ${ui.sub ? '' : 'selected'}>Role default — every ${esc(roleLabel(ui.role))}</option>`,
+    ...people.map((p) => `<option value="${esc(p.sub)}" ${ui.sub === p.sub ? 'selected' : ''}>${esc(p.name || p.email || 'Unnamed')}</option>`),
+  ].join('');
+
+  const who = person
+    ? `<span class="access-who"><span class="team-ava">${esc(initials(person.name, person.email))}</span>
+        <span><b>${esc(person.name || person.email || 'Unnamed')}</b>${isMe ? ' <span class="badge blue">you</span>' : ''}
+        <small class="sub-line">${esc(roleLabel(person.role))}${person.dept ? ' · ' + esc(person.dept) : ' · no department'}${ownList ? ' · own list' : ' · follows the role'}</small></span></span>`
+    : `<span class="access-who muted">Everyone with ${esc(roleLabel(ui.role))} — a person ticked here and there overrides this list.</span>`;
+
+  const ticks = cat.map(([key, label]) => {
+    const on = body.includes(key);
+    const off = locked || roleLocked || (!canPower && ACCESS_POWER.includes(key)) || (ui.role === 'owner');
+    const custom = customKeys.has(key);
+    return `<label class="access-tick${on ? ' on' : ''}${custom ? ' custom' : ''}">
+      <input type="checkbox" data-access-tick="${esc(key)}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''} />
+      <span>${esc(label)}</span>
+      ${custom && canEdit ? `<button type="button" class="access-x" data-act="del-access-key" data-key="${esc(key)}" title="Remove this access control">×</button>` : ''}
+    </label>`;
+  }).join('');
+
+  return `
+    <div class="card-head">
+      <div class="lead">
+        <span class="head-ico grey">${icon('gear')}</span>
+        <div><p class="h-eyebrow">One person at a time</p><h3>Access control</h3></div>
+      </div>
+      <div class="inline">
+        ${canEdit ? `<button class="btn primary small" data-act="save-access">Save access</button>` : ''}
+      </div>
+    </div>
+    <div class="access-top">
+      <label class="field"><span>Role</span>
+        <select class="role-input" data-access-role ${canEdit ? '' : 'disabled'}>${roleOptions}</select>
+      </label>
+      <label class="field"><span>Person</span>
+        <select class="role-input" data-access-person-pick ${canEdit ? '' : 'disabled'}>${personOptions}</select>
+      </label>
+      ${canEdit ? '<button class="btn ghost small" data-act="add-access-role">+ Custom role</button>' : ''}
+      ${person && ownList && !isMe && canEdit ? `<button class="link-btn" data-act="reset-person-access" data-sub="${esc(person.sub)}" data-role="${esc(roleLabel(person.role))}">Use ${esc(roleLabel(person.role))} default</button>` : ''}
+    </div>
+    <div class="access-person">${who}</div>
+    <div class="access-ticks">${ticks}
+      <div class="access-add">
+        <input class="role-input" data-access-new maxlength="40" autocomplete="off" placeholder="New access, e.g. Login" ${canEdit ? '' : 'disabled'} />
+        <button class="btn ghost small" data-act="add-access-key" ${canEdit ? '' : 'disabled'}>+ Add access</button>
+      </div>
+    </div>
+    <p class="sub-line" style="margin:4px 18px 16px">
+      Tick what this person may do, then Save. A ticked person keeps their own list and the role stops applying to them;
+      unticked, they follow the role. <b>Login</b> is enforced at the door: once that control exists, only a ticked account
+      (and the Admin) can sign in. Anything added after Delete is a real tick — the same one the server checks.
+    </p>`;
+}
+
 function viewSettings() {
   const s = S.d.settings;
   const canEdit = cap('settings');
@@ -3557,23 +3722,8 @@ function viewSettings() {
   // the Settings power.
   const canAccess = isDeptSuper(S.d.me);
   const canPower = cap('users');
-  const POWER_KEYS = ['users', 'settings', 'delete', 'approve'];
+  // The access card reads the same lists through accessCatalogue().
   const roster = S.d.deptPeople || [];
-  const access = s.access || {};
-  const accessCols = [
-    ['order', 'New order'], ['sal', 'Sales handover'], ['des', 'Design'], ['apr', 'Drawing'], ['mat', 'Material'],
-    ['ps', 'Prod start'], ['pf', 'Prod done'], ['qc', 'QC'], ['dsp', 'Dispatch ready'],
-    ['disp', 'Dispatch log'], ['ovr', 'Overrides'], ['users', 'Users'], ['settings', 'Settings'],
-    ['approve', 'Final approval'], ['delete', 'Delete'],
-  ];
-  const presetAccess = ['owner', 'admin', 'manager', 'editor', 'viewer'];
-  const customAccess = Object.keys(access).filter((r) => !presetAccess.includes(r));
-  const accessRoles = [
-    ['owner', 'Owner (full)'], ['admin', 'Admin'], ['manager', 'Manager'], ['editor', 'Editor'], ['viewer', 'Viewer'],
-    ...customAccess.map((r) => [r, r]),
-  ];
-  const peopleAccess = s.accessPeople || {};
-  const accessPeopleRows = (S.d.users || []).filter((p) => p.active !== 0);
   const nfy = s.notify || { email: false, whatsapp: false, webhook: '', escalate: 2 };
   const DIGEST_ROLES = ['owner', 'admin', 'manager'];
   const leadRoles = Array.isArray(nfy.leadership) && nfy.leadership.length ? nfy.leadership : DIGEST_ROLES;
@@ -3681,84 +3831,8 @@ function viewSettings() {
     <strong>Access control is locked.</strong>
     Only the <b>Super Admin</b> department can change who-may-do-what. Planning, calendar, teams and alerts below are yours to edit.
   </div>`}
-  ${canAccess ? `<div class="card flush" style="margin-top:14px">
-    <div class="card-head">
-      <div class="lead">
-        <span class="head-ico grey">${icon('gear')}</span>
-        <div><p class="h-eyebrow">Access control</p><h3>Who can do what</h3></div>
-      </div>
-      <div class="inline">
-        <span class="hint">Owner (full) is always ticked · add your own role below</span>
-        ${canEdit ? '<button class="btn ghost small" data-act="add-access-role">+ Custom role</button>' : ''}
-        ${canEdit ? '<button class="btn primary small" data-act="save-access">Save access rules</button>' : ''}
-      </div>
-    </div>
-    <div class="table-wrap">
-      <table class="access-table">
-        <thead><tr><th>Role</th>${accessCols.map(([, label]) => `<th>${esc(label)}</th>`).join('')}</tr></thead>
-        <tbody>
-          ${accessRoles.map(([role, label]) => `<tr>
-            <td class="cust"><span>${esc(label)}</span>${customAccess.includes(role) ? ` <button class="btn ghost small" data-act="del-access-role" data-role="${esc(role)}" title="Remove this custom role">×</button>` : ''}</td>
-            ${accessCols.map(([key]) => `<td><input type="checkbox" data-access="${role}" data-act-key="${key}" ${role === 'owner' || (access[role] || []).includes(key) ? 'checked' : ''} ${role === 'owner' || !canEdit || (!canPower && (role === 'admin' || role === 'manager' || POWER_KEYS.includes(key))) ? 'disabled' : ''} /></td>`).join('')}
-          </tr>`).join('')}
-          <tr class="access-add-row">
-            <td class="cust">
-              <div class="inline">
-                <input id="newAccessRole" class="role-input" maxlength="40" placeholder="New role name" autocomplete="off" ${canEdit ? '' : 'disabled'} />
-                <button class="btn ghost small" data-act="add-access-role-inline" ${canEdit ? '' : 'disabled'}>+ Add role</button>
-              </div>
-            </td>
-            <td colspan="${accessCols.length}"><span class="sub-line">Type any role (e.g. Store Keeper) and add — it gets its own row right here, below Viewer.</span></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <p class="sub-line" style="margin:6px 18px 16px">Access control belongs to the <strong>Super Admin</strong> department. The Owner role is locked at full control. Users, Settings, final approval and Delete ticks need the Users power, so only an Admin can hand those out.</p>
-  </div>
-
-  <div class="card flush" style="margin-top:14px">
-    <div class="card-head">
-      <div class="lead">
-        <span class="head-ico grey">${icon('users')}</span>
-        <div><p class="h-eyebrow">One person at a time</p><h3>Personal access</h3></div>
-      </div>
-      <div class="inline">
-        <span class="hint">Tick a person and only that account changes — everyone else keeps their role</span>
-        ${canEdit ? '<button class="btn ghost small" data-act="save-access">Save access rules</button>' : ''}
-      </div>
-    </div>
-    <div class="table-wrap">
-      <table class="access-table">
-        <thead><tr><th>Person</th>${accessCols.map(([, label]) => `<th>${esc(label)}</th>`).join('')}</tr></thead>
-        <tbody>
-          ${accessPeopleRows.length ? accessPeopleRows.map((p) => {
-            const own = Array.isArray(peopleAccess[p.sub]) ? peopleAccess[p.sub] : null;
-            const roleDefaults = p.role === 'owner' ? accessCols.map(([k]) => k) : (access[p.role] || []);
-            const isMe = p.sub === S.d.me.sub;
-            const locked = p.role === 'owner' || isMe || !canEdit
-              || (!canPower && (p.role === 'admin' || p.role === 'manager'));
-            return `<tr>
-              <td class="cust">
-                <div class="who">
-                  <span class="team-ava">${esc(initials(p.name, p.email))}</span>
-                  <span>
-                    <span class="cust">${esc(p.name || p.email || 'Unnamed')}${isMe ? ' <span class="badge blue">you</span>' : ''}${own ? ' <span class="badge amber">own list</span>' : ''}</span>
-                    <small class="sub-line">${esc(roleLabel(p.role))}${p.dept ? ' · ' + esc(p.dept) : ' · no department'}</small>
-                  </span>
-                </div>
-                ${own && !isMe && canEdit ? `<button class="link-btn" data-act="reset-person-access" data-sub="${esc(p.sub)}" data-role="${esc(roleLabel(p.role))}">Use ${esc(roleLabel(p.role))} default</button>` : ''}
-              </td>
-              ${accessCols.map(([key]) => {
-                const on = own ? own.includes(key) : roleDefaults.includes(key);
-                const off = locked || (!canPower && POWER_KEYS.includes(key) && !isMe && p.role !== 'owner');
-                return `<td><input type="checkbox" data-access-person="${esc(p.sub)}" data-person-role="${esc(p.role)}" data-act-key="${key}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''} /></td>`;
-              }).join('')}
-            </tr>`;
-          }).join('') : '<tr><td colspan="' + (accessCols.length + 1) + '"><div class="empty">No active accounts yet.</div></td></tr>'}
-        </tbody>
-      </table>
-    </div>
-    <p class="sub-line" style="margin:6px 18px 16px">A person with no ticks of their own follows their role, so a new team member needs nothing set up here. Ticking anything gives that one account its own list — the role keeps governing everybody else. Your own row is locked so you cannot take your own access away.</p>
+  ${canAccess ? `<div class="card flush access-card" style="margin-top:14px" data-access-card>
+    ${accessCardHtml(canEdit, canPower)}
   </div>` : ''}
 
   ${mailDispatchCard(s, nfy, canEdit, tzNow, channels)}
@@ -5330,43 +5404,89 @@ const ACTIONS = {
       apply(res); render(); toast('Planning settings saved', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
+  // Save is about the one selection on screen: the role's defaults, or this
+  // person's own list. Nothing else is touched — a role you did not open keeps
+  // exactly the ticks it already had.
   'save-access': async () => {
-    const access = { ...(S.d.settings.access || {}) };
-    $$('[data-access]').forEach((box) => {
-      const role = box.dataset.access;
-      const key = box.dataset.actKey;
-      const list = access[role] ? access[role].slice() : [];
-      const has = list.includes(key);
-      if (box.checked && !has) list.push(key);
-      if (!box.checked && has) list.splice(list.indexOf(key), 1);
-      access[role] = list;
-    });
-    // Personal lists: a person whose ticks match their role's ticks keeps no
-    // list of their own, so they stay in step with the role from now on. That
-    // is what makes a new team member need no setup at all.
-    const groups = new Map();
-    $$('[data-access-person]').forEach((box) => {
-      const sub = box.dataset.accessPerson;
-      if (!groups.has(sub)) groups.set(sub, { role: box.dataset.personRole, keys: [] });
-      const g = groups.get(sub);
-      if (box.checked) g.keys.push(box.dataset.actKey);
-    });
-    // Column order, once: the same 15 keys repeat in every row.
-    const ordered = [...new Set($$('[data-access-person]').map((b) => b.dataset.actKey))];
-    const accessPeople = {};
-    groups.forEach((g, sub) => {
-      const picked = ordered.filter((k) => g.keys.includes(k));
-      const roleList = g.role === 'owner' ? ordered.slice() : (access[g.role] || []);
-      const roleSet = roleList.filter((k) => ordered.includes(k));
-      const same = picked.length === roleSet.length && picked.every((k) => roleSet.includes(k));
-      // Owner is always full and never needs a list of its own.
-      if (!same && g.role !== 'owner') accessPeople[sub] = picked;
-    });
+    const s0 = S.d.settings || {};
+    const ui = accessUi();
+    const sel = accessSelKey(ui);
+    const draft = S.accessUI && S.accessUI.draft && S.accessUI.draft.sel === sel ? S.accessUI.draft.keys : null;
+    const cat = accessCatalogue().map(([k]) => k);
+    const fromDom = Array.from(document.querySelectorAll('[data-access-tick]'))
+      .filter((b) => b.checked).map((b) => b.dataset.accessTick);
+    const keys = (draft || fromDom).filter((k) => cat.includes(k));
+    const access = { ...(s0.access || {}) };
+    const accessPeople = { ...(s0.accessPeople || {}) };
+    if (!ui.sub) {
+      if (ui.role !== 'owner') access[ui.role] = keys;
+    } else {
+      const roleKeys = ui.role === 'owner' ? cat : (access[ui.role] || []);
+      const same = keys.length === roleKeys.length && keys.every((k) => roleKeys.includes(k));
+      // Matching the role means "no list of my own", so a new person needs no
+      // setup at all and an account can never be stranded on an old list.
+      if (same || ui.role === 'owner') delete accessPeople[ui.sub];
+      else accessPeople[ui.sub] = keys;
+    }
     try {
-      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, access, accessPeople });
+      const res = await apiWithDelta('/api/settings', 'PUT', {
+        ...s0, access, accessPeople, accessCustom: s0.accessCustom || [],
+      });
+      if (S.accessUI) S.accessUI.draft = null;
       apply(res); render();
-      const n = Object.keys(accessPeople).length;
-      toast(n ? `Access saved — ${n} personal list${n === 1 ? '' : 's'} in use` : 'Access saved — everyone follows their role', 'ok');
+      toast(ui.sub ? 'Access saved for this person' : `Access saved for every ${roleLabel(ui.role)}`, 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  // A new access control, added under the last one — "Login" is the example the
+  // operator gave. The slug is derived from what they type, so the tick the
+  // server checks and the tick on screen can never drift apart.
+  'add-access-key': async () => {
+    const input = document.querySelector('[data-access-new]');
+    const label = String((input && input.value) || '').trim();
+    if (!label) return toast('Type what the access is for, e.g. Login', 'err');
+    const key = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24);
+    if (!/^[a-z][a-z0-9_]{1,23}$/.test(key)) return toast('Use letters and digits, e.g. Login or Store entry', 'err');
+    const s0 = S.d.settings || {};
+    const custom = Array.isArray(s0.accessCustom) ? s0.accessCustom : [];
+    if (ACCESS_BASE.some(([k]) => k === key) || custom.some((d) => d.key === key)) {
+      return toast(`"${label}" is already in the list`, 'err');
+    }
+    if (custom.length >= 12) return toast('Twelve custom access controls are enough', 'err');
+    const accessCustom = [...custom, { key, label }];
+    try {
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...s0, accessCustom });
+      // Keep the screen honest even if the reply is a delta: the new control is
+      // in the list from this moment, so the tick appears under Delete.
+      S.d.settings = { ...s0, accessCustom };
+      apply(res);
+      // Show it ticked for whoever is on screen: adding a control and then having
+      // to hunt for it is how a permission gets half-applied.
+      const ui = accessUi();
+      const keys = accessTicked(ui).concat([key]);
+      S.accessUI.draft = { sel: accessSelKey(ui), keys };
+      refreshAccessCard();
+      toast(`"${label}" added — tick who may use it, then Save`, 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  'del-access-key': async (el) => {
+    const key = el.dataset.key;
+    const s0 = S.d.settings || {};
+    const custom = Array.isArray(s0.accessCustom) ? s0.accessCustom : [];
+    const def = custom.find((d) => d.key === key);
+    if (!def) return;
+    if (!confirm(`Remove the access control "${def.label}"? It disappears from every role and every person.`)) return;
+    const access = {};
+    for (const [role, list] of Object.entries(s0.access || {})) access[role] = (list || []).filter((k) => k !== key);
+    const accessPeople = {};
+    for (const [sub, list] of Object.entries(s0.accessPeople || {})) accessPeople[sub] = (list || []).filter((k) => k !== key);
+    try {
+      const accessCustom = custom.filter((d) => d.key !== key);
+      const res = await apiWithDelta('/api/settings', 'PUT', {
+        ...s0, access, accessPeople, accessCustom,
+      });
+      S.d.settings = { ...s0, access, accessPeople, accessCustom };
+      if (S.accessUI) S.accessUI.draft = null;
+      apply(res); render(); toast(`"${def.label}" removed`, 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
   // Back to the role: drop this person's own list, so the role decides again.
@@ -5528,6 +5648,32 @@ document.addEventListener('keydown', (ev) => {
 });
 
 document.addEventListener('change', async (ev) => {
+  // Access control: the two dropdowns decide whose ticks are on screen, and a
+  // tick is remembered as a draft so the next repaint cannot lose it.
+  const accessRole = ev.target.closest('[data-access-role]');
+  if (accessRole) {
+    const ui = accessUi();
+    ui.role = accessRole.value;
+    ui.sub = '';
+    S.accessUI.draft = null;
+    refreshAccessCard();
+    return;
+  }
+  const accessWho = ev.target.closest('[data-access-person-pick]');
+  if (accessWho) {
+    const ui = accessUi();
+    ui.sub = accessWho.value;
+    S.accessUI.draft = null;
+    refreshAccessCard();
+    return;
+  }
+  const accessTick = ev.target.closest('[data-access-tick]');
+  if (accessTick) {
+    rememberAccessTicks();
+    const chip = accessTick.closest('.access-tick');
+    if (chip) chip.classList.toggle('on', accessTick.checked);
+    return;
+  }
   const asgSel = ev.target.closest('[data-assign-stage]');
   if (asgSel) {
     try {

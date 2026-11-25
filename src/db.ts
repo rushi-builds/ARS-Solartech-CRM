@@ -90,7 +90,7 @@ export function departmentOf(u: User | null): string | null {
 
 export function can(
   u: User | null,
-  action: Action,
+  action: Action | string,
   access?: AccessMap,
   people?: PeopleAccess,
 ): boolean {
@@ -114,7 +114,7 @@ export function can(
     // department is what decides it. A department with no rule gets nothing: a
     // missing department must never widen access, which is what the old
     // fall-through to `true` did.
-    if (u.role === 'editor' && (action === 'order' || STAGE_ACTIONS.includes(action))) {
+    if (u.role === 'editor' && (action === 'order' || (STAGE_ACTIONS as string[]).includes(action))) {
       const dept = departmentOf(u);
       if (!dept) return false;
       const mapped = DEPT_ACTIONS[dept];
@@ -131,7 +131,7 @@ export function can(
   const dept = DEPT_ACTIONS[u.dept];
   // A department typed by hand has no preset mapping: it gets the stage-level
   // actions only, never settings, accounts or deletion.
-  if (!dept) return (['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'] as Action[]).includes(action);
+  if (!dept) return (['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'] as string[]).includes(action);
   return dept.includes(action);
 }
 
@@ -153,11 +153,43 @@ export function capabilities(
   u: User | null,
   access?: AccessMap,
   people?: PeopleAccess,
+  custom?: string[],
 ): Record<string, boolean> {
-  const all: Action[] = ['order', 'ovr', 'settings', 'users', 'delete', 'approve', 'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'];
+  const all: string[] = ['order', 'ovr', 'settings', 'users', 'delete', 'approve', 'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'];
   const out: Record<string, boolean> = {};
   for (const a of all) out[a] = can(u, a, access, people);
+  // Access controls an admin invented behave like the built-in ones: the answer
+  // for this account comes from their own list, else their role's.
+  for (const a of custom || []) if (!(a in out)) out[a] = can(u, a, access, people);
   return out;
+}
+
+/**
+ * May this account sign in at all?
+ *
+ * `login` is the one invented access control the server can enforce by itself,
+ * and it is the one an admin is most likely to add: "only the people we tick may
+ * even open the CRM". It is deliberately impossible to lock everyone out:
+ *   - no `login` control defined means no gate at all,
+ *   - the owner is never limited,
+ *   - anyone who may hand out access (Users power) always gets in, so the person
+ *     who ticks the boxes can never shut themselves out,
+ *   - a ticked account gets in, and the tick can be personal or from their role.
+ */
+export function loginAllowed(
+  u: User | null,
+  access?: AccessMap,
+  people?: PeopleAccess,
+  custom?: { key: string; label: string }[],
+): boolean {
+  if (!(custom || []).some((d) => d && d.key === 'login')) return true;
+  if (!u) return false;
+  if (u.role === 'owner') return true;
+  // Whoever can change this screen always gets in: the Users power, or the
+  // Super Admin department that owns Access control.
+  if (can(u, 'users', access, people)) return true;
+  if (isDeptSuperAdmin(u)) return true;
+  return can(u, 'login', access, people);
 }
 
 const nowISO = () => new Date().toISOString();

@@ -1272,12 +1272,42 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   .dept-team { grid-template-columns: 1fr; padding: 4px 12px 14px; }
 }
 
-/* ── access matrix ────────────────────────────────────────── */
-.access-table th, .access-table td { text-align: center; }
-.access-table th:first-child, .access-table td:first-child { text-align: left; }
-.access-table th { font-size: 10px; letter-spacing: .02em; }
-.access-table input[type="checkbox"] { width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; }
-.access-table td .btn.small { padding: 1px 6px; margin-left: 4px; }
+/* ── access control, one person at a time ────────────────────── */
+/* A role, then a person inside it, then that one person's ticks. The old grid
+   drew every role against every action at once, which is a spreadsheet, not a
+   decision. */
+.access-top { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; padding: 4px 18px 0; }
+.access-top .field { min-width: 210px; max-width: 260px; }
+.access-person { padding: 12px 18px 2px; min-height: 26px; }
+.access-who { display: inline-flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--text-2); }
+.access-who b { color: var(--text); font-weight: 650; }
+.access-who small { display: block; margin-top: 1px; }
+.access-who.muted { color: var(--text-3); }
+.access-ticks {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(198px, 1fr));
+  gap: 8px; padding: 8px 18px 6px;
+}
+.access-tick {
+  display: inline-flex; align-items: center; gap: 9px; padding: 8px 11px; min-width: 0;
+  border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface);
+  font-size: 12px; color: var(--text-2); cursor: pointer;
+  transition: border-color .15s, background .15s, color .15s;
+}
+.access-tick > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.access-tick:hover { border-color: var(--text-3); }
+.access-tick.on { border-color: var(--accent-line); background: var(--accent-soft); color: var(--text); }
+.access-tick input { width: 14px; height: 14px; accent-color: var(--accent); flex: none; }
+.access-tick:has(input:disabled) { opacity: .6; cursor: not-allowed; }
+/* An invented control is drawn differently, so it is obvious it is not one of
+   the fifteen the app ships with. */
+.access-tick.custom { border-style: dashed; }
+.access-x {
+  margin-left: auto; padding: 0 2px; background: none; border: 0;
+  color: var(--text-3); font-size: 14px; line-height: 1; cursor: pointer;
+}
+.access-x:hover { color: var(--bad); }
+.access-add { display: flex; align-items: center; gap: 8px; grid-column: 1 / -1; padding-top: 2px; }
+.access-add .role-input { max-width: 260px; }
 
 /* ── floating AI assistant ────────────────────────────────── */
 .ai-widget { position: fixed; right: 22px; bottom: 22px; z-index: 70; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }

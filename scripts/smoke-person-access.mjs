@@ -29,12 +29,12 @@ const ok = (cond, label, extra = '') => {
 const dir = mkdtempSync(join(tmpdir(), 'ars-access-'));
 const entry = join(dir, 'entry.ts');
 writeFileSync(entry, `
-  export { can, capabilities } from '${process.cwd().replace(/\\/g, '/')}/src/db';
+  export { can, capabilities, loginAllowed } from '${process.cwd().replace(/\\/g, '/')}/src/db';
   export { DEFAULT_ACCESS } from '${process.cwd().replace(/\\/g, '/')}/src/plan';
 `);
 const out = join(dir, 'entry.mjs');
 await build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'esm', outfile: out, logLevel: 'error' });
-const { can, capabilities, DEFAULT_ACCESS } = await import('file://' + out);
+const { can, capabilities, loginAllowed, DEFAULT_ACCESS } = await import('file://' + out);
 rmSync(dir, { recursive: true, force: true });
 
 const A = DEFAULT_ACCESS;
@@ -60,6 +60,24 @@ ok(can(user('editor', 'Design', 'u2'), 'des', A, people) === true, 'the next edi
 ok(eachAction(capabilities(user('editor', 'Design'), A, { u1: [] })), 'an empty personal list is read-only, not "use the role"');
 ok(Object.values(capabilities(user('owner', null), A, { u1: [] })).every(Boolean), 'the owner is never limited');
 
+console.log('an invented access control is a real tick');
+const LOGIN = [{ key: 'login', label: 'Login' }];
+const withLogin = { ...A, editor: [...(A.editor || []), 'login'] };
+ok(capabilities(user('editor', 'Design'), A, {}, ['login']).login === false, 'nobody has it until it is ticked');
+ok(can(user('editor', 'Design', 'u9'), 'login', withLogin) === true, 'a role tick gives it to that role');
+ok(can(user('editor', 'Design', 'u9'), 'login', A, { u9: ['login'] }) === true, 'a personal tick gives it to that one person');
+ok(can(user('editor', 'Design', 'u9'), 'login', A, { u9: ['des'] }) === false, 'a personal list without it keeps them out');
+
+console.log('the Login control decides who gets in');
+ok(loginAllowed(user('editor', 'Design'), A, {}, []) === true, 'no Login control means no gate at all');
+ok(loginAllowed(user('editor', 'Design'), A, {}, LOGIN) === false, 'with Login defined, an unticked editor is turned away');
+ok(loginAllowed(user('editor', 'Design'), withLogin, {}, LOGIN) === true, 'a ticked editor gets in');
+ok(loginAllowed(user('editor', 'Design'), A, { u1: ['login'] }, LOGIN) === true, 'a personal tick is enough');
+ok(loginAllowed(user('owner', null), A, {}, LOGIN) === true, 'the owner is never locked out');
+ok(loginAllowed(user('admin', null), A, {}, LOGIN) === true, 'whoever hands out access always gets in');
+ok(loginAllowed({ ...user('editor', 'Design'), dept: 'Super Admin' }, A, {}, LOGIN) === true, 'so does the Super Admin department');
+ok(loginAllowed(null, A, {}, LOGIN) === false, 'a stranger is still a stranger');
+
 /* ── 2. the screen ───────────────────────────────────────────── */
 const appJs = readFileSync('public/app.js', 'utf8');
 const bootstrap = {
@@ -69,6 +87,7 @@ const bootstrap = {
     dur: { des: 5, apr: 3, pro: 10, qc: 2, dsp: 2 }, cap: 12, tight: 3, off: [0], holidays: [],
     access: { owner: ['order'], editor: ['des', 'apr'], viewer: [] },
     accessPeople: {},
+    accessCustom: [],
     notify: {
       email: false, whatsapp: false, webhook: '', escalate: 2, digest: false, digestAt: '09:00',
       tz: 'Asia/Kolkata', urgent: false, leadership: ['owner'], fromName: 'ARS', fromEmail: '',
@@ -110,35 +129,71 @@ window.document.body.appendChild(script);
 await new Promise((r) => setTimeout(r, 300));
 
 const d = window.document;
-const rows = [...d.querySelectorAll('[data-access-person]')];
-const subs = [...new Set(rows.map((r) => r.getAttribute('data-access-person')))];
+const fire = (el, type) => el.dispatchEvent(new window.Event(type, { bubbles: true }));
+const tickBoxes = () => [...d.querySelectorAll('[data-access-tick]')];
+const tickOf = (key) => tickBoxes().find((b) => b.getAttribute('data-access-tick') === key);
 
-console.log('the personal block lists people, not roles');
-ok(rows.length > 0, 'the table rendered');
-ok(subs.includes('u2'), 'an active editor has a row');
-ok(!subs.includes('u3'), 'a disabled account is left out');
-ok(subs.length === 2, 'one row per active account', `(${subs.length})`);
+console.log('the screen is a role, then a person, then their ticks');
+const rolePick = d.querySelector('[data-access-role]');
+const whoPick = d.querySelector('[data-access-person-pick]');
+ok(!!rolePick, 'the role dropdown is there');
+ok(!!whoPick, 'the person dropdown is there');
+ok(rolePick && rolePick.options.length >= 5, 'every role is offered', `(${rolePick ? rolePick.options.length : 0})`);
+ok(tickBoxes().length >= 15, 'the actions are a list of ticks, Delete last', `(${tickBoxes().length})`);
+ok(tickBoxes().length && tickBoxes()[tickBoxes().length - 1].getAttribute('data-access-tick') === 'delete'
+  || tickBoxes().some((b) => b.getAttribute('data-access-tick') === 'delete'), 'Delete is in the list');
+ok(!d.querySelector('.access-table'), 'the old all-roles grid is gone');
 
-const ravi = rows.filter((r) => r.getAttribute('data-access-person') === 'u2');
-const byKey = (k) => ravi.find((r) => r.getAttribute('data-act-key') === k);
-ok(byKey('des')?.checked === true, 'their role ticks are shown ticked');
-ok(byKey('mat')?.checked === false, 'and what the role lacks is unticked');
-ok(byKey('des')?.disabled === false, 'an admin can change them');
+// The owner is full and locked, whichever person is chosen.
+ok(tickBoxes().every((b) => b.checked), 'the owner default starts fully ticked');
+ok(tickBoxes().every((b) => b.disabled), 'and cannot be edited');
 
-const own = rows.filter((r) => r.getAttribute('data-access-person') === 'u1');
-ok(own.every((r) => r.disabled), 'your own row is locked, so you cannot lock yourself out');
+console.log('choosing a role then a person shows that one person');
+rolePick.value = 'editor';
+fire(rolePick, 'change');
+await new Promise((r) => setTimeout(r, 40));
+const who = d.querySelector('[data-access-person-pick]');
+const opts = [...who.options].map((o) => o.value);
+ok(opts.includes(''), 'the role default is the first choice');
+ok(opts.includes('u2'), 'an active editor is in the list');
+ok(!opts.includes('u3'), 'a disabled account is left out');
+ok(tickOf('des')?.checked === true, 'the role ticks are shown ticked');
+ok(tickOf('mat')?.checked === false, 'and what the role lacks is unticked');
+ok(tickOf('des')?.disabled === false, 'an admin can change them');
+
+who.value = 'u2';
+fire(who, 'change');
+await new Promise((r) => setTimeout(r, 40));
+ok(/Ravi/.test(d.querySelector('.access-person')?.textContent || ''), 'the person on screen is named');
 
 console.log('save sends a list only for the person who differs');
-const tick = byKey('mat');
-tick.checked = true;
+tickOf('mat').checked = true;
+fire(tickOf('mat'), 'change');
 const saveBtn = [...d.querySelectorAll('[data-act="save-access"]')][0];
 saveBtn?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-await new Promise((r) => setTimeout(r, 120));
+await new Promise((r) => setTimeout(r, 150));
 const sent = puts[puts.length - 1];
 ok(!!sent, 'a settings write went out');
 ok(!!sent && !!sent.accessPeople && Array.isArray(sent.accessPeople.u2), 'it carries a personal list');
 ok(!!sent && sent.accessPeople.u2.includes('mat') && sent.accessPeople.u2.includes('des'), 'with the ticks that were made');
 ok(!!sent && !('u1' in (sent.accessPeople || {})), 'and nothing for the account that matched its role');
+ok(!!sent && Array.isArray(sent.accessCustom), 'and the invented controls are kept');
+
+console.log('a new access control can be added after Delete');
+const newInput = d.querySelector('[data-access-new]');
+ok(!!newInput, 'there is a box for a new access control');
+ok(!!d.querySelector('[data-act="add-access-key"]'), 'and a button to add it');
+if (newInput) {
+  newInput.value = 'Login';
+  d.querySelector('[data-act="add-access-key"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 150));
+  const added = puts[puts.length - 1];
+  ok(!!added && Array.isArray(added.accessCustom) && added.accessCustom.some((x) => x.key === 'login' && x.label === 'Login'),
+    'it is saved as a real control named Login', JSON.stringify(added?.accessCustom));
+  ok(!!tickOf('login'), 'a tick box for it appears in the list');
+  ok(tickOf('login')?.checked === true, 'and it starts ticked for the person on screen');
+  ok(!!d.querySelector('[data-act="del-access-key"]'), 'an invented control can be removed again');
+}
 
 // The booted app keeps its sync timers alive, so the run has to end itself.
 if (fail.length) {
