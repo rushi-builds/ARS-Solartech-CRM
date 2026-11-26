@@ -127,6 +127,7 @@ import {
   listStakeholders,
   loginAllowed,
   setOrderApproval,
+  setMailPref,
   listUsers,
   getUser,
   logEvent,
@@ -1020,6 +1021,19 @@ async function deliverOne(
   await finishNotification(env.DB, n.id, error ? 'failed' : 'sent', error);
 }
 
+/**
+ * Whether this person should get mail at all.
+ *
+ * Two people can silence somebody and both answers have to count: an admin
+ * switching them off in Settings, and the person switching themselves off from
+ * their own screen. Read through one function so the briefing, the alert sweep
+ * and the per-person delivery log cannot disagree about who is on.
+ */
+function mailSilent(settings: Settings, u: User): boolean {
+  if (u.mail_off) return true;
+  return (settings.notify.mailMute || []).some((x) => String(x) === String(u.sub));
+}
+
 /** Queues an alert for one person on every channel enabled in Settings. */
 async function notifyUser(
   c: any,
@@ -1037,7 +1051,7 @@ async function notifyUser(
   // here rather than at each call site because there are several - the sweep,
   // the escalation path, manual nudge - and missing one is how somebody who
   // asked for silence keeps getting mail.
-  const muted = (settings.notify.mailMute || []).some((s) => String(s) === String(target.sub));
+  const muted = mailSilent(settings, target);
   const channels: { channel: string; target: string | null }[] = [];
   if (!muted && settings.notify.email && target.email) channels.push({ channel: 'email', target: target.email });
   if (settings.notify.whatsapp && target.phone) channels.push({ channel: 'whatsapp', target: target.phone });
@@ -1896,7 +1910,9 @@ app.post('/api/access-requests', async (c) => {
     return c.json({ error: 'nothing_requested', message: 'Pick a role or a department to request' }, 400);
   }
   const open = await c.env.DB
-    .prepare("SELECT 1 AS x FROM access_requests WHERE sub = ? AND status = 'pending'")
+    // Only a role/department ask blocks another one. Somebody waiting on a
+    // mail decision still has every right to ask for the access they need.
+    .prepare("SELECT 1 AS x FROM access_requests WHERE sub = ? AND status = 'pending' AND kind = 'access'")
     .bind(me.sub)
     .first();
   if (open) {
@@ -1930,6 +1946,23 @@ app.post('/api/access-requests/:id/decision', async (c) => {
   const note = str(body.note, 300);
   const me: User = c.get('user');
   const who = req.name || req.email || req.sub;
+
+  // A mail ask is not an access ask: approving it means "stay off", denying it
+  // means "mail comes back on". Both still close the request, so nothing can
+  // sit in an admin's list forever.
+  if (req.kind === 'mail') {
+    const target = await getUser(c.env.DB, req.sub);
+    if (!target) return c.json({ error: 'user_gone', message: 'That account no longer exists' }, 404);
+    if (approve) await setMailPref(c.env.DB, req.sub, true, req.note || null);
+    else await setMailPref(c.env.DB, req.sub, false);
+    await decideAccessRequest(c.env.DB, id, approve ? 'approved' : 'denied', me.sub, note);
+    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'access', req.sub,
+      approve ? 'mail-kept' : 'mail-resumed',
+      approve
+        ? `${who}: mail stays off — ${me.name || me.email || 'an admin'} agreed${note ? ' — ' + note : ''}`
+        : `${who}: mail switched back on by ${me.name || me.email || 'an admin'}${note ? ' — ' + note : ''}`);
+    return c.json({ ok: true, ...await receipt(c) });
+  }
 
   if (approve) {
     const target = await getUser(c.env.DB, req.sub);
@@ -1991,7 +2024,78 @@ app.patch('/api/me', async (c) => {
     cols.push(['name', name]);
   }
   if (body.phone !== undefined) cols.push(['phone', str(body.phone, 30)]);
-  if (!cols.length) return c.json({ error: 'bad_request', message: 'Nothing to change' }, 400);
+
+  // Their own mail switch. It is not a profile column, so it is handled before
+  // the update below and answers even when nothing else changed — a person
+  // turning mail off is not sending an empty form.
+  let mailGiven = false;
+  let mailChanged: boolean | null = null;
+  if (body.mailOff !== undefined) {
+    mailGiven = true;
+    const off = body.mailOff === true || body.mailOff === 1 || body.mailOff === '1' || body.mailOff === 'on';
+    const note = str(body.note, 300);
+    const db = c.env.DB;
+    const cur = await getUser(db, me.sub);
+    const wasOff = !!cur?.mail_off;
+    const flipped = off !== wasOff;
+    if (flipped) {
+      mailChanged = off;
+      await setMailPref(db, me.sub, off, note);
+    }
+    const who = me.name || me.email || 'Someone';
+    if (off) {
+      // Not silent: a request lands in Access control, which is where an admin
+      // already looks when somebody wants something from them, and the admins
+      // get the ordinary notification on top of it. One open ask at a time —
+      // pressing the switch twice is a person, not two requests.
+      const pending = await db
+        .prepare("SELECT id FROM access_requests WHERE sub = ? AND kind = 'mail' AND status = 'pending'")
+        .bind(me.sub)
+        .first<{ id: string }>();
+      if (!pending) {
+        await createAccessRequest(db, {
+          id: crypto.randomUUID(),
+          sub: me.sub,
+          email: me.email,
+          name: me.name,
+          ask_role: null,
+          ask_dept: null,
+          note: note || null,
+          kind: 'mail',
+        });
+        await logEvent(db, { sub: me.sub, name: me.name }, 'access', me.sub, 'mail-off',
+          flipped
+            ? `${who} switched email notifications off${note ? ' — ' + note : ''}`
+            : `${who} asked again to keep email notifications off${note ? ' — ' + note : ''}`);
+        const admins = (await listUsers(db)).filter(
+          (u) => u.active && (u.role === 'owner' || u.role === 'admin') && u.sub !== me.sub,
+        );
+        for (const a of admins) {
+          await notifyUser(c, a, `${who} switched email off`,
+            `${who} will get no work email from the CRM until it is switched back on.` +
+            `${note ? ' Reason: ' + note : ''} Open Access control to keep it off or turn it back on.`, null);
+        }
+      }
+    } else {
+      // Turning it back on closes their own open ask instead of leaving an
+      // admin to approve something that no longer applies.
+      const withdrawn = await db
+        .prepare("UPDATE access_requests SET status = 'withdrawn', decided_at = ?, decided_by = ? WHERE sub = ? AND kind = 'mail' AND status = 'pending'")
+        .bind(new Date().toISOString(), me.sub, me.sub)
+        .run();
+      if (flipped) {
+        await logEvent(db, { sub: me.sub, name: me.name }, 'access', me.sub, 'mail-on',
+          `${who} switched email notifications back on${Number((withdrawn as any)?.meta?.changes ?? 0) ? ' (their open ask was withdrawn)' : ''}`);
+      }
+    }
+  }
+
+  if (!cols.length) {
+    // Only a request that carried nothing at all is a bad request: "mail is
+    // already off, leave it off" is a real answer, not an error.
+    if (!mailGiven) return c.json({ error: 'bad_request', message: 'Nothing to change' }, 400);
+    return c.json({ ok: true, user: await getUser(c.env.DB, me.sub), mailOff: mailChanged, ...await receipt(c) });
+  }
 
   const sets = cols.map(([k]) => `${k} = ?`).join(', ');
   const db = c.env.DB;
@@ -2415,8 +2519,7 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
   // Everyone who could get mail, minus the ones switched off. A muted person is
   // skipped here and in the alert loop, so "off" means off on both channels
   // rather than off for the summary and still on for the 6am slip.
-  const mute = new Set((settings.notify.mailMute || []).map(String));
-  const active = users.filter((u) => u.active && u.email && !mute.has(String(u.sub)));
+  const active = users.filter((u) => u.active && u.email && !mailSilent(settings, u));
 
   // People are counted, not just skipped, so the log can say why a briefing
   // went to four people instead of six.
@@ -2500,8 +2603,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
   const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
   // Same mute list as the briefing: a person switched off in Settings should
   // not start getting 6am slip alerts instead.
-  const mute = new Set((settings.notify.mailMute || []).map(String));
-  const active = users.filter((u) => u.active && !mute.has(String(u.sub)));
+  const active = users.filter((u) => u.active && !mailSilent(settings, u));
 
   const bySub = new Map(active.map((u) => [u.sub, u]));
   const deptAdmins = new Map<string, User[]>();
@@ -2991,7 +3093,11 @@ app.get('/api/mail/today', async (c) => {
       let status = row ? String(row.status) : '';
       let error = row?.error || null;
       if (!status) {
-        if (mute.has(String(u.sub))) status = 'muted';
+        // Two different silences, two different fixes: an admin switched them
+        // off, or they switched themselves off. Saying which is the difference
+        // between a support call and a shrug.
+        if (u.mail_off) status = 'self';
+        else if (mute.has(String(u.sub))) status = 'muted';
         else if (quietSubs.has(String(u.sub))) status = 'quiet';
         else status = 'pending';
       }

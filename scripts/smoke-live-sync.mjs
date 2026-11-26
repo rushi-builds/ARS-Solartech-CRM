@@ -388,6 +388,63 @@ try {
     if (again.status === 400) ok('and cannot be replayed');
     else bad('and cannot be replayed', `HTTP ${again.status}`);
   }
+
+  /* ── a person switching their own mail off ────────────────────────────────
+     Two halves: the switch really silences them, and it is not silent to the
+     admins — an open request appears in Access control and their decision can
+     put mail back on. */
+  {
+    const mine = await call('GET', '/api/me');
+    const meSub = mine.json?.me?.sub;
+    if (meSub) ok('signed in again after the reset', meSub);
+    else bad('signed in again after the reset', JSON.stringify(mine.json).slice(0, 160));
+
+    const off = await call('PATCH', '/api/me', { mailOff: true, note: 'I read the dashboard' });
+    if (off.status === 200 && Number(off.json?.user?.mail_off) === 1) ok('a person can switch their own mail off');
+    else bad('a person can switch their own mail off', `HTTP ${off.status} ${JSON.stringify(off.json).slice(0, 160)}`);
+
+    if (off.json?.user?.mail_off_note === 'I read the dashboard') ok('and the reason is kept with it');
+    else bad('and the reason is kept with it', String(off.json?.user?.mail_off_note));
+
+    const reqRow = firstRow(`SELECT id, kind, status, note FROM access_requests WHERE sub = '${meSub}' AND kind = 'mail'`);
+    if (reqRow && reqRow.status === 'pending') ok('an admin has a request waiting, so it is not silent', JSON.stringify(reqRow).slice(0, 120));
+    else bad('an admin has a request waiting, so it is not silent', JSON.stringify(reqRow));
+
+    const event = firstRow(`SELECT action, detail FROM events WHERE entity = 'access' AND action = 'mail-off' ORDER BY id DESC`);
+    if (event) ok('and the activity log records it', String(event.detail).slice(0, 80));
+    else bad('and the activity log records it');
+
+    const again = await call('PATCH', '/api/me', { mailOff: true, note: 'second time' });
+    const dupes = firstRow(`SELECT COUNT(*) n FROM access_requests WHERE sub = '${meSub}' AND kind = 'mail' AND status = 'pending'`)?.n;
+    if (again.status === 200 && dupes === 1) ok('asking twice does not stack requests', `pending=${dupes}`);
+    else bad('asking twice does not stack requests', `HTTP ${again.status}, pending=${dupes}`);
+
+    const today = await call('GET', '/api/mail/today');
+    const row = (today.json?.people || []).find((r) => String(r.sub) === String(meSub));
+    if (row && row.status === 'self') ok('the delivery card says it was their own call', JSON.stringify(row).slice(0, 120));
+    else bad('the delivery card says it was their own call', JSON.stringify(row));
+
+    const keep = await call('POST', `/api/access-requests/${reqRow?.id}/decision`, { decision: 'approve' });
+    const stillOff = firstRow(`SELECT mail_off FROM users WHERE sub = '${meSub}'`)?.mail_off;
+    if (keep.status === 200 && Number(stillOff) === 1) ok('an admin can agree: mail stays off');
+    else bad('an admin can agree: mail stays off', `HTTP ${keep.status}, mail_off=${stillOff}`);
+
+    const backOn = await call('PATCH', '/api/me', { mailOff: true, note: 'once more' });
+    const reopen = firstRow(`SELECT id FROM access_requests WHERE sub = '${meSub}' AND kind = 'mail' AND status = 'pending'`);
+    const deny = await call('POST', `/api/access-requests/${reopen?.id}/decision`, { decision: 'deny' });
+    const afterDeny = firstRow(`SELECT mail_off FROM users WHERE sub = '${meSub}'`)?.mail_off;
+    if (deny.status === 200 && Number(afterDeny) === 0) ok('and an admin can switch it back on', `HTTP ${deny.status}, mail_off=${afterDeny}`);
+    else bad('and an admin can switch it back on', `HTTP ${deny.status}, mail_off=${afterDeny}`);
+
+    // Turning it back on yourself closes your own open ask instead of leaving
+    // an admin to decide something that no longer applies.
+    await call('PATCH', '/api/me', { mailOff: true, note: 'last time' });
+    const selfOn = await call('PATCH', '/api/me', { mailOff: false });
+    const leftOpen = firstRow(`SELECT COUNT(*) n FROM access_requests WHERE sub = '${meSub}' AND kind = 'mail' AND status = 'pending'`)?.n;
+    const withdrawn = firstRow(`SELECT COUNT(*) n FROM access_requests WHERE sub = '${meSub}' AND kind = 'mail' AND status = 'withdrawn'`)?.n;
+    if (selfOn.status === 200 && leftOpen === 0 && withdrawn >= 1) ok('and switching it back on yourself withdraws the ask', `open=${leftOpen}, withdrawn=${withdrawn}`);
+    else bad('and switching it back on yourself withdraws the ask', `HTTP ${selfOn.status}, open=${leftOpen}, withdrawn=${withdrawn}`);
+  }
 } catch (e) {
   bad('test harness', String(e?.message || e));
 } finally {

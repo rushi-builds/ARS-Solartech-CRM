@@ -37,7 +37,20 @@ export type User = {
   active: number;
   /** Super admin of their own department: opens advanced Settings. */
   dept_admin?: number;
+  /**
+   * This person switched mail off for themselves. Zero means on.
+   *
+   * It is deliberately not merged into `settings.notify.mailMute`: that list is
+   * an admin's decision about somebody else, this is the person's own, and both
+   * have to survive the other being saved.
+   */
+  mail_off?: number;
+  mail_off_note?: string | null;
+  mail_off_at?: string | null;
 };
+
+/** Every column a User row is built from, so the selects cannot drift apart. */
+const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at';
 
 // Department -> what they are allowed to touch.
 const DEPT_ACTIONS: Record<string, string[]> = {
@@ -252,13 +265,13 @@ export async function saveSettings(db: D1Database, s: Settings, by: string): Pro
 // ---------------- users ----------------
 export async function listUsers(db: D1Database): Promise<User[]> {
   const { results } = await db
-    .prepare('SELECT sub, email, name, dept, phone, role, active, dept_admin FROM users ORDER BY (role = \'owner\') DESC, name')
+    .prepare(`SELECT ${USER_COLS} FROM users ORDER BY (role = 'owner') DESC, name`)
     .all<User>();
   return results || [];
 }
 
 export async function getUser(db: D1Database, sub: string): Promise<User | null> {
-  return await db.prepare('SELECT sub, email, name, dept, phone, role, active, dept_admin FROM users WHERE sub = ?').bind(sub).first<User>();
+  return await db.prepare(`SELECT ${USER_COLS} FROM users WHERE sub = ?`).bind(sub).first<User>();
 }
 
 /** Every super admin of one department, used for escalation alerts. */
@@ -268,7 +281,7 @@ export async function listDeptAdmins(db: D1Database, dept: string): Promise<User
   // and its super admin must keep receiving what it always received. The table
   // only ever holds the flagged few, so reading them all costs nothing extra.
   const { results } = await db
-    .prepare('SELECT sub, email, name, dept, phone, role, active, dept_admin FROM users WHERE dept_admin = 1 AND active = 1')
+    .prepare(`SELECT ${USER_COLS} FROM users WHERE dept_admin = 1 AND active = 1`)
     .all<User>();
   const want = foldDept(dept);
   return (results || []).filter((u) => !!want && sameDept(u.dept, want));
@@ -279,7 +292,7 @@ export type AuthRow = User & { pass_hash: string | null };
 /** Looks up a login row by email (case-insensitive). */
 export async function findUserByEmail(db: D1Database, email: string): Promise<AuthRow | null> {
   return await db
-    .prepare('SELECT sub, email, name, dept, phone, role, active, dept_admin, pass_hash FROM users WHERE lower(email) = lower(?)')
+    .prepare(`SELECT ${USER_COLS}, pass_hash FROM users WHERE lower(email) = lower(?)`)
     .bind(email)
     .first<AuthRow>();
 }
@@ -304,6 +317,25 @@ export async function createUser(
     .bind(u.sub, u.email, u.name, u.dept, u.phone || null, u.role, deptAdmin, u.passHash, at, at)
     .run();
   return { sub: u.sub, email: u.email, name: u.name, dept: u.dept, phone: u.phone || null, role: u.role, active: 1, dept_admin: deptAdmin };
+}
+
+/**
+ * One person's own mail switch.
+ *
+ * A separate function from `updateUser` on purpose: that one is an admin
+ * editing somebody's row, and this one must never be reachable from that path
+ * by accident, nor the reverse.
+ */
+export async function setMailPref(
+  db: D1Database,
+  sub: string,
+  off: boolean,
+  note?: string | null,
+): Promise<void> {
+  await db
+    .prepare('UPDATE users SET mail_off = ?, mail_off_note = ?, mail_off_at = ?, updated_at = ? WHERE sub = ?')
+    .bind(off ? 1 : 0, off ? (note || null) : null, off ? nowISO() : null, nowISO(), sub)
+    .run();
 }
 
 export async function setPassword(db: D1Database, sub: string, passHash: string): Promise<void> {
@@ -477,7 +509,9 @@ export type AccessRequest = {
   ask_role: string | null;
   ask_dept: string | null;
   note: string | null;
-  status: 'pending' | 'approved' | 'denied';
+  status: 'pending' | 'approved' | 'denied' | 'withdrawn';
+  /** 'access' for a role/department ask, 'mail' for somebody switching mail off. */
+  kind?: string | null;
   created_at: string;
   decided_at: string | null;
   decided_by: string | null;
@@ -485,7 +519,7 @@ export type AccessRequest = {
 };
 
 export async function listAccessRequests(db: D1Database, limit = 60, sub?: string): Promise<AccessRequest[]> {
-  const cols = 'id, sub, email, name, ask_role, ask_dept, note, status, created_at, decided_at, decided_by, decision_note';
+  const cols = 'id, sub, email, name, ask_role, ask_dept, note, status, kind, created_at, decided_at, decided_by, decision_note';
   const sql = sub
     ? `SELECT ${cols} FROM access_requests WHERE sub = ? ORDER BY (status = 'pending') DESC, created_at DESC LIMIT ?`
     : `SELECT ${cols} FROM access_requests ORDER BY (status = 'pending') DESC, created_at DESC LIMIT ?`;
@@ -500,21 +534,21 @@ export async function getAccessRequest(db: D1Database, id: string): Promise<Acce
 
 export async function createAccessRequest(
   db: D1Database,
-  r: { id: string; sub: string; email: string | null; name: string | null; ask_role: string | null; ask_dept: string | null; note: string | null },
+  r: { id: string; sub: string; email: string | null; name: string | null; ask_role: string | null; ask_dept: string | null; note: string | null; kind?: string },
 ): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO access_requests (id, sub, email, name, ask_role, ask_dept, note, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+      `INSERT INTO access_requests (id, sub, email, name, ask_role, ask_dept, note, status, kind, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
     )
-    .bind(r.id, r.sub, r.email, r.name, r.ask_role, r.ask_dept, r.note, nowISO())
+    .bind(r.id, r.sub, r.email, r.name, r.ask_role, r.ask_dept, r.note, r.kind || 'access', nowISO())
     .run();
 }
 
 export async function decideAccessRequest(
   db: D1Database,
   id: string,
-  status: 'approved' | 'denied',
+  status: 'approved' | 'denied' | 'withdrawn',
   by: string,
   note: string | null,
 ): Promise<void> {

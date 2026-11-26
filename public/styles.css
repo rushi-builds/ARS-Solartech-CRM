@@ -530,6 +530,19 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .me-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 18px; margin-top: 14px; }
 .me-actions .btn { text-decoration: none; }
 .me-card > .sub-line { padding: 0 18px; }
+/* The person's own mail switch: a line of text on the left, the switch on the
+   right, and room underneath for the reason they gave. It sits inside the
+   account card rather than in Settings because it belongs to the account. */
+.me-mail {
+  display: flex; align-items: flex-start; gap: 14px;
+  margin: 14px 18px 0; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2, transparent);
+}
+.me-mail-txt { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.me-mail-txt b { font-size: 13.5px; }
+.me-mail-txt small { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.me-mail-why { color: var(--text) !important; opacity: .75; font-style: italic; }
+.me-mail .switch { margin-top: 2px; flex: none; }
 .ask-list { display: grid; gap: 8px; padding: 4px 18px 0; }
 .ask-row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
 .ask-row small { margin-left: auto; color: var(--ink-soft); font-size: 12px; }
