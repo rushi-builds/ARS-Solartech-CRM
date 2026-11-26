@@ -45,10 +45,14 @@ function initials(name, email) {
  */
 function avatarFor(u, cls = 'avatar') {
   const sub = u && u.sub;
+  const abbr = esc(initials(u && u.name, u && u.email));
   if (sub && u.photo_at) {
-    return `<img class="${cls} ava-img" src="/avatar/${encodeURIComponent(sub)}?v=${encodeURIComponent(String(u.photo_at))}" alt="" loading="lazy" decoding="async" />`;
+    // `data-init` is what the error handler falls back to: a picture deleted in
+    // another tab is a 404 here, and a broken-image glyph in an avatar row
+    // looks like the app is broken rather than like a missing photo.
+    return `<img class="${cls} ava-img" data-init="${abbr}" src="/avatar/${encodeURIComponent(sub)}?v=${encodeURIComponent(String(u.photo_at))}" alt="" loading="lazy" decoding="async" />`;
   }
-  return `<span class="${cls}">${esc(initials(u && u.name, u && u.email))}</span>`;
+  return `<span class="${cls}">${abbr}</span>`;
 }
 
 /** The same, when only a sub and a name are at hand (a request, a note, a row). */
@@ -64,7 +68,7 @@ function paintAvatar(el, u) {
   const has = !!(u && u.sub && u.photo_at);
   el.classList.toggle('ava-img', has);
   el.innerHTML = has
-    ? `<img src="/avatar/${encodeURIComponent(u.sub)}?v=${encodeURIComponent(String(u.photo_at))}" alt="" />`
+    ? `<img data-init="${esc(initials(u.name, u.email))}" src="/avatar/${encodeURIComponent(u.sub)}?v=${encodeURIComponent(String(u.photo_at))}" alt="" />`
     : esc(initials(u && u.name, u && u.email));
 }
 
@@ -144,6 +148,37 @@ function toggleTheme() {
   applyTheme(next);
   saveTheme(next);
 }
+
+/**
+ * A photograph that cannot be fetched becomes initials again.
+ *
+ * The bytes are not in the snapshot, so every face is a request; a picture
+ * removed on another machine, or one that failed to make it to the database,
+ * would otherwise paint a broken-image icon in the top bar and in every row.
+ * One listener in the capture phase, because `error` on an <img> does not
+ * bubble.
+ */
+document.addEventListener('error', (ev) => {
+  const img = ev.target;
+  if (!img || img.tagName !== 'IMG' || !img.closest) return;
+  // Two shapes: an <img class="avatar ava-img"> standing in for the initials,
+  // and the fixed top-bar spot, where the <img> sits inside the avatar span.
+  const ava = img.closest('.ava-img');
+  if (!ava) return;
+  // The fixed top-bar spot keeps its element (and its id) and simply loses the
+  // picture class; a card avatar is the image itself, so it is swapped for a
+  // span with the same classes.
+  if (ava !== img) {
+    ava.classList.remove('ava-img');
+    ava.textContent = img.dataset.init || '?';
+    return;
+  }
+  if (!ava.parentElement) return;
+  const span = document.createElement('span');
+  span.className = String(ava.className).replace(/\s*ava-img/, '').trim();
+  span.textContent = img.dataset.init || '?';
+  ava.parentElement.replaceChild(span, ava);
+}, true);
 
 /* ── top bar popovers ──────────────────────────────────────── */
 function closePanels() {

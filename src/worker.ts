@@ -2154,13 +2154,22 @@ app.patch('/api/me', async (c) => {
           flipped
             ? `${who} switched email notifications off${note ? ' — ' + note : ''}`
             : `${who} asked again to keep email notifications off${note ? ' — ' + note : ''}`);
-        const admins = (await listUsers(db)).filter(
-          (u) => u.active && (u.role === 'owner' || u.role === 'admin') && u.sub !== me.sub,
-        );
-        for (const a of admins) {
-          await notifyUser(c, a, `${who} switched email off`,
-            `${who} will get no work email from the CRM until it is switched back on.` +
-            `${note ? ' Reason: ' + note : ''} Open Access control to keep it off or turn it back on.`, null);
+        // The request above is the part that cannot go missing — it sits in
+        // Access control until somebody acts. This is the courtesy on top: a
+        // notification to the people who can decide, capped so that a
+        // workspace with twenty admins does not turn one switch into twenty
+        // emails, and with the settings read once instead of once per person.
+        const admins = (await listUsers(db))
+          .filter((u) => u.active && (u.role === 'owner' || u.role === 'admin') && u.sub !== me.sub)
+          .slice(0, 5);
+        if (admins.length) {
+          const notifySettings = await getSettings(db);
+          for (const a of admins) {
+            await notifyUser(c, a, `${who} switched email off`,
+              `${who} will get no work email from the CRM until it is switched back on.` +
+              `${note ? ' Reason: ' + note : ''} Open Access control to keep it off or turn it back on.`,
+              null, notifySettings);
+          }
         }
       }
     } else {
