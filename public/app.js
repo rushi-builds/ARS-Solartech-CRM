@@ -1327,7 +1327,7 @@ function render() {
   // on each would be two more ids to keep in step with the markup.
   const audit = canSeeActivity();
   $$('a[href="#/activity"]').forEach((a) => { a.hidden = !audit; });
-  $('#menuSettings').hidden = !cap('settings') && !cap('users');
+  $('#menuSettings').hidden = false;   // your account lives there for everybody
   const menuAccess = $('#menuAccess');
   if (menuAccess) menuAccess.hidden = cap('users');
   renderNotifs();
@@ -1338,7 +1338,13 @@ function render() {
 
   const meta = VIEWS[S.view] ? VIEWS[S.view] : VIEWS.dashboard;
   $('#pageTitle').textContent = meta.title;
-  $('#pageSub').textContent = meta.sub;
+  // Settings is one page with two audiences: the account you signed in with,
+  // and the workspace. The static subtitle described the admin half to people
+  // who only get the other one.
+  const staffSettings = cap('settings') || cap('users') || isDeptSuper(me);
+  $('#pageSub').textContent = S.view === 'settings' && !staffSettings
+    ? 'Your account, your password and the devices you are signed in on'
+    : meta.sub;
 
   const html = ({
     dashboard: viewDashboard,
@@ -1554,7 +1560,9 @@ function renderNav() {
     { id: 'dashboard' }, { id: 'orders' }, { id: 'dispatch' }, { id: 'customers' }, { id: 'capacity' }, { id: 'analytics' },
     { sep: 'Administration' },
     { id: 'users', hide: !cap('users') && !cap('settings') },
-    { id: 'settings', hide: !cap('settings') && !cap('users') },
+    // Settings now opens on your own account, so it is not an admin screen any
+    // more: the workspace cards inside it are what the matrix gates.
+    { id: 'settings' },
     { id: 'activity', hide: !canSeeActivity() },
     { id: 'sessions' },
   ];
@@ -4409,6 +4417,177 @@ function mailTodayChip(sub) {
   return `<span class="mail-sent">${esc(r.status)}</span>`;
 }
 
+/* ── your own settings ────────────────────────────────────────
+   Everything else in Settings is somebody's job — planning days, the mail
+   server, the backup. This part is not: it is the account you signed in with,
+   and it belongs to you whatever your role says. It used to be a grey
+   "Signed in as" badge, which is why a person could not fix their own name and
+   could not change their own password at all. */
+
+/** The one card every person gets, whatever their permissions. */
+function accountCard() {
+  const me = S.d.me || {};
+  const full = FULL_ROLES.includes(me.role);
+  return `
+      <div class="card me-card">
+        <div class="me-top">
+          <span class="avatar lg">${esc(initials(me.name, me.email))}</span>
+          <div class="me-id">
+            <h3>${esc(me.name || me.email || 'Signed in')}</h3>
+            <p class="sub-line">${esc(me.email || '')}</p>
+          </div>
+          <span class="badge blue">${esc(roleLabel(me.role))}</span>
+        </div>
+        <div class="inline" style="gap:6px;flex-wrap:wrap">
+          ${me.dept ? `<span class="badge grey">${esc(me.dept)}</span>` : ''}
+          ${buildBadge()}
+          ${Object.entries(S.d.capabilities || {}).filter(([, v]) => v).map(([a]) => `<span class="badge blue">${esc(actionLabel(a))}</span>`).join('') || '<span class="sub-line">View only — ask for the department you work in.</span>'}
+        </div>
+        <div class="me-actions">
+          <button class="btn small" data-act="edit-profile">Edit profile</button>
+          <button class="btn ghost small" data-act="change-my-password">Change password</button>
+          <a class="btn ghost small" href="#/sessions">My devices</a>
+          ${full ? '' : '<button class="btn ghost small" data-act="request-access">Request more access</button>'}
+        </div>
+        <p class="sub-line" style="margin-top:12px">${full
+          ? 'Full control · roles and departments are set from <a href="#/users">Users &amp; roles</a>.'
+          : 'Your role and department are an admin&rsquo;s call — ask for what you need, and it lands with them.'}</p>
+      </div>`;
+}
+
+/**
+ * What you may do, and what you have asked for.
+ *
+ * "Request access" lived only in the account menu, so a person who asked on
+ * Monday had no way to learn on Wednesday whether it was pending or declined
+ * without opening that menu again.
+ */
+function myAccessCard() {
+  const mine = (S.d.accessRequests || []).filter((r) => String(r.sub) === String(S.d.me.sub));
+  const pending = mine.filter((r) => r.status === 'pending');
+  const decided = mine.filter((r) => r.status !== 'pending').slice(0, 4);
+  const chip = (r) => {
+    const what = [r.ask_role, r.ask_dept].filter(Boolean).join(' · ') || 'more access';
+    const when = r.created_at ? fmt(String(r.created_at).slice(0, 10)) : '';
+    if (r.status === 'pending') return `<div class="ask-row"><span class="badge amber">Waiting</span><span>${esc(what)}</span><small>${esc(when)}</small></div>`;
+    const tone = r.status === 'approved' ? 'green' : 'red';
+    return `<div class="ask-row"><span class="badge ${tone}">${r.status === 'approved' ? 'Approved' : 'Declined'}</span><span>${esc(what)}</span><small>${esc(r.decision_note || when)}</small></div>`;
+  };
+  return `
+      <div class="card">
+        <div class="card-head">
+          <div class="lead">
+            <span class="head-ico grey">${icon('shield')}</span>
+            <div><p class="h-eyebrow">Access</p><h3>What you can do</h3></div>
+          </div>
+          ${pending.length ? `<span class="badge amber">${pending.length} waiting</span>` : ''}
+        </div>
+        ${mine.length
+          ? `<div class="ask-list">${pending.map(chip).join('')}${decided.map(chip).join('')}</div>`
+          : '<p class="sub-line">You have not asked for anything yet. If a screen is missing, ask for the role or department behind it.</p>'}
+        <div class="me-actions">
+          <button class="btn small" data-act="request-access">Request access</button>
+        </div>
+      </div>`;
+}
+
+/** The SOP card: the plan, written out, for everyone who has to follow it. */
+function sopCard() {
+  const s = S.d.settings;
+  return `
+    <div class="card">
+      <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('gear')}</span><div><p class="h-eyebrow">Reference</p><h3>The SOP</h3></div></div></div>
+      <div class="stage-list sop-list">
+        <div class="stage-row"><div class="stage-no">1</div><div><div class="stage-name">Design &amp; BOM</div><div class="stage-meta">${s.dur.des} working days after confirmation</div></div></div>
+        <div class="stage-row"><div class="stage-no">2</div><div><div class="stage-name">Drawing approval + procurement</div><div class="stage-meta">parallel · approval ${s.dur.apr}d, materials ${s.dur.pro}d</div></div></div>
+        <div class="stage-row"><div class="stage-no">3</div><div><div class="stage-name">Production</div><div class="stage-meta">starts next working day · ${n1(s.cap)} MT/day</div></div></div>
+        <div class="stage-row"><div class="stage-no">4</div><div><div class="stage-name">QC inspection</div><div class="stage-meta">${s.dur.qc} working day</div></div></div>
+        <div class="stage-row"><div class="stage-no">5</div><div><div class="stage-name">Packing &amp; dispatch</div><div class="stage-meta">${s.dur.dsp} working day</div></div></div>
+      </div>
+      <p class="sub-line" style="margin-top:14px">Forecast dispatch = latest of approval/material + production days + QC + dispatch. Buffer compares it with the customer due date.</p>
+    </div>`;
+}
+
+/**
+ * Settings for someone with no workspace powers at all.
+ *
+ * This is the page an Editor or a Viewer gets: their own account, what they may
+ * ask for, and the SOP. No planning inputs they cannot move, no mail server, no
+ * backup button — those used to appear disabled, which reads as "not allowed"
+ * on a screen they had no reason to be on.
+ */
+function mySettingsPage() {
+  return `
+  <div class="split">
+    <div style="display:grid;gap:14px">
+      ${accountCard()}
+      ${myAccessCard()}
+    </div>
+    ${sopCard()}
+  </div>`;
+}
+
+function profileModal() {
+  const me = S.d.me || {};
+  modal({
+    title: 'Your profile',
+    sub: 'Your name is what colleagues see on every stage, note and dispatch you touch.',
+    body: `<div class="form-grid">
+      ${field('Full name', 'name', me.name || '', 'text', 'required maxlength="80" autofocus')}
+      ${field('Mobile number', 'phone', me.phone || '', 'tel', 'maxlength="30" placeholder="+91 …"')}
+    </div>
+    <p class="sub-line" style="margin-top:10px">Role and department belong to an admin — ask for those from Access, not here.</p>`,
+    submit: 'Save profile',
+    async onSubmit(data) {
+      const name = String(data.name || '').trim();
+      if (!name) throw new Error('A name cannot be empty');
+      const res = await apiWithDelta('/api/me', 'PATCH', { name, phone: String(data.phone || '').trim() });
+      // Patch the row we were just handed, so the header, the Users table and
+      // every other tab agree without waiting for the next poll.
+      if (res && res.user) patchUserLocal(res.user);
+      saveCache();
+      closeModal();
+      render();
+      toast('Profile saved', 'ok');
+    },
+  });
+}
+
+/**
+ * Changing your own password.
+ *
+ * The route has existed since sign-in was built; nothing in the UI ever called
+ * it, so the only way to change a password was to ask an admin to reset it. The
+ * strength meter is the same one the admin uses, because "strong enough" must
+ * not mean two different things on two screens.
+ */
+function myPasswordModal() {
+  modal({
+    title: 'Change your password',
+    sub: 'Your current password, then the new one twice. Every other device is signed out.',
+    body: `<div class="form-grid">
+      <label class="field"><span>Current password</span>
+        <input name="current" type="password" autocomplete="current-password" required autofocus />
+      </label>
+      ${pwField('New password', 'next', 'required minlength="8"')}
+      <label class="field"><span>New password again</span>
+        <input name="confirm" type="password" autocomplete="new-password" required minlength="8" />
+      </label>
+    </div>
+    <p class="sub-line" style="margin-top:10px">A saved password cannot be read back — it is stored as a hash, not as text. If you have forgotten this one, ask an admin to reset it.</p>`,
+    submit: 'Change password',
+    async onSubmit(data) {
+      const next = String(data.next || '');
+      if (next !== String(data.confirm || '')) throw new Error('The two new passwords do not match');
+      const res = await api('/api/auth/password', 'POST', { current: data.current, next });
+      closeModal();
+      toast(res && res.signedOut
+        ? `Password changed · ${res.signedOut} other device${res.signedOut === 1 ? '' : 's'} signed out`
+        : 'Password changed', 'ok');
+    },
+  });
+}
+
 function viewSettings() {
   const s = S.d.settings;
   const canEdit = cap('settings');
@@ -4428,29 +4607,15 @@ function viewSettings() {
   const channels = (S.d.meta && S.d.meta.channels) || {};
   const outbox = S.d.notifications || [];
 
+  // No workspace powers at all: there is nothing on the long page they could
+  // change, so they get their own account and the SOP instead of a wall of
+  // disabled inputs.
+  if (!canEdit && !canAccess && !canPower) return mySettingsPage();
+
   return `
   <div class="split">
     <div style="display:grid;gap:14px">
-      <div class="card">
-        <div class="card-head">
-          <div class="lead">
-            <span class="head-ico">${icon('users')}</span>
-            <div><p class="h-eyebrow">Signed in as</p><h3>${esc(S.d.me.name || S.d.me.email)}</h3></div>
-          </div>
-          <span class="badge blue">${esc(roleLabel(S.d.me.role))}</span>
-        </div>
-        <div class="inline" style="gap:6px;flex-wrap:wrap">
-          ${S.d.me.dept ? `<span class="badge grey">${esc(S.d.me.dept)}</span>` : ''}
-          ${S.d.me.email ? `<span class="badge grey">${esc(S.d.me.email)}</span>` : ''}
-          ${buildBadge()}
-        </div>
-        <div class="inline" style="gap:6px;flex-wrap:wrap;margin-top:10px">
-          ${Object.entries(S.d.capabilities).filter(([, v]) => v).map(([a]) => `<span class="badge blue">${esc(actionLabel(a))}</span>`).join('') || '<span class="sub-line">View only — ask an admin for a department.</span>'}
-        </div>
-        ${FULL_ROLES.includes(S.d.me.role)
-          ? '<p class="sub-line" style="margin-top:11px">Full control · change roles from <a href="#/users">Users &amp; roles</a>.</p>'
-          : '<button class="btn ghost small" data-act="request-access" style="margin-top:11px">Request more access</button>'}
-      </div>
+      ${accountCard()}
       <div class="card">
         <div class="form-grid">
           ${numField('Design & BOM', 'dur_des', s.dur.des, canEdit)}
@@ -4511,17 +4676,7 @@ function viewSettings() {
       </div>` : `<p class="sub-line">Only an admin can change settings.</p>`}
     </div>
 
-    <div class="card">
-      <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('gear')}</span><div><p class="h-eyebrow">Reference</p><h3>The SOP</h3></div></div></div>
-      <div class="stage-list sop-list">
-        <div class="stage-row"><div class="stage-no">1</div><div><div class="stage-name">Design &amp; BOM</div><div class="stage-meta">${s.dur.des} working days after confirmation</div></div></div>
-        <div class="stage-row"><div class="stage-no">2</div><div><div class="stage-name">Drawing approval + procurement</div><div class="stage-meta">parallel · approval ${s.dur.apr}d, materials ${s.dur.pro}d</div></div></div>
-        <div class="stage-row"><div class="stage-no">3</div><div><div class="stage-name">Production</div><div class="stage-meta">starts next working day · ${n1(s.cap)} MT/day</div></div></div>
-        <div class="stage-row"><div class="stage-no">4</div><div><div class="stage-name">QC inspection</div><div class="stage-meta">${s.dur.qc} working day</div></div></div>
-        <div class="stage-row"><div class="stage-no">5</div><div><div class="stage-name">Packing &amp; dispatch</div><div class="stage-meta">${s.dur.dsp} working day</div></div></div>
-      </div>
-      <p class="sub-line" style="margin-top:14px">Forecast dispatch = latest of approval/material + production days + QC + dispatch. Buffer compares it with the customer due date.</p>
-    </div>
+    ${sopCard()}
   </div>
 
   ${canAccess ? '' : `<div class="note" style="margin-top:14px">
@@ -6330,6 +6485,9 @@ const ACTIONS = {
   'close-panels': () => closePanels(),
   'add-user': () => addUserModal(),
   'reset-password': (el) => resetPasswordModal(el.dataset.id, el.dataset.name || 'user'),
+  // Your own account: the two things the app never let a person do.
+  'edit-profile': () => profileModal(),
+  'change-my-password': () => myPasswordModal(),
   // The eye next to a password field. One button, two states: type what you
   // meant to type, and put it back before someone walking past reads it.
   'pw-eye': (el) => {

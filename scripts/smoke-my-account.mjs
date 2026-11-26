@@ -1,0 +1,211 @@
+/**
+ * The account half of Settings: what a person can do for themselves.
+ *
+ * Until this existed, a password could only be changed by asking an admin to
+ * reset it (the route was there; nothing called it), and a name could only be
+ * changed by someone with the Users power. Settings itself was an admin page,
+ * so an Editor who was given it saw the mail server, the backup button and the
+ * planning inputs — disabled, but present.
+ *
+ * Two screens are rendered here with the same code the browser runs:
+ *
+ *   · a Viewer — their own account, their requests, the SOP, and nothing they
+ *     cannot move;
+ *   · the Owner — the same account card, with the workspace cards still there.
+ *
+ * It also drives both dialogs and reads the requests that reach the Worker, so a
+ * field that is drawn but never sent cannot pass by looking right.
+ */
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+
+const html = readFileSync('public/index.html', 'utf8');
+const appJs = readFileSync('public/app.js', 'utf8');
+
+const settings = {
+  dur: { des: 5, apr: 3, pro: 10, qc: 2, dsp: 2 },
+  cap: 12, tight: 3, off: [0], holidays: [],
+  access: { owner: [], admin: [], manager: [], editor: [], viewer: [] },
+  notify: {
+    email: true, whatsapp: false, webhook: '', escalate: 2,
+    digest: true, urgent: true, digestAt: '09:00', tz: 'Asia/Kolkata',
+    fromName: 'ARS Solartech', fromEmail: 'alerts@arssolartech.in',
+    replyTo: '', leadership: ['owner', 'admin'],
+  },
+};
+
+const base = {
+  today: '2026-11-22',
+  settings,
+  users: [],
+  roster: [],
+  orders: [], stages: [], dispatches: [], notifications: [],
+  meta: { channels: { email: true }, depts: ['Design', 'Production', 'Purchase'] },
+  dashboard: { kpis: {}, attention: [], pipeline: [] },
+  accessRequests: [],
+  deptPeople: [],
+};
+
+function bootstrapFor(me, capabilities, requests = []) {
+  return { ...base, me, capabilities, users: [me], accessRequests: requests };
+}
+
+/** Boots public/app.js against a fixture and returns the window plus what it sent. */
+async function buildPage(bootstrap) {
+  const sent = [];
+  const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously', pretendToBeVisual: true });
+  const { window } = dom;
+  window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+  window.open = () => ({});
+  window.fetch = async (path, opts = {}) => {
+    const url = String(path);
+    const method = (opts.method || 'GET').toUpperCase();
+    if (url.includes('/api/bootstrap')) return { ok: true, status: 200, json: async () => bootstrap };
+    if (url.includes('/api/delta')) {
+      return { ok: true, status: 200, json: async () => ({ note: 'delta', revision: '9', seq: 9, today: '2026-11-22', changes: {} }) };
+    }
+    if (method !== 'GET') {
+      sent.push({ method, url, body: opts.body ? JSON.parse(opts.body) : null });
+      if (url.includes('/api/me')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({ ok: true, user: { ...bootstrap.me, ...(opts.body ? JSON.parse(opts.body) : {}) }, revision: '10' }),
+        };
+      }
+      if (url.includes('/api/auth/password')) return { ok: true, status: 200, json: async () => ({ ok: true, signedOut: 2 }) };
+      return { ok: true, status: 200, json: async () => ({ ok: true, revision: '10' }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  };
+  const script = window.document.createElement('script');
+  script.textContent = appJs;
+  window.document.body.appendChild(script);
+  return { window, sent };
+}
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const fails = [];
+const ok = (cond, label, extra = '') => {
+  console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${label}${extra ? '  ' + extra : ''}`);
+  if (!cond) fails.push(label);
+};
+
+const VIEWER = { sub: 'u2', name: 'Ravi', role: 'editor', dept: 'Sales', email: 'ravi@ars.test', active: 1 };
+const OWNER = { sub: 'u1', name: 'Rushi', role: 'owner', dept: 'Admin', email: 'owner@ars.test', active: 1 };
+const NOTHING = { order: false, settings: false, users: false, delete: false, approve: false };
+const EVERYTHING = {
+  order: true, sal: true, des: true, apr: true, mat: true, ps: true, pf: true,
+  qc: true, dsp: true, disp: true, ovr: true, users: true, settings: true, approve: true, delete: true,
+};
+
+console.log('a person with no workspace powers sees their own account');
+{
+  const { window, sent } = await buildPage(bootstrapFor(VIEWER, NOTHING, [
+    { id: 'r1', sub: 'u2', status: 'pending', ask_role: 'Manager', ask_dept: 'Sales', created_at: '2026-11-20T09:00:00Z' },
+  ]));
+  await wait(150);
+  window.location.hash = '#/settings';
+  window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+  await wait(250);
+
+  // #view, not body: the harness appends app.js as a <script> to the body, and
+  // body.textContent would then contain the whole source file — which made every
+  // "this card is gone" assertion pass or fail for the wrong reason.
+  const text = window.document.querySelector('#view').textContent;
+  const toasts = () => (window.document.querySelector('#toasts') || {}).textContent || '';
+  const q = (sel) => window.document.querySelector(sel);
+
+  ok(!!q('.me-card'), 'the account card is there');
+  ok(!!q('[data-act="edit-profile"]'), 'with Edit profile');
+  ok(!!q('[data-act="change-my-password"]'), 'with Change password');
+  ok(!!q('.me-actions a[href="#/sessions"]'), 'and a way to their devices');
+  ok(/The SOP/.test(text), 'the SOP is still readable');
+  ok(/What you can do/.test(text), 'and their access is explained');
+  ok(/Waiting/.test(text), 'a pending request shows as waiting');
+
+  // The admin half must be absent, not merely disabled.
+  ok(!q('[data-set="dur_des"]'), 'no planning inputs');
+  ok(!/Email & AI Dispatch/.test(text), 'no mail server card');
+  ok(!/Backup & import/.test(text), 'no backup card');
+  ok(!/WhatsApp, webhook/.test(text), 'no delivery card');
+  ok(!q('[data-act="save-settings"]'), 'no save button for a page they cannot save');
+  ok(/Your account, your password/.test(q('#pageSub').textContent), 'the subtitle describes their page', q('#pageSub').textContent);
+
+  // The dialogs are the part that looks fine and does nothing when it is wrong.
+  q('[data-act="edit-profile"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(80);
+  const form = q('#modalForm');
+  ok(!!form, 'Edit profile opens a dialog');
+  form.querySelector('[name="name"]').value = 'Ravi Kumar';
+  form.querySelector('[name="phone"]').value = '+91 90000 00000';
+  form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await wait(250);
+  const profile = sent.find((r) => r.url.includes('/api/me'));
+  ok(!!profile, 'saving sends PATCH /api/me');
+  ok(profile && profile.body.name === 'Ravi Kumar' && profile.body.phone === '+91 90000 00000',
+    'carrying the name and phone', JSON.stringify(profile && profile.body));
+  ok(profile && !('role' in profile.body) && !('dept' in profile.body) && !('active' in profile.body),
+    'and nothing an admin owns', JSON.stringify(profile && profile.body));
+  ok(/Ravi Kumar/.test(q('#whoName').textContent), 'the header changes at once', q('#whoName').textContent);
+  ok(/Profile saved/.test(toasts()), 'and it says so');
+
+  q('[data-act="change-my-password"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(80);
+  const pwForm = q('#modalForm');
+  ok(!!pwForm, 'Change password opens a dialog');
+  ok(!!pwForm.querySelector('[name="current"]'), 'with a current-password field');
+  ok(!!pwForm.querySelector('[name="next"]'), 'a new password field');
+  ok(!!pwForm.querySelector('[name="confirm"]'), 'and a confirmation');
+  pwForm.querySelector('[name="current"]').value = 'OldPass123';
+  pwForm.querySelector('[name="next"]').value = 'NewPass1234';
+  pwForm.querySelector('[name="confirm"]').value = 'NewPass1234';
+  pwForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await wait(250);
+  const pw = sent.find((r) => r.url.includes('/api/auth/password'));
+  ok(!!pw, 'saving sends the password change');
+  ok(pw && pw.body.current === 'OldPass123' && pw.body.next === 'NewPass1234',
+    'with the current and the new password', JSON.stringify(pw && pw.body));
+  ok(/2 other devices signed out/.test(toasts()), 'and reports the devices it signed out');
+}
+
+console.log('\na mismatch in the confirmation never reaches the server');
+{
+  const { window, sent } = await buildPage(bootstrapFor(VIEWER, NOTHING));
+  await wait(150);
+  window.location.hash = '#/settings';
+  window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+  await wait(200);
+  window.document.querySelector('[data-act="change-my-password"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(80);
+  const form = window.document.querySelector('#modalForm');
+  form.querySelector('[name="current"]').value = 'OldPass123';
+  form.querySelector('[name="next"]').value = 'NewPass1234';
+  form.querySelector('[name="confirm"]').value = 'NewPass9999';
+  form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await wait(200);
+  ok(!sent.some((r) => r.url.includes('/api/auth/password')), 'nothing is sent');
+  ok(/do not match/.test((window.document.querySelector('#toasts') || {}).textContent || ''), 'and the dialog says why');
+}
+
+console.log('\nthe owner keeps the workspace, and gains the account card');
+{
+  const { window } = await buildPage(bootstrapFor(OWNER, EVERYTHING));
+  await wait(150);
+  window.location.hash = '#/settings';
+  window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+  await wait(250);
+  const q = (sel) => window.document.querySelector(sel);
+  const text = window.document.querySelector('#view').textContent;
+  ok(!!q('.me-card'), 'the account card is on the admin page too');
+  ok(!!q('[data-set="dur_des"]'), 'planning is still editable');
+  ok(/Email & AI Dispatch/.test(text), 'the dispatch card is still there');
+  ok(/Backup & import/.test(text), 'and the backup card');
+  ok(!/Request more access/.test(text), 'an owner is not offered a request for more access');
+}
+
+if (fails.length) {
+  console.error(`\n${fails.length} check(s) failed`);
+  process.exit(1);
+}
+console.log('\nall checks passed');
+process.exit(0);

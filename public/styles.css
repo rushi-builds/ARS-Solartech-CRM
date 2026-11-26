@@ -517,6 +517,22 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 }
 .avatar.lg { width: 42px; height: 42px; border-radius: 13px; font-size: 13.5px; }
 .acct-head { display: flex; align-items: center; gap: 11px; padding: 15px; border-bottom: 1px solid var(--line); }
+
+/* Your account card — the one part of Settings that belongs to the person
+   looking at it, rather than to whoever runs the plant. */
+.me-card { padding: 0 0 15px; }
+.me-top { display: flex; align-items: center; gap: 13px; padding: 16px 18px 12px; }
+.me-top .avatar.lg { width: 46px; height: 46px; border-radius: 14px; font-size: 15px; flex: none; }
+.me-id { min-width: 0; flex: 1; }
+.me-id h3 { margin: 0; font-size: 15.5px; line-height: 1.25; }
+.me-id .sub-line { margin: 2px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.me-card > .inline { padding: 0 18px; }
+.me-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 18px; margin-top: 14px; }
+.me-actions .btn { text-decoration: none; }
+.me-card > .sub-line { padding: 0 18px; }
+.ask-list { display: grid; gap: 8px; padding: 4px 18px 0; }
+.ask-row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.ask-row small { margin-left: auto; color: var(--ink-soft); font-size: 12px; }
 .acct-id { min-width: 0; }
 .acct-id strong { display: block; font-size: 13px; font-weight: 650; }
 .acct-id small { display: block; font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
