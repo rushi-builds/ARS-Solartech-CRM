@@ -388,6 +388,116 @@ try {
     if (again.status === 400) ok('and cannot be replayed');
     else bad('and cannot be replayed', `HTTP ${again.status}`);
   }
+
+  /* ── a person switching their own mail off ────────────────────────────────
+     Two halves: the switch really silences them, and it is not silent to the
+     admins — an open request appears in Access control and their decision can
+     put mail back on. */
+  {
+    const mine = await call('GET', '/api/me');
+    const meSub = mine.json?.me?.sub;
+    if (meSub) ok('signed in again after the reset', meSub);
+    else bad('signed in again after the reset', JSON.stringify(mine.json).slice(0, 160));
+
+    const off = await call('PATCH', '/api/me', { mailOff: true, note: 'I read the dashboard' });
+    if (off.status === 200 && Number(off.json?.user?.mail_off) === 1) ok('a person can switch their own mail off');
+    else bad('a person can switch their own mail off', `HTTP ${off.status} ${JSON.stringify(off.json).slice(0, 160)}`);
+
+    if (off.json?.user?.mail_off_note === 'I read the dashboard') ok('and the reason is kept with it');
+    else bad('and the reason is kept with it', String(off.json?.user?.mail_off_note));
+
+    const reqRow = firstRow(`SELECT id, kind, status, note FROM access_requests WHERE sub = '${meSub}' AND kind = 'mail'`);
+    if (reqRow && reqRow.status === 'pending') ok('an admin has a request waiting, so it is not silent', JSON.stringify(reqRow).slice(0, 120));
+    else bad('an admin has a request waiting, so it is not silent', JSON.stringify(reqRow));
+
+    const event = firstRow(`SELECT action, detail FROM events WHERE entity = 'access' AND action = 'mail-off' ORDER BY id DESC`);
+    if (event) ok('and the activity log records it', String(event.detail).slice(0, 80));
+    else bad('and the activity log records it');
+
+    const again = await call('PATCH', '/api/me', { mailOff: true, note: 'second time' });
+    const dupes = firstRow(`SELECT COUNT(*) n FROM access_requests WHERE sub = '${meSub}' AND kind = 'mail' AND status = 'pending'`)?.n;
+    if (again.status === 200 && dupes === 1) ok('asking twice does not stack requests', `pending=${dupes}`);
+    else bad('asking twice does not stack requests', `HTTP ${again.status}, pending=${dupes}`);
+
+    const today = await call('GET', '/api/mail/today');
+    const row = (today.json?.people || []).find((r) => String(r.sub) === String(meSub));
+    if (row && row.status === 'self') ok('the delivery card says it was their own call', JSON.stringify(row).slice(0, 120));
+    else bad('the delivery card says it was their own call', JSON.stringify(row));
+
+    const keep = await call('POST', `/api/access-requests/${reqRow?.id}/decision`, { decision: 'approve' });
+    const stillOff = firstRow(`SELECT mail_off FROM users WHERE sub = '${meSub}'`)?.mail_off;
+    if (keep.status === 200 && Number(stillOff) === 1) ok('an admin can agree: mail stays off');
+    else bad('an admin can agree: mail stays off', `HTTP ${keep.status}, mail_off=${stillOff}`);
+
+    const backOn = await call('PATCH', '/api/me', { mailOff: true, note: 'once more' });
+    const reopen = firstRow(`SELECT id FROM access_requests WHERE sub = '${meSub}' AND kind = 'mail' AND status = 'pending'`);
+    const deny = await call('POST', `/api/access-requests/${reopen?.id}/decision`, { decision: 'deny' });
+    const afterDeny = firstRow(`SELECT mail_off FROM users WHERE sub = '${meSub}'`)?.mail_off;
+    if (deny.status === 200 && Number(afterDeny) === 0) ok('and an admin can switch it back on', `HTTP ${deny.status}, mail_off=${afterDeny}`);
+    else bad('and an admin can switch it back on', `HTTP ${deny.status}, mail_off=${afterDeny}`);
+
+    // Turning it back on yourself closes your own open ask instead of leaving
+    // an admin to decide something that no longer applies.
+    await call('PATCH', '/api/me', { mailOff: true, note: 'last time' });
+    const selfOn = await call('PATCH', '/api/me', { mailOff: false });
+    const leftOpen = firstRow(`SELECT COUNT(*) n FROM access_requests WHERE sub = '${meSub}' AND kind = 'mail' AND status = 'pending'`)?.n;
+    const withdrawn = firstRow(`SELECT COUNT(*) n FROM access_requests WHERE sub = '${meSub}' AND kind = 'mail' AND status = 'withdrawn'`)?.n;
+    if (selfOn.status === 200 && leftOpen === 0 && withdrawn >= 1) ok('and switching it back on yourself withdraws the ask', `open=${leftOpen}, withdrawn=${withdrawn}`);
+    else bad('and switching it back on yourself withdraws the ask', `HTTP ${selfOn.status}, open=${leftOpen}, withdrawn=${withdrawn}`);
+  }
+
+  /* ── a profile photo ──────────────────────────────────────────────────────
+     The picture is stored once and served from its own URL so the browser can
+     cache it; the interesting parts are that a browser never gets a stale face
+     (ETag on photo_at) and that removing one really deletes the bytes. */
+  {
+    const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const mine = await call('GET', '/api/me');
+    const mySub = mine.json?.me?.sub;
+
+    const put = await call('PATCH', '/api/me', { photo: PNG });
+    if (put.status === 200 && put.json?.user?.photo_at) ok('a person can add a photo', String(put.json?.user?.photo_at).slice(0, 19));
+    else bad('a person can add a photo', `HTTP ${put.status} ${JSON.stringify(put.json).slice(0, 160)}`);
+
+    const avatar = async (sub, etag) => {
+      const res = await fetch(`${BASE}/avatar/${sub}`, {
+        headers: { ...(cookie ? { cookie } : {}), ...(etag ? { 'if-none-match': etag } : {}) },
+      });
+      return res;
+    };
+    const got = await avatar(mySub);
+    const type = got.headers.get('content-type') || '';
+    const body = new Uint8Array(await got.arrayBuffer());
+    if (got.status === 200 && /^image\/png/.test(type) && body.length > 40) {
+      ok('and it is served as a picture, not as JSON', `${type}, ${body.length} bytes`);
+    } else {
+      bad('and it is served as a picture, not as JSON', `HTTP ${got.status}, ${type}, ${body.length} bytes`);
+    }
+    if (/immutable/.test(got.headers.get('cache-control') || '')) ok('with a cache header, so six avatars are not six downloads a page');
+    else bad('with a cache header, so six avatars are not six downloads a page', String(got.headers.get('cache-control')));
+
+    const etag = got.headers.get('etag');
+    const again = await avatar(mySub, etag);
+    if (again.status === 304) ok('and an unchanged face is answered 304, not re-sent');
+    else bad('and an unchanged face is answered 304, not re-sent', `HTTP ${again.status}`);
+
+    const anon = await fetch(`${BASE}/avatar/${mySub}`);
+    if (anon.status === 401) ok('nobody signed out can fetch a face');
+    else bad('nobody signed out can fetch a face', `HTTP ${anon.status}`);
+
+    const wrong = await call('PATCH', '/api/me', { photo: 'data:text/html;base64,PHNjcmlwdD4=' });
+    if (wrong.status === 400) ok('a file that is not an image is refused');
+    else bad('a file that is not an image is refused', `HTTP ${wrong.status}`);
+
+    const huge = await call('PATCH', '/api/me', { photo: 'data:image/png;base64,' + 'A'.repeat(70000) });
+    if (huge.status === 400) ok('and so is one too big for an avatar');
+    else bad('and so is one too big for an avatar', `HTTP ${huge.status}`);
+
+    const gone = await call('PATCH', '/api/me', { photo: null });
+    const after = await avatar(mySub);
+    if (gone.status === 200 && !gone.json?.user?.photo_at && after.status === 404) ok('removing it deletes the picture, not just the link');
+    else bad('removing it deletes the picture, not just the link', `patch=${gone.status}, GET=${after.status}`);
+  }
 } catch (e) {
   bad('test harness', String(e?.message || e));
 } finally {

@@ -109,6 +109,25 @@ export const ALTERS: string[] = [
   `ALTER TABLE orders ADD COLUMN approved_by TEXT`,
   `ALTER TABLE orders ADD COLUMN approved_at TEXT`,
   `ALTER TABLE users ADD COLUMN dept_admin INTEGER NOT NULL DEFAULT 0`,
+  // A person's own mail preference, next to the workspace-wide switchlist.
+  // Stored on the account rather than in settings because it belongs to them:
+  // they set it from their own screen, and an admin's Settings write must not
+  // overwrite it by accident. `mail_off_at` and the note are kept so the notice
+  // an admin reads says when and why, not just that it happened.
+  `ALTER TABLE users ADD COLUMN mail_off INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE users ADD COLUMN mail_off_note TEXT`,
+  `ALTER TABLE users ADD COLUMN mail_off_at TEXT`,
+  // A face, as a small data URL (never more than ~45 KB of image), and the
+  // moment it last changed — which is the cache key the browser gets. The
+  // picture itself is deliberately not in the snapshot: a workspace with 40
+  // people would put half a megabyte of photographs into every page load for
+  // avatars most of those pages never draw.
+  `ALTER TABLE users ADD COLUMN photo TEXT`,
+  `ALTER TABLE users ADD COLUMN photo_at TEXT`,
+  // Not every request a person sends is for a role: switching their own mail
+  // off also goes to an admin, and it has to be told apart from an access ask
+  // in the same list. 'access' | 'mail'.
+  `ALTER TABLE access_requests ADD COLUMN kind TEXT NOT NULL DEFAULT 'access'`,
   // Attachment checking: what the Worker made of the bytes, and the person who
   // looked at it after that. `status` is 'verified' when the file passed the
   // automatic check and no human has ruled on it yet.
@@ -336,7 +355,7 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 6;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
