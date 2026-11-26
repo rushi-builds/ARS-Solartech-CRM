@@ -4545,7 +4545,6 @@ function viewSettings() {
 
   ${canAccess ? '' : `<div class="note" style="margin-top:14px">
     <strong>Access control is locked.</strong>
-    Only the <b>Super Admin</b> department can change who-may-do-what. Planning, calendar, teams and alerts below are yours to edit.
   </div>`}
   ${canAccess ? `<div class="card flush access-card" style="margin-top:14px" data-access-card>
     ${accessCardHtml(canEdit, canPower)}
