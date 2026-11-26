@@ -212,7 +212,11 @@ console.log('\nthe browser polls once a minute while its socket is open');
 {
   const app = (await import('node:fs')).readFileSync('public/app.js', 'utf8');
   ok(/function nextPollDelay\(\)/.test(app), 'the wait is decided when the timer is set, not once at load');
-  ok(/LIVE\.state === 'open' \? Math\.max\(base, 60000\)/.test(app), 'sixty seconds while the socket is live');
+  ok(/if \(LIVE\.state === 'open'\) return Math\.max\(base, 60000\)/.test(app), 'sixty seconds while the socket is live');
+  // With no socket the poll is the only channel, so it tightens instead of
+  // sitting on a base that the socket's own reconnect backoff can outrun.
+  ok(/if \(LIVE\.state === 'down'\) return Math\.max\(1000, Math\.round\(base \/ 2\)\)/.test(app),
+    'and half the base while there is no socket at all');
   const scheduled = app.match(/setTimeout\(syncTick, nextPollDelay\(\)\)/g) || [];
   ok(scheduled.length >= 4, 'every scheduling branch asks for it', `${scheduled.length} sites`);
   ok(!/SYNC\.pollMs = pollInterval\(SYNC_BASE_MS\)/.test(app),
