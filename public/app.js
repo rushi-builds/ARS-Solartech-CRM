@@ -2089,7 +2089,7 @@ async function readDrawing(file) {
 /** Files still in this tab's memory, so a re-check does not ask for the PDF again. */
 const FILES_HELD = new Map();
 
-const GRADES = ['E250', 'E350', 'E410', 'MS', 'IS 2062', 'SS304', 'SS316', 'SS202', 'GI', 'Aluminium'];
+const GRADES = ['E250', 'E350', 'E410', 'MS', 'IS 2062', 'SS304', 'SS316', 'SS202', 'GI', 'ALUMINIUM', 'AL', 'CU', 'HDG'];
 
 /**
  * The step between "uploaded" and "verified".
@@ -2119,7 +2119,7 @@ function openFileDetails(orderId, att, file, analysis) {
           <datalist id="gradeList">${GRADES.map((g) => `<option value="${esc(g)}"></option>`).join('')}</datalist></label>
         <label class="field"><span>Drawing no.</span>
           <input name="drawingNo" value="${esc((att && att.drawing_no) || '')}" placeholder="ARS-…" /></label>
-        <label class="field"><span>Revision</span>
+        <label class="field"><span>Revision (drawing version, e.g. R1)</span>
           <input name="rev" value="${esc((att && att.rev) || '')}" placeholder="R1" /></label>
       </div>
       ${held ? '' : `<label class="field"><span>Choose the PDF again (for verification only)</span>

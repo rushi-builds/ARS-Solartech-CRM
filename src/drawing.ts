@@ -288,7 +288,7 @@ export function checkAttachment(opts: { weightKg: number | null; grade: string |
 }
 
 const GRADES = [
-  'E250', 'E350', 'E410', 'MS', 'IS 2062', 'SS304', 'SS316', 'SS202', 'GI', 'ALUMINIUM', 'AL', 'CU',
+  'E250', 'E350', 'E410', 'MS', 'IS 2062', 'SS304', 'SS316', 'SS202', 'GI', 'ALUMINIUM', 'AL', 'CU', 'HDG',
 ];
 
 /**
