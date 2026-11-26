@@ -34,6 +34,40 @@ function initials(name, email) {
   if (!parts.length) return '?';
   return (parts[0][0] + (parts[1] ? parts[1][0] : '')).toUpperCase();
 }
+/**
+ * A face: the picture if there is one, initials if not.
+ *
+ * The two are the same element (`avatar`, `avatar lg`, `team-ava`, …) so every
+ * layout that was written for one still works with the other — the difference is
+ * an <img> instead of a letter. The `?v=` is `photo_at`: the browser is told to
+ * keep a photograph for a week, and this is the only thing that makes it come
+ * back after a new one is uploaded.
+ */
+function avatarFor(u, cls = 'avatar') {
+  const sub = u && u.sub;
+  if (sub && u.photo_at) {
+    return `<img class="${cls} ava-img" src="/avatar/${encodeURIComponent(sub)}?v=${encodeURIComponent(String(u.photo_at))}" alt="" loading="lazy" decoding="async" />`;
+  }
+  return `<span class="${cls}">${esc(initials(u && u.name, u && u.email))}</span>`;
+}
+
+/** The same, when only a sub and a name are at hand (a request, a note, a row). */
+function avatarOf(sub, name, email, cls = 'avatar') {
+  const u = sub ? ((S.d && S.d.users) || []).find((x) => String(x.sub) === String(sub)) : null;
+  if (u && u.photo_at) return avatarFor(u, cls);
+  return `<span class="${cls}">${esc(initials(name, email))}</span>`;
+}
+
+/** Fills one of the fixed avatar spots in the top bar (they keep their id). */
+function paintAvatar(el, u) {
+  if (!el) return;
+  const has = !!(u && u.sub && u.photo_at);
+  el.classList.toggle('ava-img', has);
+  el.innerHTML = has
+    ? `<img src="/avatar/${encodeURIComponent(u.sub)}?v=${encodeURIComponent(String(u.photo_at))}" alt="" />`
+    : esc(initials(u && u.name, u && u.email));
+}
+
 function clampPct(n) { return Math.max(0, Math.min(100, Math.round(n))); }
 
 /* ── theme ─────────────────────────────────────────────────── */
@@ -701,6 +735,9 @@ const S = {
   // Access control is edited one role, then one person, at a time; `draft`
   // holds unsaved ticks so a repaint cannot quietly undo them.
   accessUI: { role: '', sub: '', draft: null },
+  // The profile dialog's pending picture: undefined = leave it alone,
+  // null = remove it, a data URL = the new one. The upload waits for Save.
+  photoDraft: undefined,
 };
 
 const FULL_ROLES = ['owner', 'admin', 'manager'];
@@ -1381,7 +1418,8 @@ function render() {
   const me = S.d.me;
   const who = me.name || me.email || 'Signed in';
   const role = `${roleLabel(me.role)}${me.dept ? ' · ' + me.dept : ''}`;
-  const abbr = initials(me.name, me.email);
+  paintAvatar($('#avatar'), me);
+  paintAvatar($('#acctAvatar'), me);
 
   $('#gate').hidden = true;
   $('#shell').hidden = false;
@@ -1390,8 +1428,6 @@ function render() {
   $('#acctName').textContent = who;
   $('#acctRole').textContent = role;
   $('#acctEmail').textContent = me.email || '';
-  $('#avatar').textContent = abbr;
-  $('#acctAvatar').textContent = abbr;
   paintToday();
   const canUsers = cap('users') || cap('settings');
   $('#menuUsers').hidden = !canUsers;
@@ -3237,7 +3273,7 @@ function viewUsers() {
   const decided = reqs.filter((r) => r.status !== 'pending').slice(0, 5);
 
   const reqRow = (r, withActions) => `<div class="req-row">
-    <span class="team-ava">${esc(initials(r.name, r.email))}</span>
+    ${avatarOf(r.sub, r.name, r.email, 'team-ava')}
     <div class="req-main">
       <b>${esc(r.name || r.email || 'User')}</b>
       <span>${esc(reqAsk(r))}${r.note ? ' — ' + esc(r.note) : ''}</span>
@@ -3287,7 +3323,7 @@ function viewUsers() {
           ${load.rows.length ? load.rows.map((r) => `<tr>
             <td>
               <div class="who">
-                <span class="team-ava">${esc(initials(r.name, r.email))}</span>
+                ${avatarOf(r.sub, r.name, r.email, 'team-ava')}
                 <span><span class="cust">${esc(r.name)}</span><small class="sub-line">${esc(roleLabel(r.role))}</small></span>
               </div>
             </td>
@@ -3339,7 +3375,7 @@ function viewUsers() {
             return `<tr>
               <td>
                 <div class="who">
-                  <span class="team-ava">${esc(initials(u.name, u.email))}</span>
+                  ${avatarFor(u, 'team-ava')}
                   <span>
                     <span class="cust">${esc(u.name || 'Unnamed')}${u.sub === S.d.me.sub ? ' <span class="badge blue">you</span>' : ''}${isDeptSuper(u) ? ' <span class="badge amber">Dept super admin</span>' : ''}${u.mail_off ? ` <span class="badge grey" title="They switched work email off themselves${u.mail_off_note ? ': ' + esc(u.mail_off_note) : ''}. Their request is in the list above.">mail off</span>` : ''}</span>
                     <small class="sub-line">${esc(u.email || 'no email on account')}${u.phone ? ' · ' + esc(u.phone) : ''}</small>
@@ -4602,7 +4638,7 @@ function accountCard() {
   return `
       <div class="card me-card">
         <div class="me-top">
-          <span class="avatar lg">${esc(initials(me.name, me.email))}</span>
+          ${avatarFor(me, 'avatar lg')}
           <div class="me-id">
             <h3>${esc(me.name || me.email || 'Signed in')}</h3>
             <p class="sub-line">${esc(me.email || '')}</p>
@@ -4708,12 +4744,78 @@ function mySettingsPage() {
   </div>`;
 }
 
+/**
+ * The picture, shrunk in the browser.
+ *
+ * A phone photo is 3–8 MB; the account row is not the place for one. This crops
+ * it square around the middle, draws it at 176×176 and encodes JPEG — about
+ * 12 KB, which is a tenth of what the server will accept. The crop is centred
+ * because a face is usually in the middle of the frame, and no crop at all would
+ * squash it.
+ *
+ * Everything here degrades: a browser with no canvas throws a message a person
+ * can act on instead of silently uploading nothing.
+ */
+function shrinkPhoto(file) {
+  return new Promise((resolve, reject) => {
+    if (!file || !/^image\//.test(String(file.type || ''))) {
+      reject(new Error('Pick a picture — JPG, PNG or WebP'));
+      return;
+    }
+    if (file.size > 12_000_000) {
+      reject(new Error('That file is very large. Pick a picture under 12 MB.'));
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That picture could not be read')); };
+    img.onload = () => {
+      try {
+        const size = 176;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('This browser cannot resize a picture — try another one');
+        const side = Math.min(img.width || size, img.height || size);
+        ctx.drawImage(
+          img,
+          Math.max(0, ((img.width || side) - side) / 2),
+          Math.max(0, ((img.height || side) - side) / 2),
+          side, side, 0, 0, size, size,
+        );
+        const out = canvas.toDataURL('image/jpeg', 0.82);
+        if (!out || out.length < 200) throw new Error('That picture could not be read');
+        resolve(out);
+      } catch (e) {
+        reject(e);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    };
+    img.src = url;
+  });
+}
+
 function profileModal() {
   const me = S.d.me || {};
+  // undefined = untouched, null = removed, string = a new picture waiting to be
+  // saved. The dialog must not upload the moment somebody picks a file: half the
+  // time they pick the wrong one and press Cancel.
+  S.photoDraft = undefined;
   modal({
     title: 'Your profile',
     sub: 'Your name is what colleagues see on every stage, note and dispatch you touch.',
-    body: `<div class="form-grid">
+    body: `<div class="photo-pick">
+        <span class="photo-preview" id="photoPreview">${avatarFor(me, 'avatar lg')}</span>
+        <div class="photo-acts">
+          <button type="button" class="btn small" data-act="pick-photo">${me.photo_at ? 'Change photo' : 'Add a photo'}</button>
+          <button type="button" class="btn ghost small" data-act="clear-photo" ${me.photo_at ? '' : 'hidden'}>Remove</button>
+          <small class="sub-line">A square picture is best. It is shrunk to 176×176 in this browser before it is sent.</small>
+        </div>
+        <input type="file" id="photoInput" accept="image/png,image/jpeg,image/webp" hidden />
+      </div>
+      <div class="form-grid">
       ${field('Full name', 'name', me.name || '', 'text', 'required maxlength="80" autofocus')}
       ${field('Mobile number', 'phone', me.phone || '', 'tel', 'maxlength="30" placeholder="+91 …"')}
     </div>
@@ -4722,14 +4824,18 @@ function profileModal() {
     async onSubmit(data) {
       const name = String(data.name || '').trim();
       if (!name) throw new Error('A name cannot be empty');
-      const res = await apiWithDelta('/api/me', 'PATCH', { name, phone: String(data.phone || '').trim() });
+      const body = { name, phone: String(data.phone || '').trim() };
+      if (S.photoDraft !== undefined) body.photo = S.photoDraft;
+      const res = await apiWithDelta('/api/me', 'PATCH', body);
       // Patch the row we were just handed, so the header, the Users table and
       // every other tab agree without waiting for the next poll.
       if (res && res.user) patchUserLocal(res.user);
+      if (res && res.user) paintAvatar($('#avatar'), res.user), paintAvatar($('#acctAvatar'), res.user);
       saveCache();
       closeModal();
       render();
-      toast('Profile saved', 'ok');
+      toast(S.photoDraft === undefined ? 'Profile saved'
+        : S.photoDraft ? 'Profile and photo saved' : 'Profile saved, photo removed', 'ok');
     },
   });
 }
@@ -6670,6 +6776,24 @@ const ACTIONS = {
   'reset-password': (el) => resetPasswordModal(el.dataset.id, el.dataset.name || 'user'),
   // Your own account: the two things the app never let a person do.
   'edit-profile': () => profileModal(),
+  // Photo picking inside the profile dialog. The file input is hidden and the
+  // button presses it, because a naked file input is the ugliest control on the
+  // web; the actual upload happens on Save, like every other field.
+  'pick-photo': () => {
+    const input = document.getElementById('photoInput');
+    if (input) input.click();
+  },
+  'clear-photo': () => {
+    S.photoDraft = null;
+    const prev = document.getElementById('photoPreview');
+    if (prev) prev.innerHTML = avatarFor({ ...(S.d.me || {}), photo_at: null }, 'avatar lg');
+    const rm = document.querySelector('[data-act="clear-photo"]');
+    if (rm) {
+      rm.hidden = true;
+    }
+    const pick = document.querySelector('[data-act="pick-photo"]');
+    if (pick) pick.textContent = 'Add a photo';
+  },
   'change-my-password': () => myPasswordModal(),
   // The eye next to a password field. One button, two states: type what you
   // meant to type, and put it back before someone walking past reads it.
@@ -6747,6 +6871,25 @@ document.addEventListener('click', (ev) => {
   if (!ev.target.closest('.pick')) closePicks();
   if (ev.target.closest('.popover') || ev.target.closest('[data-act="notif"]') || ev.target.closest('[data-act="account"]')) return;
   closePanels();
+});
+
+document.addEventListener('change', async (ev) => {
+  const input = ev.target.closest && ev.target.closest('#photoInput');
+  if (!input) return;
+  const file = input.files && input.files[0];
+  if (!file) return;
+  try {
+    const url = await shrinkPhoto(file);
+    S.photoDraft = url;
+    const prev = document.getElementById('photoPreview');
+    if (prev) prev.innerHTML = `<img class="avatar lg ava-img" src="${esc(url)}" alt="" />`;
+    const rm = document.querySelector('[data-act="clear-photo"]');
+    if (rm) rm.hidden = false;
+    const pick = document.querySelector('[data-act="pick-photo"]');
+    if (pick) pick.textContent = 'Change photo';
+  } catch (e) {
+    toast(e.message || 'That picture could not be read', 'err');
+  }
 });
 
 document.addEventListener('keydown', (ev) => {

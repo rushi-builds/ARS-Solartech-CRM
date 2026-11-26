@@ -128,6 +128,7 @@ import {
   loginAllowed,
   setOrderApproval,
   setMailPref,
+  setPhoto,
   listUsers,
   getUser,
   logEvent,
@@ -488,6 +489,16 @@ const RESET_MAX_TRIES = 5;
 // Per-isolate, so it is a speed bump rather than a wall; the database counters
 // below are the ones that actually hold.
 const RESET_ASKS = new Map<string, number[]>();
+
+/**
+ * How big a profile photo may be, in the characters a data URL takes.
+ *
+ * 60,000 characters is roughly 44 KB of image: a 176-pixel square JPEG lands at
+ * a tenth of that, so this is the cap for "somebody bypassed the browser-side
+ * resize", not for a good photo. D1 rows max out at 1 MB, and forty people at
+ * this ceiling would be a third of it — a number no avatar should reach.
+ */
+const PHOTO_MAX_CHARS = 60_000;
 
 function resetAskAllowed(key: string): boolean {
   const now = Date.now();
@@ -1174,6 +1185,53 @@ app.get('/api/me', async (c) => {
 });
 
 app.get('/api/bootstrap', async (c) => c.json(await snapshot(c)));
+
+/**
+ * One person's photograph.
+ *
+ * Not under `/api/` on purpose. Everything under that prefix is answered with
+ * `private, no-store`, which is right for a snapshot and wrong for a 12 KB
+ * picture that is drawn in six places: it would be re-downloaded on every
+ * repaint. Here the answer is `immutable` for a week, keyed by `photo_at`, and
+ * a new upload is a new key — so a face changes exactly once.
+ *
+ * The check is the same session the API uses; a photograph of a colleague is
+ * for people signed in to this workspace, not for the open internet.
+ */
+app.get('/avatar/:sub', async (c) => {
+  const token = readSessionToken(c.req.raw);
+  if (!token) return c.json({ error: 'signin_required' }, 401);
+  const me = await sessionUser(c.env.DB, await sha256(token));
+  if (!me) return c.json({ error: 'signin_required' }, 401);
+  const row = await c.env.DB
+    .prepare('SELECT photo, photo_at FROM users WHERE sub = ?')
+    .bind(c.req.param('sub'))
+    .first<{ photo: string | null; photo_at: string | null }>();
+  if (!row || !row.photo) {
+    // A person without a photo is not an error worth a page: the initials the
+    // client already has are the answer, and a 404 is cached just the same.
+    c.header('Cache-Control', 'private, max-age=300');
+    return c.body(null, 404);
+  }
+  const etag = `"${row.photo_at || ''}"`;
+  if (c.req.header('If-None-Match') === etag) {
+    c.header('Cache-Control', 'private, max-age=604800, immutable');
+    c.header('ETag', etag);
+    return c.body(null, 304);
+  }
+  const m = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(row.photo);
+  if (!m) {
+    c.header('Cache-Control', 'private, max-age=300');
+    return c.body(null, 404);
+  }
+  const binary = atob(m[2]);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  c.header('Content-Type', m[1]);
+  c.header('Cache-Control', 'private, max-age=604800, immutable');
+  c.header('ETag', etag);
+  return c.body(bytes);
+});
 
 // ---------------------------------------------------------------- orders
 app.post('/api/orders', async (c) => {
@@ -2025,6 +2083,24 @@ app.patch('/api/me', async (c) => {
   }
   if (body.phone !== undefined) cols.push(['phone', str(body.phone, 30)]);
 
+  // The picture. It is not an ordinary column either: uploading one also
+  // stamps `photo_at`, which is the cache key the browser holds for a week, and
+  // the size cap is enforced here because a browser-side resize can be skipped
+  // by anyone with a console.
+  let photoGiven = false;
+  let photoSet: string | null = null;
+  if (body.photo !== undefined) {
+    photoGiven = true;
+    const raw = typeof body.photo === 'string' ? body.photo.trim() : '';
+    if (raw && !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(raw)) {
+      return c.json({ error: 'bad_photo', message: 'That is not a picture the CRM can show — use a JPG, PNG or WebP' }, 400);
+    }
+    if (raw.length > PHOTO_MAX_CHARS) {
+      return c.json({ error: 'photo_too_big', message: 'That photo is too large. A picture up to 40 KB is plenty for an avatar.' }, 400);
+    }
+    photoSet = raw || null;
+  }
+
   // Their own mail switch. It is not a profile column, so it is handled before
   // the update below and answers even when nothing else changed — a person
   // turning mail off is not sending an empty form.
@@ -2090,10 +2166,18 @@ app.patch('/api/me', async (c) => {
     }
   }
 
+  // Written after the columns so one request that changes a name and a face is
+  // still one row update each — and an audit line that mentions both.
+  if (photoGiven) await setPhoto(c.env.DB, me.sub, photoSet);
+
   if (!cols.length) {
     // Only a request that carried nothing at all is a bad request: "mail is
     // already off, leave it off" is a real answer, not an error.
-    if (!mailGiven) return c.json({ error: 'bad_request', message: 'Nothing to change' }, 400);
+    if (!mailGiven && !photoGiven) return c.json({ error: 'bad_request', message: 'Nothing to change' }, 400);
+    if (photoGiven) {
+      await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', me.sub, 'photo',
+        `${me.name || me.email || 'Someone'} ${photoSet ? 'added a profile photo' : 'removed their profile photo'}`);
+    }
     return c.json({ ok: true, user: await getUser(c.env.DB, me.sub), mailOff: mailChanged, ...await receipt(c) });
   }
 

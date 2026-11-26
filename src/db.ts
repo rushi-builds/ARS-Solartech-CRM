@@ -47,10 +47,12 @@ export type User = {
   mail_off?: number;
   mail_off_note?: string | null;
   mail_off_at?: string | null;
+  /** When the photo last changed. Null means there is no photo. */
+  photo_at?: string | null;
 };
 
 /** Every column a User row is built from, so the selects cannot drift apart. */
-const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at';
+const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, photo_at';
 
 // Department -> what they are allowed to touch.
 const DEPT_ACTIONS: Record<string, string[]> = {
@@ -336,6 +338,27 @@ export async function setMailPref(
     .prepare('UPDATE users SET mail_off = ?, mail_off_note = ?, mail_off_at = ?, updated_at = ? WHERE sub = ?')
     .bind(off ? 1 : 0, off ? (note || null) : null, off ? nowISO() : null, nowISO(), sub)
     .run();
+}
+
+/**
+ * The picture on somebody's account, and when it changed.
+ *
+ * `photo_at` is the cache key: the browser keeps a photograph for a week
+ * (`immutable`), and this is the one thing that makes it ask again after a new
+ * one is uploaded. Clearing the photo clears both, so "no picture" is a state
+ * the client can tell apart from "not loaded yet".
+ */
+export async function setPhoto(
+  db: D1Database,
+  sub: string,
+  dataUrl: string | null,
+): Promise<string | null> {
+  const at = dataUrl ? nowISO() : null;
+  await db
+    .prepare('UPDATE users SET photo = ?, photo_at = ?, updated_at = ? WHERE sub = ?')
+    .bind(dataUrl, at, nowISO(), sub)
+    .run();
+  return at;
 }
 
 export async function setPassword(db: D1Database, sub: string, passHash: string): Promise<void> {

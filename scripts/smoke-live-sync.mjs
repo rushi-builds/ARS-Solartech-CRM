@@ -445,6 +445,59 @@ try {
     if (selfOn.status === 200 && leftOpen === 0 && withdrawn >= 1) ok('and switching it back on yourself withdraws the ask', `open=${leftOpen}, withdrawn=${withdrawn}`);
     else bad('and switching it back on yourself withdraws the ask', `HTTP ${selfOn.status}, open=${leftOpen}, withdrawn=${withdrawn}`);
   }
+
+  /* ── a profile photo ──────────────────────────────────────────────────────
+     The picture is stored once and served from its own URL so the browser can
+     cache it; the interesting parts are that a browser never gets a stale face
+     (ETag on photo_at) and that removing one really deletes the bytes. */
+  {
+    const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const mine = await call('GET', '/api/me');
+    const mySub = mine.json?.me?.sub;
+
+    const put = await call('PATCH', '/api/me', { photo: PNG });
+    if (put.status === 200 && put.json?.user?.photo_at) ok('a person can add a photo', String(put.json?.user?.photo_at).slice(0, 19));
+    else bad('a person can add a photo', `HTTP ${put.status} ${JSON.stringify(put.json).slice(0, 160)}`);
+
+    const avatar = async (sub, etag) => {
+      const res = await fetch(`${BASE}/avatar/${sub}`, {
+        headers: { ...(cookie ? { cookie } : {}), ...(etag ? { 'if-none-match': etag } : {}) },
+      });
+      return res;
+    };
+    const got = await avatar(mySub);
+    const type = got.headers.get('content-type') || '';
+    const body = new Uint8Array(await got.arrayBuffer());
+    if (got.status === 200 && /^image\/png/.test(type) && body.length > 40) {
+      ok('and it is served as a picture, not as JSON', `${type}, ${body.length} bytes`);
+    } else {
+      bad('and it is served as a picture, not as JSON', `HTTP ${got.status}, ${type}, ${body.length} bytes`);
+    }
+    if (/immutable/.test(got.headers.get('cache-control') || '')) ok('with a cache header, so six avatars are not six downloads a page');
+    else bad('with a cache header, so six avatars are not six downloads a page', String(got.headers.get('cache-control')));
+
+    const etag = got.headers.get('etag');
+    const again = await avatar(mySub, etag);
+    if (again.status === 304) ok('and an unchanged face is answered 304, not re-sent');
+    else bad('and an unchanged face is answered 304, not re-sent', `HTTP ${again.status}`);
+
+    const anon = await fetch(`${BASE}/avatar/${mySub}`);
+    if (anon.status === 401) ok('nobody signed out can fetch a face');
+    else bad('nobody signed out can fetch a face', `HTTP ${anon.status}`);
+
+    const wrong = await call('PATCH', '/api/me', { photo: 'data:text/html;base64,PHNjcmlwdD4=' });
+    if (wrong.status === 400) ok('a file that is not an image is refused');
+    else bad('a file that is not an image is refused', `HTTP ${wrong.status}`);
+
+    const huge = await call('PATCH', '/api/me', { photo: 'data:image/png;base64,' + 'A'.repeat(70000) });
+    if (huge.status === 400) ok('and so is one too big for an avatar');
+    else bad('and so is one too big for an avatar', `HTTP ${huge.status}`);
+
+    const gone = await call('PATCH', '/api/me', { photo: null });
+    const after = await avatar(mySub);
+    if (gone.status === 200 && !gone.json?.user?.photo_at && after.status === 404) ok('removing it deletes the picture, not just the link');
+    else bad('removing it deletes the picture, not just the link', `patch=${gone.status}, GET=${after.status}`);
+  }
 } catch (e) {
   bad('test harness', String(e?.message || e));
 } finally {
