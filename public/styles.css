@@ -918,7 +918,13 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   border-radius: 20px; padding: 22px 24px; box-shadow: var(--shadow-lg);
   max-height: 90vh; overflow-y: auto; animation: rise .24s cubic-bezier(.22, .8, .25, 1) both;
 }
-.modal.wide { width: min(880px, 100%); }
+.check-panel { position: relative; padding-top: 28px; }
+.check-x {
+  position: absolute; top: 10px; right: 12px; width: 30px; height: 30px;
+  border: 0; border-radius: 8px; background: none; color: var(--text-3);
+  font-size: 18px; line-height: 1; cursor: pointer; display: grid; place-items: center;
+}
+.check-x:hover { background: var(--hover); color: var(--text); }
 .modal h3 { font-family: var(--display); font-size: 17px; font-weight: 600; letter-spacing: -0.03em; margin-bottom: 4px; }
 .modal .modal-sub { color: var(--text-3); font-size: 12px; margin-bottom: 18px; line-height: 1.5; }
 
