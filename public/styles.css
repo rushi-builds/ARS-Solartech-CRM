@@ -954,15 +954,15 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .check-x {
   position: sticky;
-  top: 0;
+  top: -4px;
   align-self: flex-end;
   z-index: 2;
   width: 32px; height: 32px;
+  margin: -18px -20px 4px auto;
   border: 0; border-radius: 8px; background: var(--panel, #fff); color: var(--text-3);
   font-size: 22px; line-height: 1; cursor: pointer; display: grid; place-items: center;
   font-weight: 300;
   box-shadow: 0 0 0 1px var(--line);
-  margin-bottom: 4px;
 }
 .check-x:hover { background: var(--hover); color: var(--text); }
 .warn-box { display: flex; align-items: flex-start; gap: 12px; }
