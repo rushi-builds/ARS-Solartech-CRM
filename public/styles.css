@@ -516,6 +516,13 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
   font-weight: 650; font-size: 11px; flex: none; letter-spacing: .02em;
 }
 .avatar.lg { width: 42px; height: 42px; border-radius: 13px; font-size: 13.5px; }
+/* A photograph in the same box as the initials it replaces. The wrapper keeps
+   the size and the radius, the img fills it — so a row that was written for a
+   letter does not move when somebody uploads a face. */
+.avatar.ava-img, .team-ava.ava-img { overflow: hidden; padding: 0; border: 0; background: var(--surface-3); }
+.avatar.ava-img img, .team-ava.ava-img img {
+  width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit;
+}
 .acct-head { display: flex; align-items: center; gap: 11px; padding: 15px; border-bottom: 1px solid var(--line); }
 
 /* Your account card — the one part of Settings that belongs to the person
@@ -530,6 +537,28 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .me-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 18px; margin-top: 14px; }
 .me-actions .btn { text-decoration: none; }
 .me-card > .sub-line { padding: 0 18px; }
+/* The person's own mail switch: a line of text on the left, the switch on the
+   right, and room underneath for the reason they gave. It sits inside the
+   account card rather than in Settings because it belongs to the account. */
+.me-mail {
+  display: flex; align-items: flex-start; gap: 14px;
+  margin: 14px 18px 0; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2, transparent);
+}
+.me-mail-txt { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.me-mail-txt b { font-size: 13.5px; }
+.me-mail-txt small { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.me-mail-why { color: var(--text) !important; opacity: .75; font-style: italic; }
+.me-mail .switch { margin-top: 2px; flex: none; }
+
+/* The photo picker in the profile dialog: the picture as it will look, then the
+   two buttons, then one line about what happens to it. */
+.photo-pick { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
+.photo-preview { flex: none; display: grid; place-items: center; }
+.photo-preview .avatar, .photo-preview .avatar.lg { width: 58px; height: 58px; border-radius: 18px; font-size: 19px; }
+.photo-preview img.avatar { object-fit: cover; }
+.photo-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.photo-acts small { flex-basis: 100%; }
 .ask-list { display: grid; gap: 8px; padding: 4px 18px 0; }
 .ask-row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
 .ask-row small { margin-left: auto; color: var(--ink-soft); font-size: 12px; }

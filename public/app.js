@@ -34,6 +34,40 @@ function initials(name, email) {
   if (!parts.length) return '?';
   return (parts[0][0] + (parts[1] ? parts[1][0] : '')).toUpperCase();
 }
+/**
+ * A face: the picture if there is one, initials if not.
+ *
+ * The two are the same element (`avatar`, `avatar lg`, `team-ava`, …) so every
+ * layout that was written for one still works with the other — the difference is
+ * an <img> instead of a letter. The `?v=` is `photo_at`: the browser is told to
+ * keep a photograph for a week, and this is the only thing that makes it come
+ * back after a new one is uploaded.
+ */
+function avatarFor(u, cls = 'avatar') {
+  const sub = u && u.sub;
+  if (sub && u.photo_at) {
+    return `<img class="${cls} ava-img" src="/avatar/${encodeURIComponent(sub)}?v=${encodeURIComponent(String(u.photo_at))}" alt="" loading="lazy" decoding="async" />`;
+  }
+  return `<span class="${cls}">${esc(initials(u && u.name, u && u.email))}</span>`;
+}
+
+/** The same, when only a sub and a name are at hand (a request, a note, a row). */
+function avatarOf(sub, name, email, cls = 'avatar') {
+  const u = sub ? ((S.d && S.d.users) || []).find((x) => String(x.sub) === String(sub)) : null;
+  if (u && u.photo_at) return avatarFor(u, cls);
+  return `<span class="${cls}">${esc(initials(name, email))}</span>`;
+}
+
+/** Fills one of the fixed avatar spots in the top bar (they keep their id). */
+function paintAvatar(el, u) {
+  if (!el) return;
+  const has = !!(u && u.sub && u.photo_at);
+  el.classList.toggle('ava-img', has);
+  el.innerHTML = has
+    ? `<img src="/avatar/${encodeURIComponent(u.sub)}?v=${encodeURIComponent(String(u.photo_at))}" alt="" />`
+    : esc(initials(u && u.name, u && u.email));
+}
+
 function clampPct(n) { return Math.max(0, Math.min(100, Math.round(n))); }
 
 /* ── theme ─────────────────────────────────────────────────── */
@@ -701,6 +735,9 @@ const S = {
   // Access control is edited one role, then one person, at a time; `draft`
   // holds unsaved ticks so a repaint cannot quietly undo them.
   accessUI: { role: '', sub: '', draft: null },
+  // The profile dialog's pending picture: undefined = leave it alone,
+  // null = remove it, a data URL = the new one. The upload waits for Save.
+  photoDraft: undefined,
 };
 
 const FULL_ROLES = ['owner', 'admin', 'manager'];
@@ -1381,7 +1418,8 @@ function render() {
   const me = S.d.me;
   const who = me.name || me.email || 'Signed in';
   const role = `${roleLabel(me.role)}${me.dept ? ' · ' + me.dept : ''}`;
-  const abbr = initials(me.name, me.email);
+  paintAvatar($('#avatar'), me);
+  paintAvatar($('#acctAvatar'), me);
 
   $('#gate').hidden = true;
   $('#shell').hidden = false;
@@ -1390,8 +1428,6 @@ function render() {
   $('#acctName').textContent = who;
   $('#acctRole').textContent = role;
   $('#acctEmail').textContent = me.email || '';
-  $('#avatar').textContent = abbr;
-  $('#acctAvatar').textContent = abbr;
   paintToday();
   const canUsers = cap('users') || cap('settings');
   $('#menuUsers').hidden = !canUsers;
@@ -1622,6 +1658,9 @@ function renderNotifs() {
 }
 
 function reqAsk(r) {
+  // A mail switch travels through the same request table, so every list that
+  // shows requests has to know how to say this one out loud.
+  if (r.kind === 'mail') return 'Wants work email off';
   const bits = [];
   if (r.ask_role) bits.push(roleLabel(r.ask_role));
   if (r.ask_dept) bits.push(r.ask_dept);
@@ -3262,18 +3301,27 @@ function viewUsers() {
   const decided = reqs.filter((r) => r.status !== 'pending').slice(0, 5);
 
   const reqRow = (r, withActions) => `<div class="req-row">
-    <span class="team-ava">${esc(initials(r.name, r.email))}</span>
+    ${avatarOf(r.sub, r.name, r.email, 'team-ava')}
     <div class="req-main">
       <b>${esc(r.name || r.email || 'User')}</b>
       <span>${esc(reqAsk(r))}${r.note ? ' — ' + esc(r.note) : ''}</span>
       <em>${esc(String(r.created_at).slice(0, 16).replace('T', ' '))}</em>
     </div>
     ${withActions
-      ? `<div class="req-actions">
-           <button class="btn primary small" data-act="req-approve" data-id="${esc(r.id)}">Approve</button>
-           <button class="btn ghost small" data-act="req-deny" data-id="${esc(r.id)}">Deny</button>
-         </div>`
-      : `<span class="badge ${r.status === 'approved' ? 'green' : 'grey'}">${esc(r.status)}</span>`}
+      ? (r.kind === 'mail'
+          ? `<div class="req-actions">
+               <button class="btn primary small" data-act="req-approve" data-id="${esc(r.id)}" data-kind="mail" title="Accept it: they get no work email">Keep it off</button>
+               <button class="btn ghost small" data-act="req-deny" data-id="${esc(r.id)}" data-kind="mail" title="Switch their work email back on">Turn mail back on</button>
+             </div>`
+          : `<div class="req-actions">
+               <button class="btn primary small" data-act="req-approve" data-id="${esc(r.id)}">Approve</button>
+               <button class="btn ghost small" data-act="req-deny" data-id="${esc(r.id)}">Deny</button>
+             </div>`)
+      : `<span class="badge ${r.status === 'approved' ? 'green' : (r.kind === 'mail' && r.status === 'denied' ? 'amber' : 'grey')}">${esc(
+          r.kind === 'mail'
+            ? (r.status === 'approved' ? 'kept off' : r.status === 'denied' ? 'back on' : r.status)
+            : r.status,
+        )}</span>`}
   </div>`;
 
   const roleList = (current) => {
@@ -3303,7 +3351,7 @@ function viewUsers() {
           ${load.rows.length ? load.rows.map((r) => `<tr>
             <td>
               <div class="who">
-                <span class="team-ava">${esc(initials(r.name, r.email))}</span>
+                ${avatarOf(r.sub, r.name, r.email, 'team-ava')}
                 <span><span class="cust">${esc(r.name)}</span><small class="sub-line">${esc(roleLabel(r.role))}</small></span>
               </div>
             </td>
@@ -3355,9 +3403,9 @@ function viewUsers() {
             return `<tr>
               <td>
                 <div class="who">
-                  <span class="team-ava">${esc(initials(u.name, u.email))}</span>
+                  ${avatarFor(u, 'team-ava')}
                   <span>
-                    <span class="cust">${esc(u.name || 'Unnamed')}${u.sub === S.d.me.sub ? ' <span class="badge blue">you</span>' : ''}${isDeptSuper(u) ? ' <span class="badge amber">Dept super admin</span>' : ''}</span>
+                    <span class="cust">${esc(u.name || 'Unnamed')}${u.sub === S.d.me.sub ? ' <span class="badge blue">you</span>' : ''}${isDeptSuper(u) ? ' <span class="badge amber">Dept super admin</span>' : ''}${u.mail_off ? ` <span class="badge grey" title="They switched work email off themselves${u.mail_off_note ? ': ' + esc(u.mail_off_note) : ''}. Their request is in the list above.">mail off</span>` : ''}</span>
                     <small class="sub-line">${esc(u.email || 'no email on account')}${u.phone ? ' · ' + esc(u.phone) : ''}</small>
                   </span>
                 </div>
@@ -4514,6 +4562,7 @@ function mailTodayChip(sub) {
   if (r.status === 'sending') return '<span class="mail-sent" title="A send is in flight right now">… sending</span>';
   if (r.status === 'quiet') return '<span class="mail-sent quiet" title="Nothing assigned to them and nothing waiting in their department — so no mail today. Turn off “Skip people who have nothing to read” above to mail everyone regardless.">· skipped</span>';
   if (r.status === 'muted') return '<span class="mail-sent none" title="Switched off above: gets no mail at all, on any channel.">off</span>';
+  if (r.status === 'self') return '<span class="mail-sent none" title="They switched their own work email off from their settings, and an admin was told. Nothing to do unless you disagree — turn it back on from Access control.">off · their call</span>';
   if (r.status === 'pending') return '<span class="mail-sent" title="No mail yet today. The briefing has not run at their hour yet, or the run is still going.">… not sent yet</span>';
   return `<span class="mail-sent">${esc(r.status)}</span>`;
 }
@@ -4525,6 +4574,91 @@ function mailTodayChip(sub) {
    "Signed in as" badge, which is why a person could not fix their own name and
    could not change their own password at all. */
 
+/* ── your own mail switch ──────────────────────────────────────
+   The mailbox has two owners: the person who receives the mail, and the admin
+   who pays for it. Until now only the second one had a switch, in Settings,
+   under a list of colleagues — which is why somebody who wanted to stop the 9am
+   briefing had to ask an admin to untick them. This one is theirs.
+
+   It is not a silent switch. Turning it off files a request with an admin (it
+   lands in Access control, where they already look) and says so on the card, so
+   "nobody told me" stays a bad excuse in both directions. */
+
+/** This person's mail state, and what the admins have made of it. */
+function myMailState() {
+  const me = S.d.me || {};
+  const mine = (S.d.accessRequests || [])
+    .filter((r) => String(r.sub) === String(me.sub) && r.kind === 'mail')
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  return {
+    off: !!me.mail_off,
+    note: me.mail_off_note || '',
+    since: me.mail_off_at || '',
+    pending: mine.find((r) => r.status === 'pending') || null,
+    last: mine.find((r) => r.status === 'approved' || r.status === 'denied') || null,
+  };
+}
+
+/** The one row in the account card. */
+function myMailRow() {
+  const m = myMailState();
+  const when = m.since ? fmt(String(m.since).slice(0, 10)) : '';
+  const tail = m.off
+    ? `<small class="me-mail-why">Off${when ? ' since ' + esc(when) : ''}${m.note ? ' · ' + esc(m.note) : ''}${
+        m.pending ? ' · an admin has been told' : m.last && m.last.status === 'approved' ? ' · an admin agreed' : ''
+      }</small>`
+    : m.last && m.last.status === 'denied'
+      ? `<small class="me-mail-why">An admin switched it back on${m.last.decision_note ? ' — ' + esc(m.last.decision_note) : ''}</small>`
+      : '';
+  return `
+        <div class="me-mail">
+          <div class="me-mail-txt">
+            <b>Work email</b>
+            <small>The daily briefing, tasks assigned to you and slip alerts.${m.off ? ' Password-reset codes still arrive — those are security mail.' : ''}</small>
+            ${tail}
+          </div>
+          <label class="switch small" title="${m.off ? 'Turn email back on' : 'Turn email off — an admin is told'}">
+            <input type="checkbox" data-mail-self ${m.off ? '' : 'checked'} />
+            <span class="switch-track"><span class="switch-dot"></span></span>
+          </label>
+        </div>`;
+}
+
+/**
+ * Turning it off.
+ *
+ * A switch that silently stops the 6am slip alert is a switch somebody flips by
+ * accident on a Friday and blames on the system on Monday. The dialog says what
+ * stops, what does not, and asks for the one line that saves the admin a phone
+ * call — and it is the same request that shows up on the other side.
+ */
+function mailOffModal() {
+  modal({
+    title: 'Stop getting work email?',
+    sub: 'An admin is told, so this is not silent. You can switch it back on here whenever you like.',
+    body: `<label class="field"><span>Why? (optional — the admin sees this)</span>
+        <textarea name="note" rows="2" maxlength="300" placeholder="e.g. I work off the dashboard, the mailbox fills up"></textarea></label>
+      <p class="sub-line">What stops: the daily briefing, tasks assigned to you, slip and escalation alerts.
+      What still arrives: a password-reset code if you ask for one — that is security mail, not work mail.
+      If you lose your password with mail off, ask an admin to reset it.</p>`,
+    submit: 'Turn email off',
+    async onSubmit(data) {
+      await saveMyMail(false, String(data.note || '').trim());
+      closeModal();
+    },
+  });
+}
+
+/** One call for both directions, so the two paths cannot drift. */
+async function saveMyMail(on, note) {
+  const res = await apiWithDelta('/api/me', 'PATCH', { mailOff: !on, note: note || '' });
+  if (res && res.user) patchUserLocal(res.user);
+  apply(res);
+  saveCache();
+  render();
+  toast(on ? 'Work email is back on.' : 'Work email off — an admin has been told.', on ? 'ok' : 'warn');
+}
+
 /** The one card every person gets, whatever their permissions. */
 function accountCard() {
   const me = S.d.me || {};
@@ -4532,7 +4666,7 @@ function accountCard() {
   return `
       <div class="card me-card">
         <div class="me-top">
-          <span class="avatar lg">${esc(initials(me.name, me.email))}</span>
+          ${avatarFor(me, 'avatar lg')}
           <div class="me-id">
             <h3>${esc(me.name || me.email || 'Signed in')}</h3>
             <p class="sub-line">${esc(me.email || '')}</p>
@@ -4544,6 +4678,7 @@ function accountCard() {
           ${buildBadge()}
           ${Object.entries(S.d.capabilities || {}).filter(([, v]) => v).map(([a]) => `<span class="badge blue">${esc(actionLabel(a))}</span>`).join('') || '<span class="sub-line">View only — ask for the department you work in.</span>'}
         </div>
+        ${myMailRow()}
         <div class="me-actions">
           <button class="btn small" data-act="edit-profile">Edit profile</button>
           <button class="btn ghost small" data-act="change-my-password">Change password</button>
@@ -4568,11 +4703,20 @@ function myAccessCard() {
   const pending = mine.filter((r) => r.status === 'pending');
   const decided = mine.filter((r) => r.status !== 'pending').slice(0, 4);
   const chip = (r) => {
-    const what = [r.ask_role, r.ask_dept].filter(Boolean).join(' · ') || 'more access';
+    const mail = r.kind === 'mail';
+    const what = mail
+      ? 'Work email off'
+      : ([r.ask_role, r.ask_dept].filter(Boolean).join(' · ') || 'more access');
     const when = r.created_at ? fmt(String(r.created_at).slice(0, 10)) : '';
-    if (r.status === 'pending') return `<div class="ask-row"><span class="badge amber">Waiting</span><span>${esc(what)}</span><small>${esc(when)}</small></div>`;
-    const tone = r.status === 'approved' ? 'green' : 'red';
-    return `<div class="ask-row"><span class="badge ${tone}">${r.status === 'approved' ? 'Approved' : 'Declined'}</span><span>${esc(what)}</span><small>${esc(r.decision_note || when)}</small></div>`;
+    if (r.status === 'pending') return `<div class="ask-row"><span class="badge amber">Waiting</span><span>${esc(what)}</span><small>${esc(r.note || when)}</small></div>`;
+    // For a mail ask the two decisions are not approve/decline: they are
+    // "your call stands" and "mail is back on". Saying otherwise is how a
+    // person reads "declined" as a telling-off about a mailbox.
+    const tone = r.status === 'approved' ? 'green' : (mail ? 'grey' : 'red');
+    const label = mail
+      ? (r.status === 'approved' ? 'Kept off' : 'Back on')
+      : (r.status === 'approved' ? 'Approved' : 'Declined');
+    return `<div class="ask-row"><span class="badge ${tone}">${label}</span><span>${esc(what)}</span><small>${esc(r.decision_note || when)}</small></div>`;
   };
   return `
       <div class="card">
@@ -4628,12 +4772,78 @@ function mySettingsPage() {
   </div>`;
 }
 
+/**
+ * The picture, shrunk in the browser.
+ *
+ * A phone photo is 3–8 MB; the account row is not the place for one. This crops
+ * it square around the middle, draws it at 176×176 and encodes JPEG — about
+ * 12 KB, which is a tenth of what the server will accept. The crop is centred
+ * because a face is usually in the middle of the frame, and no crop at all would
+ * squash it.
+ *
+ * Everything here degrades: a browser with no canvas throws a message a person
+ * can act on instead of silently uploading nothing.
+ */
+function shrinkPhoto(file) {
+  return new Promise((resolve, reject) => {
+    if (!file || !/^image\//.test(String(file.type || ''))) {
+      reject(new Error('Pick a picture — JPG, PNG or WebP'));
+      return;
+    }
+    if (file.size > 12_000_000) {
+      reject(new Error('That file is very large. Pick a picture under 12 MB.'));
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That picture could not be read')); };
+    img.onload = () => {
+      try {
+        const size = 176;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('This browser cannot resize a picture — try another one');
+        const side = Math.min(img.width || size, img.height || size);
+        ctx.drawImage(
+          img,
+          Math.max(0, ((img.width || side) - side) / 2),
+          Math.max(0, ((img.height || side) - side) / 2),
+          side, side, 0, 0, size, size,
+        );
+        const out = canvas.toDataURL('image/jpeg', 0.82);
+        if (!out || out.length < 200) throw new Error('That picture could not be read');
+        resolve(out);
+      } catch (e) {
+        reject(e);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    };
+    img.src = url;
+  });
+}
+
 function profileModal() {
   const me = S.d.me || {};
+  // undefined = untouched, null = removed, string = a new picture waiting to be
+  // saved. The dialog must not upload the moment somebody picks a file: half the
+  // time they pick the wrong one and press Cancel.
+  S.photoDraft = undefined;
   modal({
     title: 'Your profile',
     sub: 'Your name is what colleagues see on every stage, note and dispatch you touch.',
-    body: `<div class="form-grid">
+    body: `<div class="photo-pick">
+        <span class="photo-preview" id="photoPreview">${avatarFor(me, 'avatar lg')}</span>
+        <div class="photo-acts">
+          <button type="button" class="btn small" data-act="pick-photo">${me.photo_at ? 'Change photo' : 'Add a photo'}</button>
+          <button type="button" class="btn ghost small" data-act="clear-photo" ${me.photo_at ? '' : 'hidden'}>Remove</button>
+          <small class="sub-line">A square picture is best. It is shrunk to 176×176 in this browser before it is sent.</small>
+        </div>
+        <input type="file" id="photoInput" accept="image/png,image/jpeg,image/webp" hidden />
+      </div>
+      <div class="form-grid">
       ${field('Full name', 'name', me.name || '', 'text', 'required maxlength="80" autofocus')}
       ${field('Mobile number', 'phone', me.phone || '', 'tel', 'maxlength="30" placeholder="+91 …"')}
     </div>
@@ -4642,14 +4852,18 @@ function profileModal() {
     async onSubmit(data) {
       const name = String(data.name || '').trim();
       if (!name) throw new Error('A name cannot be empty');
-      const res = await apiWithDelta('/api/me', 'PATCH', { name, phone: String(data.phone || '').trim() });
+      const body = { name, phone: String(data.phone || '').trim() };
+      if (S.photoDraft !== undefined) body.photo = S.photoDraft;
+      const res = await apiWithDelta('/api/me', 'PATCH', body);
       // Patch the row we were just handed, so the header, the Users table and
       // every other tab agree without waiting for the next poll.
       if (res && res.user) patchUserLocal(res.user);
+      if (res && res.user) paintAvatar($('#avatar'), res.user), paintAvatar($('#acctAvatar'), res.user);
       saveCache();
       closeModal();
       render();
-      toast('Profile saved', 'ok');
+      toast(S.photoDraft === undefined ? 'Profile saved'
+        : S.photoDraft ? 'Profile and photo saved' : 'Profile saved, photo removed', 'ok');
     },
   });
 }
@@ -6569,15 +6783,17 @@ const ACTIONS = {
     el.disabled = true;
     try {
       const res = await apiWithDelta('/api/access-requests/' + encodeURIComponent(el.dataset.id) + '/decision', 'POST', { decision: 'approve' });
-      apply(res); render(); toast('Access granted', 'ok');
+      apply(res); render();
+      toast(el.dataset.kind === 'mail' ? 'Their work email stays off' : 'Access granted', 'ok');
     } catch (e) { toast(e.message, 'err'); el.disabled = false; }
   },
   'req-deny': async (el) => {
-    if (!confirm('Deny this access request?')) return;
+    const mail = el.dataset.kind === 'mail';
+    if (!confirm(mail ? 'Switch their work email back on?' : 'Deny this access request?')) return;
     el.disabled = true;
     try {
       const res = await apiWithDelta('/api/access-requests/' + encodeURIComponent(el.dataset.id) + '/decision', 'POST', { decision: 'deny' });
-      apply(res); render(); toast('Request denied', 'ok');
+      apply(res); render(); toast(mail ? 'Their work email is back on' : 'Request denied', 'ok');
     } catch (e) { toast(e.message, 'err'); el.disabled = false; }
   },
   notif: () => togglePanel('#notifPanel'),
@@ -6588,6 +6804,24 @@ const ACTIONS = {
   'reset-password': (el) => resetPasswordModal(el.dataset.id, el.dataset.name || 'user'),
   // Your own account: the two things the app never let a person do.
   'edit-profile': () => profileModal(),
+  // Photo picking inside the profile dialog. The file input is hidden and the
+  // button presses it, because a naked file input is the ugliest control on the
+  // web; the actual upload happens on Save, like every other field.
+  'pick-photo': () => {
+    const input = document.getElementById('photoInput');
+    if (input) input.click();
+  },
+  'clear-photo': () => {
+    S.photoDraft = null;
+    const prev = document.getElementById('photoPreview');
+    if (prev) prev.innerHTML = avatarFor({ ...(S.d.me || {}), photo_at: null }, 'avatar lg');
+    const rm = document.querySelector('[data-act="clear-photo"]');
+    if (rm) {
+      rm.hidden = true;
+    }
+    const pick = document.querySelector('[data-act="pick-photo"]');
+    if (pick) pick.textContent = 'Add a photo';
+  },
   'change-my-password': () => myPasswordModal(),
   // The eye next to a password field. One button, two states: type what you
   // meant to type, and put it back before someone walking past reads it.
@@ -6667,6 +6901,25 @@ document.addEventListener('click', (ev) => {
   closePanels();
 });
 
+document.addEventListener('change', async (ev) => {
+  const input = ev.target.closest && ev.target.closest('#photoInput');
+  if (!input) return;
+  const file = input.files && input.files[0];
+  if (!file) return;
+  try {
+    const url = await shrinkPhoto(file);
+    S.photoDraft = url;
+    const prev = document.getElementById('photoPreview');
+    if (prev) prev.innerHTML = `<img class="avatar lg ava-img" src="${esc(url)}" alt="" />`;
+    const rm = document.querySelector('[data-act="clear-photo"]');
+    if (rm) rm.hidden = false;
+    const pick = document.querySelector('[data-act="pick-photo"]');
+    if (pick) pick.textContent = 'Change photo';
+  } catch (e) {
+    toast(e.message || 'That picture could not be read', 'err');
+  }
+});
+
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape') closePicks();
 });
@@ -6681,6 +6934,19 @@ document.addEventListener('change', async (ev) => {
     rememberAccessTicks();
     const chip = accessTick.closest('.access-tick');
     if (chip) chip.classList.toggle('on', accessTick.checked);
+    return;
+  }
+  // Your own mail switch. Off is the direction with consequences, so it asks
+  // first and the box snaps back until the dialog agrees.
+  const mailSelf = ev.target.closest('[data-mail-self]');
+  if (mailSelf) {
+    if (!mailSelf.checked) {
+      mailSelf.checked = true;
+      mailOffModal();
+      return;
+    }
+    mailSelf.checked = false;
+    try { await saveMyMail(true); } catch (e) { toast(e.message, 'err'); }
     return;
   }
   const asgSel = ev.target.closest('[data-assign-stage]');

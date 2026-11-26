@@ -127,6 +127,8 @@ import {
   listStakeholders,
   loginAllowed,
   setOrderApproval,
+  setMailPref,
+  setPhoto,
   listUsers,
   getUser,
   logEvent,
@@ -487,6 +489,16 @@ const RESET_MAX_TRIES = 5;
 // Per-isolate, so it is a speed bump rather than a wall; the database counters
 // below are the ones that actually hold.
 const RESET_ASKS = new Map<string, number[]>();
+
+/**
+ * How big a profile photo may be, in the characters a data URL takes.
+ *
+ * 60,000 characters is roughly 44 KB of image: a 176-pixel square JPEG lands at
+ * a tenth of that, so this is the cap for "somebody bypassed the browser-side
+ * resize", not for a good photo. D1 rows max out at 1 MB, and forty people at
+ * this ceiling would be a third of it — a number no avatar should reach.
+ */
+const PHOTO_MAX_CHARS = 60_000;
 
 function resetAskAllowed(key: string): boolean {
   const now = Date.now();
@@ -1020,6 +1032,19 @@ async function deliverOne(
   await finishNotification(env.DB, n.id, error ? 'failed' : 'sent', error);
 }
 
+/**
+ * Whether this person should get mail at all.
+ *
+ * Two people can silence somebody and both answers have to count: an admin
+ * switching them off in Settings, and the person switching themselves off from
+ * their own screen. Read through one function so the briefing, the alert sweep
+ * and the per-person delivery log cannot disagree about who is on.
+ */
+function mailSilent(settings: Settings, u: User): boolean {
+  if (u.mail_off) return true;
+  return (settings.notify.mailMute || []).some((x) => String(x) === String(u.sub));
+}
+
 /** Queues an alert for one person on every channel enabled in Settings. */
 async function notifyUser(
   c: any,
@@ -1037,7 +1062,7 @@ async function notifyUser(
   // here rather than at each call site because there are several - the sweep,
   // the escalation path, manual nudge - and missing one is how somebody who
   // asked for silence keeps getting mail.
-  const muted = (settings.notify.mailMute || []).some((s) => String(s) === String(target.sub));
+  const muted = mailSilent(settings, target);
   const channels: { channel: string; target: string | null }[] = [];
   if (!muted && settings.notify.email && target.email) channels.push({ channel: 'email', target: target.email });
   if (settings.notify.whatsapp && target.phone) channels.push({ channel: 'whatsapp', target: target.phone });
@@ -1160,6 +1185,53 @@ app.get('/api/me', async (c) => {
 });
 
 app.get('/api/bootstrap', async (c) => c.json(await snapshot(c)));
+
+/**
+ * One person's photograph.
+ *
+ * Not under `/api/` on purpose. Everything under that prefix is answered with
+ * `private, no-store`, which is right for a snapshot and wrong for a 12 KB
+ * picture that is drawn in six places: it would be re-downloaded on every
+ * repaint. Here the answer is `immutable` for a week, keyed by `photo_at`, and
+ * a new upload is a new key — so a face changes exactly once.
+ *
+ * The check is the same session the API uses; a photograph of a colleague is
+ * for people signed in to this workspace, not for the open internet.
+ */
+app.get('/avatar/:sub', async (c) => {
+  const token = readSessionToken(c.req.raw);
+  if (!token) return c.json({ error: 'signin_required' }, 401);
+  const me = await sessionUser(c.env.DB, await sha256(token));
+  if (!me) return c.json({ error: 'signin_required' }, 401);
+  const row = await c.env.DB
+    .prepare('SELECT photo, photo_at FROM users WHERE sub = ?')
+    .bind(c.req.param('sub'))
+    .first<{ photo: string | null; photo_at: string | null }>();
+  if (!row || !row.photo) {
+    // A person without a photo is not an error worth a page: the initials the
+    // client already has are the answer, and a 404 is cached just the same.
+    c.header('Cache-Control', 'private, max-age=300');
+    return c.body(null, 404);
+  }
+  const etag = `"${row.photo_at || ''}"`;
+  if (c.req.header('If-None-Match') === etag) {
+    c.header('Cache-Control', 'private, max-age=604800, immutable');
+    c.header('ETag', etag);
+    return c.body(null, 304);
+  }
+  const m = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(row.photo);
+  if (!m) {
+    c.header('Cache-Control', 'private, max-age=300');
+    return c.body(null, 404);
+  }
+  const binary = atob(m[2]);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  c.header('Content-Type', m[1]);
+  c.header('Cache-Control', 'private, max-age=604800, immutable');
+  c.header('ETag', etag);
+  return c.body(bytes);
+});
 
 // ---------------------------------------------------------------- orders
 app.post('/api/orders', async (c) => {
@@ -1896,7 +1968,9 @@ app.post('/api/access-requests', async (c) => {
     return c.json({ error: 'nothing_requested', message: 'Pick a role or a department to request' }, 400);
   }
   const open = await c.env.DB
-    .prepare("SELECT 1 AS x FROM access_requests WHERE sub = ? AND status = 'pending'")
+    // Only a role/department ask blocks another one. Somebody waiting on a
+    // mail decision still has every right to ask for the access they need.
+    .prepare("SELECT 1 AS x FROM access_requests WHERE sub = ? AND status = 'pending' AND kind = 'access'")
     .bind(me.sub)
     .first();
   if (open) {
@@ -1930,6 +2004,23 @@ app.post('/api/access-requests/:id/decision', async (c) => {
   const note = str(body.note, 300);
   const me: User = c.get('user');
   const who = req.name || req.email || req.sub;
+
+  // A mail ask is not an access ask: approving it means "stay off", denying it
+  // means "mail comes back on". Both still close the request, so nothing can
+  // sit in an admin's list forever.
+  if (req.kind === 'mail') {
+    const target = await getUser(c.env.DB, req.sub);
+    if (!target) return c.json({ error: 'user_gone', message: 'That account no longer exists' }, 404);
+    if (approve) await setMailPref(c.env.DB, req.sub, true, req.note || null);
+    else await setMailPref(c.env.DB, req.sub, false);
+    await decideAccessRequest(c.env.DB, id, approve ? 'approved' : 'denied', me.sub, note);
+    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'access', req.sub,
+      approve ? 'mail-kept' : 'mail-resumed',
+      approve
+        ? `${who}: mail stays off — ${me.name || me.email || 'an admin'} agreed${note ? ' — ' + note : ''}`
+        : `${who}: mail switched back on by ${me.name || me.email || 'an admin'}${note ? ' — ' + note : ''}`);
+    return c.json({ ok: true, ...await receipt(c) });
+  }
 
   if (approve) {
     const target = await getUser(c.env.DB, req.sub);
@@ -1991,7 +2082,104 @@ app.patch('/api/me', async (c) => {
     cols.push(['name', name]);
   }
   if (body.phone !== undefined) cols.push(['phone', str(body.phone, 30)]);
-  if (!cols.length) return c.json({ error: 'bad_request', message: 'Nothing to change' }, 400);
+
+  // The picture. It is not an ordinary column either: uploading one also
+  // stamps `photo_at`, which is the cache key the browser holds for a week, and
+  // the size cap is enforced here because a browser-side resize can be skipped
+  // by anyone with a console.
+  let photoGiven = false;
+  let photoSet: string | null = null;
+  if (body.photo !== undefined) {
+    photoGiven = true;
+    const raw = typeof body.photo === 'string' ? body.photo.trim() : '';
+    if (raw && !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(raw)) {
+      return c.json({ error: 'bad_photo', message: 'That is not a picture the CRM can show — use a JPG, PNG or WebP' }, 400);
+    }
+    if (raw.length > PHOTO_MAX_CHARS) {
+      return c.json({ error: 'photo_too_big', message: 'That photo is too large. A picture up to 40 KB is plenty for an avatar.' }, 400);
+    }
+    photoSet = raw || null;
+  }
+
+  // Their own mail switch. It is not a profile column, so it is handled before
+  // the update below and answers even when nothing else changed — a person
+  // turning mail off is not sending an empty form.
+  let mailGiven = false;
+  let mailChanged: boolean | null = null;
+  if (body.mailOff !== undefined) {
+    mailGiven = true;
+    const off = body.mailOff === true || body.mailOff === 1 || body.mailOff === '1' || body.mailOff === 'on';
+    const note = str(body.note, 300);
+    const db = c.env.DB;
+    const cur = await getUser(db, me.sub);
+    const wasOff = !!cur?.mail_off;
+    const flipped = off !== wasOff;
+    if (flipped) {
+      mailChanged = off;
+      await setMailPref(db, me.sub, off, note);
+    }
+    const who = me.name || me.email || 'Someone';
+    if (off) {
+      // Not silent: a request lands in Access control, which is where an admin
+      // already looks when somebody wants something from them, and the admins
+      // get the ordinary notification on top of it. One open ask at a time —
+      // pressing the switch twice is a person, not two requests.
+      const pending = await db
+        .prepare("SELECT id FROM access_requests WHERE sub = ? AND kind = 'mail' AND status = 'pending'")
+        .bind(me.sub)
+        .first<{ id: string }>();
+      if (!pending) {
+        await createAccessRequest(db, {
+          id: crypto.randomUUID(),
+          sub: me.sub,
+          email: me.email,
+          name: me.name,
+          ask_role: null,
+          ask_dept: null,
+          note: note || null,
+          kind: 'mail',
+        });
+        await logEvent(db, { sub: me.sub, name: me.name }, 'access', me.sub, 'mail-off',
+          flipped
+            ? `${who} switched email notifications off${note ? ' — ' + note : ''}`
+            : `${who} asked again to keep email notifications off${note ? ' — ' + note : ''}`);
+        const admins = (await listUsers(db)).filter(
+          (u) => u.active && (u.role === 'owner' || u.role === 'admin') && u.sub !== me.sub,
+        );
+        for (const a of admins) {
+          await notifyUser(c, a, `${who} switched email off`,
+            `${who} will get no work email from the CRM until it is switched back on.` +
+            `${note ? ' Reason: ' + note : ''} Open Access control to keep it off or turn it back on.`, null);
+        }
+      }
+    } else {
+      // Turning it back on closes their own open ask instead of leaving an
+      // admin to approve something that no longer applies.
+      const withdrawn = await db
+        .prepare("UPDATE access_requests SET status = 'withdrawn', decided_at = ?, decided_by = ? WHERE sub = ? AND kind = 'mail' AND status = 'pending'")
+        .bind(new Date().toISOString(), me.sub, me.sub)
+        .run();
+      if (flipped) {
+        await logEvent(db, { sub: me.sub, name: me.name }, 'access', me.sub, 'mail-on',
+          `${who} switched email notifications back on${Number((withdrawn as any)?.meta?.changes ?? 0) ? ' (their open ask was withdrawn)' : ''}`);
+      }
+    }
+  }
+
+  // Written after the columns so one request that changes a name and a face is
+  // still one row update each — and an audit line that mentions both.
+  if (photoGiven) await setPhoto(c.env.DB, me.sub, photoSet);
+
+  if (!cols.length) {
+    // Only a request that carried nothing at all is a bad request: "mail is
+    // already off, leave it off" is a real answer, not an error.
+    if (!mailGiven && !photoGiven) return c.json({ error: 'bad_request', message: 'Nothing to change' }, 400);
+    if (photoGiven) {
+      await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', me.sub, 'photo',
+        `${me.name || me.email || 'Someone'} ${photoSet ? 'added a profile photo' : 'removed their profile photo'}`);
+    }
+    return c.json({ ok: true, user: await getUser(c.env.DB, me.sub), mailOff: mailChanged, ...await receipt(c) });
+  }
 
   const sets = cols.map(([k]) => `${k} = ?`).join(', ');
   const db = c.env.DB;
@@ -2415,8 +2603,7 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
   // Everyone who could get mail, minus the ones switched off. A muted person is
   // skipped here and in the alert loop, so "off" means off on both channels
   // rather than off for the summary and still on for the 6am slip.
-  const mute = new Set((settings.notify.mailMute || []).map(String));
-  const active = users.filter((u) => u.active && u.email && !mute.has(String(u.sub)));
+  const active = users.filter((u) => u.active && u.email && !mailSilent(settings, u));
 
   // People are counted, not just skipped, so the log can say why a briefing
   // went to four people instead of six.
@@ -2500,8 +2687,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
   const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
   // Same mute list as the briefing: a person switched off in Settings should
   // not start getting 6am slip alerts instead.
-  const mute = new Set((settings.notify.mailMute || []).map(String));
-  const active = users.filter((u) => u.active && !mute.has(String(u.sub)));
+  const active = users.filter((u) => u.active && !mailSilent(settings, u));
 
   const bySub = new Map(active.map((u) => [u.sub, u]));
   const deptAdmins = new Map<string, User[]>();
@@ -2991,7 +3177,11 @@ app.get('/api/mail/today', async (c) => {
       let status = row ? String(row.status) : '';
       let error = row?.error || null;
       if (!status) {
-        if (mute.has(String(u.sub))) status = 'muted';
+        // Two different silences, two different fixes: an admin switched them
+        // off, or they switched themselves off. Saying which is the difference
+        // between a support call and a shrug.
+        if (u.mail_off) status = 'self';
+        else if (mute.has(String(u.sub))) status = 'muted';
         else if (quietSubs.has(String(u.sub))) status = 'quiet';
         else status = 'pending';
       }

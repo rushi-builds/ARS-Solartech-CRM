@@ -41,7 +41,7 @@ const base = {
   roster: [],
   orders: [], stages: [], dispatches: [], notifications: [],
   meta: { channels: { email: true }, depts: ['Design', 'Production', 'Purchase'] },
-  dashboard: { kpis: {}, attention: [], pipeline: [] },
+  dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [] },
   accessRequests: [],
   deptPeople: [],
 };
