@@ -533,6 +533,70 @@ try {
     if (light.status === 200 && light.json?.user?.theme === 'light') ok('and it can be set back to light');
     else bad('and it can be set back to light', `HTTP ${light.status}`);
   }
+
+  /* ── switched off by an admin, asked for back ─────────────────────────────
+     There are two switches for one mailbox. An admin unticking somebody in
+     Settings used to be invisible on that person's own card — it said "on"
+     while nothing arrived — and there was no path back except a phone call.
+     Now their switch, turned on, files a request and the admin's answer takes
+     them off the mute list. */
+  {
+    const snap = await call('GET', '/api/bootstrap');
+    const meSub = snap.json?.me?.sub;
+    const settingsNow = snap.json?.settings || {};
+    settingsNow.notify = { ...(settingsNow.notify || {}), mailMute: [meSub] };
+    const mute = await call('PUT', '/api/settings', settingsNow);
+    if (mute.status === 200) ok('an admin can switch a person off in Settings');
+    else bad('an admin can switch a person off in Settings', `HTTP ${mute.status} ${JSON.stringify(mute.json).slice(0, 120)}`);
+
+    const today = await call('GET', '/api/mail/today');
+    const row = (today.json?.people || []).find((r) => String(r.sub) === String(meSub));
+    if (row && row.status === 'muted') ok('the delivery card says the admin did it', JSON.stringify(row).slice(0, 100));
+    else bad('the delivery card says the admin did it', JSON.stringify(row));
+
+    const revA = await token();
+    const ask = await call('PATCH', '/api/me', { mailOff: false });
+    const revB = await token();
+    if (ask.status === 200) ok('the person can ask for it back with their own switch');
+    else bad('the person can ask for it back with their own switch', `HTTP ${ask.status} ${JSON.stringify(ask.json).slice(0, 120)}`);
+    if (revA !== revB) ok('asking moves the live counter', `${revA} -> ${revB}`);
+    else bad('asking moves the live counter', `${revA} -> ${revB}`);
+
+    const asked = firstRow(`SELECT id, kind, status, sub FROM access_requests WHERE sub = '${meSub}' AND kind = 'mail-on' AND status = 'pending'`);
+    if (asked) ok('and the ask is in Access control', JSON.stringify(asked).slice(0, 100));
+    else bad('and the ask is in Access control', JSON.stringify(asked));
+
+    const twice = await call('PATCH', '/api/me', { mailOff: false });
+    const asks = firstRow(`SELECT COUNT(*) n FROM access_requests WHERE sub = '${meSub}' AND kind = 'mail-on' AND status = 'pending'`)?.n;
+    if (twice.status === 200 && asks === 1) ok('asking twice does not stack asks', `pending=${asks}`);
+    else bad('asking twice does not stack asks', `HTTP ${twice.status}, pending=${asks}`);
+
+    const yes = await call('POST', `/api/access-requests/${asked?.id}/decision`, { decision: 'approve' });
+    const after = await call('GET', '/api/bootstrap');
+    const stillMuted = ((after.json?.settings?.notify?.mailMute) || []).some((x) => String(x) === String(meSub));
+    if (yes.status === 200 && !stillMuted) ok('an admin approving takes them off the mute list');
+    else bad('an admin approving takes them off the mute list', `HTTP ${yes.status}, muted=${stillMuted}`);
+
+    const delivered = await call('GET', '/api/mail/today');
+    const back = (delivered.json?.people || []).find((r) => String(r.sub) === String(meSub));
+    if (back && back.status !== 'muted' && back.status !== 'self') ok('and their mail is theirs again', JSON.stringify(back).slice(0, 100));
+    else bad('and their mail is theirs again', JSON.stringify(back));
+
+    // And the other direction: switched off by an admin, refused, they ask again.
+    settingsNow.notify = { ...(settingsNow.notify || {}), mailMute: [meSub] };
+    await call('PUT', '/api/settings', settingsNow);
+    await call('PATCH', '/api/me', { mailOff: false });
+    const again = firstRow(`SELECT id FROM access_requests WHERE sub = '${meSub}' AND kind = 'mail-on' AND status = 'pending'`);
+    const no = await call('POST', `/api/access-requests/${again?.id}/decision`, { decision: 'deny' });
+    const still = await call('GET', '/api/bootstrap');
+    const keptOff = ((still.json?.settings?.notify?.mailMute) || []).some((x) => String(x) === String(meSub));
+    if (no.status === 200 && keptOff) ok('and refusing leaves the mute in place, so the ask was real');
+    else bad('and refusing leaves the mute in place, so the ask was real', `HTTP ${no.status}, muted=${keptOff}`);
+
+    // Leave the workspace as the next check expects it.
+    settingsNow.notify = { ...(settingsNow.notify || {}), mailMute: [] };
+    await call('PUT', '/api/settings', settingsNow);
+  }
 } catch (e) {
   bad('test harness', String(e?.message || e));
 } finally {
