@@ -57,8 +57,10 @@ ok(flags.length === 0, 'no module-level mutable flag', flags.join(' | ') || '');
 console.log('\nthe bootstrap is awaited in the request that needs it');
 ok(/export async function ensureSchema\(/.test(src['schema.ts'] || ''),
   'ensureSchema is a plain async function, not a memoised promise');
-ok(/const ensureSchemaOnce = \(db: D1Database\): Promise<void> => ensureSchema\(db\)/.test(src['worker.ts'] || ''),
+ok(/const ensureSchemaOnce = \(db: D1Database\) => ensureSchema\(db\)/.test(src['worker.ts'] || ''),
   'and the Worker calls it directly');
+ok(/const revRow = await ensureSchemaOnce\(c\.env\.DB\);\s*\n\s*if \(revRow\) c\.set\('revRow', revRow\);/.test(src['worker.ts'] || ''),
+  'once per request, and keeps the row it read instead of asking again');
 
 console.log(fail.length ? `\n${fail.length} check(s) failed` : '\nall checks passed');
 process.exit(fail.length ? 1 : 0);

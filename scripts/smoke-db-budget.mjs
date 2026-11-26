@@ -1,27 +1,37 @@
 #!/usr/bin/env node
 /**
- * What one poll costs the database.
+ * What one poll costs the database — in rows, not in feelings.
  *
- * Cloudflare sent the D1 daily row limit warning at 77%: 5,000,000 rows read in a
- * day on the free plan. The two causes were both invisible in the UI:
+ * Cloudflare sent the D1 daily-limit warning (80% of 5,000,000 rows read) three
+ * times in a week. Nothing in the UI looked wrong, because every cause was a
+ * small, sensible-looking query repeated ten thousand times a day:
  *
- *   1. `ensureSchema` proved the schema was in place on *every* request with a
- *      COUNT over `sqlite_master`. That walks every table, index and trigger — a
- *      fixed ~50 rows — and the app polls `/api/delta` every seven seconds per
- *      open tab, so the probe alone was ~600,000 rows a day per tab.
+ *   1. `ensureSchema` proved the schema existed on *every* request by walking
+ *      `sqlite_master`. Worse, its fast path also required `revision.n > 0`, so
+ *      a workspace whose counter happened to be zero ran the whole repair — 30
+ *      CREATEs, 45 ALTERs, 45 triggers — on every single request. Forever.
  *
- *   2. Any event whose entity was not in the delta's scope map made the client
- *      re-download the whole workspace. Attachments, AI slips and session
- *      revokes were all in that bucket, and the hourly sweep writes one too.
+ *   2. A poll read the counter and the audit head as two more statements, then
+ *      `/api/revision` read the counter again.
  *
- * Both are behaviour, so both are tested here: the probe must run once per
- * isolate, and an event that changes nothing in the snapshot must not cost
- * anybody a full snapshot — while a genuinely unscopable one still must.
+ *   3. A save touched one order, and the client's next poll re-read *every*
+ *      stage row, *every* dispatch row and *every* tag in the plant to describe
+ *      it — 1,200 rows for a changed delivery date.
+ *
+ * This file measures the first two directly: the statements and rows a quiet
+ * poll actually costs, using the same code the Worker runs. The third is
+ * measured by the shape of the SQL the delta's expand path issues.
+ *
+ * A row that is read is a row that is billed, so the counts below are the
+ * product requirement: they must not grow.
  */
 import { build } from 'esbuild';
 
 const bundle = async (entry) => {
-  const out = await build({ entryPoints: [entry], bundle: true, write: false, format: 'esm', platform: 'neutral', external: ['cloudflare:workers'], logLevel: 'silent' });
+  const out = await build({
+    entryPoints: [entry], bundle: true, write: false, format: 'esm', platform: 'neutral',
+    external: ['cloudflare:workers'], logLevel: 'silent',
+  });
   return import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
 };
 
@@ -33,42 +43,141 @@ const ok = (cond, label, extra = '') => {
   else { console.log(`  FAIL ${label}${extra ? '  ' + extra : ''}`); fails.push(label); }
 };
 
-/* ── 1. the schema probe is measured in rows, not in time ─────────────── */
-console.log('the schema check is two rows, not the whole schema');
-{
-  const { ensureSchema, SCHEMA_VERSION } = await bundle('src/schema.ts');
-  const seen = [];
+/**
+ * A database that counts what it is asked for.
+ *
+ * Every `first`/`all` returns one row per row in `rows`, and both the statement
+ * and the row are recorded. Anything unexpected throws, so a query nobody meant
+ * to add cannot sneak past the budget.
+ */
+function meteredDb(handlers) {
+  const log = [];
   const db = {
     prepare(sql) {
-      seen.push(sql);
-      return {
-        first: async () => (/#/.test(sql) ? null : { core: 1, counter: 1, version: SCHEMA_VERSION }),
-        all: async () => ({ results: [] }),
-        run: async () => ({ meta: { changes: 0 } }),
-        bind() { return this; },
+      const entry = { sql, args: [], rows: 0 };
+      const run = () => {
+        for (const [test, answer] of handlers) {
+          const hit = test instanceof RegExp ? test.test(sql) : test(sql);
+          if (hit) {
+            const out = typeof answer === 'function' ? answer(entry.args) : answer;
+            entry.rows = Array.isArray(out) ? out.length : out ? 1 : 0;
+            log.push(entry);
+            return out;
+          }
+        }
+        throw new Error('unexpected query: ' + sql.replace(/\s+/g, ' ').slice(0, 100));
       };
+      const api = {
+        __sql: sql,
+        bind(...args) { entry.args = args; return api; },
+        async first() { const out = run(); return Array.isArray(out) ? out[0] || null : out; },
+        async all() { const out = run(); return { results: Array.isArray(out) ? out : out ? [out] : [] }; },
+        async run() { run(); return { success: true, meta: { changes: 1 } }; },
+      };
+      return api;
     },
-    batch: async (list) => list.map(() => ({ meta: { changes: 0 } })),
+    async batch(list) { return list.map(() => ({ success: true })); },
   };
-  await ensureSchema(db);
-  const probe = seen[0] || '';
-  ok(!/sqlite_master/.test(probe), 'the probe does not walk sqlite_master', probe.replace(/\s+/g, ' ').slice(0, 60));
-  ok(/FROM users LIMIT 1/.test(probe), 'users is probed with one row');
-  ok(/FROM revision WHERE id = 1/.test(probe), 'and revision by primary key');
-  // The version is what stops a release that adds a column from being invisible
-  // on every database that already existed (see smoke-schema). It is a single
-  // row in the same statement, not a second query.
-  ok(/FROM schema_meta WHERE id = 1/.test(probe), 'and the schema version, in the same statement');
-  ok(!/;/.test(probe.trim().replace(/;\s*$/, '')), 'and it is still one statement, not three round trips');
-  // Per-request, deliberately: a dropped table must be rebuilt by the next call
-  // (smoke-live-sync pins that), so there is no flag cached between requests.
-  const before = seen.length;
-  await ensureSchema(db);
-  ok(seen.length === before + 1, 'and it runs on every request, so a drop is still repaired at once');
+  return { db, log, totals: () => ({
+    statements: log.length,
+    rows: log.reduce((sum, e) => sum + e.rows, 0),
+  }) };
 }
 
-/* ── 2. an event that changes nothing must not cost a snapshot ────────── */
-console.log('only an unscopable change costs a full snapshot');
+/* ── 1. the schema check is one row, and only one ───────────────────────── */
+console.log('the schema check costs one row and writes nothing');
+{
+  const { ensureSchema, SCHEMA_VERSION } = await bundle('src/schema.ts');
+  const { db, log } = meteredDb([
+    [/FROM revision WHERE id = 1/, { n: 3, schema_version: SCHEMA_VERSION, events_seq: 91 }],
+  ]);
+  const row = await ensureSchema(db);
+  ok(log.length === 1, 'one statement per request', `${log.length}`);
+  ok(log[0].rows === 1, 'returning one row', `${log[0].rows}`);
+  ok(!/sqlite_master/.test(log[0].sql), 'that does not walk sqlite_master', log[0].sql.replace(/\s+/g, ' ').slice(0, 60));
+  ok(/schema_version/.test(log[0].sql) && /events_seq/.test(log[0].sql),
+    'and answers version and audit head together, so neither is read again');
+  ok(row && Number(row.events_seq) === 91, 'the row is handed to the caller');
+  const before = log.length;
+  await ensureSchema(db);
+  ok(log.length === before + 1, 'it runs every request — a dropped table is still repaired at once');
+}
+
+/* ── 2. a quiet poll, end to end ────────────────────────────────────────── */
+console.log('\na quiet poll: three rows in total, before and after');
+{
+  const { ensureSchema, SCHEMA_VERSION } = await bundle('src/schema.ts');
+  const { sessionUser, getSettings } = await bundle('src/db.ts');
+  const { buildDelta } = await bundle('src/delta.ts');
+
+  const { db, log, totals } = meteredDb([
+    [/FROM revision WHERE id = 1/, { n: 7, schema_version: SCHEMA_VERSION, events_seq: 40 }],
+    [/FROM sessions s JOIN users u/, { sub: 'u1', email: 'a@b.c', name: 'A', role: 'editor', active: 1 }],
+    [/FROM settings WHERE id = 1/, { json: '{}' }],
+  ]);
+
+  // This is the request order in `src/worker.ts`: the guard reads the revision
+  // row, the session, and the settings; `/api/delta` then diffs against a head
+  // it was already given.
+  const rev = await ensureSchema(db);
+  const user = await sessionUser(db, 'token-hash');
+  await getSettings(db);
+  const delta = await buildDelta(db, { rev: String(rev.n), seq: rev.events_seq }, '2026-11-25', async () => ({}) ,
+    { rev: rev.n, seq: rev.events_seq });
+
+  const cost = totals();
+  ok(!!user, 'the session is found');
+  ok(delta.note === 'delta' && !delta.snapshot, 'and the poll is a delta, not the workspace', delta.note);
+  ok(cost.statements === 3, 'three statements', `${cost.statements}`);
+  ok(cost.rows === 3, 'and three rows read', String(cost.rows));
+  ok(log.every((e) => e.rows <= 1), 'no statement returns more than one row');
+
+  // The head is passed in precisely so this is true; without it the delta reads
+  // the counter and the audit head itself, which is two extra rows every poll.
+  const before = totals();
+  const again = await buildDelta(db, { rev: '7', seq: 40 }, '2026-11-25', async () => ({}),
+    { rev: 7, seq: 40 });
+  const after = totals();
+  ok(again.note === 'delta', 'a second quiet poll is still a delta');
+  ok(after.statements === before.statements, 'and issues no statement at all', `${after.statements - before.statements}`);
+}
+
+/* ── 3. the delta after one edit reads that edit's rows, not the plant ──── */
+console.log('\na delta that follows a save reads only what changed');
+{
+  const { listStagesForOrders, listDispatchesForOrders, listTagsForOrders } = await bundle('src/db.ts');
+  const { db, log } = meteredDb([
+    [/FROM order_stages WHERE order_id IN/, []],
+    [/FROM dispatches WHERE order_id IN/, []],
+    [/FROM order_tags WHERE order_id IN/, []],
+  ]);
+
+  const ids = ['ARS-014', 'ARS-015'];
+  await listStagesForOrders(db, ids);
+  await listDispatchesForOrders(db, ids);
+  await listTagsForOrders(db, ids);
+
+  ok(log.length === 3, 'three statements for the affected orders', `${log.length}`);
+  for (const entry of log) {
+    const sql = entry.sql.replace(/\s+/g, ' ');
+    ok(/WHERE order_id IN \(\?,\?\)/.test(sql), 'each is scoped by `order_id IN`', sql.slice(0, 58) + '…');
+    ok(entry.args.length === ids.length, 'and binds exactly the changed ids', `${entry.args.length}`);
+  }
+  // The whole-table helpers must not be reachable from this path: with 150
+  // orders and 8 stages each, one of them is 1,200 rows per save, per tab.
+  const worker = (await import('node:fs')).readFileSync('src/worker.ts', 'utf8');
+  const expand = worker.slice(worker.indexOf('async function expandDelta'));
+  const body = expand.slice(0, expand.indexOf('\n}\n'));
+  ok(!/listStageRows\(/.test(body), 'the delta never lists every stage');
+  ok(!/listDispatchRows\(/.test(body), 'never lists every dispatch');
+  ok(/listDispatchesByIds\(db, changes\.dispatches/.test(body), 'a dispatch change is fetched by its own id');
+  ok(/const users = \(\) =>/.test(body), 'and the roster is only read when the change needs it');
+  ok(!/listOrderTags\(/.test(body), 'and never lists every tag');
+  ok(/listStagesForOrders\(db, ids\)/.test(body), 'it asks for the ids it was given');
+}
+
+/* ── 4. an unscopable writer still costs a snapshot, honestly ───────────── */
+console.log('\nonly an unscopable change costs a full snapshot');
 {
   const { buildDelta } = await bundle('src/delta.ts');
   const stub = ({ head = 10, rev = '7', events = [], orders = [] } = {}) => ({
@@ -81,34 +190,34 @@ console.log('only an unscopable change costs a full snapshot');
       return q;
     },
   });
-
   const at = (opts) => buildDelta(stub(opts), { rev: '6', seq: 5 }, '2026-11-25', async () => ({ snap: true }));
 
   for (const entity of ['attachment', 'ai', 'session']) {
     const d = await at({ events: [{ entity, entity_id: null }] });
-    ok(d.note === 'delta', `an ${entity} event is answered with a delta, not the workspace`, d.note);
-    ok(!d.snapshot, `and carries no snapshot`);
-    // The activity tail is allowed (ids only, at most 60); what must not appear
-    // is a table the client has to re-read.
+    ok(d.note === 'delta', `an ${entity} event is a delta, not the workspace`, d.note);
+    ok(!d.snapshot, 'and carries no snapshot');
     const keys = Object.keys(d.changes || {}).filter((k) => k !== 'eventIds');
-    ok(keys.length === 0, `and nothing to re-fetch`, keys.join(',') || 'none');
+    ok(keys.length === 0, 'and nothing to re-fetch', keys.join(',') || 'none');
   }
-
   const order = await at({ events: [{ entity: 'order', entity_id: 'A1' }], orders: [{ id: 'A1' }] });
   ok(order.note === 'delta' && order.changes?.orders?.[0] === 'A1', 'an order change still carries that order');
-
   const weird = await at({ events: [{ entity: 'something_new', entity_id: 'X1' }] });
   ok(weird.note === 'full', 'a writer the map does not know still gets a full snapshot', weird.note);
-
   const many = await at({ events: Array.from({ length: 130 }, (_, i) => ({ entity: 'order', entity_id: 'O' + i })) });
   ok(many.note === 'full', 'and so does a change list too big to describe', many.note);
 }
 
-/* ── 3. the card's mail read is throttled ─────────────────────────────── */
-console.log("the settings card does not re-read the order book every minute");
+/* ── 5. the browser's poll interval follows the socket ──────────────────── */
+console.log('\nthe browser polls once a minute while its socket is open');
 {
   const app = (await import('node:fs')).readFileSync('public/app.js', 'utf8');
-  ok(/MAIL_TODAY_AT < 300000/.test(app), 'the per-person mail read is throttled to five minutes');
+  ok(/function nextPollDelay\(\)/.test(app), 'the wait is decided when the timer is set, not once at load');
+  ok(/LIVE\.state === 'open' \? Math\.max\(base, 60000\)/.test(app), 'sixty seconds while the socket is live');
+  const scheduled = app.match(/setTimeout\(syncTick, nextPollDelay\(\)\)/g) || [];
+  ok(scheduled.length >= 4, 'every scheduling branch asks for it', `${scheduled.length} sites`);
+  ok(!/SYNC\.pollMs = pollInterval\(SYNC_BASE_MS\)/.test(app),
+    'and a quiet workspace cannot pin itself to the seven-second fallback');
+  ok(/MAIL_TODAY_AT < 300000/.test(app), 'the per-person mail read stays throttled to five minutes');
 }
 
 if (fails.length) {

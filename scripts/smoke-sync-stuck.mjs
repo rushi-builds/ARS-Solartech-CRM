@@ -216,7 +216,10 @@ async function main() {
     window.dispatchEvent(new window.Event('online'));
     await wait(120);
     ok(state.deltaCalls > before, 'online event pulls a fresh delta', `calls ${before} -> ${state.deltaCalls}`);
-    ok(window.eval('SYNC.pollMs') === 20000, 'backoff is reset, not carried over', String(window.eval('SYNC.pollMs')));
+    // The backoff lives in `SYNC.failures` now; `pollMs` is only recomputed while
+    // pulls are failing, so a recovered page must have forgotten them entirely.
+    ok(window.eval('SYNC.failures') === 0, 'backoff is reset, not carried over', String(window.eval('SYNC.failures')));
+    ok(window.eval('nextPollDelay()') <= 60000, 'and the next poll is a normal one again', String(window.eval('nextPollDelay()')));
     ok(window.eval('SYNC.lastError') === null, 'the stale error is cleared');
 
     const before2 = state.deltaCalls;

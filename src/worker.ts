@@ -3,14 +3,14 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 
-import { ensureSchema } from './schema';
+import { ensureSchema, type RevisionRow } from './schema';
 
 // Schema setup is idempotent. It used to be memoised in a module-level flag,
 // which is cross-request state: the first request set it after an await, and a
 // request that arrived in between observed a half-initialised isolate. The
 // flag is gone; every call awaits its own work inside its own request, and the
 // DDL is a single batch of IF NOT EXISTS statements.
-const ensureSchemaOnce = (db: D1Database): Promise<void> => ensureSchema(db);
+const ensureSchemaOnce = (db: D1Database) => ensureSchema(db);
 import {
   clearSessionCookie,
   describeAgent,
@@ -92,6 +92,10 @@ import {
   listOrderTags,
   setOrderTags,
   listAllTags,
+  listStagesForOrders,
+  listDispatchesForOrders,
+  listDispatchesByIds,
+  listTagsForOrders,
   analytics,
   listAttachments,
   countAttachments,
@@ -531,7 +535,11 @@ function nudgeLive(env: Env, ctx: ExecutionContext | undefined, revision: string
 // ---------------------------------------------------------------- auth guard
 app.use('/api/*', async (c, next) => {
   c.header('Cache-Control', 'private, no-store');
-  await ensureSchemaOnce(c.env.DB);
+  // The row itself, not just a yes/no: it carries the change counter and the
+  // newest audit id, so the poll below does not pay for a second read of a row
+  // this request has already paid for.
+  const revRow = await ensureSchemaOnce(c.env.DB);
+  if (revRow) c.set('revRow', revRow);
 
   const token = readSessionToken(c.req.raw);
   const user = token ? await sessionUser(c.env.DB, await sha256(token)) : null;
@@ -542,8 +550,12 @@ app.use('/api/*', async (c, next) => {
   }
   c.set('user', user);
   c.set('sessionHash', await sha256(token as string));
-  // "Last active" on the devices screen, written at most once an hour per row.
-  await touchSession(c.env.DB, await sha256(token as string), new Date().toISOString());
+  // "Last active" on the devices screen. Written on the requests a person makes,
+  // never on the poll: a read that writes costs a row read *and* a row written,
+  // every seven seconds, for a timestamp no one looks at more than once a day.
+  if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+    await touchSession(c.env.DB, await sha256(token as string), new Date().toISOString());
+  }
   // Permissions come from the matrix an admin edits in Settings, resolved once
   // per request so every guard below sees the same answer.
   const settings = await getSettings(c.env.DB);
@@ -922,8 +934,16 @@ async function snapshot(c: any) {
   const outbox = await listNotifications(db, 40, caps.users ? undefined : user.sub);
   const myAlerts = await listAlerts(db, user.sub, 40);
   const myReads = await readNotificationIds(db, user.sub);
+  // `seq` travels with the snapshot so the first poll after a load is a delta.
+  // Without it the client had no cursor, asked without one, and was handed the
+  // whole workspace a second time — one extra full read per page load, for
+  // every tab, forever.
+  const known = c.get('revRow') as RevisionRow | undefined;
+  const revision = known ? String(known.n ?? 0) : await revisionToken(db);
+  const seq = known && Number.isFinite(Number(known.events_seq)) ? Number(known.events_seq) : await newestSeq(db);
   return {
-    revision: await revisionToken(db),
+    revision,
+    seq,
     me: user,
     capabilities: caps,
     settings,
@@ -2199,6 +2219,14 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
       // After that the rule applies as written.
       if (await mailEverSent(db, u.sub)) {
         quiet.push(payload.name);
+        // Recorded, because the card used to work this out by reading the whole
+        // order book again on a five-minute timer. A separate kind, never
+        // `digest`: this is not a mail, so it must not claim the one-per-day
+        // slot or stop a real briefing going out if work arrives later.
+        await logMail(db, {
+          sub: u.sub, day: today, kind: 'digest_quiet', to: payload.to,
+          subject: '', status: 'quiet',
+        });
         continue;
       }
       // Their one silent-morning mail is written as a first briefing, so it does
@@ -2480,7 +2508,11 @@ async function expandDelta(c: any, changes: Record<string, any>) {
 
   const settings = await getSettings(db);
   const today = todayISO();
-  const users = await listUsers(db);
+  // The roster is thirty rows, and most deltas are an order or a dispatch that
+  // never looks at it. Read on demand, once, and remember the promise so the
+  // two branches that do want it do not each pay for it.
+  let roster: Promise<User[]> | null = null;
+  const users = () => (roster = roster || listUsers(db));
 
   if (Array.isArray(changes.orders) && changes.orders.length) {
     const ids = changes.orders.map(String);
@@ -2489,14 +2521,21 @@ async function expandDelta(c: any, changes: Record<string, any>) {
       .bind(...ids)
       .all<any>();
     const heads = headsFrom(await deptRoster(db));
-    const enriched = enrich((results || []).map(scrubOrderDates), await listStageRows(db), await listDispatchRows(db), settings, heads, today);
-    const tags = await listOrderTags(db);
+    // Only the rows belonging to the orders in this payload. `enrich` is a pure
+    // function of (orders, their stages, their dispatches), so a change to one
+    // order needs nothing from the other hundred and forty-nine — and reading
+    // them was the single most expensive thing a save did.
+    const enriched = enrich(
+      (results || []).map(scrubOrderDates),
+      await listStagesForOrders(db, ids),
+      await listDispatchesForOrders(db, ids),
+      settings, heads, today,
+    );
+    const tags = await listTagsForOrders(db, ids);
     out.orders = enriched.map((o: any) => ({ ...o, tags: tags[o.id] || [] }));
   }
   if (Array.isArray(changes.dispatches) && changes.dispatches.length) {
-    const ids = changes.dispatches.map(String);
-    const all = await listDispatchRows(db);
-    out.dispatches = all.filter((d: any) => ids.includes(String(d.id)));
+    out.dispatches = await listDispatchesByIds(db, changes.dispatches.map(String));
   }
   if (changes.tags) out.tags = await listAllTags(db);
   if (changes.settings) {
@@ -2507,14 +2546,15 @@ async function expandDelta(c: any, changes: Record<string, any>) {
   }
   if (Array.isArray(changes.users) && changes.users.length) {
     const subs = changes.users.map(String);
-    out.users = users.filter((u) => subs.includes(u.sub));
+    const all = await users();
+    out.users = all.filter((u) => subs.includes(u.sub));
     // Our own row moved: recompute what we may do, so the buttons change in
     // that person's browser without a reload.
     if (subs.includes(user.sub)) {
       out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept);
     }
   }
-  if (changes.meta) out.meta = await snapshotMeta(c, users, settings);
+  if (changes.meta) out.meta = await snapshotMeta(c, await users(), settings);
   if (changes.deptPeople) out.deptPeople = await deptRoster(db);
   if (changes.stakeholders) out.stakeholders = await listStakeholders(db);
   if (changes.accessRequests) {
@@ -2567,13 +2607,21 @@ async function snapshotMeta(c: any, users: User[], settings: Settings) {
 }
 
 app.get('/api/delta', async (c) => {
-  await ensureSchemaOnce(c.env.DB);
   const db = c.env.DB;
+  // The row the guard already read. Without it a poll reads it twice; with it,
+  // a poll with nothing to report reads exactly one row in total.
+  const revRow = c.get('revRow') as RevisionRow | undefined;
   const cursor = {
     rev: String(c.req.query('rev') || ''),
     seq: Number(c.req.query('seq')),
   };
-  const delta = await buildDelta(db, cursor, todayISO(), () => snapshot(c));
+  const delta = await buildDelta(
+    db,
+    cursor,
+    todayISO(),
+    () => snapshot(c),
+    revRow ? { rev: revRow.n ?? 0, seq: revRow.events_seq ?? 0 } : undefined,
+  );
 
   // A delta is a fragment: it only means anything applied on top of the state a
   // client already holds. Caching it, or letting a shared cache answer a second
@@ -2601,11 +2649,10 @@ app.get('/api/delta', async (c) => {
 
 app.get('/api/revision', async (c) => {
   const me: User = c.get('user');
-  // A cold start on a fresh database reaches this poll before anything else has
-  // created the schema, so make sure it exists here too. revisionToken used to
-  // answer 500 on that first poll.
-  await ensureSchemaOnce(c.env.DB);
-  return c.json({ token: await revisionToken(c.env.DB), today: todayISO(), sub: me.sub });
+  // Answered from the row the guard read: one row, no extra query.
+  const revRow = c.get('revRow') as RevisionRow | undefined;
+  const token = revRow ? String(revRow.n ?? 0) : await revisionToken(c.env.DB);
+  return c.json({ token, today: todayISO(), sub: me.sub });
 });
 
 // Send one alert to yourself to prove the channels work.
@@ -2709,15 +2756,17 @@ app.get('/api/mail/today', async (c) => {
 
   // A blank line in the log is not an answer. Somebody with no row today was
   // either switched off, skipped because there was nothing to read, or simply
-  // not reached yet - and those three need three different fixes. The state is
-  // worked out for every active account here, so the card can say which one.
-  const [orders, stages, dispatches, users] = await Promise.all([
-    listOrderRows(c.env.DB), listStageRows(c.env.DB), listDispatchRows(c.env.DB), listUsers(c.env.DB),
-  ]);
-  const roster = await deptRoster(c.env.DB);
-  const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), day);
+  // not reached yet - and those three need three different fixes.
+  //
+  // This used to answer that by rebuilding every order, stage and dispatch the
+  // plant has and running the whole briefing for each person, on a card that is
+  // open for hours at a time: about 1,900 rows every five minutes per admin, to
+  // learn three words. The sweep now records the skip it actually made (kind
+  // `digest_quiet`), so the card reads the log and the roster and nothing else.
+  const users = await listUsers(c.env.DB);
   const mute = new Set((settings.notify.mailMute || []).map(String));
   const bySub = new Map((rows.results || []).filter((r: any) => r.kind === 'digest').map((r: any) => [String(r.sub), r]));
+  const quietSubs = new Set((rows.results || []).filter((r: any) => r.kind === 'digest_quiet').map((r: any) => String(r.sub)));
   const people = users
     .filter((u) => u.active && u.email)
     .map((u) => {
@@ -2726,17 +2775,16 @@ app.get('/api/mail/today', async (c) => {
       let error = row?.error || null;
       if (!status) {
         if (mute.has(String(u.sub))) status = 'muted';
-        else {
-          const payload = buildDigest(u, enriched, settings, users, day);
-          const quiet = settings.notify.digestOnlyWithWork !== false && !!payload && !payload.hasWork;
-          status = quiet ? 'quiet' : 'pending';
-        }
+        else if (quietSubs.has(String(u.sub))) status = 'quiet';
+        else status = 'pending';
       }
       return { sub: u.sub, name: u.name || u.email, to: u.email, status, error, sent_at: row?.sent_at || null };
     })
     .sort((a, b) => ('sent,failed,sending,pending,quiet,muted'.indexOf(a.status) - 'sent,failed,sending,pending,quiet,muted'.indexOf(b.status))
       || String(a.name).localeCompare(String(b.name)));
-  return c.json({ day, rows: rows.results || [], people });
+  // The quiet marker is bookkeeping, not a mail: it must not show up in a list
+  // of things that were sent.
+  return c.json({ day, rows: (rows.results || []).filter((r: any) => r.kind !== 'digest_quiet'), people });
 });
 
 /**

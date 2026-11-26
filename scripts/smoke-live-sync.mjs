@@ -210,6 +210,41 @@ try {
     else bad(`${label} bumps the counter`, `HTTP ${res.status}, ${b} -> ${a}`);
   }
 
+  // The cursor contract, on a real database.
+  //
+  // `/api/bootstrap` must hand back the seat the client is in (`seq`), and a poll
+  // that names it must come back as a delta with nothing in it. If bootstrap ever
+  // stops sending `seq`, the first poll of every page load silently becomes a
+  // full snapshot - 2,000 rows instead of one - which is exactly the kind of
+  // quiet regression this file exists to catch.
+  {
+    const boot = await call('GET', '/api/bootstrap');
+    const seq = Number(boot.json?.seq);
+    const rev = String(boot.json?.revision ?? '');
+    if (boot.status === 200 && Number.isFinite(seq) && seq > 0) ok('bootstrap carries the audit head', `seq=${seq} rev=${rev}`);
+    else bad('bootstrap carries the audit head', `HTTP ${boot.status} seq=${boot.json?.seq} rev=${boot.json?.revision}`);
+
+    const poll = await call('GET', `/api/delta?rev=${encodeURIComponent(rev)}&seq=${seq}`);
+    const keys = Object.keys(poll.json?.changes || {});
+    if (poll.status === 200 && poll.json?.note === 'delta' && keys.length === 0) {
+      ok('a poll that is up to date is an empty delta, not a snapshot');
+    } else {
+      bad('a poll that is up to date is an empty delta, not a snapshot',
+        `HTTP ${poll.status} note=${poll.json?.note} keys=${keys.join(',')}`);
+    }
+
+    // One write must move that head, or every other tab waits for a reload.
+    await call('POST', '/api/orders', { customer: 'Cursor Co', conf_date: '2026-11-07' });
+    const moved = await call('GET', `/api/delta?rev=${encodeURIComponent(rev)}&seq=${seq}`);
+    if (moved.json?.note === 'delta' && Array.isArray(moved.json?.changes?.orders) && moved.json.changes.orders.length) {
+      ok('the next poll after a save carries that order', String(moved.json.changes.orders.length));
+    } else {
+      bad('the next poll after a save carries that order', JSON.stringify(moved.json?.changes || moved.json?.note));
+    }
+    if (Number(moved.json?.seq) > seq) ok('and the head moved with it', `${seq} -> ${moved.json?.seq}`);
+    else bad('and the head moved with it', `still ${moved.json?.seq}`);
+  }
+
   // Now break it on purpose the way a bad migration would, and require recovery.
   //
   // This used to assert a 500 here, because the schema was memoised in a

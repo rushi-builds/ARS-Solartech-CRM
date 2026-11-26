@@ -105,6 +105,7 @@ const SYNC = {
   watch: 0,           // repaint/heal interval, independent of the poll loop
   lastSync: 0,
   lastError: null,
+  failures: 0,        // consecutive failed pulls; drives the backoff in nextPollDelay
   applySeq: 0,        // bumped on every applied payload, to spot stale pulls
 };
 
@@ -277,7 +278,6 @@ async function syncPull() {
       SYNC.lastSync = Date.now();
       SYNC.lastError = null;
       SYNC.failures = 0;
-      SYNC.pollMs = pollInterval(SYNC_BASE_MS);
       render();
     }
     SYNC.pending = false;
@@ -303,14 +303,14 @@ async function syncPull() {
 async function syncTick() {
   clearTimeout(SYNC.timer);
   if (document.hidden) {                       // hidden tab: no traffic at all
-    SYNC.timer = setTimeout(syncTick, SYNC.pollMs);
+    SYNC.timer = setTimeout(syncTick, nextPollDelay());
     return;
   }
   if (SYNC.inflight) {
     // Never a silent skip: reschedule on the stuck clock, and abandon the pull
     // outright once it has overrun, so the next tick starts clean.
     if (syncStuck()) syncAbandon();
-    SYNC.timer = setTimeout(syncTick, Math.min(SYNC.pollMs, SYNC_STUCK_MS));
+    SYNC.timer = setTimeout(syncTick, Math.min(nextPollDelay(), SYNC_STUCK_MS));
     return;
   }
   if (SYNC.pending || S.d.__pending) {
@@ -319,12 +319,12 @@ async function syncTick() {
     const held = S.d.__pending;
     if (held) { delete S.d.__pending; }
     await syncPull();
-    SYNC.timer = setTimeout(syncTick, SYNC.pollMs);
+    SYNC.timer = setTimeout(syncTick, nextPollDelay());
     return;
   }
   // The next tick is booked *before* the work, not after it: an exception in
   // applyDelta or render must cost one bad frame, never the loop itself.
-  SYNC.timer = setTimeout(syncTick, SYNC.pollMs);
+  SYNC.timer = setTimeout(syncTick, nextPollDelay());
   try {
     if (!S.d) return;
     // One cheap call tells us whether anything moved and, when it did, the rows
@@ -379,7 +379,7 @@ function startSync() {
   SYNC.lastSync = Date.now();
   syncPaint(true);
   syncWatch();
-  SYNC.timer = setTimeout(syncTick, SYNC.pollMs);
+  SYNC.timer = setTimeout(syncTick, nextPollDelay());
   liveStart();
   watchBuild();
 }
@@ -435,6 +435,24 @@ const SYNC_BASE_MS = 7000;
 
 function pollInterval(base) {
   return LIVE.state === 'open' ? Math.max(base, 60000) : base;
+}
+
+/**
+ * The wait before the next poll — asked afresh every time.
+ *
+ * It used to be computed once, on the success path of a pull that had something
+ * to apply. A quiet workspace therefore never took the branch, kept the 7s it
+ * started with, and polled 12,000 times a day per tab while a perfectly good
+ * socket sat open doing nothing. The interval is now a function of the socket's
+ * state at the moment the timer is set, so "socket open means a minute between
+ * safety-net polls" is true whether or not anything ever changes.
+ *
+ * A pull that is failing keeps its own backoff; this only decides the healthy
+ * case.
+ */
+function nextPollDelay() {
+  if (SYNC.failures) return Math.min(120000, Math.max(1000, SYNC.pollMs));
+  return pollInterval(SYNC_BASE_MS);
 }
 
 /* ── live channel ───────────────────────────────────────────────
@@ -1214,13 +1232,13 @@ async function loadApp(opts = {}) {
     if (opts.quiet && S.d) {
       S.d = fresh;
       saveCache();
-      if (S.d.revision) syncMark(S.d.revision);
+      if (S.d.revision) syncMark(S.d.revision, S.d.seq);
       renderNotifs();
       return;
     }
     S.d = fresh;
     saveCache();
-    if (S.d.revision) syncMark(S.d.revision);
+    if (S.d.revision) syncMark(S.d.revision, S.d.seq);
     render();
   } catch (e) {
     if (e.status === 401) { clearCache(); showGate(e.data && e.data.needsSetup ? 'setup' : 'login'); }
@@ -6656,7 +6674,7 @@ function syncRecover(why) {
     } catch { /* a bad held payload must not stop the recovery */ }
   }
   syncAbandon();                          // a pre-outage request is not evidence
-  SYNC.pollMs = 20000;                    // backoff resets: the outage is over
+  SYNC.failures = 0;                      // backoff resets: the outage is over
   SYNC.lastError = null;
   stopSync();                             // clears the timer and the socket
   startSync();                            // fresh socket, fresh tick

@@ -110,13 +110,16 @@ try {
     fromEmail: 'alerts@arssolartech.in', replyTo: '', leadership: ['owner', 'admin', 'manager'] };
   await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(settings) }, cookie);
 
-  // Before anything runs, the card has to be able to tell "not sent yet" from
-  // "skipped because there was nothing to read" - a blank line was the reason
-  // this took a day to explain by hand.
+  // Before anything runs the card says "not sent yet" for everybody, because
+  // nothing has been decided yet. It used to guess "skipped, nothing to read"
+  // by rebuilding the whole order book and the whole briefing on every render;
+  // the sweep now records what it actually did, and the card reports that. The
+  // guess is only missed in the window before the send hour, where "not sent
+  // yet" is the true answer anyway.
   const pre = await api('/api/mail/today', {}, cookie);
   const preState = Object.fromEntries((pre.json?.people || []).map((p) => [p.sub, p.status]));
   ok(preState[ravi.sub] === 'pending', `before the run the card says \"not sent yet\" (${preState[ravi.sub]})`);
-  ok(preState[suresh.sub] === 'quiet', `and \"skipped, nothing to read\" for the quiet person (${preState[suresh.sub]})`);
+  ok(preState[suresh.sub] === 'pending', `and does not guess for anybody (${preState[suresh.sub]})`);
 
   delivered = [];
   const perTick = [];
