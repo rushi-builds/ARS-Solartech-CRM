@@ -210,6 +210,34 @@ try {
     else bad(`${label} bumps the counter`, `HTTP ${res.status}, ${b} -> ${a}`);
   }
 
+  // Your own row, on a real database.
+  //
+  // The endpoint is a whitelist: it takes a name and a phone number and nothing
+  // else, because a `PATCH /api/me` that honoured `role` would be one typo away
+  // from a promotion. The audit row is asserted too — the Activity screen is the
+  // answer to "who changed this", and a self-service edit that skipped it would
+  // be the one change nobody could trace.
+  {
+    const renamed = await call('PATCH', '/api/me', { name: 'Test Owner', phone: '+91 90000 00000', role: 'viewer', dept: 'Sales' });
+    if (renamed.status === 200 && renamed.json?.user?.name === 'Test Owner') ok('a person can rename themselves');
+    else bad('a person can rename themselves', `HTTP ${renamed.status} ${JSON.stringify(renamed.json?.user || renamed.json)}`);
+    if (renamed.json?.user?.role === 'owner' && renamed.json?.user?.dept === null) {
+      ok('and cannot promote or move themselves through the same request');
+    } else {
+      bad('and cannot promote or move themselves through the same request',
+        `role=${renamed.json?.user?.role} dept=${JSON.stringify(renamed.json?.user?.dept)}`);
+    }
+
+    const boot = await call('GET', '/api/bootstrap');
+    if (boot.json?.me?.name === 'Test Owner' && boot.json?.me?.phone === '+91 90000 00000') ok('the snapshot carries the new row');
+    else bad('the snapshot carries the new row', JSON.stringify(boot.json?.me));
+
+    const trail = await call('GET', '/api/activity?entity=user&limit=10');
+    const rows = trail.json?.events || trail.json?.activity || [];
+    if (rows.some((e) => /updated their profile/.test(String(e.detail || '')))) ok('and the change is on the activity log');
+    else bad('and the change is on the activity log', JSON.stringify(rows.slice(0, 3)));
+  }
+
   // The cursor contract, on a real database.
   //
   // `/api/bootstrap` must hand back the seat the client is in (`seq`), and a poll

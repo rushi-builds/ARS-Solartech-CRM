@@ -1786,9 +1786,53 @@ app.post('/api/auth/password', async (c) => {
   }
   const problem = passwordProblem(body.next);
   if (problem) return c.json({ error: 'weak_password', message: problem }, 400);
+  if (String(body.next) === String(body.current ?? '')) {
+    return c.json({ error: 'same_password', message: 'That is the password you already use' }, 400);
+  }
   await setPassword(c.env.DB, me.sub, await hashPassword(String(body.next)));
-  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', me.sub, 'password', 'Password changed');
-  return c.json({ ok: true });
+  // A changed password has to end the sessions it was protecting. Keeping them
+  // alive is how "somebody knew my old password" stays true after the change.
+  const keep = String(c.get('sessionHash') || '');
+  const signedOut = await revokeOtherSessions(c.env.DB, me.sub, keep);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', me.sub, 'password',
+    `${me.name || me.email || 'someone'} changed their password${signedOut ? `, ${signedOut} other device(s) signed out` : ''}`);
+  return c.json({ ok: true, signedOut });
+});
+
+/**
+ * A person editing their own row.
+ *
+ * Deliberately tiny: a name and a phone number. Role, department, the active
+ * flag and the password stay behind the Users power, because those are things an
+ * admin hands out — this is the difference between "ask an admin to fix my name"
+ * and "it is my name".
+ *
+ * The body is a whitelist, not a filter. A `PATCH` that carried `role: 'owner'`
+ * would otherwise be one typo away from a promotion.
+ */
+app.patch('/api/me', async (c) => {
+  const me: User = c.get('user');
+  const body = await jsonBody(c);
+  const cols: [string, string | null][] = [];
+  if (body.name !== undefined) {
+    const name = str(body.name, 80);
+    if (!name) return c.json({ error: 'bad_name', message: 'A name cannot be empty' }, 400);
+    cols.push(['name', name]);
+  }
+  if (body.phone !== undefined) cols.push(['phone', str(body.phone, 30)]);
+  if (!cols.length) return c.json({ error: 'bad_request', message: 'Nothing to change' }, 400);
+
+  const sets = cols.map(([k]) => `${k} = ?`).join(', ');
+  const db = c.env.DB;
+  await db
+    .prepare(`UPDATE users SET ${sets}, updated_at = ? WHERE sub = ?`)
+    .bind(...cols.map(([, v]) => v), new Date().toISOString(), me.sub)
+    .run();
+  // One audit row: it is what the Activity screen shows, and what tells the
+  // other tabs on the network to pick the new name up without a reload.
+  await logEvent(db, { sub: me.sub, name: me.name }, 'user', me.sub, 'profile',
+    `${cols.some(([k]) => k === 'name') ? cols.find(([k]) => k === 'name')![1] : me.name || me.email} updated their profile`);
+  return c.json({ ok: true, user: await getUser(db, me.sub), ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- bulk import
