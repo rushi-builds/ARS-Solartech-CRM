@@ -45,7 +45,8 @@
     "smoke:reload-fresh": "node scripts/smoke-reload-fresh.mjs",
     "smoke:depts": "node scripts/smoke-depts.mjs",
     "smoke:live-perms": "node scripts/smoke-live-perms.mjs",
-    "smoke:schema": "node scripts/smoke-schema.mjs"
+    "smoke:schema": "node scripts/smoke-schema.mjs",
+    "smoke:password-reset": "node scripts/smoke-password-reset.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"

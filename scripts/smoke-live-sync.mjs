@@ -15,6 +15,7 @@
  * through `node` and its own CLI entry point, and stopped through its tree.
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { build as esbuild } from 'esbuild';
 import { rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -324,6 +325,68 @@ try {
     else bad('a cold start repairs a deleted counter table', `HTTP ${healed.status} ${JSON.stringify(healed.json).slice(0, 160)}`);
   } else {
     bad('a cold start repairs a deleted counter table', 'the counter table never came back');
+  }
+
+  /* ── a password reset with an emailed code ────────────────────────────────
+     The whole path, on a real database: the code used once, the old password
+     dead, every session gone.
+
+     The code itself is minted here with the app's own hasher rather than read
+     out of the mail, because the server never stores it in a readable form —
+     which is the point. Inserting a row is exactly what the endpoint does after
+     a successful send; everything after that is the real route. */
+  {
+    const reset = await call('POST', '/api/auth/forgot', { email: 'owner@test.local' });
+    if (reset.status === 200 && typeof reset.json?.mail === 'string') {
+      ok('asking for a code is answered without revealing whether the address exists', `mail=${reset.json.mail}`);
+    } else {
+      bad('asking for a code is answered without revealing whether the address exists', `HTTP ${reset.status}`);
+    }
+    const ghost = await call('POST', '/api/auth/forgot', { email: 'nobody@nowhere.test' });
+    if (ghost.status === 200 && typeof ghost.json?.mail === 'string' && ghost.json.mail === reset.json?.mail) {
+      ok('and an address that does not exist gets the same reply');
+    } else {
+      bad('and an address that does not exist gets the same reply', JSON.stringify(ghost.json));
+    }
+
+    const me = (await call('GET', '/api/bootstrap')).json?.me || {};
+    const auth = await esbuild({
+      entryPoints: ['src/auth.ts'], bundle: true, write: false, format: 'esm', platform: 'neutral', logLevel: 'silent',
+    });
+    const mod = await import('data:text/javascript;base64,' + Buffer.from(auth.outputFiles[0].text).toString('base64'));
+    const hash = await mod.hashPassword('123456');
+    const now = new Date();
+    const expires = new Date(now.getTime() + 10 * 60 * 1000);
+    sql(`INSERT INTO password_resets (id, sub, code_hash, created_at, expires_at, attempts, used_at)
+         VALUES ('pr-test', '${me.sub}', '${hash}', '${now.toISOString()}', '${expires.toISOString()}', 0, NULL)`);
+
+    const wrongCode = await call('POST', '/api/auth/reset', { email: 'owner@test.local', code: '000000', next: 'TestPass456!' });
+    if (wrongCode.status === 400) ok('a wrong code is refused');
+    else bad('a wrong code is refused', `HTTP ${wrongCode.status}`);
+
+    const weak = await call('POST', '/api/auth/reset', { email: 'owner@test.local', code: '123456', next: 'short' });
+    if (weak.status === 400) ok('and a weak new password is refused before the code is spent');
+    else bad('and a weak new password is refused before the code is spent', `HTTP ${weak.status}`);
+
+    const done = await call('POST', '/api/auth/reset', { email: 'owner@test.local', code: '123456', next: 'TestPass456!' });
+    if (done.status === 200) ok('the right code with a strong password sets it');
+    else bad('the right code with a strong password sets it', `HTTP ${done.status} ${JSON.stringify(done.json).slice(0, 160)}`);
+
+    const oldPassword = await call('POST', '/api/auth/login', { email: 'owner@test.local', password: 'TestPass123!' });
+    if (oldPassword.status === 401) ok('the old password no longer works');
+    else bad('the old password no longer works', `HTTP ${oldPassword.status}`);
+
+    const fresh = await call('POST', '/api/auth/login', { email: 'owner@test.local', password: 'TestPass456!' });
+    if (fresh.status === 200) ok('and the new one signs in');
+    else bad('and the new one signs in', `HTTP ${fresh.status} ${JSON.stringify(fresh.json).slice(0, 160)}`);
+
+    const used = firstRow(`SELECT used_at FROM password_resets WHERE id = 'pr-test'`);
+    if (used && used.used_at) ok('the code is spent after one use');
+    else bad('the code is spent after one use', JSON.stringify(used));
+
+    const again = await call('POST', '/api/auth/reset', { email: 'owner@test.local', code: '123456', next: 'TestPass789!' });
+    if (again.status === 400) ok('and cannot be replayed');
+    else bad('and cannot be replayed', `HTTP ${again.status}`);
   }
 } catch (e) {
   bad('test harness', String(e?.message || e));
