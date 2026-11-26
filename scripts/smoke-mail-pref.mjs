@@ -192,6 +192,43 @@ console.log('\nthe person sees their own ask waiting');
   ok(/an admin has been told/.test(view), 'and the card says the admin knows');
 }
 
+console.log('\nswitched off by an admin: the card tells the truth, and offers a way back');
+{
+  const muted = { ...base, settings: { ...settings, notify: { ...settings.notify, mailMute: ['u2'] } } };
+  const { window, sent } = await buildPage({ ...muted, me: VIEWER, capabilities: NOTHING, users: [VIEWER] });
+  await wait(150);
+  await go(window, '#/settings');
+  const doc = window.document;
+  const row = doc.querySelector('.me-mail');
+  ok(!doc.querySelector('[data-mail-self]').checked, 'the switch shows off — an admin did it, not them');
+  ok(/Switched off by an admin/.test((row || {}).textContent || ''), 'and says who', (row || {}).textContent);
+  ok(/switch it on to ask for it back/.test((row || {}).textContent || ''), 'with what pressing it does');
+
+  const box = doc.querySelector('[data-mail-self]');
+  box.checked = true;
+  box.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await wait(300);
+  const patch = sent.find((r) => r.url.includes('/api/me'));
+  ok(patch && patch.body.mailOff === false, 'pressing it asks, it does not claim to switch', JSON.stringify(patch && patch.body));
+  ok(/Asked an admin to switch it back on/.test(doc.querySelector('#toasts').textContent || ''),
+    'and the toast says it is a request', doc.querySelector('#toasts').textContent);
+}
+
+console.log('\nand the ask reads correctly on both sides');
+{
+  const askOn = {
+    id: 'r10', sub: 'u2', kind: 'mail-on', status: 'pending',
+    note: '', created_at: '2026-11-21T09:00:00Z',
+  };
+  const muted = { ...base, settings: { ...settings, notify: { ...settings.notify, mailMute: ['u2'] } } };
+  const { window } = await buildPage({ ...muted, me: VIEWER, capabilities: NOTHING, users: [VIEWER], accessRequests: [askOn] });
+  await wait(150);
+  await go(window, '#/settings');
+  const view = window.document.querySelector('#view').textContent;
+  ok(/Work email back on/.test(view), 'the person sees what they asked for');
+  ok(/Waiting/.test(view), 'and that it is waiting');
+}
+
 console.log('\nan admin decides it in mail words');
 {
   const req = {
@@ -218,6 +255,31 @@ console.log('\nan admin decides it in mail words');
   const post = sent.find((r) => r.url.includes('/api/access-requests/r9/decision'));
   ok(post && post.body.decision === 'approve', 'pressing it decides the request', JSON.stringify(post && post.body));
   ok(/stays off/.test(doc.querySelector('#toasts').textContent || ''), 'and the toast is about mail, not access');
+}
+
+console.log('\nan admin asked for it back decides it the other way round');
+{
+  const askOn = {
+    id: 'r10', sub: 'u2', kind: 'mail-on', status: 'pending', name: 'Ravi', email: 'ravi@ars.test',
+    created_at: '2026-11-21T09:00:00Z',
+  };
+  const { window, sent } = await buildPage({
+    ...base, me: OWNER, capabilities: EVERYTHING, users: [OWNER, VIEWER], accessRequests: [askOn],
+  });
+  await wait(150);
+  await go(window, '#/users');
+  const doc = window.document;
+  const view = doc.querySelector('#view').textContent;
+  ok(/Wants work email back on/.test(view), 'the request says which way it goes', view.slice(0, 0));
+  const yes = doc.querySelector('[data-act="req-approve"][data-kind="mail-on"]');
+  const no = doc.querySelector('[data-act="req-deny"][data-kind="mail-on"]');
+  ok(!!yes && /Switch mail back on/.test(yes.textContent), 'with a button that switches it back on', (yes || {}).textContent);
+  ok(!!no && /Keep it off/.test(no.textContent), 'and one that keeps it off', (no || {}).textContent);
+  yes.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(250);
+  const post = sent.find((r) => r.url.includes('/api/access-requests/r10/decision'));
+  ok(post && post.body.decision === 'approve', 'and pressing it decides the request', JSON.stringify(post && post.body));
+  ok(/back on/.test(doc.querySelector('#toasts').textContent || ''), 'with a mail-shaped toast');
 }
 
 if (fails.length) {

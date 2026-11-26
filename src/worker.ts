@@ -1045,6 +1045,30 @@ function mailSilent(settings: Settings, u: User): boolean {
   return (settings.notify.mailMute || []).some((x) => String(x) === String(u.sub));
 }
 
+/**
+ * Takes one person off the admin's mute list in Settings.
+ *
+ * There are two ways to silence somebody and both had a switch: an admin can
+ * untick them in Settings, and the person can switch themselves off. Only the
+ * second one had a way back that did not involve asking a human — which is why
+ * this exists: when a person asks for their mail back, the answer may be in the
+ * settings JSON and not on their account row.
+ *
+ * Returns true when the list actually changed, so the caller can log a real
+ * event rather than a hopeful one.
+ */
+async function unmuteInSettings(db: D1Database, sub: string, by: string): Promise<boolean> {
+  const s = await getSettings(db);
+  const list = (s.notify.mailMute || []).map(String);
+  if (!list.some((x) => x === String(sub))) return false;
+  await saveSettings(
+    db,
+    { ...s, notify: { ...s.notify, mailMute: list.filter((x) => x !== String(sub)) } },
+    by,
+  );
+  return true;
+}
+
 /** Queues an alert for one person on every channel enabled in Settings. */
 async function notifyUser(
   c: any,
@@ -2011,14 +2035,41 @@ app.post('/api/access-requests/:id/decision', async (c) => {
   if (req.kind === 'mail') {
     const target = await getUser(c.env.DB, req.sub);
     if (!target) return c.json({ error: 'user_gone', message: 'That account no longer exists' }, 404);
-    if (approve) await setMailPref(c.env.DB, req.sub, true, req.note || null);
-    else await setMailPref(c.env.DB, req.sub, false);
+    if (approve) {
+      await setMailPref(c.env.DB, req.sub, true, req.note || null);
+    } else {
+      // "Turn mail back on" has to mean on. If an admin had also unticked them
+      // in Settings, clearing only their own switch would leave them silent
+      // with a card that says otherwise.
+      await setMailPref(c.env.DB, req.sub, false);
+      await unmuteInSettings(c.env.DB, req.sub, me.sub);
+    }
     await decideAccessRequest(c.env.DB, id, approve ? 'approved' : 'denied', me.sub, note);
     await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'access', req.sub,
       approve ? 'mail-kept' : 'mail-resumed',
       approve
         ? `${who}: mail stays off — ${me.name || me.email || 'an admin'} agreed${note ? ' — ' + note : ''}`
         : `${who}: mail switched back on by ${me.name || me.email || 'an admin'}${note ? ' — ' + note : ''}`);
+    return c.json({ ok: true, ...await receipt(c) });
+  }
+
+  // The mirror ask: "I was switched off in Settings, please switch me back on."
+  // Approving removes them from the mute list; denying leaves them silent and
+  // says so, which is the whole point of there being a request at all.
+  if (req.kind === 'mail-on') {
+    const target = await getUser(c.env.DB, req.sub);
+    if (!target) return c.json({ error: 'user_gone', message: 'That account no longer exists' }, 404);
+    const by = me.name || me.email || 'an admin';
+    if (approve) {
+      await unmuteInSettings(c.env.DB, req.sub, me.sub);
+      await setMailPref(c.env.DB, req.sub, false);
+    }
+    await decideAccessRequest(c.env.DB, id, approve ? 'approved' : 'denied', me.sub, note);
+    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'access', req.sub,
+      approve ? 'mail-resumed' : 'mail-kept',
+      approve
+        ? `${who}: work email switched back on by ${by}${note ? ' — ' + note : ''}`
+        : `${who} asked for work email back — ${by} kept it off${note ? ' — ' + note : ''}`);
     return c.json({ ok: true, ...await receipt(c) });
   }
 
@@ -2182,6 +2233,40 @@ app.patch('/api/me', async (c) => {
       if (flipped) {
         await logEvent(db, { sub: me.sub, name: me.name }, 'access', me.sub, 'mail-on',
           `${who} switched email notifications back on${Number((withdrawn as any)?.meta?.changes ?? 0) ? ' (their open ask was withdrawn)' : ''}`);
+      }
+      // An admin may have switched them off in Settings. Their own switch then
+      // says "on" while nothing arrives — the worst kind of quiet. Asking for it
+      // back is a request, not a preference change, because the answer is not
+      // theirs to write.
+      const settingsNow = await getSettings(db);
+      const mutedByAdmin = (settingsNow.notify.mailMute || []).some((x) => String(x) === String(me.sub));
+      if (mutedByAdmin) {
+        const asked = await db
+          .prepare("SELECT id FROM access_requests WHERE sub = ? AND kind = 'mail-on' AND status = 'pending'")
+          .bind(me.sub)
+          .first<{ id: string }>();
+        if (!asked) {
+          await createAccessRequest(db, {
+            id: crypto.randomUUID(),
+            sub: me.sub,
+            email: me.email,
+            name: me.name,
+            ask_role: null,
+            ask_dept: null,
+            note: note || null,
+            kind: 'mail-on',
+          });
+          await logEvent(db, { sub: me.sub, name: me.name }, 'access', me.sub, 'mail-ask-on',
+            `${who} asked for work email to be switched back on${note ? ' — ' + note : ''}`);
+          const admins = (await listUsers(db))
+            .filter((u) => u.active && (u.role === 'owner' || u.role === 'admin') && u.sub !== me.sub)
+            .slice(0, 5);
+          for (const a of admins) {
+            await notifyUser(c, a, `${who} wants work email back`,
+              `${who} has asked for work email to be switched back on. It was switched off in Settings, not by them.` +
+              `${note ? ' Note: ' + note : ''}`, null, settingsNow);
+          }
+        }
       }
     }
   }

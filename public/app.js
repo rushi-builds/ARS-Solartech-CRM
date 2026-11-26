@@ -1753,6 +1753,7 @@ function reqAsk(r) {
   // A mail switch travels through the same request table, so every list that
   // shows requests has to know how to say this one out loud.
   if (r.kind === 'mail') return 'Wants work email off';
+  if (r.kind === 'mail-on') return 'Wants work email back on';
   const bits = [];
   if (r.ask_role) bits.push(roleLabel(r.ask_role));
   if (r.ask_dept) bits.push(r.ask_dept);
@@ -3412,14 +3413,21 @@ function viewUsers() {
                <button class="btn primary small" data-act="req-approve" data-id="${esc(r.id)}" data-kind="mail" title="Accept it: they get no work email">Keep it off</button>
                <button class="btn ghost small" data-act="req-deny" data-id="${esc(r.id)}" data-kind="mail" title="Switch their work email back on">Turn mail back on</button>
              </div>`
+          : r.kind === 'mail-on'
+            ? `<div class="req-actions">
+                 <button class="btn primary small" data-act="req-approve" data-id="${esc(r.id)}" data-kind="mail-on" title="Take them off the mute list">Switch mail back on</button>
+                 <button class="btn ghost small" data-act="req-deny" data-id="${esc(r.id)}" data-kind="mail-on" title="Leave them switched off">Keep it off</button>
+               </div>`
           : `<div class="req-actions">
                <button class="btn primary small" data-act="req-approve" data-id="${esc(r.id)}">Approve</button>
                <button class="btn ghost small" data-act="req-deny" data-id="${esc(r.id)}">Deny</button>
              </div>`)
-      : `<span class="badge ${r.status === 'approved' ? 'green' : (r.kind === 'mail' && r.status === 'denied' ? 'amber' : 'grey')}">${esc(
+      : `<span class="badge ${r.status === 'approved' ? 'green' : ((r.kind === 'mail' || r.kind === 'mail-on') && r.status === 'denied' ? 'amber' : 'grey')}">${esc(
           r.kind === 'mail'
             ? (r.status === 'approved' ? 'kept off' : r.status === 'denied' ? 'back on' : r.status)
-            : r.status,
+            : r.kind === 'mail-on'
+              ? (r.status === 'approved' ? 'back on' : r.status === 'denied' ? 'kept off' : r.status)
+              : r.status,
         )}</span>`}
   </div>`;
 
@@ -4694,10 +4702,16 @@ function mailTodayChip(sub) {
 function myMailState() {
   const me = S.d.me || {};
   const mine = (S.d.accessRequests || [])
-    .filter((r) => String(r.sub) === String(me.sub) && r.kind === 'mail')
+    .filter((r) => String(r.sub) === String(me.sub) && (r.kind === 'mail' || r.kind === 'mail-on'))
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  // Two silences, and the card has to tell them apart: the person switched
+  // themselves off, or an admin unticked them in Settings. The second one used
+  // to be invisible here — the switch said "on" while nothing arrived.
+  const muted = (S.d.settings && S.d.settings.notify && S.d.settings.notify.mailMute) || [];
+  const adminMuted = muted.some((x) => String(x) === String(me.sub));
   return {
-    off: !!me.mail_off,
+    adminMuted,
+    off: !!me.mail_off || adminMuted,
     note: me.mail_off_note || '',
     since: me.mail_off_at || '',
     pending: mine.find((r) => r.status === 'pending') || null,
@@ -4709,13 +4723,20 @@ function myMailState() {
 function myMailRow() {
   const m = myMailState();
   const when = m.since ? fmt(String(m.since).slice(0, 10)) : '';
-  const tail = m.off
-    ? `<small class="me-mail-why">Off${when ? ' since ' + esc(when) : ''}${m.note ? ' · ' + esc(m.note) : ''}${
-        m.pending ? ' · an admin has been told' : m.last && m.last.status === 'approved' ? ' · an admin agreed' : ''
-      }</small>`
-    : m.last && m.last.status === 'denied'
-      ? `<small class="me-mail-why">An admin switched it back on${m.last.decision_note ? ' — ' + esc(m.last.decision_note) : ''}</small>`
-      : '';
+  const askedOn = m.pending && m.pending.created_at ? fmt(String(m.pending.created_at).slice(0, 10)) : '';
+  const tail = m.adminMuted
+    ? `<small class="me-mail-why">Switched off by an admin${m.pending ? ` · asked for it back on ${esc(askedOn)}` : ' · switch it on to ask for it back'}</small>`
+    : m.off
+      ? `<small class="me-mail-why">Off${when ? ' since ' + esc(when) : ''}${m.note ? ' · ' + esc(m.note) : ''}${
+          m.pending ? ' · an admin has been told' : m.last && m.last.status === 'approved' ? ' · an admin agreed' : ''
+        }</small>`
+      : (m.last && m.last.status === 'denied' && m.last.kind === 'mail')
+          || (m.last && m.last.status === 'approved' && m.last.kind === 'mail-on')
+        ? `<small class="me-mail-why">An admin switched it back on${m.last.decision_note ? ' — ' + esc(m.last.decision_note) : ''}</small>`
+        : '';
+  const title = m.off
+    ? (m.adminMuted ? 'Ask an admin to switch it back on' : 'Turn email back on')
+    : 'Turn email off — an admin is told';
   return `
         <div class="me-mail">
           <div class="me-mail-txt">
@@ -4723,8 +4744,8 @@ function myMailRow() {
             <small>The daily briefing, tasks assigned to you and slip alerts.${m.off ? ' Password-reset codes still arrive — those are security mail.' : ''}</small>
             ${tail}
           </div>
-          <label class="switch small" title="${m.off ? 'Turn email back on' : 'Turn email off — an admin is told'}">
-            <input type="checkbox" data-mail-self ${m.off ? '' : 'checked'} />
+          <label class="switch small" title="${title}">
+            <input type="checkbox" data-mail-self aria-label="Work email" ${m.off ? '' : 'checked'} />
             <span class="switch-track"><span class="switch-dot"></span></span>
           </label>
         </div>`;
@@ -4771,12 +4792,15 @@ function mailOffModal() {
 
 /** One call for both directions, so the two paths cannot drift. */
 async function saveMyMail(on, note) {
+  const wasAdminMuted = myMailState().adminMuted;
   const res = await apiWithDelta('/api/me', 'PATCH', { mailOff: !on, note: note || '' });
   if (res && res.user) patchUserLocal(res.user);
   apply(res);
   saveCache();
   render();
-  toast(on ? 'Work email is back on.' : 'Work email off — an admin has been told.', on ? 'ok' : 'warn');
+  if (!on) toast('Work email off — an admin has been told.', 'warn');
+  else if (wasAdminMuted) toast('Asked an admin to switch it back on.', 'ok');
+  else toast('Work email is back on.', 'ok');
 }
 
 /** The one card every person gets, whatever their permissions. */
@@ -4825,18 +4849,23 @@ function myAccessCard() {
   const decided = mine.filter((r) => r.status !== 'pending').slice(0, 4);
   const chip = (r) => {
     const mail = r.kind === 'mail';
+    const mailOn = r.kind === 'mail-on';
     const what = mail
       ? 'Work email off'
-      : ([r.ask_role, r.ask_dept].filter(Boolean).join(' · ') || 'more access');
+      : mailOn
+        ? 'Work email back on'
+        : ([r.ask_role, r.ask_dept].filter(Boolean).join(' · ') || 'more access');
     const when = r.created_at ? fmt(String(r.created_at).slice(0, 10)) : '';
     if (r.status === 'pending') return `<div class="ask-row"><span class="badge amber">Waiting</span><span>${esc(what)}</span><small>${esc(r.note || when)}</small></div>`;
     // For a mail ask the two decisions are not approve/decline: they are
     // "your call stands" and "mail is back on". Saying otherwise is how a
     // person reads "declined" as a telling-off about a mailbox.
-    const tone = r.status === 'approved' ? 'green' : (mail ? 'grey' : 'red');
+    const tone = r.status === 'approved' ? 'green' : (mail || mailOn ? 'grey' : 'red');
     const label = mail
       ? (r.status === 'approved' ? 'Kept off' : 'Back on')
-      : (r.status === 'approved' ? 'Approved' : 'Declined');
+      : mailOn
+        ? (r.status === 'approved' ? 'Back on' : 'Kept off')
+        : (r.status === 'approved' ? 'Approved' : 'Declined');
     return `<div class="ask-row"><span class="badge ${tone}">${label}</span><span>${esc(what)}</span><small>${esc(r.decision_note || when)}</small></div>`;
   };
   return `
@@ -5041,6 +5070,10 @@ function teamSummaryCard(roster) {
   const depts = (S.d.meta.depts || []);
   const accounts = users.filter((u) => u.active).length;
   const contacts = roster.filter((p) => p && !p.account).length;
+  // People, not accounts: a department contact with no login is still somebody
+  // the plant counts. The heading says how many humans, the hint says how many
+  // of them can sign in.
+  const people = users.length + contacts;
   const peopleIn = (d) => roster.filter((p) => p && String(p.dept || '') === String(d));
   const row = (d) => {
     const people = peopleIn(d);
@@ -5061,11 +5094,11 @@ function teamSummaryCard(roster) {
             <span class="head-ico grey">${icon('users')}</span>
             <div>
               <p class="h-eyebrow">Team</p>
-              <h3>${users.length} ${users.length === 1 ? 'person' : 'people'} in ${depts.length} ${depts.length === 1 ? 'department' : 'departments'}</h3>
+              <h3>${people} ${people === 1 ? 'person' : 'people'} in ${depts.length} ${depts.length === 1 ? 'department' : 'departments'}</h3>
             </div>
           </div>
           <div class="inline">
-            <span class="hint">${accounts} active account${accounts === 1 ? '' : 's'}${contacts ? ` · ${contacts} department contact${contacts === 1 ? '' : 's'}` : ''}</span>
+            <span class="hint">${accounts} with an account${contacts ? ` · ${contacts} contact${contacts === 1 ? '' : 's'} without one` : ''}</span>
             <a class="btn small" href="#/users">Users &amp; roles</a>
           </div>
         </div>
@@ -6945,16 +6978,26 @@ const ACTIONS = {
     try {
       const res = await apiWithDelta('/api/access-requests/' + encodeURIComponent(el.dataset.id) + '/decision', 'POST', { decision: 'approve' });
       apply(res); render();
-      toast(el.dataset.kind === 'mail' ? 'Their work email stays off' : 'Access granted', 'ok');
+      toast(el.dataset.kind === 'mail' ? 'Their work email stays off'
+        : el.dataset.kind === 'mail-on' ? 'Their work email is back on'
+          : 'Access granted', 'ok');
     } catch (e) { toast(e.message, 'err'); el.disabled = false; }
   },
   'req-deny': async (el) => {
-    const mail = el.dataset.kind === 'mail';
-    if (!confirm(mail ? 'Switch their work email back on?' : 'Deny this access request?')) return;
+    const kind = el.dataset.kind;
+    const ask = kind === 'mail'
+      ? 'Switch their work email back on?'
+      : kind === 'mail-on'
+        ? 'Keep their work email off?'
+        : 'Deny this access request?';
+    if (!confirm(ask)) return;
     el.disabled = true;
     try {
       const res = await apiWithDelta('/api/access-requests/' + encodeURIComponent(el.dataset.id) + '/decision', 'POST', { decision: 'deny' });
-      apply(res); render(); toast(mail ? 'Their work email is back on' : 'Request denied', 'ok');
+      apply(res); render();
+      toast(kind === 'mail' ? 'Their work email is back on'
+        : kind === 'mail-on' ? 'Their work email stays off'
+          : 'Request denied', 'ok');
     } catch (e) { toast(e.message, 'err'); el.disabled = false; }
   },
   notif: () => togglePanel('#notifPanel'),
