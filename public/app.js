@@ -3226,25 +3226,6 @@ function viewUsers() {
     ${decided.length ? `<div class="req-list decided">${decided.map((r) => reqRow(r, false)).join('')}</div>` : ''}
   </div>
 
-  <div style="margin-bottom:14px">
-    <div class="card">
-      <div class="card-head">
-        <div class="lead">
-          <span class="head-ico grey">${icon('users')}</span>
-          <div><p class="h-eyebrow">Access model</p><h3>How a person gets in</h3></div>
-        </div>
-        <span class="hint">${users.length} account${users.length === 1 ? '' : 's'}</span>
-      </div>
-      <ol class="steps">
-        <li><b>Admin adds them</b><span>Email plus a temporary password — nothing is public.</span></li>
-        <li><b>They sign in</b><span>Same URL, their own credentials.</span></li>
-        <li><b>Department + role</b><span>Set on the row; applied on their next click.</span></li>
-        <li><b>The server enforces it</b><span>Every action is re-checked on the Worker, not in the browser.</span></li>
-        <li><b>They can ask for more</b><span>Request access from the account menu; an admin approves or denies it.</span></li>
-      </ol>
-    </div>
-  </div>
-
   <div class="card flush">
     <div class="card-head">
       <div class="lead">
