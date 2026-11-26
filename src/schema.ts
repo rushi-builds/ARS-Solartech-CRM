@@ -1,7 +1,8 @@
 // ARS Solartech - Order to Dispatch Management System
 // Idempotent D1 bootstrap. Mirrors schema.sql; every statement is IF NOT EXISTS
 // so it is safe to run on every cold isolate (and on an already-populated DB).
-const DDL: string[] = [
+// Exported for `scripts/smoke-schema.mjs` (see the note on ALTERS).
+export const DDL: string[] = [
   `CREATE TABLE IF NOT EXISTS users (
     sub TEXT PRIMARY KEY, email TEXT, name TEXT, dept TEXT,
     role TEXT NOT NULL DEFAULT 'viewer', active INTEGER NOT NULL DEFAULT 1,
@@ -90,7 +91,9 @@ const DDL: string[] = [
 
 // Columns added after the first release. SQLite has no ADD COLUMN IF NOT EXISTS,
 // so each one is applied on its own and treated as done when it already exists.
-const ALTERS: string[] = [
+// Exported for `scripts/smoke-schema.mjs`, which derives the shape a repaired
+// database must end up with from these very statements instead of a copy of them.
+export const ALTERS: string[] = [
   // The counter row grew two columns. `ALTER TABLE ... ADD COLUMN` with a default
   // is safe on a populated table, and the probe that reads them treats "no such
   // column" exactly like "no such table": repair, then read again.
@@ -259,6 +262,23 @@ const ALTERS: string[] = [
     PRIMARY KEY (sub, day)
   )`,
 ];
+/**
+ * `ALTERS` holds two different kinds of statement, and the repair has to treat
+ * them differently.
+ *
+ * A `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` cannot fail,
+ * whichever database it runs against, so they belong in one batch: 27 statements,
+ * one round trip. An `ALTER TABLE ... ADD COLUMN` fails on every database that
+ * already has the column, so those have to be decided one at a time — and the
+ * free plan allows **50 queries per Worker invocation**, which the first request
+ * after a deploy cannot afford to spend on statements that only re-learn that a
+ * table exists.
+ */
+const ALTERS_CREATE = ALTERS.filter((sql) =>
+  /^CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX)\s+IF\s+NOT\s+EXISTS/i.test(sql.trim()),
+);
+const ALTERS_COLUMN = ALTERS.filter((sql) => !ALTERS_CREATE.includes(sql));
+
 
 // ---------------------------------------------------------------- live sync counter
 // The browser polls /api/revision every 20 seconds. The token used to be built
@@ -376,6 +396,46 @@ const POST_DDL: string[] = REVISION_TABLES.flatMap((table) => [
  * statements, which costs one round trip and returns no rows; that is a fair
  * price for never handing a promise to a request that did not create it.
  */
+/**
+ * Every column that already exists, in one query.
+ *
+ * The repair used to issue all 36 `ALTER TABLE ... ADD COLUMN` statements and
+ * swallow the failures, because most of them are supposed to fail on a database
+ * that is only a release behind. That is one round trip per statement, and the
+ * free plan allows **50 queries per Worker invocation**: on the first request
+ * after a deploy, 36 of them were spent re-learning that columns already exist,
+ * leaving too few for the page that request was serving. The request failed with
+ * a quota error nobody would connect to an `ALTER`.
+ *
+ * Reading the shape first turns the repair into a handful of queries — two on a
+ * database that only needs the new columns — and makes the repair say what it is
+ * doing instead of relying on errors for control flow.
+ *
+ * If the pragma is unavailable the result is `null`, and the caller falls back to
+ * the try-everything path. Slower, never wrong.
+ */
+async function existingColumns(db: D1Database): Promise<Map<string, Set<string>> | null> {
+  try {
+    const { results } = await db
+      .prepare(
+        `SELECT m.name AS tbl, p.name AS col
+           FROM sqlite_master m
+           JOIN pragma_table_info(m.name) p
+          WHERE m.type = 'table'`,
+      )
+      .all<{ tbl: string; col: string }>();
+    const map = new Map<string, Set<string>>();
+    for (const r of results || []) {
+      if (!r || !r.tbl || !r.col) continue;
+      if (!map.has(r.tbl)) map.set(r.tbl, new Set());
+      map.get(r.tbl)!.add(String(r.col).toLowerCase());
+    }
+    return map.size ? map : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> {
   // The whole schema check is ONE row: `revision` carries the change counter, the
   // schema version and the newest audit id, so a poll learns everything it needs
@@ -431,11 +491,24 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
       console.error('revision counter could not be created', e);
     }
     await db.batch(DDL.map((sql) => db.prepare(sql)));
-    for (const sql of ALTERS) {
+    // Tables and indexes added after the first release: idempotent, so one batch
+    // instead of one round trip each. They must land before the columns below,
+    // because some of those columns belong to these tables.
+    if (ALTERS_CREATE.length) await db.batch(ALTERS_CREATE.map((sql) => db.prepare(sql)));
+    // One query for the shape, then only the columns that are actually missing.
+    // The pragma runs after the DDL so tables this repair just created are
+    // listed with their full column set.
+    const have = await existingColumns(db);
+    for (const sql of ALTERS_COLUMN) {
+      if (have) {
+        const m = /^ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+(\w+)/i.exec(sql.trim());
+        const cols = m ? have.get(m[1]) : undefined;
+        if (m && cols && cols.has(m[2].toLowerCase())) continue;   // already there
+      }
       try {
         await db.prepare(sql).run();
       } catch {
-        /* column already present on an older database */
+        /* column already present, or a shape this runtime will not change */
       }
     }
     // After ALTERS: every table the triggers reference now exists. Kept in
