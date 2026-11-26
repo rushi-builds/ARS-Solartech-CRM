@@ -66,10 +66,16 @@ const DDL: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_events_at ON events(at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)`,
   // Which shape this database is in. Bumped by hand whenever DDL/ALTERS grows.
-  `CREATE TABLE IF NOT EXISTS schema_meta (
+  // The one row the whole live-sync path reads. `n` is the change counter,
+  // `schema_version` says which shape this database is in, and `events_seq` is
+  // the newest audit id — carried here so a poll is a single row rather than
+  // three queries that each read one.
+  `CREATE TABLE IF NOT EXISTS revision (
     id INTEGER PRIMARY KEY CHECK (id = 1),
-    version INTEGER NOT NULL DEFAULT 0,
-    updated_at TEXT
+    n INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT,
+    schema_version INTEGER NOT NULL DEFAULT 0,
+    events_seq INTEGER NOT NULL DEFAULT 0
   )`,
   `CREATE INDEX IF NOT EXISTS idx_dept_people_dept ON dept_people(dept, sort)`,
   // One-off copy of the old single-head rows so nobody disappears.
@@ -85,6 +91,11 @@ const DDL: string[] = [
 // Columns added after the first release. SQLite has no ADD COLUMN IF NOT EXISTS,
 // so each one is applied on its own and treated as done when it already exists.
 const ALTERS: string[] = [
+  // The counter row grew two columns. `ALTER TABLE ... ADD COLUMN` with a default
+  // is safe on a populated table, and the probe that reads them treats "no such
+  // column" exactly like "no such table": repair, then read again.
+  `ALTER TABLE revision ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE revision ADD COLUMN events_seq INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE users ADD COLUMN pass_hash TEXT`,
   `ALTER TABLE users ADD COLUMN phone TEXT`,
   `ALTER TABLE order_stages ADD COLUMN assigned_sub TEXT`,
@@ -291,25 +302,55 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
+
+/** The one row the live-sync path reads. */
+export interface RevisionRow {
+  n?: number | null;
+  schema_version?: number | null;
+  events_seq?: number | null;
+}
 
 /** Whether this database is already in the shape above. Pure, so it is testable. */
 export function schemaIsCurrent(
-  row: { counter?: number | null; version?: number | null } | null | undefined,
+  row: { schema_version?: number | null } | null | undefined,
 ): boolean {
+  // Only the version. The old gate also demanded a non-zero counter, which a
+  // quiet database can legitimately have — and when it did, *every request* ran
+  // the whole repair (30 CREATEs, 45 ALTERs, 45 triggers, each one scanning
+  // sqlite_master) instead of returning from one row. That loop is exactly the
+  // shape of a runaway rows-read bill.
   if (!row) return false;
-  // The counter is the canary: without it every write in the app fails. A
-  // database missing it needs the repair path even if its version says otherwise.
-  if (!(Number(row.counter) > 0)) return false;
-  return Number(row.version) >= SCHEMA_VERSION;
+  return Number(row.schema_version) >= SCHEMA_VERSION;
 }
+
+/**
+ * The triggers the repair drops before recreating.
+ *
+ * `CREATE TRIGGER IF NOT EXISTS` keeps whatever body is already in the database,
+ * which is right for a first install and quietly wrong for a release that changes
+ * what a trigger does. This release did exactly that: the insert trigger on
+ * `events` now also writes `events_seq`. Without the drop, every existing
+ * workspace would keep the old body forever, the audit head would stay at the
+ * value the repair seeded once, and clients polling with that cursor would be
+ * told "nothing has changed" until they reloaded — a sync stall with no error.
+ *
+ * Dropping a trigger that does not exist is a no-op, so this is safe on a fresh
+ * database too. It only ever runs on the repair path, which is once per deploy.
+ */
+const POST_DDL_DROP: string[] = REVISION_TABLES.flatMap((table) =>
+  ['ins', 'upd', 'del'].map((kind) => `DROP TRIGGER IF EXISTS rev_${table}_${kind}`),
+);
 
 // Runs after ALTERS because some of these tables are created there, and a
 // trigger cannot be attached to a table that does not exist yet. The counter
 // table lives in DDL; only the triggers are here.
 const POST_DDL: string[] = REVISION_TABLES.flatMap((table) => [
+  // An audit row also carries its own id into the counter row, so the newest
+  // event id is known without asking the events table. NEW.id costs nothing to
+  // read — a subquery for MAX(id) here would cost a row on every single write.
   `CREATE TRIGGER IF NOT EXISTS rev_${table}_ins AFTER INSERT ON ${table} BEGIN
-    UPDATE revision SET n = n + 1, updated_at = datetime('now') WHERE id = 1;
+    UPDATE revision SET n = n + 1, updated_at = datetime('now')${table === 'events' ? ', events_seq = NEW.id' : ''} WHERE id = 1;
   END`,
   `CREATE TRIGGER IF NOT EXISTS rev_${table}_upd AFTER UPDATE ON ${table} BEGIN
     UPDATE revision SET n = n + 1, updated_at = datetime('now') WHERE id = 1;
@@ -335,40 +376,37 @@ const POST_DDL: string[] = REVISION_TABLES.flatMap((table) => [
  * statements, which costs one round trip and returns no rows; that is a fair
  * price for never handing a promise to a request that did not create it.
  */
-export async function ensureSchema(db: D1Database): Promise<void> {
-  // Fast path: if the two tables every request depends on are there, the schema
-  // is in place and there is nothing to (re)create. Running 50+ DDL statements on
-  // every request is what made each call take ~8s.
+export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> {
+  // The whole schema check is ONE row: `revision` carries the change counter, the
+  // schema version and the newest audit id, so a poll learns everything it needs
+  // from a primary-key lookup.
   //
-  // The probe itself has to be cheap in *rows*, not just in time, and this one
-  // was not. `SELECT COUNT(*) FROM sqlite_master WHERE ...` walks the whole
-  // schema — every table, index and trigger, ~50 rows — and it ran on every
-  // request: `/api/delta` is polled every seven seconds per open tab, so the
-  // probe alone cost roughly 600,000 rows a day per tab, which is what put the
-  // workspace at 77% of the D1 free-tier daily ceiling.
+  // Three earlier versions of this function each cost more than the last, and
+  // every one of them was a rows-read bill rather than a latency problem:
   //
-  // Both tables are probed with a primary-key lookup instead: a missing table
-  // still throws, and the throw is still the signal to rebuild, so the repair
-  // path of `smoke-live-sync` is untouched. Two rows, every request, forever —
-  // and no flag cached between requests, which is a rule in this Worker for a
-  // reason (a promise from one request may not be awaited by another).
+  //  · `SELECT COUNT(*) FROM sqlite_master WHERE ...` walked the whole schema —
+  //    every table, index and trigger, ~50 rows — on every request. At a poll
+  //    every seven seconds per open tab that was ~600,000 rows a day per tab.
+  //  · Two separate single-row probes (`users`, `revision`) were better, but they
+  //    still held a trap: the fast path also demanded `n > 0`, and a database
+  //    whose counter was legitimately zero failed that test *every time*, so
+  //    every request ran the full repair — 30 CREATEs, 45 ALTERs, 45 triggers,
+  //    each scanning sqlite_master. That is a silent 5,000-row request, forever.
+  //  · Adding the columns the fast path reads means an older database throws
+  //    here on the first request after a deploy. That throw is the signal to
+  //    repair, exactly like a missing table, and it happens once.
   //
-  // The counter part is deliberate. It used to be checked only during a rebuild,
-  // so dropping just `revision` — the one table every trigger writes to — left
-  // `users` present, the fast path said "fine", and every write afterwards
-  // answered 500 with no way back. A missing `revision` now throws here.
+  // Nothing is cached between requests, which is a rule in this Worker for a
+  // reason: a promise created by one request may not be awaited by another.
   try {
     const row = await db
-      .prepare(
-        `SELECT (SELECT 1 FROM users LIMIT 1) AS core,
-                (SELECT n FROM revision WHERE id = 1) AS counter,
-                (SELECT version FROM schema_meta WHERE id = 1) AS version`,
-      )
-      .first<{ core: number | null; counter: number | null; version: number | null }>();
-    // Still one statement, still a handful of rows — but now it also answers
-    // "is this database the shape the code expects", so a release that adds a
-    // column repairs itself on the first request instead of failing every write.
-    if (schemaIsCurrent(row)) return;
+      .prepare('SELECT n, schema_version, events_seq FROM revision WHERE id = 1')
+      .first<RevisionRow>();
+    // One row, one statement, on every request. It answers three questions at
+    // once: the change counter (for the poll), the schema version (so a release
+    // that adds a column repairs itself), and the newest audit id (so a delta
+    // does not need a second query to find out whether anything happened).
+    if (schemaIsCurrent(row)) return row;
   } catch { /* a missing table throws here: fall through and rebuild */ }
   {
     // The counter table comes first, on its own, before any batch. Every one
@@ -382,7 +420,9 @@ export async function ensureSchema(db: D1Database): Promise<void> {
           `CREATE TABLE IF NOT EXISTS revision (
              id INTEGER PRIMARY KEY CHECK (id = 1),
              n INTEGER NOT NULL DEFAULT 0,
-             updated_at TEXT
+             updated_at TEXT,
+             schema_version INTEGER NOT NULL DEFAULT 0,
+             events_seq INTEGER NOT NULL DEFAULT 0
            )`,
         )
         .run();
@@ -399,16 +439,30 @@ export async function ensureSchema(db: D1Database): Promise<void> {
       }
     }
     // After ALTERS: every table the triggers reference now exists. Kept in
-    // one batch so it costs a single query against D1's per-invocation limit.
+    // batches so it costs two round trips rather than ninety.
+    await db.batch(POST_DDL_DROP.map((sql) => db.prepare(sql)));
     await db.batch(POST_DDL.map((sql) => db.prepare(sql)));
     // Only once the shape is really there. A write that failed above leaves the
     // version behind, so the next request tries again instead of pretending.
+    //
+    // `events_seq` is seeded from the audit table here, once, because the trigger
+    // that keeps it current only fires on new events: without this, every client
+    // holding a seq would look like it came from the future and be sent a full
+    // snapshot on the next poll.
     await db
       .prepare(
-        `INSERT INTO schema_meta (id, version, updated_at) VALUES (1, ?, datetime('now'))
-         ON CONFLICT(id) DO UPDATE SET version = excluded.version, updated_at = excluded.updated_at`,
+        `UPDATE revision
+            SET schema_version = ?,
+                events_seq = (SELECT COALESCE(MAX(id), 0) FROM events),
+                updated_at = COALESCE(updated_at, datetime('now'))
+          WHERE id = 1`,
       )
       .bind(SCHEMA_VERSION)
       .run();
+    // The row as it now stands, so the caller's poll does not read it again.
+    const fresh = await db
+      .prepare('SELECT n, schema_version, events_seq FROM revision WHERE id = 1')
+      .first<RevisionRow>();
+    return fresh || null;
   }
 }

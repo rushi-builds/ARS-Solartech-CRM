@@ -667,6 +667,75 @@ export async function listStageRows(db: D1Database): Promise<StageRow[]> {
   });
 }
 
+/**
+ * The rows for the orders in a delta, and nothing else.
+ *
+ * A delta says "these order ids changed". Recomputing what those orders look
+ * like used to mean reading the *whole* stage table, the whole dispatch log and
+ * every tag — for a single edited order. With a hundred and fifty orders that is
+ * roughly 1,200 stage rows read to answer a change to eight of them, and every
+ * open tab paid it again on its next poll. These three helpers ask the database
+ * for the ids that were named, which is what the indexes on `order_id` are for.
+ */
+const inList = (ids: string[]) => ids.map(() => '?').join(',');
+
+export async function listStagesForOrders(db: D1Database, ids: string[]): Promise<StageRow[]> {
+  const wanted = [...new Set((ids || []).filter(Boolean).map(String))].slice(0, 200);
+  if (!wanted.length) return [];
+  const { results } = await db
+    .prepare(
+      `SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, done_sub, done_name
+         FROM order_stages WHERE order_id IN (${inList(wanted)})`,
+    )
+    .bind(...wanted)
+    .all<StageRow>();
+  return (results || []).map((r) => {
+    if (r.actual_date && !validDate(r.actual_date)) r.actual_date = null;
+    if (r.planned_date && !validDate(r.planned_date)) r.planned_date = null;
+    return r;
+  });
+}
+
+export async function listDispatchesForOrders(db: D1Database, ids: string[]): Promise<DispatchRow[]> {
+  const wanted = [...new Set((ids || []).filter(Boolean).map(String))].slice(0, 200);
+  if (!wanted.length) return [];
+  const { results } = await db
+    .prepare(`SELECT * FROM dispatches WHERE order_id IN (${inList(wanted)})`)
+    .bind(...wanted)
+    .all<DispatchRow>();
+  return (results || []).map((r) => {
+    if (r.pdate && !validDate(r.pdate)) r.pdate = null;
+    if (r.adate && !validDate(r.adate)) r.adate = null;
+    return r;
+  });
+}
+
+export async function listDispatchesByIds(db: D1Database, ids: string[]): Promise<DispatchRow[]> {
+  const wanted = [...new Set((ids || []).filter(Boolean).map(String))].slice(0, 200);
+  if (!wanted.length) return [];
+  const { results } = await db
+    .prepare(`SELECT * FROM dispatches WHERE id IN (${inList(wanted)})`)
+    .bind(...wanted)
+    .all<DispatchRow>();
+  return (results || []).map((r) => {
+    if (r.pdate && !validDate(r.pdate)) r.pdate = null;
+    if (r.adate && !validDate(r.adate)) r.adate = null;
+    return r;
+  });
+}
+
+export async function listTagsForOrders(db: D1Database, ids: string[]): Promise<Record<string, string[]>> {
+  const wanted = [...new Set((ids || []).filter(Boolean).map(String))].slice(0, 200);
+  if (!wanted.length) return {};
+  const { results } = await db
+    .prepare(`SELECT order_id, tag FROM order_tags WHERE order_id IN (${inList(wanted)}) ORDER BY added_at`)
+    .bind(...wanted)
+    .all<{ order_id: string; tag: string }>();
+  const out: Record<string, string[]> = {};
+  for (const r of results || []) (out[r.order_id] = out[r.order_id] || []).push(r.tag);
+  return out;
+}
+
 export async function listDispatchRows(db: D1Database): Promise<DispatchRow[]> {
   const { results } = await db
     .prepare('SELECT * FROM dispatches ORDER BY COALESCE(adate, pdate, created_at) DESC')

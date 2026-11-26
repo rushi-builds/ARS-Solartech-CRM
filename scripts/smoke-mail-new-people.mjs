@@ -106,7 +106,18 @@ ok(/await mailEverSent\(db, u\.sub\)/.test(worker), 'and runDigest asks before s
 
 console.log('the answer is on the card, not only in the code');
 ok(/app\.get\('\/api\/mail\/today'/.test(worker), 'the worker exposes today\'s mail per person');
-ok(/status = quiet \? 'quiet' : 'pending'/.test(worker), 'and works out quiet vs not-sent-yet, not just blank');
+{
+  // The card used to answer "skipped, nothing to read" by rebuilding every
+  // order, stage and dispatch and running the briefing for each person - on a
+  // card that stays open for hours, on a five-minute timer. The sweep now
+  // records the skip it actually made, and the card reads that.
+  ok(/kind: 'digest_quiet'/.test(worker), 'and the sweep records the skip it made instead of leaving a blank');
+  const from = worker.indexOf("app.get('/api/mail/today'");
+  const route = worker.slice(from, worker.indexOf('\n});', from));
+  ok(/quietSubs\.has\(String\(u\.sub\)\)/.test(route), 'so the card reads quiet from that record');
+  ok(!/buildDigest\(/.test(route), 'without rebuilding the whole briefing to learn one word');
+  ok(!/listStageRows\(/.test(route), 'and without reading the order book');
+}
 ok(/status = 'muted'/.test(worker), 'and who an admin switched off');
 const app = readFileSync('public/app.js', 'utf8');
 ok(/function mailTodayChip\(/.test(app), 'the settings card marks each person sent / failed / —');

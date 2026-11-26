@@ -230,31 +230,55 @@ to disable caching, it has to explain what the fingerprint is not already doing.
 
 ## The D1 row budget (free plan: 5,000,000 rows read a day)
 
-The app is chatty by design — every open tab asks "anything new?" every seven
-seconds, because a screen that lags behind its colleague is the thing people
-complain about. On the free plan that budget has to be spent carefully, so the
-arithmetic is written down here rather than discovered from a Cloudflare warning:
+The app is chatty by design — every open tab asks "anything new?" on a timer,
+because a screen that lags behind its colleague is the thing people complain
+about. On the free plan that budget has to be spent deliberately, so the
+arithmetic is written down here rather than discovered from a Cloudflare warning.
 
-| what | rows per unit | per day |
+Cloudflare sent that warning three times in a week, at 80% of the daily limit.
+The causes were all small queries repeated a great many times, and none of them
+were visible in the UI:
+
+| what | rows per unit | what it cost |
 |---|---|---|
-| one poll, nothing changed | ~8 (session, user, settings, counter, probe) | ~100,000 per tab open 24h |
-| the schema probe alone, before it was fixed | ~50 | ~600,000 per tab — this was the warning |
-| one full snapshot (`/api/bootstrap`, or a delta that cannot be scoped) | ~1,500 at 100 orders | only on load and after the few changes that rewrite everything |
-| the hourly cron (sweep, plus the digest once a day) | ~1,000 | ~25,000 |
+| the schema probe, before it was fixed | ~50 (a `COUNT(*)` over `sqlite_master` walks every table, index and trigger) | ~600,000 a day per open tab — the warning |
+| the same probe when `revision.n` happened to be 0 | ~5,000 (the full repair: 30 CREATEs, 45 ALTERs, 45 triggers) on **every request** | unbounded: a quiet database could never satisfy the fast path |
+| one poll, nothing changed, before | ~8 (session, user, settings, counter, head) | ~100,000 a day per tab |
+| **one poll, nothing changed, now** | **3** (schema row, session row, settings row) | **~4,300 a day per tab** with the socket open (60s safety-net poll), ~37,000 without it (7s) |
+| a delta after one save, before | ~1,900 (every stage row, every dispatch row, every tag in the plant) | ~380,000 a day at 200 saves |
+| **a delta after one save, now** | **under 20** (the changed order, its 8 stages, its dispatches, its tags) | ~4,000 a day at 200 saves |
+| the mail card, before | ~1,900 every five minutes while Settings is open | ~550,000 a day per admin |
+| **the mail card, now** | **~40** (`mail_log` for the day, plus the roster) | ~2,000 a day |
+| one full snapshot (`/api/bootstrap`) | ~1,500 at 100 orders | load only — and the first poll after a load is now a delta, not a second snapshot |
+| the hourly cron (sweep, plus the digest once a day) | ~2,000 | ~50,000 |
 
-Two rules follow, and both are enforced by `npm run smoke:db-budget`:
+Four rules follow, and all four are enforced by `npm run smoke:db-budget`:
 
-1. **Nothing on the poll path may scan a table.** The schema probe is a
-   primary-key lookup on `users` and `revision` — two rows — not a `COUNT(*)`
-   over `sqlite_master`, which walks every table, index and trigger.
-2. **An event that changes nothing anyone holds must not send a snapshot.**
+1. **Nothing on the poll path may scan a table.** The whole schema check is one
+   primary-key row of `revision`, which carries the change counter, the schema
+   version and the newest audit id together — so the poll does not read any of
+   them twice, and `/api/revision` is answered from the same row.
+2. **A save may only read the rows it touched.** A delta expands the changed
+   order ids through `order_id IN (...)`, never by listing the table. Adding a
+   `listStageRows(db)` back into `expandDelta` is a regression that costs about
+   1,200 rows per save, per open tab.
+3. **An event that changes nothing anyone holds must not send a snapshot.**
    Attachments, AI slips and session revokes are mapped to an empty delta scope;
    an unknown writer still forces a full snapshot, because being slow is better
    than being wrong.
+4. **Nothing may rebuild the order book to render a label.** The mail card's
+   "skipped, nothing to read" is recorded by the sweep as `mail_log` kind
+   `digest_quiet` — bookkeeping, never a mail, so it cannot claim the one-per-day
+   slot — instead of being re-derived from 1,900 rows of orders on a timer.
+
+`/api/bootstrap` sends `seq` with the snapshot on purpose. Without it a freshly
+loaded tab has no cursor, its first poll asks without one and is answered with
+the whole workspace: a second full read per page load that no screen ever shows.
 
 If usage climbs again, look at `dash.cloudflare.com → Workers & Pages → D1 →
-{rows read}`, sort by rows, and check the two numbers above before changing
-anything else: the poll is 95% of the traffic when nothing is happening.
+{rows read}`, and check these numbers before changing anything else. The three
+that used to dominate were the probe on every poll, the full-table reads behind a
+single save, and the mail card's five-minute rebuild.
 
 ## What is already done and does not need touching
 

@@ -125,32 +125,53 @@ export async function newestSeq(db: D1Database): Promise<number> {
   return Number(row?.m ?? 0);
 }
 
+/**
+ * One row, already read by this request.
+ *
+ * `revision` carries the change counter and the newest audit id, so a poll that
+ * has already paid for that row must not read it again — and on a quiet screen
+ * that row is the *only* thing a poll reads.
+ */
+export interface DeltaHead {
+  rev?: string | number | null;
+  seq?: number | null;
+}
+
 export async function buildDelta(
   db: D1Database,
   cursor: DeltaCursor,
   today: string,
   snapshot: () => Promise<any>,
+  head?: DeltaHead,
 ): Promise<DeltaResult> {
   const startSeq = Number(cursor?.seq);
+  let preload: { rev: string; head: number } | null = null;
+  if (head && head.rev !== undefined && head.rev !== null && Number.isFinite(Number(head.seq))) {
+    preload = { rev: String(head.rev), head: Number(head.seq) };
+  }
+  const revNow = async () => (preload ? preload.rev : revisionValue(db));
+  const seqNow = async () => (preload ? preload.head : newestSeq(db));
 
   const full = async (seq: number): Promise<DeltaResult> => ({
-    note: 'full', revision: await revisionValue(db), seq, today, snapshot: await snapshot(),
+    note: 'full', revision: await revNow(), seq, today, snapshot: await snapshot(),
   });
 
   // No cursor: nothing to diff against.
-  if (!Number.isFinite(startSeq) || startSeq <= 0) return full(await newestSeq(db));
+  if (!Number.isFinite(startSeq) || startSeq <= 0) return full(await seqNow());
 
-  const head = await newestSeq(db);
+  const headSeq = await seqNow();
 
   // A seq from the future (restored profile, clock skew, a restored database)
   // would otherwise receive nothing at all.
-  if (startSeq > head) return full(head);
+  if (startSeq > headSeq) return full(headSeq);
 
-  const revision = await revisionValue(db);
+  const revision = await revNow();
 
   // Nothing happened: the common case, and it must be nearly free.
-  if (startSeq === head && String(revision) === String(cursor.rev)) {
-    return { note: 'delta', revision, seq: head, today, changes: {} };
+  if (startSeq === headSeq && String(revision) === String(cursor.rev)) {
+    // The common case, and it is free: no statement beyond the row the request
+    // already read. Everything below this line costs at least one more.
+    return { note: 'delta', revision, seq: headSeq, today, changes: {} };
   }
 
   const { results: events } = await db
@@ -162,8 +183,8 @@ export async function buildDelta(
 
   // Too much churn to describe, or a writer this module cannot scope: a full
   // snapshot is always correct, just bigger.
-  if (rows.length >= 2000) return full(head);
-  if (rows.some((r) => r.entity && !ENTITY_SCOPE[r.entity])) return full(head);
+  if (rows.length >= 2000) return full(headSeq);
+  if (rows.some((r) => r.entity && !ENTITY_SCOPE[r.entity])) return full(headSeq);
 
   const wanted: Record<string, Set<string>> = {};
   const whole: Set<string> = new Set();
@@ -171,7 +192,7 @@ export async function buildDelta(
     for (const scope of ENTITY_SCOPE[r.entity] || []) {
       if ('whole' in scope) { whole.add(scope.whole); continue; }
       // An id-scoped table without an id cannot be scoped at all.
-      if (!r.entity_id) return full(head);
+      if (!r.entity_id) return full(headSeq);
       (wanted[scope.ids] = wanted[scope.ids] || new Set()).add(String(r.entity_id));
     }
   }
@@ -180,7 +201,7 @@ export async function buildDelta(
   const take = (key: string) => [...(wanted[key] || [])];
 
   const orderIds = take('orders');
-  if (orderIds.length > MAX_IDS) return full(head);
+  if (orderIds.length > MAX_IDS) return full(headSeq);
 
   if (orderIds.length) {
     const { results } = await db
@@ -198,7 +219,7 @@ export async function buildDelta(
   if (wanted.dispatches?.size) changes.dispatches = take('dispatches');
 
   const userIds = take('users');
-  if (userIds.length > MAX_IDS) return full(head);
+  if (userIds.length > MAX_IDS) return full(headSeq);
   if (userIds.length) changes.users = userIds;
 
   // Small tables: the presence of the key means "recompute this".
@@ -220,5 +241,5 @@ export async function buildDelta(
   const eventIds = (newEvents || []).map((r) => Number(r.id));
   if (eventIds.length) changes.eventIds = eventIds;
 
-  return { note: 'delta', revision, seq: head, today, changes };
+  return { note: 'delta', revision, seq: headSeq, today, changes };
 }
