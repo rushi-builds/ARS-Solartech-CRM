@@ -1937,6 +1937,8 @@ kbd {
   color: var(--accent); font: inherit; font-size: 12px; font-weight: 650; cursor: pointer;
 }
 .link-btn:hover { text-decoration: underline; }
+/* On the sign-in card the link sits under the button, centred like it. */
+#loginForm .link-btn { align-self: center; margin-top: 12px; }
 .link-btn.access-default {
   display: inline-flex; align-items: center; margin-top: 0; padding: 6px 9px;
   border: 1px solid var(--line-2); border-radius: 9px; font-size: 11px; line-height: 1.2;

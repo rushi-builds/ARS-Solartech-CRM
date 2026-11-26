@@ -1246,6 +1246,74 @@ async function loadApp(opts = {}) {
   }
 }
 
+/**
+ * Regaining an account, from the sign-in screen.
+ *
+ * Two steps on purpose: the code is mailed, so the first dialog can promise
+ * nothing more than "it is on its way if that address is on the workspace", and
+ * the second is where the code and the new password are typed. Nothing here
+ * reveals whether an address exists — the server answers the same way either way.
+ */
+function forgotPasswordFlow(email = '') {
+  modal({
+    title: 'Forgot your password?',
+    sub: 'We will email a six-digit code to the address on your account. It expires in ten minutes.',
+    body: `<div class="form-grid">
+      ${field('Email', 'email', email, 'email', 'required autocomplete="username" autofocus placeholder="you@arsolartech.com"')}
+    </div>
+    <p class="sub-line" style="margin-top:10px">No email on your account, or the workspace cannot send mail? Ask an admin to reset the password from Users &amp; roles.</p>`,
+    submit: 'Email me a code',
+    async onSubmit(data) {
+      const addr = String(data.email || '').trim();
+      if (!addr) throw new Error('Enter the email address you sign in with');
+      const res = await api('/api/auth/forgot', 'POST', { email: addr });
+      closeModal();
+      if (res && res.mail === 'off') {
+        toast('This workspace cannot send mail — ask an admin to reset your password', 'warn', 'No mail');
+        return;
+      }
+      toast('If that address is on the workspace, a code is on its way', 'ok', 'Check your inbox');
+      resetPasswordFlow(addr);
+    },
+  });
+}
+
+/** Step two: the code, and the new password it unlocks. */
+function resetPasswordFlow(email) {
+  modal({
+    title: 'Enter your code',
+    sub: `The six digits from the email to ${email}. They expire ten minutes after they were sent.`,
+    body: `<div class="form-grid">
+      <label class="field"><span>Code</span>
+        <input name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+               pattern="[0-9]*" maxlength="6" required autofocus placeholder="123456" />
+      </label>
+      ${pwField('New password', 'next', 'required minlength="8"')}
+      <label class="field"><span>New password again</span>
+        <input name="confirm" type="password" autocomplete="new-password" required minlength="8" />
+      </label>
+    </div>
+    <p class="sub-line" style="margin-top:10px">Every device signed in to this account is signed out when the password changes.</p>`,
+    submit: 'Set new password',
+    async onSubmit(data) {
+      const next = String(data.next || '');
+      if (next !== String(data.confirm || '')) throw new Error('The two new passwords do not match');
+      const code = String(data.code || '').replace(/\D/g, '');
+      if (code.length !== 6) throw new Error('The code is six digits');
+      await api('/api/auth/reset', 'POST', { email, code, next });
+      closeModal();
+      const form = $('#loginForm');
+      if (form) {
+        const emailField = form.querySelector('[name="email"]');
+        const pwFieldEl = form.querySelector('[name="password"]');
+        if (emailField) emailField.value = email;
+        if (pwFieldEl) { pwFieldEl.value = ''; pwFieldEl.focus(); }
+      }
+      toast('Password changed — sign in with the new one', 'ok', 'Done');
+    },
+  });
+}
+
 function wireAuthForms() {
   wirePwMeters(document);
   const loginForm = $('#loginForm');
@@ -1268,6 +1336,11 @@ function wireAuthForms() {
       }
     });
   }
+
+  // "Forgot your password?" — the sign-in screen is the only place this can be
+  // reached, because by definition nobody is signed in.
+  const forgot = $('#forgotLink');
+  if (forgot) forgot.addEventListener('click', () => forgotPasswordFlow());
 
   const setupForm = $('#setupForm');
   if (setupForm) {
