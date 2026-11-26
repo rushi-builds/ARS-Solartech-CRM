@@ -2082,6 +2082,17 @@ app.patch('/api/me', async (c) => {
     cols.push(['name', name]);
   }
   if (body.phone !== undefined) cols.push(['phone', str(body.phone, 30)]);
+  // Their palette. Two values only: this app opens light by default and the
+  // person can choose dark — following the operating system was tried and
+  // removed, because a dark-mode laptop opening a plant's CRM dark is a
+  // surprise, not a preference.
+  if (body.theme !== undefined) {
+    const t = String(body.theme ?? '').trim().toLowerCase();
+    if (t && t !== 'light' && t !== 'dark') {
+      return c.json({ error: 'bad_theme', message: 'Theme is light or dark' }, 400);
+    }
+    cols.push(['theme', t || null]);
+  }
 
   // The picture. It is not an ordinary column either: uploading one also
   // stamps `photo_at`, which is the cache key the browser holds for a week, and

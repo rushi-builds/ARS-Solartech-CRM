@@ -1,0 +1,169 @@
+/**
+ * Two admin screens, after the cleanup.
+ *
+ * Settings used to carry a "Department team" card that listed every person in
+ * every department — a read-only second copy of the directory, with none of the
+ * controls. Somebody looking for "who is in Design?" found them there and then
+ * had to go to Users & roles to change anything about them.
+ *
+ * Now Settings says how many people there are, one line per department with
+ * faces, and points at the page that edits them; Users & roles opens with the
+ * numbers (members, requests, departments, mail off) instead of making an admin
+ * count rows. Backup & import moved behind the admin power, because "may edit
+ * the plan" is not the same thing as "may replace the order book".
+ *
+ * Nothing that worked before may regress: the workload table, the requests and
+ * the account rows are still there, and still in that order.
+ */
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+
+const html = readFileSync('public/index.html', 'utf8');
+const appJs = readFileSync('public/app.js', 'utf8');
+
+const settings = {
+  dur: { des: 5, apr: 3, pro: 10, qc: 2, dsp: 2 },
+  cap: 12, tight: 3, off: [0], holidays: [],
+  access: { owner: [], admin: [], manager: [], editor: [], viewer: [] },
+  notify: {
+    email: true, whatsapp: false, webhook: '', escalate: 2,
+    digest: true, urgent: true, digestAt: '09:00', tz: 'Asia/Kolkata',
+    fromName: 'ARS Solartech', fromEmail: 'alerts@arssolartech.in',
+    replyTo: '', leadership: ['owner', 'admin'], mailMute: [],
+  },
+};
+
+const OWNER = { sub: 'u1', name: 'Rushi', role: 'owner', dept: 'Admin', email: 'owner@ars.test', active: 1, dept_admin: 1 };
+const MANAGER = { sub: 'u2', name: 'Meera', role: 'manager', dept: 'Design', email: 'meera@ars.test', active: 1 };
+const EDITOR = { sub: 'u3', name: 'Ravi Kumar', role: 'editor', dept: 'Sales', email: 'ravi@ars.test', active: 1, mail_off: 1, mail_off_note: 'I read the dashboard' };
+const VIEWER = { sub: 'u4', name: 'Sana', role: 'viewer', dept: 'Production', email: 'sana@ars.test', active: 0 };
+const USERS = [OWNER, MANAGER, EDITOR, VIEWER];
+
+const REQ = {
+  id: 'r1', sub: 'u3', name: 'Ravi Kumar', email: 'ravi@ars.test', kind: 'access',
+  status: 'pending', ask_role: 'Manager', ask_dept: 'Sales', created_at: '2026-11-20T09:00:00Z',
+};
+
+const roster = [
+  { dept: 'Sales', name: 'Ravi Kumar', email: 'ravi@ars.test', sub: 'u3', account: 1 },
+  { dept: 'Design', name: 'Meera', email: 'meera@ars.test', sub: 'u2', account: 1 },
+  { dept: 'Production', name: 'Sana', email: 'sana@ars.test', sub: 'u4', account: 1 },
+  { dept: 'Purchase', name: 'Nitin (store)', email: 'nitin@ars.test', sub: null, account: 0 },
+];
+
+const base = {
+  today: '2026-11-22', settings, users: [], roster,
+  orders: [], stages: [], dispatches: [], notifications: [], alerts: [],
+  meta: { channels: { email: true }, depts: ['Sales', 'Design', 'Production', 'Purchase'] },
+  dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [] },
+  accessRequests: [], deptPeople: roster, workload: { rows: [], unassigned: 0 },
+};
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const fails = [];
+const ok = (cond, label, extra = '') => {
+  console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${label}${extra ? '  ' + extra : ''}`);
+  if (!cond) fails.push(label);
+};
+
+async function buildPage(me, capabilities) {
+  const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously', pretendToBeVisual: true });
+  const { window } = dom;
+  window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+  window.open = () => ({});
+  window.fetch = async (path, opts = {}) => {
+    const url = String(path);
+    const method = (opts.method || 'GET').toUpperCase();
+    if (url.includes('/api/bootstrap')) return { ok: true, status: 200, json: async () => ({ ...base, me, users: USERS, capabilities, accessRequests: [REQ] }) };
+    if (url.includes('/api/delta')) return { ok: true, status: 200, json: async () => ({ note: 'delta', revision: '9', seq: 9, today: '2026-11-22', changes: {} }) };
+    if (method !== 'GET') return { ok: true, status: 200, json: async () => ({ ok: true, revision: '10' }) };
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  };
+  const script = window.document.createElement('script');
+  script.textContent = appJs;
+  window.document.body.appendChild(script);
+  return { window };
+}
+
+const go = async (window, hash) => {
+  window.location.hash = hash;
+  window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+  await wait(250);
+};
+
+console.log('Settings: the team is a summary, not a second directory');
+{
+  const { window } = await buildPage(OWNER, { users: true, settings: true, order: true });
+  await wait(150);
+  await go(window, '#/settings');
+  const doc = window.document;
+  const view = doc.querySelector('#view').textContent;
+
+  ok(/4 people in 4 departments/.test(view), 'the count is in the heading', (view.match(/\d+ people in [^.]*/) || [''])[0]);
+  ok(!/Department team/.test(view), 'the old every-person listing is gone');
+  const deptRows = doc.querySelectorAll('.dept-row');
+  ok(deptRows.length === 4, 'one line per department', String(deptRows.length));
+  const sales = [...deptRows].find((r) => /Sales/.test(r.textContent));
+  ok(sales && /\b1\b/.test(sales.textContent), 'each line carries its count');
+  ok(sales && !!sales.querySelector('.ava-stack .team-ava'), 'and the faces in it');
+  const link = doc.querySelector('.card a[href="#/users"]');
+  ok(!!link, 'with a way to the page that edits them');
+  ok(/Roles, departments and passwords are set in/.test(view), 'and a line saying where roles are set');
+  ok(/Access control/.test(view), 'while access stays Access control');
+
+  // Nothing that worked may regress.
+  ok(!!doc.querySelector('[data-set="dur_des"]'), 'planning inputs are still editable');
+  ok(/Working days/.test(view), 'the calendar is still there');
+  ok(/Backup & import/.test(view), 'an admin still has backup');
+  ok(/WhatsApp, webhook/.test(view), 'and delivery');
+  ok(!!doc.querySelector('[data-access-card]'), 'and Access control');
+}
+
+console.log('\nSettings: a settings power without the admin power is not an admin');
+{
+  const { window } = await buildPage(MANAGER, { settings: true, order: true });
+  await wait(150);
+  await go(window, '#/settings');
+  const doc = window.document;
+  const view = doc.querySelector('#view').textContent;
+  ok(!!doc.querySelector('[data-set="dur_des"]'), 'a manager may still edit the plan');
+  ok(!/Backup & import/.test(view), 'but the backup card is not theirs');
+  ok(!!doc.querySelector('.dept-row'), 'the team summary is still readable');
+  ok(!doc.querySelector('[data-access-card]'), 'and Access control is still an admin-only screen');
+}
+
+console.log('\nUsers & roles: the numbers first');
+{
+  const { window } = await buildPage(OWNER, { users: true, settings: true });
+  await wait(150);
+  await go(window, '#/users');
+  const doc = window.document;
+  const view = doc.querySelector('#view').textContent;
+  const tiles = [...doc.querySelectorAll('.kpi')];
+  ok(tiles.length >= 4, 'the page opens with KPI tiles', String(tiles.length));
+  const byLabel = (t) => tiles.find((x) => new RegExp(t, 'i').test(x.querySelector('.k-label').textContent));
+  ok(!!byLabel('Team members'), 'one for the team size');
+  ok(byLabel('Team members').querySelector('.k-value').textContent.trim() === '4', 'showing everybody, enabled or not',
+    byLabel('Team members').querySelector('.k-value').textContent);
+  ok(/3 active/.test(byLabel('Team members').textContent), 'with the active count beside it');
+  ok(!!byLabel('Waiting on you'), 'one for the requests waiting');
+  ok(byLabel('Waiting on you').querySelector('.k-value').textContent.trim() === '1', 'counting them');
+  ok(!!byLabel('Departments'), 'one for departments');
+  ok(!!byLabel('Work email off'), 'and one for who switched mail off');
+  ok(byLabel('Work email off').querySelector('.k-value').textContent.trim() === '1', 'counting the one who did');
+
+  // The page still has everything it had.
+  ok(/Who is carrying what/.test(view), 'the workload table is still there');
+  ok(/Access requests/.test(view), 'requests are still there');
+  ok(/Accounts/.test(view), 'and the account rows');
+  ok(/Wants Manager · Sales/.test(view), 'with the waiting request named');
+  ok(!!doc.querySelector('[data-act="add-user"]'), 'and Add user');
+  ok(!!doc.querySelector('.me-mail, [data-user-role]') || !!doc.querySelector('[data-user-role]'), 'role dropdowns are intact');
+}
+
+if (fails.length) {
+  console.error(`\n${fails.length} check(s) failed`);
+  process.exit(1);
+}
+console.log('\nall checks passed');
+process.exit(0);

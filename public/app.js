@@ -99,11 +99,50 @@ function paintTheme() {
   btn.setAttribute('aria-label', btn.title);
   syncThemeColor(currentTheme());
 }
+/**
+ * Applies a theme and remembers it in this browser.
+ *
+ * Two stores on purpose. localStorage is what the inline script in index.html
+ * reads before the stylesheet, so the first paint is already the right palette;
+ * the account is what makes the choice follow a person to another machine. The
+ * local one is the fast path, the account one is the truth.
+ */
+function applyTheme(theme) {
+  const t = theme === 'dark' ? 'dark' : 'light';
+  if (document.documentElement.dataset.theme !== t) document.documentElement.dataset.theme = t;
+  try { localStorage.setItem('ars-theme', t); } catch { /* private mode */ }
+  paintTheme();
+}
+
+/**
+ * Saves the palette on the account, quietly.
+ *
+ * Fired by both the top-bar button and the switch on the account card, so the
+ * two can never disagree about what is stored. It is a single column and the
+ * answer is this person's own row — no delta pull, no repaint: the screen is
+ * already the colour they asked for.
+ */
+async function saveTheme(theme) {
+  const me = S.d && S.d.me;
+  if (!me || (me.theme || 'light') === theme) return;
+  S.themePending = theme;
+  try {
+    const res = await api('/api/me', 'PATCH', { theme });
+    if (res && res.user) {
+      patchUserLocal(res.user);
+      saveCache();
+    }
+  } catch (e) {
+    toast(e.message || 'Could not save the theme', 'err');
+  } finally {
+    S.themePending = null;
+  }
+}
+
 function toggleTheme() {
   const next = currentTheme() === 'light' ? 'dark' : 'light';
-  document.documentElement.dataset.theme = next;
-  try { localStorage.setItem('ars-theme', next); } catch { /* private mode */ }
-  paintTheme();
+  applyTheme(next);
+  saveTheme(next);
 }
 
 /* ── top bar popovers ──────────────────────────────────────── */
@@ -738,6 +777,11 @@ const S = {
   // The profile dialog's pending picture: undefined = leave it alone,
   // null = remove it, a data URL = the new one. The upload waits for Save.
   photoDraft: undefined,
+  // A theme the person just picked, until the server has written it. Without
+  // this a repaint between the click and the answer would put the old palette
+  // back for a frame — a flash of the wrong colour on an otherwise instant
+  // screen.
+  themePending: null,
 };
 
 const FULL_ROLES = ['owner', 'admin', 'manager'];
@@ -1420,6 +1464,10 @@ function render() {
   const role = `${roleLabel(me.role)}${me.dept ? ' · ' + me.dept : ''}`;
   paintAvatar($('#avatar'), me);
   paintAvatar($('#acctAvatar'), me);
+  // The account is the truth for a signed-in person: a second browser, a
+  // cleared profile or a phone picks the palette up from here.
+  const wantedTheme = S.themePending || me.theme;
+  if (wantedTheme === 'light' || wantedTheme === 'dark') applyTheme(wantedTheme);
 
   $('#gate').hidden = true;
   $('#shell').hidden = false;
@@ -3297,6 +3345,11 @@ function viewUsers() {
   const reqs = S.d.accessRequests || [];
   const pending = reqs.filter((r) => r.status === 'pending');
   const decided = reqs.filter((r) => r.status !== 'pending').slice(0, 5);
+  // The numbers first, the tables second. "How many people are we?" was a
+  // question this page could not answer without counting rows, and the answer
+  // sat in a column of avatars somebody had to scroll.
+  const activeCount = users.filter((u) => u.active).length;
+  const mailOffCount = users.filter((u) => u.mail_off).length;
 
   const reqRow = (r, withActions) => `<div class="req-row">
     ${avatarOf(r.sub, r.name, r.email, 'team-ava')}
@@ -3334,6 +3387,13 @@ function viewUsers() {
   const load = S.d.workload || { rows: [], unassigned: 0 };
 
   return `
+  <div class="grid cols-4 team-kpis">
+    ${kpiTile('Team members', users.length, `${activeCount} active account${activeCount === 1 ? '' : 's'}`, 'accent')}
+    ${kpiTile('Waiting on you', pending.length, pending.length ? 'request' + (pending.length === 1 ? '' : 's') + ' to decide' : 'nothing pending', pending.length ? 'amber' : 'green')}
+    ${kpiTile('Departments', depts.length, 'each with its own access matrix', 'blue')}
+    ${kpiTile('Work email off', mailOffCount, mailOffCount ? 'switched off, with a reason' : 'everybody still gets mail', mailOffCount ? 'amber' : 'green')}
+  </div>
+
   <div class="card flush" style="margin-bottom:14px">
     <div class="card-head">
       <div class="lead">
@@ -4622,6 +4682,20 @@ function myMailRow() {
         </div>`;
 }
 
+/** Light or dark, on the account rather than in one browser's storage. */
+function myThemeRow() {
+  const cur = (S.themePending || (S.d.me || {}).theme) === 'dark' ? 'dark' : 'light';
+  const btn = (t, label) => `<button type="button" class="seg-btn${cur === t ? ' on' : ''}" data-act="set-theme" data-theme="${t}" aria-pressed="${cur === t}">${label}</button>`;
+  return `
+        <div class="me-theme">
+          <div class="me-mail-txt">
+            <b>Theme</b>
+            <small>${cur === 'dark' ? 'Dark' : 'Light'} here and on any device you sign in on.</small>
+          </div>
+          <div class="seg" role="group" aria-label="Theme">${btn('light', 'Light')}${btn('dark', 'Dark')}</div>
+        </div>`;
+}
+
 /**
  * Turning it off.
  *
@@ -4677,6 +4751,7 @@ function accountCard() {
           ${Object.entries(S.d.capabilities || {}).filter(([, v]) => v).map(([a]) => `<span class="badge blue">${esc(actionLabel(a))}</span>`).join('') || '<span class="sub-line">View only — ask for the department you work in.</span>'}
         </div>
         ${myMailRow()}
+        ${myThemeRow()}
         <div class="me-actions">
           <button class="btn small" data-act="edit-profile">Edit profile</button>
           <button class="btn ghost small" data-act="change-my-password">Change password</button>
@@ -4901,6 +4976,61 @@ function myPasswordModal() {
   });
 }
 
+/**
+ * The team, summarised — and a door to the page that actually edits it.
+ *
+ * This card used to list every person in every department, which made it a
+ * second, read-only copy of the directory: the same names, the same addresses,
+ * none of the controls. A person looking for "who is in Design?" found them
+ * here and then had to find Users & roles to change anything about them.
+ *
+ * So: the count, one line per department with faces, and the two things a
+ * settings screen is actually for — where roles are set (Users & roles) and
+ * where what a role may do is set (Access control, below).
+ */
+function teamSummaryCard(roster) {
+  const users = S.d.users || [];
+  const depts = (S.d.meta.depts || []);
+  const accounts = users.filter((u) => u.active).length;
+  const contacts = roster.filter((p) => p && !p.account).length;
+  const peopleIn = (d) => roster.filter((p) => p && String(p.dept || '') === String(d));
+  const row = (d) => {
+    const people = peopleIn(d);
+    const faces = people.slice(0, 6).map((p) =>
+      avatarOf(p.sub, p.name, p.email, 'team-ava'));
+    const more = people.length > 6 ? `<span class="ava-more">+${people.length - 6}</span>` : '';
+    return `<div class="dept-row">
+        <span class="dept-name">${esc(d)}</span>
+        <span class="ava-stack">${faces.join('')}${more}</span>
+        <span class="badge grey">${people.length}</span>
+      </div>`;
+  };
+  const empty = depts.filter((d) => !peopleIn(d).length);
+  return `
+      <div class="card">
+        <div class="card-head">
+          <div class="lead">
+            <span class="head-ico grey">${icon('users')}</span>
+            <div>
+              <p class="h-eyebrow">Team</p>
+              <h3>${users.length} ${users.length === 1 ? 'person' : 'people'} in ${depts.length} ${depts.length === 1 ? 'department' : 'departments'}</h3>
+            </div>
+          </div>
+          <div class="inline">
+            <span class="hint">${accounts} active account${accounts === 1 ? '' : 's'}${contacts ? ` · ${contacts} department contact${contacts === 1 ? '' : 's'}` : ''}</span>
+            <a class="btn small" href="#/users">Users &amp; roles</a>
+          </div>
+        </div>
+        <div class="dept-rows">
+          ${depts.map(row).join('') || '<p class="sub-line">No departments yet.</p>'}
+        </div>
+        <p class="sub-line" style="margin:12px 0 0">
+          Roles, departments and passwords are set in <a href="#/users">Users &amp; roles</a> — one row per person.
+          What each role may do is <strong>Access control</strong> below${empty.length ? `, and ${empty.length} department${empty.length === 1 ? ' has' : 's have'} nobody in them yet` : ''}.
+        </p>
+      </div>`;
+}
+
 function viewSettings() {
   const s = S.d.settings;
   const canEdit = cap('settings');
@@ -4957,32 +5087,16 @@ function viewSettings() {
         </div>
       </div>
 
-      <div class="card">
-        <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('users')}</span><div><p class="h-eyebrow">Teams</p><h3>Department team</h3></div></div><span class="hint">${roster.length} people · accounts sync automatically</span></div>
-        <div class="dept-team">
-          ${S.d.meta.depts.map((d) => {
-            const members = roster.filter((p) => p.dept === d);
-            return `<div class="dept-block">
-              <div class="dept-block-head"><b>${esc(d)}</b><span class="badge grey">${members.length}</span></div>
-              ${members.length
-                ? `<div class="member-list">${members.map((m) => `<div class="member">
-                     <span class="team-ava">${esc(initials(m.name, m.email))}</span>
-                     <span class="member-main"><b>${esc(m.name || m.email || '—')}</b><small>${esc([m.email, m.phone].filter(Boolean).join(' · '))}${m.account ? '' : ' · contact'}</small></span>
-                   </div>`).join('')}</div>`
-                : '<p class="sub-line">No account in this department yet.</p>'}
-            </div>`;
-          }).join('')}
-        </div>
-      </div>
+      ${teamSummaryCard(roster)}
 
-      <div class="card">
-        <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('box')}</span><div><p class="h-eyebrow">Data</p><h3>Backup &amp; import</h3></div></div></div>
+      ${canPower ? `<div class="card">
+        <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('box')}</span><div><p class="h-eyebrow">Data</p><h3>Backup &amp; import</h3></div></div><span class="badge grey">admin only</span></div>
         <div class="inline">
           <button class="btn small" data-act="export">Export orders CSV</button>
           <button class="btn ghost small" data-act="import" ${cap('order') ? '' : 'disabled'}>Import orders</button>
         </div>
-        <p class="sub-line" style="margin-top:10px">Export before a bulk import — imports always create new orders.</p>
-      </div>
+        <p class="sub-line" style="margin-top:10px">Export before a bulk import — imports always create new orders. Both write across the whole workspace, so they belong to an admin rather than to whoever may edit the plan.</p>
+      </div>` : ''}
 
       ${canEdit ? `<div class="form-actions" style="justify-content:flex-start">
         <button class="btn primary" data-act="save-settings">Save planning settings</button>
@@ -6802,6 +6916,12 @@ const ACTIONS = {
   'reset-password': (el) => resetPasswordModal(el.dataset.id, el.dataset.name || 'user'),
   // Your own account: the two things the app never let a person do.
   'edit-profile': () => profileModal(),
+  'set-theme': (el) => {
+    const t = el.dataset.theme === 'dark' ? 'dark' : 'light';
+    applyTheme(t);
+    saveTheme(t);
+    render();
+  },
   // Photo picking inside the profile dialog. The file input is hidden and the
   // button presses it, because a naked file input is the ugliest control on the
   // web; the actual upload happens on Save, like every other field.

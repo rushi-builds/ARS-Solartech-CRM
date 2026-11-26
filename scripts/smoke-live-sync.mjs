@@ -498,6 +498,27 @@ try {
     if (gone.status === 200 && !gone.json?.user?.photo_at && after.status === 404) ok('removing it deletes the picture, not just the link');
     else bad('removing it deletes the picture, not just the link', `patch=${gone.status}, GET=${after.status}`);
   }
+
+  /* ── the palette, on the account ──────────────────────────────────────────
+     One column, but the point is that it is the account's and not a browser's:
+     the row is what a second machine reads. */
+  {
+    const dark = await call('PATCH', '/api/me', { theme: 'dark' });
+    if (dark.status === 200 && dark.json?.user?.theme === 'dark') ok('a person can choose the dark palette');
+    else bad('a person can choose the dark palette', `HTTP ${dark.status} ${JSON.stringify(dark.json).slice(0, 160)}`);
+
+    const snap = await call('GET', '/api/bootstrap');
+    if (snap.json?.me?.theme === 'dark') ok('and it is in the snapshot, so the next machine opens dark');
+    else bad('and it is in the snapshot, so the next machine opens dark', String(snap.json?.me?.theme));
+
+    const silly = await call('PATCH', '/api/me', { theme: 'purple' });
+    if (silly.status === 400) ok('a palette this app does not have is refused');
+    else bad('a palette this app does not have is refused', `HTTP ${silly.status}`);
+
+    const light = await call('PATCH', '/api/me', { theme: 'light' });
+    if (light.status === 200 && light.json?.user?.theme === 'light') ok('and it can be set back to light');
+    else bad('and it can be set back to light', `HTTP ${light.status}`);
+  }
 } catch (e) {
   bad('test harness', String(e?.message || e));
 } finally {

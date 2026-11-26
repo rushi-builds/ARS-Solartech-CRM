@@ -122,6 +122,11 @@ export const ALTERS: string[] = [
   // picture itself is deliberately not in the snapshot: a workspace with 40
   // people would put half a megabyte of photographs into every page load for
   // avatars most of those pages never draw.
+  // Which palette this person last chose. Null means light, which is the flat
+  // default this app has always opened with; the choice travels with the
+  // account so it follows them to the next machine instead of staying in one
+  // browser's localStorage.
+  `ALTER TABLE users ADD COLUMN theme TEXT`,
   `ALTER TABLE users ADD COLUMN photo TEXT`,
   `ALTER TABLE users ADD COLUMN photo_at TEXT`,
   // Not every request a person sends is for a role: switching their own mail
@@ -355,7 +360,7 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

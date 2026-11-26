@@ -34,6 +34,8 @@
     "smoke:my-account": "node scripts/smoke-my-account.mjs",
     "smoke:mail-pref": "node scripts/smoke-mail-pref.mjs",
     "smoke:avatar": "node scripts/smoke-avatar.mjs",
+    "smoke:theme-pref": "node scripts/smoke-theme-pref.mjs",
+    "smoke:team-cards": "node scripts/smoke-team-cards.mjs",
     "smoke:logo-responsive": "node scripts/smoke-logo-responsive.mjs",
     "smoke:snappy-save": "node scripts/smoke-snappy-save.mjs",
     "smoke:wrong-save": "node scripts/smoke-wrong-save.mjs",
