@@ -2680,7 +2680,8 @@ async function showCheckReport(res, id, entered = {}) {
   if (uploadBtn) {
     uploadBtn.addEventListener('click', () => {
       modal({
-        title: '⚠ Issues found',
+        title: 'Issues found',
+        icon: '<span class="warn-ico red">⚠</span>',
         sub: `${fails} problem${fails === 1 ? '' : 's'} in this file. Fix and re-check, or upload with the issues as they are?`,
         submit: 'Upload with issues',
         body: `<p class="sub-line" style="margin:0">Fixing first keeps the file clean. Uploading with issues keeps the file on the order but flags it for review.</p>`,
@@ -5274,6 +5275,7 @@ function modal(opts) {
   // only exit on a form that may be several fields long.
   host.innerHTML = `<div class="modal-backdrop" data-modal-close>
     <form class="modal ${opts.wide ? 'wide' : ''}" id="modalForm" autocomplete="off">
+      ${opts.icon ? `<div class="modal-icon">${opts.icon}</div>` : ''}
       <h3>${esc(opts.title)}</h3>
       <p class="modal-sub">${esc(opts.sub || '')}</p>
       ${opts.body}

@@ -960,8 +960,10 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .check-x:hover { background: var(--hover); color: var(--text); }
 .warn-box { display: flex; align-items: flex-start; gap: 12px; }
-.warn-ico { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
-  background: var(--warn-soft, rgba(245,158,11,.15)); color: var(--warn, #f59e0b); font-size: 18px; }
+.warn-ico { flex: none; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--warn-soft, rgba(245,158,11,.15)); color: var(--warn, #f59e0b); font-size: 24px; font-weight: 700; }
+.warn-ico.red { background: var(--bad-soft, rgba(239,68,68,.15)); color: var(--bad, #ef4444); font-size: 26px; }
+.modal-icon { display: flex; justify-content: center; margin-bottom: 4px; }
 .modal h3 { font-family: var(--display); font-size: 17px; font-weight: 600; letter-spacing: -0.03em; margin-bottom: 4px; }
 .modal .modal-sub { color: var(--text-3); font-size: 12px; margin-bottom: 18px; line-height: 1.5; }
 
