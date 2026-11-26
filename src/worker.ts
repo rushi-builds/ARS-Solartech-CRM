@@ -3588,8 +3588,8 @@ app.post('/api/attachments/:id/review', async (c) => {
       {
         error: 'not_ready',
         message: row.status === 'details_pending'
-          ? 'Weight aur grade pehle bharo — tab hi ye file accept ho sakti hai.'
-          : 'Is file me check fail hua hai — pehle wo theek karo, phir accept karo.',
+          ? 'Enter weight and grade first — the file can only be accepted after that.'
+          : 'This file failed its check — fix the issues first, then accept it.',
       },
       409,
     );

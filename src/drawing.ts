@@ -244,21 +244,21 @@ function materialChecks(opts: { weightKg: number | null; grade: string | null },
   const perPieceKg = weightKg && pieces ? weightKg / pieces : null;
 
   if (!weightKg) {
-    add('weight', 'fail', 'Weight (kg) nahi diya', 'Material planning ke liye weight zaroori hai.');
+    add('weight', 'fail', 'Weight (kg) not provided', 'Weight is required for material planning.');
   } else if (perPieceKg && (perPieceKg < 0.02 || perPieceKg > 400)) {
-    add('weight', 'fail', `Weight galat lagta hai — ${perPieceKg.toFixed(2)} kg per piece`,
-      `${weightKg} kg ÷ ${pieces} pieces. BOM ka qty aur weight mel khao.`);
+    add('weight', 'fail', `Weight looks incorrect — ${perPieceKg.toFixed(2)} kg per piece`,
+      `${weightKg} kg ÷ ${pieces} pieces. Reconcile the BOM quantity with the weight.`);
   } else {
     add('weight', 'pass',
       perPieceKg ? `${weightKg} kg — ${perPieceKg.toFixed(2)} kg per piece (${pieces} pieces)` : `${weightKg} kg`);
   }
 
   if (!opts.grade) {
-    add('grade', 'fail', 'Material grade nahi diya');
+    add('grade', 'fail', 'Material grade not provided');
   } else if (GRADES.includes(upper(opts.grade))) {
     add('grade', 'pass', `Grade ${opts.grade}`);
   } else {
-    add('grade', 'warn', `“${opts.grade}” naya grade hai`, 'Material master me add karke list update kar lo.');
+    add('grade', 'warn', `“${opts.grade}” is a new grade`, 'Add it to the material master and update the list.');
   }
   return out;
 }
@@ -280,7 +280,7 @@ function finish(checks: Check[], meta: DrawingMeta): DrawingReport {
  */
 export function checkAttachment(opts: { weightKg: number | null; grade: string | null }): DrawingReport {
   const checks = materialChecks(opts, 0);
-  checks.unshift({ id: 'kind', level: 'pass', title: 'Ye drawing PDF nahi hai — sirf weight aur grade check hue' });
+  checks.unshift({ id: 'kind', level: 'pass', title: 'This is not a drawing PDF — only weight and grade were checked' });
   return finish(checks, {
     pages: 1, sheet: '—', drawingNo: null, rev: null, title: null, client: null, sheetNo: null,
     scale: null, date: null, bom: [], pieces: 0, views: [], dims: 0, perPieceKg: null,
@@ -338,52 +338,52 @@ export function checkDrawing(
     // That is not a defect in the drawing — it only means the machine cannot
     // check this one, so the human check carries it. Saying "fail" here would
     // block every scanned drawing and teach the team to ignore the red.
-    add('text_layer', 'warn', 'Ye file machine padh nahi saka',
-      'Scanned/photo PDF lagta hai. CAD se export karo to poora check chalega; abhi human check zaroori hai.');
+    add('text_layer', 'warn', 'The machine could not read this file',
+      'This looks like a scanned or photographed PDF. Export from CAD to run the full check; a human check is required for now.');
     checks.push(...materialChecks(opts, 0));
     return finish(checks, { pages: pageCount, sheet: size, drawingNo: null, rev: null, title: null, client: null, sheetNo: null, scale: null, date: null, bom: [], pieces: 0, views: [], dims: 0, perPieceKg: null });
   }
-  add('text_layer', 'pass', 'Text mil gaya — drawing machine se padhi ja sakti hai');
+  add('text_layer', 'pass', 'Text found — the drawing can be read by the machine');
 
   if (pageCount === 2) {
-    add('pages', 'pass', '2 sheets — jaise SOP kehta hai');
+    add('pages', 'pass', '2 sheets — as the SOP requires');
   } else {
-    add('pages', 'warn', `${pageCount} sheet mili, 2 honi chahiye`,
-      pageCount === 1 ? 'BOM page ya views page missing lagta hai.' : 'Extra sheets — set poora hai ya nahi, dekh lo.');
+    add('pages', 'warn', `${pageCount} sheet(s) found, 2 expected`,
+      pageCount === 1 ? 'The BOM page or the views page appears to be missing.' : 'Extra sheets — check whether the set is complete.');
   }
 
   if (sizeClaim) {
     const claimed = upper(sizeClaim).replace(/[^A0-4]/g, '');
     if (claimed && /^A[0-4]$/.test(claimed) && claimed !== size) {
-      add('sheet_size', 'fail', 'Sheet size title block se match nahi',
-        `Title block me ${claimed}, par page asli me ${size} hai.`);
+      add('sheet_size', 'fail', 'Sheet size does not match the title block',
+        `Title block says ${claimed}, but the page is actually ${size}.`);
     } else {
-      add('sheet_size', 'pass', `Sheet size ${size} — title block se match`);
+      add('sheet_size', 'pass', `Sheet size ${size} — matches the title block`);
     }
   } else {
-    add('sheet_size', 'warn', 'Title block me SHEET SIZE khaali hai', `Page ${size} hai.`);
+    add('sheet_size', 'warn', 'SHEET SIZE is blank in the title block', `The page is ${size}.`);
   }
 
   /* ── title block ─────────────────────────────────────────────── */
   if (drawingNo) {
     add('drawing_no', 'pass', `Drawing no. ${drawingNo}`);
   } else {
-    add('drawing_no', 'fail', 'DRAWING NO. khaali hai', 'Bina number ka drawing track nahi ho sakta.');
+    add('drawing_no', 'fail', 'DRAWING NO. is blank', 'A drawing cannot be tracked without a number.');
   }
 
   if (sheetNo) {
     const m = /^(\d{1,3})\s*OF\s*(\d{1,3})$/i.exec(norm(sheetNo));
     if (!m) {
-      add('sheet_no', 'warn', `SHEET NO. samajh nahi aaya: “${sheetNo}”`);
+      add('sheet_no', 'warn', `Could not read SHEET NO.: “${sheetNo}”`);
     } else if (Number(m[1]) === 0 || Number(m[2]) === 0) {
-      add('sheet_no', 'fail', `SHEET NO. “${sheetNo}” hai`, 'Hona chahiye 01 OF 02 … 02 OF 02.');
+      add('sheet_no', 'fail', `SHEET NO. is “${sheetNo}”`, 'It should read 01 OF 02 … 02 OF 02.');
     } else if (Number(m[2]) !== pageCount) {
-      add('sheet_no', 'warn', `SHEET NO. “${sheetNo}”, par file me ${pageCount} sheet hain`);
+      add('sheet_no', 'warn', `SHEET NO. “${sheetNo}”, but the file has ${pageCount} sheet(s)`);
     } else {
       add('sheet_no', 'pass', `Sheet ${sheetNo}`);
     }
   } else {
-    add('sheet_no', 'fail', 'SHEET NO. khaali hai');
+    add('sheet_no', 'fail', 'SHEET NO. is blank');
   }
 
   // The revision history is its own little table, left of the title fields.
@@ -392,10 +392,10 @@ export function checkDrawing(
   );
   const top = hist.reduce((m, r) => (revRank(r) > revRank(m) ? r : m), hist[0] || null);
   if (!rev) {
-    add('rev', 'fail', 'REV. NO. khaali hai');
+    add('rev', 'fail', 'REV. NO. is blank');
   } else if (top && revRank(rev) < revRank(top)) {
-    add('rev', 'fail', `Title block ${rev}, par revision history ${top} tak gayi hai`,
-      'Latest revision hi title block me hona chahiye.');
+    add('rev', 'fail', `Title block shows ${rev}, but the revision history goes up to ${top}`,
+      'The title block should show the latest revision.');
   } else {
     add('rev', 'pass', `Revision ${rev}`);
   }
@@ -403,44 +403,44 @@ export function checkDrawing(
   if (title && tLast) {
     const t2 = field(tLast, 'DRAWING TITLE');
     if (t2 && upper(t2) !== upper(title)) {
-      add('title_match', 'fail', 'Dono sheet ka title alag hai', `Sheet 1: “${title}” · Sheet ${pageCount}: “${t2}”`);
+      add('title_match', 'fail', 'The two sheets have different titles', `Sheet 1: “${title}” · Sheet ${pageCount}: “${t2}”`);
     } else {
-      add('title_match', 'pass', 'Dono sheet ka title same hai');
+      add('title_match', 'pass', 'Both sheets have the same title');
     }
   }
 
-  if (!client) add('client', 'warn', 'CLIENT NAME khaali hai');
+  if (!client) add('client', 'warn', 'CLIENT NAME is blank');
   if (scale && /N\.?T\.?S/i.test(scale)) {
-    add('scale', 'warn', 'SCALE “N.T.S.” hai', 'Fabrication drawing me scale hona behtar hai.');
+    add('scale', 'warn', 'SCALE is “N.T.S.”', 'A fabrication drawing should carry a scale.');
   }
 
   /* ── BOM ─────────────────────────────────────────────────────── */
   if (!bom.rows.length) {
-    add('bom', 'fail', 'BOM table nahi mila (page 1)',
-      'Machine ko “ITEM NO. … QTY.” wali table nahi mili — BOM page 1 pe hona chahiye.');
+    add('bom', 'fail', 'BOM table not found (page 1)',
+      'The machine could not find an “ITEM NO. … QTY.” table — the BOM should be on page 1.');
   } else {
-    add('bom', 'pass', `BOM mila — ${bom.rows.length} line, ${pieces} pieces`);
+    add('bom', 'pass', `BOM found — ${bom.rows.length} line(s), ${pieces} pieces`);
     const nos = bom.rows.map((r) => r.no);
     const expected = Array.from({ length: nos.length }, (_, i) => i + 1);
     if (nos.join() !== expected.join()) {
-      add('bom_seq', 'fail', 'BOM ke item number sequential nahi', `Mile: ${nos.join(', ')}`);
+      add('bom_seq', 'fail', 'BOM item numbers are not sequential', `Found: ${nos.join(', ')}`);
     }
     if (bom.badQty.length) {
-      add('bom_qty', 'fail', 'Kuch line me qty 0/khaali hai', `Item ${bom.badQty.join(', ')}`);
+      add('bom_qty', 'fail', 'Some lines have a quantity of 0 or blank', `Item ${bom.badQty.join(', ')}`);
     }
     const vague = bom.rows.filter((r) => /^[-\s]*$/.test(r.desc) || !/[A-Z0-9]/i.test(r.desc));
     const noSection = bom.rows.filter((r) => !/THK|X\d|L-\d|SHS|CS\s|PLATE|CLAMP|BOLT|NUT|WASHER|CHANNEL|ANGLE/i.test(r.desc));
     if (vague.length) {
-      add('bom_desc', 'warn', 'Kuch line ka description khaali hai', `Item ${vague.map((r) => r.no).join(', ')}`);
+      add('bom_desc', 'warn', 'Some lines have a blank description', `Item ${vague.map((r) => r.no).join(', ')}`);
     } else if (noSection.length) {
-      add('bom_desc', 'warn', 'Kuch material ka size/THK nahi likha',
-        `Item ${noSection.map((r) => `${r.no} (${r.desc})`).join(', ')} — purchase ko size chahiye.`);
+      add('bom_desc', 'warn', 'Some materials have no size/THK specified',
+        `Item ${noSection.map((r) => `${r.no} (${r.desc})`).join(', ')} — purchasing needs the size.`);
     } else {
-      add('bom_desc', 'pass', 'Har BOM line me material ka size/THK hai');
+      add('bom_desc', 'pass', 'Every BOM line has a material size/THK');
     }
     const dupeRows = bom.dupes;
     if (dupeRows.length) {
-      add('bom_dupes', 'warn', 'Ek hi material kai lines me bata hua hai',
+      add('bom_dupes', 'warn', 'The same material appears across multiple lines',
         dupeRows.map((g) => `item ${g.map((r) => r.no).join(', ')} → ${g[0].desc} (total ${g.reduce((n, r) => n + r.qty, 0)})`).join(' · '));
     }
   }
@@ -451,26 +451,26 @@ export function checkDrawing(
     const iso = !views.includes('ISOMETRIC') && !views.includes('ISO');
     if (need.length) {
       add('views', 'fail', `View missing: ${need.map((v) => v + ' VIEW').join(', ')}`,
-        `Mile: ${views.join(', ')}`);
+        `Found: ${views.join(', ')}`);
     } else if (iso) {
-      add('views', 'warn', 'ISOMETRIC VIEW ka label nahi mila', `Mile: ${views.join(', ')}`);
+      add('views', 'warn', 'ISOMETRIC VIEW label not found', `Found: ${views.join(', ')}`);
     } else {
       add('views', 'pass', `Views: ${views.join(', ')}`);
     }
   } else if (pages.length > 1) {
-    add('views', 'fail', 'Kisi bhi page pe FRONT/SIDE/TOP VIEW label nahi mila');
+    add('views', 'fail', 'No FRONT/SIDE/TOP VIEW label found on any page');
   }
 
   if (pages.length > 1) {
-    if (dims >= 6) add('dims', 'pass', `${dims} dimensions views page pe`);
-    else add('dims', 'warn', `Sirf ${dims} dimension mile views page pe`, 'Dimensions adhoore lag rahe hain.');
+    if (dims >= 6) add('dims', 'pass', `${dims} dimensions on the views page`);
+    else add('dims', 'warn', `Only ${dims} dimension(s) found on the views page`, 'The dimensions appear incomplete.');
   }
 
   const units = pages.some((p) => /dimensions?\s+are\s+in\s+mm/i.test(p.items.map((i) => i.t).join(' ')));
-  if (!units) add('units', 'warn', '“All dimensions are in mm” note nahi mila');
+  if (!units) add('units', 'warn', '“All dimensions are in mm” note not found');
 
   const stds = [...new Set((pages[0]?.items.map((i) => i.t).join(' ') || '').match(/IS\s?\d{3,4}/g) || [])];
-  if (!stds.length) add('standards', 'warn', 'General notes me IS standard reference nahi mila');
+  if (!stds.length) add('standards', 'warn', 'No IS standard reference found in the general notes');
 
   /* ── what only the designer knows ────────────────────────────── */
   checks.push(...materialChecks(opts, pieces));

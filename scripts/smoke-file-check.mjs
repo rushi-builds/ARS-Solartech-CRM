@@ -163,9 +163,9 @@ const d = w.document;
 
 const report = {
   checks: [
-    { id: 'drawing_no', level: 'fail', title: 'DRAWING NO. khaali hai', detail: 'Bina number ka drawing track nahi ho sakta.' },
-    { id: 'scale', level: 'warn', title: 'SCALE “N.T.S.” hai', detail: 'Fabrication drawing me scale hona behtar hai.' },
-    { id: 'bom', level: 'pass', title: 'BOM mila — 18 line, 381 pieces' },
+    { id: 'drawing_no', level: 'fail', title: 'DRAWING NO. is blank', detail: 'A drawing cannot be tracked without a number.' },
+    { id: 'scale', level: 'warn', title: 'SCALE is “N.T.S.”', detail: 'A fabrication drawing should carry a scale.' },
+    { id: 'bom', level: 'pass', title: 'BOM found — 18 line(s), 381 pieces' },
   ],
   fails: 1, warns: 1, passes: 1,
   meta: { pieces: 381, perPieceKg: 3.25 },
@@ -190,8 +190,8 @@ ok(/data-act="file-ok"/.test(markup), 'a person who may check the file gets a bu
 ok(!/data-act="file-ok"[^]*data-act="file-ok"[^]*old-plan/.test(markup.replace(/data-act="file-ok"/g, 'OK')), 'no stray check buttons');
 ok((markup.match(/data-act="file-ok"/g) || []).length === 2, 'exactly the two rows this person may call have the button');
 ok(/Check failed — 1/.test(markup), 'a failed check is counted on the row');
-ok(/DRAWING NO. khaali hai/.test(markup), 'and the report lists the problem');
-ok(/SCALE “N.T.S.” hai/.test(markup), 'warnings are listed too');
+ok(/DRAWING NO. is blank/.test(markup), 'and the report lists the problem');
+ok(/SCALE is “N.T.S.”/.test(markup), 'warnings are listed too');
 ok(/Fill weight & grade/.test(markup), 'the uploader gets a button to finish the paperwork');
 ok(!/data-act="file-ok"[^>]*data-id="f4"/.test(markup), 'a failed file cannot be accepted');
 
@@ -281,12 +281,12 @@ ok(/Details pending/.test(host.innerHTML), 'the kept file asks for the weight an
 const states = [...d.querySelectorAll('.check-step')].map((x) => x.dataset.state);
 ok(states.length === 4 && states.every((x) => x === 'done'), 'every line ends on a tick', states.join(','));
 ok(/100%/.test(d.querySelector('[data-check-pct]')?.textContent || ''), 'the ring is full');
-ok(/File upload ho gayi/.test(d.querySelector('[data-check-sum]')?.textContent || ''),
+ok(/File uploaded/.test(d.querySelector('[data-check-sum]')?.textContent || ''),
   'and the panel says the file is in');
 await sleep(2200); // the panel hands over to the weight/grade box on its own
 
 /* the file is uploaded first, then the details, then the check */
-console.log('\nfile upload hoti hai, phir weight/grade, phir check');
+console.log('\nthe file uploads, then weight/grade, then the check runs');
 const form = d.querySelector('#modalForm');
 ok(!!form, 'the weight/grade box opened after the upload');
 const wIn = form && form.querySelector('input[name="weightKg"]');
