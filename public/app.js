@@ -1994,13 +1994,13 @@ function fileState(f) {
     };
   }
   if (s === 'details_pending') {
-    return { tone: 'amber', label: 'Details pending', line: 'Weight aur grade bharo — phir drawing check chalega' };
+    return { tone: 'amber', label: 'Details pending', line: 'Enter weight and material grade — the drawing check will then run' };
   }
   if (s === 'check_failed') {
     return {
       tone: 'red',
       label: `Check failed${f.check_fails ? ' — ' + f.check_fails : ''}`,
-      line: 'Neeche report dekho, theek karke dobara upload karo',
+      line: 'See the report below, fix the issues and upload again',
     };
   }
   return {
@@ -2103,8 +2103,8 @@ function openFileDetails(orderId, att, file, analysis) {
   const id = att && att.id;
   const held = file || FILES_HELD.get(id) || null;
   modal({
-    title: 'Weight aur grade bharo',
-    sub: 'File upload ho gayi hai. Ye do cheezein designer ke paas hoti hain — iske baad system poora drawing check chalayega.',
+    title: 'Enter weight and grade',
+    sub: 'The file has been uploaded. These two values come from the designer — the system will then run the full drawing check.',
     submit: 'Verify & upload',
     body: `
       <input type="hidden" name="id" value="${esc(id)}" />
@@ -2122,9 +2122,9 @@ function openFileDetails(orderId, att, file, analysis) {
         <label class="field"><span>Revision</span>
           <input name="rev" value="${esc((att && att.rev) || '')}" placeholder="R1" /></label>
       </div>
-      ${held ? '' : `<label class="field"><span>PDF dobara chuno (sirf check ke liye)</span>
+      ${held ? '' : `<label class="field"><span>Choose the PDF again (for verification only)</span>
         <input type="file" name="pdf" accept=".pdf" /></label>`}
-      <p class="fine">Check ke baad report save hoti hai aur next team ko wahi dikhti hai.</p>`,
+      <p class="fine">After the check the report is saved and shown to the next team.</p>`,
     onSubmit: async (data, form) => {
       const btn = form.querySelector('button[type="submit"]');
       let pages = analysis || null;
@@ -2416,15 +2416,15 @@ async function runCheckSteps(panel, steps, opts = {}) {
 async function uploadWithChecks(orderId, file) {
   const kind = (String(file.type || '').split('/')[1] || 'file').toUpperCase();
   const panel = openCheckPanel({
-    title: 'File check ho rahi hai',
-    sub: 'Har cheez alag se verify hoti hai — kuch bhi skip nahi hota.',
+    title: 'Checking the file',
+    sub: 'Every aspect is verified separately — nothing is skipped.',
     name: file.name,
     meta: `${kind} · ${fmtBytes(file.size)}`,
     steps: [
-      { id: 'name', label: 'Naam aur size padha' },
-      { id: 'bytes', label: 'Bytes check, phir save' },
-      { id: 'pages', label: 'PDF ke pages padhe' },
-      { id: 'ready', label: 'File order par taiyaar' },
+      { id: 'name', label: 'Name and size read' },
+      { id: 'bytes', label: 'Bytes verified, then saved' },
+      { id: 'pages', label: 'PDF pages read' },
+      { id: 'ready', label: 'File ready on the order' },
     ],
   });
   let att = null;
@@ -2433,7 +2433,7 @@ async function uploadWithChecks(orderId, file) {
     {
       id: 'name', dwell: 800,
       run: () => {
-        if (!file.size) throw new Error('File khaali hai — 0 bytes');
+        if (!file.size) throw new Error('File is empty — 0 bytes');
         return `${file.name} · ${fmtBytes(file.size)}`;
       },
     },
@@ -2444,19 +2444,19 @@ async function uploadWithChecks(orderId, file) {
         const id = body && body.id;
         att = ((body && body.attachments) || []).find((a) => a.id === id) || { id };
         if (id) FILES_HELD.set(id, file);
-        return `${att.mime || 'file'} — bytes naam se match hue`;
+        return `${att.mime || 'file'} — bytes match the name`;
       },
     },
     {
       id: 'pages', dwell: 1300,
       run: async () => {
         analysis = await readDrawing(file);
-        if (!analysis || !analysis.length) return 'PDF nahi hai — reading skip';
+        if (!analysis || !analysis.length) return 'Not a PDF — reading skipped';
         const items = analysis.reduce((n, pg) => n + pg.items.length, 0);
         return `${analysis.length} page, ${items} text items`;
       },
     },
-    { id: 'ready', dwell: 700, run: () => `Order ${orderId} par save` },
+    { id: 'ready', dwell: 700, run: () => `Saved on order ${orderId}` },
   ]);
 
   if (failed) {
@@ -2469,7 +2469,7 @@ async function uploadWithChecks(orderId, file) {
 
   panel.pct(100);
   panel.tone('ok');
-  panel.summary('<b>File upload ho gayi</b><small>Ab weight aur grade — uske baad poora drawing check chalega.</small>');
+  panel.summary('<b>File uploaded</b><small>Next: weight and grade — then the full drawing check runs.</small>');
   let went = false;
   const next = () => {
     if (went) return;
@@ -2477,7 +2477,7 @@ async function uploadWithChecks(orderId, file) {
     panel.close();
     openFileDetails(orderId, att, file, analysis);
   };
-  const f = panel.foot('<button type="button" class="btn primary" data-check-next>Aage: weight aur grade</button>');
+  const f = panel.foot('<button type="button" class="btn primary" data-check-next>Next: weight and grade</button>');
   const b = f && f.querySelector('[data-check-next]');
   if (b) b.addEventListener('click', next);
   setTimeout(next, 1500);
@@ -2504,8 +2504,8 @@ async function showCheckReport(res, id, entered = {}) {
   ].filter(Boolean).join(' · ');
 
   const panel = openCheckPanel({
-    title: 'Drawing verify ho rahi hai',
-    sub: 'Server ne file padhi — ab har check ek-ek karke khul raha hai.',
+    title: 'Verifying the drawing',
+    sub: 'The server has read the file — each check now opens one by one.',
     name: row.filename || 'file',
     meta,
     steps: checks.length
@@ -2515,7 +2515,7 @@ async function showCheckReport(res, id, entered = {}) {
 
   const steps = checks.length
     ? checks.map((c, i) => ({ id: 'c' + i, dwell: 600, run: () => ({ state: stateFor(c.level), detail: c.detail || '' }) }))
-    : [{ id: 'c0', dwell: 500, run: () => ({ state: 'warn', detail: 'Report khaali aayi' }) }];
+    : [{ id: 'c0', dwell: 500, run: () => ({ state: 'warn', detail: 'The report came back empty' }) }];
 
   await runCheckSteps(panel, steps, { stopOnFail: false });
 
@@ -2526,8 +2526,8 @@ async function showCheckReport(res, id, entered = {}) {
   panel.pct(100);
   panel.tone(bad ? 'bad' : 'ok');
   if (bad) {
-    panel.summary(`<b>${fails} problem${fails === 1 ? '' : 's'} mile</b>
-      <small>Upar red line dekho — theek karke dobara bhejo.</small>`);
+    panel.summary(`<b>${fails} problem${fails === 1 ? '' : 's'} found</b>
+      <small>See the red lines above — fix them and upload again.</small>`);
   } else {
     panel.summary(`<b>Uploaded successfully</b>
       <small>${passes} check${passes === 1 ? '' : 's'} pass${warns ? `, ${warns} warning` : ''}${meta ? ' · ' + esc(meta) : ''}</small>`);
