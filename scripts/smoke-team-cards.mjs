@@ -99,7 +99,10 @@ console.log('Settings: the team is a summary, not a second directory');
   const doc = window.document;
   const view = doc.querySelector('#view').textContent;
 
-  ok(/4 people in 4 departments/.test(view), 'the count is in the heading', (view.match(/\d+ people in [^.]*/) || [''])[0]);
+  // Five humans: four with an account and one store contact without one.
+  ok(/5 people in 4 departments/.test(view), 'the count is in the heading, and it counts people, not logins', (view.match(/\d+ people in [^.]*/) || [''])[0]);
+  // Three can sign in (one account is disabled), one is a contact with no login.
+  ok(/3 with an account · 1 contact without one/.test(view), 'while the hint says who can sign in', (view.match(/\d+ with an account[^<]*/) || [''])[0]);
   ok(!/Department team/.test(view), 'the old every-person listing is gone');
   const deptRows = doc.querySelectorAll('.dept-row');
   ok(deptRows.length === 4, 'one line per department', String(deptRows.length));

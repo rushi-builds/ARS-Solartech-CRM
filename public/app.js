@@ -4730,11 +4730,10 @@ function myMailRow() {
       ? `<small class="me-mail-why">Off${when ? ' since ' + esc(when) : ''}${m.note ? ' · ' + esc(m.note) : ''}${
           m.pending ? ' · an admin has been told' : m.last && m.last.status === 'approved' ? ' · an admin agreed' : ''
         }</small>`
-      : m.last && m.last.status === 'denied'
+      : (m.last && m.last.status === 'denied' && m.last.kind === 'mail')
+          || (m.last && m.last.status === 'approved' && m.last.kind === 'mail-on')
         ? `<small class="me-mail-why">An admin switched it back on${m.last.decision_note ? ' — ' + esc(m.last.decision_note) : ''}</small>`
-        : m.last && m.last.status === 'approved'
-          ? '<small class="me-mail-why">An admin switched it back on</small>'
-          : '';
+        : '';
   const title = m.off
     ? (m.adminMuted ? 'Ask an admin to switch it back on' : 'Turn email back on')
     : 'Turn email off — an admin is told';
@@ -4746,7 +4745,7 @@ function myMailRow() {
             ${tail}
           </div>
           <label class="switch small" title="${title}">
-            <input type="checkbox" data-mail-self ${m.off ? '' : 'checked'} />
+            <input type="checkbox" data-mail-self aria-label="Work email" ${m.off ? '' : 'checked'} />
             <span class="switch-track"><span class="switch-dot"></span></span>
           </label>
         </div>`;
@@ -5071,6 +5070,10 @@ function teamSummaryCard(roster) {
   const depts = (S.d.meta.depts || []);
   const accounts = users.filter((u) => u.active).length;
   const contacts = roster.filter((p) => p && !p.account).length;
+  // People, not accounts: a department contact with no login is still somebody
+  // the plant counts. The heading says how many humans, the hint says how many
+  // of them can sign in.
+  const people = users.length + contacts;
   const peopleIn = (d) => roster.filter((p) => p && String(p.dept || '') === String(d));
   const row = (d) => {
     const people = peopleIn(d);
@@ -5091,11 +5094,11 @@ function teamSummaryCard(roster) {
             <span class="head-ico grey">${icon('users')}</span>
             <div>
               <p class="h-eyebrow">Team</p>
-              <h3>${users.length} ${users.length === 1 ? 'person' : 'people'} in ${depts.length} ${depts.length === 1 ? 'department' : 'departments'}</h3>
+              <h3>${people} ${people === 1 ? 'person' : 'people'} in ${depts.length} ${depts.length === 1 ? 'department' : 'departments'}</h3>
             </div>
           </div>
           <div class="inline">
-            <span class="hint">${accounts} active account${accounts === 1 ? '' : 's'}${contacts ? ` · ${contacts} department contact${contacts === 1 ? '' : 's'}` : ''}</span>
+            <span class="hint">${accounts} with an account${contacts ? ` · ${contacts} contact${contacts === 1 ? '' : 's'} without one` : ''}</span>
             <a class="btn small" href="#/users">Users &amp; roles</a>
           </div>
         </div>
