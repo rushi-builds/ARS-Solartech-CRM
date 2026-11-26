@@ -151,8 +151,16 @@ npx wrangler secret put NOTIFY_FROM      # ARS Solartech <alerts@arssolartech.in
 npx wrangler secret put REPLY_TO         # an inbox a human actually reads
 ```
 
-Then in the app: **Settings → Morning briefing → From address** →
+Then in the app: **Settings → Email & AI Dispatch → From address** →
 `alerts@arssolartech.in` → Save.
+
+**Forgotten passwords use the same mailbox.** The sign-in screen's "Forgot your
+password?" mails a six-digit code that is valid for ten minutes and can be used
+once; using it signs every device out. It needs `RESEND_API_KEY` **and** the
+Email channel switched on — with either missing, the screen says "ask an admin
+to reset it" instead of sending a code that can never arrive. Codes are stored
+hashed, so nobody can read one out of the database, and asking for one never
+reveals whether an address has an account.
 
 **Verify:**
 

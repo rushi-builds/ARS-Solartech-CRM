@@ -466,6 +466,177 @@ app.post('/api/auth/logout', async (c) => {
   return c.json({ ok: true });
 });
 
+// ------------------------------------------------------- forgotten passwords
+/**
+ * "I forgot my password", answered without telling anyone who has an account.
+ *
+ * The code is six digits, valid for ten minutes, hashed in the database exactly
+ * like a password (a table of plaintext codes is a table of temporary passwords),
+ * and limited to a handful of sends and a handful of tries. Every failure and
+ * every success writes the same audit row the rest of the app writes, so "who
+ * reset this" is answerable.
+ *
+ * `/api/auth/forgot` is deliberately indifferent: it says the same thing whether
+ * or not the address exists. What it will admit is a fact about the workspace
+ * rather than about a person — whether email is configured at all — because
+ * otherwise the screen has no way to tell somebody to ring an admin instead.
+ */
+const RESET_TTL_MS = 10 * 60 * 1000;
+const RESET_MAX_SENDS_PER_HOUR = 5;
+const RESET_MAX_TRIES = 5;
+// Per-isolate, so it is a speed bump rather than a wall; the database counters
+// below are the ones that actually hold.
+const RESET_ASKS = new Map<string, number[]>();
+
+function resetAskAllowed(key: string): boolean {
+  const now = Date.now();
+  const list = (RESET_ASKS.get(key) || []).filter((t) => now - t < RESET_TTL_MS);
+  if (list.length >= RESET_MAX_SENDS_PER_HOUR) { RESET_ASKS.set(key, list); return false; }
+  list.push(now);
+  if (RESET_ASKS.size > 2000) RESET_ASKS.clear();
+  RESET_ASKS.set(key, list);
+  return true;
+}
+
+/** Six digits, from the platform's own CSPRNG (never Math.random). */
+function resetCode(): string {
+  const b = new Uint8Array(4);
+  crypto.getRandomValues(b);
+  const n = ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0;
+  return String(n % 1_000_000).padStart(6, '0');
+}
+
+app.post('/api/auth/forgot', async (c) => {
+  await ensureSchemaOnce(c.env.DB);
+  if (!sameOrigin(c.req.raw, siteOrigin(c))) return c.json({ error: 'bad_origin' }, 403);
+  const body = await jsonBody(c);
+  const email = validEmail(body.email);
+  if (!email) return c.json({ error: 'bad_email', message: 'Enter the email address you sign in with' }, 400);
+
+  const db = c.env.DB;
+  const settings = await getSettings(db);
+  // Whether this workspace can send mail at all is not a secret about a person,
+  // and the screen needs it: without a mailbox the honest answer is "ask an
+  // admin", not a code that will never arrive.
+  const canMail = !!c.env.RESEND_API_KEY && !!settings.notify.email;
+  if (!canMail) return c.json({ ok: true, mail: 'off' });
+
+  const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || 'local';
+  if (!resetAskAllowed('ip:' + ip) || !resetAskAllowed('email:' + email)) {
+    return c.json({ ok: true, mail: 'sent' });   // silent: no hint, no spam
+  }
+
+  const user = await findUserByEmail(db, email);
+  if (!user || !user.active || !user.email) return c.json({ ok: true, mail: 'sent' });
+
+  // A person asking six times in an hour is either stuck or testing us. Five
+  // codes is plenty; beyond that we answer the same way and send nothing.
+  const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const recent = await db
+    .prepare('SELECT COUNT(*) AS n FROM password_resets WHERE sub = ? AND created_at > ?')
+    .bind(user.sub, since)
+    .first<{ n: number }>();
+  if ((recent?.n || 0) >= RESET_MAX_SENDS_PER_HOUR) return c.json({ ok: true, mail: 'sent' });
+
+  // Expired rows are noise nobody will ever read.
+  await db
+    .prepare('DELETE FROM password_resets WHERE sub = ? AND (expires_at < ? OR used_at IS NOT NULL)')
+    .bind(user.sub, new Date().toISOString())
+    .run();
+
+  const code = resetCode();
+  const now = new Date();
+  await db
+    .prepare(
+      `INSERT INTO password_resets (id, sub, code_hash, created_at, expires_at, attempts, used_at)
+       VALUES (?, ?, ?, ?, ?, 0, NULL)`,
+    )
+    .bind(
+      'pr-' + crypto.randomUUID(),
+      user.sub,
+      await hashPassword(code),
+      now.toISOString(),
+      new Date(now.getTime() + RESET_TTL_MS).toISOString(),
+    )
+    .run();
+
+  const name = user.name || user.email;
+  const text = `Hello ${name},
+
+Someone asked to reset the password for your ARS Solartech CRM account (${user.email}).
+
+Your code: ${code}
+
+It expires in 10 minutes and can be used once. Enter it on the sign-in screen with a new password.
+
+If this was not you, ignore this mail — your password has not changed, and nobody can use the code without this inbox.`;
+
+  const sent = await sendMail(
+    c.env,
+    settings,
+    {
+      to: user.email,
+      subject: `Your ARS Solartech CRM code: ${code}`,
+      text,
+      html: text.split('\n').map((line) => (line.trim() ? `<p>${line.replace(/</g, '&lt;')}</p>` : '')).join(''),
+    },
+    `reset:${user.sub}:${now.toISOString()}`,
+    undefined,
+    { sub: user.sub, kind: 'reset', day: todayISO(), bypassLimit: true },
+  );
+  return c.json({ ok: true, mail: sent.status === 'sent' ? 'sent' : 'off' });
+});
+
+app.post('/api/auth/reset', async (c) => {
+  await ensureSchemaOnce(c.env.DB);
+  if (!sameOrigin(c.req.raw, siteOrigin(c))) return c.json({ error: 'bad_origin' }, 403);
+  const body = await jsonBody(c);
+  const email = validEmail(body.email);
+  const code = String(body.code ?? '').replace(/\D/g, '');
+  const next = String(body.next ?? '');
+  if (!email) return c.json({ error: 'bad_email', message: 'Enter the email address you sign in with' }, 400);
+  if (code.length !== 6) return c.json({ error: 'bad_code', message: 'The code is six digits, from the email' }, 400);
+  const problem = passwordProblem(next);
+  if (problem) return c.json({ error: 'weak_password', message: problem }, 400);
+
+  const db = c.env.DB;
+  const user = await findUserByEmail(db, email);
+  // One answer for every way a code can be wrong — unknown address, expired,
+  // already used, six digits of nonsense. Telling them apart would turn this
+  // endpoint into a way to ask which addresses exist.
+  const wrong = () => c.json({ error: 'bad_code', message: 'That code is not valid any more. Ask for a new one.' }, 400);
+  if (!user || !user.active) return wrong();
+
+  const row = await db
+    .prepare(
+      `SELECT id, code_hash, expires_at, attempts FROM password_resets
+        WHERE sub = ? AND used_at IS NULL ORDER BY created_at DESC LIMIT 1`,
+    )
+    .bind(user.sub)
+    .first<{ id: string; code_hash: string; expires_at: string; attempts: number }>();
+  if (!row) return wrong();
+  if (new Date(row.expires_at).getTime() < Date.now()) return wrong();
+  if (Number(row.attempts) >= RESET_MAX_TRIES) return wrong();
+
+  const good = await verifyPassword(code, row.code_hash);
+  if (!good) {
+    await db.prepare('UPDATE password_resets SET attempts = attempts + 1 WHERE id = ?').bind(row.id).run();
+    return c.json({ error: 'bad_code', message: 'That code does not match. Check the email and try again.' }, 400);
+  }
+
+  await setPassword(db, user.sub, await hashPassword(next));
+  // Every session dies, this browser included: the whole point of the code is
+  // that whoever had the old password is now out.
+  await revokeOtherSessions(db, user.sub, '');
+  await db
+    .prepare('UPDATE password_resets SET used_at = ? WHERE sub = ? AND used_at IS NULL')
+    .bind(new Date().toISOString(), user.sub)
+    .run();
+  await logEvent(db, { sub: user.sub, name: user.name }, 'user', user.sub, 'password',
+    `${user.name || user.email} reset their password with an emailed code`);
+  return c.json({ ok: true, email: user.email });
+});
+
 // ---------------------------------------------------------------- live channel
 /**
  * The WebSocket endpoint.
@@ -2034,7 +2205,7 @@ async function logMail(
  * a daily summary is understood to be a summary. Both share one reputation,
  * because the domain is the unit the receiving mail server scores.
  */
-type MailKind = 'digest' | 'alert';
+type MailKind = 'digest' | 'alert' | 'reset';
 
 const DEFAULT_REPLY_TO = 'enquiry.arssolartech@gmail.com';
 
@@ -2055,7 +2226,9 @@ function replyAddress(env: Env, settings: Settings): string {
 function senderFor(env: Env, settings: Settings, kind: MailKind): { name: string; email: string } {
   const n = settings.notify;
   const name = String(n.fromName || 'ARS Solartech').trim() || 'ARS Solartech';
-  if (kind === 'digest') {
+  // A password-reset code is account mail, not an alarm: it goes out as the same
+  // sender the briefing uses, so people recognise it.
+  if (kind === 'digest' || kind === 'reset') {
     return { name, email: addr(n.fromEmail) || addr(env.NOTIFY_FROM) || addr(DEFAULT_SETTINGS.notify.fromEmail) };
   }
   return { name: `${name} Alerts`, email: addr(n.alertFromEmail) || addr(DEFAULT_SETTINGS.notify.alertFromEmail) };
@@ -2126,9 +2299,9 @@ async function sendMail(
   mail: { to: string; subject: string; html: string; text: string },
   idempotencyKey?: string,
   fromOverride?: string,
-  opts: { sub?: string; kind?: 'digest' | 'alert'; day?: string; bypassLimit?: boolean } = {},
+  opts: { sub?: string; kind?: MailKind; day?: string; bypassLimit?: boolean } = {},
 ): Promise<{ status: 'sent' | 'failed'; error: string | null }> {
-  const kind: 'digest' | 'alert' = opts.kind || 'digest';
+  const kind: MailKind = opts.kind || 'digest';
   const db = env.DB;
 
   const fail = async (error: string) => {

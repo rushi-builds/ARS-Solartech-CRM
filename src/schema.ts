@@ -255,6 +255,20 @@ export const ALTERS: string[] = [
   // (sub, day, kind), so it can only ever hold one digest row and many urgent
   // rows with distinct kinds; counting them is a scan. This is the cheap
   // counter the daily ceiling reads, and the ceiling is checked on every send.
+  // One row per "I forgot my password" email. The code is stored the same way a
+  // password is — hashed — because a table full of plaintext codes is a table
+  // full of temporary passwords, and an operator reading the database should not
+  // be able to sign in as anyone.
+  `CREATE TABLE IF NOT EXISTS password_resets (
+    id TEXT PRIMARY KEY,
+    sub TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    used_at TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_password_resets_sub ON password_resets(sub, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS mail_counters (
     sub TEXT NOT NULL,
     day TEXT NOT NULL,
@@ -322,7 +336,7 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
