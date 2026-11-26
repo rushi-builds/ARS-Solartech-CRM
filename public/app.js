@@ -2411,7 +2411,9 @@ function openCheckPanel(opts) {
   const pctEl = host.querySelector('[data-check-pct]');
   const ring = host.querySelector('.ring-fg');
   const xBtn = host.querySelector('[data-check-x]');
+  const backdrop = host.querySelector('.modal-backdrop');
   if (xBtn) xBtn.addEventListener('click', () => closeModal());
+  if (backdrop) backdrop.addEventListener('click', (ev) => { if (ev.target === backdrop) closeModal(); });
   const hero = host.querySelector('.check-hero');
   const shell = host.querySelector('.check-panel');
   if (ring) {
@@ -2642,7 +2644,7 @@ async function showCheckReport(res, id, entered = {}) {
         title: 'Issues found',
         sub: `${fails} problem${fails === 1 ? '' : 's'} in this file. Fix and re-check, or upload with the issues as they are?`,
         submit: 'Upload with issues',
-        body: `<p class="sub-line" style="margin:0">Fixing first keeps the file clean. Uploading with issues keeps the file on the order but flags it for review.</p>`,
+        body: `<div class="warn-box"><span class="warn-ico">⚠</span><div><p class="sub-line" style="margin:0">Fixing first keeps the file clean. Uploading with issues keeps the file on the order but flags it for review.</p></div></div>`,
         async onSubmit() {
           closeModal();
           panel.close();

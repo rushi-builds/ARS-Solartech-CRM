@@ -920,11 +920,18 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .check-panel { position: relative; padding-top: 28px; }
 .check-x {
-  position: absolute; top: 10px; right: 12px; width: 30px; height: 30px;
+  position: sticky;
+  top: 8px;
+  margin-left: auto;
+  z-index: 2;
+  width: 30px; height: 30px;
   border: 0; border-radius: 8px; background: none; color: var(--text-3);
   font-size: 18px; line-height: 1; cursor: pointer; display: grid; place-items: center;
 }
 .check-x:hover { background: var(--hover); color: var(--text); }
+.warn-box { display: flex; align-items: flex-start; gap: 12px; }
+.warn-ico { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--warn-soft, rgba(245,158,11,.15)); color: var(--warn, #f59e0b); font-size: 18px; }
 .modal h3 { font-family: var(--display); font-size: 17px; font-weight: 600; letter-spacing: -0.03em; margin-bottom: 4px; }
 .modal .modal-sub { color: var(--text-3); font-size: 12px; margin-bottom: 18px; line-height: 1.5; }
 
