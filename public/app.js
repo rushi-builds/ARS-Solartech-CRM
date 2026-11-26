@@ -2310,6 +2310,7 @@ function openFileDetails(orderId, att, file, analysis) {
     title: 'Enter weight and grade',
     sub: 'The file has been uploaded. These two values come from the designer — the system will then run the full drawing check.',
     submit: 'Verify & upload',
+    backdropClose: false,
     body: `
       <input type="hidden" name="id" value="${esc(id)}" />
       <input type="hidden" name="order" value="${esc(orderId)}" />
@@ -5422,7 +5423,7 @@ function modal(opts) {
   // data-modal-close on the backdrop: clicking outside a dialog is the first
   // thing a pointer user tries, and it did nothing here — leaving Cancel as the
   // only exit on a form that may be several fields long.
-  host.innerHTML = `<div class="modal-backdrop" data-modal-close>
+  host.innerHTML = `<div class="modal-backdrop" ${opts.backdropClose === false ? '' : 'data-modal-close'}>
     <form class="modal ${opts.wide ? 'wide' : ''}" id="modalForm" autocomplete="off">
       ${opts.icon ? `<div class="modal-icon">${opts.icon}</div>` : ''}
       <h3>${esc(opts.title)}</h3>
