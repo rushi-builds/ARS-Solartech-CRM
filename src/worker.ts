@@ -3588,7 +3588,7 @@ app.post('/api/attachments/:id/verify', async (c) => {
     weightKg,
     grade,
     drawingNo: str(body.drawingNo, 60) || report.meta.drawingNo,
-    rev: str(body.rev, 12) || report.meta.rev,
+    rev: str(body.rev, 40) || report.meta.rev,
     checkJson: JSON.stringify(report),
     fails: report.fails,
     warns: report.warns,

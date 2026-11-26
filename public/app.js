@@ -2098,6 +2098,7 @@ async function readDrawing(file) {
 const FILES_HELD = new Map();
 
 const GRADES = ['E250', 'E350', 'E410', 'MS', 'IS 2062', 'SS304', 'SS316', 'SS202', 'GI', 'ALUMINIUM', 'AL', 'CU', 'HDG'];
+const STATUSES = ['Draft', 'In review', 'All OK', 'Needs revision', 'Final', 'Approved'];
 
 /**
  * The step between "uploaded" and "verified".
@@ -2127,8 +2128,14 @@ function openFileDetails(orderId, att, file, analysis) {
           <datalist id="gradeList">${GRADES.map((g) => `<option value="${esc(g)}"></option>`).join('')}</datalist></label>
         <label class="field"><span>Drawing no.</span>
           <input name="drawingNo" value="${esc((att && att.drawing_no) || '')}" placeholder="ARS-…" /></label>
-        <label class="field"><span>Revision (drawing version, e.g. R1)</span>
-          <input name="rev" value="${esc((att && att.rev) || '')}" placeholder="R1" /></label>
+        <label class="field"><span>Status</span>
+          <select name="rev" data-pick="status">
+            <option value="">— none —</option>
+            ${STATUSES.map((s) => `<option value="${esc(s)}"${(att && att.rev === s) ? ' selected' : ''}>${esc(s)}</option>`).join('')}
+            <option value="__custom__"${(att && att.rev && !STATUSES.includes(att.rev)) ? ' selected' : ''}>+ Custom…</option>
+          </select></label>
+        <label class="field" data-custom-for="status" ${(att && att.rev && !STATUSES.includes(att.rev)) ? '' : 'hidden'}><span>Custom status</span>
+          <input name="rev_custom" autocomplete="off" value="${esc((att && att.rev && !STATUSES.includes(att.rev)) ? att.rev : '')}" placeholder="e.g. Awaiting client approval" /></label>
       </div>
       ${held ? '' : `<label class="field"><span>Choose the PDF again (for verification only)</span>
         <input type="file" name="pdf" accept=".pdf" /></label>`}
@@ -2143,7 +2150,7 @@ function openFileDetails(orderId, att, file, analysis) {
         weightKg: Number(data.weightKg),
         grade: String(data.grade || '').trim(),
         drawingNo: String(data.drawingNo || '').trim(),
-        rev: String(data.rev || '').trim(),
+        rev: data.rev === '__custom__' ? String(data.rev_custom || '').trim() : String(data.rev || '').trim(),
         pages: pages || undefined,
       });
       FILES_HELD.delete(data.id);
