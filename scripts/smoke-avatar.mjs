@@ -209,6 +209,20 @@ console.log('\na file that is not a picture never reaches the server');
   ok(patch && !('photo' in patch.body), 'the save carries no photo at all', JSON.stringify(patch && Object.keys(patch.body)));
 }
 
+console.log('\na picture that cannot be fetched becomes initials again');
+{
+  const { window } = await buildPage({ ...base, me: WITH_PHOTO, capabilities: NOTHING, users: [WITH_PHOTO] });
+  await wait(150);
+  const doc = window.document;
+  const img = doc.querySelector('#avatar img');
+  ok(!!img, 'the top bar starts with the picture');
+  img.dispatchEvent(new window.Event('error'));
+  const spot = doc.querySelector('#avatar');
+  ok(!spot.querySelector('img'), 'a failed load takes the image away');
+  ok(/RK/.test(spot.textContent), 'and puts the initials back', spot.textContent);
+  ok(spot.classList.contains('ava-img') === false, 'without keeping the image styling');
+}
+
 console.log('\nthe directory shows faces too');
 {
   const owner = { sub: 'u1', name: 'Rushi', role: 'owner', dept: 'Admin', email: 'owner@ars.test', active: 1 };

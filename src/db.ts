@@ -47,12 +47,14 @@ export type User = {
   mail_off?: number;
   mail_off_note?: string | null;
   mail_off_at?: string | null;
+  /** 'light' or 'dark' — the palette this person chose. Null means light. */
+  theme?: string | null;
   /** When the photo last changed. Null means there is no photo. */
   photo_at?: string | null;
 };
 
 /** Every column a User row is built from, so the selects cannot drift apart. */
-const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, photo_at';
+const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, photo_at, theme';
 
 // Department -> what they are allowed to touch.
 const DEPT_ACTIONS: Record<string, string[]> = {

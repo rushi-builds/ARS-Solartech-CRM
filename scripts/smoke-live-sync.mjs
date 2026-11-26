@@ -399,7 +399,13 @@ try {
     if (meSub) ok('signed in again after the reset', meSub);
     else bad('signed in again after the reset', JSON.stringify(mine.json).slice(0, 160));
 
+    // Every one of these changes has to move the counter, or the other tabs
+    // never hear about it and "live" means "when you reload".
+    const revBefore = await token();
     const off = await call('PATCH', '/api/me', { mailOff: true, note: 'I read the dashboard' });
+    const revAfter = await token();
+    if (revBefore !== revAfter) ok('switching mail off moves the live counter', `${revBefore} -> ${revAfter}`);
+    else bad('switching mail off moves the live counter', `${revBefore} -> ${revAfter}`);
     if (off.status === 200 && Number(off.json?.user?.mail_off) === 1) ok('a person can switch their own mail off');
     else bad('a person can switch their own mail off', `HTTP ${off.status} ${JSON.stringify(off.json).slice(0, 160)}`);
 
@@ -455,7 +461,11 @@ try {
     const mine = await call('GET', '/api/me');
     const mySub = mine.json?.me?.sub;
 
+    const revA = await token();
     const put = await call('PATCH', '/api/me', { photo: PNG });
+    const revB = await token();
+    if (revA !== revB) ok('a new photo moves the live counter too', `${revA} -> ${revB}`);
+    else bad('a new photo moves the live counter too', `${revA} -> ${revB}`);
     if (put.status === 200 && put.json?.user?.photo_at) ok('a person can add a photo', String(put.json?.user?.photo_at).slice(0, 19));
     else bad('a person can add a photo', `HTTP ${put.status} ${JSON.stringify(put.json).slice(0, 160)}`);
 
@@ -497,6 +507,31 @@ try {
     const after = await avatar(mySub);
     if (gone.status === 200 && !gone.json?.user?.photo_at && after.status === 404) ok('removing it deletes the picture, not just the link');
     else bad('removing it deletes the picture, not just the link', `patch=${gone.status}, GET=${after.status}`);
+  }
+
+  /* ── the palette, on the account ──────────────────────────────────────────
+     One column, but the point is that it is the account's and not a browser's:
+     the row is what a second machine reads. */
+  {
+    const revL = await token();
+    const dark = await call('PATCH', '/api/me', { theme: 'dark' });
+    const revD = await token();
+    if (revL !== revD) ok('so does a theme change', `${revL} -> ${revD}`);
+    else bad('so does a theme change', `${revL} -> ${revD}`);
+    if (dark.status === 200 && dark.json?.user?.theme === 'dark') ok('a person can choose the dark palette');
+    else bad('a person can choose the dark palette', `HTTP ${dark.status} ${JSON.stringify(dark.json).slice(0, 160)}`);
+
+    const snap = await call('GET', '/api/bootstrap');
+    if (snap.json?.me?.theme === 'dark') ok('and it is in the snapshot, so the next machine opens dark');
+    else bad('and it is in the snapshot, so the next machine opens dark', String(snap.json?.me?.theme));
+
+    const silly = await call('PATCH', '/api/me', { theme: 'purple' });
+    if (silly.status === 400) ok('a palette this app does not have is refused');
+    else bad('a palette this app does not have is refused', `HTTP ${silly.status}`);
+
+    const light = await call('PATCH', '/api/me', { theme: 'light' });
+    if (light.status === 200 && light.json?.user?.theme === 'light') ok('and it can be set back to light');
+    else bad('and it can be set back to light', `HTTP ${light.status}`);
   }
 } catch (e) {
   bad('test harness', String(e?.message || e));
