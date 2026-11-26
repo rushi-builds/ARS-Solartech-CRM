@@ -2082,6 +2082,17 @@ app.patch('/api/me', async (c) => {
     cols.push(['name', name]);
   }
   if (body.phone !== undefined) cols.push(['phone', str(body.phone, 30)]);
+  // Their palette. Two values only: this app opens light by default and the
+  // person can choose dark — following the operating system was tried and
+  // removed, because a dark-mode laptop opening a plant's CRM dark is a
+  // surprise, not a preference.
+  if (body.theme !== undefined) {
+    const t = String(body.theme ?? '').trim().toLowerCase();
+    if (t && t !== 'light' && t !== 'dark') {
+      return c.json({ error: 'bad_theme', message: 'Theme is light or dark' }, 400);
+    }
+    cols.push(['theme', t || null]);
+  }
 
   // The picture. It is not an ordinary column either: uploading one also
   // stamps `photo_at`, which is the cache key the browser holds for a week, and
@@ -2143,13 +2154,22 @@ app.patch('/api/me', async (c) => {
           flipped
             ? `${who} switched email notifications off${note ? ' — ' + note : ''}`
             : `${who} asked again to keep email notifications off${note ? ' — ' + note : ''}`);
-        const admins = (await listUsers(db)).filter(
-          (u) => u.active && (u.role === 'owner' || u.role === 'admin') && u.sub !== me.sub,
-        );
-        for (const a of admins) {
-          await notifyUser(c, a, `${who} switched email off`,
-            `${who} will get no work email from the CRM until it is switched back on.` +
-            `${note ? ' Reason: ' + note : ''} Open Access control to keep it off or turn it back on.`, null);
+        // The request above is the part that cannot go missing — it sits in
+        // Access control until somebody acts. This is the courtesy on top: a
+        // notification to the people who can decide, capped so that a
+        // workspace with twenty admins does not turn one switch into twenty
+        // emails, and with the settings read once instead of once per person.
+        const admins = (await listUsers(db))
+          .filter((u) => u.active && (u.role === 'owner' || u.role === 'admin') && u.sub !== me.sub)
+          .slice(0, 5);
+        if (admins.length) {
+          const notifySettings = await getSettings(db);
+          for (const a of admins) {
+            await notifyUser(c, a, `${who} switched email off`,
+              `${who} will get no work email from the CRM until it is switched back on.` +
+              `${note ? ' Reason: ' + note : ''} Open Access control to keep it off or turn it back on.`,
+              null, notifySettings);
+          }
         }
       }
     } else {
