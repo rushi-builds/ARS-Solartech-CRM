@@ -2383,7 +2383,7 @@ function openCheckPanel(opts) {
   host.innerHTML = `
     <div class="modal-backdrop">
       <div class="modal check-panel">
-        <button type="button" class="check-x" data-check-x aria-label="Close">×</button>
+        <button type="button" class="check-x" data-check-x aria-label="Close">✕</button>
         <h3>${esc(opts.title)}</h3>
         <p class="modal-sub">${esc(opts.sub || '')}</p>
         <div class="check-hero" data-tone="run">
