@@ -41,7 +41,7 @@ const out = await build({
   bundle: true, write: false, format: 'esm', platform: 'neutral', logLevel: 'silent',
 });
 const mod = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
-const { ensureSchema, schemaIsCurrent, SCHEMA_VERSION } = mod;
+const { ensureSchema, schemaIsCurrent, SCHEMA_VERSION, ALTERS, DDL } = mod;
 
 /**
  * A D1 stand-in.
@@ -57,18 +57,33 @@ function fakeD1(opts = {}) {
   let seq = opts.seq === undefined ? 0 : opts.seq;
   const counter = opts.counter === undefined ? 3 : opts.counter;
   let reads = 0;
+  let calls = 0;
   const make = (sql) => {
     const rec = { sql, args: [] };
     const api = {
       __sql: sql,
       bind(...args) { rec.args = args; return api; },
       async first() {
+        calls += 1;
         if (!/FROM revision WHERE id = 1/.test(sql)) throw new Error('unexpected .first(): ' + sql);
         reads += 1;
         if (version === null) throw new Error('D1_ERROR: no such column: schema_version');
         return { n: counter, schema_version: version, events_seq: seq };
       },
+      async all() {
+        calls += 1;
+        if (!/pragma_table_info/.test(sql)) throw new Error('unexpected .all(): ' + sql);
+        // `columns: null` means this runtime has no table-valued pragma, which is
+        // the case the fallback exists for.
+        if (opts.columns === null) throw new Error('D1_ERROR: no such table: pragma_table_info');
+        const rows = [];
+        for (const [tbl, cols] of Object.entries(opts.columns || {})) {
+          for (const col of cols) rows.push({ tbl, col });
+        }
+        return { results: rows };
+      },
       async run() {
+        calls += 1;
         ran.push({ sql, args: rec.args });
         if (/CREATE TABLE IF NOT EXISTS revision/.test(sql)) {
           if (version === null) version = 0;
@@ -86,12 +101,60 @@ function fakeD1(opts = {}) {
   const db = {
     prepare: make,
     async batch(stmts) {
+      calls += 1;                                  // one round trip, whatever it carries
       for (const st of stmts) ran.push({ sql: st.__sql || '(batch)', args: [] });
       return [];
     },
   };
-  return { db, ran, reads: () => reads, getVersion: () => version, getSeq: () => seq };
+  return { db, ran, reads: () => reads, calls: () => calls, getVersion: () => version, getSeq: () => seq };
 }
+
+/**
+ * Every table and column this release expects, read from the statements that
+ * create them — so a column added tomorrow cannot make this test lie.
+ *
+ * `ALTERS` holds the tables added after the first release, not only `ALTER`
+ * statements, which is why both lists are parsed.
+ */
+function shapeFrom(statements) {
+  const map = {};
+  const add = (tbl, col) => {
+    map[tbl] = map[tbl] || [];
+    if (!map[tbl].includes(col)) map[tbl].push(col);
+  };
+  // Split a CREATE TABLE body on the commas that are not inside brackets.
+  const splitTop = (body) => {
+    const out = [];
+    let depth = 0;
+    let buf = '';
+    for (const ch of body) {
+      if (ch === '(') depth += 1;
+      if (ch === ')') depth -= 1;
+      if (ch === ',' && depth === 0) { out.push(buf); buf = ''; continue; }
+      buf += ch;
+    }
+    if (buf.trim()) out.push(buf);
+    return out;
+  };
+  for (const sql of statements) {
+    const text = String(sql).trim();
+    const create = /^CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(\w+)\s*\(/i.exec(text);
+    if (create) {
+      const body = text.slice(text.indexOf('(') + 1).replace(/\)\s*;?\s*$/, '');
+      for (const chunk of splitTop(body)) {
+        const name = chunk.trim().split(/\s+/)[0];
+        if (!name || /^(PRIMARY|UNIQUE|CHECK|FOREIGN|CONSTRAINT)$/i.test(name)) continue;
+        add(create[1], name);
+      }
+      continue;
+    }
+    const alter = /^ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+(\w+)/i.exec(text);
+    if (alter) add(alter[1], alter[2]);
+  }
+  return map;
+}
+
+const shapeOf = () => shapeFrom([...DDL, ...ALTERS]);
 
 const has = (ran, needle) => ran.some((r) => String(r.sql).includes(needle));
 
@@ -146,6 +209,41 @@ console.log('\na database one release behind is repaired too');
   await ensureSchema(f.db);
   ok(has(f.ran, 'ALTER TABLE attachments ADD COLUMN status'), 'the columns added since are applied');
   ok(f.getVersion() === SCHEMA_VERSION, 'and the version moves up');
+}
+
+console.log('\nthe repair only alters what is missing (the free plan allows 50 queries per request)');
+{
+  const present = shapeOf();
+  const f = fakeD1({ version: 0, columns: present });
+  await ensureSchema(f.db);
+  const alters = f.ran.filter((r) => /ALTER TABLE/i.test(r.sql)).length;
+  ok(alters === 0, 'a database whose columns are all there issues no ALTER at all', `${alters} alters`);
+  ok(f.calls() <= 12, 'so the whole repair is a handful of queries, well under the free-plan 50', `${f.calls()} queries`);
+  ok(f.getVersion() === SCHEMA_VERSION, 'and the version still moves');
+}
+
+console.log('\nonly the two new columns are added to a live database');
+{
+  // Exactly what is in production today: every table and column this release
+  // expects, except that the counter row predates the two columns added here.
+  const deployed = shapeOf();
+  deployed.revision = ['id', 'n', 'updated_at'];
+  const f = fakeD1({ version: 0, columns: deployed });
+  await ensureSchema(f.db);
+  const alters = f.ran.filter((r) => /ALTER TABLE/i.test(r.sql)).map((r) => r.sql.trim());
+  ok(alters.length === 2, 'two statements, not thirty-six', String(alters.length));
+  ok(alters.some((x) => /revision ADD COLUMN schema_version/.test(x)), 'one of them the version column');
+  ok(alters.some((x) => /revision ADD COLUMN events_seq/.test(x)), 'the other the audit head');
+  ok(f.calls() <= 14, 'the first request after a deploy stays far from the query ceiling', `${f.calls()} queries`);
+}
+
+console.log('\na runtime without the table-valued pragma still repairs');
+{
+  const f = fakeD1({ version: 0, columns: null, head: 5 });
+  await ensureSchema(f.db);
+  ok(f.ran.some((r) => /ALTER TABLE attachments ADD COLUMN status/.test(r.sql)),
+    'the try-everything path is the fallback, not the default');
+  ok(f.getVersion() === SCHEMA_VERSION, 'and the version is still written');
 }
 
 console.log('\nthe counter row is still repaired first');

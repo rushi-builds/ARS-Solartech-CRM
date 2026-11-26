@@ -242,6 +242,7 @@ were visible in the UI:
 | what | rows per unit | what it cost |
 |---|---|---|
 | the schema probe, before it was fixed | ~50 (a `COUNT(*)` over `sqlite_master` walks every table, index and trigger) | ~600,000 a day per open tab — the warning |
+| the repair after a version bump, before | ~44 queries (36 `ALTER`s issued blind, each one failing) | fine on a quiet request, fatal on a busy one — see rule 5 |
 | the same probe when `revision.n` happened to be 0 | ~5,000 (the full repair: 30 CREATEs, 45 ALTERs, 45 triggers) on **every request** | unbounded: a quiet database could never satisfy the fast path |
 | one poll, nothing changed, before | ~8 (session, user, settings, counter, head) | ~100,000 a day per tab |
 | **one poll, nothing changed, now** | **3** (schema row, session row, settings row) | **~4,300 a day per tab** with the socket open (60s safety-net poll), ~37,000 without it (7s) |
@@ -270,6 +271,15 @@ Four rules follow, and all four are enforced by `npm run smoke:db-budget`:
    "skipped, nothing to read" is recorded by the sweep as `mail_log` kind
    `digest_quiet` — bookkeeping, never a mail, so it cannot claim the one-per-day
    slot — instead of being re-derived from 1,900 rows of orders on a timer.
+5. **The first request after a deploy must stay well under 50 queries.** The
+   free plan allows 50 D1 queries per Worker invocation, and the repair runs
+   inside a real request — one that also has to serve a page. It used to issue
+   all 36 `ALTER TABLE ... ADD COLUMN` statements blind and swallow the failures,
+   leaving almost nothing for the page: a 500 on the deploy's first load, blamed
+   on the deploy. It now reads the shape once (`pragma_table_info`), batches the
+   idempotent `CREATE`s, and runs only the columns that are genuinely missing —
+   **12 queries** on the upgrade this release needs, 10 on any later check. If
+   that pragma is unavailable it falls back to the old path: slower, never wrong.
 
 `/api/bootstrap` sends `seq` with the snapshot on purpose. Without it a freshly
 loaded tab has no cursor, its first poll asks without one and is answered with
