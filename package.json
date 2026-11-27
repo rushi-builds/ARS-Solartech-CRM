@@ -53,6 +53,7 @@
     "smoke:person-card": "node scripts/smoke-person-card.mjs",
     "smoke:order-drawer": "node scripts/smoke-order-drawer.mjs",
     "smoke:qc": "node scripts/smoke-qc.mjs",
+    "smoke:kit": "node scripts/smoke-kit.mjs",
     "smoke:alert-tones": "node scripts/smoke-alert-tones.mjs",
     "smoke:work-mail": "node scripts/smoke-work-mail.mjs",
     "smoke:live-now": "node scripts/smoke-live-now.mjs",
