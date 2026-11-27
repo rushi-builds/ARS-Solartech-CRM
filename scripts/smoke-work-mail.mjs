@@ -1,23 +1,23 @@
 /**
- * Work email, person by person — on Users & roles.
+ * Work email, person by person — in one place.
  *
- * The tile used to say "0 · everybody still gets mail" and nothing else, and
- * the directory printed a "mail off" badge only on the people who were off. An
- * admin could not answer the two questions they actually ask:
+ * This used to be a card of its own on Users & roles, duplicating the roster in
+ * Settings → Email & AI Dispatch. Two lists of the same switches meant two
+ * places to look when somebody did not get their briefing, and the operator had
+ * no way to know which one was lying. There is one list now, in the card that
+ * owns the mail, and the directory keeps the count and the way in.
  *
- *   · who is not getting mail, and is it because they asked or because an admin
- *     (me) switched them off?
- *   · how do I put it back on without hunting for the row in Settings?
+ * The two switches that hold one mailbox are still both shown, because that was
+ * the point of the old card:
  *
- * Two switches hold one mailbox — the person's own `mail_off` column and the
- * admin's `mailMute` list in the settings JSON — so this screen shows both and
- * never pretends they are one. The admin's switch is the only one offered as a
- * button; a person's own choice is theirs and the server refuses to override
- * it, which is what the 409 check in smoke-live-sync proves end to end.
+ *   · the person's own `mail_off` column — their choice. It is not a checkbox
+ *     here: the server refuses to override it (409 mail_self_off), so they are
+ *     named under the roster instead of offered a switch that cannot work.
+ *   · the admin's `mailMute` list in settings — a real switch, and the one being
+ *     flipped in the second half of this file.
  *
  * And the count has to come from the same data the rest of the app draws, not
- * from a reload: switching somebody back on repaints their row from the write's
- * own answer.
+ * from a reload: switching somebody back on repaints from the write's answer.
  */
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
@@ -60,7 +60,7 @@ async function buildPage() {
         leadership: ['owner', 'admin'], mailMute: ['u3'],
       },
     },
-    posts: [],
+    puts: [],
   };
 
   const base = {
@@ -80,18 +80,11 @@ async function buildPage() {
     if (url.includes('/api/delta')) {
       return { ok: true, status: 200, json: async () => ({ note: 'delta', revision: '9', seq: 9, changes: {} }) };
     }
-    if (method === 'POST' && /\/api\/users\/[^/]+\/mail$/.test(url)) {
-      const sub = url.split('/api/users/')[1].split('/')[0];
+    if (method === 'PUT' && url.includes('/api/settings')) {
       const body = JSON.parse(opts.body || '{}');
-      const on = body.on !== false;
-      state.posts.push({ sub, on });
-      const mute = new Set(state.settings.notify.mailMute);
-      if (on) mute.delete(sub); else mute.add(sub);
-      state.settings = { ...state.settings, notify: { ...state.settings.notify, mailMute: [...mute] } };
-      return {
-        ok: true, status: 200,
-        json: async () => ({ ok: true, changed: true, user: users.find((u) => u.sub === sub), settings: state.settings, revision: '10' }),
-      };
+      state.puts.push(body);
+      state.settings = { ...state.settings, notify: body.notify };
+      return { ok: true, status: 200, json: async () => ({ note: 'delta', revision: '10', seq: 10, changes: { settings: true }, settings: state.settings }) };
     }
     if (method !== 'GET') return { ok: true, status: 200, json: async () => ({ ok: true, revision: '10' }) };
     return { ok: true, status: 200, json: async () => ({ ok: true }) };
@@ -112,100 +105,96 @@ const click = (window, el) => el.dispatchEvent(new window.MouseEvent('click', { 
 
 const { window, state } = await buildPage();
 await wait(200);
-await go(window, '#/users');
-const doc = window.document;
-const view = () => doc.querySelector('#view');
-const rows = () => [...doc.querySelectorAll('.mail-state-row')];
-const rowFor = (name) => rows().find((r) => new RegExp(name).test(r.textContent));
 
-console.log('the tile names the people, not just the number');
+console.log('the directory keeps the count, and the way in');
 {
+  await go(window, '#/users');
+  const doc = window.document;
   const tiles = [...doc.querySelectorAll('.kpi')];
   const tile = tiles.find((t) => /Work email off/i.test(t.textContent));
   ok(!!tile, 'the Work email off tile is still there');
   ok(tile && tile.querySelector('.k-value').textContent.trim() === '2', 'it counts both people who are off',
     tile ? tile.querySelector('.k-value').textContent.trim() : '');
-  const sub = tile ? tile.querySelector('.k-sub, .k-label + *, .sub-line') : null;
   const text = tile ? tile.textContent.replace(/\s+/g, ' ') : '';
   ok(/Ravi Kumar/.test(text) && /Ketan Patil/.test(text), 'and names them under the number', text.slice(0, 90));
   ok(!/everybody still gets mail/.test(text), 'no longer says everybody gets mail while two do not');
-  void sub;
+
+  // The card that used to live here is the point of this file: one list, not two.
+  ok(!doc.querySelector('.mail-state-row') && !doc.querySelector('.mail-state-list'),
+    'the duplicate Delivery card is gone from the directory');
+  ok(!/Work email, person by person/.test(doc.querySelector('#view').innerHTML),
+    'and its heading with it');
+  const link = [...doc.querySelectorAll('#view a')].find((a) => /Mail settings/i.test(a.textContent));
+  ok(!!link, 'a link to the one card is offered instead');
+  ok(!!link && /#\/settings$/.test(link.getAttribute('href')), 'and it goes to Settings', link ? link.getAttribute('href') : 'missing');
 }
 
-console.log('\none line per account, with whose decision it was');
+console.log('\none list, and it is the card that owns the mail');
 {
-  ok(rows().length === users.length, 'every account has a line', String(rows().length));
-  const ravi = rowFor('Ravi Kumar');
-  ok(/Off · they asked/.test(ravi.textContent), 'a person who switched themselves off says so');
-  ok(/I read the dashboard/.test(ravi.textContent), 'their reason is quoted');
-  ok(/26 Nov 26/.test(ravi.textContent), 'with the day they did it');
-  ok(!ravi.querySelector('[data-act^="mail-"]'), 'and no button — it is their switch, not ours');
+  await go(window, '#/settings');
+  const doc = window.document;
+  const boxes = () => [...doc.querySelectorAll('[data-mail-person]')];
+  ok(boxes().length === 3, 'one switch per active person with an address (3)', String(boxes().length));
+  ok(!doc.querySelector('[data-mail-person="u4"]'), 'somebody without an address has no switch');
+  ok(!doc.querySelector('[data-mail-person="u5"]'), 'a disabled account has no switch');
+  ok(!doc.querySelector('[data-mail-person="u2"]'), 'and neither does the person who switched themselves off');
+  ok(boxes().some((b) => b.getAttribute('data-mail-person') === 'u6'), 'an ordinary colleague is listed');
 
-  const ketan = rowFor('Ketan Patil');
-  ok(/Off · an admin/.test(ketan.textContent), 'the admin mute is named as an admin mute');
-  ok(/Switched off in Settings/.test(ketan.textContent), 'and says where it happened');
-  const back = ketan.querySelector('[data-act="mail-unmute"]');
-  ok(!!back, 'with the one button that changes it');
-
-  ok(/On/.test(rowFor('Amol Sonar').textContent), 'an ordinary account reads On');
-  ok(!!rowFor('Amol Sonar').querySelector('[data-act="mail-mute"]'), 'and can be switched off from here');
-  ok(/No address/.test(rowFor('Sana Shaikh').textContent), 'somebody without an address is not called "on"');
-  ok(!rowFor('Sana Shaikh').querySelector('[data-act^="mail-"]'), 'and cannot be toggled into nothing');
-  ok(/Account disabled/.test(rowFor('Gone Person').textContent), 'a disabled account says disabled');
-  const badge = [...doc.querySelectorAll('.card-head .badge')].find((b) => /of \d+ on/.test(b.textContent));
-  ok(badge && badge.textContent.trim() === '2 of 6 on', 'the card counts who really gets mail', badge ? badge.textContent.trim() : 'missing');
+  const selfBlock = doc.querySelector('.mail-selfoff');
+  ok(!!selfBlock, 'their choice is stated, in its own block');
+  ok(selfBlock && /Ravi Kumar/.test(selfBlock.textContent), 'by name');
+  ok(selfBlock && /Off · they asked/.test(selfBlock.textContent), 'with whose decision it was');
+  ok(selfBlock && /only they can switch it back on/i.test(selfBlock.textContent),
+    'and the one fact an admin needs: it is not theirs to undo');
 }
 
-console.log('\nswitching back on repaints from the answer, not a reload');
+console.log('\nthe admin switch still works, and only touches its own list');
 {
-  const ketan = rowFor('Ketan Patil');
-  click(window, ketan.querySelector('[data-act="mail-unmute"]'));
+  const doc = window.document;
+  const ketan = doc.querySelector('[data-mail-person="u3"]');
+  ok(ketan && ketan.checked === false, 'the admin-muted person starts off, not pretending to be on');
+  ok(!!ketan && !!ketan.closest('.mail-person').classList.contains('is-off'), 'and the row looks off');
+
+  const badge = doc.querySelector('[data-mute-count]');
+  ok(badge && /2 of 3 on/.test(badge.textContent), 'the badge counts who really gets mail', badge ? badge.textContent.trim() : 'missing');
+
+  ketan.checked = true;
+  ketan.dispatchEvent(new window.Event('change', { bubbles: true }));
   await wait(300);
-  const sent = state.posts.find((p) => p.sub === 'u3');
-  ok(!!sent && sent.on === true, 'the click asks the server to put it back on', JSON.stringify(sent));
-  ok(/On/.test(rowFor('Ketan Patil').textContent), 'and the row says On straight away');
-  ok(!rowFor('Ketan Patil').querySelector('[data-act="mail-unmute"]'), 'the button is gone, because the work is done');
-  const tiles = [...doc.querySelectorAll('.kpi')];
-  const tile = tiles.find((t) => /Work email off/i.test(t.textContent));
-  ok(tile.querySelector('.k-value').textContent.trim() === '1', 'the number follows', tile.querySelector('.k-value').textContent.trim());
-  ok(/Ravi Kumar/.test(tile.textContent) && !/Ketan Patil/.test(tile.textContent), 'and so does the name beside it');
+  const sent = state.puts[state.puts.length - 1] || {};
+  ok(JSON.stringify(sent.notify?.mailMute) === JSON.stringify([]),
+    'switching back on writes the admin list without them', JSON.stringify(sent.notify?.mailMute));
+  ok(Array.isArray(sent.notify?.leadership) && sent.notify.leadership.includes('admin'),
+    'and leaves the visibility list exactly as stored', JSON.stringify(sent.notify?.leadership));
+
+  const fresh = window.document.querySelector('[data-mail-person="u3"]');
+  ok(fresh && fresh.checked === true, 'the row is on straight away, from the write itself');
+  const badge2 = window.document.querySelector('[data-mute-count]');
+  ok(badge2 && /3 of 3 on/.test(badge2.textContent), 'and the badge follows', badge2 ? badge2.textContent.trim() : 'missing');
 }
 
-console.log('\nthe other direction works from the same line');
+console.log('\na department can still be switched in one go');
 {
-  const amol = rowFor('Amol Sonar');
-  click(window, amol.querySelector('[data-act="mail-mute"]'));
-  await wait(300);
-  const sent = state.posts.find((p) => p.sub === 'u1');
-  ok(!!sent && sent.on === false, 'turning somebody off sends on:false', JSON.stringify(sent));
-  ok(/Off · an admin/.test(rowFor('Amol Sonar').textContent), 'and the row reads as an admin mute');
+  const doc = window.document;
+  const off = doc.querySelector('[data-act="mail-dept-none"][data-dept="Design"]');
+  ok(!!off, 'Design has an All off button');
+  if (off) click(window, off);
+  const priya = window.document.querySelector('[data-mail-person="u6"]');
+  ok(priya && priya.checked === false, 'Design goes off in one click');
+  const badge = window.document.querySelector('[data-mute-count]');
+  ok(badge && /2 of 3 on/.test(badge.textContent), 'and the badge recounts without a reload',
+    badge ? badge.textContent.trim() : 'missing');
 }
 
-console.log('\nwhat the card promises is what the server does');
+console.log('\nthere is exactly one roster in the app');
 {
-  const worker = readFileSync('src/worker.ts', 'utf8');
-  ok(/app\.post\('\/api\/users\/:sub\/mail'/.test(worker), 'there is an endpoint for it');
-  ok(/app\.post\('\/api\/users\/:sub\/mail', async \(c\) => \{\s*const denied = guard\(c, 'users'\)/.test(worker),
-    'and it needs the Users power, not just Settings');
-  ok(/if \(on && target\.mail_off\) \{/.test(worker), 'a person\'s own switch is not overridden');
-  ok(/error: 'mail_self_off'/.test(worker), 'that case says why instead of silently doing nothing');
-  ok(/async function muteInSettings\(db: D1Database, sub: string, by: string\)/.test(worker), 'muting writes the admin list');
-  ok(/notify: \{ \.\.\.s\.notify, mailMute: \[\.\.\.list, String\(sub\)\]/.test(worker), 'and only that list');
-  ok(/mail-resumed' : 'mail-muted'/.test(worker), 'both directions are written to the audit trail');
-  ok(/settings: await getSettings\(c\.env\.DB\)/.test(worker), 'the answer carries the saved settings, so no reload is needed');
+  ok(!/mail-state-row/.test(appJs), 'the directory card left no markup behind');
+  ok(!/class="mail-state/.test(css), 'and no styles');
+  const renders = appJs.match(/data-mail-person="\$\{/g) || [];
+  ok(renders.length === 1, 'one template draws the switches', String(renders.length));
+  ok(!/data-act="mail-mute"/.test(appJs) && !/data-act="mail-unmute"/.test(appJs),
+    'and the old per-row buttons are not offered anywhere');
 }
 
-console.log('\nand it is styled like the rest of the page');
-for (const sel of ['.mail-state-list', '.mail-state-row', '.mail-state-main']) {
-  ok(css.includes(sel), sel + ' has a rule');
-}
-// The row tint is a plain rgba, not color-mix(): older Safari (which this app
-// still gets opened in) has no color-mix, and the row would simply lose it.
-ok(/\.mail-state-row\.is-off \{ background: rgba\(/.test(css), 'the off row tints with rgba, not color-mix()');
-
-if (fails.length) {
-  console.error(`\n${fails.length} check(s) failed`);
-  process.exit(1);
-}
-console.log(`\nall ${n} checks passed`);
-process.exit(0);
+console.log(fails.length ? `\n${fails.length} check(s) failed` : `\nall ${n} checks passed`);
+process.exit(fails.length ? 1 : 0);

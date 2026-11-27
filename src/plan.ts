@@ -89,8 +89,11 @@ export type NotifySettings = {
   urgent: boolean;
   // Whose mail shows the whole company rather than just their department.
   // Roles, not people: every Designer sees only Design's board unless their role
-  // is listed here. (The key keeps its old name so saved settings stay valid;
-  // the Settings page calls it "Whose mail shows the whole company".)
+  // is listed here. (The key keeps its old name so saved settings stay valid.)
+  // Settings no longer offers it: it was a second matrix to read before anyone
+  // had received a mail, and the default — owner, admin, manager — is what every
+  // workspace kept. A stored list is still obeyed, so a workspace that tuned it
+  // keeps its mail exactly as it was.
   leadership: string[];
   // Sub ids of people who receive no mail at all — no briefing, no alerts.
   // A blocklist rather than an allowlist on purpose: a person added to the CRM
