@@ -290,8 +290,8 @@ console.log('\na like is one row per viewer, and a deleted member is named in th
 ok(/CREATE TABLE IF NOT EXISTS user_likes \(/.test(schemaSrc), 'user_likes is in the repair list');
 ok(/PRIMARY KEY \(from_sub, to_sub\)/.test(schemaSrc), 'so a second like from the same person cannot double-count');
 // "Bumped for it" means at least 9 (the version that introduced user_likes);
-// every later feature bumps it again, so pinning the exact number made this
-// fail on an unrelated change.
+// every later feature bumps it again — Teams links, attachment chunks — so
+// pinning the exact number made this fail on every unrelated change.
 const schemaVer = Number((/SCHEMA_VERSION = (\d+)/.exec(schemaSrc) || [])[1] || 0);
 ok(schemaVer >= 9, 'the schema version was bumped for it');
 ok(/CREATE TABLE IF NOT EXISTS user_likes \(/.test(readFileSync('schema.sql', 'utf8')), 'and schema.sql mirrors it');
@@ -319,7 +319,7 @@ ok(/const instagramHandle = \(v: string \| null\) => socialHandle\(v, \/instagra
   || /socialHandle/.test(worker), 'a pasted profile link is reduced to the handle');
 ok(/if \(taken && taken\.sub !== target\.sub\)/.test(worker), 'an email already used by somebody else is refused');
 ok(/if \(body\.name !== undefined && !name\)/.test(worker), 'and a name of spaces is refused, not written as null');
-ok(/\[name, email, phone, jobTitle, instagram, linkedin\]\.some/.test(worker),
+ok(/\[name, email, phone, jobTitle, instagram, linkedin, teams\]\.some/.test(worker),
   'a profile edit is written to the audit trail');
 ok(/'profile'/.test(worker), 'under its own kind, not mixed into role changes');
 

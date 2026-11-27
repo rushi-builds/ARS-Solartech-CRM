@@ -53,9 +53,10 @@ export type User = {
   photo_at?: string | null;
   /** Free text job title, e.g. "Store Keeper". Shown on the profile card. */
   job_title?: string | null;
-  /** Instagram and LinkedIn, as typed — a handle or a full URL both work. */
+  /** Instagram, LinkedIn and Teams, as typed - a handle or a full URL both work. */
   instagram?: string | null;
   linkedin?: string | null;
+  teams?: string | null;
   /** When the account was made, so the card can say "member since". */
   created_at?: string | null;
   /** First and last successful sign-in. Written once per sign-in. */
@@ -67,7 +68,7 @@ export type User = {
 // `created_at`, `first_login_at` and `last_login_at` travel with the row so the
 // profile card has its dates without a second request; they are three short
 // strings per person, not three photographs.
-const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, photo_at, theme, job_title, instagram, linkedin, created_at, first_login_at, last_login_at';
+const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, photo_at, theme, job_title, instagram, linkedin, teams, created_at, first_login_at, last_login_at';
 
 // Department -> what they are allowed to touch.
 const DEPT_ACTIONS: Record<string, string[]> = {
@@ -526,7 +527,7 @@ export async function updateUser(
   patch: {
     dept?: string | null; role?: Role; active?: number; phone?: string | null; deptAdmin?: number;
     name?: string | null; email?: string | null; jobTitle?: string | null;
-    instagram?: string | null; linkedin?: string | null;
+    instagram?: string | null; linkedin?: string | null; teams?: string | null;
   },
 ): Promise<void> {
   const u = await getUser(db, sub);
@@ -543,12 +544,13 @@ export async function updateUser(
   const jobTitle = patch.jobTitle === undefined ? (u.job_title ?? null) : patch.jobTitle;
   const instagram = patch.instagram === undefined ? (u.instagram ?? null) : patch.instagram;
   const linkedin = patch.linkedin === undefined ? (u.linkedin ?? null) : patch.linkedin;
+  const teams = patch.teams === undefined ? (u.teams ?? null) : patch.teams;
   await db.prepare(
     `UPDATE users
         SET dept = ?, phone = ?, role = ?, active = ?, dept_admin = ?,
-            name = ?, email = ?, job_title = ?, instagram = ?, linkedin = ?, updated_at = ?
+            name = ?, email = ?, job_title = ?, instagram = ?, linkedin = ?, teams = ?, updated_at = ?
       WHERE sub = ?`,
-  ).bind(dept, phone, role, active, deptAdmin, name, email, jobTitle, instagram, linkedin, nowISO(), sub).run();
+  ).bind(dept, phone, role, active, deptAdmin, name, email, jobTitle, instagram, linkedin, teams, nowISO(), sub).run();
 }
 
 /**

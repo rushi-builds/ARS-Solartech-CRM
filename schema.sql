@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
   job_title   TEXT,                             -- free text, e.g. "Store Keeper"
   instagram   TEXT,                             -- handle or full profile URL
   linkedin    TEXT,                             -- handle or full profile URL
+  teams       TEXT,                             -- Teams link, or the email it opens a chat with
   first_login_at TEXT,
   last_login_at  TEXT,
   created_at  TEXT NOT NULL,

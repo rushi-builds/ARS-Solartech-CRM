@@ -136,6 +136,9 @@ export const ALTERS: string[] = [
   `ALTER TABLE users ADD COLUMN job_title TEXT`,
   `ALTER TABLE users ADD COLUMN instagram TEXT`,
   `ALTER TABLE users ADD COLUMN linkedin TEXT`,
+  // A Microsoft Teams link (or the work email it should open a chat with), so
+  // the card can reach people where the plant actually talks.
+  `ALTER TABLE users ADD COLUMN teams TEXT`,
   // When this person first and last signed in. The sessions table cannot answer
   // that honestly: a session row is deleted when it expires or is revoked, so
   // "first sign-in" would move forward every time somebody tidied their
@@ -403,7 +406,7 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
