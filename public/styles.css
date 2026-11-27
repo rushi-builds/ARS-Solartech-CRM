@@ -2488,6 +2488,23 @@ kbd {
 .disp-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
 .disp-main b { font-size: 13px; font-weight: 650; }
 .disp-main small { font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The paperwork, as chips. A label in small caps and the number beside it, so a
+   long invoice number never looks like part of the sentence above it. */
+.disp-papers { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+.disp-paper {
+  display: inline-flex; align-items: baseline; gap: 4px;
+  padding: 1px 6px; border-radius: 6px;
+  background: var(--panel); border: 1px solid var(--line);
+  font-size: 10.5px; font-weight: 600; color: var(--text-2);
+  font-variant-numeric: tabular-nums; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.disp-paper i {
+  font-style: normal; font-size: 9px; font-weight: 700; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--text-3);
+}
+.disp-main { align-content: start; }
+
 .disp-row .icon-btn { flex: none; opacity: 0; }
 .disp-row:hover .icon-btn, .disp-row .icon-btn:focus-visible { opacity: 1; }
 

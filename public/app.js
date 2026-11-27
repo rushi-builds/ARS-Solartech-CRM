@@ -2247,6 +2247,27 @@ function daysLeftChip(o) {
  * Nothing is stored, so nothing can go stale, and once Production is marked
  * done the tag is gone without anybody remembering to remove it.
  */
+/**
+ * The paperwork on a dispatch, in the place people look for it.
+ *
+ * Invoice, e-way bill and LR were already saved and then never shown: the
+ * drawer printed the invoice inside a sentence and dropped the other two, so
+ * "what is the e-way number?" meant opening the entry again — or the CSV.
+ * Each one is a chip, and a chip only exists when there is a number in it,
+ * because "E-way —" on every row is noise, not information.
+ */
+function dispPapers(x) {
+  const chips = [
+    ['Invoice', x.invoice],
+    ['E-way', x.eway],
+    ['LR', x.lr],
+    ['QC', x.qc_ref],
+  ].filter(([, v]) => v && String(v).trim());
+  if (!chips.length) return '';
+  return `<span class="disp-papers">${chips.map(([label, v]) =>
+    `<span class="disp-paper"><i>${esc(label)}</i>${esc(String(v).trim())}</span>`).join('')}</span>`;
+}
+
 function lateProduction(o) {
   const plan = (o.live && o.live.plan) || {};
   const due = plan.pf;
@@ -2742,7 +2763,8 @@ function openDrawer(id, silent) {
           <span class="disp-batch mono">${esc(x.batch || '—')}</span>
           <span class="disp-main">
             <b>${n1(x.qty)} MT</b>
-            <small>${x.adate ? fmt(x.adate) : 'not dispatched yet'}${x.invoice ? ' · Inv ' + esc(x.invoice) : ''}${x.vehicle ? ' · ' + esc(x.vehicle) : ''}</small>
+            <small>${x.adate ? fmt(x.adate) : 'not dispatched yet'}${x.vehicle ? ' · ' + esc(x.vehicle) : ''}${x.transporter ? ' · ' + esc(x.transporter) : ''}</small>
+            ${dispPapers(x)}
           </span>
           ${cap('delete') ? `<button class="icon-btn" data-act="del-dispatch" data-id="${esc(x.id)}" title="Delete this dispatch">×</button>` : ''}
         </div>`).join('')}</div>`
