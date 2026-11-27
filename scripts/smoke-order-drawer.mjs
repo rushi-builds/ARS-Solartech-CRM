@@ -63,10 +63,10 @@ console.log('\nthe drawer is one shape, repeated');
   const drawer = box;
 
   const heads = [...drawer.querySelectorAll('.drawer-sec-head h3')].map((h) => h.textContent.trim());
-  for (const title of ['Notes & updates', 'Dispatches', 'Overrides used']) {
+  for (const title of ['Notes & updates', 'Files', 'Details', 'Stages', 'Dispatches', 'Overrides used']) {
     ok(heads.includes(title), 'a card head says "' + title + '"', heads.join(' | '));
   }
-  ok([...drawer.querySelectorAll('.drawer-sec-head .h-eyebrow')].length >= 3,
+  ok([...drawer.querySelectorAll('.drawer-sec-head .h-eyebrow')].length >= 6,
     'each head names what kind of thing it is (Conversation, Logistics, Planning)');
   ok(drawer.querySelector('.note-compose .avatar'), 'the composer shows who is writing');
   ok(/Add a note for the team/.test(drawer.querySelector('.note-compose textarea').placeholder),

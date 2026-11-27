@@ -2642,7 +2642,7 @@ function openDrawer(id, silent) {
     </div>
 
     <div class="card tight" style="margin-bottom:14px">
-      <div class="card-head" style="margin-bottom:10px">
+      <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('file')}</span>
           <div><p class="h-eyebrow">Documents</p><h3>Files</h3>
             <small class="sub-line">Drawings, PDFs, photos or sheets — attach and it is on the order; the next team verifies it</small></div></div>
@@ -2673,6 +2673,11 @@ function openDrawer(id, silent) {
       : ''}
 
     <div class="card tight" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('box')}</span>
+          <div><p class="h-eyebrow">Order</p><h3>Details</h3></div></div>
+        <span class="hint">${esc(o.live.stage || '')}</span>
+      </div>
       <div class="kv">
         <div><div class="k">Quantity</div><div class="v">${n1(o.mt)} MT</div></div>
         <div><div class="k">Capacity</div><div class="v">${n1(o.kwp)} kWp</div></div>
@@ -5057,13 +5062,13 @@ function personLinks(u) {
  *
  * The card has to answer "who is this, and how do I reach them?" without a
  * scroll: a dialog that runs past the bottom of the screen hides exactly the
- * thing people opened it for — the buttons. So the details sit in two columns,
- * the last sign-in lives in the header instead of being repeated as a row, and
- * the actions are one compact line.
+ * thing people opened it for — the buttons. So the sign-in fact lives in the
+ * header rather than as another row, every fact is one strip of the same
+ * height, and the actions are a single line under a hairline.
  *
  * The pencil is for the person themselves as well as an admin: your own number,
- * job title and links are yours to correct, and the dialog behind the pencil is
- * the same one Settings → Edit profile opens.
+ * photo and links are yours to correct, and the dialog behind the pencil is the
+ * same one Settings → Edit profile opens.
  */
 function personCardModal(u) {
   const canManage = cap('users');
@@ -5180,8 +5185,8 @@ function popHeart(el) {
  * The form behind the pencil, and behind Settings → Edit profile.
  *
  * One dialog, two audiences: you editing yourself, or an admin editing somebody
- * else. Everything that is *about the person* lives here — face, name, number,
- * job title and the three links — and everything that is about their *powers*
+ * else. Everything that is *about the person* lives here — face, name, number
+ * and the three links — and everything that is about their *powers*
  * (role, department, password) stays out, because those belong to Users & roles
  * and to the password check there.
  *
