@@ -109,6 +109,35 @@ console.log('\nthe stage list is what happened, not what was planned');
   ok(!/QC has not been cleared/.test(cleared.textContent), 'and it goes away once QC is cleared');
 }
 
+console.log('\nthe sheet says what QC actually found, not just whether a box was ticked');
+{
+  // Twelve lines ticked, none failed, stage left alone: the inspection is the
+  // record, so the paper is clear.
+  const sheetClear = box(render({ orders: [{ ...order, qc: { n: 12, fails: 0, failed: [], at: '2026-11-20T09:15:00.000Z', by: 'Neha Joshi' } }] }));
+  const t = sheetClear.textContent.replace(/\s+/g, ' ');
+  ok(/QC cleared/.test(t), 'twelve passing lines clear the sheet even if the stage was never ticked');
+  ok(!/QC has not been cleared/.test(t), 'so the red line is not printed over a passing inspection');
+  ok(/Neha Joshi/.test(t), 'and it names who inspected it');
+  ok([...sheetClear.querySelectorAll('.kit-stages li')].filter((i) => i.classList.contains('done')).length === 3,
+    'the QC stage reads as done once the sheet is clear');
+
+  // One failed line stops the lorry and says which line.
+  const withFail = box(render({ orders: [{ ...order, qc: { n: 12, fails: 1, failed: ['weld_size'], at: '2026-11-20T09:15:00.000Z', by: 'Neha Joshi' } }] }));
+  const f = withFail.textContent.replace(/\s+/g, ' ');
+  ok(/QC found 1 failed line/.test(f), 'one failed line is reported as one');
+  ok(/Weld size/.test(f), 'and the sheet names the failed item in words, not a key');
+  ok(!/weld_size/.test(f), 'never the raw key');
+  ok(/Do not load/.test(f), 'with the instruction the plant needs');
+  ok(withFail.querySelector('.kit-qc.bad') && !withFail.querySelector('.kit-qc.ok'), 'drawn as a warning, not a clearance');
+  ok([...withFail.querySelectorAll('.kit-stages li')].filter((i) => i.classList.contains('done')).length === 2,
+    'and a failed inspection does not tick the QC stage');
+
+  // Two failures read as two.
+  const twoFails = box(render({ orders: [{ ...order, qc: { n: 9, fails: 2, failed: ['weld_size', 'galv'], at: '2026-11-20T09:15:00.000Z', by: 'Neha Joshi' } }] }));
+  ok(/2 failed lines/.test(twoFails.textContent), 'two fails say lines, plural');
+  ok(/Galvanising/.test(twoFails.textContent), 'and list both items');
+}
+
 console.log('\nfour people sign it');
 {
   const root = box(render());

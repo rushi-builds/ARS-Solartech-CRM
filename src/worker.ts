@@ -91,6 +91,7 @@ import {
   listOrderRows,
   scrubOrderDates,
   listOrderTags,
+  qcSummary,
   setOrderTags,
   listAllTags,
   listStagesForOrders,
@@ -1229,6 +1230,7 @@ async function snapshot(c: any) {
   const roster = await deptRoster(db);
   const heads = headsFrom(roster);
   const tags = await listOrderTags(db);
+  const qc = await qcSummary(db);
   const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, heads, today);
   const dash = dashboard(enriched, 16, settings);
@@ -1253,7 +1255,7 @@ async function snapshot(c: any) {
     me: user,
     capabilities: caps,
     settings,
-    orders: enriched.map((o) => ({ ...o, tags: tags[o.id] || [] })),
+    orders: enriched.map((o) => ({ ...o, tags: tags[o.id] || [], qc: qc[o.id] || null })),
     tags: await listAllTags(db),
     dispatches,
     stakeholders,
@@ -3333,7 +3335,8 @@ async function expandDelta(c: any, changes: Record<string, any>) {
       settings, heads, today,
     );
     const tags = await listTagsForOrders(db, ids);
-    out.orders = enriched.map((o: any) => ({ ...o, tags: tags[o.id] || [] }));
+    const qc = await qcSummary(env.DB);
+    out.orders = enriched.map((o: any) => ({ ...o, tags: tags[o.id] || [], qc: qc[o.id] || null }));
   }
   if (Array.isArray(changes.dispatches) && changes.dispatches.length) {
     out.dispatches = await listDispatchesByIds(db, changes.dispatches.map(String));

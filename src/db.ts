@@ -1440,6 +1440,46 @@ export interface QcCheckRow {
   checked_at: string;
 }
 
+/**
+ * One line of QC state per order, for the places that need the verdict and not
+ * the sheet: the dispatch kit has to say on paper whether this lorry is clear,
+ * and a document cannot wait for a second request to find out. Six fields per
+ * order instead of twelve rows.
+ */
+export interface QcSummary {
+  n: number;
+  fails: number;
+  failed: string[];
+  at: string | null;
+  by: string | null;
+}
+
+export async function qcSummary(db: D1Database): Promise<Record<string, QcSummary>> {
+  const { results } = await db
+    .prepare(
+      `SELECT order_id,
+              COUNT(*) AS n,
+              SUM(CASE WHEN result = 'fail' THEN 1 ELSE 0 END) AS fails,
+              GROUP_CONCAT(CASE WHEN result = 'fail' THEN item END, ',') AS failed,
+              MAX(checked_at) AS at,
+              MAX(checked_name) AS by_name
+         FROM qc_checks GROUP BY order_id`,
+    )
+    .all<any>();
+  const out: Record<string, QcSummary> = {};
+  for (const r of results || []) {
+    if (!r || !r.order_id || !r.n) continue;
+    out[r.order_id] = {
+      n: Number(r.n) || 0,
+      fails: Number(r.fails) || 0,
+      failed: String(r.failed || '').split(',').filter(Boolean).slice(0, 6),
+      at: r.at || null,
+      by: r.by_name || null,
+    };
+  }
+  return out;
+}
+
 export async function listQcChecks(db: D1Database, orderId: string): Promise<QcCheckRow[]> {
   const { results } = await db
     .prepare('SELECT * FROM qc_checks WHERE order_id = ? ORDER BY item')

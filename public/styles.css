@@ -2754,3 +2754,21 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
   .kit-sign { break-inside: avoid; }
   .kit-stages li, .kit-line, .kit-table tr { break-inside: avoid; }
 }
+
+/* The verdict line on the sheet: green only when somebody actually looked. */
+.kit-qc {
+  margin: 12px 0 0;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  border-radius: 3px;
+  border: 1px solid currentColor;
+  border-left-width: 4px;
+}
+.kit-qc b { font-weight: 700; }
+.kit-qc small { display: block; margin-top: 2px; font-size: 11px; opacity: .8; }
+.kit-qc.ok { color: #166534; background: #f2fbf4; border-color: #b7e4c4; }
+.kit-qc.bad { color: #8a1c11; background: #fdf3f1; border-color: #f0c4bb; }
+@media print {
+  .kit-qc { -webkit-print-color-adjust: exact; print-color-adjust: exact; break-inside: avoid; }
+}

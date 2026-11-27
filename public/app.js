@@ -1913,8 +1913,27 @@ function viewKit() {
     </div>`;
   }
   const stages = (S.d.meta.stages || []);
-  const qcDone = o.a && o.a.qc;
-  const pendingStages = stages.filter((m) => !(o.a && o.a[m.key]) && m.key !== 'sal');
+  // The sheet can be cleared either way round: an inspector can tick the QC
+  // stage, or fill the inspection sheet and leave the stage alone. What matters
+  // on the lorry's paperwork is whether anybody actually looked, so the sheet's
+  // own verdict counts — a red "QC not cleared" over twelve passing lines would
+  // teach people to ignore the red line.
+  const qs = o.qc || null;
+  const sheetClear = !!(qs && qs.n > 0 && qs.fails === 0);
+  const qcDone = (o.a && o.a.qc) || sheetClear;
+  const qcAt = (o.a && o.a.qc) || (qs && qs.at) || null;
+  const qcLabel = (key) => {
+    const hit = QC_ITEMS.find(([k]) => k === key);
+    return hit ? hit[1] : key;
+  };
+  const failedNames = qs && qs.fails ? qs.failed.map(qcLabel) : [];
+  const qcVerdict = qs && qs.fails
+    ? `<p class="kit-qc bad"><b>QC found ${qs.fails} failed line${qs.fails === 1 ? '' : 's'}</b> —
+        ${esc(failedNames.join(', ') || 'see the inspection sheet')}. Do not load this batch until ${qs.fails === 1 ? 'it is' : 'they are'} cleared.
+        <small>${esc(String(qs.by || 'Inspector'))}, ${fmt(String(qs.at).slice(0, 10))} · ${qs.n} line${qs.n === 1 ? '' : 's'} checked</small></p>`
+    : qcDone
+      ? `<p class="kit-qc ok"><b>QC cleared</b> — ${qs ? `${qs.n} line${qs.n === 1 ? '' : 's'} checked, no failures` : 'stage signed off on this order'}.${qcAt ? ` <small>${qs && qs.by ? esc(qs.by) + ', ' : ''}${fmt(String(qcAt).slice(0, 10))}</small>` : ''}</p>`
+      : `<p class="kit-qc bad"><b>QC has not been cleared on this order.</b> Do not load until the inspection is signed off.</p>`;
   const line = (label, value) =>
     `<div class="kit-line"><span>${esc(label)}</span><b>${value}</b></div>`;
   const paper = (label, value) =>
@@ -1922,7 +1941,7 @@ function viewKit() {
 
   const docNo = `KIT/${esc(o.id)}/${esc(String(d.batch || 'B-1').replace(/[^A-Za-z0-9-]/g, '').toUpperCase())}`;
   const stageRows = stages.map((m) => {
-    const at = o.a && o.a[m.key];
+    const at = (o.a && o.a[m.key]) || (m.key === 'qc' && sheetClear ? qcAt : null);
     return `<li class="${at ? 'done' : ''}">
       <span class="kit-dot"></span>
       <span>${esc(m.label || m.key)}</span>
@@ -1986,9 +2005,7 @@ function viewKit() {
       <section>
         <h2>Order status at dispatch</h2>
         <ul class="kit-stages">${stageRows}</ul>
-        ${!qcDone && pendingStages.some((m) => m.key === 'qc')
-          ? '<p class="kit-flag">QC has not been cleared on this order. Do not load until the inspection is signed off.</p>'
-          : ''}
+        ${stages.some((m) => m.key === 'qc') ? qcVerdict : ''}
         ${d.remarks ? `<p class="kit-note"><b>Remarks</b> ${esc(d.remarks)}</p>` : ''}
       </section>
 
