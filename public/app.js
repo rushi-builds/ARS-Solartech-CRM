@@ -2160,7 +2160,7 @@ function viewOrders() {
       </div>
     </div>
     <div class="table-wrap">
-      <table>
+      <table class="rows-as-cards">
         <thead><tr>
           <th class="pick"><input type="checkbox" id="pickAll" ${rows.length && rows.every((o) => S.picked.has(o.id)) ? 'checked' : ''} title="Select all shown" /></th>
           <th>Order</th><th>Customer / project</th><th class="num">MT</th><th>Confirmed</th><th>Due</th>
@@ -2221,21 +2221,23 @@ function daysLeftChip(o) {
 
 function orderRow(o) {
   const pct = clampPct(o.live.progress);
+  // `data-label` is what the row calls each cell when the table folds into cards
+  // on a phone: the head is gone there, and a number with no name is a riddle.
   return `<tr class="clickable ${S.picked.has(o.id) ? 'picked' : ''}" data-act="open-order" data-id="${esc(o.id)}">
     <td class="pick"><input type="checkbox" data-pick="${esc(o.id)}" ${S.picked.has(o.id) ? 'checked' : ''} /></td>
-    <td><div class="cell-id"><span class="mono">${esc(o.id)}</span>${stageDots(o)}</div>
+    <td data-label="Order"><div class="cell-id"><span class="mono">${esc(o.id)}</span>${stageDots(o)}</div>
       ${(o.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
       ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</td>
-    <td><span class="cust">${esc(o.customer || '—')}</span>
+    <td data-label="Customer"><span class="cust">${esc(o.customer || '—')}</span>
       <small class="sub-line">${esc(o.project || '')}${o.sales_owner ? (o.project ? ' · ' : '') + 'taken by ' + esc(o.sales_owner) : ''}</small></td>
-    <td class="num">${n1(o.mt)}<small class="sub-line" style="text-align:right">MT</small></td>
-    <td>${fmt(o.conf_date)}</td>
-    <td>${fmt(o.due_date)}</td>
-    <td><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.dept)}${o.live.head ? ' · ' + esc(o.live.head) : ''}</small></td>
-    <td>${fmt(o.live.forecastDispatch)}${daysLeftChip(o)}</td>
-    <td class="num">${bufferCell(o)}</td>
-    <td><span class="prog"><span class="bar blue"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
-    <td>${ragBadge(o.live.rag)}${o.live.rag === 'CLOSED' && o.approval !== 'approved' ? '<small class="sub-line">approval pending</small>' : ''}</td>
+    <td class="num" data-label="MT">${n1(o.mt)}<small class="sub-line" style="text-align:right">MT</small></td>
+    <td data-label="Confirmed">${fmt(o.conf_date)}</td>
+    <td data-label="Due">${fmt(o.due_date)}</td>
+    <td data-label="With whom"><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.dept)}${o.live.head ? ' · ' + esc(o.live.head) : ''}</small></td>
+    <td data-label="Forecast">${fmt(o.live.forecastDispatch)}${daysLeftChip(o)}</td>
+    <td class="num" data-label="Buffer">${bufferCell(o)}</td>
+    <td data-label="Progress"><span class="prog"><span class="bar blue"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
+    <td data-label="Status">${ragBadge(o.live.rag)}${o.live.rag === 'CLOSED' && o.approval !== 'approved' ? '<small class="sub-line">approval pending</small>' : ''}</td>
   </tr>`;
 }
 

@@ -4,10 +4,10 @@
  *  1. Nothing "aaltu faltu" is kept. The Worker reads the bytes, not the name
  *     and not `File.type`, so a renamed program, a web page, an SVG, an empty
  *     file or a name that lies about its contents never reaches storage.
- *  2. The upload is orange while the bytes are being read and green once they
- *     are kept — then the designer fills the weight and grade, Verify & upload
- *     runs the drawing check, and only a file that passes reaches the next
- *     team's amber "check pending". A failed check is red and lists the reasons.
+ *  2. The upload is orange while the bytes are being read and a plain file row
+ *     once they are kept — no weight/grade form, no second check panel. The one
+ *     decision left is a person's: Verify (which finishes Drawing approval) or
+ *     Send back with a reason. A refusal is a toast, and no row is added.
  *
  * Also: the activity log is the owner's and the admins' screen only.
  */

@@ -1897,9 +1897,6 @@ kbd {
 .file-acts { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-left: auto; }
 .file-row.pending { border-color: var(--warn-line); background: var(--warn-soft); }
 .file-row.pending .file-kind { color: var(--warn-ink); border-color: var(--warn-line); }
-/* ── the drawing check's report ──────────────────────────────── */
-/* Folded away by default: what matters on the row is the badge; the report is
-   for when something is wrong and the designer needs to know what to fix. */
 .avatar.xs {
   width: 19px; height: 19px; border-radius: 50%; font-size: 8.5px; font-weight: 700;
   letter-spacing: .02em; background: var(--surface-3); color: var(--text-2);
@@ -2319,3 +2316,46 @@ kbd {
 .scope-btn:hover { color: var(--text); }
 .scope-btn.on { background: var(--panel); color: var(--text); box-shadow: var(--shadow-sm); }
 .scope-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ── the orders table, on a phone ─────────────────────────────────
+   Eleven columns do not fit a phone and never will; horizontal scroll
+   hides half the order behind a swipe nobody knows about. Below 760px the
+   rows fold into cards: the header is gone, each cell carries its own
+   name (from `data-label`), and the id, customer and status read first
+   because that is what somebody checks on the shop floor. */
+@media (max-width: 760px) {
+  #view table.rows-as-cards { display: block; }
+  #view table.rows-as-cards thead { display: none; }
+  #view table.rows-as-cards tbody { display: grid; gap: 10px; padding: 0 12px 14px; }
+  #view table.rows-as-cards tr {
+    display: grid; grid-template-columns: 1fr auto;
+    gap: 2px 14px; padding: 11px 13px;
+    border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface);
+  }
+  #view table.rows-as-cards tr.picked { border-color: var(--accent); background: var(--accent-soft, var(--surface-2)); }
+  #view table.rows-as-cards td {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+    grid-column: 1 / -1; padding: 3px 0; border: 0; white-space: normal;
+  }
+  #view table.rows-as-cards td::before {
+    content: attr(data-label);
+    flex: none; font-size: 10.5px; font-weight: 650; letter-spacing: .02em;
+    text-transform: uppercase; color: var(--text-3);
+  }
+  /* The two cells that are the card's title line, and the tick in the corner. */
+  #view table.rows-as-cards td[data-label="Order"] { grid-column: 1; padding-top: 0; }
+  #view table.rows-as-cards td[data-label="Order"]::before,
+  #view table.rows-as-cards td[data-label="Status"]::before { content: none; }
+  #view table.rows-as-cards td[data-label="Status"] { grid-column: 2; grid-row: 1; justify-content: flex-end; padding-top: 0; }
+  #view table.rows-as-cards td[data-label="Customer"] { grid-column: 1 / -1; font-size: 13.5px; font-weight: 600; }
+  #view table.rows-as-cards td[data-label="Customer"]::before { content: none; }
+  /* The tick stays, because picking two orders to re-plan is a phone-sized job
+     too — it just moves into the corner instead of taking a column. */
+  #view table.rows-as-cards tr { position: relative; }
+  #view table.rows-as-cards td.pick { position: absolute; top: 9px; left: 9px; width: auto; padding: 0; }
+  #view table.rows-as-cards td[data-label="Order"] { padding-left: 24px; }
+  /* Buffer and progress are the two numbers a person scans for; they get the
+     right-hand side of their own line instead of a label column. */
+  #view table.rows-as-cards td.num, #view table.rows-as-cards td[data-label="Progress"] { text-align: right; }
+  #view table.rows-as-cards td.empty { grid-column: 1 / -1; display: block; text-align: center; }
+}
