@@ -1890,6 +1890,26 @@ app.put('/api/settings', async (c) => {
   await saveSettings(c.env.DB, s, u.sub);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'settings', '1', 'update',
     `Design ${s.dur.des}d, approval ${s.dur.apr}d, procurement ${s.dur.pro}d, capacity ${s.cap} MT/day`);
+
+  /* The planning numbers are not a row: they are the arithmetic every order is
+   * read through. Saving them changes each order's planned dates, its RAG and
+   * its countdown, and the dashboard on top of that — but the delta could only
+   * name the settings row, so every open tab kept the old dates beside a new
+   * setting until somebody reloaded.
+   *
+   * `replan` is the marker that says "nothing you hold is still true": the
+   * next poll answers with a full snapshot. It is only written when a key that
+   * actually feeds the planner moves, so a mail toggle or a role tick still
+   * costs one settings row and nothing else. */
+  const PLAN_KEYS = ['dur', 'cap', 'tight', 'off', 'holidays'];
+  const moved = PLAN_KEYS.filter((k) =>
+    JSON.stringify((before as unknown as Record<string, unknown>)[k] ?? null)
+    !== JSON.stringify((s as unknown as Record<string, unknown>)[k] ?? null));
+  if (moved.length) {
+    await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'replan', null, 'settings',
+      `Planning inputs changed (${moved.join(', ')}): design ${before.dur.des}→${s.dur.des}d, `
+      + `procurement ${before.dur.pro}→${s.dur.pro}d, production ${before.cap}→${s.cap} MT/day`);
+  }
   // The settings above are already safe to store; this only tells the person
   // which of the values they typed did not survive, so nothing important
   // quietly goes back to a default.

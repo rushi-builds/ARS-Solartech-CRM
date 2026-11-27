@@ -118,24 +118,16 @@ ok(!!badge && badge.innerHTML.includes('M21.5 3.5'), 'and it is the paper plane,
 const allIcons = [...d.querySelectorAll('.mail-card svg')];
 ok(allIcons.every((s) => s.innerHTML.trim().length > 0), 'no icon on the card is empty');
 
-console.log('\ncustom digest roles');
-ok(!!q('[data-act="mail-role-add"]'), 'a Custom… chip is offered');
-ok(!!q('[data-custom-role-row]'), 'and its input row exists');
-ok(q('[data-custom-role-row]')?.hasAttribute('hidden'), 'the row starts hidden');
-
-// add one end to end, the way an operator would
-q('[data-act="mail-role-add"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-ok(!q('[data-custom-role-row]')?.hasAttribute('hidden'), 'clicking Custom… reveals the input');
-q('[data-custom-role-input]').value = 'Store Keeper';
-q('[data-act="mail-role-save"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-const made = q('[data-lead-toggle="store keeper"]');
-ok(!!made, 'the role becomes a chip');
-ok(!!made && made.classList.contains('on'), 'and it is selected');
-ok(!!made && made.classList.contains('is-custom'), 'and it is marked as custom');
-ok(q('[data-custom-role-row]')?.hasAttribute('hidden'), 'and the input closes');
-
-// a role saved on another machine must show up here without re-saving
-ok(!!q('[data-lead-toggle="owner"]'), 'built-in roles are still listed');
+console.log('\nthe visibility block is gone, not hidden');
+// It answered "whose mail shows the whole company", which is not a decision
+// anybody makes twice — and it sat above the recipient list, so the card read
+// as two overlapping answers to "who gets mail". The setting still works; it
+// just has no switches.
+ok(!q('[data-act="mail-role"]'), 'no role chips are offered');
+ok(!q('[data-act="mail-role-add"]'), 'and no Custom… chip either');
+ok(!q('[data-custom-role-row]'), 'the custom-role input row is gone with them');
+ok(!/Whose mail shows the whole company/.test(d.querySelector('#view').innerHTML),
+  'and the words on the card are gone too');
 
 console.log('\nwho gets the briefing is a per-person list');
 ok(!!q('[data-mail-person]'), 'the roster is rendered');
@@ -165,13 +157,15 @@ console.log('\nwhat Save sends');
 // leave Ravi muted on purpose
 q('[data-mail-person="u2"]').checked = false;
 
-console.log('\nand a custom role survives Save');
 const saveBtn = q('[data-act="mail-save"]');
 if (saveBtn) saveBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 await new Promise((r) => setTimeout(r, 250));
 const sentNotify = (puts[puts.length - 1] || {}).notify || {};
-ok(Array.isArray(sentNotify.leadership) && sentNotify.leadership.includes('store keeper'),
-  'the custom role is in the settings payload', JSON.stringify(sentNotify.leadership));
+// The list is not on the card any more, so Save must send back exactly what it
+// found. Blanking it here would silently widen or narrow every briefing.
+ok(Array.isArray(sentNotify.leadership)
+  && JSON.stringify(sentNotify.leadership) === JSON.stringify(['owner', 'store keeper']),
+  'Save keeps the stored visibility list exactly as it was', JSON.stringify(sentNotify.leadership));
 ok(JSON.stringify(sentNotify.mailMute) === JSON.stringify(['u2']),
   'only the switched-off person is in mailMute', JSON.stringify(sentNotify.mailMute));
 ok(sentNotify.digestOnlyWithWork === true, 'and the quiet-morning option saves as on');

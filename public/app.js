@@ -3435,7 +3435,6 @@ function viewUsers() {
     return '';
   };
   const mailOffCount = users.filter((u) => ['self', 'admin'].includes(mailWhy(u))).length;
-  const mailOnCount = users.filter((u) => !mailWhy(u)).length;
   const mailOffNames = users.filter((u) => ['self', 'admin'].includes(mailWhy(u)))
     .map((u) => u.name || u.email || u.sub);
   const mailOffHint = mailOffNames.length
@@ -3483,47 +3482,6 @@ function viewUsers() {
   };
 
   const load = S.d.workload || { rows: [], unassigned: 0 };
-
-  /* One line per account: the state, whose decision it was, and the one button
-     that changes anything. A person who switched themselves off gets no button
-     — the server refuses it, so offering it would be a lie. */
-  const mailRow = (u) => {
-    const why = mailWhy(u);
-    const chip = why === 'self'
-      ? '<span class="badge amber">Off · they asked</span>'
-      : why === 'admin'
-        ? '<span class="badge amber">Off · an admin</span>'
-        : why === 'disabled'
-          ? '<span class="badge grey">Account disabled</span>'
-          : why === 'noemail'
-            ? '<span class="badge grey">No address</span>'
-            : '<span class="badge green">On</span>';
-    const whyText = why === 'self'
-      ? `They switched it off${u.mail_off_at ? ' on ' + esc(stamp(String(u.mail_off_at).slice(0, 10))) : ''}`
-        + `${u.mail_off_note ? ` — “${esc(u.mail_off_note)}”` : ''}. Only they can switch it back on; their request will land above.`
-      : why === 'admin'
-        ? 'Switched off in Settings. This is your switch — you can put it back on here.'
-        : why === 'disabled'
-          ? 'A disabled account is sent nothing.'
-          : why === 'noemail'
-            ? 'Needs an email address (Edit profile) before any mail can reach them.'
-            : 'Gets the morning briefing, and the urgent mails they are copied on.';
-    const action = why === 'admin'
-      ? `<button class="btn primary small" data-act="mail-unmute" data-id="${esc(u.sub)}">Turn back on</button>`
-      : why === ''
-        ? `<button class="btn ghost small" data-act="mail-mute" data-id="${esc(u.sub)}">Turn off</button>`
-        : '';
-    return `<div class="mail-state-row${why ? ' is-off' : ''}">
-      ${avatarFor(u, 'team-ava')}
-      <div class="mail-state-main">
-        <b>${esc(u.name || 'Unnamed')}${u.sub === S.d.me.sub ? ' <span class="badge blue">you</span>' : ''}</b>
-        <span>${esc(u.email || 'no email address')}${u.dept ? ' · ' + esc(u.dept) : ''}</span>
-        <small>${whyText}</small>
-      </div>
-      ${chip}
-      ${action}
-    </div>`;
-  };
 
   return `
   <div class="grid cols-4 team-kpis">
@@ -3580,24 +3538,6 @@ function viewUsers() {
     ${decided.length ? `<div class="req-list decided">${decided.map((r) => reqRow(r, false)).join('')}</div>` : ''}
   </div>
 
-  <div class="card flush" style="margin-bottom:14px">
-    <div class="card-head">
-      <div class="lead">
-        <span class="head-ico grey">${icon('send')}</span>
-        <div><p class="h-eyebrow">Delivery</p><h3>Work email, person by person</h3></div>
-      </div>
-      <div class="inline">
-        <span class="badge ${mailOffCount ? 'amber' : 'green'}">${mailOnCount} of ${users.length} on</span>
-        <a class="btn small ghost" href="#/settings">Briefing settings</a>
-      </div>
-    </div>
-    <div class="mail-state-list">${users.map(mailRow).join('') || '<div class="empty">No accounts yet.</div>'}</div>
-    <p class="sub-line" style="margin:10px 18px 14px">
-      Two switches hold one mailbox: this one is the admin's, and the person has their own on their card.
-      Both are shown here, and neither one silently overwrites the other.
-    </p>
-  </div>
-
   <div class="card flush">
     <div class="card-head">
       <div class="lead">
@@ -3606,6 +3546,7 @@ function viewUsers() {
       </div>
       <div class="inline">
         <span class="hint">${owner ? 'Owner: ' + esc(owner.name || owner.email || owner.sub) : 'No owner account'}</span>
+        <a class="btn small ghost" href="#/settings" title="Work email switches live in Settings → Email & AI Dispatch">Mail settings</a>
         ${canManage ? '<button class="btn primary small" data-act="add-user">+ Add user</button>' : ''}
       </div>
     </div>
@@ -4054,13 +3995,6 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
     [0, 'Unlimited critical alerts'],
   ];
   const preset = LIMITS.some(([n]) => n === limit);
-  const ROLES = ['owner', 'admin', 'manager', 'editor', 'viewer'];
-  const lead = Array.isArray(nfy.leadership) && nfy.leadership.length ? nfy.leadership : ['owner', 'admin', 'manager'];
-  // Roles that are already selected but are not one of the five built-ins. They
-  // come straight from the saved setting, so a role added on another machine is
-  // visible here without anything being re-saved.
-  const custom = lead.filter((r) => !ROLES.includes(r));
-
   // ── who gets mail ───────────────────────────────────────────────────
   // A blocklist, not an allowlist: everyone with an address is on unless they
   // are muted, so a person added to the CRM tomorrow starts getting the
@@ -4069,8 +4003,13 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
   // cannot go stale as people join or leave.
   loadMailToday();
   const mute = new Set((nfy.mailMute || []).map(String));
+  // Somebody who switched their own work email off is not a switch on this
+  // card: the server refuses to put it back on from here, so a checkbox would
+  // be a control that lies. They are named under the list instead, with the one
+  // fact that matters — the decision was theirs.
+  const selfOff = (S.d.users || []).filter((u) => u.active && u.mail_off);
   const recipients = (S.d.users || [])
-    .filter((u) => u.active && u.email)
+    .filter((u) => u.active && u.email && !u.mail_off)
     .sort((a, b) => String(a.dept || '~').localeCompare(String(b.dept || '~')) || String(a.name || a.email).localeCompare(String(b.name || b.email)));
   const byDept = new Map();
   for (const u of recipients) {
@@ -4144,7 +4083,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
                    ${'MTWTFSS'[d === 0 ? 6 : d - 1]}
                  </button>`).join('')}
             </div>
-            <p class="sub-line" style="margin-top:6px;font-size:11.5px">Urgent alerts still go out on a day the briefing is off. Only the summary waits.</p>
+            <p class="sub-line" style="margin-top:6px;font-size:11.5px">Urgent alerts still send on a day the briefing is off.</p>
           </div>
         </div>
       </section>
@@ -4157,7 +4096,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
               <b>Daily Morning Briefing</b>
-              <p>Sends a personalised task &amp; board summary every morning.</p>
+              <p>Your tasks and your board, every morning.</p>
             </div>
             <span class="pill-time" data-digest-time>${esc(timeValue)}</span>
           </div>
@@ -4167,7 +4106,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
               <b>AI Smart Slip &amp; Escalation Routing</b>
-              <p>Delayed stages are detected and mailed only to the concerned team &amp; assignee.</p>
+              <p>A late stage is mailed to its team and to the person on it.</p>
             </div>
             <span class="pill-ai">${nfy.urgent ? 'AI Enabled' : 'Off'}</span>
           </div>
@@ -4177,7 +4116,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
               <b>Skip people who have nothing to read</b>
-              <p>No task of their own and nothing waiting in their department — no mail that morning. Keeps "nothing on you" out of the inbox.</p>
+              <p>Nothing of their own and nothing waiting in their department — no mail that morning.</p>
             </div>
             <span class="pill-time">${nfy.digestOnlyWithWork !== false ? 'Quiet' : 'Everyone'}</span>
           </label>
@@ -4186,33 +4125,16 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
       </section>
 
       <section class="mail-sect">
-        <div class="mail-sect-head"><b>Whose mail shows the whole company</b><span class="hint">visibility, not recipients</span></div>
-        <div class="multi" data-digest-roles>
-          ${/* Preset roles, then any role this workspace added itself. A role is
-                just a name here — the Worker lowercases whatever is sent and the
-                digest compares it to each person's role, so a custom role needed
-                no schema change. It is rendered like the rest, and marked with a
-                dot so it is obvious it was added rather than built in. */''}
-          ${[...ROLES, ...custom].map((r) =>
-            `<button type="button" class="multi-chip ${lead.includes(r) ? 'on' : ''} ${ROLES.includes(r) ? '' : 'is-custom'}"
-                     data-act="mail-role" data-on="${lead.includes(r) ? '1' : '0'}" data-lead-toggle="${esc(r)}" ${dis}
-                     title="${lead.includes(r) ? 'Remove' : 'Add'} ${esc(roleLabel(r))}${ROLES.includes(r) ? '' : ' (custom role)'}">
-               ${esc(roleLabel(r))}${lead.includes(r) ? ' ×' : ' +'}
-             </button>`).join('')}
-          <button type="button" class="multi-chip add" data-act="mail-role-add" ${dis} title="Add a role that is not listed">
-            + Custom…
-          </button>
+        <div class="mail-sect-head">
+          <b><span class="ok-tick">✓</span> Sending addresses</b>
+          <span class="hint">fixed, on the verified domain</span>
         </div>
-        <p class="sub-line" style="margin-top:6px;font-size:11.5px">
-          These roles see <b>every department</b> in their mail. Everyone else sees only their own.
-          It does not decide <b>who</b> gets mail — that is the list below.
-        </p>
-        <div class="custom-role-row" data-custom-role-row hidden>
-          <input type="text" maxlength="30" data-custom-role-input placeholder="Role name, e.g. Store Keeper"
-                 autocomplete="off" spellcheck="false" ${dis} />
-          <button type="button" class="btn ghost small" data-act="mail-role-save" ${dis}>Add</button>
-          <button type="button" class="btn ghost small" data-act="mail-role-cancel" ${dis}>Cancel</button>
+        <div class="addr-grid">
+          <div class="addr"><span class="addr-k">Briefing</span><span class="addr-v">${esc(fromAddr)}</span></div>
+          <div class="addr"><span class="addr-k">Alerts</span><span class="addr-v">${esc(alertAddr)}</span></div>
+          <div class="addr"><span class="addr-k">Reply-To</span><span class="addr-v">${esc(replyAddr)}</span></div>
         </div>
+        <p class="sub-line" style="margin-top:9px;font-size:11.5px">Every mail carries the Reply-To, so a reply never bounces.</p>
       </section>
     </div>
 
@@ -4222,8 +4144,8 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
         <div>
           <b>Who gets the morning briefing</b>
           <p class="sub-line" style="margin-top:3px">
-            Everyone with an email address, grouped by department. A new team member is added to this
-            list automatically — set this only for the people who should <b>not</b> get mail.
+            Everyone with an address, by department. A new joiner is added automatically — switch off
+            only the people who should <b>not</b> get mail.
           </p>
         </div>
         <span class="pill-status ${mutedCount ? 'off' : 'on'}" data-mute-count>
@@ -4270,20 +4192,22 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
       ${activeNoEmail
         ? `<p class="sub-line" style="margin-top:9px;font-size:11.5px">${activeNoEmail} active ${activeNoEmail === 1 ? 'person has' : 'people have'} no email address and cannot get mail.</p>`
         : ''}
+      ${selfOff.length
+        ? `<div class="mail-selfoff">
+             ${selfOff.map((u) => `<div class="mail-selfoff-row">
+               <span>${esc(u.name || u.email)}${u.dept ? ` <span class="mail-selfoff-dept">${esc(u.dept)}</span>` : ''}</span>
+               <span class="badge amber">Off · they asked</span>
+             </div>`).join('')}
+             <p class="sub-line" style="margin-top:7px;font-size:11.5px">
+               They switched their own work email off${selfOff.length === 1 ? '' : ''} — only they can switch it back on, from their own card.
+             </p>
+           </div>`
+        : ''}
       </div>
     </details>
 
     <div class="mail-foot">
-      <div>
-        <p class="mail-route">
-          <span class="ok-tick">✓</span>
-          Briefing: <b>${esc(fromAddr)}</b>
-          <span class="sep">|</span> Alerts: <b>${esc(alertAddr)}</b>
-          <span class="sep">|</span> Reply-To: <b>${esc(replyAddr)}</b>
-          <span class="sub-line">(every mail carries it, so no reply bounces)</span>
-        </p>
-        <button type="button" class="link-btn" data-act="mail-logs">View Dispatch Logs →</button>
-      </div>
+      <button type="button" class="link-btn" data-act="mail-logs">View Dispatch Logs →</button>
       <div class="inline" style="gap:8px">
         <button type="button" class="btn ghost small" data-act="mail-preview">Preview Mail</button>
         <button type="button" class="btn ghost small" data-act="mail-test" ${dis}>Send Test</button>
@@ -4643,7 +4567,6 @@ function mailNotifyFromDom() {
     return el ? !!el.checked : !!stored[k];
   };
   const chosen = val('mailLimit', String(stored.mailLimit ?? 3));
-  const leads = document.querySelectorAll('[data-lead-toggle][data-on="1"]');
   const people = document.querySelectorAll('[data-mail-person]');
   const days = Array.from({ length: 7 }, (_, d) => {
     const el = document.querySelector(`[data-digest-day="${d}"]`);
@@ -4658,9 +4581,9 @@ function mailNotifyFromDom() {
     mailLimit: chosen === 'custom'
       ? Math.max(1, Math.min(50, Number(val('mailLimitCustom')) || 3))
       : Number(chosen) || 0,
-    leadership: leads.length
-      ? Array.from(leads).map((el) => el.getAttribute('data-lead-toggle'))
-      : (stored.leadership || []),
+    // Nothing on this card edits it any more, so what is stored is what is
+    // sent back: Save must never be the reason a saved list disappears.
+    leadership: stored.leadership || [],
     // Read straight off the checkboxes: whatever the operator left switched on is
     // what gets mailed tomorrow.
     mailMute: people.length
@@ -5635,7 +5558,7 @@ async function loadActivity(append = false) {
 const ENTITY_LABEL = {
   order: 'Orders', dispatch: 'Dispatches', user: 'Users', settings: 'Settings',
   session: 'Sessions', stakeholder: 'Teams', person: 'People', access: 'Access requests',
-  notify: 'Alerts', import: 'Imports',
+  notify: 'Alerts', import: 'Imports', replan: 'Planning',
 };
 
 function viewActivity() {
@@ -6889,71 +6812,13 @@ const ACTIONS = {
   'mail-dept-all': (el) => toggleDept(el.getAttribute('data-dept'), true),
   'mail-dept-none': (el) => toggleDept(el.getAttribute('data-dept'), false),
 
-  // Adding a role that is not in the built-in five. The name is the whole
-  // contract: the Worker lowercases it and the digest compares it to each
-  // person's role, so nothing has to be declared anywhere else.
-  'mail-role-add': () => {
-    const row = document.querySelector('[data-custom-role-row]');
-    const input = document.querySelector('[data-custom-role-input]');
-    if (!row || !input) return;
-    row.hidden = false;
-    input.focus();
-  },
-
-  'mail-role-cancel': () => {
-    const row = document.querySelector('[data-custom-role-row]');
-    const input = document.querySelector('[data-custom-role-input]');
-    if (row) row.hidden = true;
-    if (input) input.value = '';
-  },
-
-  // Adds the chip in the "on" state and leaves saving to the card's Save, like
-  // every other control here. A role added but not saved is discarded on
-  // reload, which is the behaviour the rest of the card already has.
-  'mail-role-save': () => {
-    const row = document.querySelector('[data-custom-role-row]');
-    const input = document.querySelector('[data-custom-role-input]');
-    const host = document.querySelector('[data-digest-roles]');
-    if (!input || !host) return;
-    const role = input.value.trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 30);
-    if (!role) { toast('Type a role name first', 'err'); return; }
-    if (document.querySelector(`[data-lead-toggle="${role}"]`)) {
-      // Already a chip - switch it on rather than adding a second one.
-      const chip = document.querySelector(`[data-lead-toggle="${role}"]`);
-      if (!chip.classList.contains('on')) chip.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-      if (row) row.hidden = true;
-      if (input) input.value = '';
-      return;
-    }
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.className = 'multi-chip on is-custom';
-    chip.setAttribute('data-act', 'mail-role');
-    chip.setAttribute('data-on', '1');
-    chip.setAttribute('data-lead-toggle', role);
-    chip.textContent = `${role[0].toUpperCase() + role.slice(1)} ×`;
-    const addBtn = host.querySelector('[data-act="mail-role-add"]');
-    host.insertBefore(chip, addBtn || null);
-    if (row) row.hidden = true;
-    if (input) input.value = '';
-  },
-
-  // The day pills, role chips and the limit dropdown are pure UI state until
+  // The day pills and the limit dropdown are pure UI state until
   // Save — nothing is written to the server by clicking them. That is
   // deliberate: half-applied mail settings are worse than an unsaved form.
   'mail-day': (el) => {
     if (el.disabled) return;
     el.classList.toggle('on');
     el.classList.toggle('off', !el.classList.contains('on'));
-  },
-
-  'mail-role': (el) => {
-    if (el.disabled) return;
-    const role = el.getAttribute('data-lead-toggle');
-    const on = el.classList.toggle('on');
-    el.setAttribute('data-on', on ? '1' : '0');
-    const label = role[0].toUpperCase() + role.slice(1);
-    el.textContent = on ? `${label} ×` : `${label} +`;
   },
 
   'mail-save': async () => {
@@ -7373,21 +7238,6 @@ const ACTIONS = {
   'close-panels': () => closePanels(),
   'add-user': () => addUserModal(),
   'reset-password': (el) => resetPasswordModal(el.dataset.id, el.dataset.name || 'user'),
-  // The admin's half of the mailbox, from the directory.
-  'mail-unmute': async (el) => {
-    try {
-      const res = await apiWithDelta('/api/users/' + encodeURIComponent(el.dataset.id) + '/mail', 'POST', { on: true });
-      patchUserLocal(res.user); apply(res); render();
-      toast(res.changed ? 'Work email switched back on' : 'It was already on', 'ok');
-    } catch (e) { toast(e.message, 'err'); }
-  },
-  'mail-mute': async (el) => {
-    try {
-      const res = await apiWithDelta('/api/users/' + encodeURIComponent(el.dataset.id) + '/mail', 'POST', { on: false });
-      patchUserLocal(res.user); apply(res); render();
-      toast(res.changed ? 'Work email switched off' : 'It was already off', 'ok');
-    } catch (e) { toast(e.message, 'err'); }
-  },
   // A person tile on the team card, or the eye in the directory: same card.
   'view-person': (el) => {
     const u = (S.d.users || []).find((x) => String(x.sub) === String(el.dataset.sub));

@@ -97,21 +97,19 @@ ok(!!q('[data-notify="digestAt"]'), 'send-time input exists');
 ok(q('[data-notify="digestAt"]')?.value === '09:00', 'send time shows the saved 09:00');
 ok(!!q('[data-notify="mailLimit"]'), 'daily mail limit exists');
 ok(!!q('[data-notify="digestDays"]') || !!q('[data-act="mail-day"]'), 'active dispatch days exist');
-ok(!!q('[data-act="mail-role"]'), 'digest access roles are rendered');
+ok(!q('[data-act="mail-role"]'), 'the visibility chips are gone — nobody has to read that matrix');
 ok(q('[data-act="mail-day"][data-digest-day="0"]')?.classList.contains('off'),
   'Sunday is off by default', q('[data-act="mail-day"][data-digest-day="0"]')?.className);
 ok(!!q('[data-act="mail-preview"]'), 'preview button exists');
 ok(!!q('[data-act="mail-test"]'), 'send-test button exists');
 
 // Change a few things on the dispatch card and press ITS save. The card owns
-// the briefing time, the limits, the days, the roles and the two toggles.
+// the briefing time, the limits, the days and the two toggles.
 const set = (sel, val) => { const el = q(sel); if (!el) return; if (el.type === 'checkbox') el.checked = val; else el.value = val; };
 set('[data-notify="digestAt"]', '07:15');
 set('[data-notify="urgent"]', false);
 set('[data-notify="digest"]', true);
 
-const editorChip = q('[data-lead-toggle="editor"]');
-if (editorChip) editorChip.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 const sunday = q('[data-act="mail-day"][data-digest-day="0"]');
 if (sunday) sunday.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 
@@ -124,7 +122,10 @@ ok(!!sent, 'pressing Save sends a PUT /api/settings');
 const n = (sent && sent.notify) || {};
 ok(n.digestAt === '07:15', `Save carries the new time (got ${n.digestAt})`);
 ok(n.urgent === false, `Save carries urgent=off (got ${n.urgent})`);
-ok(Array.isArray(n.leadership) && n.leadership.includes('editor'), `Save carries leadership roles (got ${JSON.stringify(n.leadership)})`);
+// No chip edits it any more, so the only correct answer is "unchanged".
+ok(Array.isArray(n.leadership) && n.leadership.includes('manager')
+  && !n.leadership.includes('editor'),
+  `Save leaves the visibility list as stored (got ${JSON.stringify(n.leadership)})`);
 ok(Array.isArray(n.digestDays) && n.digestDays.length === 7 && n.digestDays[0] === true,
   `Save carries the day the operator switched on (got ${JSON.stringify(n.digestDays)})`);
 ok(n.digest === true, 'digest flag survives the round trip');

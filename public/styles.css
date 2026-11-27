@@ -755,31 +755,6 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 /* The four numbers at the top of Users & roles. */
 .team-kpis { margin-bottom: 14px; }
 
-/* ── work email, person by person ─────────────────────────────────
-   The directory's own view of the mailbox: one line each, state on the right,
-   and the reason under the name. It is deliberately not a table — the reason
-   is a sentence, and a sentence in a 120px column is unreadable. */
-.mail-state-list { display: grid; gap: 1px; padding: 2px 0 0; }
-.mail-state-row {
-  display: flex; align-items: center; gap: 11px;
-  padding: 10px 18px; border-top: 1px solid var(--line);
-}
-.mail-state-list > .mail-state-row:first-child { border-top: 0; }
-.mail-state-row .team-ava { flex: none; }
-.mail-state-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
-.mail-state-main b { font-size: 13px; font-weight: 600; }
-.mail-state-main span {
-  font-size: 11.5px; color: var(--text-3);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.mail-state-main small { font-size: 11.5px; color: var(--text-3); line-height: 1.45; }
-.mail-state-row.is-off { background: rgba(245, 165, 36, .06); }
-.mail-state-row .badge, .mail-state-row .btn { flex: none; }
-@media (max-width: 700px) {
-  .mail-state-row { flex-wrap: wrap; }
-  .mail-state-main { flex-basis: calc(100% - 46px); }
-}
-
 /* The photo picker in the profile dialog: the picture as it will look, then the
    two buttons, then one line about what happens to it. */
 .photo-pick { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
@@ -2072,8 +2047,8 @@ kbd {
 .pill-status.on { background: rgba(52, 211, 153, .14); color: #34d399; border: 1px solid rgba(52, 211, 153, .3); }
 .pill-status.off { background: rgba(148, 163, 184, .14); color: #94a3b8; border: 1px solid rgba(148, 163, 184, .3); }
 
-/* The card reads as three labelled panels rather than one long form: when it
-   goes out, what goes out, and who sees the whole company. Each panel answers
+/* The card reads as labelled panels rather than one long form: when it goes
+   out, what goes out, who gets it, and from which address. Each panel answers
    one question, so the eye has somewhere to stop. */
 .mail-body { display: grid; gap: 12px; padding: 16px 18px 2px; }
 .mail-sect {
@@ -2118,30 +2093,25 @@ kbd {
   border: 1px solid var(--line);
 }
 
-.multi { display: flex; flex-wrap: wrap; gap: 7px; }
-.multi-chip {
-  border: 1px solid var(--line-2); background: var(--bg-raise); color: var(--text-3);
-  padding: 5px 10px; border-radius: 999px; font: inherit; font-size: 12px; font-weight: 600;
-  cursor: pointer; transition: border-color .15s, color .15s, background .15s;
+/* ── sending addresses ────────────────────────────────────────────────
+   Three fixed addresses, read once. Chips rather than a sentence: the eye
+   takes the labels in a column, and a long line of bold addresses was the
+   kind of text nobody reads. */
+.addr-grid { display: grid; gap: 8px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 780px) { .addr-grid { grid-template-columns: 1fr; } }
+.addr {
+  display: grid; gap: 2px; min-width: 0;
+  padding: 9px 11px; border-radius: 11px;
+  background: var(--bg-raise); border: 1px solid var(--line);
 }
-.multi-chip:hover { border-color: var(--accent); color: var(--text); }
-.multi-chip.on { background: rgba(52, 211, 153, .12); border-color: rgba(52, 211, 153, .38); color: #6ee7b7; }
-/* A role somebody added, rather than one of the five built in. Same chip, with
-   a dot: the difference matters when reading the list back a month later. */
-.multi-chip.is-custom::before {
-  content: ''; display: inline-block; width: 5px; height: 5px; border-radius: 999px;
-  margin-right: 6px; vertical-align: middle; background: currentColor; opacity: .55;
+.addr-k {
+  font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase;
+  font-weight: 700; color: var(--text-3);
 }
-.multi-chip.add { border-style: dashed; color: var(--text-3); }
-.multi-chip.add:hover { border-color: var(--accent); color: var(--accent); }
-.custom-role-row { display: flex; gap: 7px; margin-top: 8px; align-items: center; }
-.custom-role-row[hidden] { display: none; }
-.custom-role-row input {
-  flex: 1; min-width: 0; font: inherit; font-size: 13px; color: var(--text);
-  background: var(--bg-raise); border: 1px solid var(--line-2); border-radius: 9px;
-  padding: 7px 10px;
+.addr-v {
+  font-size: 12.5px; color: var(--text-2); font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.custom-role-row input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* ── who gets the briefing ────────────────────────────────────────────
    A roster is long by nature (six designers, four in sales), so it is grouped
@@ -2206,6 +2176,21 @@ kbd {
 .mail-person.is-off .mail-person-name { color: var(--text-3); }
 .mail-person.is-off .mail-person-role { opacity: .5; }
 
+/* Somebody who switched their own mail off is not a switch — the server says
+   no — so they get a line each under the roster, in the same rhythm. */
+.mail-selfoff {
+  margin-top: 12px; padding: 10px 12px; border-radius: 11px;
+  background: rgba(245, 165, 36, .06); border: 1px solid rgba(245, 165, 36, .18);
+}
+.mail-selfoff-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  font-size: 12.5px; color: var(--text-2); padding: 2px 0;
+}
+.mail-selfoff-dept {
+  font-size: 10px; letter-spacing: .05em; text-transform: uppercase;
+  color: var(--text-3); margin-left: 4px;
+}
+
 .day-row { display: flex; gap: 6px; }
 .day-pill {
   flex: 1; min-width: 0; padding: 8px 0; border-radius: 9px; font: inherit;
@@ -2233,12 +2218,10 @@ kbd {
 .pill-ai { background: rgba(52, 211, 153, .12); border-color: rgba(52, 211, 153, .3); color: #6ee7b7; }
 
 .mail-foot {
-  display: flex; align-items: flex-end; justify-content: space-between; gap: 16px;
-  flex-wrap: wrap; padding: 14px 20px 18px; border-top: 1px solid var(--line); margin-top: 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  flex-wrap: wrap; padding: 12px 20px 15px; border-top: 1px solid var(--line); margin-top: 8px;
 }
-.mail-route { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-3); margin: 0; }
-.mail-route b { color: var(--text-2); font-weight: 650; }
-.mail-route .sep { opacity: .4; }
+.mail-foot .link-btn { margin-top: 0; font-size: 12.5px; }
 .ok-tick { color: #34d399; font-weight: 800; }
 .link-btn {
   background: none; border: 0; padding: 4px 0 0; margin-top: 5px;

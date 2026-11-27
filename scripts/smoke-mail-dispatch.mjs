@@ -38,14 +38,13 @@ for (const [needle, label] of [
   ['data-act="mail-test"', 'send test button'],
   ['data-act="mail-save"', 'save button'],
   ['data-act="mail-logs"', 'logs link'],
-  ['data-act="mail-role"', 'role chips'],
   ['data-act="mail-day"', 'day pills'],
 ] .map(([n]) => [n, n])) {
   ok(cardSrc.includes(needle), label);
 }
 
 console.log('\nevery setting the card writes is read by the Worker');
-for (const key of ['mailLimit', 'digestDays', 'alertFromEmail', 'digestAt', 'leadership', 'digest', 'urgent', 'email']) {
+for (const key of ['mailLimit', 'digestDays', 'alertFromEmail', 'digestAt', 'digest', 'urgent', 'email']) {
   ok(worker.includes(`notify.${key}`) || worker.includes(`notify?.${key}`), `${key} is enforced server-side`);
 }
 
@@ -84,7 +83,7 @@ for (const [sel, label] of [
   ['.pill-status.on', 'active pill'],
   ['.pill-status.off', 'paused pill'],
   ['.day-pill', 'day pills'],
-  ['.multi-chip', 'role chips'],
+  ['.addr-grid', 'sending addresses'],
   ['.switch-track', 'toggle switch'],
   ['.mail-foot', 'footer bar'],
 ]) {
