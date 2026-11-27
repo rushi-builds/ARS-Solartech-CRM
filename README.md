@@ -119,7 +119,7 @@ Add custom domain.
 ### File attachments (optional bucket)
 
 Attachments work out of the box: without any extra setup the file is stored in
-D1, up to **15 MB per file** — the size of a full CAD export.
+D1, up to **5 MB per file** — a full 2-sheet CAD export fits with room to spare.
 
 A D1 row holds about 2 MB, so a file bigger than that is split into pieces
 (`attachment_chunks`, one row per ~220 KB) and joined again on download. The
@@ -142,7 +142,7 @@ Then add the binding to `wrangler.jsonc` and redeploy:
 ```
 
 With `FILES` bound, blobs live in the bucket instead of D1 and the ceiling is
-the same **15 MB per file**. No code change and no migration is
+the same **5 MB per file**. No code change and no migration is
 needed — the app reports which storage it is using in
 `GET /api/attachments`.
 

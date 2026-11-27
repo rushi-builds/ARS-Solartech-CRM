@@ -840,7 +840,7 @@ const S = {
   // Bulk selection on the orders table.
   picked: new Set(),
   analytics: { data: null, loading: false },
-  files: { orderId: null, rows: null, loading: false, maxBytes: 15 * 1024 * 1024, storage: 'd1' },
+  files: { orderId: null, rows: null, loading: false, maxBytes: 5 * 1024 * 1024, storage: 'd1' },
   // Access control is edited one role, then one person, at a time; `draft`
   // holds unsaved ticks so a repaint cannot quietly undo them.
   accessUI: { role: '', sub: '', draft: null },

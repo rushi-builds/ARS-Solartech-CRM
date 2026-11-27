@@ -9,7 +9,7 @@
  *  1. **1 MB.** This app had no storage bucket bound, so every file went into a
  *     D1 row, and a row holds about 2 MB. A CAD export is 6-12 MB, so the upload
  *     was refused at 1 MB. Files above a row are now kept in pieces and streamed
- *     back out whole — 15 MB is the ceiling, and the error names it.
+ *     back out whole — 5 MB is the ceiling, and the error names it.
  *  2. **A re-check checked less.** The browser reads the PDF text at the first
  *     verify. A re-check after "fix & re-check" had no text to read, so the
  *     checker could only judge the weight and the grade: a drawing that had just
@@ -120,7 +120,7 @@ async function upload(name, bytes, orderId) {
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const pdfHead = new TextEncoder().encode('%PDF-1.7\n');
 
-/* A 13 MB file that is a PDF by its first bytes and noise after them: the point
+/* A 4.5 MB file that is a PDF by its first bytes and noise after them: the point
    is the size, the storage path and the round trip, not the drawing inside. */
 function bigPdf(size) {
   const bytes = new Uint8Array(size);
@@ -227,16 +227,16 @@ try {
   check(Boolean(orderId), 'an order to hang the drawings on', orderId || 'none');
 
   const list = await call('GET', `/api/attachments?order=${encodeURIComponent(orderId)}`);
-  check(list.json.maxBytes === 15 * MB, 'the upload form is told 15 MB', `${list.json.maxBytes}`);
+  check(list.json.maxBytes === 5 * MB, 'the upload form is told 5 MB', `${list.json.maxBytes}`);
 
-  const big = bigPdf(13 * MB);
+  const big = bigPdf(Math.round(4.5 * MB));
   const bigUp = await upload('mod-structure-full-set.pdf', big, orderId);
-  check(bigUp.status === 200, 'a 13 MB drawing uploads without a storage bucket',
+  check(bigUp.status === 200, 'a 4.5 MB drawing uploads without a storage bucket',
     bigUp.status === 200 ? `${bigUp.first.size} bytes in ${bigUp.first.storage}` : JSON.stringify(bigUp.json).slice(0, 120));
 
   const dl = await fetch(`${BASE}/api/attachments/${bigUp.first.id}/file`, { headers: { cookie } });
   const back = new Uint8Array(await dl.arrayBuffer());
-  check(back.length === big.length && sha(back) === sha(big), 'all 13 MB come back out byte for byte',
+  check(back.length === big.length && sha(back) === sha(big), 'all 4.5 MB come back out byte for byte',
     `${back.length} bytes`);
 
   const view = await fetch(`${BASE}/api/attachments/${bigUp.first.id}/file?view=1`, { headers: { cookie } });
@@ -250,8 +250,8 @@ try {
   const gone = await fetch(`${BASE}/api/attachments/${bigUp.first.id}/file`, { headers: { cookie } });
   check(gone.status === 404, 'deleting it takes every piece with it', `HTTP ${gone.status}`);
 
-  const huge = await upload('too-big.pdf', bigPdf(16 * MB), orderId);
-  check(huge.status === 413 && /15 MB/.test(String(huge.json.message || '')), '16 MB is refused, and the message says 15',
+  const huge = await upload('too-big.pdf', bigPdf(6 * MB), orderId);
+  check(huge.status === 413 && /5 MB/.test(String(huge.json.message || '')), '6 MB is refused, and the message says 5',
     `${huge.status} ${huge.json.message || ''}`);
 
   console.log('a re-check after a cancel is the full check, not the leftovers');

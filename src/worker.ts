@@ -4108,9 +4108,12 @@ app.delete('/api/notifications/:id', async (c) => {
 });
 
 // ---------------------------------------------------------------- attachments
-// 15 MB. A real ARS drawing set leaves a CAD export at 6-12 MB, which is why 8
-// was not enough and 1 (the old no-bucket cap) was nowhere near it.
-const MAX_FILE = 15 * 1024 * 1024;
+// 5 MB. Enough for a real drawing set (a 2-sheet CAD export runs 2-4 MB) and
+// well inside what Cloudflare's storage wants to hold: the free D1 tier is 5 GB
+// in total and a single person's order can carry a dozen files, so the ceiling
+// is per file, not per order. Anything past a row is still chunked, so 5 MB works
+// with no bucket bound.
+const MAX_FILE = 5 * 1024 * 1024;
 // A row can hold about 2 MB, so anything past this is stored in pieces — see
 // `attachment_chunks`. This is the threshold, not the ceiling: the ceiling is
 // MAX_FILE either way.

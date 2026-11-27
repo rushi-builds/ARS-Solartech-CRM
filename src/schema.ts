@@ -240,7 +240,7 @@ export const ALTERS: string[] = [
   // Big files, stored without a bucket: the row in `attachments` keeps the name
   // and the metadata, and the bytes are cut into pieces a row can hold. D1 is
   // not a blob store and this is not pretending otherwise — it is what makes a
-  // 15 MB drawing uploadable on a deployment that has nothing but D1. Bind an R2
+  // 5 MB drawing uploadable on a deployment that has nothing but D1. Bind an R2
   // bucket and the same upload goes to the bucket instead, with this table left
   // empty.
   `CREATE TABLE IF NOT EXISTS attachment_chunks (
