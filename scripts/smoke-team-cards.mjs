@@ -6,8 +6,10 @@
  * controls. Somebody looking for "who is in Design?" found them there and then
  * had to go to Users & roles to change anything about them.
  *
- * Now Settings says how many people there are, one line per department with
- * faces, and points at the page that edits them; Users & roles opens with the
+ * Now Settings says how many people there are, grouped by department — a block
+ * per department, with its count and its people, because "who is in Design?" is
+ * the question people actually ask — and an empty department is named once
+ * rather than drawn as an empty box. Users & roles opens with the
  * numbers (members, requests, departments, mail off) instead of making an admin
  * count rows. Backup & import moved behind the admin power, because "may edit
  * the plan" is not the same thing as "may replace the order book".
@@ -54,7 +56,7 @@ const roster = [
 const base = {
   today: '2026-11-22', settings, users: [], roster,
   orders: [], stages: [], dispatches: [], notifications: [], alerts: [],
-  meta: { channels: { email: true }, depts: ['Sales', 'Design', 'Production', 'Purchase'] },
+  meta: { channels: { email: true }, depts: ['Sales', 'Design', 'Production', 'Purchase', 'Dispatch'] },
   dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [] },
   accessRequests: [], deptPeople: roster, workload: { rows: [], unassigned: 0 },
 };
@@ -100,7 +102,7 @@ console.log('Settings: the team is a summary, not a second directory');
   const view = doc.querySelector('#view').textContent;
 
   // Five humans: four with an account and one store contact without one.
-  ok(/5 people in 4 departments/.test(view), 'the count is in the heading, and it counts people, not logins', (view.match(/\d+ people in [^.]*/) || [''])[0]);
+  ok(/5 people in 5 departments/.test(view), 'the count is in the heading, and it counts people, not logins', (view.match(/\d+ people in [^.]*/) || [''])[0]);
   // Three can sign in (one account is disabled), one is a contact with no login.
   ok(/3 with an account · 1 contact without one/.test(view), 'while the hint says who can sign in', (view.match(/\d+ with an account[^<]*/) || [''])[0]);
   ok(!/Department team/.test(view), 'the old every-person listing is gone');
@@ -116,11 +118,21 @@ console.log('Settings: the team is a summary, not a second directory');
   ok(!!doc.querySelector('.person-tile .avatar'), 'each tile carries a face');
   const contact = [...tiles].find((t) => /Nitin/.test(t.textContent));
   ok(contact && /Contact/.test(contact.textContent), 'a person without a login is marked as a contact');
-  const chips = doc.querySelectorAll('.dept-chip');
-  ok(chips.length === 4, 'the department counts are still there, as chips', String(chips.length));
-  const salesChip = [...chips].find((c) => /Sales/.test(c.textContent));
-  ok(salesChip && String((salesChip.querySelector('span') || {}).textContent).trim() === '1',
-    'each chip carries its count', salesChip ? salesChip.textContent.trim() : 'missing');
+  // Grouped by department: the block header answers "who is in Sales?", which the
+  // single grid could not, and each block carries its own count.
+  const groups = [...doc.querySelectorAll('.team-group')];
+  ok(groups.length === 5, 'one block per department that has people', String(groups.length));
+  const salesGroup = groups.find((g) => /Sales/.test((g.querySelector('.team-group-name') || {}).textContent || ''));
+  ok(!!salesGroup, 'the Sales block exists');
+  ok(salesGroup && /1/.test((salesGroup.querySelector('.team-group-n') || {}).textContent || ''),
+    'with its own count beside the name', salesGroup ? salesGroup.textContent.trim().replace(/\s+/g, ' ').slice(0, 40) : 'missing');
+  ok(salesGroup && [...salesGroup.querySelectorAll('.person-tile')].some((t) => /Ravi Kumar/.test(t.textContent)),
+    'and Ravi under it, not under another department');
+  const designGroup = groups.find((g) => /Design/.test((g.querySelector('.team-group-name') || {}).textContent || ''));
+  ok(designGroup && [...designGroup.querySelectorAll('.person-tile')].some((t) => /Meera/.test(t.textContent)),
+    'Design has its own block, with Meera in it');
+  ok(!doc.querySelector('.dept-chip'), 'the old chip row is gone — the blocks carry the counts');
+  ok(/No one yet: Dispatch/.test(view), 'a department with nobody is named once, not drawn as an empty box');
   const link = doc.querySelector('.card a[href="#/users"]');
   ok(!!link, 'with a way to the page that edits them');
   ok(/Roles, departments and passwords are set in/.test(view), 'and a line saying where roles are set');

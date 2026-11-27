@@ -44,6 +44,20 @@ if (problems.length) {
   for (const p of problems) console.error('  · ' + p);
   process.exit(1);
 }
+// Every icon the page asks for exists. A missing one draws the generic bubble
+// instead — which is how the profile card's "edit" button shipped as a question
+// mark nobody recognised as a pencil.
+const iconsBlock = (appJs.match(/const ICONS = \{([\s\S]*?)\n\};/) || [])[1] || '';
+const defined = new Set([...iconsBlock.matchAll(/^\s{2}([A-Za-z][\w]*):/gm)].map((m) => m[1]));
+for (const m of appJs.matchAll(/ICONS\.([A-Za-z][\w]*)\s*=/g)) defined.add(m[1]);
+const used = new Set([...appJs.matchAll(/icon\('([A-Za-z][\w]*)'\)/g)].map((m) => m[1]));
+const missing = [...used].filter((name) => !defined.has(name));
+if (missing.length) {
+  console.error('FAIL — icons drawn without a glyph: ' + missing.join(', '));
+  process.exit(1);
+}
+console.log(`ok — all ${used.size} icons the page asks for have a glyph`);
+
 console.log('ok — the page boots and shows the sign-in screen');
 // The app keeps a sync timer alive; stop the process rather than waiting on it.
 process.exit(0);

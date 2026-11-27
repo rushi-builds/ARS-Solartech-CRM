@@ -823,6 +823,7 @@ const ICONS = {
   teams: '<rect x="2.5" y="6" width="13" height="12" rx="2.5" fill="currentColor" stroke="none"/><path d="M7.5 9.2h3M9 9.2v5.3" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><rect x="14" y="9" width="7.5" height="7.5" rx="1.9" fill="#6264a7" stroke="none"/>',
   eyeOff: '<path d="M4 4l16 16"/><path d="M9.5 5.8A9.9 9.9 0 0 1 12 5.5c6.4 0 10 6.5 10 6.5a17 17 0 0 1-3.4 4.2"/><path d="M6.3 8.1A17 17 0 0 0 2 12s3.6 6.5 10 6.5c1.2 0 2.3-.2 3.3-.6"/><path d="M10.1 10.3a2.7 2.7 0 0 0 3.7 3.7"/>',
 };
+ICONS.pencil = '<path d="M16.9 3.1a2.2 2.2 0 0 1 3.1 3.1L8 18.2 4 19.5l1.3-4z"/><path d="M14.6 5.4l3.1 3.1"/>';
 const MISSING_ICON = '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M10 10a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5"/><path d="M12 16.4h.01"/>';
 const icon = (name) => {
   if (!ICONS[name]) console.warn('icon not defined:', name);
@@ -5266,47 +5267,15 @@ function shrinkPhoto(file) {
   });
 }
 
+/**
+ * Settings → Edit profile is the card's pencil.
+ *
+ * It used to be a smaller form that only knew a name, a number and a photo,
+ * while the card's pencil knew the links as well — two editors for one profile,
+ * and whichever you opened decided which fields you could fix. There is one now.
+ */
 function profileModal() {
-  const me = S.d.me || {};
-  // undefined = untouched, null = removed, string = a new picture waiting to be
-  // saved. The dialog must not upload the moment somebody picks a file: half the
-  // time they pick the wrong one and press Cancel.
-  S.photoDraft = undefined;
-  modal({
-    title: 'Your profile',
-    sub: 'Your name is what colleagues see on every stage, note and dispatch you touch.',
-    body: `<div class="photo-pick">
-        <span class="photo-preview" id="photoPreview">${avatarFor(me, 'avatar lg')}</span>
-        <div class="photo-acts">
-          <button type="button" class="btn small" data-act="pick-photo">${me.photo_at ? 'Change photo' : 'Add a photo'}</button>
-          <button type="button" class="btn ghost small" data-act="clear-photo" ${me.photo_at ? '' : 'hidden'}>Remove</button>
-          <small class="sub-line">A square picture is best. It is shrunk to 176×176 in this browser before it is sent.</small>
-        </div>
-        <input type="file" id="photoInput" accept="image/png,image/jpeg,image/webp" hidden />
-      </div>
-      <div class="form-grid">
-      ${field('Full name', 'name', me.name || '', 'text', 'required maxlength="80" autofocus')}
-      ${field('Mobile number', 'phone', me.phone || '', 'tel', 'maxlength="30" placeholder="+91 …"')}
-    </div>
-    <p class="sub-line" style="margin-top:10px">Role and department belong to an admin — ask for those from Access, not here.</p>`,
-    submit: 'Save profile',
-    async onSubmit(data) {
-      const name = String(data.name || '').trim();
-      if (!name) throw new Error('A name cannot be empty');
-      const body = { name, phone: String(data.phone || '').trim() };
-      if (S.photoDraft !== undefined) body.photo = S.photoDraft;
-      const res = await apiWithDelta('/api/me', 'PATCH', body);
-      // Patch the row we were just handed, so the header, the Users table and
-      // every other tab agree without waiting for the next poll.
-      if (res && res.user) patchUserLocal(res.user);
-      if (res && res.user) paintAvatar($('#avatar'), res.user), paintAvatar($('#acctAvatar'), res.user);
-      saveCache();
-      closeModal();
-      render();
-      toast(S.photoDraft === undefined ? 'Profile saved'
-        : S.photoDraft ? 'Profile and photo saved' : 'Profile saved, photo removed', 'ok');
-    },
-  });
+  editPersonModal(S.d.me || {});
 }
 
 /**
@@ -5379,7 +5348,16 @@ function stampLong(v) {
 }
 
 /** The social half of a profile: only the links this person actually has. */
+/**
+ * Links to a person, built from what the card knows.
+ *
+ * A handle and a full link both work, for every network — not just Teams. The
+ * old version concatenated blindly, so pasting `https://instagram.com/amol` into
+ * the field produced `instagram.com/https://instagram.com/amol`, which is a link
+ * that only looks like one.
+ */
 function personLinks(u) {
+  const asLink = (raw, build) => (/^https?:\/\//i.test(String(raw).trim()) ? String(raw).trim() : build(String(raw).trim()));
   const out = [];
   if (u.phone) {
     const digits = String(u.phone).replace(/[^0-9]/g, '');
@@ -5387,20 +5365,27 @@ function personLinks(u) {
       title="WhatsApp ${esc(u.phone)}" aria-label="WhatsApp ${esc(u.name || '')}">${icon('whatsapp')}</a>`);
   }
   if (u.instagram) {
-    out.push(`<a class="prof-link ig" href="https://instagram.com/${esc(u.instagram)}" target="_blank" rel="noopener noreferrer"
-      title="@${esc(u.instagram)} on Instagram" aria-label="Instagram">${icon('instagram')}</a>`);
+    // `@handle`, `handle` or a full profile link — all three end up at the same
+    // place, and the title says which one was stored so a wrong profile is easy
+    // to spot.
+    const raw = String(u.instagram).trim();
+    const handle = raw.replace(/^@+/, '');
+    const href = asLink(raw, (h) => `https://instagram.com/${h.replace(/^@+/, '')}`);
+    out.push(`<a class="prof-link ig" href="${esc(href)}" target="_blank" rel="noopener noreferrer"
+      title="${esc(/^https?:/i.test(raw) ? raw : '@' + handle + ' on Instagram')}" aria-label="Instagram">${icon('instagram')}</a>`);
   }
   if (u.linkedin) {
-    out.push(`<a class="prof-link li" href="https://linkedin.com/in/${esc(u.linkedin)}" target="_blank" rel="noopener noreferrer"
-      title="${esc(u.linkedin)} on LinkedIn" aria-label="LinkedIn">${icon('linkedin')}</a>`);
+    const href = asLink(u.linkedin, (h) => `https://linkedin.com/in/${h.replace(/^\/+/, '')}`);
+    out.push(`<a class="prof-link li" href="${esc(href)}" target="_blank" rel="noopener noreferrer"
+      title="${esc(href)}" aria-label="LinkedIn">${icon('linkedin')}</a>`);
   }
   if (u.email) {
     out.push(`<a class="prof-link mail" href="mailto:${esc(u.email)}" title="${esc(u.email)}"
       aria-label="Email ${esc(u.name || '')}">${icon('mail')}</a>`);
   }
   if (u.teams) {
-    const href = /^https?:\/\//i.test(String(u.teams)) ? String(u.teams)
-      : `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(String(u.teams))}`;
+    // A full chat link wins; a work email or a handle opens a chat with them.
+    const href = asLink(u.teams, (h) => `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(h)}`);
     out.push(`<a class="prof-link teams" href="${esc(href)}" target="_blank" rel="noopener noreferrer"
       title="Microsoft Teams" aria-label="Teams ${esc(u.name || '')}">${icon('teams')}</a>`);
   }
@@ -5416,22 +5401,38 @@ function personLinks(u) {
  * Every line is read-only; the two things that change anything sit at the
  * bottom, and the primary button opens the form that edits the profile.
  */
+/**
+ * One person, opened.
+ *
+ * The card has to answer "who is this, and how do I reach them?" without a
+ * scroll: a dialog that runs past the bottom of the screen hides exactly the
+ * thing people opened it for — the buttons. So the details sit in two columns,
+ * the last sign-in lives in the header instead of being repeated as a row, and
+ * the actions are one compact line.
+ *
+ * The pencil is for the person themselves as well as an admin: your own number,
+ * job title and links are yours to correct, and the dialog behind the pencil is
+ * the same one Settings → Edit profile opens.
+ */
 function personCardModal(u) {
   const canManage = cap('users');
   const me = S.d.me || {};
   const isMe = String(u.sub) === String(me.sub);
+  const canEdit = canManage || isMe;
   // Every line always draws, and an empty one says so. A card whose rows come
   // and go is harder to read than one that admits a phone number was never
   // filled in.
-  const row = (label, value, muted) => `<div class="prof-row"><span>${esc(label)}</span><b${muted ? ' class="muted"' : ''}>${value}</b></div>`;
+  const row = (label, value, muted, wide) => `<div class="prof-row${wide ? ' is-wide' : ''}"><span>${esc(label)}</span><b${muted ? ' class="muted"' : ''}>${value}</b></div>`;
+  const roleCell = `${esc(roleLabel(u.role))}${isDeptSuper(u) ? ' · <span class="badge amber">Dept super admin</span>' : ''}`;
+  // Department, then the role inside it — that is the pair people actually read
+  // as "who is this in the plant". A job title was a third answer to the same
+  // question, and two of the three were usually blank, so it is gone.
   const rows = [
-    row('Email', u.email ? esc(u.email) : 'not set', !u.email),
+    row('Email', u.email ? esc(u.email) : 'not set', !u.email, true),
     row('Contact number', u.phone ? esc(u.phone) : 'not set', !u.phone),
     row('Department', u.dept ? esc(u.dept) : 'none', !u.dept),
-    row('Job title', u.job_title ? esc(u.job_title) : 'not set', !u.job_title),
-    row('Role', `${esc(roleLabel(u.role))}${isDeptSuper(u) ? ' · <span class="badge amber">Dept super admin</span>' : ''}`, false),
+    row('Role', roleCell, false),
     row('First sign-in', u.first_login_at ? esc(stampLong(u.first_login_at)) : 'never', !u.first_login_at),
-    row('Last sign-in', u.last_login_at ? esc(stampLong(u.last_login_at)) : 'never', !u.last_login_at),
   ];
   // Department first, then role — the order the card reads in.
   const meta = [u.dept, roleLabel(u.role), u.active ? '' : 'Disabled'].filter(Boolean).join(' · ');
@@ -5445,16 +5446,16 @@ function personCardModal(u) {
           <div class="prof2-meta">${esc(meta)}</div>
           <div class="prof2-last"><i></i>Last sign-in ${lastSeen}</div>
         </div>
-        <button type="button" class="prof2-like" data-act="like-person" data-id="${esc(u.sub)}" aria-pressed="false" title="Like this profile">${heart}<b data-like-count>0</b></button>
-        ${canManage ? `<button type="button" class="prof2-edit" data-act="edit-person" data-sub="${esc(u.sub)}" title="Edit profile" aria-label="Edit profile">${icon('pencil')}</button>` : ''}
+        <button type="button" class="prof2-like" data-act="like-person" data-id="${esc(u.sub)}" aria-pressed="false" title="Like this profile">${heart}<b data-like-count hidden></b></button>
+        ${canEdit ? `<button type="button" class="prof2-edit" data-act="edit-person" data-sub="${esc(u.sub)}" title="Edit profile" aria-label="Edit profile">${icon('pencil')}</button>` : ''}
       </div>
       ${personLinks(u)}
-      <div class="prof-rows">${rows.join('')}</div>
+      <div class="prof-rows prof2-fields">${rows.join('')}</div>
       ${canManage ? `<div class="prof2-actions">
-        <button type="button" class="btn" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Reset Password</button>
-        ${isMe ? '' : `<button type="button" class="btn delete" data-act="delete-person" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Delete this User</button>`}
+        <button type="button" class="btn ghost small" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Reset password</button>
+        ${isMe ? '' : `<button type="button" class="btn ghost small delete" data-act="delete-person" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Delete this User</button>`}
       </div>` : ''}
-      <p class="prof2-note">Only admin or manager can manage members. Resetting a password or deleting an account signs out all active sessions for that member.</p>
+      ${canManage ? '<p class="prof2-note">Resetting a password or removing an account signs that member out everywhere.</p>' : ''}
     </div>`;
 
   modal({
@@ -5468,6 +5469,17 @@ function personCardModal(u) {
   wirePersonLikes(u.sub);
 }
 
+/**
+ * The heart's number. Zero is not printed: an empty heart already says "nobody
+ * yet", and a row of zeros on every card is noise. When there is a number it is
+ * small, and it sits with the heart it belongs to.
+ */
+function setLikeCount(el, n) {
+  const count = Number(n) || 0;
+  el.textContent = count > 0 ? String(count) : '';
+  el.hidden = count <= 0;
+}
+
 /** The heart's number, read once when the card opens (never on the poll). */
 async function wirePersonLikes(sub) {
   const host = $('#modal');
@@ -5478,7 +5490,7 @@ async function wirePersonLikes(sub) {
   try {
     const r = await api('/api/users/' + encodeURIComponent(sub) + '/likes');
     if (!btn.isConnected) return;
-    count.textContent = String(r.likes ?? 0);
+    setLikeCount(count, r.likes ?? 0);
     btn.classList.toggle('on', !!r.liked);
     btn.setAttribute('aria-pressed', r.liked ? 'true' : 'false');
   } catch { /* the card is still readable without the count */ }
@@ -5511,46 +5523,87 @@ function burstHearts(anchor) {
   anchor.classList.add('pop');
 }
 
-/** The form behind "Edit profile": the fields that are about the person. */
+/**
+ * The form behind the pencil, and behind Settings → Edit profile.
+ *
+ * One dialog, two audiences: you editing yourself, or an admin editing somebody
+ * else. Everything that is *about the person* lives here — face, name, number,
+ * job title and the three links — and everything that is about their *powers*
+ * (role, department, password) stays out, because those belong to Users & roles
+ * and to the password check there.
+ *
+ * The email is the login, so only an admin can change it; your own card shows it
+ * as read-only rather than pretending it can be typed into.
+ */
 function editPersonModal(u) {
+  const me = S.d.me || {};
+  const isMe = String(u.sub) === String(me.sub);
+  const canManage = cap('users');
+  if (!isMe && !canManage) return;
+
+  // undefined = untouched, null = removed, string = a new picture waiting for
+  // Save. Picking a file must not upload it: half the time it is the wrong one.
+  S.photoDraft = undefined;
+
+  const photo = isMe
+    ? `<div class="photo-pick">
+        <span class="photo-preview" id="photoPreview">${avatarFor(u, 'avatar lg')}</span>
+        <div class="photo-acts">
+          <button type="button" class="btn small" data-act="pick-photo">${u.photo_at ? 'Change photo' : 'Add a photo'}</button>
+          <button type="button" class="btn ghost small" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove</button>
+          <small class="sub-line">Square is best — it is shrunk to 176×176 in this browser.</small>
+        </div>
+        <input type="file" id="photoInput" accept="image/png,image/jpeg,image/webp" hidden />
+      </div>`
+    : '';
+
   modal({
     title: 'Edit profile',
-    sub: `What the card for ${u.name || u.email || 'this person'} shows.`,
+    sub: isMe ? 'What your colleagues see on your card.' : `What the card for ${u.name || u.email || 'this person'} shows.`,
     wide: true,
     body: `
+      ${photo}
       <div class="form-grid">
         <label class="field"><span>Full name</span>
-          <input name="name" value="${esc(u.name || '')}" maxlength="80" required /></label>
-        <label class="field"><span>Email</span>
-          <input name="email" type="email" value="${esc(u.email || '')}" maxlength="120" required /></label>
+          <input name="name" value="${esc(u.name || '')}" maxlength="80" required autofocus /></label>
+        ${canManage && !isMe
+          ? `<label class="field"><span>Email (their login)</span>
+              <input name="email" type="email" value="${esc(u.email || '')}" maxlength="120" required /></label>`
+          : `<label class="field"><span>Email (your login)</span>
+              <input name="email" value="${esc(u.email || '')}" readonly disabled /></label>`}
         <label class="field"><span>Contact number</span>
           <input name="phone" type="tel" value="${esc(u.phone || '')}" maxlength="30" placeholder="+91 98765 43210" /></label>
-        <label class="field"><span>Job title</span>
-          <input name="job_title" value="${esc(u.job_title || '')}" maxlength="60" placeholder="e.g. Store Keeper" /></label>
         <label class="field"><span>Instagram</span>
           <input name="instagram" value="${esc(u.instagram || '')}" maxlength="120" placeholder="@handle or a profile link" /></label>
         <label class="field"><span>LinkedIn</span>
-          <input name="linkedin" value="${esc(u.linkedin || '')}" maxlength="200" placeholder="Profile link or in/handle" /></label>
+          <input name="linkedin" value="${esc(u.linkedin || '')}" maxlength="200" placeholder="in/handle or a profile link" /></label>
         <label class="field"><span>Microsoft Teams</span>
           <input name="teams" value="${esc(u.teams || '')}" maxlength="200" placeholder="Work email, handle, or chat link" /></label>
       </div>
       <p class="sub-line" style="margin-top:10px">
-        A handle or a full link both work — the card builds the link itself.
-        Role and department are set in <a href="#/users">Users &amp; roles</a>; changing a role needs the password check there.
+        A handle or a full link both work — the card builds the right link itself.
+        ${canManage && !isMe ? 'Role and department are set in <a href="#/users">Users &amp; roles</a>.' : 'Role and department are an admin&rsquo;s call.'}
       </p>`,
     submit: 'Save profile',
     async onSubmit(data) {
       const body = {};
-      for (const k of ['name', 'email', 'phone', 'job_title', 'instagram', 'linkedin', 'teams']) {
+      for (const k of ['name', 'phone', 'instagram', 'linkedin', 'teams']) {
         body[k] = String(data[k] ?? '').trim();
       }
       if (!body.name) throw new Error('A person needs a name');
-      const res = await apiWithDelta('/api/users/' + encodeURIComponent(u.sub), 'PATCH', body);
-      patchUserLocal(res.user);
+      if (canManage && !isMe) body.email = String(data.email || '').trim();
+      if (isMe && S.photoDraft !== undefined) body.photo = S.photoDraft;
+
+      const path = isMe ? '/api/me' : '/api/users/' + encodeURIComponent(u.sub);
+      const res = await apiWithDelta(path, 'PATCH', body);
+      const saved = res.user || { ...u, ...body };
+      patchUserLocal(saved);
       apply(res);
-      render();
       closeModal();
-      toast('Profile updated', 'ok');
+      render();
+      toast(isMe
+        ? (S.photoDraft === undefined ? 'Profile saved' : S.photoDraft ? 'Profile and photo saved' : 'Profile saved, photo removed')
+        : 'Profile updated', 'ok');
       if (res.user) personCardModal(res.user);
     },
   });
@@ -5589,23 +5642,32 @@ function departmentContactModal(p) {
  * department, with an eye that opens their card — and the department counts sit
  * underneath as chips, small enough to scan but not the point of the card.
  */
+/**
+ * The team — grouped the way the plant is: one block per department.
+ *
+ * A single grid of everybody answered "who works here?" but not "who is in
+ * Design?" — the question that actually gets asked, because that is the
+ * department you walk to with a drawing. So the tiles are grouped under their
+ * department, with the count beside the name, and the departments that have
+ * nobody are named once underneath instead of being drawn as empty boxes.
+ *
+ * One tile per person, and a contact without a login is a person too.
+ */
 function teamSummaryCard(roster) {
   const users = S.d.users || [];
   const depts = (S.d.meta.depts || []);
   const accounts = users.filter((u) => u.active).length;
   const contacts = roster.filter((p) => p && !p.account).length;
-  // People, not accounts: a department contact with no login is still somebody
-  // the plant counts. The heading says how many humans, the hint says how many
-  // of them can sign in.
   const people = users.length + contacts;
   const me = S.d.me || {};
+  const key = (d) => String(d || '').trim().toLowerCase();
+
   const order = [...users].sort((a, b) =>
     Number(b.role === 'owner') - Number(a.role === 'owner')
     || String(a.name || a.email || '').localeCompare(String(b.name || b.email || '')));
   const contactRows = roster
     .filter((p) => p && !p.account)
-    .sort((a, b) => String(a.dept || '').localeCompare(String(b.dept || ''))
-      || String(a.name || '').localeCompare(String(b.name || '')));
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
 
   const tile = (u) => `<button type="button" class="person-tile${u.active ? '' : ' is-off'}"
       data-act="view-person" data-sub="${esc(u.sub)}"
@@ -5629,11 +5691,25 @@ function teamSummaryCard(roster) {
       <span class="person-tile-eye" aria-hidden="true">${icon('eye')}</span>
     </button>`;
 
-  const countIn = (d) => roster.filter((p) => p && String(p.dept || '') === String(d)).length;
-  const deptChips = depts.map((d) => {
-    const n = countIn(d);
-    return `<span class="dept-chip${n ? '' : ' is-empty'}" title="${esc(d)}: ${n} ${n === 1 ? 'person' : 'people'}"><b>${esc(d)}</b><span>${n}</span></span>`;
-  }).join('');
+  // One list of everyone, then bucketed. `dept` is free text, so the comparison
+  // is case-insensitive: "Design" and "design" are one department — and a
+  // department the settings list does not know about still gets its own block
+  // rather than being swept into a bin nobody reads.
+  const buckets = new Map();
+  for (const d of depts) buckets.set(key(d), { dept: d, tiles: [] });
+  const homeless = { dept: 'No department', tiles: [] };
+  const bucketFor = (dept) => {
+    const k = key(dept);
+    if (!k) return homeless;
+    if (!buckets.has(k)) buckets.set(k, { dept: String(dept).trim(), tiles: [] });
+    return buckets.get(k);
+  };
+  for (const u of order) bucketFor(u.dept).tiles.push(tile(u));
+  for (const p of contactRows) bucketFor(p.dept).tiles.push(contactTile(p));
+
+  const groups = [...buckets.values()].filter((g) => g.tiles.length);
+  const withPeople = groups.filter((g) => g !== homeless);
+  const empty = depts.filter((d) => !(buckets.get(key(d)) || {}).tiles?.length);
 
   return `
       <div class="card">
@@ -5642,7 +5718,7 @@ function teamSummaryCard(roster) {
             <span class="head-ico grey">${icon('users')}</span>
             <div>
               <p class="h-eyebrow">Team</p>
-              <h3>${people} ${people === 1 ? 'person' : 'people'} in ${depts.length} ${depts.length === 1 ? 'department' : 'departments'}</h3>
+              <h3>${people} ${people === 1 ? 'person' : 'people'} in ${withPeople.length} ${withPeople.length === 1 ? 'department' : 'departments'}</h3>
             </div>
           </div>
           <div class="inline">
@@ -5650,13 +5726,20 @@ function teamSummaryCard(roster) {
             <a class="btn small" href="#/users">Users &amp; roles</a>
           </div>
         </div>
-        <div class="people-grid">
-          ${[...order.map(tile), ...contactRows.map(contactTile)].join('') || '<p class="sub-line">Nobody yet — add the first account in Users &amp; roles.</p>'}
+        <div class="team-groups">
+          ${groups.map((g) => `
+            <section class="team-group">
+              <div class="team-group-head">
+                <span class="team-group-name">${esc(g.dept)}</span>
+                <span class="team-group-n">${g.tiles.length}</span>
+              </div>
+              <div class="people-grid">${g.tiles.join('')}</div>
+            </section>`).join('') || '<p class="sub-line" style="padding:4px 18px 10px">Nobody yet — add the first account in Users &amp; roles.</p>'}
         </div>
-        <div class="team-dept-chips">${deptChips}</div>
+        ${empty.length ? `<p class="team-empty">No one yet: ${empty.map((d) => esc(d)).join(' · ')}</p>` : ''}
         <p class="sub-line" style="margin:12px 18px 16px">
-          Open anyone to see their contact details and when they last signed in. Roles, departments and passwords are set in
-          <a href="#/users">Users &amp; roles</a> — one row per person.
+          Open anyone to see their details. Roles, departments and passwords are set in
+          <a href="#/users">Users &amp; roles</a>.
         </p>
       </div>`;
 }
@@ -7542,7 +7625,7 @@ const ACTIONS = {
     try {
       const r = await api('/api/users/' + encodeURIComponent(el.dataset.id) + '/likes', 'POST', {});
       const count = el.querySelector('[data-like-count]');
-      if (count) count.textContent = String(r.likes ?? 0);
+      if (count) setLikeCount(count, r.likes ?? 0);
       el.classList.toggle('on', !!r.liked);
       el.setAttribute('aria-pressed', r.liked ? 'true' : 'false');
       if (r.liked) burstHearts(el);
