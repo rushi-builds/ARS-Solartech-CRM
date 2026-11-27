@@ -129,6 +129,20 @@ export const ALTERS: string[] = [
   `ALTER TABLE users ADD COLUMN theme TEXT`,
   `ALTER TABLE users ADD COLUMN photo TEXT`,
   `ALTER TABLE users ADD COLUMN photo_at TEXT`,
+  // The rest of a person's profile, editable by an admin from the profile card.
+  // All optional: a name, a department and a role are still enough for an
+  // account to work, and a workspace that never fills these in loses nothing
+  // but the extra lines on the card.
+  `ALTER TABLE users ADD COLUMN job_title TEXT`,
+  `ALTER TABLE users ADD COLUMN instagram TEXT`,
+  `ALTER TABLE users ADD COLUMN linkedin TEXT`,
+  // When this person first and last signed in. The sessions table cannot answer
+  // that honestly: a session row is deleted when it expires or is revoked, so
+  // "first sign-in" would move forward every time somebody tidied their
+  // devices. Two columns written once per sign-in cost one row a day and keep
+  // the answer for as long as the account exists.
+  `ALTER TABLE users ADD COLUMN first_login_at TEXT`,
+  `ALTER TABLE users ADD COLUMN last_login_at TEXT`,
   // Not every request a person sends is for a role: switching their own mail
   // off also goes to an admin, and it has to be told apart from an access ask
   // in the same list. 'access' | 'mail'.
@@ -360,7 +374,7 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

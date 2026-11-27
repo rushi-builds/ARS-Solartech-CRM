@@ -794,6 +794,11 @@ const ICONS = {
   chevron: '<path d="M6 9.5l6 6 6-6"/>',
   // Show / hide what is being typed in a password field.
   eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.7"/>',
+  // The two social links a profile card can carry. Instagram is a camera,
+  // LinkedIn is a briefcase: neither is a brand logo, and drawing the shape
+  // rather than the trademark keeps the card legible at 15px.
+  camera: '<rect x="3" y="6.5" width="18" height="13.4" rx="3"/><circle cx="12" cy="13.2" r="3.6"/><path d="M8.6 6.5l1.2-2h4.4l1.2 2"/>',
+  briefcase: '<rect x="3" y="7.4" width="18" height="12.2" rx="2.4"/><path d="M9 7.4V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1.4"/><path d="M3 12.6h18"/>',
   eyeOff: '<path d="M4 4l16 16"/><path d="M9.5 5.8A9.9 9.9 0 0 1 12 5.5c6.4 0 10 6.5 10 6.5a17 17 0 0 1-3.4 4.2"/><path d="M6.3 8.1A17 17 0 0 0 2 12s3.6 6.5 10 6.5c1.2 0 2.3-.2 3.3-.6"/><path d="M10.1 10.3a2.7 2.7 0 0 0 3.7 3.7"/>',
 };
 const MISSING_ICON = '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M10 10a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5"/><path d="M12 16.4h.01"/>';
@@ -1779,8 +1784,17 @@ function renderNav() {
   }).join('');
 }
 
+/**
+ * The role, as the role really is.
+ *
+ * Owner used to be drawn as "Admin", on the reasoning that two words next to a
+ * name was one word too many. It read as a lie: the account screen said Owner
+ * and the chip beside the same person said Admin, so an admin checking their
+ * own permissions could not tell which one they held. One name per role, and
+ * every screen asks this function.
+ */
 function roleLabel(role) {
-  const label = ({ owner: 'Admin', admin: 'Admin', manager: 'Manager', editor: 'Editor', viewer: 'Viewer' })[role] || String(role || 'Viewer');
+  const label = ({ owner: 'Owner', admin: 'Admin', manager: 'Manager', editor: 'Editor', viewer: 'Viewer' })[role] || String(role || 'Viewer');
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
@@ -1788,12 +1802,10 @@ function accessDefaultLabel(role) {
   return String(role || 'viewer').toLowerCase();
 }
 
-/* In a role *picker* the role keeps its own name: Owner is a real role that an
- * Admin can hand to another account, so it needs an option of its own. Name
- * chips and "signed in as" still say Admin, which is the one word the operator
- * asked to read next to a name. */
+/* In a role *picker* the role keeps its own name too — Owner is a real role,
+ * and the dropdown has to agree with the chip. */
 function roleOptionLabel(role) {
-  return role === 'owner' ? 'Owner' : roleLabel(role);
+  return roleLabel(role);
 }
 
 /* Department "Super Admin" (preset or typed by hand) opens advanced Settings. */
@@ -3504,7 +3516,7 @@ function viewUsers() {
         <div><p class="h-eyebrow">Directory</p><h3>Accounts</h3></div>
       </div>
       <div class="inline">
-        <span class="hint">${owner ? 'Admin: ' + esc(owner.name || owner.email || owner.sub) : 'No admin account'}</span>
+        <span class="hint">${owner ? 'Owner: ' + esc(owner.name || owner.email || owner.sub) : 'No owner account'}</span>
         ${canManage ? '<button class="btn primary small" data-act="add-user">+ Add user</button>' : ''}
       </div>
     </div>
@@ -3532,7 +3544,7 @@ function viewUsers() {
                 </select>
               </td>
               <td>
-                ${`<select class="role-input" data-user-role="${esc(u.sub)}" data-current="${esc(u.role)}" ${canManage && !selfFixed ? '' : 'disabled'}${selfFixed ? ' title="Your own Admin role is fixed"' : ''}>
+                ${`<select class="role-input" data-user-role="${esc(u.sub)}" data-current="${esc(u.role)}" ${canManage && !selfFixed ? '' : 'disabled'}${selfFixed ? ` title="Your own ${esc(roleLabel(u.role))} role is fixed"` : ''}>
                        ${roleList(u.role)}
                      </select>`}
               </td>
@@ -3540,6 +3552,7 @@ function viewUsers() {
               <td class="num">
                 ${canManage
                   ? `<div class="inline" style="justify-content:flex-end">
+                       <button class="icon-btn" data-act="view-person" data-sub="${esc(u.sub)}" title="View profile" aria-label="View the profile of ${esc(u.name || u.email || 'this person')}">${icon('eye')}</button>
                        <button class="btn ghost small" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Change password</button>
                        <button class="btn small ${u.active ? 'ghost' : 'danger'}" data-act="toggle-user" data-id="${esc(u.sub)}" data-active="${u.active}">${u.active ? 'Disable' : 'Enable'}</button>
                      </div>`
@@ -4008,18 +4021,83 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
       </div>
     </div>
 
-    <div class="mail-grid">
-      <label class="field">
-        <span>Dispatch Time</span>
-        <span class="input-affix">
-          <span class="affix-l">${icon('clock')}</span>
-          <input type="time" data-notify="digestAt" value="${esc(timeValue)}" ${dis} />
-          <span class="affix-r">IST</span>
-        </span>
-      </label>
+    <div class="mail-body">
+      <section class="mail-sect">
+        <div class="mail-sect-head"><b>Schedule</b><span class="hint">when the briefing goes out</span></div>
+        <div class="mail-sched">
+          <label class="field">
+            <span>Dispatch Time</span>
+            <span class="input-affix">
+              <span class="affix-l">${icon('clock')}</span>
+              <input type="time" data-notify="digestAt" value="${esc(timeValue)}" ${dis} />
+              <span class="affix-r">IST</span>
+            </span>
+          </label>
 
-      <div class="field">
-        <span>Whose mail shows the whole company</span>
+          <label class="field">
+            <span>Daily Mail Limit</span>
+            <select data-notify="mailLimit" ${dis}>
+              ${LIMITS.map(([n, label]) => `<option value="${n}" ${limit === n ? 'selected' : ''}>${esc(label)}</option>`).join('')}
+              <option value="custom" ${!preset ? 'selected' : ''}>Custom…</option>
+            </select>
+            <input type="number" min="1" max="50" step="1" data-notify="mailLimitCustom"
+                   value="${!preset && limit > 0 ? limit : 3}"
+                   style="margin-top:7px;${preset ? 'display:none' : ''}" ${dis}
+                   aria-label="Custom daily mail limit" />
+          </label>
+
+          <div class="field">
+            <span>Active Dispatch Days</span>
+            <div class="day-row">
+              ${[1, 2, 3, 4, 5, 6, 0].map((d) =>
+                `<button type="button" class="day-pill ${days[d] ? 'on' : 'off'}" data-act="mail-day" data-digest-day="${d}" ${dis}
+                         title="${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d]}">
+                   ${'MTWTFSS'[d === 0 ? 6 : d - 1]}
+                 </button>`).join('')}
+            </div>
+            <p class="sub-line" style="margin-top:6px;font-size:11.5px">Urgent alerts still go out on a day the briefing is off. Only the summary waits.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="mail-sect">
+        <div class="mail-sect-head"><b>What goes out</b><span class="hint">each switch is one kind of mail</span></div>
+        <div class="mail-features">
+          <div class="mail-feature">
+            <label class="switch small"><input type="checkbox" data-notify="digest" ${nfy.digest ? 'checked' : ''} ${dis} />
+              <span class="switch-track"><span class="switch-dot"></span></span></label>
+            <div class="feature-main">
+              <b>Daily Morning Briefing</b>
+              <p>Sends a personalised task &amp; board summary every morning.</p>
+            </div>
+            <span class="pill-time" data-digest-time>${esc(timeValue)}</span>
+          </div>
+
+          <div class="mail-feature">
+            <label class="switch small"><input type="checkbox" data-notify="urgent" ${nfy.urgent ? 'checked' : ''} ${dis} />
+              <span class="switch-track"><span class="switch-dot"></span></span></label>
+            <div class="feature-main">
+              <b>AI Smart Slip &amp; Escalation Routing</b>
+              <p>Delayed stages are detected and mailed only to the concerned team &amp; assignee.</p>
+            </div>
+            <span class="pill-ai">${nfy.urgent ? 'AI Enabled' : 'Off'}</span>
+          </div>
+
+          <label class="mail-feature">
+            <label class="switch small"><input type="checkbox" data-notify="digestOnlyWithWork" ${nfy.digestOnlyWithWork !== false ? 'checked' : ''} ${dis} />
+              <span class="switch-track"><span class="switch-dot"></span></span></label>
+            <div class="feature-main">
+              <b>Skip people who have nothing to read</b>
+              <p>No task of their own and nothing waiting in their department — no mail that morning. Keeps "nothing on you" out of the inbox.</p>
+            </div>
+            <span class="pill-time">${nfy.digestOnlyWithWork !== false ? 'Quiet' : 'Everyone'}</span>
+          </label>
+
+        </div>
+      </section>
+
+      <section class="mail-sect">
+        <div class="mail-sect-head"><b>Whose mail shows the whole company</b><span class="hint">visibility, not recipients</span></div>
         <div class="multi" data-digest-roles>
           ${/* Preset roles, then any role this workspace added itself. A role is
                 just a name here — the Worker lowercases whatever is sent and the
@@ -4046,55 +4124,12 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
           <button type="button" class="btn ghost small" data-act="mail-role-save" ${dis}>Add</button>
           <button type="button" class="btn ghost small" data-act="mail-role-cancel" ${dis}>Cancel</button>
         </div>
-      </div>
-
-      <label class="field">
-        <span>Daily Mail Limit</span>
-        <select data-notify="mailLimit" ${dis}>
-          ${LIMITS.map(([n, label]) => `<option value="${n}" ${limit === n ? 'selected' : ''}>${esc(label)}</option>`).join('')}
-          <option value="custom" ${!preset ? 'selected' : ''}>Custom…</option>
-        </select>
-        <input type="number" min="1" max="50" step="1" data-notify="mailLimitCustom"
-               value="${!preset && limit > 0 ? limit : 3}"
-               style="margin-top:7px;${preset ? 'display:none' : ''}" ${dis}
-               aria-label="Custom daily mail limit" />
-      </label>
-
-      <div class="field">
-        <span>Active Dispatch Days</span>
-        <div class="day-row">
-          ${[1, 2, 3, 4, 5, 6, 0].map((d) =>
-            `<button type="button" class="day-pill ${days[d] ? 'on' : 'off'}" data-act="mail-day" data-digest-day="${d}" ${dis}
-                     title="${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d]}">
-               ${'MTWTFSS'[d === 0 ? 6 : d - 1]}
-             </button>`).join('')}
-        </div>
-        <p class="sub-line" style="margin-top:6px;font-size:11.5px">Urgent alerts still go out on a day the briefing is off. Only the summary waits.</p>
-      </div>
+      </section>
     </div>
 
-    <div class="mail-feature">
-      <label class="switch small"><input type="checkbox" data-notify="digest" ${nfy.digest ? 'checked' : ''} ${dis} />
-        <span class="switch-track"><span class="switch-dot"></span></span></label>
-      <div class="feature-main">
-        <b>Daily Morning Briefing</b>
-        <p>Sends a personalised task &amp; board summary every morning.</p>
-      </div>
-      <span class="pill-time" data-digest-time>${esc(timeValue)}</span>
-    </div>
-
-    <div class="mail-feature">
-      <label class="switch small"><input type="checkbox" data-notify="urgent" ${nfy.urgent ? 'checked' : ''} ${dis} />
-        <span class="switch-track"><span class="switch-dot"></span></span></label>
-      <div class="feature-main">
-        <b>AI Smart Slip &amp; Escalation Routing</b>
-        <p>Delayed stages are detected and mailed only to the concerned team &amp; assignee.</p>
-      </div>
-      <span class="pill-ai">${nfy.urgent ? 'AI Enabled' : 'Off'}</span>
-    </div>
-
-    <div class="mail-people">
-      <div class="mail-people-head">
+    <details class="mail-people">
+      <summary class="mail-people-head">
+        <span class="summary-chev" aria-hidden="true">${icon('chevron')}</span>
         <div>
           <b>Who gets the morning briefing</b>
           <p class="sub-line" style="margin-top:3px">
@@ -4105,7 +4140,9 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
         <span class="pill-status ${mutedCount ? 'off' : 'on'}" data-mute-count>
           <span class="dot"></span>${recipients.length - mutedCount} of ${recipients.length} on
         </span>
-      </div>
+      </summary>
+
+      <div class="mail-people-body">
 
       ${recipients.length === 0
         ? `<p class="sub-line" style="padding:10px 2px">Nobody has an email address yet. Add one on a person in <b>Users</b> and they will appear here automatically.</p>`
@@ -4144,17 +4181,8 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
       ${activeNoEmail
         ? `<p class="sub-line" style="margin-top:9px;font-size:11.5px">${activeNoEmail} active ${activeNoEmail === 1 ? 'person has' : 'people have'} no email address and cannot get mail.</p>`
         : ''}
-    </div>
-
-    <label class="mail-feature">
-      <label class="switch small"><input type="checkbox" data-notify="digestOnlyWithWork" ${nfy.digestOnlyWithWork !== false ? 'checked' : ''} ${dis} />
-        <span class="switch-track"><span class="switch-dot"></span></span></label>
-      <div class="feature-main">
-        <b>Skip people who have nothing to read</b>
-        <p>No task of their own and nothing waiting in their department — no mail that morning. Keeps "nothing on you" out of the inbox.</p>
       </div>
-      <span class="pill-time">${nfy.digestOnlyWithWork !== false ? 'Quiet' : 'Everyone'}</span>
-    </label>
+    </details>
 
     <div class="mail-foot">
       <div>
@@ -5054,16 +5082,182 @@ function myPasswordModal() {
 }
 
 /**
- * The team, summarised — and a door to the page that actually edits it.
+ * "27 Nov 26, 12:10" — a moment, for a profile row.
  *
- * This card used to list every person in every department, which made it a
- * second, read-only copy of the directory: the same names, the same addresses,
- * none of the controls. A person looking for "who is in Design?" found them
- * here and then had to find Users & roles to change anything about them.
+ * Stored timestamps are UTC ISO strings and every other screen shows them as
+ * they are, so this does the same; it only reads better than a T and a Z.
+ */
+function stamp(v) {
+  if (!v) return '';
+  const s = String(v);
+  const day = fmt(s.slice(0, 10));
+  const time = s.length > 11 ? s.slice(11, 16) : '';
+  return time ? `${day}, ${time}` : day;
+}
+
+/** The social half of a profile: only the links this person actually has. */
+function personLinks(u) {
+  const out = [];
+  if (u.phone) {
+    const digits = String(u.phone).replace(/[^0-9]/g, '');
+    out.push(`<a class="prof-link wa" href="https://wa.me/${esc(digits)}" target="_blank" rel="noopener noreferrer"
+      title="WhatsApp ${esc(u.phone)}" aria-label="WhatsApp ${esc(u.name || '')}">${icon('phone')}</a>`);
+  }
+  if (u.instagram) {
+    out.push(`<a class="prof-link ig" href="https://instagram.com/${esc(u.instagram)}" target="_blank" rel="noopener noreferrer"
+      title="@${esc(u.instagram)} on Instagram" aria-label="Instagram">${icon('camera')}</a>`);
+  }
+  if (u.linkedin) {
+    out.push(`<a class="prof-link li" href="https://linkedin.com/in/${esc(u.linkedin)}" target="_blank" rel="noopener noreferrer"
+      title="${esc(u.linkedin)} on LinkedIn" aria-label="LinkedIn">${icon('briefcase')}</a>`);
+  }
+  if (u.email) {
+    out.push(`<a class="prof-link mail" href="mailto:${esc(u.email)}" title="${esc(u.email)}"
+      aria-label="Email ${esc(u.name || '')}">${icon('send')}</a>`);
+  }
+  return out.length ? `<div class="prof-links">${out.join('')}</div>` : '';
+}
+
+/**
+ * One person, opened.
  *
- * So: the count, one line per department with faces, and the two things a
- * settings screen is actually for — where roles are set (Users & roles) and
- * where what a role may do is set (Access control, below).
+ * The card is the answer to "who is this?" — the same details an operator would
+ * otherwise collect by asking around: how to reach them, what they do, which
+ * department they are in, which role they hold, and when they last signed in.
+ * Every line is read-only; the two things that change anything sit at the
+ * bottom, and the primary button opens the form that edits the profile.
+ */
+function personCardModal(u) {
+  const canManage = cap('users');
+  const me = S.d.me || {};
+  // Every line always draws, and an empty one says so. A card whose rows come
+  // and go is harder to read than one that admits a phone number was never
+  // filled in.
+  const row = (label, value, muted) => `<div class="prof-row"><span>${esc(label)}</span><b${muted ? ' class="muted"' : ''}>${value}</b></div>`;
+  const rows = [
+    row('Email', u.email ? esc(u.email) : 'not set', !u.email),
+    row('Contact number', u.phone ? esc(u.phone) : 'not set', !u.phone),
+    row('Department', u.dept ? esc(u.dept) : 'none', !u.dept),
+    row('Job title', u.job_title ? esc(u.job_title) : 'not set', !u.job_title),
+    row('Role', `${esc(roleLabel(u.role))}${isDeptSuper(u) ? ' · <span class="badge amber">Dept super admin</span>' : ''}`, false),
+    row('Member since', u.created_at ? esc(stamp(u.created_at)) : '—', !u.created_at),
+    row('First sign-in', u.first_login_at ? esc(stamp(u.first_login_at)) : 'never', !u.first_login_at),
+    row('Last sign-in', u.last_login_at ? esc(stamp(u.last_login_at)) : 'never', !u.last_login_at),
+  ];
+
+  const meta = [roleLabel(u.role), u.dept].filter(Boolean).join(' · ');
+  // The name is the dialog's title, so it is not repeated inside the body — the
+  // card opens on the face and the state of the account instead.
+  const body = `
+    <div class="prof">
+      <div class="prof-head">
+        <span class="prof-ava">${avatarFor(u, 'avatar lg')}</span>
+        <div class="prof-id">
+          <div class="prof-badges">
+            <span class="badge ${u.active ? 'green' : 'grey'}">${u.active ? 'Enabled' : 'Disabled'}</span>
+            <span class="badge ${u.mail_off ? 'amber' : 'grey'}" title="${u.mail_off ? 'They switched work email off' + (u.mail_off_note ? ': ' + esc(u.mail_off_note) : '') : 'They still get the morning briefing'}">mail ${u.mail_off ? 'off' : 'on'}</span>
+            ${u.sub === me.sub ? '<span class="badge blue">you</span>' : ''}
+          </div>
+        </div>
+      </div>
+      ${personLinks(u)}
+      <div class="prof-rows">${rows.join('')}</div>
+      <div class="prof-actions">
+        ${canManage ? `<button type="button" class="btn ghost small" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Reset password</button>` : ''}
+        ${canManage && u.sub !== me.sub ? `<button type="button" class="btn small ${u.active ? 'ghost' : 'danger'}" data-act="toggle-user" data-id="${esc(u.sub)}" data-active="${u.active ? 1 : 0}">${u.active ? 'Disable account' : 'Enable account'}</button>` : ''}
+      </div>
+      <p class="sub-line" style="margin:12px 0 0">Role and department are set in <a href="#/users" data-modal-close>Users &amp; roles</a>, where the password check lives. Resetting a password or disabling an account signs that person out everywhere.</p>
+    </div>`;
+
+  modal({
+    title: u.name || u.email || 'Person',
+    sub: meta,
+    wide: true,
+    body,
+    submit: canManage ? 'Edit profile' : 'Done',
+    onSubmit() {
+      if (!canManage) { closeModal(); return; }
+      closeModal();
+      editPersonModal(u);
+    },
+  });
+}
+
+/** The form behind "Edit profile": the fields that are about the person. */
+function editPersonModal(u) {
+  modal({
+    title: 'Edit profile',
+    sub: `What the card for ${u.name || u.email || 'this person'} shows.`,
+    wide: true,
+    body: `
+      <div class="form-grid">
+        <label class="field"><span>Full name</span>
+          <input name="name" value="${esc(u.name || '')}" maxlength="80" required /></label>
+        <label class="field"><span>Email</span>
+          <input name="email" type="email" value="${esc(u.email || '')}" maxlength="120" required /></label>
+        <label class="field"><span>Contact number</span>
+          <input name="phone" type="tel" value="${esc(u.phone || '')}" maxlength="30" placeholder="+91 98765 43210" /></label>
+        <label class="field"><span>Job title</span>
+          <input name="job_title" value="${esc(u.job_title || '')}" maxlength="60" placeholder="e.g. Store Keeper" /></label>
+        <label class="field"><span>Instagram</span>
+          <input name="instagram" value="${esc(u.instagram || '')}" maxlength="120" placeholder="@handle or a profile link" /></label>
+        <label class="field"><span>LinkedIn</span>
+          <input name="linkedin" value="${esc(u.linkedin || '')}" maxlength="200" placeholder="Profile link or in/handle" /></label>
+      </div>
+      <p class="sub-line" style="margin-top:10px">
+        A handle or a full link both work — the card builds the link itself.
+        Role and department are set in <a href="#/users">Users &amp; roles</a>; changing a role needs the password check there.
+      </p>`,
+    submit: 'Save profile',
+    async onSubmit(data) {
+      const body = {};
+      for (const k of ['name', 'email', 'phone', 'job_title', 'instagram', 'linkedin']) {
+        body[k] = String(data[k] ?? '').trim();
+      }
+      if (!body.name) throw new Error('A person needs a name');
+      const res = await apiWithDelta('/api/users/' + encodeURIComponent(u.sub), 'PATCH', body);
+      patchUserLocal(res.user);
+      apply(res);
+      render();
+      closeModal();
+      toast('Profile updated', 'ok');
+      if (res.user) personCardModal(res.user);
+    },
+  });
+}
+
+/** A department contact: no login, but still somebody the plant calls. */
+function departmentContactModal(p) {
+  const rows = [
+    p.dept ? `<div class="prof-row"><span>Department</span><b>${esc(p.dept)}</b></div>` : '',
+    p.email ? `<div class="prof-row"><span>Email</span><b>${esc(p.email)}</b></div>` : '',
+    p.phone ? `<div class="prof-row"><span>Contact number</span><b>${esc(p.phone)}</b></div>` : '',
+  ].filter(Boolean);
+  const links = [];
+  if (p.phone) links.push(`<a class="prof-link wa" href="https://wa.me/${esc(String(p.phone).replace(/[^0-9]/g, ''))}" target="_blank" rel="noopener noreferrer" title="WhatsApp" aria-label="WhatsApp">${icon('phone')}</a>`);
+  if (p.email) links.push(`<a class="prof-link mail" href="mailto:${esc(p.email)}" title="Email" aria-label="Email">${icon('send')}</a>`);
+  modal({
+    title: p.name || 'Department contact',
+    sub: `${p.dept || 'No department'} · contact without an account`,
+    body: `
+      <div class="prof">
+        ${links.length ? `<div class="prof-links">${links.join('')}</div>` : ''}
+        <div class="prof-rows">${rows.join('') || '<div class="prof-row"><span>Details</span><b class="muted">nothing saved yet</b></div>'}</div>
+        <p class="sub-line" style="margin:12px 0 0">A contact has no login and gets no mail. Their name, number and department live in <a href="#/settings" data-modal-close>Settings → Access control</a>.</p>
+      </div>`,
+    submit: 'Close',
+    onSubmit() { closeModal(); },
+  });
+}
+
+/**
+ * The team — as people you can open.
+ *
+ * This card used to be one row per department with a stack of faces: it answered
+ * "how many in Design?" and nothing else. The names were not there to read, and
+ * a face could not be clicked. It is now one tile per person — name, role and
+ * department, with an eye that opens their card — and the department counts sit
+ * underneath as chips, small enough to scan but not the point of the card.
  */
 function teamSummaryCard(roster) {
   const users = S.d.users || [];
@@ -5074,19 +5268,43 @@ function teamSummaryCard(roster) {
   // the plant counts. The heading says how many humans, the hint says how many
   // of them can sign in.
   const people = users.length + contacts;
-  const peopleIn = (d) => roster.filter((p) => p && String(p.dept || '') === String(d));
-  const row = (d) => {
-    const people = peopleIn(d);
-    const faces = people.slice(0, 6).map((p) =>
-      avatarOf(p.sub, p.name, p.email, 'team-ava'));
-    const more = people.length > 6 ? `<span class="ava-more">+${people.length - 6}</span>` : '';
-    return `<div class="dept-row">
-        <span class="dept-name">${esc(d)}</span>
-        <span class="ava-stack">${faces.join('')}${more}</span>
-        <span class="badge grey">${people.length}</span>
-      </div>`;
-  };
-  const empty = depts.filter((d) => !peopleIn(d).length);
+  const me = S.d.me || {};
+  const order = [...users].sort((a, b) =>
+    Number(b.role === 'owner') - Number(a.role === 'owner')
+    || String(a.name || a.email || '').localeCompare(String(b.name || b.email || '')));
+  const contactRows = roster
+    .filter((p) => p && !p.account)
+    .sort((a, b) => String(a.dept || '').localeCompare(String(b.dept || ''))
+      || String(a.name || '').localeCompare(String(b.name || '')));
+
+  const tile = (u) => `<button type="button" class="person-tile${u.active ? '' : ' is-off'}"
+      data-act="view-person" data-sub="${esc(u.sub)}"
+      aria-label="View the profile of ${esc(u.name || u.email || 'this person')}">
+      <span class="person-tile-ava">${avatarFor(u, 'avatar')}</span>
+      <span class="person-tile-main">
+        <b>${esc(u.name || 'Unnamed')}${u.sub === me.sub ? ' <span class="badge blue">you</span>' : ''}</b>
+        <small>${esc(roleLabel(u.role))}${u.dept ? ' · ' + esc(u.dept) : ''}</small>
+      </span>
+      <span class="person-tile-eye" aria-hidden="true">${icon('eye')}</span>
+    </button>`;
+
+  const contactTile = (p) => `<button type="button" class="person-tile is-contact"
+      data-act="view-contact" data-id="${esc(p.id || '')}"
+      aria-label="View ${esc(p.name || 'this contact')}">
+      <span class="person-tile-ava">${avatarOf(p.sub, p.name, p.email, 'avatar')}</span>
+      <span class="person-tile-main">
+        <b>${esc(p.name || 'Unnamed')}</b>
+        <small>Contact${p.dept ? ' · ' + esc(p.dept) : ''}</small>
+      </span>
+      <span class="person-tile-eye" aria-hidden="true">${icon('eye')}</span>
+    </button>`;
+
+  const countIn = (d) => roster.filter((p) => p && String(p.dept || '') === String(d)).length;
+  const deptChips = depts.map((d) => {
+    const n = countIn(d);
+    return `<span class="dept-chip${n ? '' : ' is-empty'}" title="${esc(d)}: ${n} ${n === 1 ? 'person' : 'people'}"><b>${esc(d)}</b><span>${n}</span></span>`;
+  }).join('');
+
   return `
       <div class="card">
         <div class="card-head">
@@ -5102,12 +5320,13 @@ function teamSummaryCard(roster) {
             <a class="btn small" href="#/users">Users &amp; roles</a>
           </div>
         </div>
-        <div class="dept-rows">
-          ${depts.map(row).join('') || '<p class="sub-line">No departments yet.</p>'}
+        <div class="people-grid">
+          ${[...order.map(tile), ...contactRows.map(contactTile)].join('') || '<p class="sub-line">Nobody yet — add the first account in Users &amp; roles.</p>'}
         </div>
-        <p class="sub-line" style="margin:12px 0 0">
-          Roles, departments and passwords are set in <a href="#/users">Users &amp; roles</a> — one row per person.
-          What each role may do is <strong>Access control</strong> below${empty.length ? `, and ${empty.length} department${empty.length === 1 ? ' has' : 's have'} nobody in them yet` : ''}.
+        <div class="team-dept-chips">${deptChips}</div>
+        <p class="sub-line" style="margin:12px 18px 16px">
+          Open anyone to see their contact details and when they last signed in. Roles, departments and passwords are set in
+          <a href="#/users">Users &amp; roles</a> — one row per person.
         </p>
       </div>`;
 }
@@ -7006,6 +7225,19 @@ const ACTIONS = {
   'close-panels': () => closePanels(),
   'add-user': () => addUserModal(),
   'reset-password': (el) => resetPasswordModal(el.dataset.id, el.dataset.name || 'user'),
+  // A person tile on the team card, or the eye in the directory: same card.
+  'view-person': (el) => {
+    const u = (S.d.users || []).find((x) => String(x.sub) === String(el.dataset.sub));
+    if (u) personCardModal(u);
+  },
+  'view-contact': (el) => {
+    const p = (S.d.deptPeople || []).find((x) => String(x.id || '') === String(el.dataset.id || ''));
+    if (p) departmentContactModal(p);
+  },
+  'edit-person': (el) => {
+    const u = (S.d.users || []).find((x) => String(x.sub) === String(el.dataset.sub));
+    if (u) editPersonModal(u);
+  },
   // Your own account: the two things the app never let a person do.
   'edit-profile': () => profileModal(),
   'set-theme': (el) => {

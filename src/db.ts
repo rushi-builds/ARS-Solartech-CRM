@@ -51,10 +51,23 @@ export type User = {
   theme?: string | null;
   /** When the photo last changed. Null means there is no photo. */
   photo_at?: string | null;
+  /** Free text job title, e.g. "Store Keeper". Shown on the profile card. */
+  job_title?: string | null;
+  /** Instagram and LinkedIn, as typed — a handle or a full URL both work. */
+  instagram?: string | null;
+  linkedin?: string | null;
+  /** When the account was made, so the card can say "member since". */
+  created_at?: string | null;
+  /** First and last successful sign-in. Written once per sign-in. */
+  first_login_at?: string | null;
+  last_login_at?: string | null;
 };
 
 /** Every column a User row is built from, so the selects cannot drift apart. */
-const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, photo_at, theme';
+// `created_at`, `first_login_at` and `last_login_at` travel with the row so the
+// profile card has its dates without a second request; they are three short
+// strings per person, not three photographs.
+const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, photo_at, theme, job_title, instagram, linkedin, created_at, first_login_at, last_login_at';
 
 // Department -> what they are allowed to touch.
 const DEPT_ACTIONS: Record<string, string[]> = {
@@ -510,7 +523,11 @@ export async function ensureUser(
 export async function updateUser(
   db: D1Database,
   sub: string,
-  patch: { dept?: string | null; role?: Role; active?: number; phone?: string | null; deptAdmin?: number },
+  patch: {
+    dept?: string | null; role?: Role; active?: number; phone?: string | null; deptAdmin?: number;
+    name?: string | null; email?: string | null; jobTitle?: string | null;
+    instagram?: string | null; linkedin?: string | null;
+  },
 ): Promise<void> {
   const u = await getUser(db, sub);
   if (!u) throw new Error('User not found');
@@ -519,8 +536,33 @@ export async function updateUser(
   const active = patch.active === undefined ? u.active : patch.active;
   const phone = patch.phone === undefined ? (u.phone ?? null) : patch.phone;
   const deptAdmin = patch.deptAdmin === undefined ? (u.dept_admin ? 1 : 0) : patch.deptAdmin;
-  await db.prepare('UPDATE users SET dept = ?, phone = ?, role = ?, active = ?, dept_admin = ?, updated_at = ? WHERE sub = ?')
-    .bind(dept, phone, role, active, deptAdmin, nowISO(), sub).run();
+  // The profile fields are optional and are only written when the caller sent
+  // them: clearing a phone number is a real edit, leaving a key out is not.
+  const name = patch.name === undefined ? (u.name ?? null) : patch.name;
+  const email = patch.email === undefined ? (u.email ?? null) : patch.email;
+  const jobTitle = patch.jobTitle === undefined ? (u.job_title ?? null) : patch.jobTitle;
+  const instagram = patch.instagram === undefined ? (u.instagram ?? null) : patch.instagram;
+  const linkedin = patch.linkedin === undefined ? (u.linkedin ?? null) : patch.linkedin;
+  await db.prepare(
+    `UPDATE users
+        SET dept = ?, phone = ?, role = ?, active = ?, dept_admin = ?,
+            name = ?, email = ?, job_title = ?, instagram = ?, linkedin = ?, updated_at = ?
+      WHERE sub = ?`,
+  ).bind(dept, phone, role, active, deptAdmin, name, email, jobTitle, instagram, linkedin, nowISO(), sub).run();
+}
+
+/**
+ * Records one sign-in. Two columns, one statement, once per sign-in.
+ *
+ * `first_login_at` is only filled the first time (`COALESCE`), so a person who
+ * has signed in a hundred times still reads the day they joined. Sessions are
+ * deleted when they expire, which is why this cannot be derived from them.
+ */
+export async function touchSignIn(db: D1Database, sub: string): Promise<void> {
+  const at = nowISO();
+  await db
+    .prepare('UPDATE users SET last_login_at = ?, first_login_at = COALESCE(first_login_at, ?) WHERE sub = ?')
+    .bind(at, at, sub).run();
 }
 
 // ---------------- access requests ----------------

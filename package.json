@@ -50,7 +50,8 @@
     "smoke:depts": "node scripts/smoke-depts.mjs",
     "smoke:live-perms": "node scripts/smoke-live-perms.mjs",
     "smoke:schema": "node scripts/smoke-schema.mjs",
-    "smoke:password-reset": "node scripts/smoke-password-reset.mjs"
+    "smoke:password-reset": "node scripts/smoke-password-reset.mjs",
+    "smoke:person-card": "node scripts/smoke-person-card.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"

@@ -104,11 +104,23 @@ console.log('Settings: the team is a summary, not a second directory');
   // Three can sign in (one account is disabled), one is a contact with no login.
   ok(/3 with an account · 1 contact without one/.test(view), 'while the hint says who can sign in', (view.match(/\d+ with an account[^<]*/) || [''])[0]);
   ok(!/Department team/.test(view), 'the old every-person listing is gone');
-  const deptRows = doc.querySelectorAll('.dept-row');
-  ok(deptRows.length === 4, 'one line per department', String(deptRows.length));
-  const sales = [...deptRows].find((r) => /Sales/.test(r.textContent));
-  ok(sales && /\b1\b/.test(sales.textContent), 'each line carries its count');
-  ok(sales && !!sales.querySelector('.ava-stack .team-ava'), 'and the faces in it');
+  // One tile per person: four account holders, plus the store contact who has
+  // no login. A name has to be readable without opening the directory.
+  const tiles = doc.querySelectorAll('.person-tile');
+  ok(tiles.length === 5, 'one tile per person, accounts and contacts', String(tiles.length));
+  const ravi = [...tiles].find((t) => /Ravi Kumar/.test(t.textContent));
+  ok(!!ravi, 'a person is named on their tile');
+  ok(ravi && /Editor · Sales/.test(ravi.textContent), 'with their role and department', ravi ? ravi.textContent.trim().replace(/\s+/g, ' ') : '');
+  ok(ravi && !!ravi.querySelector('.person-tile-eye svg'), 'and an eye that opens their card');
+  ok(ravi && ravi.getAttribute('data-act') === 'view-person', 'the tile itself is the door');
+  ok(!!doc.querySelector('.person-tile .avatar'), 'each tile carries a face');
+  const contact = [...tiles].find((t) => /Nitin/.test(t.textContent));
+  ok(contact && /Contact/.test(contact.textContent), 'a person without a login is marked as a contact');
+  const chips = doc.querySelectorAll('.dept-chip');
+  ok(chips.length === 4, 'the department counts are still there, as chips', String(chips.length));
+  const salesChip = [...chips].find((c) => /Sales/.test(c.textContent));
+  ok(salesChip && String((salesChip.querySelector('span') || {}).textContent).trim() === '1',
+    'each chip carries its count', salesChip ? salesChip.textContent.trim() : 'missing');
   const link = doc.querySelector('.card a[href="#/users"]');
   ok(!!link, 'with a way to the page that edits them');
   ok(/Roles, departments and passwords are set in/.test(view), 'and a line saying where roles are set');
@@ -131,7 +143,7 @@ console.log('\nSettings: a settings power without the admin power is not an admi
   const view = doc.querySelector('#view').textContent;
   ok(!!doc.querySelector('[data-set="dur_des"]'), 'a manager may still edit the plan');
   ok(!/Backup & import/.test(view), 'but the backup card is not theirs');
-  ok(!!doc.querySelector('.dept-row'), 'the team summary is still readable');
+  ok(!!doc.querySelector('.person-tile'), 'the team is still readable');
   ok(!doc.querySelector('[data-access-card]'), 'and Access control is still an admin-only screen');
 }
 

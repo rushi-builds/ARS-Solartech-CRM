@@ -573,9 +573,100 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .seg-btn.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.18); }
 .seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* ── the team summary on Settings ─────────────────────────────
-   One line per department: name, faces, count. It replaced a card that listed
-   every person twice (once here, once in the directory). */
+/* ── the team card on Settings: people, not counts ─────────────
+   One tile per person, so a name can be read and a face can be clicked. The
+   department counts below it answer "how many in Design?" without being the
+   only thing the card says — which is what the previous row-per-department
+   version did. */
+.people-grid {
+  display: grid; gap: 10px; padding: 4px 18px 14px;
+  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+}
+.person-tile {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 9px 11px; text-align: left; font: inherit; cursor: pointer;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px;
+  color: var(--text);
+  transition: border-color .15s, background .15s;
+}
+.person-tile:hover { border-color: var(--line-2); background: var(--bg-raise); }
+.person-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.person-tile-ava { flex: none; display: grid; place-items: center; }
+.person-tile-ava .avatar { width: 34px; height: 34px; border-radius: 11px; font-size: 12px; }
+.person-tile-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.person-tile-main b {
+  font-size: 13px; font-weight: 650;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.person-tile-main small {
+  font-size: 11.5px; color: var(--text-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.person-tile-eye { flex: none; color: var(--text-3); opacity: .5; transition: opacity .15s, color .15s; }
+.person-tile-eye svg { width: 16px; height: 16px; }
+.person-tile:hover .person-tile-eye { opacity: 1; color: var(--accent); }
+.person-tile.is-off { opacity: .62; }
+.person-tile.is-contact .person-tile-ava .avatar {
+  background: var(--bg-deep); color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.team-dept-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 18px; }
+.dept-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11.5px; color: var(--text-2); background: var(--surface-2);
+  border: 1px solid var(--line); border-radius: 999px; padding: 3px 4px 3px 10px;
+}
+.dept-chip b { font-weight: 600; }
+.dept-chip span {
+  font-size: 10.5px; font-weight: 700; color: var(--text-3);
+  background: var(--bg-deep); border-radius: 999px; padding: 0 6px; line-height: 1.7;
+}
+.dept-chip.is-empty { opacity: .55; }
+
+/* ── a person's card ────────────────────────────────────────────
+   Read-only rows, the way a paper form reads: label on the left, value on the
+   right, one line each. Long addresses wrap instead of pushing the row wide. */
+.prof { display: grid; gap: 14px; }
+.prof-head { display: flex; align-items: center; gap: 13px; }
+.prof-ava { flex: none; display: grid; place-items: center; }
+.prof-ava .avatar, .prof-ava img.avatar { width: 54px; height: 54px; border-radius: 16px; font-size: 17px; }
+.prof-id { min-width: 0; display: grid; gap: 2px; }
+.prof-name { font-size: 15.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+.prof-meta { font-size: 12.5px; color: var(--text-3); }
+.prof-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+.prof-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.prof-link {
+  display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px;
+  border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text-2);
+  transition: border-color .15s, color .15s, background .15s;
+}
+.prof-link svg { width: 16px; height: 16px; }
+.prof-link:hover { text-decoration: none; border-color: var(--accent); color: var(--accent); background: var(--bg-raise); }
+.prof-link.wa:hover { color: #25d366; border-color: #25d366; }
+.prof-link.ig:hover { color: #e1306c; border-color: #e1306c; }
+.prof-link.li:hover { color: #0a66c2; border-color: #0a66c2; }
+.prof-rows {
+  display: grid; gap: 1px; background: var(--line);
+  border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+}
+.prof-row {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
+  background: var(--surface-2); padding: 9px 13px;
+}
+.prof-row span {
+  font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase;
+  font-weight: 700; color: var(--text-3); white-space: nowrap;
+}
+.prof-row b { font-size: 13px; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.prof-row b.muted { color: var(--text-3); font-weight: 500; }
+.prof-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 620px) {
+  .people-grid { grid-template-columns: 1fr; }
+  .prof-row { flex-direction: column; gap: 3px; }
+  .prof-row b { text-align: left; }
+}
+
+/* Kept for the department rows still drawn on older caches. */
 .dept-rows { display: grid; gap: 6px; padding: 0 18px; }
 .dept-row {
   display: flex; align-items: center; gap: 10px;
@@ -1883,13 +1974,33 @@ kbd {
 .pill-status.on { background: rgba(52, 211, 153, .14); color: #34d399; border: 1px solid rgba(52, 211, 153, .3); }
 .pill-status.off { background: rgba(148, 163, 184, .14); color: #94a3b8; border: 1px solid rgba(148, 163, 184, .3); }
 
-.mail-grid {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 16px 20px;
-  padding: 18px 20px;
+/* The card reads as three labelled panels rather than one long form: when it
+   goes out, what goes out, and who sees the whole company. Each panel answers
+   one question, so the eye has somewhere to stop. */
+.mail-body { display: grid; gap: 12px; padding: 16px 18px 2px; }
+.mail-sect {
+  border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2);
+  padding: 13px 14px 14px;
 }
-@media (max-width: 760px) { .mail-grid { grid-template-columns: 1fr; } }
-.mail-grid .field { display: grid; gap: 7px; }
-.mail-grid .field > span { font-size: 12px; font-weight: 650; color: var(--text-2); }
+.mail-sect-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 10px; margin-bottom: 11px;
+}
+.mail-sect-head b { font-size: 12.5px; font-weight: 700; color: var(--text); }
+.mail-sect-head .hint { font-size: 11px; color: var(--text-3); text-align: right; }
+
+.mail-sched {
+  display: grid; align-items: start; gap: 14px 18px;
+  grid-template-columns: minmax(140px, 1fr) minmax(170px, 1fr) minmax(190px, 1.2fr);
+}
+@media (max-width: 900px) { .mail-sched { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 620px) { .mail-sched { grid-template-columns: 1fr; } }
+.mail-sched .field { display: grid; gap: 7px; }
+.mail-sched .field > span { font-size: 11.5px; font-weight: 650; color: var(--text-2); }
+
+/* The three switches are one list, not three floating cards. */
+.mail-features { display: grid; gap: 8px; }
+.mail-features .mail-feature { margin: 0; }
 
 .input-affix {
   display: flex; align-items: center; gap: 0;
@@ -1936,12 +2047,25 @@ kbd {
 
 /* ── who gets the briefing ────────────────────────────────────────────
    A roster is long by nature (six designers, four in sales), so it is grouped
-   by department and each group is collapsible in the reader's eye rather than
-   in the DOM: the department name is a heading, not a control. */
-.mail-people { border-top: 1px solid var(--line); margin-top: 4px; padding: 15px 18px 4px; }
-.mail-people-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+   by department and folded shut by default: the header row says how many are
+   on, and the list opens on a click. Inside the fold nothing changed. */
+.mail-people { border-top: 1px solid var(--line); margin-top: 4px; }
+.mail-people-head {
+  display: flex; align-items: center; justify-content: flex-start;
+  gap: 12px; padding: 14px 18px; cursor: pointer; list-style: none;
+}
+.mail-people-head::-webkit-details-marker { display: none; }
+.mail-people-head > div { flex: 1; min-width: 0; }
+.mail-people[open] .mail-people-head { padding-bottom: 10px; }
 .mail-people-head b { font-size: 13.5px; }
 .mail-people-head .sub-line { max-width: 62ch; }
+.summary-chev {
+  flex: none; display: grid; place-items: center; width: 22px; height: 22px;
+  color: var(--text-3); transition: transform .18s;
+}
+.summary-chev svg { width: 15px; height: 15px; }
+.mail-people[open] .summary-chev { transform: rotate(180deg); }
+.mail-people-body { padding: 0 18px 12px; }
 
 .mail-people-list { margin-top: 12px; display: grid; gap: 14px; }
 .mail-dept-head {

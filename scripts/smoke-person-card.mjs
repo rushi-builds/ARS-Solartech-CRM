@@ -1,0 +1,274 @@
+/**
+ * A person, opened.
+ *
+ * The team card used to be one row per department with a stack of faces: it
+ * could say "Design: 2" and nothing else. A name was not readable, and a face
+ * could not be clicked. Now every person is a tile that opens their card — the
+ * contact details, the role, and when they last signed in — and an admin can
+ * edit the profile from there.
+ *
+ * What this checks, in the order an operator meets it:
+ *   1. the tile exists for every person, contacts included;
+ *   2. clicking it opens the card with real values, not placeholders;
+ *   3. the social buttons carry the right links, and only for what is filled in;
+ *   4. "Edit profile" opens a form with the saved values in it, and saving sends
+ *      exactly the fields the form owns — never a role or a password;
+ *   5. somebody without the Users power gets none of the editing;
+ *   6. the two dates the card shows are written by sign-in, not guessed from
+ *      whatever sessions happen to still be open.
+ */
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+
+const html = readFileSync('public/index.html', 'utf8');
+const appJs = readFileSync('public/app.js', 'utf8');
+const css = readFileSync('public/styles.css', 'utf8');
+const worker = readFileSync('src/worker.ts', 'utf8');
+const dbSrc = readFileSync('src/db.ts', 'utf8');
+const schemaSrc = readFileSync('src/schema.ts', 'utf8');
+
+const OWNER = {
+  sub: 'u1', name: 'Amol Sonar', role: 'owner', dept: 'Management', email: 'amol@ars.test',
+  phone: '+91 95187 35528', job_title: 'Sales', instagram: 'amol_sonar', linkedin: 'amol-sonar',
+  active: 1, created_at: '2026-10-01T05:40:00Z',
+  first_login_at: '2026-10-01T05:40:00Z', last_login_at: '2026-11-27T12:10:00Z',
+};
+const EDITOR = {
+  sub: 'u2', name: 'Ravi Kumar', role: 'editor', dept: 'Sales', email: 'ravi@ars.test',
+  active: 1, created_at: '2026-11-20T09:00:00Z',
+};
+const DISABLED = { sub: 'u3', name: 'Sana', role: 'viewer', dept: 'Production', email: 'sana@ars.test', active: 0 };
+const USERS = [OWNER, EDITOR, DISABLED];
+
+const roster = [
+  { id: 'acct-u1', dept: 'Management', name: 'Amol Sonar', email: 'amol@ars.test', phone: '+91 95187 35528', sub: 'u1', account: 1 },
+  { id: 'acct-u2', dept: 'Sales', name: 'Ravi Kumar', email: 'ravi@ars.test', phone: null, sub: 'u2', account: 1 },
+  { id: 'acct-u3', dept: 'Production', name: 'Sana', email: 'sana@ars.test', phone: null, sub: 'u3', account: 1 },
+  { id: 'p7', dept: 'Purchase', name: 'Nitin (store)', email: 'nitin@ars.test', phone: '+91 90000 11111', sub: null, account: 0 },
+];
+
+const settings = {
+  dur: { des: 5, apr: 3, pro: 10, qc: 2, dsp: 2 },
+  cap: 12, tight: 3, off: [0], holidays: [],
+  access: { owner: [], admin: [], manager: [], editor: [], viewer: [] },
+  notify: {
+    email: false, whatsapp: false, webhook: '', escalate: 2, digest: false, urgent: false,
+    digestAt: '09:00', tz: 'Asia/Kolkata', fromEmail: 'alerts@arssolartech.in',
+    leadership: ['owner', 'admin'], mailMute: [],
+  },
+};
+
+const base = {
+  today: '2026-11-27', settings, users: USERS, roster, orders: [], stages: [], dispatches: [],
+  notifications: [], alerts: [], accessRequests: [], deptPeople: roster,
+  meta: { channels: {}, depts: ['Management', 'Sales', 'Production', 'Purchase'] },
+  dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [] },
+  workload: { rows: [], unassigned: 0 },
+};
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const fails = [];
+let n = 0;
+const ok = (cond, label, extra = '') => {
+  n++;
+  console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${label}${extra ? '  ' + extra : ''}`);
+  if (!cond) fails.push(label);
+};
+
+async function buildPage(me, capabilities) {
+  const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously', pretendToBeVisual: true });
+  const { window } = dom;
+  window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+  window.open = () => ({});
+  const writes = [];
+  window.fetch = async (path, opts = {}) => {
+    const url = String(path);
+    const method = (opts.method || 'GET').toUpperCase();
+    if (url.includes('/api/bootstrap')) {
+      return { ok: true, status: 200, json: async () => ({ ...base, me, users: USERS, capabilities }) };
+    }
+    if (url.includes('/api/delta')) {
+      return { ok: true, status: 200, json: async () => ({ note: 'delta', revision: '9', seq: 9, changes: {} }) };
+    }
+    if (method !== 'GET') {
+      let body = null;
+      try { body = JSON.parse(opts.body || '{}'); } catch { body = null; }
+      writes.push({ url, method, body });
+      // The answer the profile form expects: the row as it now stands.
+      const patched = { ...USERS.find((u) => url.endsWith(u.sub)), ...(body || {}) };
+      return { ok: true, status: 200, json: async () => ({ ok: true, user: patched, revision: '10' }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  };
+  const script = window.document.createElement('script');
+  script.textContent = appJs;
+  window.document.body.appendChild(script);
+  return { window, writes };
+}
+
+const go = async (window, hash) => {
+  window.location.hash = hash;
+  window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+  await wait(250);
+};
+const click = (window, el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+const submit = (window, form) => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+
+/* ── 1. the tile, and the card behind it ───────────────────────────────── */
+console.log('a person tile opens that person');
+{
+  const { window } = await buildPage(OWNER, { users: true, settings: true, order: true });
+  await wait(150);
+  await go(window, '#/settings');
+  const doc = window.document;
+  const tiles = [...doc.querySelectorAll('.person-tile')];
+  ok(tiles.length === 4, 'every person has a tile, contacts included', String(tiles.length));
+  const amol = tiles.find((t) => /Amol Sonar/.test(t.textContent));
+  ok(!!amol && amol.getAttribute('data-act') === 'view-person', 'the tile knows which person it is');
+  ok(!!amol.querySelector('.person-tile-eye svg'), 'and draws the eye');
+  const sana = tiles.find((t) => /Sana/.test(t.textContent));
+  ok(!!sana && sana.classList.contains('is-off'), 'a disabled account is marked on its tile');
+
+  click(window, amol);
+  await wait(120);
+  const modal = doc.querySelector('#modal');
+  ok(modal.classList.contains('open'), 'the click opens a dialog');
+  const text = modal.textContent.replace(/\s+/g, ' ');
+  ok(/Amol Sonar/.test(text), 'with the name');
+  ok(/Owner · Management/.test(text), 'the real role, not "Admin"', "(Owner · Management)");
+  ok(/amol@ars\.test/.test(text), 'the email');
+  ok(/95187 35528/.test(text), 'the phone number');
+  ok(/Sales/.test(text) && /Job title/i.test(text), 'the job title, beside its label');
+  ok(/Member since/i.test(text) && /27 Nov 26/.test(text) || /01 Oct 26/.test(text), 'and when the account was made');
+  ok(/Last sign-in/i.test(text) && /27 Nov 26/.test(text), 'and when they last signed in');
+  ok(!!modal.querySelector('.prof-row b.muted') === false, 'a filled profile has no "not set" rows');
+}
+
+/* ── 2. the links are real links ───────────────────────────────────────── */
+console.log('\ncontact buttons point at the right places');
+{
+  const { window } = await buildPage(OWNER, { users: true, settings: true });
+  await wait(150);
+  await go(window, '#/settings');
+  const doc = window.document;
+  click(window, [...doc.querySelectorAll('.person-tile')].find((t) => /Amol/.test(t.textContent)));
+  await wait(120);
+  const modal = doc.querySelector('#modal');
+  const wa = modal.querySelector('.prof-link.wa');
+  const ig = modal.querySelector('.prof-link.ig');
+  const li = modal.querySelector('.prof-link.li');
+  const mail = modal.querySelector('.prof-link.mail');
+  ok(wa && /^https:\/\/wa\.me\/919518735528$/.test(wa.getAttribute('href')), 'WhatsApp is built from the digits', wa ? wa.getAttribute('href') : 'missing');
+  ok(ig && ig.getAttribute('href') === 'https://instagram.com/amol_sonar', 'Instagram is the handle', ig ? ig.getAttribute('href') : 'missing');
+  ok(li && /linkedin\.com\/in\/amol-sonar/.test(li.getAttribute('href')), 'LinkedIn is the profile', li ? li.getAttribute('href') : 'missing');
+  ok(mail && mail.getAttribute('href') === 'mailto:amol@ars.test', 'and the envelope is mailto');
+  ok([wa, ig, li, mail].every((a) => a.getAttribute('target') === '_blank' || a.classList.contains('mail')),
+    'the external ones open in a new tab');
+}
+
+/* ── 3. edit: prefilled, and only the fields it owns ────────────────────── */
+console.log('\n"Edit profile" is the same values, editable');
+{
+  const { window, writes } = await buildPage(OWNER, { users: true, settings: true });
+  await wait(150);
+  await go(window, '#/settings');
+  const doc = window.document;
+  click(window, [...doc.querySelectorAll('.person-tile')].find((t) => /Amol/.test(t.textContent)));
+  await wait(120);
+  const form = doc.querySelector('#modalForm');
+  ok(/Edit profile/.test(form.querySelector('button[type="submit"]').textContent), 'the card\'s primary button is Edit profile');
+  submit(window, form);
+  await wait(120);
+  const edit = doc.querySelector('#modalForm');
+  const val = (name) => (edit.querySelector(`[name="${name}"]`) || {}).value;
+  ok(val('email') === 'amol@ars.test', 'the email is filled in from the account', val('email'));
+  ok(val('phone') === '+91 95187 35528', 'so is the phone number', val('phone'));
+  ok(val('job_title') === 'Sales', 'and the job title', val('job_title'));
+  ok(val('instagram') === 'amol_sonar', 'and the Instagram handle', val('instagram'));
+  ok(val('linkedin') === 'amol-sonar', 'and LinkedIn', val('linkedin'));
+  ok(!edit.querySelector('[name="role"]') && !edit.querySelector('[name="password"]'),
+    'no role or password field — those live where the password check is');
+
+  edit.querySelector('[name="phone"]').value = '+91 90000 22222';
+  edit.querySelector('[name="instagram"]').value = '@amol.sonar';
+  submit(window, edit);
+  await wait(250);
+  const patch = writes.find((w) => w.method === 'PATCH' && w.url.endsWith('/api/users/u1'));
+  ok(!!patch, 'saving sends a PATCH for that account', patch ? patch.url : 'none');
+  ok(patch && patch.body.phone === '+91 90000 22222', 'with the new phone number');
+  ok(patch && patch.body.instagram === '@amol.sonar', 'and the Instagram handle as typed');
+  ok(patch && !('role' in patch.body) && !('active' in patch.body) && !('password' in patch.body),
+    'and nothing the form does not own', patch ? Object.keys(patch.body).join(',') : '');
+}
+
+/* ── 4. no Users power, no editing ─────────────────────────────────────── */
+console.log('\nsomebody without the Users power can look, not edit');
+{
+  const { window } = await buildPage(EDITOR, { settings: true, order: true });
+  await wait(150);
+  await go(window, '#/settings');
+  const doc = window.document;
+  const tile = [...doc.querySelectorAll('.person-tile')].find((t) => /Ravi/.test(t.textContent));
+  ok(!!tile, 'the team is still readable');
+  click(window, tile);
+  await wait(120);
+  const form = doc.querySelector('#modalForm');
+  ok(/Done/.test(form.querySelector('button[type="submit"]').textContent), 'the primary button just closes');
+  ok(!form.querySelector('[data-act="reset-password"]'), 'no password reset');
+  ok(!form.querySelector('[data-act="toggle-user"]'), 'and no way to disable anybody');
+  ok(/Editor/.test(form.textContent) && /Sales/.test(form.textContent),
+    'but the role and department are still readable');
+}
+
+/* ── 5. a contact without a login still opens ──────────────────────────── */
+console.log('\na department contact opens too, without account controls');
+{
+  const { window } = await buildPage(OWNER, { users: true, settings: true });
+  await wait(150);
+  await go(window, '#/settings');
+  const doc = window.document;
+  click(window, [...doc.querySelectorAll('.person-tile')].find((t) => /Nitin/.test(t.textContent)));
+  await wait(120);
+  const modal = doc.querySelector('#modal');
+  const text = modal.textContent.replace(/\s+/g, ' ');
+  ok(/Nitin \(store\)/.test(text), 'the contact card opens');
+  ok(/90000 11111/.test(text), 'with their number');
+  ok(!/Last sign-in/i.test(text), 'and no sign-in row, because they cannot sign in');
+  ok(!modal.querySelector('[data-act="reset-password"]'), 'no password controls for a person with no account');
+}
+
+/* ── 6. the dates are written, not guessed ─────────────────────────────── */
+console.log('\nfirst and last sign-in are recorded per account');
+ok(/touchSignIn\(c\.env\.DB, user\.sub\)/.test(worker), 'signing in records it');
+ok(/UPDATE users SET last_login_at = \?, first_login_at = COALESCE\(first_login_at, \?\) WHERE sub = \?/.test(dbSrc),
+  'one statement, and the first date never moves');
+ok(/ALTER TABLE users ADD COLUMN first_login_at TEXT/.test(schemaSrc)
+  && /ALTER TABLE users ADD COLUMN last_login_at TEXT/.test(schemaSrc),
+  'both columns are in the repair list');
+ok(/ALTER TABLE users ADD COLUMN job_title TEXT/.test(schemaSrc)
+  && /ALTER TABLE users ADD COLUMN instagram TEXT/.test(schemaSrc)
+  && /ALTER TABLE users ADD COLUMN linkedin TEXT/.test(schemaSrc),
+  'and so are the profile fields');
+ok(/first_login_at, last_login_at'/.test(dbSrc) && /created_at, first_login_at/.test(dbSrc),
+  'the row carries them to the card without a second request');
+
+console.log('\nthe server owns what may be edited');
+ok(/const instagramHandle = \(v: string \| null\) => socialHandle\(v, \/instagram\\\.com\$\/i\)/.test(worker)
+  || /socialHandle/.test(worker), 'a pasted profile link is reduced to the handle');
+ok(/if \(taken && taken\.sub !== target\.sub\)/.test(worker), 'an email already used by somebody else is refused');
+ok(/if \(body\.name !== undefined && !name\)/.test(worker), 'and a name of spaces is refused, not written as null');
+ok(/\[name, email, phone, jobTitle, instagram, linkedin\]\.some/.test(worker),
+  'a profile edit is written to the audit trail');
+ok(/'profile'/.test(worker), 'under its own kind, not mixed into role changes');
+
+console.log('\nand the card is styled, not raw markup');
+for (const sel of ['.person-tile', '.prof-rows', '.prof-link', '.people-grid', '.dept-chip']) {
+  ok(css.includes(sel), sel + ' has a rule');
+}
+
+if (fails.length) {
+  console.error(`\n${fails.length} check(s) failed`);
+  process.exit(1);
+}
+console.log(`\nall ${n} checks passed`);
+process.exit(0);
