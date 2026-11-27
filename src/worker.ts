@@ -855,6 +855,14 @@ const socialHandle = (v: string | null, hostPattern: RegExp): string | null => {
 };
 const instagramHandle = (v: string | null) => socialHandle(v, /instagram\.com$/i);
 const linkedinHandle = (v: string | null) => socialHandle(v, /linkedin\.com$/i);
+const teamsHandle = (v: string | null): string | null => {
+  const raw = String(v || '').trim();
+  if (!raw) return null;
+  if (/^https?:\/\//i.test(raw)) return raw.slice(0, 300);
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) return `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(raw)}`;
+  // A bare handle is turned into a chat link with the people who should be in it.
+  return `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(raw)}`;
+};
 
 const deptName = (v: unknown): string | null => {
   const s = str(v, 60);
@@ -2040,6 +2048,8 @@ app.patch('/api/users/:sub', async (c) => {
   const instagram = instagramRaw === undefined ? undefined : instagramHandle(instagramRaw);
   const linkedinRaw = body.linkedin === undefined ? undefined : str(body.linkedin, 200);
   const linkedin = linkedinRaw === undefined ? undefined : linkedinHandle(linkedinRaw);
+  const teamsRaw = body.teams === undefined ? undefined : str(body.teams, 200);
+  const teams = teamsRaw === undefined ? undefined : teamsHandle(teamsRaw);
 
   // The designated super admin keeps full control of the workspace for good.
   if (isRootAdmin(target, c.env)) {
@@ -2073,7 +2083,7 @@ app.patch('/api/users/:sub', async (c) => {
     if (problem) return c.json({ error: 'weak_password', message: problem }, 400);
   }
 
-  await updateUser(c.env.DB, sub, { role, dept, active, phone, deptAdmin, name, email, jobTitle, instagram, linkedin });
+  await updateUser(c.env.DB, sub, { role, dept, active, phone, deptAdmin, name, email, jobTitle, instagram, linkedin, teams });
   if (newPassword) {
     await setPassword(c.env.DB, sub, await hashPassword(newPassword));
     // A password reset must actually lock the old holder out. Keep the caller's
@@ -2087,7 +2097,7 @@ app.patch('/api/users/:sub', async (c) => {
   }
   // Profile edits get their own line in the audit trail: "role=…" does not say
   // that the address or the phone number on the card changed.
-  if ([name, email, phone, jobTitle, instagram, linkedin].some((v) => v !== undefined)) {
+  if ([name, email, phone, jobTitle, instagram, linkedin, teams].some((v) => v !== undefined)) {
     const touched = [
       name !== undefined ? `name=${name || '-'}` : '',
       email !== undefined ? `email=${email || '-'}` : '',
@@ -2095,6 +2105,7 @@ app.patch('/api/users/:sub', async (c) => {
       jobTitle !== undefined ? `job title=${jobTitle || '-'}` : '',
       instagram !== undefined ? `instagram=${instagram || '-'}` : '',
       linkedin !== undefined ? `linkedin=${linkedin || '-'}` : '',
+      teams !== undefined ? `teams=${teams || '-'}` : '',
     ].filter(Boolean).join(', ');
     await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', sub, 'profile',
       `${target.name || target.email || sub}: ${touched}`);

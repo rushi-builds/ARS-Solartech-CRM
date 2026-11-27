@@ -289,7 +289,7 @@ ok(/UPDATE order_stages SET assigned_sub = NULL/.test(dbSrc), 'and finished work
 console.log('\na like is one row per viewer, and a deleted member is named in the delta');
 ok(/CREATE TABLE IF NOT EXISTS user_likes \(/.test(schemaSrc), 'user_likes is in the repair list');
 ok(/PRIMARY KEY \(from_sub, to_sub\)/.test(schemaSrc), 'so a second like from the same person cannot double-count');
-ok(/SCHEMA_VERSION = 9/.test(schemaSrc), 'the schema version was bumped for it');
+ok(/SCHEMA_VERSION = 10/.test(schemaSrc), 'the schema version was bumped for it');
 ok(/CREATE TABLE IF NOT EXISTS user_likes \(/.test(readFileSync('schema.sql', 'utf8')), 'and schema.sql mirrors it');
 ok(/deletedUsers/.test(worker) && /deletedUsers/.test(appJs), 'the delta names a removed member instead of silently omitting them');
 ok(/snap\.users = \(snap\.users \|\| \[\]\)\.filter/.test(appJs), 'and the browser drops that row');
@@ -315,7 +315,7 @@ ok(/const instagramHandle = \(v: string \| null\) => socialHandle\(v, \/instagra
   || /socialHandle/.test(worker), 'a pasted profile link is reduced to the handle');
 ok(/if \(taken && taken\.sub !== target\.sub\)/.test(worker), 'an email already used by somebody else is refused');
 ok(/if \(body\.name !== undefined && !name\)/.test(worker), 'and a name of spaces is refused, not written as null');
-ok(/\[name, email, phone, jobTitle, instagram, linkedin\]\.some/.test(worker),
+ok(/\[name, email, phone, jobTitle, instagram, linkedin, teams\]\.some/.test(worker),
   'a profile edit is written to the audit trail');
 ok(/'profile'/.test(worker), 'under its own kind, not mixed into role changes');
 

@@ -819,7 +819,8 @@ const ICONS = {
   whatsapp: '<path d="M20.5 11.6a8.5 8.5 0 0 1-12.6 7.5L3 21l1.9-4.8A8.5 8.5 0 1 1 20.5 11.6z"/><path d="M8.7 8.9c.2-.4.4-.4.7-.4h.5c.2 0 .4 0 .5.4l.7 1.6c.1.2 0 .4-.1.5l-.4.5c-.1.2-.2.4-.1.6.5.8 1.1 1.5 1.9 2 .2.1.4.1.6-.1l.5-.6c.1-.2.3-.2.5-.1l1.5.7c.2.1.3.2.3.4v.5c0 .3-.2.7-.6.9-.5.2-1.1.3-1.9 0-1.4-.6-2.6-1.8-3.2-3.2-.3-.7-.2-1.3 0-1.8z"/>',
   instagram: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.2" cy="6.8" r="1.1" fill="currentColor" stroke="none"/>',
   linkedin: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 10v7"/><path d="M8 7.2v.1"/><path d="M12 17v-4a2.2 2.2 0 0 1 4.4 0v4"/><path d="M12 10v7"/>',
-  pencil: '<path d="M4 20l4.2-1 10.3-10.3a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M14.8 6.4l2.8 2.8"/>',
+  mail: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M3 6.5l9 6.5 9-6.5"/>',
+  teams: '<rect x="2.5" y="6" width="13" height="12" rx="2.5" fill="currentColor" stroke="none"/><path d="M7.5 9.2h3M9 9.2v5.3" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><rect x="14" y="9" width="7.5" height="7.5" rx="1.9" fill="#6264a7" stroke="none"/>',
   eyeOff: '<path d="M4 4l16 16"/><path d="M9.5 5.8A9.9 9.9 0 0 1 12 5.5c6.4 0 10 6.5 10 6.5a17 17 0 0 1-3.4 4.2"/><path d="M6.3 8.1A17 17 0 0 0 2 12s3.6 6.5 10 6.5c1.2 0 2.3-.2 3.3-.6"/><path d="M10.1 10.3a2.7 2.7 0 0 0 3.7 3.7"/>',
 };
 const MISSING_ICON = '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M10 10a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5"/><path d="M12 16.4h.01"/>';
@@ -5380,7 +5381,13 @@ function personLinks(u) {
   }
   if (u.email) {
     out.push(`<a class="prof-link mail" href="mailto:${esc(u.email)}" title="${esc(u.email)}"
-      aria-label="Email ${esc(u.name || '')}">${icon('send')}</a>`);
+      aria-label="Email ${esc(u.name || '')}">${icon('mail')}</a>`);
+  }
+  if (u.teams) {
+    const href = /^https?:\/\//i.test(String(u.teams)) ? String(u.teams)
+      : `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(String(u.teams))}`;
+    out.push(`<a class="prof-link teams" href="${esc(href)}" target="_blank" rel="noopener noreferrer"
+      title="Microsoft Teams" aria-label="Teams ${esc(u.name || '')}">${icon('teams')}</a>`);
   }
   return out.length ? `<div class="prof-links">${out.join('')}</div>` : '';
 }
@@ -5414,16 +5421,18 @@ function personCardModal(u) {
   // Department first, then role — the order the card reads in.
   const meta = [u.dept, roleLabel(u.role), u.active ? '' : 'Disabled'].filter(Boolean).join(' · ');
   const lastSeen = u.last_login_at ? esc(stampLong(u.last_login_at)) : 'never';
-  const heart = `<svg class="heart-svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.1C.9 8.7 2.6 5.5 5.8 4.7c2-.5 4 .3 5.2 2 1.2-1.7 3.2-2.5 5.2-2 3.2.8 4.9 4 3.4 7.2C19.5 16.4 12 21 12 21z"/></svg>`;
+  const heart = `<svg class="heart-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.1C.9 8.7 2.6 5.5 5.8 4.7c2-.5 4 .3 5.2 2 1.2-1.7 3.2-2.5 5.2-2 3.2.8 4.9 4 3.4 7.2C19.5 16.4 12 21 12 21z"/></svg>`;
   const body = `
     <div class="prof2">
       <div class="prof2-head">
         <span class="prof2-ava">${avatarFor(u, 'avatar')}</span>
-        <div class="prof2-id">${esc(meta)}</div>
+        <div class="prof2-id">
+          <div class="prof2-meta">${esc(meta)}</div>
+          <div class="prof2-last"><i></i>Last sign-in ${lastSeen}</div>
+        </div>
         <button type="button" class="prof2-like" data-act="like-person" data-id="${esc(u.sub)}" aria-pressed="false" title="Like this profile">${heart}<b data-like-count>0</b></button>
         ${canManage ? `<button type="button" class="prof2-edit" data-act="edit-person" data-sub="${esc(u.sub)}" title="Edit profile" aria-label="Edit profile">${icon('pencil')}</button>` : ''}
       </div>
-      <div class="prof2-last"><i></i>Last sign-in ${lastSeen}</div>
       ${personLinks(u)}
       <div class="prof-rows">${rows.join('')}</div>
       ${canManage ? `<div class="prof2-actions">
@@ -5435,8 +5444,7 @@ function personCardModal(u) {
 
   modal({
     title: u.name || u.email || 'Person',
-    sub: '',
-    centerTitle: true,
+    profile: true,
     closeX: true,
     plain: true,
     body,
@@ -5508,6 +5516,8 @@ function editPersonModal(u) {
           <input name="instagram" value="${esc(u.instagram || '')}" maxlength="120" placeholder="@handle or a profile link" /></label>
         <label class="field"><span>LinkedIn</span>
           <input name="linkedin" value="${esc(u.linkedin || '')}" maxlength="200" placeholder="Profile link or in/handle" /></label>
+        <label class="field"><span>Microsoft Teams</span>
+          <input name="teams" value="${esc(u.teams || '')}" maxlength="200" placeholder="Work email, handle, or chat link" /></label>
       </div>
       <p class="sub-line" style="margin-top:10px">
         A handle or a full link both work — the card builds the link itself.
@@ -5516,7 +5526,7 @@ function editPersonModal(u) {
     submit: 'Save profile',
     async onSubmit(data) {
       const body = {};
-      for (const k of ['name', 'email', 'phone', 'job_title', 'instagram', 'linkedin']) {
+      for (const k of ['name', 'email', 'phone', 'job_title', 'instagram', 'linkedin', 'teams']) {
         body[k] = String(data[k] ?? '').trim();
       }
       if (!body.name) throw new Error('A person needs a name');
@@ -5990,7 +6000,7 @@ function modal(opts) {
   // thing a pointer user tries, and it did nothing here — leaving Cancel as the
   // only exit on a form that may be several fields long.
   host.innerHTML = `<div class="modal-backdrop" ${opts.backdropClose === false ? '' : 'data-modal-close'}>
-    <form class="${['modal', opts.wide ? 'wide' : '', opts.centerTitle ? 'center-title' : ''].filter(Boolean).join(' ')}" id="modalForm" autocomplete="off">
+    <form class="${['modal', opts.wide ? 'wide' : '', opts.centerTitle ? 'center-title' : '', opts.profile ? 'profile' : ''].filter(Boolean).join(' ')}" id="modalForm" autocomplete="off">
       ${opts.closeX ? '<button type="button" class="modal-x" data-modal-close aria-label="Close">✕</button>' : ''}
       ${opts.icon ? `<div class="modal-icon">${opts.icon}</div>` : ''}
       <h3>${esc(opts.title)}</h3>
