@@ -173,3 +173,13 @@ CREATE INDEX IF NOT EXISTS idx_orders_due      ON orders(due_date);
 CREATE INDEX IF NOT EXISTS idx_stage_order     ON order_stages(order_id);
 CREATE INDEX IF NOT EXISTS idx_disp_order      ON dispatches(order_id);
 CREATE INDEX IF NOT EXISTS idx_events_at       ON events(at DESC);
+
+-- A like on a person's profile card. One row per (viewer, profile) pair.
+CREATE TABLE IF NOT EXISTS user_likes (
+  from_sub   TEXT NOT NULL,
+  to_sub     TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (from_sub, to_sub)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_likes_to ON user_likes(to_sub);

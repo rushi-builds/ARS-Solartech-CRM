@@ -90,6 +90,13 @@ async function buildPage(me, capabilities) {
     if (url.includes('/api/delta')) {
       return { ok: true, status: 200, json: async () => ({ note: 'delta', revision: '9', seq: 9, changes: {} }) };
     }
+    if (url.endsWith('/likes') && method === 'GET') {
+      return { ok: true, status: 200, json: async () => ({ ok: true, likes: 3, liked: false }) };
+    }
+    if (url.endsWith('/likes') && method === 'POST') {
+      writes.push({ url, method, body: null });
+      return { ok: true, status: 200, json: async () => ({ ok: true, likes: 4, liked: true }) };
+    }
     if (method !== 'GET') {
       let body = null;
       try { body = JSON.parse(opts.body || '{}'); } catch { body = null; }
@@ -135,12 +142,17 @@ console.log('a person tile opens that person');
   ok(modal.classList.contains('open'), 'the click opens a dialog');
   const text = modal.textContent.replace(/\s+/g, ' ');
   ok(/Amol Sonar/.test(text), 'with the name');
-  ok(/Owner · Management/.test(text), 'the real role, not "Admin"', "(Owner · Management)");
+  ok(/Management · Owner/.test(text), 'the real role, not "Admin"', "(Management · Owner)");
   ok(/amol@ars\.test/.test(text), 'the email');
   ok(/95187 35528/.test(text), 'the phone number');
   ok(/Sales/.test(text) && /Job title/i.test(text), 'the job title, beside its label');
-  ok(/Member since/i.test(text) && /27 Nov 26/.test(text) || /01 Oct 26/.test(text), 'and when the account was made');
-  ok(/Last sign-in/i.test(text) && /27 Nov 26/.test(text), 'and when they last signed in');
+  ok(/Last sign-in/i.test(text) && /2026/.test(text), 'and when they last signed in');
+  ok(/First sign-in/i.test(text), 'and when they first signed in');
+  ok(!/Member since/i.test(text), 'member since is not a row on this card');
+  ok(!!modal.querySelector('.prof2-like'), 'the heart and its count are drawn');
+  ok(!!modal.querySelector('.modal-x'), 'and the card closes from a corner X');
+  ok(!!modal.querySelector('[data-act="edit-person"]'), 'an admin still has the pencil');
+  ok(!modal.querySelector('[data-act="delete-person"]'), 'but cannot delete their own account');
   ok(!!modal.querySelector('.prof-row b.muted') === false, 'a filled profile has no "not set" rows');
 }
 
@@ -176,8 +188,10 @@ console.log('\n"Edit profile" is the same values, editable');
   click(window, [...doc.querySelectorAll('.person-tile')].find((t) => /Amol/.test(t.textContent)));
   await wait(120);
   const form = doc.querySelector('#modalForm');
-  ok(/Edit profile/.test(form.querySelector('button[type="submit"]').textContent), 'the card\'s primary button is Edit profile');
-  submit(window, form);
+  ok(!form.querySelector('button[type="submit"]'), 'the card itself has no save button — it is a read view');
+  const pencil = form.querySelector('[data-act="edit-person"]');
+  ok(!!pencil, 'the pencil is the way into editing');
+  click(window, pencil);
   await wait(120);
   const edit = doc.querySelector('#modalForm');
   const val = (name) => (edit.querySelector(`[name="${name}"]`) || {}).value;
@@ -213,11 +227,13 @@ console.log('\nsomebody without the Users power can look, not edit');
   click(window, tile);
   await wait(120);
   const form = doc.querySelector('#modalForm');
-  ok(/Done/.test(form.querySelector('button[type="submit"]').textContent), 'the primary button just closes');
+  ok(!form.querySelector('button[type="submit"]'), 'there is no save button on a read-only card');
   ok(!form.querySelector('[data-act="reset-password"]'), 'no password reset');
-  ok(!form.querySelector('[data-act="toggle-user"]'), 'and no way to disable anybody');
+  ok(!form.querySelector('[data-act="delete-person"]'), 'and no way to delete anybody');
+  ok(!form.querySelector('[data-act="edit-person"]'), 'and no pencil');
+  ok(!!form.querySelector('[data-act="like-person"]'), 'but the heart is there for everyone');
   ok(/Editor/.test(form.textContent) && /Sales/.test(form.textContent),
-    'but the role and department are still readable');
+    'and the role and department are still readable');
 }
 
 /* ── 5. a contact without a login still opens ──────────────────────────── */
@@ -237,7 +253,49 @@ console.log('\na department contact opens too, without account controls');
   ok(!modal.querySelector('[data-act="reset-password"]'), 'no password controls for a person with no account');
 }
 
-/* ── 6. the dates are written, not guessed ─────────────────────────────── */
+/* ── 6. the heart is a real like, and the red button is a real removal ── */
+console.log('\nthe heart likes, and the count comes from the server');
+{
+  const { window, writes } = await buildPage(OWNER, { users: true, settings: true });
+  await wait(150);
+  await go(window, '#/settings');
+  const doc = window.document;
+  click(window, [...doc.querySelectorAll('.person-tile')].find((t) => /Ravi/.test(t.textContent)));
+  await wait(150);
+  const like = doc.querySelector('#modal [data-act="like-person"]');
+  ok(!!like, 'the card draws a like button');
+  ok(like.querySelector('[data-like-count]').textContent === '3', 'and reads the count from the server, not a number in the markup');
+  click(window, like);
+  await wait(150);
+  ok(writes.some((w) => w.method === 'POST' && w.url.endsWith('/api/users/u2/likes')), 'clicking sends one like request');
+  ok(like.querySelector('[data-like-count]').textContent === '4', 'and the count follows the answer');
+  ok(like.classList.contains('on') && like.getAttribute('aria-pressed') === 'true', 'and the heart stays filled');
+  ok(!!doc.querySelector('#modal .prof2 .heart-fly'), 'with hearts flying out of the button');
+}
+
+console.log('\nremoval is guarded on the server, not just hidden');
+ok(/app\.delete\('\/api\/users\/:sub'/.test(worker), 'there is a DELETE route for a member');
+ok(/cannot delete your own account/.test(worker) && /self_delete/.test(worker), 'which refuses yourself');
+ok(/protected_account/.test(worker) && /isRootAdmin\(target, c\.env\)/.test(worker), 'and refuses the super admin account');
+ok(/last_owner/.test(worker), 'and refuses to leave the workspace with no active Owner');
+ok(/deleteUserAccount\(c\.env\.DB, sub\)/.test(worker), 'only then does it remove the account');
+ok(/export async function deleteUserAccount/.test(dbSrc), 'the cleanup lives in one function');
+for (const table of ['sessions', 'user_likes', 'notification_reads', 'alerts', 'saved_views', 'access_requests', 'password_resets', 'mail_log', 'mail_counters', 'notifications', 'users']) {
+  ok(new RegExp(`DELETE FROM ${table} WHERE`).test(dbSrc), `it removes the person's ${table} rows`);
+}
+ok(/UPDATE dept_people SET sub = NULL/.test(dbSrc), 'a directory contact survives with its login link cleared');
+ok(/UPDATE order_stages SET assigned_sub = NULL/.test(dbSrc), 'and finished work keeps its history');
+
+console.log('\na like is one row per viewer, and a deleted member is named in the delta');
+ok(/CREATE TABLE IF NOT EXISTS user_likes \(/.test(schemaSrc), 'user_likes is in the repair list');
+ok(/PRIMARY KEY \(from_sub, to_sub\)/.test(schemaSrc), 'so a second like from the same person cannot double-count');
+ok(/SCHEMA_VERSION = 9/.test(schemaSrc), 'the schema version was bumped for it');
+ok(/CREATE TABLE IF NOT EXISTS user_likes \(/.test(readFileSync('schema.sql', 'utf8')), 'and schema.sql mirrors it');
+ok(/deletedUsers/.test(worker) && /deletedUsers/.test(appJs), 'the delta names a removed member instead of silently omitting them');
+ok(/snap\.users = \(snap\.users \|\| \[\]\)\.filter/.test(appJs), 'and the browser drops that row');
+ok(/'like-person'/.test(appJs) && /'delete-person'/.test(appJs), 'both actions are wired');
+
+/* ── 7. the dates are written, not guessed ─────────────────────────────── */
 console.log('\nfirst and last sign-in are recorded per account');
 ok(/touchSignIn\(c\.env\.DB, user\.sub\)/.test(worker), 'signing in records it');
 ok(/UPDATE users SET last_login_at = \?, first_login_at = COALESCE\(first_login_at, \?\) WHERE sub = \?/.test(dbSrc),
@@ -262,9 +320,13 @@ ok(/\[name, email, phone, jobTitle, instagram, linkedin\]\.some/.test(worker),
 ok(/'profile'/.test(worker), 'under its own kind, not mixed into role changes');
 
 console.log('\nand the card is styled, not raw markup');
-for (const sel of ['.person-tile', '.prof-rows', '.prof-link', '.people-grid', '.dept-chip']) {
+for (const sel of ['.person-tile', '.prof-rows', '.prof-link', '.people-grid', '.dept-chip',
+  '.prof2', '.prof2-head', '.prof2-like', '.prof2-last', '.prof2-actions', '.prof2-note',
+  '.modal-x', '.btn.delete', '.heart-fly']) {
   ok(css.includes(sel), sel + ' has a rule');
 }
+ok(/@keyframes heartFly/.test(css), 'the flying heart has its own animation');
+ok(/@keyframes heartPop/.test(css), 'and the button itself pops');
 
 if (fails.length) {
   console.error(`\n${fails.length} check(s) failed`);

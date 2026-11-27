@@ -220,7 +220,19 @@ export async function buildDelta(
 
   const userIds = take('users');
   if (userIds.length > MAX_IDS) return full(headSeq);
-  if (userIds.length) changes.users = userIds;
+  if (userIds.length) {
+    // A member who no longer exists has to be named, not just omitted: the
+    // client upserts the rows it is given, so silence would leave a deleted
+    // person on every other screen until the next reload.
+    const { results } = await db
+      .prepare(`SELECT sub FROM users WHERE sub IN (${marks(userIds.length)})`)
+      .bind(...userIds)
+      .all<{ sub: string }>();
+    const alive = (results || []).map((r) => r.sub);
+    if (alive.length) changes.users = alive;
+    const gone = userIds.filter((id) => !alive.includes(id));
+    if (gone.length) changes.deletedUsers = gone;
+  }
 
   // Small tables: the presence of the key means "recompute this".
   for (const key of ['settings', 'deptPeople', 'stakeholders', 'accessRequests', 'meta']) {

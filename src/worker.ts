@@ -96,6 +96,7 @@ import {
   listDispatchesForOrders,
   listDispatchesByIds,
   listTagsForOrders,
+  deleteUserAccount,
   analytics,
   listAttachments,
   countAttachments,
@@ -2123,6 +2124,87 @@ app.post('/api/users/:sub/mail', async (c) => {
   });
 });
 
+// ---------------------------------------------------------------- user likes & removal
+/**
+ * The heart on a profile card.
+ *
+ * One row per (viewer, profile) pair, so a like is a fact rather than a counter
+ * that can drift, and taking it back is the same statement in reverse. This is
+ * deliberately not written to the revision counter: a like changes no row the
+ * workspace already holds, and waking every open tab for it would spend reads
+ * to redraw a number only the open card shows.
+ */
+app.get('/api/users/:sub/likes', async (c) => {
+  const sub = c.req.param('sub');
+  const target = await getUser(c.env.DB, sub);
+  if (!target) return c.json({ error: 'not_found' }, 404);
+  const me: User = c.get('user');
+  const row = await c.env.DB
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM user_likes WHERE to_sub = ?) AS likes,
+              EXISTS(SELECT 1 FROM user_likes WHERE to_sub = ? AND from_sub = ?) AS liked`,
+    )
+    .bind(sub, sub, me.sub)
+    .first<{ likes: number; liked: number }>();
+  return c.json({ ok: true, likes: Number(row?.likes || 0), liked: !!row?.liked });
+});
+
+app.post('/api/users/:sub/likes', async (c) => {
+  const sub = c.req.param('sub');
+  const target = await getUser(c.env.DB, sub);
+  if (!target) return c.json({ error: 'not_found' }, 404);
+  const me: User = c.get('user');
+  const had = await c.env.DB
+    .prepare('SELECT 1 AS x FROM user_likes WHERE from_sub = ? AND to_sub = ?')
+    .bind(me.sub, sub)
+    .first<{ x: number }>();
+  if (had) {
+    await c.env.DB.prepare('DELETE FROM user_likes WHERE from_sub = ? AND to_sub = ?').bind(me.sub, sub).run();
+  } else {
+    await c.env.DB
+      .prepare('INSERT INTO user_likes (from_sub, to_sub, created_at) VALUES (?, ?, ?)')
+      .bind(me.sub, sub, new Date().toISOString())
+      .run();
+  }
+  const row = await c.env.DB
+    .prepare('SELECT COUNT(*) AS n FROM user_likes WHERE to_sub = ?')
+    .bind(sub)
+    .first<{ n: number }>();
+  return c.json({ ok: true, liked: !had, likes: Number(row?.n || 0) });
+});
+
+/**
+ * Remove a member. This is the one destructive user action, so the server owns
+ * the three refusals the screen cannot be trusted to enforce: never yourself,
+ * never the designated super admin, and never the last active Owner.
+ */
+app.delete('/api/users/:sub', async (c) => {
+  const denied = guard(c, 'users');
+  if (denied) return denied;
+  const sub = c.req.param('sub');
+  const target = await getUser(c.env.DB, sub);
+  if (!target) return c.json({ error: 'not_found' }, 404);
+  const me: User = c.get('user');
+  if (target.sub === me.sub) {
+    return c.json({ error: 'self_delete', message: 'You cannot delete your own account' }, 400);
+  }
+  if (isRootAdmin(target, c.env)) {
+    return c.json({ error: 'protected_account', message: 'The super admin account cannot be deleted' }, 403);
+  }
+  if (target.role === 'owner') {
+    const owners = await c.env.DB
+      .prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'owner' AND active = 1")
+      .first<{ n: number }>();
+    if ((owners?.n || 0) <= 1) {
+      return c.json({ error: 'last_owner', message: 'There must always be one active Owner account' }, 400);
+    }
+  }
+  await deleteUserAccount(c.env.DB, sub);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', sub, 'delete',
+    `${target.name || target.email || sub} removed by ${me.name || me.email || 'an admin'}`);
+  return c.json({ ok: true, deletedUser: sub, ...await receipt(c) });
+});
+
 // ---------------------------------------------------------------- access requests
 app.post('/api/access-requests', async (c) => {
   const me: User = c.get('user');
@@ -3284,6 +3366,9 @@ app.get('/api/delta', async (c) => {
   // `deleted` is a list of instructions, not rows: keep it out of `expanded` so
   // the two never disagree about what a key means.
   const deleted = delta.changes?.deleted;
+  // Members who no longer exist. Kept beside `deleted` because both are
+  // instructions to remove a row the client already holds, not rows to add.
+  const deletedUsers = delta.changes?.deletedUsers;
 
   // If a *different* client is asking, this call is itself the proof that a
   // change is waiting for the others — nudge them rather than waiting for their
@@ -3296,7 +3381,7 @@ app.get('/api/delta', async (c) => {
     // dropped, and the push would never leave the Worker.
     await nudgeLive(c.env, ctx, delta.revision);
   }
-  return c.json({ ...delta, expanded, deleted });
+  return c.json({ ...delta, expanded, deleted, deletedUsers });
 });
 
 app.get('/api/revision', async (c) => {

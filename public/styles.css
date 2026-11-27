@@ -660,6 +660,78 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .prof-row b { font-size: 13px; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
 .prof-row b.muted { color: var(--text-3); font-weight: 500; }
 .prof-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ── the person card, as it reads now ───────────────────────────────────
+   A centred name, one face, the heart and its count, then the details as
+   separate pills. The older card was one striped table with badges; this is
+   the same data with the eye resting on the person first. */
+.modal.center-title h3 { text-align: center; padding: 0 38px; }
+.modal-x {
+  position: absolute; top: 10px; right: 12px; z-index: 3;
+  width: 32px; height: 32px; border: 0; border-radius: 9px;
+  background: none; color: var(--text-3); font-size: 20px; line-height: 1;
+  cursor: pointer; display: grid; place-items: center;
+}
+.modal-x:hover { background: var(--hover); color: var(--text); }
+.btn.delete {
+  background: var(--bad, #dc2626); border-color: var(--bad, #dc2626);
+  color: #fff; font-weight: 650; box-shadow: none;
+}
+.btn.delete:hover { background: var(--bad, #dc2626); filter: brightness(1.06); }
+
+.prof2 { position: relative; display: grid; gap: 14px; }
+.prof2-head { display: flex; align-items: center; gap: 12px; }
+.prof2-ava { flex: none; display: grid; place-items: center; }
+.prof2-ava .avatar, .prof2-ava img.avatar { width: 56px; height: 56px; border-radius: 50%; font-size: 20px; }
+.prof2-id {
+  min-width: 0; color: var(--text-3); font-size: 13px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.prof2-like {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 6px;
+  border: 0; background: none; color: #e11d48; font: inherit; font-weight: 700;
+  font-size: 14px; padding: 6px 8px; border-radius: 10px; cursor: pointer;
+}
+.prof2-like:hover { background: var(--hover); }
+.prof2-like .heart-svg { width: 21px; height: 21px; }
+.prof2-like.pop .heart-svg { animation: heartPop .34s cubic-bezier(.2,.8,.25,1); }
+.prof2-edit {
+  flex: none; width: 34px; height: 34px; border: 0; border-radius: 9px;
+  background: none; color: var(--text-3); cursor: pointer; display: grid; place-items: center;
+}
+.prof2-edit:hover { background: var(--hover); color: var(--text); }
+.prof2-edit svg { width: 16px; height: 16px; }
+.prof2-last { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 12.5px; margin-top: -6px; }
+.prof2-last i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .5; }
+.prof2 .prof-links { gap: 10px; }
+.prof2 .prof-link { width: 40px; height: 40px; border-radius: 12px; background: var(--panel); color: var(--text-3); }
+.prof2 .prof-link.wa { color: #25d366; }
+.prof2 .prof-link.ig { color: #e1306c; }
+.prof2 .prof-link.li { color: #0a66c2; }
+.prof2 .prof-link.mail { color: var(--text-2); }
+.prof2 .prof-link svg { width: 18px; height: 18px; }
+.prof2 .prof-rows { gap: 8px; background: none; border: 0; border-radius: 0; overflow: visible; }
+.prof2 .prof-row { background: var(--surface-2); border-radius: 10px; padding: 11px 14px; }
+.prof2 .prof-row span { font-size: 10.5px; }
+.prof2 .prof-row b { font-size: 13px; }
+.prof2-actions { display: flex; gap: 10px; flex-wrap: wrap; padding-top: 2px; }
+.prof2-actions .btn { flex: 1; min-width: 150px; padding: 10px 16px; }
+.prof2-note { margin: 0; color: var(--text-3); font-size: 11.5px; line-height: 1.55; }
+.heart-fly {
+  position: absolute; z-index: 6; pointer-events: none; color: #e11d48;
+  animation: heartFly var(--dur, 1s) ease-out forwards;
+}
+@keyframes heartPop { 0% { transform: scale(.7); } 55% { transform: scale(1.25); } 100% { transform: scale(1); } }
+@keyframes heartFly {
+  0% { opacity: 0; transform: translate(0, 0) scale(.55) rotate(-8deg); }
+  15% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--dx, 0), -96px) scale(1.15) rotate(8deg); }
+}
+@media (max-width: 620px) {
+  .prof2 .prof-row { flex-direction: column; gap: 3px; }
+  .prof2 .prof-row b { text-align: left; }
+  .prof2-actions .btn { flex: 1 1 100%; }
+}
 @media (max-width: 620px) {
   .people-grid { grid-template-columns: 1fr; }
   .prof-row { flex-direction: column; gap: 3px; }
@@ -1100,6 +1172,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   display: grid; place-items: center; padding: 22px; overflow-y: auto;
 }
 .modal {
+  position: relative;
   width: min(640px, 100%); background: var(--panel); border: 1px solid var(--line-2);
   border-radius: 20px; padding: 22px 24px; box-shadow: var(--shadow-lg);
   max-height: 90vh; overflow-y: auto; animation: rise .24s cubic-bezier(.22, .8, .25, 1) both;

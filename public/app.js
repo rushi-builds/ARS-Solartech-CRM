@@ -799,6 +799,12 @@ const ICONS = {
   // rather than the trademark keeps the card legible at 15px.
   camera: '<rect x="3" y="6.5" width="18" height="13.4" rx="3"/><circle cx="12" cy="13.2" r="3.6"/><path d="M8.6 6.5l1.2-2h4.4l1.2 2"/>',
   briefcase: '<rect x="3" y="7.4" width="18" height="12.2" rx="2.4"/><path d="M9 7.4V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1.4"/><path d="M3 12.6h18"/>',
+  // Brand-shaped marks for the contact row on a profile card. Drawn rather
+  // than loaded from a third party so the card works offline and inside CSP.
+  whatsapp: '<path d="M20.5 11.6a8.5 8.5 0 0 1-12.6 7.5L3 21l1.9-4.8A8.5 8.5 0 1 1 20.5 11.6z"/><path d="M8.7 8.9c.2-.4.4-.4.7-.4h.5c.2 0 .4 0 .5.4l.7 1.6c.1.2 0 .4-.1.5l-.4.5c-.1.2-.2.4-.1.6.5.8 1.1 1.5 1.9 2 .2.1.4.1.6-.1l.5-.6c.1-.2.3-.2.5-.1l1.5.7c.2.1.3.2.3.4v.5c0 .3-.2.7-.6.9-.5.2-1.1.3-1.9 0-1.4-.6-2.6-1.8-3.2-3.2-.3-.7-.2-1.3 0-1.8z"/>',
+  instagram: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.2" cy="6.8" r="1.1" fill="currentColor" stroke="none"/>',
+  linkedin: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 10v7"/><path d="M8 7.2v.1"/><path d="M12 17v-4a2.2 2.2 0 0 1 4.4 0v4"/><path d="M12 10v7"/>',
+  pencil: '<path d="M4 20l4.2-1 10.3-10.3a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M14.8 6.4l2.8 2.8"/>',
   eyeOff: '<path d="M4 4l16 16"/><path d="M9.5 5.8A9.9 9.9 0 0 1 12 5.5c6.4 0 10 6.5 10 6.5a17 17 0 0 1-3.4 4.2"/><path d="M6.3 8.1A17 17 0 0 0 2 12s3.6 6.5 10 6.5c1.2 0 2.3-.2 3.3-.6"/><path d="M10.1 10.3a2.7 2.7 0 0 0 3.7 3.7"/>',
 };
 const MISSING_ICON = '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M10 10a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5"/><path d="M12 16.4h.01"/>';
@@ -1159,6 +1165,11 @@ function applyDelta(payload) {
   for (const id of payload.deleted || []) {
     const i = (snap.orders || []).findIndex((o) => o.id === id);
     if (i >= 0) snap.orders.splice(i, 1);
+  }
+  // A member who was removed. The server names them because an upsert of the
+  // remaining rows would otherwise leave the deleted person on every screen.
+  for (const sub of payload.deletedUsers || []) {
+    snap.users = (snap.users || []).filter((u) => String(u.sub) !== String(sub));
   }
 
   const ex = payload.expanded || {};
@@ -5173,21 +5184,41 @@ function stamp(v) {
   return time ? `${day}, ${time}` : day;
 }
 
+/**
+ * The longer stamp the profile card uses: "Nov 27, 2026, 12:10 PM".
+ *
+ * Timestamps are stored as UTC ISO strings. The card shows them in the
+ * viewer's own clock, because "when did they last sign in" is a question about
+ * a moment, not about a string — and a person reading it compares it with the
+ * clock on their own wall.
+ */
+function stampLong(v) {
+  if (!v) return '';
+  const raw = String(v);
+  const iso = /[zZ]|[+-]\d\d:?\d\d$/.test(raw) ? raw : raw + 'Z';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return stamp(v);
+  return d.toLocaleString('en-US', {
+    month: 'short', day: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hour12: true,
+  });
+}
+
 /** The social half of a profile: only the links this person actually has. */
 function personLinks(u) {
   const out = [];
   if (u.phone) {
     const digits = String(u.phone).replace(/[^0-9]/g, '');
     out.push(`<a class="prof-link wa" href="https://wa.me/${esc(digits)}" target="_blank" rel="noopener noreferrer"
-      title="WhatsApp ${esc(u.phone)}" aria-label="WhatsApp ${esc(u.name || '')}">${icon('phone')}</a>`);
+      title="WhatsApp ${esc(u.phone)}" aria-label="WhatsApp ${esc(u.name || '')}">${icon('whatsapp')}</a>`);
   }
   if (u.instagram) {
     out.push(`<a class="prof-link ig" href="https://instagram.com/${esc(u.instagram)}" target="_blank" rel="noopener noreferrer"
-      title="@${esc(u.instagram)} on Instagram" aria-label="Instagram">${icon('camera')}</a>`);
+      title="@${esc(u.instagram)} on Instagram" aria-label="Instagram">${icon('instagram')}</a>`);
   }
   if (u.linkedin) {
     out.push(`<a class="prof-link li" href="https://linkedin.com/in/${esc(u.linkedin)}" target="_blank" rel="noopener noreferrer"
-      title="${esc(u.linkedin)} on LinkedIn" aria-label="LinkedIn">${icon('briefcase')}</a>`);
+      title="${esc(u.linkedin)} on LinkedIn" aria-label="LinkedIn">${icon('linkedin')}</a>`);
   }
   if (u.email) {
     out.push(`<a class="prof-link mail" href="mailto:${esc(u.email)}" title="${esc(u.email)}"
@@ -5208,6 +5239,7 @@ function personLinks(u) {
 function personCardModal(u) {
   const canManage = cap('users');
   const me = S.d.me || {};
+  const isMe = String(u.sub) === String(me.sub);
   // Every line always draws, and an empty one says so. A card whose rows come
   // and go is harder to read than one that admits a phone number was never
   // filled in.
@@ -5218,47 +5250,84 @@ function personCardModal(u) {
     row('Department', u.dept ? esc(u.dept) : 'none', !u.dept),
     row('Job title', u.job_title ? esc(u.job_title) : 'not set', !u.job_title),
     row('Role', `${esc(roleLabel(u.role))}${isDeptSuper(u) ? ' · <span class="badge amber">Dept super admin</span>' : ''}`, false),
-    row('Member since', u.created_at ? esc(stamp(u.created_at)) : '—', !u.created_at),
-    row('First sign-in', u.first_login_at ? esc(stamp(u.first_login_at)) : 'never', !u.first_login_at),
-    row('Last sign-in', u.last_login_at ? esc(stamp(u.last_login_at)) : 'never', !u.last_login_at),
+    row('First sign-in', u.first_login_at ? esc(stampLong(u.first_login_at)) : 'never', !u.first_login_at),
+    row('Last sign-in', u.last_login_at ? esc(stampLong(u.last_login_at)) : 'never', !u.last_login_at),
   ];
-
-  const meta = [roleLabel(u.role), u.dept].filter(Boolean).join(' · ');
-  // The name is the dialog's title, so it is not repeated inside the body — the
-  // card opens on the face and the state of the account instead.
+  // Department first, then role — the order the card reads in.
+  const meta = [u.dept, roleLabel(u.role), u.active ? '' : 'Disabled'].filter(Boolean).join(' · ');
+  const lastSeen = u.last_login_at ? esc(stampLong(u.last_login_at)) : 'never';
+  const heart = `<svg class="heart-svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.1C.9 8.7 2.6 5.5 5.8 4.7c2-.5 4 .3 5.2 2 1.2-1.7 3.2-2.5 5.2-2 3.2.8 4.9 4 3.4 7.2C19.5 16.4 12 21 12 21z"/></svg>`;
   const body = `
-    <div class="prof">
-      <div class="prof-head">
-        <span class="prof-ava">${avatarFor(u, 'avatar lg')}</span>
-        <div class="prof-id">
-          <div class="prof-badges">
-            <span class="badge ${u.active ? 'green' : 'grey'}">${u.active ? 'Enabled' : 'Disabled'}</span>
-            <span class="badge ${u.mail_off ? 'amber' : 'grey'}" title="${u.mail_off ? 'They switched work email off' + (u.mail_off_note ? ': ' + esc(u.mail_off_note) : '') : 'They still get the morning briefing'}">mail ${u.mail_off ? 'off' : 'on'}</span>
-            ${u.sub === me.sub ? '<span class="badge blue">you</span>' : ''}
-          </div>
-        </div>
+    <div class="prof2">
+      <div class="prof2-head">
+        <span class="prof2-ava">${avatarFor(u, 'avatar')}</span>
+        <div class="prof2-id">${esc(meta)}</div>
+        <button type="button" class="prof2-like" data-act="like-person" data-id="${esc(u.sub)}" aria-pressed="false" title="Like this profile">${heart}<b data-like-count>0</b></button>
+        ${canManage ? `<button type="button" class="prof2-edit" data-act="edit-person" data-sub="${esc(u.sub)}" title="Edit profile" aria-label="Edit profile">${icon('pencil')}</button>` : ''}
       </div>
+      <div class="prof2-last"><i></i>Last sign-in ${lastSeen}</div>
       ${personLinks(u)}
       <div class="prof-rows">${rows.join('')}</div>
-      <div class="prof-actions">
-        ${canManage ? `<button type="button" class="btn ghost small" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Reset password</button>` : ''}
-        ${canManage && u.sub !== me.sub ? `<button type="button" class="btn small ${u.active ? 'ghost' : 'danger'}" data-act="toggle-user" data-id="${esc(u.sub)}" data-active="${u.active ? 1 : 0}">${u.active ? 'Disable account' : 'Enable account'}</button>` : ''}
-      </div>
-      <p class="sub-line" style="margin:12px 0 0">Role and department are set in <a href="#/users" data-modal-close>Users &amp; roles</a>, where the password check lives. Resetting a password or disabling an account signs that person out everywhere.</p>
+      ${canManage ? `<div class="prof2-actions">
+        <button type="button" class="btn" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Reset Password</button>
+        ${isMe ? '' : `<button type="button" class="btn delete" data-act="delete-person" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Delete this User</button>`}
+      </div>` : ''}
+      <p class="prof2-note">Only admin or manager can manage members. Resetting a password or deleting an account signs out all active sessions for that member.</p>
     </div>`;
 
   modal({
     title: u.name || u.email || 'Person',
-    sub: meta,
-    wide: true,
+    sub: '',
+    centerTitle: true,
+    closeX: true,
+    plain: true,
     body,
-    submit: canManage ? 'Edit profile' : 'Done',
-    onSubmit() {
-      if (!canManage) { closeModal(); return; }
-      closeModal();
-      editPersonModal(u);
-    },
+    onSubmit() { closeModal(); },
   });
+  wirePersonLikes(u.sub);
+}
+
+/** The heart's number, read once when the card opens (never on the poll). */
+async function wirePersonLikes(sub) {
+  const host = $('#modal');
+  if (!host) return;
+  const btn = host.querySelector('[data-act="like-person"]');
+  const count = host.querySelector('[data-like-count]');
+  if (!btn || !count) return;
+  try {
+    const r = await api('/api/users/' + encodeURIComponent(sub) + '/likes');
+    if (!btn.isConnected) return;
+    count.textContent = String(r.likes ?? 0);
+    btn.classList.toggle('on', !!r.liked);
+    btn.setAttribute('aria-pressed', r.liked ? 'true' : 'false');
+  } catch { /* the card is still readable without the count */ }
+}
+
+/**
+ * Hearts leaving the button, the way a chat app celebrates a like. Seven is
+ * enough to read as a burst; they are removed when the animation ends so a
+ * long-lived card does not collect invisible nodes.
+ */
+function burstHearts(anchor) {
+  const host = anchor && anchor.closest ? anchor.closest('.prof2') : null;
+  if (!host) return;
+  const a = anchor.getBoundingClientRect();
+  const b = host.getBoundingClientRect();
+  for (let i = 0; i < 7; i++) {
+    const h = document.createElement('span');
+    h.className = 'heart-fly';
+    h.textContent = '❤';
+    h.style.left = `${Math.round(a.left - b.left + a.width / 2 - 8 + (Math.random() * 36 - 18))}px`;
+    h.style.top = `${Math.round(a.top - b.top)}px`;
+    h.style.setProperty('--dx', `${Math.round(Math.random() * 90 - 45)}px`);
+    h.style.setProperty('--dur', `${(0.75 + Math.random() * 0.55).toFixed(2)}s`);
+    h.style.fontSize = `${Math.round(12 + Math.random() * 11)}px`;
+    host.appendChild(h);
+    setTimeout(() => h.remove(), 1600);
+  }
+  anchor.classList.remove('pop');
+  void anchor.offsetWidth;          // restart the keyframes on a second click
+  anchor.classList.add('pop');
 }
 
 /** The form behind "Edit profile": the fields that are about the person. */
@@ -5763,15 +5832,16 @@ function modal(opts) {
   // thing a pointer user tries, and it did nothing here — leaving Cancel as the
   // only exit on a form that may be several fields long.
   host.innerHTML = `<div class="modal-backdrop" ${opts.backdropClose === false ? '' : 'data-modal-close'}>
-    <form class="modal ${opts.wide ? 'wide' : ''}" id="modalForm" autocomplete="off">
+    <form class="${['modal', opts.wide ? 'wide' : '', opts.centerTitle ? 'center-title' : ''].filter(Boolean).join(' ')}" id="modalForm" autocomplete="off">
+      ${opts.closeX ? '<button type="button" class="modal-x" data-modal-close aria-label="Close">✕</button>' : ''}
       ${opts.icon ? `<div class="modal-icon">${opts.icon}</div>` : ''}
       <h3>${esc(opts.title)}</h3>
-      <p class="modal-sub">${esc(opts.sub || '')}</p>
+      ${opts.sub ? `<p class="modal-sub">${esc(opts.sub)}</p>` : ''}
       ${opts.body}
-      <div class="form-actions">
+      ${opts.plain ? '' : `<div class="form-actions">
         <button type="button" class="btn ghost" data-modal-close>Cancel</button>
-        <button type="submit" class="btn primary">${esc(opts.submit || 'Save')}</button>
-      </div>
+        <button type="submit" class="btn ${opts.submitClass || 'primary'}">${esc(opts.submit || 'Save')}</button>
+      </div>`}
     </form>
   </div>`;
   const form = $('#modalForm');
@@ -7330,6 +7400,45 @@ const ACTIONS = {
   'edit-person': (el) => {
     const u = (S.d.users || []).find((x) => String(x.sub) === String(el.dataset.sub));
     if (u) editPersonModal(u);
+  },
+  'like-person': async (el) => {
+    if (el.dataset.busy === '1') return;
+    el.dataset.busy = '1';
+    try {
+      const r = await api('/api/users/' + encodeURIComponent(el.dataset.id) + '/likes', 'POST', {});
+      const count = el.querySelector('[data-like-count]');
+      if (count) count.textContent = String(r.likes ?? 0);
+      el.classList.toggle('on', !!r.liked);
+      el.setAttribute('aria-pressed', r.liked ? 'true' : 'false');
+      if (r.liked) burstHearts(el);
+    } catch (e) {
+      toast(e.message, 'err');
+    } finally {
+      el.dataset.busy = '';
+    }
+  },
+  'delete-person': (el) => {
+    const sub = el.dataset.id;
+    const name = el.dataset.name || 'this person';
+    modal({
+      title: 'Delete this User?',
+      icon: '<span class="warn-ico red">⚠</span>',
+      sub: `${name} will be removed from the workspace.`,
+      submit: 'Delete this User',
+      submitClass: 'delete',
+      body: `<p class="sub-line" style="margin:0">This cannot be undone. Their sessions, likes and personal alerts are removed with the account. Work they finished stays in the audit trail.</p>`,
+      async onSubmit() {
+        await apiWithDelta('/api/users/' + encodeURIComponent(sub), 'DELETE');
+        // The delta names the removed member; this also covers the caller's own
+        // copy when the follow-up read has nothing else to say.
+        S.d.users = (S.d.users || []).filter((u) => String(u.sub) !== String(sub));
+        S.d.deptPeople = (S.d.deptPeople || []).map((p) =>
+          String(p.sub || '') === String(sub) ? { ...p, sub: null } : p);
+        closeModal();
+        render();
+        toast('User deleted', 'ok', 'Removed');
+      },
+    });
   },
   // Your own account: the two things the app never let a person do.
   'edit-profile': () => profileModal(),

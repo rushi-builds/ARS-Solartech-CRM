@@ -552,6 +552,36 @@ export async function updateUser(
 }
 
 /**
+ * Remove one member and every row that is keyed to them.
+ *
+ * D1 leaves `PRAGMA foreign_keys` off, so the cascade in the table definitions
+ * is documentation rather than behaviour: each dependent row has to be removed
+ * explicitly. History is kept where it is history (audit events, the name on a
+ * finished stage, who uploaded a file); only rows that belong to the account —
+ * sessions, likes, personal alerts and mail ledgers — go with it. Directory
+ * contacts survive, with their `sub` cleared, so the plant still has a number
+ * to call.
+ */
+export async function deleteUserAccount(db: D1Database, sub: string): Promise<void> {
+  await db.batch([
+    db.prepare('DELETE FROM sessions WHERE sub = ?').bind(sub),
+    db.prepare('DELETE FROM user_likes WHERE from_sub = ? OR to_sub = ?').bind(sub, sub),
+    db.prepare('DELETE FROM notification_reads WHERE sub = ?').bind(sub),
+    db.prepare('DELETE FROM alerts WHERE sub = ?').bind(sub),
+    db.prepare('DELETE FROM saved_views WHERE sub = ?').bind(sub),
+    db.prepare('DELETE FROM access_requests WHERE sub = ?').bind(sub),
+    db.prepare('DELETE FROM password_resets WHERE sub = ?').bind(sub),
+    db.prepare('DELETE FROM mail_log WHERE sub = ?').bind(sub),
+    db.prepare('DELETE FROM mail_counters WHERE sub = ?').bind(sub),
+    db.prepare('DELETE FROM notifications WHERE sub = ?').bind(sub),
+    db.prepare('UPDATE dept_people SET sub = NULL WHERE sub = ?').bind(sub),
+    db.prepare('UPDATE order_stages SET assigned_sub = NULL WHERE assigned_sub = ?').bind(sub),
+    db.prepare('UPDATE order_stages SET done_sub = NULL WHERE done_sub = ?').bind(sub),
+    db.prepare('DELETE FROM users WHERE sub = ?').bind(sub),
+  ]);
+}
+
+/**
  * Records one sign-in. Two columns, one statement, once per sign-in.
  *
  * `first_login_at` is only filled the first time (`COALESCE`), so a person who

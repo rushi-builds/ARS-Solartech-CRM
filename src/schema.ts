@@ -313,6 +313,18 @@ export const ALTERS: string[] = [
     n INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (sub, day)
   )`,
+  // A heart on a profile card: one row per (viewer, profile) pair, so the count
+  // is honest without a counter column that could drift, and taking the like
+  // back is a delete rather than a second number to keep in step. Deliberately
+  // not in REVISION_TABLES: a like is social, not workspace state every open
+  // tab needs to re-read, so it must not wake the poll.
+  `CREATE TABLE IF NOT EXISTS user_likes (
+    from_sub TEXT NOT NULL,
+    to_sub TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (from_sub, to_sub)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_user_likes_to ON user_likes(to_sub)`,
 ];
 /**
  * `ALTERS` holds two different kinds of statement, and the repair has to treat
@@ -374,7 +386,7 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
