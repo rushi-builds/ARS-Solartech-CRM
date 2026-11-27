@@ -137,6 +137,7 @@ import {
   revokeSession,
   revokeOtherSessions,
   touchSession,
+  touchSignIn,
   queueNotification,
   saveDispatch,
   saveOrder,
@@ -350,8 +351,11 @@ app.post('/api/auth/setup', async (c) => {
     passHash: await hashPassword(String(body.password)),
   });
   await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'user', user.sub, 'create',
-    `Admin account ${email} created`);
+    `Owner account ${email} created`);
   await startSession(c, user);
+  // The first account is signed in by the act of creating it, so its "first
+  // sign-in" is now rather than null until the next time they log in.
+  await touchSignIn(c.env.DB, user.sub);
   c.set('user', user);
   return c.json({ ok: true, me: user, snapshot: await snapshot(c) });
 });
@@ -437,7 +441,7 @@ app.post('/api/auth/login', async (c) => {
     await updateUser(c.env.DB, user.sub, { role: 'owner' });
     user.role = 'owner';
     await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'user', user.sub, 'role',
-      'Super admin restored to Admin');
+      'Super admin restored to Owner');
   }
   // An admin who added a "Login" access control means it: only ticked accounts
   // get a session. The owner and anyone who can hand out access are exempt, so
@@ -455,6 +459,9 @@ app.post('/api/auth/login', async (c) => {
     );
   }
   await startSession(c, user);
+  // The account's own two dates, before the audit row. Sessions come and go, so
+  // this is the only honest answer to "when did they last sign in".
+  await touchSignIn(c.env.DB, user.sub);
   await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'user', user.sub, 'signin',
     `${user.name || email} signed in`);
   c.set('user', user);
@@ -809,6 +816,29 @@ function deptChoicesFor(users: User[]): string[] {
   }
   return out;
 }
+
+/**
+ * A social handle, reduced to the bare name.
+ *
+ * An admin will paste whichever form their phone gave them — `@ars_solartech`,
+ * `instagram.com/ars_solartech/` or the full URL with tracking junk on the end.
+ * All three mean the same account, so all three are stored the same way and the
+ * card can build one link.
+ */
+const socialHandle = (v: string | null, hostPattern: RegExp): string | null => {
+  const raw = String(v || '').trim();
+  if (!raw) return null;
+  const tail = raw.replace(/^[a-z]+:\/\//i, '').replace(/^www\./i, '');
+  const parts = tail.split(/[?#]/)[0].split('/').filter(Boolean);
+  let handle = hostPattern.test(parts[0] || '') ? (parts[1] || '') : (parts[0] || '');
+  // linkedin.com/in/name and linkedin.com/company/name: the segment after the
+  // host is the kind of page, not the name.
+  if (/^(in|pub|company|school|showcase)$/i.test(handle) && parts[2]) handle = parts[2];
+  const clean = handle.replace(/^@+/, '').replace(/[^A-Za-z0-9._-]/g, '');
+  return clean ? clean.slice(0, 60) : null;
+};
+const instagramHandle = (v: string | null) => socialHandle(v, /instagram\.com$/i);
+const linkedinHandle = (v: string | null) => socialHandle(v, /linkedin\.com$/i);
 
 const deptName = (v: unknown): string | null => {
   const s = str(v, 60);
@@ -1927,10 +1957,37 @@ app.patch('/api/users/:sub', async (c) => {
     return c.json({ error: 'dept_required', message: 'Pick a department before making someone its super admin' }, 400);
   }
 
+  // The rest of the profile. `undefined` means "not in this request", which is
+  // how a role change from the directory cannot wipe a job title typed on the
+  // profile card a minute earlier.
+  const name = body.name === undefined ? undefined : str(body.name, 80);
+  // `str` answers null for whitespace, so the check is on the request, not on
+  // the trimmed value: a name sent as spaces is an empty name, not "no name".
+  if (body.name !== undefined && !name) {
+    return c.json({ error: 'bad_name', message: 'A person needs a name' }, 400);
+  }
+  const email = body.email === undefined ? undefined : validEmail(body.email);
+  if (body.email !== undefined && !email) {
+    return c.json({ error: 'bad_email', message: 'Enter a valid email address' }, 400);
+  }
+  if (email && email !== String(target.email || '').toLowerCase()) {
+    const taken = await findUserByEmail(c.env.DB, email);
+    if (taken && taken.sub !== target.sub) {
+      return c.json({ error: 'email_taken', message: `${email} already has an account` }, 409);
+    }
+  }
+  const jobTitle = body.job_title === undefined ? undefined : str(body.job_title, 60);
+  // Instagram is stored as a bare handle when the admin typed "@name" or a
+  // profile URL, so the card can link to one predictable place.
+  const instagramRaw = body.instagram === undefined ? undefined : str(body.instagram, 120);
+  const instagram = instagramRaw === undefined ? undefined : instagramHandle(instagramRaw);
+  const linkedinRaw = body.linkedin === undefined ? undefined : str(body.linkedin, 200);
+  const linkedin = linkedinRaw === undefined ? undefined : linkedinHandle(linkedinRaw);
+
   // The designated super admin keeps full control of the workspace for good.
   if (isRootAdmin(target, c.env)) {
     if (role && role !== 'owner') {
-      return c.json({ error: 'protected_account', message: 'The super admin account always stays Admin' }, 400);
+      return c.json({ error: 'protected_account', message: 'The super admin account always stays Owner' }, 400);
     }
     if (active === 0) {
       return c.json({ error: 'protected_account', message: 'The super admin account cannot be disabled' }, 400);
@@ -1939,12 +1996,12 @@ app.patch('/api/users/:sub', async (c) => {
 
   if (target.role === 'owner' && (role && role !== 'owner')) {
     const owners = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'owner' AND active = 1").first<{ n: number }>();
-    if ((owners?.n || 0) <= 1) return c.json({ error: 'last_owner', message: 'There must always be one active Admin account' }, 400);
+    if ((owners?.n || 0) <= 1) return c.json({ error: 'last_owner', message: 'There must always be one active Owner account' }, 400);
   }
 
   // Your own Admin role is fixed: you cannot demote yourself from Admin/Owner.
   if (target.sub === me.sub && (target.role === 'admin' || target.role === 'owner') && role && role !== 'admin' && role !== 'owner') {
-    return c.json({ error: 'protected_account', message: 'Your own Admin role is fixed and cannot be changed from here' }, 403);
+    return c.json({ error: 'protected_account', message: 'Your own Admin or Owner role is fixed and cannot be changed from here' }, 403);
   }
 
   if (target.sub === me.sub && active === 0) {
@@ -1959,7 +2016,7 @@ app.patch('/api/users/:sub', async (c) => {
     if (problem) return c.json({ error: 'weak_password', message: problem }, 400);
   }
 
-  await updateUser(c.env.DB, sub, { role, dept, active, phone, deptAdmin });
+  await updateUser(c.env.DB, sub, { role, dept, active, phone, deptAdmin, name, email, jobTitle, instagram, linkedin });
   if (newPassword) {
     await setPassword(c.env.DB, sub, await hashPassword(newPassword));
     // A password reset must actually lock the old holder out. Keep the caller's
@@ -1970,6 +2027,20 @@ app.patch('/api/users/:sub', async (c) => {
       : await revokeOtherSessions(c.env.DB, sub, '');
     await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', sub, 'password',
       `Password reset for ${target.name || target.email || sub}${n ? `, ${n} session(s) signed out` : ''}`);
+  }
+  // Profile edits get their own line in the audit trail: "role=…" does not say
+  // that the address or the phone number on the card changed.
+  if ([name, email, phone, jobTitle, instagram, linkedin].some((v) => v !== undefined)) {
+    const touched = [
+      name !== undefined ? `name=${name || '-'}` : '',
+      email !== undefined ? `email=${email || '-'}` : '',
+      phone !== undefined ? `phone=${phone || '-'}` : '',
+      jobTitle !== undefined ? `job title=${jobTitle || '-'}` : '',
+      instagram !== undefined ? `instagram=${instagram || '-'}` : '',
+      linkedin !== undefined ? `linkedin=${linkedin || '-'}` : '',
+    ].filter(Boolean).join(', ');
+    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', sub, 'profile',
+      `${target.name || target.email || sub}: ${touched}`);
   }
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', sub, 'update',
     `${target.name || target.email || sub}: role=${role ?? target.role}, dept=${dept ?? '-'}, active=${active ?? target.active}${deptAdmin !== undefined ? ', dept admin=' + (deptAdmin ? 'yes' : 'no') : ''}`);

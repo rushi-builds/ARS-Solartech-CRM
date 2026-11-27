@@ -183,16 +183,17 @@ for (const key of ['digestAt', 'fromName', 'fromEmail', 'testRecipient', 'tz']) 
   ok(!new RegExp(`^\\s*${key}: val\\(`, 'm').test(saveSrc), `${key} is not written from a missing input`);
 }
 
-// The account the server creates first is stored as `owner`, but the operator
-// asked for one word on screen: Admin. Nobody should ever read "Owner" as a
-// role next to a name, and the dropdown must not offer Admin twice.
-console.log('\nrole labels say Admin, never Owner');
+// The role, in the role's own name. Owner was drawn as "Admin" for a while, on
+// the reasoning that one word next to a name is enough; it read as a lie the
+// moment an admin compared their chip with their account row. Every screen asks
+// roleLabel, so one table decides what all of them say.
+console.log('\nrole labels say the real role, Owner included');
 ok(!/Owner · Admin/.test(appJs), 'the "Owner · Admin" label is gone');
-ok(/owner: 'Admin', admin: 'Admin'/.test(appJs), 'owner and admin both read Admin');
+ok(/owner: 'Owner', admin: 'Admin'/.test(appJs), 'owner reads Owner and admin still reads Admin');
 const chip = q('[data-mail-person="u1"]');
 const chipRole = chip ? chip.closest('.mail-person').querySelector('.mail-person-role') : null;
-ok(chipRole && /Admin/i.test(chipRole.textContent), 'a person chip shows Admin');
-ok(!/Owner/.test(chipRole ? chipRole.textContent : ''), 'and never Owner');
+ok(chipRole && /Owner/i.test(chipRole.textContent), 'a person chip shows Owner for the owner');
+ok(!chipRole || !/Admin/.test(chipRole.textContent), 'and never Admin');
 // The picker offers the four an admin hands out. Owner is not one of them: the
 // first account already is one, and full control should not be one dropdown
 // click away. An account that *is* the owner still reads Owner.
