@@ -178,12 +178,19 @@ jobs:
       - name: Smoke-test that presence publishes the open record
         run: npm run smoke:presence
 
+      # A handoff is the alert that arrives before the deadline, not after it:
+      # ticking a step tells the next department — and only them, never the person
+      # who ticked it and never a department whose step is not next. The
+      # same run proves the file-verify right that hangs off "whose turn is it
+      # now", which used to answer "Sales" for every order.
+      - name: Smoke-test a handoff alert
+        run: npm run smoke:handoff
+
       # A real CAD export is 6-12 MB and this app had no bucket, so the upload
       # stopped at 1 MB in production. This runs the Worker on a throwaway D1:
-      # 13 MB in and out byte for byte, View inline, 16 MB refused with the
-      # number, and a re-check after a cancel that asks every question again
-      # (it used to fall back to three). Verifying a drawing finishes Drawing
-      # approval, once, with the verifier's name on it.
+      # 10 MB in and out byte for byte, View inline, 11 MB refused with the
+      # number, and one click to attach then one to verify. Verifying a drawing
+      # finishes Drawing approval, once, with the verifier's name on it.
       - name: Smoke-test big drawings, the one-step upload and Verify
         run: npm run smoke:attachments
 

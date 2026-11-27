@@ -144,6 +144,34 @@ console.log('Settings: the team is a summary, not a second directory');
   ok(/Backup & import/.test(view), 'an admin still has backup');
   ok(/WhatsApp, webhook/.test(view), 'and delivery');
   ok(!!doc.querySelector('[data-access-card]'), 'and Access control');
+
+  // One screen, three tabs: the long scroll is split, and only one panel is on
+  // screen at a time — but nothing is unmounted, so a hidden panel's inputs
+  // still carry their values into the save.
+  const tabs = [...doc.querySelectorAll('.set-tab')];
+  ok(tabs.length === 3, 'Settings is three tabs', String(tabs.length));
+  ok(tabs[0] && tabs[0].classList.contains('on'), 'Planning is the one open');
+  const shown = () => [...window.document.querySelectorAll('[data-set-panel]')].filter((x) => !x.hidden);
+  ok(shown().length === 1 && shown()[0].dataset.setPanel === 'planning',
+    'and only one panel is on screen', shown().map((x) => x.dataset.setPanel).join(','));
+  ok(!!shown()[0].querySelector('[data-set="dur_des"]'), 'the planning numbers are in it');
+  ok(!!shown()[0].querySelector('#holidayDate'), 'with the working-day calendar');
+
+  tabs[1].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(140);
+  ok(shown().length === 1 && shown()[0].dataset.setPanel === 'people',
+    'People opens on its own panel', shown().map((x) => x.dataset.setPanel).join(','));
+  ok(/5 people in 5 departments/.test(shown()[0].textContent), 'with the team in it');
+  ok(!!shown()[0].querySelector('[data-access-card]'), 'and access control');
+  ok(!!shown()[0].querySelector('.me-card'), 'and the account card');
+
+  [...window.document.querySelectorAll('.set-tab')][2]
+    .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(140);
+  ok(shown().length === 1 && shown()[0].dataset.setPanel === 'mail',
+    'Mail & alerts opens its own panel', shown().map((x) => x.dataset.setPanel).join(','));
+  ok(/WhatsApp, webhook/.test(shown()[0].textContent), 'with delivery, escalation and the outbox in it');
+  ok(window.eval('S.settingsTab') === 'mail', 'and the tab is remembered for the next repaint');
 }
 
 console.log('\nSettings: a settings power without the admin power is not an admin');

@@ -1481,6 +1481,8 @@ export type EventFilter = {
   entity?: string;      // order | dispatch | user | settings | session | ...
   actor?: string;       // actor sub
   q?: string;           // free text over detail / entity_id / actor_name
+  from?: string;        // YYYY-MM-DD, inclusive
+  to?: string;          // YYYY-MM-DD, inclusive
   before?: number;      // id < before, for "older" paging
 };
 
@@ -1492,6 +1494,11 @@ export async function listEvents(db: D1Database, limitOrFilter: number | EventFi
   if (f.entity) { where.push('entity = ?'); args.push(f.entity); }
   if (f.actor) { where.push('actor_sub = ?'); args.push(f.actor); }
   if (f.before) { where.push('id < ?'); args.push(f.before); }
+  // A day range, not a timestamp range: "what happened on the 14th" is how a
+  // person asks the question, and the stored `at` is an ISO string, so the first
+  // ten characters are the day the event happened on.
+  if (f.from) { where.push('substr(at, 1, 10) >= ?'); args.push(f.from); }
+  if (f.to) { where.push('substr(at, 1, 10) <= ?'); args.push(f.to); }
   if (f.q) {
     where.push('(detail LIKE ? OR entity_id LIKE ? OR actor_name LIKE ?)');
     const like = `%${String(f.q).slice(0, 80)}%`;
@@ -1502,6 +1509,22 @@ export async function listEvents(db: D1Database, limitOrFilter: number | EventFi
      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
      ORDER BY id DESC LIMIT ?`;
   const { results } = await db.prepare(sql).bind(...args, limit).all();
+  return results || [];
+}
+
+/**
+ * The people who have actually done something, for the "whose changes" filter.
+ * Only real actors: a dropdown of names who never wrote a line is a dropdown of
+ * dead ends.
+ */
+export async function listEventActors(db: D1Database): Promise<{ sub: string; name: string }[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT actor_sub AS sub, MAX(actor_name) AS name
+         FROM events WHERE actor_sub IS NOT NULL
+        GROUP BY actor_sub ORDER BY name`,
+    )
+    .all<{ sub: string; name: string }>();
   return results || [];
 }
 

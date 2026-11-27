@@ -55,7 +55,8 @@
     "smoke:live-now": "node scripts/smoke-live-now.mjs",
     "smoke:fast-sync": "node scripts/smoke-fast-sync.mjs",
     "smoke:attachments": "node scripts/smoke-attachments.mjs",
-    "smoke:gdrive": "node scripts/smoke-gdrive.mjs"
+    "smoke:gdrive": "node scripts/smoke-gdrive.mjs",
+    "smoke:handoff": "node scripts/smoke-handoff.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"

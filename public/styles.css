@@ -2250,3 +2250,72 @@ kbd {
 .switch.small .switch-dot { width: 15px; height: 15px; }
 .switch.small input:checked + .switch-track .switch-dot { transform: translateX(15px); }
 .switch input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ── settings tabs ────────────────────────────────────────────────
+   Settings is the one screen a person opens to change one number and
+   closes again. It used to be a single scroll through planning, the
+   calendar, the team, access control, mail, alerts and an outbox; the
+   tab bar puts the part you came for one click away and keeps the rest
+   out of the scroll. */
+.set-tabs {
+  display: flex; gap: 4px; flex-wrap: wrap;
+  padding: 4px; margin-bottom: 14px;
+  background: var(--surface-2); border: 1px solid var(--line-2);
+  border-radius: 12px; width: fit-content; max-width: 100%;
+}
+.set-tab {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 7px 13px; border-radius: 9px; border: 0;
+  background: transparent; color: var(--text-3);
+  font: inherit; font-size: 12.5px; font-weight: 550; cursor: pointer;
+  transition: background .16s ease, color .16s ease;
+}
+.set-tab svg { width: 15px; height: 15px; opacity: .8; }
+.set-tab:hover { color: var(--text); background: var(--hover); }
+.set-tab.on { background: var(--panel); color: var(--text); box-shadow: var(--shadow-sm); }
+.set-tab.on svg { opacity: 1; color: var(--accent); }
+.set-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.set-panel[hidden] { display: none; }
+@media (max-width: 520px) {
+  .set-tabs { width: 100%; }
+  .set-tab { flex: 1; justify-content: center; padding: 8px 6px; }
+  .set-tab span { display: none; }
+  .set-tab svg { width: 17px; height: 17px; }
+}
+
+/* ── activity: whose change, and when ────────────────────────────
+   The audit trail is searched by three questions, in this order: what
+   kind of thing, whose change, and which day. Two of those used to need
+   a full-text guess. */
+.audit-filters {
+  display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap;
+  padding: 0 18px 12px;
+}
+.audit-filters .field.compact { gap: 4px; min-width: 0; }
+.audit-filters .field.compact span { font-size: 11px; color: var(--text-3); }
+.audit-filters select, .audit-filters input[type="date"] {
+  height: 32px; font-size: 12px; padding: 0 9px; min-width: 132px;
+}
+.audit-filters .btn { height: 32px; }
+@media (max-width: 620px) {
+  .audit-filters { gap: 8px; }
+  .audit-filters .field.compact { flex: 1 1 46%; }
+  .audit-filters select, .audit-filters input[type="date"] { width: 100%; min-width: 0; }
+}
+
+/* ── dashboard: everyone's work, or mine ────────────────────────
+   One list answers both "what is the plant doing" and "what do I do
+   next", so the switch is two words rather than two screens. */
+.scope-switch {
+  display: inline-flex; gap: 2px; padding: 2px;
+  background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 9px;
+}
+.scope-btn {
+  border: 0; background: transparent; color: var(--text-3);
+  font: inherit; font-size: 11.5px; font-weight: 550;
+  padding: 4px 10px; border-radius: 7px; cursor: pointer;
+  transition: background .15s ease, color .15s ease;
+}
+.scope-btn:hover { color: var(--text); }
+.scope-btn.on { background: var(--panel); color: var(--text); box-shadow: var(--shadow-sm); }
+.scope-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
