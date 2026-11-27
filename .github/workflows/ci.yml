@@ -191,3 +191,12 @@ jobs:
       # approval, once, with the verifier's name on it.
       - name: Smoke-test big drawings, the full re-check and Verify
         run: npm run smoke:attachments
+
+      # A drawing is 2-10 MB and a D1 row is 2 MB, so bytes in the database is
+      # storage spent on the wrong thing. This runs the Worker against a
+      # stand-in bridge: 8 MB uploads, the D1 table holds zero file bytes, the
+      # file comes back byte for byte through the CRM, a wrong password cannot
+      # delete it, and the bridge is never asked to delete — Drive is the
+      # tamper-proof copy.
+      - name: Smoke-test the Drive archive, the proxy and the locked delete
+        run: npm run smoke:gdrive

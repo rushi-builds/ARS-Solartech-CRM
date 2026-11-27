@@ -1197,6 +1197,10 @@ export type Attachment = {
   details_at: string | null;
   /** The PDF text the check was judged on; kept so a re-check re-judges it all. */
   check_pages?: string | null;
+  /** The archive's pointer when `storage` is `gdrive` — the bytes live there. */
+  drive_file_id?: string | null;
+  /** The folder the bridge filed it under, e.g. `Orders/ARS-2627-001`. */
+  drive_folder?: string | null;
 };
 
 /** Everything except the blob, which is fetched separately on download. */
@@ -1209,6 +1213,7 @@ export async function listAttachments(
   const { results } = await db
     .prepare(
       `SELECT id, order_id, customer_id, filename, mime, size, kind, storage, r2_key, note,
+              drive_file_id, drive_folder,
               uploaded_by, uploaded_name, created_at, status,
               reviewed_by, reviewed_name, reviewed_at, review_note,
               weight_kg, grade, drawing_no, rev, check_json, check_fails, check_warns,
@@ -1245,12 +1250,15 @@ export async function saveAttachment(
     note: string | null;
     by: string;
     byName: string;
+    /** Set instead of `data` whenever the bytes went to the archive. */
+    driveFileId?: string | null;
+    driveFolder?: string | null;
   },
 ) {
   await db
     .prepare(
-      `INSERT INTO attachments (id, order_id, customer_id, filename, mime, size, kind, storage, r2_key, data, note, uploaded_by, uploaded_name, created_at, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO attachments (id, order_id, customer_id, filename, mime, size, kind, storage, r2_key, data, note, uploaded_by, uploaded_name, created_at, status, drive_file_id, drive_folder)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       row.id, row.orderId, row.customerId, row.filename, row.mime, row.size, row.kind,
@@ -1260,6 +1268,7 @@ export async function saveAttachment(
       // yet. `details_pending` is that state, and it cannot be accepted until it
       // is filled in.
       'details_pending',
+      row.driveFileId || null, row.driveFolder || null,
     )
     .run();
 }

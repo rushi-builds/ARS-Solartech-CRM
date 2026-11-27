@@ -841,7 +841,7 @@ const S = {
   // Bulk selection on the orders table.
   picked: new Set(),
   analytics: { data: null, loading: false },
-  files: { orderId: null, rows: null, loading: false, maxBytes: 5 * 1024 * 1024, storage: 'd1' },
+  files: { orderId: null, rows: null, loading: false, maxBytes: 10 * 1024 * 1024, archive: 'd1', fallbackMaxBytes: 5 * 1024 * 1024 },
   // Access control is edited one role, then one person, at a time; `draft`
   // holds unsaved ticks so a repaint cannot quietly undo them.
   accessUI: { role: '', sub: '', draft: null },
@@ -2422,14 +2422,18 @@ function attachmentsHtml(orderId) {
   const wait = S.files.pending && S.files.pending.orderId === orderId ? S.files.pending : null;
   // While the bytes are in flight the row is visible and orange, so nobody is
   // left wondering whether the click landed.
+  // Big files take a few seconds, and a still screen reads as a stuck one: the
+  // row says where the file is going and counts the seconds it has been going
+  // there for. It is the real elapsed time, not a guessed percentage.
+  const waited = wait ? Math.max(0, Math.round((Date.now() - (wait.at || Date.now())) / 1000)) : 0;
   const pendingRow = wait
     ? `<div class="file-row pending">
          <span class="file-kind">…</span>
          <div class="file-main">
            <b>${esc(wait.name)}</b>
-           <small>The system is checking the file before it is kept.</small>
+           <small>${S.files.archive === 'gdrive' ? 'Uploading to the private archive' : 'Uploading'}${waited >= 1 ? ` · ${waited}s` : ''} — then the file is checked.</small>
          </div>
-         <span class="badge amber">Checking</span>
+         <span class="badge amber">Uploading</span>
        </div>`
     : '';
   if (!rows.length) {
@@ -2445,7 +2449,7 @@ function attachmentsHtml(orderId) {
       <span class="file-kind">${esc(FILE_ICON(f.filename, f.mime))}</span>
       <div class="file-main">
         <b>${esc(f.filename)}</b>
-        <small>${fmtBytes(f.size)} · ${esc(f.uploaded_name || 'Someone')} · ${esc(String(f.created_at).slice(0, 10))}</small>
+        <small>${fmtBytes(f.size)} · ${esc(f.uploaded_name || 'Someone')} · ${esc(String(f.created_at).slice(0, 10))} · ${f.storage === 'gdrive' ? 'Drive archive' : 'kept locally'}</small>
         <div class="file-check">
           <span class="badge ${st.tone}">${esc(st.label)}</span>
           <small>${esc(st.line)}</small>
@@ -2492,8 +2496,9 @@ async function loadAttachments(orderId) {
     const res = await api('/api/attachments?order=' + encodeURIComponent(orderId));
     S.files.orderId = orderId;
     S.files.rows = res.attachments || [];
-    S.files.maxBytes = res.maxBytes;
-    S.files.storage = res.storage;
+    S.files.maxBytes = res.maxBytes || S.files.maxBytes;
+    S.files.archive = res.archive || 'd1';
+    S.files.fallbackMaxBytes = res.fallbackMaxBytes || S.files.fallbackMaxBytes;
   } catch {
     S.files.orderId = orderId;
     S.files.rows = [];
@@ -2512,8 +2517,12 @@ async function uploadFile(orderId, file, kind) {
   // Show the row before the request leaves: the check is on the server, and a
   // file that is being read byte by byte deserves a visible state, not a toast
   // that fades while nothing has happened yet.
-  S.files.pending = { orderId, name: file.name };
+  S.files.pending = { orderId, name: file.name, at: Date.now() };
   paintFiles(orderId);
+  // A still row for ten seconds looks broken; a row whose clock moves does not.
+  const tick = setInterval(() => {
+    if (S.files.pending && S.files.pending.orderId === orderId) paintFiles(orderId);
+  }, 1000);
   let res;
   let body = {};
   try {
@@ -2521,6 +2530,7 @@ async function uploadFile(orderId, file, kind) {
     res = await fetch('/api/attachments', { method: 'POST', body: fd, credentials: 'same-origin' });
     body = await res.json().catch(() => ({}));
   } finally {
+    clearInterval(tick);
     S.files.pending = null;
   }
   if (!res || !res.ok) {
@@ -6795,17 +6805,35 @@ const ACTIONS = {
       await loadApp({ quiet: true });
     } catch (e) { toast(e.message, 'err'); }
   },
-  'del-file': async (el) => {
-    if (!confirm('Remove this file?')) return;
-    try {
-      const res = await apiWithDelta('/api/attachments/' + encodeURIComponent(el.dataset.id), 'DELETE');
-      S.files.orderId = el.dataset.order;
-      S.files.rows = res.attachments || [];
-      const host = document.querySelector(`[data-files="${el.dataset.order}"]`);
-      if (host) host.innerHTML = attachmentsHtml(el.dataset.order);
-      apply(res.snapshot);
-      toast('File removed', 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+  'del-file': (el) => {
+    // A × next to a drawing is too small a click for "this is gone". The row
+    // leaves the CRM only after the person proves it is them — and the archived
+    // copy stays in Drive either way, so a mistake here is recoverable.
+    const id = el.dataset.id;
+    const order = el.dataset.order;
+    const att = (S.files.rows || []).find((f) => f.id === id) || {};
+    const keeps = att.storage === 'gdrive';
+    modal({
+      title: 'Remove this file from the order',
+      sub: keeps
+        ? 'The file stays in the Drive archive — only the CRM entry is removed.'
+        : 'This removes the CRM entry. Type your password to confirm.',
+      submit: 'Remove file',
+      body: `<label class="field"><span>Your password</span>
+        <input type="password" name="password" autocomplete="current-password" required />
+        <small class="sub-line">${keeps ? 'The archived copy is never deleted — it is the record of what was received.' : 'Only you or an admin can remove a file.'}</small>
+      </label>`,
+      onSubmit: async (data) => {
+        const res = await apiWithDelta('/api/attachments/' + encodeURIComponent(id), 'DELETE', { password: data.password });
+        closeModal();
+        S.files.orderId = order;
+        S.files.rows = res.attachments || [];
+        const host = document.querySelector(`[data-files="${order}"]`);
+        if (host) host.innerHTML = attachmentsHtml(order);
+        apply(res.snapshot);
+        toast(keeps ? 'Removed from the order — the file is still in the archive' : 'File removed', 'ok');
+      },
+    });
   },
   'file-details': (el) => {
     const id = el.dataset.id;
