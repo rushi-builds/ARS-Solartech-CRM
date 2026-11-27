@@ -1,12 +1,13 @@
 /**
  * The QC inspection, line by line.
  *
- * The sheet is a record first: twelve fixed lines, a verdict on each, a note when
- * something is wrong, and photos that are files on the order. The checks here
- * are the ones that decide whether that record is honest — that a verdict lands
- * before the request does, that pressing the verdict already on clears the line
- * instead of pretending to save, that a failed line keeps its reason, and that
- * somebody the server did not authorise cannot tick anything at all.
+ * The sheet is a record first: twelve fixed lines, one of three verdicts on
+ * each, one note for the whole inspection, and photos that are files on the
+ * order. The checks here are the ones that decide whether that record is honest
+ * — that a verdict lands before the request does, that pressing the verdict
+ * already on clears the line instead of pretending to save, that a line held for
+ * review is not read as cleared, and that somebody the server did not authorise
+ * cannot tick anything at all.
  */
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
@@ -47,10 +48,12 @@ const seed = (over = {}) => window.eval(`(() => {
     canCheck: true,
     loading: false,
     photos: [],
+    note: 'Leg length 4 mm against 6 mm on the drawing — re-cut the two rafter brackets.',
     items: [
       { item: 'mtc', result: 'pass', note: '', checked_name: 'Ravi' },
       { item: 'dim', result: 'pass', note: '', checked_name: 'Ravi' },
-      { item: 'weld_size', result: 'fail', note: 'Leg length 4 mm against 6 mm on the drawing', checked_name: 'Ravi' },
+      { item: 'weld_size', result: 'fail', note: '', checked_name: 'Ravi' },
+      { item: 'galv', result: 'review', note: '', checked_name: 'Ravi' },
     ],
   }, ${JSON.stringify(over)});
   document.body.innerHTML = '<div id="toast"></div><div data-qc="A-1"><div data-qc-body="A-1">' + qcHtml('A-1') + '</div></div>';
@@ -69,8 +72,11 @@ console.log('\ntwelve lines, every one with a verdict');
   const root = box(seed());
   const items = [...root.querySelectorAll('.qc-item')];
   ok(items.length === 12, 'the sheet has twelve lines', String(items.length));
-  ok(items.every((it) => it.querySelectorAll('.qc-btn').length === 3), 'each with Pass / Fail / N/A');
-  ok(items.every((it) => it.querySelector('.qc-main b')), 'and a name for what was checked');
+  ok(items.every((it) => it.querySelectorAll('.qc-btn').length === 3), 'each with Pass / Fail / Review');
+  ok(items.every((it) => /pass/i.test(it.textContent) && /fail/i.test(it.textContent) && /review/i.test(it.textContent)),
+    'the three words on every row');
+  ok(items.every((it) => it.querySelector('.qc-label')), 'and a name for what was checked');
+  ok(!items.some((it) => it.querySelector('small')), 'with no hint line under it to read around');
   const pass = root.querySelector('[data-qc-item="mtc"] .qc-btn.pass');
   ok(pass && pass.classList.contains('on') && pass.getAttribute('aria-pressed') === 'true',
     'a checked line shows which verdict it carries');
@@ -82,8 +88,9 @@ console.log('\na failed line keeps its reason');
   const root = box(seed());
   const row = root.querySelector('[data-qc-item="weld_size"]');
   ok(row.classList.contains('is-fail'), 'the line is marked as failed, not just coloured text');
-  const note = row.querySelector('.qc-note');
-  ok(note && /Leg length 4 mm/.test(note.value), 'with the note open under it', note && note.value);
+  const note = root.querySelector('[data-qc-sheet-note]');
+  ok(note && /Leg length 4 mm/.test(note.value), 'with the reason in the inspection note', note && note.value);
+  ok(root.querySelectorAll('[data-qc-sheet-note]').length === 1, 'one note for the whole sheet, not one per line');
   ok(/1 failed/.test(root.textContent), 'the header counts the failures');
   ok(/Fix and re-check before the QC stage is cleared/.test(root.textContent),
     'and says what a failure means for the stage');
@@ -102,7 +109,7 @@ console.log('\nthe verdict lands before the request does');
   await new Promise((r) => setTimeout(r, 30));
   const puts = window.eval('window.__puts');
   ok(puts.length === 1 && puts[0].path.endsWith('/api/orders/A-1/qc'), 'and one sheet is written', JSON.stringify(puts.map((p) => p.path)));
-  ok(puts[0].body.items.length === 4, 'the whole sheet travels, not the changed line', String(puts[0].body.items.length));
+  ok(puts[0].body.items.length === 5, 'the whole sheet travels, not the changed line', String(puts[0].body.items.length));
   ok(puts[0].body.items.every((i) => i.item && i.result), 'every line with its key and verdict');
 }
 
@@ -121,12 +128,13 @@ console.log('\nsomebody without the QC power reads it and changes nothing');
 {
   const root = box(seed({ canCheck: false }));
   ok([...root.querySelectorAll('.qc-btn')].every((b) => b.disabled), 'every verdict is disabled');
-  ok(!root.querySelector('.qc-note'), 'there is no note field to type into');
-  ok(root.querySelector('.qc-said'), 'a note that exists is still readable as text');
+  ok(!root.querySelector('[data-qc-sheet-note]'), 'there is no note field to type into');
+  ok(root.querySelector('.qc-sheet-note'), 'a note that exists is still readable as text');
+  ok(root.querySelector('[data-qc-item="galv"]').classList.contains('is-review'), 'and a held line reads as review');
   ok(!root.querySelector('[data-qc-photo]'), 'and no way to add a photo');
   const bar = root.querySelector('.qc-bar i');
-  ok(bar && /width:\s*2[0-9]%/.test(bar.getAttribute('style') || ''),
-    'the progress is still shown — three of twelve', bar && bar.getAttribute('style'));
+  ok(bar && /width:\s*3[0-9]%/.test(bar.getAttribute('style') || ''),
+    'the progress is still shown — four of twelve', bar && bar.getAttribute('style'));
   ok(/1 line failed/.test(root.textContent), 'and so is the failure, because it is a record');
 }
 
@@ -155,14 +163,14 @@ console.log('\nthe server keeps the sheet, and says who may tick it');
   ok(/result\)\) continue/.test(worker) && /QC_RESULTS/.test(worker), 'a verdict outside pass / fail / na is refused');
   ok(/CREATE TABLE IF NOT EXISTS qc_checks/.test(schema) && /CREATE TABLE IF NOT EXISTS qc_checks/.test(sql),
     'the table is in both the runtime schema and schema.sql');
-  ok(/SCHEMA_VERSION = 13/.test(schema), 'and the schema version moved, so a live database gets the table');
+  ok(/SCHEMA_VERSION = 14/.test(schema), 'and the schema version moved, so a live database gets the table');
   ok(/logs?Event|logEvent\(c\.env\.DB, \{ sub: u\.sub/.test(worker) && /QC inspection on/.test(worker),
     'a completed sheet leaves a line in the audit trail');
 }
 
 console.log('\nand it is styled');
 for (const sel of ['.qc', '.qc-score', '.qc-bar', '.qc-verdict', '.qc-list', '.qc-item', '.qc-seg',
-  '.qc-btn', '.qc-note', '.qc-photos', '.qc-shot']) {
+  '.qc-btn', '.qc-note-box textarea', '.qc-photos', '.qc-shot']) {
   ok(css.includes(sel), sel + ' has a rule');
 }
 ok(/\.qc-item\.is-fail/.test(css) && /\.qc-btn\.fail\.on/.test(css), 'a failure is drawn as a failure');

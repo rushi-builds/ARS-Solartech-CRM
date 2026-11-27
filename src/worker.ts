@@ -867,6 +867,21 @@ const socialHandle = (v: string | null, hostPattern: RegExp): string | null => {
 };
 const instagramHandle = (v: string | null) => socialHandle(v, /instagram\.com$/i);
 const linkedinHandle = (v: string | null) => socialHandle(v, /linkedin\.com$/i);
+/**
+ * A free link a person owns.
+ *
+ * "example.com" and "https://example.com/page?x=1" are both what somebody
+ * types, and only the second is a URL. A scheme-less value gets https, and
+ * anything that does not look like a host is refused rather than stored as a
+ * link that goes nowhere.
+ */
+const customUrlValue = (v: string | null): string | null => {
+  const raw = String(v ?? '').trim();
+  if (!raw) return null;
+  if (/^https?:\/\//i.test(raw)) return raw.slice(0, 300);
+  if (/^[\w-]+(\.[\w-]+)+(\/|$)/.test(raw)) return ('https://' + raw).slice(0, 300);
+  return null;
+};
 const teamsHandle = (v: string | null): string | null => {
   const raw = String(v || '').trim();
   if (!raw) return null;
@@ -2066,6 +2081,12 @@ app.patch('/api/users/:sub', async (c) => {
   const linkedin = linkedinRaw === undefined ? undefined : linkedinHandle(linkedinRaw);
   const teamsRaw = body.teams === undefined ? undefined : str(body.teams, 200);
   const teams = teamsRaw === undefined ? undefined : teamsHandle(teamsRaw);
+  const customLabel = body.custom_label === undefined ? undefined : str(body.custom_label, 40);
+  const customUrlRaw = body.custom_url === undefined ? undefined : str(body.custom_url, 300);
+  const customUrl = customUrlRaw === undefined ? undefined : customUrlValue(customUrlRaw);
+  if (customUrlRaw && !customUrl) {
+    return c.json({ error: 'bad_url', message: 'That is not a link — paste a full address, like arssolartech.in' }, 400);
+  }
 
   // The designated super admin keeps full control of the workspace for good.
   if (isRootAdmin(target, c.env)) {
@@ -2099,7 +2120,7 @@ app.patch('/api/users/:sub', async (c) => {
     if (problem) return c.json({ error: 'weak_password', message: problem }, 400);
   }
 
-  await updateUser(c.env.DB, sub, { role, dept, active, phone, deptAdmin, name, email, jobTitle, instagram, linkedin, teams });
+  await updateUser(c.env.DB, sub, { role, dept, active, phone, deptAdmin, name, email, jobTitle, instagram, linkedin, teams, customLabel, customUrl });
   if (newPassword) {
     await setPassword(c.env.DB, sub, await hashPassword(newPassword));
     // A password reset must actually lock the old holder out. Keep the caller's
@@ -2113,7 +2134,7 @@ app.patch('/api/users/:sub', async (c) => {
   }
   // Profile edits get their own line in the audit trail: "role=…" does not say
   // that the address or the phone number on the card changed.
-  if ([name, email, phone, jobTitle, instagram, linkedin, teams].some((v) => v !== undefined)) {
+  if ([name, email, phone, jobTitle, instagram, linkedin, teams, customLabel, customUrl].some((v) => v !== undefined)) {
     const touched = [
       name !== undefined ? `name=${name || '-'}` : '',
       email !== undefined ? `email=${email || '-'}` : '',
@@ -2122,6 +2143,7 @@ app.patch('/api/users/:sub', async (c) => {
       instagram !== undefined ? `instagram=${instagram || '-'}` : '',
       linkedin !== undefined ? `linkedin=${linkedin || '-'}` : '',
       teams !== undefined ? `teams=${teams || '-'}` : '',
+      customUrl !== undefined ? `link=${customUrl || '-'}` : '',
     ].filter(Boolean).join(', ');
     await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', sub, 'profile',
       `${target.name || target.email || sub}: ${touched}`);
@@ -2427,6 +2449,18 @@ app.patch('/api/me', async (c) => {
   // without handing anybody a way to promote themselves.
   for (const [key, max] of [['job_title', 60], ['instagram', 120], ['linkedin', 200], ['teams', 200]] as [string, number][]) {
     if (body[key] !== undefined) cols.push([key, str(body[key], max)]);
+  }
+  // One link of their own, with a word in front of it. `custom_url` is checked
+  // rather than trusted: a card that renders any string as a link is how a
+  // profile ends up pointing at `javascript:`.
+  if (body.custom_label !== undefined) cols.push(['custom_label', str(body.custom_label, 40)]);
+  if (body.custom_url !== undefined) {
+    const raw = str(body.custom_url, 300);
+    const url = customUrlValue(raw);
+    if (raw && !url) {
+      return c.json({ error: 'bad_url', message: 'That is not a link — paste a full address, like arssolartech.in' }, 400);
+    }
+    cols.push(['custom_url', url]);
   }
   // Their palette. Two values only: this app opens light by default and the
   // person can choose dark — following the operating system was tried and
@@ -4826,7 +4860,10 @@ app.delete('/api/orders/:id/notes/:noteId', async (c) => {
  * re-made and the line goes back to pass; the audit trail keeps the fact that it
  * moved, which is the whole history anybody needs.
  */
-const QC_RESULTS = ['pass', 'fail', 'na'];
+// Three verdicts, and the third one means something on paper: "under review" is
+// a batch held back, not a line that does not apply. `na` is still accepted from
+// a browser that has not reloaded since the rename, and stored as review.
+const QC_RESULTS = ['pass', 'fail', 'review', 'na'];
 
 app.get('/api/orders/:id/qc', async (c) => {
   const me: User = c.get('user');
@@ -4837,6 +4874,9 @@ app.get('/api/orders/:id/qc', async (c) => {
   const files = (await listAttachments(c.env.DB, { orderId: id })).filter((f: any) => f.kind === 'qc');
   return c.json({
     items: await listQcChecks(c.env.DB, id),
+    // One note for the whole inspection. It rides with the order, so the card
+    // and the printed dispatch note read the same sentence.
+    note: (await c.env.DB.prepare('SELECT qc_note FROM orders WHERE id = ?').bind(id).first<any>())?.qc_note || '',
     photos: await withReviewRights(c.env.DB, files, me, caps),
     can_check: !!caps.qc,
   });
@@ -4860,15 +4900,24 @@ app.put('/api/orders/:id/qc', async (c) => {
     // never match the checklist and silently loses the line.
     if (!key || !/^[a-z0-9_]{1,40}$/i.test(key)) continue;
     if (!QC_RESULTS.includes(result)) continue;
-    items.push({ item: key, result, note: str(it.note, 300) });
+    // The old third verdict, written down once so the column never holds two
+    // spellings of the same state.
+    items.push({ item: key, result: result === 'na' ? 'review' : result, note: str(it.note, 300) });
   }
 
   const u: User = c.get('user');
+  const sheetNote = body.note === undefined ? undefined : str(body.note, 500);
+  if (sheetNote !== undefined) {
+    await c.env.DB.prepare('UPDATE orders SET qc_note = ? WHERE id = ?').bind(sheetNote, id).run();
+  }
   const rows = await saveQcChecks(c.env.DB, id, items, { sub: u.sub, name: u.name || u.email });
   const fails = rows.filter((r) => r.result === 'fail').length;
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'qc',
     `QC inspection on ${order.customer || id}: ${rows.length} line(s)${fails ? `, ${fails} failed` : ''}`);
-  return c.json({ ok: true, items: rows, ...await receipt(c) });
+  // The note comes back with the write as well as the read: the card shows what
+  // the server stored, not what the browser hoped it stored.
+  const kept = (await c.env.DB.prepare('SELECT qc_note FROM orders WHERE id = ?').bind(id).first<any>())?.qc_note || '';
+  return c.json({ ok: true, items: rows, note: kept, ...await receipt(c) });
 });
 
 app.put('/api/orders/:id/tags', async (c) => {

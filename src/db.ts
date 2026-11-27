@@ -55,6 +55,8 @@ export type User = {
   job_title?: string | null;
   /** Instagram, LinkedIn and Teams, as typed - a handle or a full URL both work. */
   instagram?: string | null;
+  custom_label?: string | null;
+  custom_url?: string | null;
   linkedin?: string | null;
   teams?: string | null;
   /** When the account was made, so the card can say "member since". */
@@ -68,7 +70,7 @@ export type User = {
 // `created_at`, `first_login_at` and `last_login_at` travel with the row so the
 // profile card has its dates without a second request; they are three short
 // strings per person, not three photographs.
-const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, photo_at, theme, job_title, instagram, linkedin, teams, created_at, first_login_at, last_login_at';
+const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, photo_at, theme, job_title, instagram, linkedin, teams, custom_label, custom_url, created_at, first_login_at, last_login_at';
 
 // Department -> what they are allowed to touch.
 const DEPT_ACTIONS: Record<string, string[]> = {
@@ -528,6 +530,7 @@ export async function updateUser(
     dept?: string | null; role?: Role; active?: number; phone?: string | null; deptAdmin?: number;
     name?: string | null; email?: string | null; jobTitle?: string | null;
     instagram?: string | null; linkedin?: string | null; teams?: string | null;
+    customLabel?: string | null; customUrl?: string | null;
   },
 ): Promise<void> {
   const u = await getUser(db, sub);
@@ -545,12 +548,15 @@ export async function updateUser(
   const instagram = patch.instagram === undefined ? (u.instagram ?? null) : patch.instagram;
   const linkedin = patch.linkedin === undefined ? (u.linkedin ?? null) : patch.linkedin;
   const teams = patch.teams === undefined ? (u.teams ?? null) : patch.teams;
+  const customLabel = patch.customLabel === undefined ? (u.custom_label ?? null) : patch.customLabel;
+  const customUrl = patch.customUrl === undefined ? (u.custom_url ?? null) : patch.customUrl;
   await db.prepare(
     `UPDATE users
         SET dept = ?, phone = ?, role = ?, active = ?, dept_admin = ?,
-            name = ?, email = ?, job_title = ?, instagram = ?, linkedin = ?, teams = ?, updated_at = ?
+            name = ?, email = ?, job_title = ?, instagram = ?, linkedin = ?, teams = ?, custom_label = ?, custom_url = ?, updated_at = ?
       WHERE sub = ?`,
-  ).bind(dept, phone, role, active, deptAdmin, name, email, jobTitle, instagram, linkedin, teams, nowISO(), sub).run();
+  ).bind(dept, phone, role, active, deptAdmin, name, email, jobTitle, instagram, linkedin, teams,
+         customLabel, customUrl, nowISO(), sub).run();
 }
 
 /**
@@ -1433,7 +1439,7 @@ export async function listAllTags(db: D1Database): Promise<{ tag: string; n: num
 export interface QcCheckRow {
   order_id: string;
   item: string;
-  result: 'pass' | 'fail' | 'na';
+  result: 'pass' | 'fail' | 'review';
   note: string | null;
   checked_by: string | null;
   checked_name: string | null;
@@ -1485,7 +1491,11 @@ export async function listQcChecks(db: D1Database, orderId: string): Promise<QcC
     .prepare('SELECT * FROM qc_checks WHERE order_id = ? ORDER BY item')
     .bind(orderId)
     .all<QcCheckRow>();
-  return results || [];
+  // `na` was the old third verdict, meaning "does not apply to this lot". It is
+  // now "under review" — the same third state, but one that means something on a
+  // printed sheet. Rows written before the rename are read as the new word
+  // rather than being reported as unknown.
+  return (results || []).map((r) => (r.result === 'na' ? { ...r, result: 'review' as QcCheckRow['result'] } : r));
 }
 
 /**

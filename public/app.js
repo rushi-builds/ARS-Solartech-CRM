@@ -23,6 +23,29 @@ function daysBetween(a, b) {
   if (!a || !b) return null;
   return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
 }
+/**
+ * N working days after a date, on the calendar Settings already describes.
+ *
+ * The plant's week is not Monday-to-Friday: Sunday is often a working day and a
+ * festival is not, so the count uses the same off-days and holidays the plan
+ * uses. Nothing is stored — a due date that is computed from a rule cannot go
+ * stale when the rule changes.
+ */
+function addWorkingDays(from, n) {
+  const off = ((S.d && S.d.settings && S.d.settings.off) || []).map(Number);
+  const holidays = ((S.d && S.d.settings && S.d.settings.holidays) || []).map((h) => String(h).slice(0, 10));
+  let t = Date.parse(String(from).slice(0, 10) + 'T00:00:00Z');
+  if (!Number.isFinite(t)) return '';
+  let left = Math.max(1, Math.round(n));
+  for (let guard = 0; guard < 60 && left > 0; guard += 1) {
+    t += 86400000;
+    const d = new Date(t);
+    const iso = d.toISOString().slice(0, 10);
+    if (off.includes(d.getUTCDay()) || holidays.includes(iso)) continue;
+    left -= 1;
+  }
+  return new Date(t).toISOString().slice(0, 10);
+}
 function n1(v) {
   const x = Number(v);
   if (!Number.isFinite(x)) return '—';
@@ -813,6 +836,7 @@ const ICONS = {
   // LinkedIn is a briefcase: neither is a brand logo, and drawing the shape
   // rather than the trademark keeps the card legible at 15px.
   camera: '<rect x="3" y="6.5" width="18" height="13.4" rx="3"/><circle cx="12" cy="13.2" r="3.6"/><path d="M8.6 6.5l1.2-2h4.4l1.2 2"/>',
+  link: '<path d="M10.6 13.4a4 4 0 0 0 5.7 0l2.8-2.8a4 4 0 1 0-5.7-5.7L12 6.3"/><path d="M13.4 10.6a4 4 0 0 0-5.7 0l-2.8 2.8a4 4 0 1 0 5.7 5.7l1.4-1.4"/>',
   briefcase: '<rect x="3" y="7.4" width="18" height="12.2" rx="2.4"/><path d="M9 7.4V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1.4"/><path d="M3 12.6h18"/>',
   // Brand-shaped marks for the contact row on a profile card. Drawn rather
   // than loaded from a third party so the card works offline and inside CSP.
@@ -853,7 +877,7 @@ const S = {
   files: { orderId: null, rows: null, loading: false, maxBytes: 10 * 1024 * 1024, archive: 'd1' },
   // The QC sheet for the order in the drawer: its lines, its photos, and whether
   // this person may tick them (the server's answer, not a guess).
-  qc: { orderId: null, items: [], photos: [], canCheck: false, loading: false },
+  qc: { orderId: null, items: [], note: '', photos: [], canCheck: false, loading: false },
   // Access control is edited one role, then one person, at a time; `draft`
   // holds unsaved ticks so a repaint cannot quietly undo them.
   accessUI: { role: '', sub: '', draft: null },
@@ -2157,8 +2181,7 @@ function viewDashboard() {
       </div>
   </div>
 
-  <div class="split" style="margin-top:14px">
-    <div class="card">
+  <div class="card" style="margin-top:14px">
       <div class="card-head">
         <div class="lead">
           <span class="head-ico grey">${icon('clock')}</span>
@@ -2181,11 +2204,9 @@ function viewDashboard() {
             </span>
           </div>`).join('')}
       </div>` : `<div class="empty">Nothing is late. Every stage is inside its planned date.</div>`}
-    </div>
   </div>
 
-    <div class="col-stack">
-    <div class="card tight">
+  <div class="card tight" style="margin-top:14px">
       <div class="card-head"><div class="lead"><span class="head-ico">${icon('box')}</span><div><p class="h-eyebrow">Shortcuts</p><h3>Quick actions</h3></div></div></div>
       <div class="action-grid">
         <button class="action-tile" data-act="new-order" ${cap('order') ? '' : 'disabled'}>
@@ -2202,8 +2223,6 @@ function viewDashboard() {
         </button>
       </div>
       <p class="sub-line" style="margin-top:12px">Balance to dispatch: <strong style="color:var(--text)">${n1(k.balanceMt)} MT</strong> across ${k.active} open orders.</p>
-    </div>
-    </div>
   </div>
 
   <div class="card" style="margin-top:14px">
@@ -2509,12 +2528,20 @@ function fileState(f) {
       line: `${f.review_note || 'Not the right file'} — ${who}${on ? ' · ' + on : ''}`,
     };
   }
+  // Waiting has a clock on it. Two working days is the plant's own rule, and it
+  // was on this row before; without it a drawing sat in "Awaiting verify" until
+  // somebody remembered, and the person who uploaded it had no way to tell
+  // whether anyone had even opened it.
+  const waited = String(f.created_at || '').slice(0, 10);
+  const due = waited ? addWorkingDays(waited, 2) : '';
+  const late = due ? String(due) < String((S.d && S.d.today) || new Date().toISOString().slice(0, 10)) : false;
+  const watcher = f.checker ? `${f.checker} has to look at it` : 'an Admin has to look at it';
   return {
-    tone: 'amber',
-    label: 'Awaiting verify',
-    line: f.checker
-      ? `Stored — ${f.checker} has to look at it`
-      : 'Stored — an Admin has to look at it',
+    tone: late ? 'red' : 'amber',
+    label: late ? 'Verification overdue' : 'Awaiting verify',
+    line: due
+      ? `${late ? `Was due ${fmt(due)}` : `Verify by ${fmt(due)}`} — ${watcher}`
+      : `Stored — ${watcher}`,
   };
 }
 
@@ -2703,33 +2730,30 @@ function qcHtml(orderId) {
   const can = !!S.qc.canCheck;
   const checked = (S.qc.items || []).length;
   const fails = (S.qc.items || []).filter((r) => r.result === 'fail').length;
+  const review = (S.qc.items || []).filter((r) => r.result === 'review').length;
   const total = QC_ITEMS.length;
+  const sheetNote = S.qc.note || '';
   const pct = Math.round((checked / total) * 100);
 
   const head = fails
     ? `<span class="qc-score bad">${fails} failed</span>`
     : checked === total
       ? '<span class="qc-score good">All clear</span>'
-      : `<span class="qc-score">${checked}/${total}</span>`;
+      : `<span class="qc-score">${checked}/${total}${review ? ` · ${review} in review` : ''}</span>`;
 
-  const rows = QC_ITEMS.map(([key, label, hint]) => {
+  // No hint line per row. Twelve explanations under twelve labels is a form to
+  // read; the label is the check, and the one note at the bottom is where a
+  // person says what they actually saw.
+  const rows = QC_ITEMS.map(([key, label]) => {
     const row = byItem.get(key);
     const res = row ? row.result : '';
-    const note = row && row.note ? row.note : '';
-    const btns = [['pass', 'Pass'], ['fail', 'Fail'], ['na', 'N/A']].map(([v, text]) =>
+    const btns = [['pass', 'Pass'], ['fail', 'Fail'], ['review', 'Review']].map(([v, text]) =>
       `<button type="button" class="qc-btn ${v}${res === v ? ' on' : ''}" data-act="qc-set"
         data-id="${esc(orderId)}" data-item="${key}" data-result="${v}"
         aria-pressed="${res === v ? 'true' : 'false'}"
         ${can ? '' : 'disabled'} title="${esc(text)} — ${esc(label)}">${esc(text)}</button>`).join('');
     return `<div class="qc-item${res ? ' is-' + res : ''}" data-qc-item="${key}">
-      <div class="qc-main">
-        <b>${esc(label)}</b>
-        <small>${esc(hint)}${row && row.checked_name && res ? ` · ${esc(row.checked_name)}` : ''}</small>
-        ${can
-          ? `<input class="qc-note" data-qc-note="${key}" value="${esc(note)}" maxlength="300"
-               placeholder="${res === 'fail' ? 'What is wrong? This is what the shop will read' : 'Add a note (optional)'}" />`
-          : note ? `<small class="qc-said">${esc(note)}</small>` : ''}
-      </div>
+      <b class="qc-label">${esc(label)}</b>
       <div class="qc-seg" role="group" aria-label="${esc(label)}">${btns}</div>
     </div>`;
   }).join('');
@@ -2744,14 +2768,25 @@ function qcHtml(orderId) {
 
   const verdict = fails
     ? `<div class="qc-verdict bad">${fails} line${fails === 1 ? '' : 's'} failed. Fix and re-check before the QC stage is cleared.</div>`
-    : checked === total
-      ? '<div class="qc-verdict good">All twelve lines clear. Clear the QC stage from the Stages card.</div>'
-      : `<div class="qc-verdict">${checked ? `${checked} of ${total} checked` : 'Not started'} — tick each line as you check it. The stage stays open until QC is cleared.</div>`;
+    : review
+      ? `<div class="qc-verdict review">${review} line${review === 1 ? '' : 's'} held for review — the batch does not leave until it is settled.</div>`
+      : checked === total
+        ? '<div class="qc-verdict good">All twelve lines clear. Clear the QC stage from the Stages card.</div>'
+        : `<div class="qc-verdict">${checked ? `${checked} of ${total} checked` : 'Not started'} — pass, fail or review each line. The stage stays open until QC is cleared.</div>`;
+
+  const noteBox = can
+    ? `<label class="qc-note-box"><span>Inspection note</span>
+         <textarea data-qc-sheet-note maxlength="500" rows="2"
+           placeholder="One sentence for the shop — what you saw, and what has to happen next">${esc(sheetNote)}</textarea></label>`
+    : sheetNote
+      ? `<p class="qc-sheet-note">${esc(sheetNote)}</p>`
+      : '';
 
   return `<div class="qc">
     <div class="qc-top">${head}<div class="qc-bar"><i style="width:${pct}%"></i></div></div>
     ${verdict}
     <div class="qc-list">${rows}</div>
+    ${noteBox}
     <div class="qc-photos">
       <div class="qc-photos-head">
         <b>Photos</b><span>${photos.length || ''}</span>
@@ -2778,11 +2813,13 @@ async function loadQc(orderId) {
     const res = await api('/api/orders/' + encodeURIComponent(orderId) + '/qc');
     S.qc.orderId = orderId;
     S.qc.items = res.items || [];
+    S.qc.note = res.note || '';
     S.qc.photos = res.photos || [];
     S.qc.canCheck = !!res.can_check;
   } catch {
     S.qc.orderId = orderId;
     S.qc.items = [];
+    S.qc.note = '';
     S.qc.photos = [];
     S.qc.canCheck = false;
   } finally {
@@ -3058,7 +3095,7 @@ function openDrawer(id, silent) {
           <div><p class="h-eyebrow">Logistics</p><h3>Dispatches</h3></div></div>
         <div class="inline">
           ${disp.length ? `<span class="count-pill">${disp.length}</span>` : ''}
-          <button class="btn small" data-act="new-dispatch" data-order="${esc(o.id)}" ${cap('disp') ? '' : 'disabled'}>+ Add</button>
+          <button class="btn primary small" data-act="new-dispatch" data-order="${esc(o.id)}" ${cap('disp') ? '' : 'disabled'}>+ Add dispatch</button>
         </div>
       </div>
       ${disp.length ? `<div class="disp-list">${disp.map((x) => `
@@ -3069,50 +3106,23 @@ function openDrawer(id, silent) {
             <small>${x.adate ? fmt(x.adate) : 'not dispatched yet'}${x.vehicle ? ' · ' + esc(x.vehicle) : ''}${x.transporter ? ' · ' + esc(x.transporter) : ''}</small>
             ${dispPapers(x)}
           </span>
-          <a class="btn ghost small" href="#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(x.id)}"
-            title="Dispatch note, packing list and signatures — printable">Kit</a>
+          <a class="btn ghost small kit-link" href="#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(x.id)}"
+            title="Dispatch note, packing list and signatures — printable">${icon('box')}<span>Kit</span></a>
           ${cap('delete') ? `<button class="icon-btn" data-act="del-dispatch" data-id="${esc(x.id)}" title="Delete this dispatch">×</button>` : ''}
         </div>`).join('')}</div>`
         : `<div class="empty" style="padding:22px 12px 18px">
-             ${icon('truck')}
+             <span class="empty-ico">${icon('truck')}</span>
              <div>No dispatch recorded yet.</div>
-             ${cap('disp') ? `<button class="btn ghost small" data-act="new-dispatch" data-order="${esc(o.id)}" style="margin-top:10px">+ Add the first one</button>` : ''}
+             ${cap('disp') ? `<button class="btn primary small" data-act="new-dispatch" data-order="${esc(o.id)}" style="margin-top:10px">+ Add dispatch</button>` : ''}
            </div>`}
     </div>
 
     ${o.remarks ? `<div class="card tight" style="margin-top:14px"><div class="k" style="font-size:10.5px;text-transform:uppercase;letter-spacing:.9px;color:var(--dim);font-weight:700">Remarks</div><p style="margin-top:6px;font-size:13px;color:#c9d2e4;line-height:1.55">${esc(o.remarks)}</p></div>` : ''}
 
-    <div class="card tight" style="margin-bottom:14px">
-      <div class="drawer-sec-head">
-        <div class="lead"><span class="head-ico grey">${icon('gear')}</span>
-          <div><p class="h-eyebrow">Planning</p><h3>Overrides used</h3></div></div>
-        <span class="hint">the rest come from Settings</span>
-      </div>
-      <div class="ov-grid">
-        ${[
-          ['Design days', o.o_des, S.d.settings.dur.des],
-          ['Procurement days', o.o_pro, S.d.settings.dur.pro],
-          ['Production days', o.o_prd, plan ? plan.prodDays : null],
-        ].map(([label, own, fallback]) => `
-          <div class="ov-tile${own === null || own === undefined ? ' is-auto' : ''}">
-            <span class="ov-k">${esc(label)}</span>
-            <b class="ov-v">${esc(String(own ?? fallback ?? '—'))}<small>days</small></b>
-            <span class="ov-flag">${own === null || own === undefined ? 'from Settings' : 'override'}</span>
-          </div>`).join('')}
-      </div>
-    </div>
-
     <div class="drawer-foot">
-      <button class="btn ghost small" data-act="close-drawer">Close</button>
-      ${cap('order') ? `<button class="btn primary small" data-act="edit-order" data-id="${esc(o.id)}">Edit order</button>` : ''}
+      ${cap('order') ? `<button class="btn primary" data-act="edit-order" data-id="${esc(o.id)}">${icon('pencil')}<span>Edit order</span></button>` : ''}
+      ${cap('delete') ? `<button class="btn danger" data-act="delete-order" data-id="${esc(o.id)}">Delete order</button>` : ''}
     </div>
-    ${cap('delete') ? `<div class="danger-zone">
-      <div>
-        <b>Delete this order</b>
-        <p>Its stages, dispatches and files come off the board with it. The audit trail keeps the record that it existed.</p>
-      </div>
-      <button class="btn danger small" data-act="delete-order" data-id="${esc(o.id)}">Delete order</button>
-    </div>` : ''}
   </div>`;
 
   patchHtml(host, html);
@@ -5071,18 +5081,18 @@ function myMailRow() {
         </div>`;
 }
 
-/** Light or dark, on the account rather than in one browser's storage. */
-function myThemeRow() {
-  const cur = (S.themePending || (S.d.me || {}).theme) === 'dark' ? 'dark' : 'light';
-  const btn = (t, label) => `<button type="button" class="seg-btn${cur === t ? ' on' : ''}" data-act="set-theme" data-theme="${t}" aria-pressed="${cur === t}">${label}</button>`;
-  return `
-        <div class="me-theme">
-          <div class="me-mail-txt">
-            <b>Theme</b>
-            <small>${cur === 'dark' ? 'Dark' : 'Light'} here and on any device you sign in on.</small>
-          </div>
-          <div class="seg" role="group" aria-label="Theme">${btn('light', 'Light')}${btn('dark', 'Dark')}</div>
-        </div>`;
+/**
+ * Your own mail switch, in Settings.
+ *
+ * It used to sit on the account card, between the avatar and the buttons, where
+ * it read as a profile field. It is not one: it is a delivery preference, and
+ * delivery lives in Settings — beside the switches for everyone else.
+ */
+function mailPrefCard() {
+  return `<div class="card tight"><div class="card-head">
+      <div class="lead"><span class="head-ico grey">${icon('send')}</span>
+        <div><p class="h-eyebrow">Mail</p><h3>Your briefings</h3></div></div>
+    </div>${myMailRow()}</div>`;
 }
 
 /**
@@ -5137,13 +5147,10 @@ function accountCard() {
           </div>
           <span class="badge blue">${esc(roleLabel(me.role))}</span>
         </div>
-        <div class="inline" style="gap:6px;flex-wrap:wrap">
-          ${me.dept ? `<span class="badge grey">${esc(me.dept)}</span>` : ''}
-          ${buildBadge()}
-          ${Object.entries(S.d.capabilities || {}).filter(([, v]) => v).map(([a]) => `<span class="badge blue">${esc(actionLabel(a))}</span>`).join('') || '<span class="sub-line">View only — ask for the department you work in.</span>'}
+        <div class="me-facts">
+          <div><span>Department</span><b>${esc(me.dept || 'not set')}</b></div>
+          <div><span>First signed in</span><b>${me.first_login_at ? esc(stampLong(me.first_login_at)) : '—'}</b></div>
         </div>
-        ${myMailRow()}
-        ${myThemeRow()}
         <div class="me-actions">
           <button class="btn small" data-act="edit-profile">Edit profile</button>
           <button class="btn ghost small" data-act="change-my-password">Change password</button>
@@ -5207,8 +5214,16 @@ function myAccessCard() {
 }
 
 /** The SOP card: the plan, written out, for everyone who has to follow it. */
-function sopCard() {
-  const s = S.d.settings;
+function sopCard(draft) {
+  // `draft` is what is in the inputs right now. Reading the saved settings here
+  // meant the reference column sat one save behind the form beside it: change 7
+  // to 4 and the card still said 7. The form is the truth until Save.
+  const saved = S.d.settings;
+  const s = {
+    ...saved,
+    dur: { ...saved.dur, ...(draft && draft.dur ? draft.dur : {}) },
+    cap: draft && draft.cap !== undefined ? draft.cap : saved.cap,
+  };
   return `
     <div class="card">
       <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('gear')}</span><div><p class="h-eyebrow">Reference</p><h3>The SOP</h3></div></div></div>
@@ -5236,9 +5251,10 @@ function mySettingsPage() {
   <div class="split">
     <div style="display:grid;gap:14px">
       ${accountCard()}
+      ${mailPrefCard()}
       ${myAccessCard()}
     </div>
-    ${sopCard()}
+    <div data-sop-ref>${sopCard()}</div>
   </div>`;
 }
 
@@ -5396,6 +5412,11 @@ function personLinks(u) {
     out.push(`<a class="prof-link mail" href="mailto:${esc(u.email)}" title="${esc(u.email)}"
       aria-label="Email ${esc(u.name || '')}">${icon('mail')}</a>`);
   }
+  if (u.custom_url) {
+    const href = asLink(u.custom_url, (h) => `https://${h}`);
+    out.push(`<a class="prof-link custom" href="${esc(href)}" target="_blank" rel="noopener noreferrer"
+      title="${esc(href)}" aria-label="${esc(u.custom_label || 'Link')}">${icon('link')}<span>${esc(u.custom_label || 'Link')}</span></a>`);
+  }
   if (u.teams) {
     // A full chat link wins; a work email or a handle opens a chat with them.
     const href = asLink(u.teams, (h) => `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(h)}`);
@@ -5530,6 +5551,42 @@ function popHeart(el) {
 }
 
 /**
+ * The hearts, on the way out.
+ *
+ * They were removed because they stood between the click and the number, and
+ * that is still the rule this follows: the like, the count and the heart's own
+ * state all happen first, synchronously. These are six spans with a CSS
+ * animation and no timers of their own — one frame later, and they are gone.
+ * Nothing here can delay the number; if the browser is busy, the hearts are the
+ * thing that gets dropped, which is the right way round.
+ */
+function burstHearts(el) {
+  if (!el || typeof el.appendChild !== 'function') return;
+  // Respect the one preference that means "do not move things at me".
+  try {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  } catch { /* no media query support: the hearts are harmless */ }
+  const layer = el.querySelector('.heart-burst') || document.createElement('span');
+  layer.className = 'heart-burst';
+  if (!layer.parentNode) el.appendChild(layer);
+  for (let i = 0; i < 6; i += 1) {
+    const h = document.createElement('i');
+    // A spread, not a fountain: two on the left, two on the right, two up.
+    const dx = (i % 2 ? 1 : -1) * (14 + Math.random() * 26);
+    const lift = 34 + Math.random() * 26;
+    h.style.setProperty('--dx', `${Math.round(dx)}px`);
+    h.style.setProperty('--dy', `${Math.round(-lift)}px`);
+    h.style.animationDelay = `${i * 22}ms`;
+    h.textContent = '❤';
+    h.addEventListener('animationend', () => h.remove(), { once: true });
+    layer.appendChild(h);
+  }
+  // A second click while the first burst is alive reuses the layer instead of
+  // stacking dozens of spans on the button.
+  setTimeout(() => { if (!layer.childElementCount) layer.remove(); }, 1400);
+}
+
+/**
  * The form behind the pencil, and behind Settings → Edit profile.
  *
  * One dialog, two audiences: you editing yourself, or an admin editing somebody
@@ -5587,6 +5644,10 @@ function editPersonModal(u) {
           <input name="linkedin" value="${esc(u.linkedin || '')}" maxlength="200" placeholder="in/handle or a profile link" /></label>
         <label class="field"><span>Microsoft Teams</span>
           <input name="teams" value="${esc(u.teams || '')}" maxlength="200" placeholder="Work email, handle, or chat link" /></label>
+        <label class="field"><span>Your own link — label</span>
+          <input name="custom_label" value="${esc(u.custom_label || '')}" maxlength="40" placeholder="Portfolio, drawing folder, shop page" /></label>
+        <label class="field"><span>…and where it goes</span>
+          <input name="custom_url" value="${esc(u.custom_url || '')}" maxlength="300" placeholder="arssolartech.in/portfolio" /></label>
       </div>
       <p class="sub-line" style="margin-top:10px">
         A handle or a full link both work — the card builds the right link itself.
@@ -5595,8 +5656,14 @@ function editPersonModal(u) {
     submit: 'Save profile',
     async onSubmit(data) {
       const body = {};
-      for (const k of ['name', 'phone', 'instagram', 'linkedin', 'teams']) {
+      for (const k of ['name', 'phone', 'instagram', 'linkedin', 'teams', 'custom_label', 'custom_url']) {
         body[k] = String(data[k] ?? '').trim();
+      }
+      if (!body.custom_label && !body.custom_url) {
+        body.custom_label = '';
+        body.custom_url = '';
+      } else if (!body.custom_label || !body.custom_url) {
+        throw new Error('A link needs both a label and an address');
       }
       if (!body.name) throw new Error('A person needs a name');
       if (canManage && !isMe) body.email = String(data.email || '').trim();
@@ -5852,7 +5919,7 @@ function viewSettings() {
       </div>` : `<p class="sub-line">Only an admin can change settings.</p>`}
     </div>
 
-        ${sopCard()}
+        <div data-sop-ref>${sopCard()}</div>
   </div>
   `)}
 
@@ -5878,6 +5945,7 @@ function viewSettings() {
   `)}
 
   ${panel('mail', `
+  ${mailPrefCard()}
     ${mailDispatchCard(s, nfy, canEdit, tzNow, channels)}
   <div class="card" style="margin-top:14px">
     <div class="card-head">
@@ -7015,12 +7083,12 @@ const ACTIONS = {
     modal({
       title: 'Remove this file from the order',
       sub: keeps
-        ? 'The file stays in the Drive archive — only the CRM entry is removed.'
-        : 'This removes the CRM entry. Type your password to confirm.',
+        ? 'The file stays in the Drive archive — only the CRM entry is removed. Enter your login password.'
+        : 'This removes the CRM entry. Enter your login password to confirm.',
       submit: 'Remove file',
       body: `<label class="field"><span>Your password</span>
         <input type="password" name="password" autocomplete="current-password" required />
-        <small class="sub-line">${keeps ? 'The archived copy is never deleted — it is the record of what was received.' : 'Only you or an admin can remove a file.'}</small>
+        <small class="sub-line">${keeps ? 'The archived copy is never deleted — it is the record of what was received. Enter your login password to remove the CRM entry.' : 'Enter your login password. Only the person who uploaded it, or an admin, can remove it.'}</small>
       </label>`,
       onSubmit: async (data) => {
         const res = await apiWithDelta('/api/attachments/' + encodeURIComponent(id), 'DELETE', { password: data.password });
@@ -7770,8 +7838,12 @@ const ACTIONS = {
     try {
       const res = await api('/api/orders/' + encodeURIComponent(orderId) + '/qc', 'PUT', {
         items: S.qc.items.map((r) => ({ item: r.item, result: r.result, note: r.note || '' })),
+        note: S.qc.note || '',
       });
-      if (S.qc.orderId === orderId) S.qc.items = res.items || S.qc.items;
+      if (S.qc.orderId === orderId) {
+        S.qc.items = res.items || S.qc.items;
+        if (typeof res.note === 'string') S.qc.note = res.note;
+      }
       paintQc(orderId);
     } catch (e) {
       S.qc.items = before;
@@ -7805,6 +7877,9 @@ const ACTIONS = {
     el.dataset.likes = String(after);
     if (count) setLikeCount(count, after);
     popHeart(el);
+    // Only when turning it on. Hearts for un-liking would be a celebration of
+    // taking something back.
+    if (nowOn && !wasOn) burstHearts(el);
 
     // One request per person at a time, in order: a fast double click must not
     // race two toggles and land on whichever the server answers last.
@@ -7853,12 +7928,6 @@ const ACTIONS = {
   },
   // Your own account: the two things the app never let a person do.
   'edit-profile': () => profileModal(),
-  'set-theme': (el) => {
-    const t = el.dataset.theme === 'dark' ? 'dark' : 'light';
-    applyTheme(t);
-    saveTheme(t);
-    render();
-  },
   // Photo picking inside the profile dialog. The file input is hidden and the
   // button presses it, because a naked file input is the ugliest control on the
   // web; the actual upload happens on Save, like every other field.
@@ -7965,30 +8034,28 @@ document.addEventListener('click', (ev) => {
 });
 
 document.addEventListener('change', async (ev) => {
-  // A note on a QC line is written when the field is left, not on every key:
-  // one save per note, and the words are only read when they are finished.
-  const note = ev.target.closest && ev.target.closest('[data-qc-note]');
-  if (note) {
-    const item = note.dataset.qcNote;
-    const card = note.closest('[data-qc-body]');
+  // The inspection's one note is written when the field is left, like any other
+  // text on this screen: one save per note, and only when the words are done.
+  const sheetNote = ev.target.closest && ev.target.closest('[data-qc-sheet-note]');
+  if (sheetNote) {
+    const card = sheetNote.closest('[data-qc-body]');
     const orderId = card && card.dataset.qcBody;
     if (!orderId || S.qc.orderId !== orderId) return;
-    const row = (S.qc.items || []).find((r) => r.item === item);
-    const text = String(note.value || '').trim().slice(0, 300);
-    if (!row && !text) return;
-    if (row && String(row.note || '') === text) return;
-    const before = (S.qc.items || []).map((r) => ({ ...r }));
-    if (row) row.note = text;
-    else if (text) S.qc.items = [...S.qc.items, { item, result: 'fail', note: text }];
+    const text = String(sheetNote.value || '').trim().slice(0, 500);
+    if (String(S.qc.note || '') === text) return;
+    const before = S.qc.note || '';
+    S.qc.note = text;
     try {
       const res = await api('/api/orders/' + encodeURIComponent(orderId) + '/qc', 'PUT', {
-        items: S.qc.items.map((r) => ({ item: r.item, result: r.result, note: r.note || '' })),
+        items: (S.qc.items || []).map((r) => ({ item: r.item, result: r.result, note: r.note || '' })),
+        note: text,
       });
-      if (S.qc.orderId === orderId) S.qc.items = res.items || S.qc.items;
-      paintQc(orderId);
+      if (S.qc.orderId === orderId) {
+        S.qc.items = res.items || S.qc.items;
+        if (typeof res.note === 'string') S.qc.note = res.note;
+      }
     } catch (e) {
-      S.qc.items = before;
-      paintQc(orderId);
+      S.qc.note = before;
       toast(e.message || 'That note did not save', 'err');
     }
     return;
@@ -8175,6 +8242,29 @@ document.addEventListener('change', (ev) => {
   if (t.getAttribute && t.getAttribute('data-notify') === 'urgent') {
     const pill = document.querySelector('.pill-ai');
     if (pill) pill.textContent = t.checked ? 'AI Enabled' : 'Off';
+  }
+});
+
+/**
+ * Settings → the SOP column reads the numbers as they are typed.
+ *
+ * It used to read the saved settings, so the reference sat one Save behind the
+ * form: type 4 into Material procurement and the column beside it still said 7.
+ * A reference that lags the input is worse than no reference — people stop
+ * trusting it and go back to the spreadsheet.
+ */
+document.addEventListener('input', (ev) => {
+  const field = ev.target.closest('[data-set]');
+  const host = document.querySelector('[data-sop-ref]');
+  if (field && host) {
+    const dur = {};
+    for (const i of document.querySelectorAll('[data-set^="dur_"]')) {
+      const n = Number(i.value);
+      if (Number.isFinite(n)) dur[i.dataset.set.slice(4)] = n;
+    }
+    const capEl = document.querySelector('[data-set="cap"]');
+    const cap = capEl && Number.isFinite(Number(capEl.value)) ? Number(capEl.value) : undefined;
+    host.innerHTML = sopCard({ dur, cap });
   }
 });
 

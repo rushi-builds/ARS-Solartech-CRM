@@ -105,27 +105,21 @@ console.log('\nan account that never chose opens light');
   ok(window.document.querySelector('#themeBtn').dataset.glyph === 'sun', 'the button offers dark');
 }
 
-console.log('\nthe account card has the switch, and it saves');
+console.log('\none control, in the top bar, and none on the profile card');
 {
-  const { window, sent } = await buildPage({ ...USER, theme: 'light' });
+  const { window } = await buildPage({ ...USER, theme: 'light' });
   await wait(200);
   await go(window, '#/settings');
   const doc = window.document;
-  const row = doc.querySelector('.me-theme');
-  ok(!!row, 'the account card carries a theme row');
-  const light = doc.querySelector('[data-act="set-theme"][data-theme="light"]');
-  const dark = doc.querySelector('[data-act="set-theme"][data-theme="dark"]');
-  ok(!!light && !!dark, 'with Light and Dark');
-  ok(light.classList.contains('on'), 'and the current one marked');
-  ok(!dark.classList.contains('on'), 'the other not');
-
-  dark.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  // It was on the account card as well, next to a mail switch, which read as if
+  // the palette were a profile field. The top bar is where a person looks for it.
+  ok(!doc.querySelector('.me-theme'), 'the account card no longer carries a theme row');
+  ok(!doc.querySelector('[data-act="set-theme"]'), 'nor a second set of Light / Dark buttons');
+  const btn = doc.querySelector('#themeBtn');
+  ok(!!btn, 'the top bar still has the one switch');
+  btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(300);
-  ok(doc.documentElement.getAttribute('data-theme') === 'dark', 'pressing Dark changes the page at once');
-  const patch = sent.find((r) => r.url.includes('/api/me'));
-  ok(patch && patch.body.theme === 'dark', 'and saves it on the account', JSON.stringify(patch && patch.body));
-  ok(doc.querySelector('[data-act="set-theme"][data-theme="dark"]').classList.contains('on'), 'the mark moves to Dark');
-  ok(doc.querySelector('[data-act="set-theme"][data-theme="light"]').classList.contains('on') === false, 'and leaves Light');
+  ok(doc.documentElement.getAttribute('data-theme') === 'dark', 'and it still changes the page');
 }
 
 console.log('\nthe top-bar button writes the same place');
@@ -146,17 +140,13 @@ console.log('\nthe top-bar button writes the same place');
   ok(back && back.body.theme === 'light', 'and that is stored as well', JSON.stringify(back && back.body));
 }
 
-console.log('\npressing the option you are already on sends nothing');
+console.log('\na dark account opens dark, and the button offers light');
 {
-  const { window, sent } = await buildPage({ ...USER, theme: 'dark' });
+  const { window } = await buildPage({ ...USER, theme: 'dark' });
   await wait(200);
-  await go(window, '#/settings');
   const doc = window.document;
-  const before = sent.length;
-  doc.querySelector('[data-act="set-theme"][data-theme="dark"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  await wait(250);
-  ok(doc.documentElement.getAttribute('data-theme') === 'dark', 'the page stays dark');
-  ok(sent.length === before, 'and no write is sent for a value the account already holds', `${sent.length - before} request(s)`);
+  ok(doc.documentElement.getAttribute('data-theme') === 'dark', 'the palette is dark');
+  ok(doc.querySelector('#themeBtn').dataset.glyph === 'moon', 'and the button offers the other way');
 }
 
 if (fails.length) {

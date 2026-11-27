@@ -196,6 +196,15 @@ export const ALTERS: string[] = [
     PRIMARY KEY (order_id, item)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_qc_checks_order ON qc_checks(order_id)`,
+  // One note for the whole inspection instead of a note on every line: twelve
+  // boxes to fill is a form, and a form gets filled in with dashes. What a shop
+  // actually needs is the one sentence the inspector would say out loud.
+  `ALTER TABLE orders ADD COLUMN qc_note TEXT`,
+  // A person's own link — a portfolio, a shop page, a folder of drawings. Label
+  // and URL, because "https://…" on a card tells nobody what is on the other
+  // side of it.
+  `ALTER TABLE users ADD COLUMN custom_label TEXT`,
+  `ALTER TABLE users ADD COLUMN custom_url TEXT`,
   `CREATE TABLE IF NOT EXISTS notifications (
     id TEXT PRIMARY KEY, at TEXT NOT NULL, channel TEXT NOT NULL, target TEXT,
     title TEXT, body TEXT, status TEXT NOT NULL DEFAULT 'queued', error TEXT,
@@ -426,7 +435,7 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
