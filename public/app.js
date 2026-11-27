@@ -2598,12 +2598,13 @@ function openDrawer(id, silent) {
     </div>
 
     <div class="card tight" style="margin-bottom:14px">
-      <div class="card-head" style="margin-bottom:10px">
+      <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('note')}</span>
           <div><p class="h-eyebrow">Conversation</p><h3>Notes &amp; updates</h3></div></div>
-        <span class="hint" data-notes-count="${esc(o.id)}">${S.notes.orderId === o.id && S.notes.rows ? S.notes.rows.length : ''}</span>
+        <span class="count-pill" data-notes-count="${esc(o.id)}">${S.notes.orderId === o.id && S.notes.rows ? S.notes.rows.length || '' : ''}</span>
       </div>
       <div class="note-compose">
+        ${avatarFor(S.d.me || {}, 'avatar')}
         <textarea data-note-input="${esc(o.id)}" rows="2" placeholder="Add a note for the team — a phone call, a delay reason, a decision…"></textarea>
         <button class="btn primary small" data-act="add-note" data-id="${esc(o.id)}">Post</button>
       </div>
@@ -2655,52 +2656,80 @@ function openDrawer(id, silent) {
       </div>
     </div>
 
-    <div class="card-head" style="margin-bottom:10px">
-      <h3>Stages</h3>
-      ${o.live.daysOverdue > 0
-        ? `<span class="badge amber">${o.live.daysOverdue} day(s) overdue at ${esc(o.live.stage)}</span>`
-        : `<span class="badge green">On schedule</span>`}
-    </div>
-    <div class="stage-wrap">
-      ${stageHeadHtml()}
-      <div class="stage-list">
-        ${stages.map((m) => stageRowHtml(o, m, plan)).join('')}
+    <div class="card tight" style="margin-bottom:14px;padding-bottom:6px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('check')}</span>
+          <div><p class="h-eyebrow">Progress</p><h3>Stages</h3></div></div>
+        ${o.live.daysOverdue > 0
+          ? `<span class="badge amber">${o.live.daysOverdue} day(s) overdue at ${esc(o.live.stage)}</span>`
+          : `<span class="badge green">On schedule</span>`}
+      </div>
+      <div class="stage-wrap">
+        ${stageHeadHtml()}
+        <div class="stage-list">
+          ${stages.map((m) => stageRowHtml(o, m, plan)).join('')}
+        </div>
       </div>
     </div>
 
-    <div class="card-head" style="margin:22px 0 10px">
-      <h3>Dispatches</h3>
-      <button class="btn small" data-act="new-dispatch" data-order="${esc(o.id)}" ${cap('disp') ? '' : 'disabled'}>+ Add</button>
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('truck')}</span>
+          <div><p class="h-eyebrow">Logistics</p><h3>Dispatches</h3></div></div>
+        <div class="inline">
+          ${disp.length ? `<span class="count-pill">${disp.length}</span>` : ''}
+          <button class="btn small" data-act="new-dispatch" data-order="${esc(o.id)}" ${cap('disp') ? '' : 'disabled'}>+ Add</button>
+        </div>
+      </div>
+      ${disp.length ? `<div class="disp-list">${disp.map((x) => `
+        <div class="disp-row">
+          <span class="disp-batch mono">${esc(x.batch || '—')}</span>
+          <span class="disp-main">
+            <b>${n1(x.qty)} MT</b>
+            <small>${x.adate ? fmt(x.adate) : 'not dispatched yet'}${x.invoice ? ' · Inv ' + esc(x.invoice) : ''}${x.vehicle ? ' · ' + esc(x.vehicle) : ''}</small>
+          </span>
+          ${cap('delete') ? `<button class="icon-btn" data-act="del-dispatch" data-id="${esc(x.id)}" title="Delete this dispatch">×</button>` : ''}
+        </div>`).join('')}</div>`
+        : `<div class="empty" style="padding:22px 12px 18px">
+             ${icon('truck')}
+             <div>No dispatch recorded yet.</div>
+             ${cap('disp') ? `<button class="btn ghost small" data-act="new-dispatch" data-order="${esc(o.id)}" style="margin-top:10px">+ Add the first one</button>` : ''}
+           </div>`}
     </div>
-    ${disp.length ? `
-      <div class="table-wrap"><table>
-        <thead><tr><th>Batch</th><th class="num">MT</th><th>Actual</th><th>Invoice</th><th>Vehicle</th><th></th></tr></thead>
-        <tbody>${disp.map((x) => `
-          <tr>
-            <td>${esc(x.batch || '—')}</td>
-            <td class="num">${n1(x.qty)}</td>
-            <td>${fmt(x.adate)}</td>
-            <td>${esc(x.invoice || '—')}</td>
-            <td>${esc(x.vehicle || '—')}</td>
-            <td class="num">${cap('delete') ? `<button class="icon-btn" data-act="del-dispatch" data-id="${esc(x.id)}" title="Delete">×</button>` : ''}</td>
-          </tr>`).join('')}</tbody>
-      </table></div>` : `<div class="empty">No dispatch recorded yet.</div>`}
 
     ${o.remarks ? `<div class="card tight" style="margin-top:14px"><div class="k" style="font-size:10.5px;text-transform:uppercase;letter-spacing:.9px;color:var(--dim);font-weight:700">Remarks</div><p style="margin-top:6px;font-size:13px;color:#c9d2e4;line-height:1.55">${esc(o.remarks)}</p></div>` : ''}
 
-    <div class="card-head" style="margin:22px 0 10px"><h3>Overrides used</h3></div>
-    <div class="kv" style="grid-template-columns:repeat(3,1fr)">
-      <div><div class="k">Design days</div><div class="v">${o.o_des ?? S.d.settings.dur.des}</div></div>
-      <div><div class="k">Procurement days</div><div class="v">${o.o_pro ?? S.d.settings.dur.pro}</div></div>
-      <div><div class="k">Production days</div><div class="v">${o.o_prd ?? (plan ? plan.prodDays : '—')}</div></div>
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('gear')}</span>
+          <div><p class="h-eyebrow">Planning</p><h3>Overrides used</h3></div></div>
+        <span class="hint">the rest come from Settings</span>
+      </div>
+      <div class="ov-grid">
+        ${[
+          ['Design days', o.o_des, S.d.settings.dur.des],
+          ['Procurement days', o.o_pro, S.d.settings.dur.pro],
+          ['Production days', o.o_prd, plan ? plan.prodDays : null],
+        ].map(([label, own, fallback]) => `
+          <div class="ov-tile${own === null || own === undefined ? ' is-auto' : ''}">
+            <span class="ov-k">${esc(label)}</span>
+            <b class="ov-v">${esc(String(own ?? fallback ?? '—'))}<small>days</small></b>
+            <span class="ov-flag">${own === null || own === undefined ? 'from Settings' : 'override'}</span>
+          </div>`).join('')}
+      </div>
     </div>
 
-    <div class="form-actions" style="margin-top:22px">
-      ${cap('delete') ? `<button class="btn danger small" data-act="delete-order" data-id="${esc(o.id)}">Delete order</button>` : ''}
-      <span style="flex:1"></span>
+    <div class="drawer-foot">
       <button class="btn ghost small" data-act="close-drawer">Close</button>
       ${cap('order') ? `<button class="btn primary small" data-act="edit-order" data-id="${esc(o.id)}">Edit order</button>` : ''}
     </div>
+    ${cap('delete') ? `<div class="danger-zone">
+      <div>
+        <b>Delete this order</b>
+        <p>Its stages, dispatches and files come off the board with it. The audit trail keeps the record that it existed.</p>
+      </div>
+      <button class="btn danger small" data-act="delete-order" data-id="${esc(o.id)}">Delete order</button>
+    </div>` : ''}
   </div>`;
 
   patchHtml(host, html);
@@ -2716,19 +2745,27 @@ function openDrawer(id, silent) {
 function notesHtml(orderId) {
   if (S.notes.orderId !== orderId) {
     if (!S.notes.loading) loadNotes(orderId);
-    return '<div class="empty" style="padding:14px">Loading notes…</div>';
+    return '<div class="empty" style="padding:16px">Loading notes…</div>';
   }
   const rows = S.notes.rows || [];
-  if (!rows.length) return '<div class="empty" style="padding:14px">Nothing said yet. The first note starts the thread.</div>';
+  if (!rows.length) {
+    return `<div class="empty" style="padding:22px 12px">
+      <div class="empty-ico">${icon('note')}</div>
+      <div>Nothing said yet — the first note starts the thread.</div>
+    </div>`;
+  }
   return `<div class="note-list">${rows.map((n) => `
-    <div class="note-row">
-      <span class="team-ava small">${esc(initials(n.author_name, ''))}</span>
+    <div class="note-card">
+      <span class="note-ava">${esc(initials(n.author_name, ''))}</span>
       <div class="note-body">
-        <span class="note-meta"><b>${esc(n.author_name || 'Someone')}</b> · ${esc(String(n.created_at).slice(0, 16).replace('T', ' '))}
-          ${n.kind === 'update' ? '<span class="tl-badge">update</span>' : ''}</span>
+        <div class="note-head">
+          <b>${esc(n.author_name || 'Someone')}</b>
+          <span title="${esc(String(n.created_at).slice(0, 16).replace('T', ' '))}">${esc(relTime(n.created_at))}</span>
+          ${n.kind === 'update' ? '<span class="note-kind">update</span>' : ''}
+        </div>
         <p>${esc(n.body)}</p>
       </div>
-      ${cap('delete') ? `<button class="icon-btn" data-act="del-note" data-id="${esc(n.order_id)}" data-note="${esc(n.id)}" title="Delete note">×</button>` : ''}
+      ${cap('delete') ? `<button class="note-x" data-act="del-note" data-id="${esc(n.order_id)}" data-note="${esc(n.id)}" title="Delete this note" aria-label="Delete note">×</button>` : ''}
     </div>`).join('')}</div>`;
 }
 
