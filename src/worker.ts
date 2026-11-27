@@ -3854,6 +3854,10 @@ app.get('/api/sessions', async (c) => {
       last_seen: r.last_seen,
       expires_at: r.expires_at,
       current: current.startsWith(r.id),
+      // The account this device belongs to. Without it the devices screen could
+      // print a name but never group two tabs of one person, and the live panel
+      // had nothing to join presence onto.
+      sub: r.sub,
       user: caps.users && r.email ? { email: r.email, name: r.name } : undefined,
     })),
     scope: caps.users ? 'all' : 'own',
@@ -3882,6 +3886,31 @@ app.post('/api/sessions/revoke-others', async (c) => {
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'session', me.sub, 'revoke_others',
     `${me.name || me.email} signed out of ${n} other device${n === 1 ? '' : 's'}`);
   return c.json({ ok: true, revoked: n });
+});
+
+// ---------------------------------------------------------------- who is on
+/**
+ * Who has a tab open right now.
+ *
+ * The socket already broadcasts this to every tab, so this endpoint is not how
+ * the panel normally updates — it is the answer for a screen that is open when
+ * the socket is not (a laptop that just woke, a proxy eating upgrades) and for
+ * the Refresh button, which must not have to wait for a heartbeat to say
+ * something true. A Durable Object that is asleep costs one wake; if it cannot
+ * be reached, an empty list is honest — the sockets on every tab still are.
+ */
+app.get('/api/presence', async (c) => {
+  if (!c.env.LIVE) return c.json({ here: [], live: false });
+  try {
+    const target = c.env.LIVE.get(c.env.LIVE.idFromName('workspace'));
+    const res = await target.fetch('https://live.internal/presence', {
+      signal: AbortSignal.timeout(3000),
+    });
+    const body = (await res.json()) as { here?: unknown[] };
+    return c.json({ here: Array.isArray(body.here) ? body.here : [], live: true });
+  } catch {
+    return c.json({ here: [], live: false });
+  }
 });
 
 // ---------------------------------------------------------------- activity

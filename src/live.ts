@@ -17,7 +17,7 @@
  *
  * The protocol is deliberately tiny, because every message is billed:
  *
- *   client → {t:'ping', sub, orderId, stage}   presence heartbeat (rare)
+ *   client → {t:'ping', sub, orderId, stage, view}   presence heartbeat (rare)
  *   server → {t:'hello', sub}                  who this socket belongs to
  *   server → {t:'sync', rev, seq, sub}         something changed, go fetch it
  *   server → {t:'presence', here:[…]}          who is on which record
@@ -47,6 +47,12 @@ interface Attachment {
   /** Unvalidated client-supplied hint; only ever used as a grouping key. */
   orderId?: string;
   stage?: string;
+  /**
+   * The screen this tab has open ("orders", "dashboard", "settings"). A label,
+   * never a permission: the devices screen shows it so an admin can see what a
+   * quiet tab is doing, and an unknown value is shown as typed.
+   */
+  view?: string;
   /** Epoch ms, refreshed by each heartbeat. */
   at: number;
 }
@@ -56,6 +62,7 @@ interface PresenceEntry {
   name: string;
   orderId?: string;
   stage?: string;
+  view?: string;
   at: number;
 }
 
@@ -144,6 +151,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> {
         at: Date.now(),
         orderId: typeof msg.orderId === 'string' ? msg.orderId.slice(0, 60) : current.orderId,
         stage: typeof msg.stage === 'string' ? msg.stage.slice(0, 20) : current.stage,
+        view: typeof msg.view === 'string' ? msg.view.slice(0, 20) : current.view,
       };
       // Persisted with the socket, so presence survives hibernation without a
       // table and without a read on wake.
@@ -195,7 +203,10 @@ export class LiveDurableObject extends DurableObject<LiveEnv> {
       const prev = bySub.get(a.sub);
       // Keep the newest heartbeat for each person.
       if (!prev || Number(a.at) > prev.at) {
-        bySub.set(a.sub, { sub: a.sub, name: a.name || '', orderId: a.orderId, stage: a.stage, at: Number(a.at) });
+        bySub.set(a.sub, {
+          sub: a.sub, name: a.name || '', orderId: a.orderId, stage: a.stage,
+          view: a.view, at: Number(a.at),
+        });
       }
     }
     // Presence is a social cue, not a permission: a name and a record id, never
