@@ -99,6 +99,9 @@ jobs:
       # "QC done" used to be one click and nothing you could look at afterwards.
       - name: Smoke-test the QC inspection sheet
         run: npm run smoke:qc
+      # The one screen that is a piece of paper: it has to print as one.
+      - name: Smoke-test the dispatch kit
+        run: npm run smoke:kit
       # Handoffs and files sent back were painted blue — the colour of "nothing
       # to do here" — for the two alerts that most need a person.
       - name: Smoke-test what the bell's colours claim

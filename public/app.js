@@ -883,6 +883,7 @@ const VIEWS = {
   sessions: { title: 'Sessions & devices', sub: 'Where this workspace is signed in, and how to sign it out', icon: 'shield' },
   customers: { title: 'Customers', sub: 'The customer master behind every order', icon: 'building' },
   analytics: { title: 'Analytics', sub: 'Throughput, department cycle times and delivery performance', icon: 'chart' },
+  kit: { title: 'Dispatch kit', sub: 'The paperwork for one lorry load', icon: 'truck' },
 };
 
 /* ── API ───────────────────────────────────────────────────── */
@@ -1605,6 +1606,7 @@ function render() {
     sessions: viewSessions,
     customers: viewCustomers,
     analytics: viewAnalytics,
+    kit: viewKit,
   })[S.view]();
   const viewEl = $('#view');
   // The view used to be torn down and rebuilt with a staggered "rise" animation
@@ -1640,6 +1642,9 @@ function render() {
     patchHtml(viewEl, html);
   }
   viewEl.dataset.view = S.view;
+  // The kit is a document rather than a screen: the shell hides the nav, the
+  // topbar and the page furniture for it, so what prints is the sheet.
+  document.body.dataset.view = S.view;
   if (changedView) {
     viewEl.classList.remove('enter');
     void viewEl.offsetWidth;
@@ -1883,6 +1888,123 @@ function ragBadge(rag) {
   const cls = rag === 'RED' ? 'red' : rag === 'AMBER' ? 'amber' : rag === 'GREEN' ? 'green' : 'grey';
   const label = ({ RED: 'Late', AMBER: 'At risk', GREEN: 'On track', CLOSED: 'Closed', 'NOT PLANNED': 'Not planned' })[rag] || rag;
   return `<span class="badge ${cls}">${esc(label)}</span>`;
+}
+
+/* ── the dispatch kit ────────────────────────────────────────────
+ *
+ * The paperwork that leaves with a lorry: what is in it, what the numbers are,
+ * where it is going and who signed for it at each step. It is a document, so it
+ * is drawn as one — white sheet, black type, four signature boxes — and it
+ * prints to A4 from the browser rather than being assembled as a PDF on the
+ * server: no dependency, no second copy of the same layout to keep in step, and
+ * the person can still print it from the plant's laptop with no internet.
+ *
+ * It also refuses to flatter itself. If QC has not been cleared, the sheet says
+ * so in the stage list instead of showing a clean document.
+ */
+function viewKit() {
+  const kit = S.kit || {};
+  const o = (S.d.orders || []).find((x) => x.id === kit.orderId);
+  const d = (S.d.dispatches || []).find((x) => x.id === kit.dispatchId);
+  if (!o || !d) {
+    return `<div class="empty" style="padding:60px 12px">
+      That dispatch is not on this workspace any more.
+      <div style="margin-top:12px"><a class="btn ghost small" href="#/orders">Back to orders</a></div>
+    </div>`;
+  }
+  const stages = (S.d.meta.stages || []);
+  const qcDone = o.a && o.a.qc;
+  const pendingStages = stages.filter((m) => !(o.a && o.a[m.key]) && m.key !== 'sal');
+  const line = (label, value) =>
+    `<div class="kit-line"><span>${esc(label)}</span><b>${value}</b></div>`;
+  const paper = (label, value) =>
+    `<tr><th>${esc(label)}</th><td>${value ? esc(String(value)) : '<i>not recorded</i>'}</td></tr>`;
+
+  const docNo = `KIT/${esc(o.id)}/${esc(String(d.batch || 'B-1').replace(/[^A-Za-z0-9-]/g, '').toUpperCase())}`;
+  const stageRows = stages.map((m) => {
+    const at = o.a && o.a[m.key];
+    return `<li class="${at ? 'done' : ''}">
+      <span class="kit-dot"></span>
+      <span>${esc(m.label || m.key)}</span>
+      <b>${at ? fmt(String(at).slice(0, 10)) : 'pending'}</b></li>`;
+  }).join('');
+
+  return `<div class="kit">
+    <div class="kit-bar">
+      <a class="btn ghost small" href="#/orders" data-act="kit-back" data-id="${esc(o.id)}">← Back to the order</a>
+      <span class="hint">A4 · print, or save as PDF from the print dialog</span>
+      <button class="btn primary small" data-act="kit-print">Print</button>
+    </div>
+
+    <div class="kit-sheet">
+      <header class="kit-head">
+        <div class="kit-brand">
+          <span class="kit-mark">ARS</span>
+          <div><b>ARS Solartech</b><small>Solar mounting structures</small></div>
+        </div>
+        <div class="kit-title">
+          <h1>Dispatch note</h1>
+          <p>Packing list &amp; delivery challan</p>
+          <span class="kit-no">${docNo}</span>
+        </div>
+      </header>
+
+      <div class="kit-strip">
+        <div><span>Order</span><b>${esc(o.id)}</b></div>
+        <div><span>Batch</span><b>${esc(d.batch || 'B-1')}</b></div>
+        <div><span>Quantity</span><b>${n1(d.qty)} MT</b></div>
+        <div><span>Dispatched</span><b>${fmt(d.adate || d.pdate)}</b></div>
+      </div>
+
+      <section class="kit-two">
+        <div>
+          <h2>Deliver to</h2>
+          ${line('Customer', esc(o.customer || '—'))}
+          ${line('Project / site', esc(o.project || '—'))}
+          ${line('Structure', esc(o.structure_type || '—'))}
+          ${line('Customer due', fmt(o.due_date))}
+        </div>
+        <div>
+          <h2>Consignment</h2>
+          ${line('Vehicle', esc(d.vehicle || '—'))}
+          ${line('Transporter', esc(d.transporter || '—'))}
+          ${line('Planned', fmt(d.pdate))}
+          ${line('Actual', fmt(d.adate))}
+        </div>
+      </section>
+
+      <section>
+        <h2>Paperwork</h2>
+        <table class="kit-table"><tbody>
+          ${paper('Invoice number', d.invoice)}
+          ${paper('E-way bill', d.eway)}
+          ${paper('LR / docket', d.lr)}
+          ${paper('QC reference', d.qc_ref)}
+        </tbody></table>
+      </section>
+
+      <section>
+        <h2>Order status at dispatch</h2>
+        <ul class="kit-stages">${stageRows}</ul>
+        ${!qcDone && pendingStages.some((m) => m.key === 'qc')
+          ? '<p class="kit-flag">QC has not been cleared on this order. Do not load until the inspection is signed off.</p>'
+          : ''}
+        ${d.remarks ? `<p class="kit-note"><b>Remarks</b> ${esc(d.remarks)}</p>` : ''}
+      </section>
+
+      <section class="kit-sign">
+        <div><span>Prepared by</span><i></i><small>name &amp; date</small></div>
+        <div><span>QC cleared by</span><i></i><small>name &amp; date</small></div>
+        <div><span>Loaded by</span><i></i><small>name &amp; date</small></div>
+        <div><span>Received by</span><i></i><small>customer, stamp &amp; date</small></div>
+      </section>
+
+      <footer class="kit-foot">
+        Generated from ARS OMS on ${esc(stampLong(new Date().toISOString()))} · ${esc(o.id)} · ${esc(String(d.id))}
+        <br />Figures are the ones on the order at the moment this sheet was printed.
+      </footer>
+    </div>
+  </div>`;
 }
 
 /* ── dashboard ─────────────────────────────────────────────── */
@@ -2930,6 +3052,8 @@ function openDrawer(id, silent) {
             <small>${x.adate ? fmt(x.adate) : 'not dispatched yet'}${x.vehicle ? ' · ' + esc(x.vehicle) : ''}${x.transporter ? ' · ' + esc(x.transporter) : ''}</small>
             ${dispPapers(x)}
           </span>
+          <a class="btn ghost small" href="#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(x.id)}"
+            title="Dispatch note, packing list and signatures — printable">Kit</a>
           ${cap('delete') ? `<button class="icon-btn" data-act="del-dispatch" data-id="${esc(x.id)}" title="Delete this dispatch">×</button>` : ''}
         </div>`).join('')}</div>`
         : `<div class="empty" style="padding:22px 12px 18px">
@@ -7638,6 +7762,14 @@ const ACTIONS = {
       toast(e.message || 'That line did not save', 'err');
     }
   },
+  'kit-print': () => window.print(),
+  // Back to the record, not to the top of the orders list: the person came from
+  // one order's drawer and that is where they were working.
+  'kit-back': (el) => {
+    S.open = el.dataset.id || null;
+    location.hash = '#/orders';
+    if (S.open) setTimeout(() => { try { openDrawer(S.open); } catch { /* the drawer can wait for a click */ } }, 0);
+  },
   'like-person': (el) => {
     // Instant, then honest. The heart fills and the count moves on the click —
     // waiting for a round trip before showing anything is what made a like feel
@@ -8179,7 +8311,13 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function routeFromHash() {
-  const h = (location.hash || '').replace(/^#\/?/, '').replace(/\/.*$/, '');
+  const segs = (location.hash || '').replace(/^#\/?/, '').split('/');
+  const h = segs[0];
+  // The kit is a document, not a page: it carries which order and which lorry
+  // load it is for, and it is reachable only by opening it from a dispatch.
+  S.kit = h === 'kit'
+    ? { orderId: decodeURIComponent(segs[1] || ''), dispatchId: decodeURIComponent(segs[2] || '') }
+    : null;
   const want = VIEWS[h] ? h : 'dashboard';
   if (want === 'activity' && S.d && !canSeeActivity()) {
     S.view = 'dashboard';

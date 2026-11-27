@@ -2652,3 +2652,105 @@ kbd {
   .qc-btn { padding: 5px 12px; font-size: 11px; }
   .qc-list { max-height: none; }
 }
+
+/* ── the dispatch kit ────────────────────────────────────────────────
+   A white sheet in a dark app, deliberately: this is the piece of paper that
+   goes into the lorry, and it has to look the same on the plant's printer as it
+   does on the screen. Everything below is in the document's own colours rather
+   than the palette, so a dark-theme user does not print a black page. */
+body[data-view="kit"] .sidebar,
+body[data-view="kit"] .topbar,
+body[data-view="kit"] .toolbar { display: none; }
+body[data-view="kit"] .shell { grid-template-columns: minmax(0, 1fr); }
+body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin: 0 auto; }
+
+.kit { display: grid; gap: 14px; }
+.kit-bar { display: flex; align-items: center; gap: 12px; }
+.kit-bar .hint { margin-left: auto; font-size: 11px; color: var(--text-3); }
+
+.kit-sheet {
+  background: #ffffff; color: #14161a;
+  border-radius: 10px; padding: 34px 38px 28px;
+  box-shadow: 0 26px 70px -36px rgba(0, 0, 0, .55), 0 0 0 1px rgba(0, 0, 0, .06);
+  font-size: 12px; line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+.kit-sheet h1, .kit-sheet h2, .kit-sheet b, .kit-sheet span, .kit-sheet small { color: inherit; }
+
+.kit-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding-bottom: 16px; border-bottom: 2px solid #14161a; }
+.kit-brand { display: flex; align-items: center; gap: 10px; }
+.kit-mark {
+  width: 34px; height: 34px; border-radius: 8px; flex: none;
+  display: grid; place-items: center;
+  background: #14161a; color: #fff; font-size: 11px; font-weight: 800; letter-spacing: .04em;
+}
+.kit-brand b { display: block; font-size: 14px; font-weight: 750; letter-spacing: -0.01em; }
+.kit-brand small { display: block; font-size: 10px; color: #6b7280; letter-spacing: .06em; text-transform: uppercase; }
+.kit-title { text-align: right; }
+.kit-title h1 { font-size: 19px; font-weight: 750; letter-spacing: -0.02em; margin: 0; }
+.kit-title p { margin: 1px 0 0; font-size: 10.5px; color: #6b7280; }
+.kit-no { display: inline-block; margin-top: 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .02em; }
+
+.kit-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 14px 0; border-bottom: 1px solid #e3e5e9; }
+.kit-strip > div { display: grid; gap: 1px; }
+.kit-strip span { font-size: 9px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: #6b7280; }
+.kit-strip b { font-size: 14px; font-weight: 700; }
+
+.kit-two { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; }
+.kit-sheet section { padding-top: 14px; }
+.kit-sheet h2 {
+  margin: 0 0 7px; font-size: 9.5px; font-weight: 800; letter-spacing: .1em;
+  text-transform: uppercase; color: #6b7280;
+}
+.kit-line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 3px 0; border-bottom: 1px dotted #e3e5e9; }
+.kit-line span { font-size: 11px; color: #4b5563; }
+.kit-line b { font-size: 11.5px; font-weight: 650; text-align: right; }
+
+.kit-table { width: 100%; border-collapse: collapse; }
+.kit-table th, .kit-table td { text-align: left; padding: 5px 0; border-bottom: 1px solid #eceef1; font-size: 11.5px; }
+.kit-table th { width: 42%; font-weight: 600; color: #4b5563; }
+.kit-table td { font-weight: 700; }
+.kit-table i { font-style: normal; font-weight: 500; color: #9ca3af; }
+
+.kit-stages { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 22px; }
+.kit-stages li { display: flex; align-items: center; gap: 7px; font-size: 11px; padding: 2px 0; color: #6b7280; }
+.kit-stages li span:not(.kit-dot) { flex: 1; }
+.kit-stages li b { font-weight: 650; }
+.kit-stages li.done { color: #14161a; }
+.kit-dot { width: 6px; height: 6px; border-radius: 50%; border: 1.5px solid #c7cbd1; flex: none; }
+.kit-stages li.done .kit-dot { background: #14161a; border-color: #14161a; }
+.kit-flag {
+  margin: 10px 0 0; padding: 7px 10px; font-size: 11px; font-weight: 650;
+  color: #8f1d2c; background: #fdf2f3; border: 1px solid #f0c2c8; border-radius: 6px;
+}
+.kit-note { margin: 10px 0 0; font-size: 11px; color: #4b5563; }
+
+.kit-sign { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; padding-top: 22px; }
+.kit-sign > div { display: grid; gap: 20px; }
+.kit-sign span { font-size: 9px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #6b7280; }
+.kit-sign i { display: block; border-bottom: 1px solid #14161a; }
+.kit-sign small { font-size: 9px; color: #9ca3af; }
+
+.kit-foot { margin-top: 22px; padding-top: 10px; border-top: 1px solid #e3e5e9; font-size: 9.5px; color: #9ca3af; line-height: 1.6; }
+
+@media (max-width: 700px) {
+  .kit-sheet { padding: 22px 18px; }
+  .kit-head { flex-direction: column; gap: 10px; }
+  .kit-title { text-align: left; }
+  .kit-strip { grid-template-columns: 1fr 1fr; }
+  .kit-two { grid-template-columns: 1fr; gap: 4px; }
+  .kit-stages { grid-template-columns: 1fr; }
+  .kit-sign { grid-template-columns: 1fr 1fr; }
+  .kit-bar .hint { display: none; }
+}
+
+@media print {
+  @page { size: A4; margin: 14mm; }
+  body, body[data-view="kit"] { background: #fff !important; }
+  body[data-view="kit"] .view { padding: 0 !important; max-width: none; }
+  .kit-bar, .toasts, .drawer-host, .modal-host { display: none !important; }
+  .kit-sheet { box-shadow: none; border-radius: 0; padding: 0; font-size: 10.5px; }
+  .kit-head { break-inside: avoid; }
+  .kit-sign { break-inside: avoid; }
+  .kit-stages li, .kit-line, .kit-table tr { break-inside: avoid; }
+}
