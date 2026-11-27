@@ -73,6 +73,14 @@ console.log('\nthe drawer is one shape, repeated');
     'and the box says what a note is for');
   ok(!!drawer.querySelector('[data-act="add-note"]'), 'with a Post button');
 
+  // A photo can be taken from the drawer, not only chosen from a folder.
+  const cams = [...drawer.querySelectorAll('input[data-file-input][capture="environment"]')];
+  ok(cams.length === 1, 'the Files head has one camera input', String(cams.length));
+  ok(cams[0] && cams[0].getAttribute('accept') === 'image/*', 'restricted to pictures');
+  ok(!!drawer.querySelector('[data-file-input][capture="environment"]')
+    && /Photo/.test(drawer.querySelector('.drawer-sec-head .inline').textContent),
+    'and a button that says so');
+
   // Dispatches, empty
   ok(/No dispatch recorded yet\./.test(drawer.textContent), 'an empty dispatch list says so in words');
   const adders = [...drawer.querySelectorAll('[data-act="new-dispatch"]')];
