@@ -1792,24 +1792,62 @@ tr.picked { background: var(--surface-2); }
 th.pick, td.pick { width: 30px; padding-right: 0; }
 th.pick input, td.pick input { cursor: pointer; }
 
-/* ── notes ───────────────────────────────────────────────────── */
-.note-compose { display: flex; gap: 8px; align-items: flex-end; margin-bottom: 12px; }
+/* ── notes ───────────────────────────────────────────────────────
+   One composer with a face on it, and a thread of cards underneath. Defined
+   here and nowhere else: this block used to be split in two, and the halves
+   disagreed about the list's scroll height and the body's colour. */
+.note-compose { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
+.note-compose .avatar {
+  flex: none; margin-top: 2px; border-radius: 50%; width: 30px; height: 30px; font-size: 11px;
+}
 .note-compose textarea {
-  flex: 1; resize: vertical; min-height: 42px;
+  flex: 1; min-width: 0; min-height: 44px; max-height: 160px; resize: vertical;
+  padding: 10px 12px; border-radius: 11px; font-size: 13px; line-height: 1.5;
   background: var(--surface-2); border: 1px solid var(--line-2, var(--line));
-  border-radius: 10px; padding: 9px 11px; color: var(--text); font: inherit; font-size: 12.5px;
+  color: var(--text); font: inherit;
+  transition: border-color .15s ease, box-shadow .15s ease;
 }
-.note-compose textarea:focus { outline: none; border-color: var(--accent, #60a5fa); }
-.note-list { display: flex; flex-direction: column; gap: 10px; max-height: 300px; overflow-y: auto; }
-.note-row { display: flex; gap: 9px; align-items: flex-start; }
-.note-row .team-ava.small { width: 26px; height: 26px; flex: 0 0 26px; font-size: 10px; }
+.note-compose textarea:focus {
+  outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.note-compose .btn { flex: none; height: 38px; padding: 0 16px; }
+.note-list {
+  display: grid; gap: 8px; max-height: 320px; overflow-y: auto;
+  margin: 0 -2px; padding: 2px;
+}
+.note-card {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 10px 12px; border-radius: 12px;
+  background: var(--surface-2); border: 1px solid var(--line);
+  transition: border-color .15s ease;
+}
+.note-card:hover { border-color: var(--line-2); }
+.note-ava {
+  flex: none; width: 28px; height: 28px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--bg-raise, var(--panel)); border: 1px solid var(--line);
+  color: var(--text-2); font-size: 10.5px; font-weight: 700; letter-spacing: .02em;
+}
 .note-body { flex: 1; min-width: 0; }
-.note-meta { display: block; font-size: 10.5px; color: var(--text-3); }
-.note-meta b { color: var(--text-2); font-weight: 600; }
-.note-body p {
-  margin: 3px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--text-2);
-  white-space: pre-wrap; word-break: break-word;
+.note-head { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; margin-bottom: 2px; }
+.note-head b { font-size: 12px; font-weight: 650; }
+.note-head span { font-size: 11px; color: var(--text-3); }
+.note-head .note-kind {
+  font-size: 9px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase;
+  color: var(--accent); background: var(--accent-soft); border-radius: 5px; padding: 1px 5px;
 }
+.note-body p {
+  margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--text);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.note-x {
+  flex: none; width: 22px; height: 22px; border: 0; border-radius: 6px;
+  background: none; color: var(--text-3); font-size: 15px; line-height: 1;
+  cursor: pointer; opacity: 0;
+  transition: opacity .14s ease, background .14s ease, color .14s ease;
+}
+.note-card:hover .note-x, .note-x:focus-visible { opacity: 1; }
+.note-x:hover { background: var(--bad-soft); color: var(--bad-ink); }
 
 /* ── command palette ─────────────────────────────────────────── */
 .palette-host { position: fixed; inset: 0; z-index: 90; }
@@ -2430,50 +2468,6 @@ kbd {
 }
 .count-pill:empty { display: none; }
 
-/* ── notes: a thread, not a log ─────────────────────────────────────── */
-.note-compose { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
-.note-compose .avatar { flex: none; margin-top: 2px; border-radius: 50%; width: 30px; height: 30px; font-size: 11px; }
-.note-compose textarea {
-  flex: 1; min-width: 0; min-height: 44px; max-height: 160px; resize: vertical;
-  padding: 10px 12px; border-radius: 11px; font-size: 13px; line-height: 1.5;
-  background: var(--surface-2); border: 1px solid var(--line-2);
-  transition: border-color .15s ease, box-shadow .15s ease;
-}
-.note-compose textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft, rgba(0,0,0,.06)); }
-.note-compose .btn { flex: none; height: 38px; padding: 0 16px; }
-
-.note-list { display: grid; gap: 8px; max-height: 320px; overflow-y: auto; margin: 0 -2px; padding: 2px; }
-.note-card {
-  display: flex; align-items: flex-start; gap: 10px;
-  padding: 10px 12px; border-radius: 12px;
-  background: var(--surface-2); border: 1px solid var(--line);
-  transition: border-color .15s ease;
-}
-.note-card:hover { border-color: var(--line-2); }
-.note-ava {
-  flex: none; width: 28px; height: 28px; border-radius: 50%;
-  display: grid; place-items: center;
-  background: var(--bg-raise, var(--panel)); border: 1px solid var(--line);
-  color: var(--text-2); font-size: 10.5px; font-weight: 700; letter-spacing: .02em;
-}
-.note-body { flex: 1; min-width: 0; }
-.note-head { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; margin-bottom: 2px; }
-.note-head b { font-size: 12px; font-weight: 650; }
-.note-head span { font-size: 11px; color: var(--text-3); }
-.note-head .note-kind {
-  font-size: 9px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase;
-  color: var(--accent); background: var(--accent-soft, var(--surface-3, var(--surface-2)));
-  border-radius: 5px; padding: 1px 5px;
-}
-.note-body p { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
-.note-x {
-  flex: none; width: 22px; height: 22px; border: 0; border-radius: 6px;
-  background: none; color: var(--text-3); font-size: 15px; line-height: 1;
-  cursor: pointer; opacity: 0; transition: opacity .14s ease, background .14s ease, color .14s ease;
-}
-.note-card:hover .note-x, .note-x:focus-visible { opacity: 1; }
-.note-x:hover { background: var(--bad-soft); color: var(--bad-ink); }
-
 /* ── dispatches: one row per lorry, not a table to read sideways ────── */
 .disp-list { display: grid; gap: 6px; }
 .disp-row {
@@ -2485,7 +2479,7 @@ kbd {
   flex: none; min-width: 54px; font-size: 11px; font-weight: 700;
   color: var(--text-2); letter-spacing: .01em;
 }
-.disp-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.disp-main { flex: 1; min-width: 0; display: grid; gap: 1px; align-content: start; }
 .disp-main b { font-size: 13px; font-weight: 650; }
 .disp-main small { font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The paperwork, as chips. A label in small caps and the number beside it, so a
@@ -2503,7 +2497,6 @@ kbd {
   font-style: normal; font-size: 9px; font-weight: 700; letter-spacing: .06em;
   text-transform: uppercase; color: var(--text-3);
 }
-.disp-main { align-content: start; }
 
 .disp-row .icon-btn { flex: none; opacity: 0; }
 .disp-row:hover .icon-btn, .disp-row .icon-btn:focus-visible { opacity: 1; }

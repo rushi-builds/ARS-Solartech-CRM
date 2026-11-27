@@ -6667,10 +6667,15 @@ function exportDispatches() {
    actions
    ══════════════════════════════════════════════════════════════ */
 const ACTIONS = {
+  // The bell is the only thing these four move, so the bell is the only thing
+  // they repaint. They used to follow the delta with a full `/api/bootstrap` —
+  // every order, every dispatch, every setting — to change one boolean on one
+  // alert. On a workspace with a year of orders that is the difference between
+  // a click and a wait, and it was fetching rows nobody was looking at.
   'alerts-read-all': async () => {
     try {
       await apiWithDelta('/api/notifications/read', 'POST', {});
-      await loadApp({ quiet: true });
+      renderNotifs();
       toast('Notifications marked read', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
@@ -6678,20 +6683,20 @@ const ACTIONS = {
     if (!confirm('Clear every alert you have already read? Unread ones stay.')) return;
     try {
       const res = await apiWithDelta('/api/notifications/clear', 'POST', { all: false });
-      await loadApp({ quiet: true });
+      renderNotifs();
       toast(res.removed ? `${res.removed} alert(s) cleared` : 'Nothing read to clear', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
   'alert-read': async (el) => {
     try {
       await apiWithDelta('/api/notifications/read', 'POST', { alertId: el.dataset.id });
-      await loadApp({ quiet: true });
+      renderNotifs();
     } catch (e) { toast(e.message, 'err'); }
   },
   'alert-dismiss': async (el) => {
     try {
       await apiWithDelta('/api/notifications/' + encodeURIComponent(el.dataset.id), 'DELETE');
-      await loadApp({ quiet: true });
+      renderNotifs();
     } catch (e) { toast(e.message, 'err'); }
   },
   'del-file': (el) => {
@@ -7106,7 +7111,7 @@ const ACTIONS = {
     el.disabled = true;
     try {
       const res = await apiWithDelta('/api/alerts/run', 'POST', {});
-      await loadApp({ quiet: true });
+      renderNotifs();
       toast(`${res.raised} alert(s) raised · ${res.delivered} message(s) sent`, res.raised ? 'ok' : 'err');
     } catch (e) { toast(e.message, 'err'); }
     el.disabled = false;
@@ -7115,7 +7120,7 @@ const ACTIONS = {
     el.disabled = true;
     try {
       const res = await apiWithDelta('/api/notifications/retry', 'POST', {});
-      await loadApp({ quiet: true });
+      renderNotifs();
       toast(res.sent ? `${res.sent} message(s) re-sent` : `Still failing (${res.still}) — check the channel keys`, res.sent ? 'ok' : 'err');
     } catch (e) { toast(e.message, 'err'); }
     el.disabled = false;

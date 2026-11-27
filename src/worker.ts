@@ -4139,7 +4139,10 @@ app.post('/api/notifications/clear', async (c) => {
 app.delete('/api/notifications/:id', async (c) => {
   const me: User = c.get('user');
   const removed = await dismissAlert(c.env.DB, me.sub, c.req.param('id'));
-  return c.json({ ok: true, removed });
+  // A receipt, like every other write: without it the browser has no revision to
+  // fetch a delta against, so the only way to see the alert gone was to pull the
+  // entire workspace again — all the orders, all the dispatches — to drop a row.
+  return c.json({ ok: true, removed, ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- attachments

@@ -82,6 +82,31 @@ console.log('\nand the bell draws them that way');
   ok(info.filter((x) => /\bblue\b/.test(x.cls)).length === 0, 'and nothing that needs a person is blue', info.map((x) => x.cls).join(' | '));
 }
 
+console.log('\nhandling an alert does not fetch the whole workspace again');
+{
+  const calls = await window.eval(`(async () => {
+    const log = [];
+    api = async (path, method) => {
+      log.push((method || 'GET') + ' ' + path);
+      return method === 'DELETE' ? { ok: true, removed: 1, revision: 'r2', seq: 9 } : { ok: true, unread: 0 };
+    };
+    syncFetchDelta = async () => {
+      log.push('delta');
+      return { revision: 'r2', seq: 9, expanded: { alerts: [] }, deleted: [] };
+    };
+    S.d = { ...S.d, revision: 'r1', seq: 1 };
+    await ACTIONS['alert-read']({ dataset: { id: 'a1' } });
+    await ACTIONS['alert-dismiss']({ dataset: { id: 'a2' } });
+    return log;
+  })()`);
+  const boot = calls.filter((c) => /bootstrap/.test(c));
+  ok(boot.length === 0, 'marking one read and dismissing one never pulls /api/bootstrap', calls.join(' | '));
+  ok(calls.filter((c) => c === 'delta').length === 2, 'each click costs one delta, not a snapshot', calls.join(' | '));
+  ok(calls.length <= 4, 'four requests at most for two clicks', String(calls.length));
+  ok(/removed, \.\.\.await receipt\(c\)/.test(worker),
+    'the dismiss route returns a receipt, which is what makes the delta possible');
+}
+
 console.log('\nwith a dot in that colour, not just a class');
 for (const tone of ['red', 'amber', 'blue']) {
   ok(new RegExp(`\\.notif-item\\.${tone} \\.n-dot`).test(css), `.notif-item.${tone} .n-dot has a colour`);
