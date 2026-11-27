@@ -1099,6 +1099,27 @@ async function unmuteInSettings(db: D1Database, sub: string, by: string): Promis
   return true;
 }
 
+/**
+ * The other direction, from the same place: an admin switching a person's mail
+ * off in the directory instead of hunting for the row in Settings.
+ *
+ * It writes the same list `unmuteInSettings` reads — the admin's mute list in
+ * the settings JSON, not the person's own `mail_off` column. Those are two
+ * decisions with two owners, and the directory has to respect that split the
+ * same way the rest of the app does.
+ */
+async function muteInSettings(db: D1Database, sub: string, by: string): Promise<boolean> {
+  const s = await getSettings(db);
+  const list = (s.notify.mailMute || []).map(String);
+  if (list.some((x) => x === String(sub))) return false;
+  await saveSettings(
+    db,
+    { ...s, notify: { ...s.notify, mailMute: [...list, String(sub)].slice(0, 500) } },
+    by,
+  );
+  return true;
+}
+
 /** Queues an alert for one person on every channel enabled in Settings. */
 async function notifyUser(
   c: any,
@@ -2048,6 +2069,58 @@ app.patch('/api/users/:sub', async (c) => {
   // role or department change shows on the screen that made it immediately
   // instead of waiting for the next read.
   return c.json({ ok: true, user: await getUser(c.env.DB, sub), ...await receipt(c) });
+});
+
+/**
+ * One mailbox, two switches — and this is the admin's.
+ *
+ * The directory used to show a "mail off" badge and nothing else: an admin
+ * could see that somebody was off but not tell whose decision it was, and could
+ * not do anything about it without opening Settings and finding the row in a
+ * folded list. This endpoint is the missing half of that screen.
+ *
+ * It only ever touches the admin's mute list. A person who switched their own
+ * mail off cannot have it switched on by somebody else: their choice is not an
+ * admin's to reverse, which is why that case answers 409 with the request path
+ * in the message.
+ */
+app.post('/api/users/:sub/mail', async (c) => {
+  const denied = guard(c, 'users');
+  if (denied) return denied;
+  const sub = c.req.param('sub');
+  const target = await getUser(c.env.DB, sub);
+  if (!target) return c.json({ error: 'not_found' }, 404);
+  const body = await jsonBody(c);
+  // Absent means "on": the button that matters most is the way back.
+  const on = body.on !== false;
+  const me: User = c.get('user');
+  if (on && target.mail_off) {
+    return c.json(
+      {
+        error: 'mail_self_off',
+        message: 'They switched their own work email off. Only they can switch it back on — or approve the request they send.',
+      },
+      409,
+    );
+  }
+  const changed = on
+    ? await unmuteInSettings(c.env.DB, sub, me.sub)
+    : await muteInSettings(c.env.DB, sub, me.sub);
+  const who = target.name || target.email || sub;
+  if (changed) {
+    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', sub,
+      on ? 'mail-resumed' : 'mail-muted',
+      `${who}: work email switched ${on ? 'back on' : 'off'} by ${me.name || me.email || 'an admin'}`);
+  }
+  return c.json({
+    ok: true,
+    changed,
+    user: await getUser(c.env.DB, sub),
+    // The saved settings come back with the answer so the directory repaints
+    // its chips from the same write that changed them, without waiting a poll.
+    settings: await getSettings(c.env.DB),
+    ...await receipt(c),
+  });
 });
 
 // ---------------------------------------------------------------- access requests

@@ -597,6 +597,55 @@ try {
     settingsNow.notify = { ...(settingsNow.notify || {}), mailMute: [] };
     await call('PUT', '/api/settings', settingsNow);
   }
+
+  /* ── the admin's switch, from the directory ───────────────────────────────
+     Users & roles now carries a switch per person, because a "mail off" badge
+     that cannot say whose decision it was is not something an admin can act
+     on. It has to write the admin's list and only the admin's list: a person
+     who switched themselves off is not an admin's to switch back on. */
+  {
+    const snap = await call('GET', '/api/bootstrap');
+    const meSub = snap.json?.me?.sub;
+
+    const revBefore = await token();
+    const off = await call('POST', `/api/users/${meSub}/mail`, { on: false });
+    const revAfter = await token();
+    const mutedNow = ((off.json?.settings?.notify?.mailMute) || []).some((x) => String(x) === String(meSub));
+    if (off.status === 200 && mutedNow && off.json?.changed === true) ok('an admin can switch somebody off from the directory');
+    else bad('an admin can switch somebody off from the directory', `HTTP ${off.status}, muted=${mutedNow}, changed=${off.json?.changed}`);
+
+    // A settings write inside the request still has to move the counter, or the
+    // other tabs keep their old chips until somebody reloads.
+    if (revBefore !== revAfter) ok('the switch reaches the other tabs', `${revBefore} -> ${revAfter}`);
+    else bad('the switch reaches the other tabs', `${revBefore} -> ${revAfter}`);
+
+    const dir = await call('GET', '/api/mail/today');
+    const row = (dir.json?.people || []).find((r) => String(r.sub) === String(meSub));
+    if (row && row.status === 'muted') ok('and the delivery card says an admin did it', JSON.stringify(row).slice(0, 90));
+    else bad('and the delivery card says an admin did it', JSON.stringify(row));
+
+    const on = await call('POST', `/api/users/${meSub}/mail`, { on: true });
+    const stillMuted = ((on.json?.settings?.notify?.mailMute) || []).some((x) => String(x) === String(meSub));
+    if (on.status === 200 && !stillMuted && on.json?.changed === true) ok('and switch it back on the same way');
+    else bad('and switch it back on the same way', `HTTP ${on.status}, muted=${stillMuted}, changed=${on.json?.changed}`);
+
+    const twice = await call('POST', `/api/users/${meSub}/mail`, { on: true });
+    if (twice.status === 200 && twice.json?.changed === false) ok('a second press changes nothing, and says so');
+    else bad('a second press changes nothing, and says so', `HTTP ${twice.status}, changed=${twice.json?.changed}`);
+
+    // Their own switch is not the admin's to reverse.
+    await call('PATCH', '/api/me', { mailOff: true, note: 'testing' });
+    const refuse = await call('POST', `/api/users/${meSub}/mail`, { on: true });
+    const rowAfter = firstRow(`SELECT mail_off FROM users WHERE sub = '${meSub}'`);
+    const muteAfter = ((await call('GET', '/api/bootstrap')).json?.settings?.notify?.mailMute) || [];
+    if (refuse.status === 409 && refuse.json?.error === 'mail_self_off') ok("a person's own off switch cannot be overridden from the directory");
+    else bad("a person's own off switch cannot be overridden from the directory", `HTTP ${refuse.status} ${JSON.stringify(refuse.json).slice(0, 90)}`);
+    if (String(rowAfter?.mail_off) === '1' && !muteAfter.some((x) => String(x) === String(meSub))) ok('and the refusal touched neither list');
+    else bad('and the refusal touched neither list', `mail_off=${rowAfter?.mail_off}, muted=${muteAfter.length}`);
+
+    // Leave it as the next check expects it: on, and not on the mute list.
+    await call('PATCH', '/api/me', { mailOff: false });
+  }
 } catch (e) {
   bad('test harness', String(e?.message || e));
 } finally {

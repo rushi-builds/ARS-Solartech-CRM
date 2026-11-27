@@ -3410,7 +3410,26 @@ function viewUsers() {
   // question this page could not answer without counting rows, and the answer
   // sat in a column of avatars somebody had to scroll.
   const activeCount = users.filter((u) => u.active).length;
-  const mailOffCount = users.filter((u) => u.mail_off).length;
+  // Two switches hold one mailbox: the person's own `mail_off` column and the
+  // admin's list in the settings JSON. This page has to show both, because a
+  // single "mail off" badge could not say whose decision it was — and an admin
+  // reading it had no way to act on the one they own.
+  const notify = (S.d.settings && S.d.settings.notify) || {};
+  const muteSet = new Set((notify.mailMute || []).map(String));
+  const mailWhy = (u) => {
+    if (!u.active) return 'disabled';
+    if (u.mail_off) return 'self';
+    if (muteSet.has(String(u.sub))) return 'admin';
+    if (!String(u.email || '').trim()) return 'noemail';
+    return '';
+  };
+  const mailOffCount = users.filter((u) => ['self', 'admin'].includes(mailWhy(u))).length;
+  const mailOnCount = users.filter((u) => !mailWhy(u)).length;
+  const mailOffNames = users.filter((u) => ['self', 'admin'].includes(mailWhy(u)))
+    .map((u) => u.name || u.email || u.sub);
+  const mailOffHint = mailOffNames.length
+    ? mailOffNames.slice(0, 2).join(', ') + (mailOffNames.length > 2 ? ` +${mailOffNames.length - 2}` : '')
+    : 'everybody still gets mail';
 
   const reqRow = (r, withActions) => `<div class="req-row">
     ${avatarOf(r.sub, r.name, r.email, 'team-ava')}
@@ -3454,12 +3473,53 @@ function viewUsers() {
 
   const load = S.d.workload || { rows: [], unassigned: 0 };
 
+  /* One line per account: the state, whose decision it was, and the one button
+     that changes anything. A person who switched themselves off gets no button
+     — the server refuses it, so offering it would be a lie. */
+  const mailRow = (u) => {
+    const why = mailWhy(u);
+    const chip = why === 'self'
+      ? '<span class="badge amber">Off · they asked</span>'
+      : why === 'admin'
+        ? '<span class="badge amber">Off · an admin</span>'
+        : why === 'disabled'
+          ? '<span class="badge grey">Account disabled</span>'
+          : why === 'noemail'
+            ? '<span class="badge grey">No address</span>'
+            : '<span class="badge green">On</span>';
+    const whyText = why === 'self'
+      ? `They switched it off${u.mail_off_at ? ' on ' + esc(stamp(String(u.mail_off_at).slice(0, 10))) : ''}`
+        + `${u.mail_off_note ? ` — “${esc(u.mail_off_note)}”` : ''}. Only they can switch it back on; their request will land above.`
+      : why === 'admin'
+        ? 'Switched off in Settings. This is your switch — you can put it back on here.'
+        : why === 'disabled'
+          ? 'A disabled account is sent nothing.'
+          : why === 'noemail'
+            ? 'Needs an email address (Edit profile) before any mail can reach them.'
+            : 'Gets the morning briefing, and the urgent mails they are copied on.';
+    const action = why === 'admin'
+      ? `<button class="btn primary small" data-act="mail-unmute" data-id="${esc(u.sub)}">Turn back on</button>`
+      : why === ''
+        ? `<button class="btn ghost small" data-act="mail-mute" data-id="${esc(u.sub)}">Turn off</button>`
+        : '';
+    return `<div class="mail-state-row${why ? ' is-off' : ''}">
+      ${avatarFor(u, 'team-ava')}
+      <div class="mail-state-main">
+        <b>${esc(u.name || 'Unnamed')}${u.sub === S.d.me.sub ? ' <span class="badge blue">you</span>' : ''}</b>
+        <span>${esc(u.email || 'no email address')}${u.dept ? ' · ' + esc(u.dept) : ''}</span>
+        <small>${whyText}</small>
+      </div>
+      ${chip}
+      ${action}
+    </div>`;
+  };
+
   return `
   <div class="grid cols-4 team-kpis">
     ${kpiTile('Team members', users.length, `${activeCount} active account${activeCount === 1 ? '' : 's'}`, 'accent')}
     ${kpiTile('Waiting on you', pending.length, pending.length ? 'request' + (pending.length === 1 ? '' : 's') + ' to decide' : 'nothing pending', pending.length ? 'amber' : 'green')}
     ${kpiTile('Departments', depts.length, 'each with its own access matrix', 'blue')}
-    ${kpiTile('Work email off', mailOffCount, mailOffCount ? 'switched off, with a reason' : 'everybody still gets mail', mailOffCount ? 'amber' : 'green')}
+    ${kpiTile('Work email off', mailOffCount, mailOffHint, mailOffCount ? 'amber' : 'green')}
   </div>
 
   <div class="card flush" style="margin-bottom:14px">
@@ -3507,6 +3567,24 @@ function viewUsers() {
       ? `<div class="req-list">${pending.map((r) => reqRow(r, canManage)).join('')}</div>`
       : '<div class="empty">No open requests. A person who needs more access can ask for it themselves and it lands here.</div>'}
     ${decided.length ? `<div class="req-list decided">${decided.map((r) => reqRow(r, false)).join('')}</div>` : ''}
+  </div>
+
+  <div class="card flush" style="margin-bottom:14px">
+    <div class="card-head">
+      <div class="lead">
+        <span class="head-ico grey">${icon('send')}</span>
+        <div><p class="h-eyebrow">Delivery</p><h3>Work email, person by person</h3></div>
+      </div>
+      <div class="inline">
+        <span class="badge ${mailOffCount ? 'amber' : 'green'}">${mailOnCount} of ${users.length} on</span>
+        <a class="btn small ghost" href="#/settings">Briefing settings</a>
+      </div>
+    </div>
+    <div class="mail-state-list">${users.map(mailRow).join('') || '<div class="empty">No accounts yet.</div>'}</div>
+    <p class="sub-line" style="margin:10px 18px 14px">
+      Two switches hold one mailbox: this one is the admin's, and the person has their own on their card.
+      Both are shown here, and neither one silently overwrites the other.
+    </p>
   </div>
 
   <div class="card flush">
@@ -7225,6 +7303,21 @@ const ACTIONS = {
   'close-panels': () => closePanels(),
   'add-user': () => addUserModal(),
   'reset-password': (el) => resetPasswordModal(el.dataset.id, el.dataset.name || 'user'),
+  // The admin's half of the mailbox, from the directory.
+  'mail-unmute': async (el) => {
+    try {
+      const res = await apiWithDelta('/api/users/' + encodeURIComponent(el.dataset.id) + '/mail', 'POST', { on: true });
+      patchUserLocal(res.user); apply(res); render();
+      toast(res.changed ? 'Work email switched back on' : 'It was already on', 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  'mail-mute': async (el) => {
+    try {
+      const res = await apiWithDelta('/api/users/' + encodeURIComponent(el.dataset.id) + '/mail', 'POST', { on: false });
+      patchUserLocal(res.user); apply(res); render();
+      toast(res.changed ? 'Work email switched off' : 'It was already off', 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+  },
   // A person tile on the team card, or the eye in the directory: same card.
   'view-person': (el) => {
     const u = (S.d.users || []).find((x) => String(x.sub) === String(el.dataset.sub));
