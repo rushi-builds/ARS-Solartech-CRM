@@ -1646,6 +1646,21 @@ function render() {
   if (S.open) openDrawer(S.open, true);
 }
 
+/**
+ * What colour an alert is — a claim about urgency, so it follows what the alert
+ * asks of you rather than when it was written.
+ *
+ * Already broken is red. Work that has to be redone is red too: a file sent back
+ * is not news, it is a job. Work that has just become yours, or is due today, is
+ * amber. Everything else is information.
+ *
+ * Handoffs and sent-back files used to fall through to blue — the colour of
+ * "nothing to do here" — so the two kinds of alert that most need a person read
+ * like a newsletter.
+ */
+const ALERT_TONE = { overdue: 'red', file_sent_back: 'red', due_today: 'amber', handoff: 'amber' };
+function alertTone(kind) { return ALERT_TONE[String(kind || '')] || 'blue'; }
+
 function renderNotifs() {
   const list = $('#notifList');
   if (!list) return;
@@ -1732,7 +1747,7 @@ function renderNotifs() {
   if (alerts.length) {
     const unread = alerts.filter((a) => a.unread).length;
     parts.push(`<div class="pop-section">Your alerts${unread ? ` · ${unread} new` : ''}</div>`);
-    parts.push(alerts.map((a) => `<div class="notif-item ${a.kind === 'overdue' ? 'red' : a.kind === 'due_today' ? 'amber' : 'blue'} ${a.unread ? 'unread' : ''}">
+    parts.push(alerts.map((a) => `<div class="notif-item ${alertTone(a.kind)} ${a.unread ? 'unread' : ''}">
       <span class="n-dot"></span>
       <span style="flex:1">
         <span class="n-title">${esc(a.title)}</span>
@@ -2232,6 +2247,27 @@ function daysLeftChip(o) {
  * Nothing is stored, so nothing can go stale, and once Production is marked
  * done the tag is gone without anybody remembering to remove it.
  */
+/**
+ * The paperwork on a dispatch, in the place people look for it.
+ *
+ * Invoice, e-way bill and LR were already saved and then never shown: the
+ * drawer printed the invoice inside a sentence and dropped the other two, so
+ * "what is the e-way number?" meant opening the entry again — or the CSV.
+ * Each one is a chip, and a chip only exists when there is a number in it,
+ * because "E-way —" on every row is noise, not information.
+ */
+function dispPapers(x) {
+  const chips = [
+    ['Invoice', x.invoice],
+    ['E-way', x.eway],
+    ['LR', x.lr],
+    ['QC', x.qc_ref],
+  ].filter(([, v]) => v && String(v).trim());
+  if (!chips.length) return '';
+  return `<span class="disp-papers">${chips.map(([label, v]) =>
+    `<span class="disp-paper"><i>${esc(label)}</i>${esc(String(v).trim())}</span>`).join('')}</span>`;
+}
+
 function lateProduction(o) {
   const plan = (o.live && o.live.plan) || {};
   const due = plan.pf;
@@ -2646,11 +2682,17 @@ function openDrawer(id, silent) {
         <div class="lead"><span class="head-ico grey">${icon('file')}</span>
           <div><p class="h-eyebrow">Documents</p><h3>Files</h3>
             <small class="sub-line">Drawings, PDFs, photos or sheets — attach and it is on the order; the next team verifies it</small></div></div>
+        <div class="inline">
+        <label class="btn ghost small" style="cursor:pointer" title="Take a photo of the part, the drawing or the lorry">
+          ${icon('camera')}<span>Photo</span>
+          <input type="file" data-file-input="${esc(o.id)}" hidden accept="image/*" capture="environment" />
+        </label>
         <label class="btn ghost small" style="cursor:pointer" title="Drawings, PDFs, photos, sheets or a zip">
           + Attach
           <input type="file" data-file-input="${esc(o.id)}" hidden
             accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.heic,.dwg,.dxf,.stp,.step,.igs,.iges,.xlsx,.xls,.csv,.ods,.docx,.doc,.odt,.txt,.rtf,.zip,.rar,.7z" />
         </label>
+        </div>
       </div>
       <div data-files="${esc(o.id)}">${attachmentsHtml(o.id)}</div>
     </div>
@@ -2721,7 +2763,8 @@ function openDrawer(id, silent) {
           <span class="disp-batch mono">${esc(x.batch || '—')}</span>
           <span class="disp-main">
             <b>${n1(x.qty)} MT</b>
-            <small>${x.adate ? fmt(x.adate) : 'not dispatched yet'}${x.invoice ? ' · Inv ' + esc(x.invoice) : ''}${x.vehicle ? ' · ' + esc(x.vehicle) : ''}</small>
+            <small>${x.adate ? fmt(x.adate) : 'not dispatched yet'}${x.vehicle ? ' · ' + esc(x.vehicle) : ''}${x.transporter ? ' · ' + esc(x.transporter) : ''}</small>
+            ${dispPapers(x)}
           </span>
           ${cap('delete') ? `<button class="icon-btn" data-act="del-dispatch" data-id="${esc(x.id)}" title="Delete this dispatch">×</button>` : ''}
         </div>`).join('')}</div>`
@@ -5208,10 +5251,12 @@ function editPersonModal(u) {
         <span class="photo-preview" id="photoPreview">${avatarFor(u, 'avatar lg')}</span>
         <div class="photo-acts">
           <button type="button" class="btn small" data-act="pick-photo">${u.photo_at ? 'Change photo' : 'Add a photo'}</button>
+          <button type="button" class="btn ghost small" data-act="camera-photo">${icon('camera')}<span>Take one</span></button>
           <button type="button" class="btn ghost small" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove</button>
           <small class="sub-line">Square is best — it is shrunk to 176×176 in this browser.</small>
         </div>
-        <input type="file" id="photoInput" accept="image/png,image/jpeg,image/webp" hidden />
+        <input type="file" id="photoInput" data-photo-input accept="image/png,image/jpeg,image/webp" hidden />
+        <input type="file" id="photoCamera" data-photo-input accept="image/*" capture="environment" hidden />
       </div>`
     : '';
 
@@ -7473,6 +7518,14 @@ const ACTIONS = {
     const input = document.getElementById('photoInput');
     if (input) input.click();
   },
+  // The same picker with the camera on the other end of it. On a phone this
+  // opens the shutter instead of the gallery — which is the difference between
+  // "add a photo" being one tap and being a trip through Photos. On a desktop
+  // `capture` is ignored, so it is simply a file picker again.
+  'camera-photo': () => {
+    const input = document.getElementById('photoCamera');
+    if (input) input.click();
+  },
   'clear-photo': () => {
     S.photoDraft = null;
     const prev = document.getElementById('photoPreview');
@@ -7564,7 +7617,7 @@ document.addEventListener('click', (ev) => {
 });
 
 document.addEventListener('change', async (ev) => {
-  const input = ev.target.closest && ev.target.closest('#photoInput');
+  const input = ev.target.closest && ev.target.closest('[data-photo-input]');
   if (!input) return;
   const file = input.files && input.files[0];
   if (!file) return;

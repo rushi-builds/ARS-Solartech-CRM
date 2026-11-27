@@ -40,7 +40,7 @@ const render = (opts = {}) => window.eval(`(() => {
                      { key: 'pro', no: 2, label: 'Procurement', dept: 'Procurement', actual: 'PO released' }] },
     settings: { dur: { des: 3, pro: 7, prd: 4 } },
     users: [{ sub: 'u1', name: 'Ravi Sharma', role: 'owner' }],
-    dispatches: ${opts.dispatches ? `[{ id: 'd1', order_id: 'A-1', batch: 'B-1', qty: 12.5, adate: '2026-11-19', invoice: 'INV-77', vehicle: 'MH12AB1234' }]` : '[]'},
+    dispatches: ${opts.dispatches ? `[{ id: 'd1', order_id: 'A-1', batch: 'B-1', qty: 12.5, adate: '2026-11-19', invoice: 'INV-77', vehicle: 'MH12AB1234', transporter: 'VRL', eway: '3311 2210 4488', lr: 'LR-9', qc_ref: '' }]` : '[]'},
     orders: [{ id: 'A-1', customer: 'Bosch', project: 'Roof 120 kWp', mt: 25, tags: ['LateProductionTag'],
       a: ${opts.lateDone ? "{ pf: '2026-11-12' }" : '{}'}, asg: {}, verif: {}, remarks: '',
       live: { stageNo: 2, rag: 'AMBER', countdown: {}, plan: { des: '2026-11-18', pro: '2026-11-25', pf: ${opts.futureDue ? "'2026-12-20'" : "'2026-11-10'"} }, prodDays: 6 },
@@ -72,6 +72,14 @@ console.log('\nthe drawer is one shape, repeated');
   ok(/Add a note for the team/.test(drawer.querySelector('.note-compose textarea').placeholder),
     'and the box says what a note is for');
   ok(!!drawer.querySelector('[data-act="add-note"]'), 'with a Post button');
+
+  // A photo can be taken from the drawer, not only chosen from a folder.
+  const cams = [...drawer.querySelectorAll('input[data-file-input][capture="environment"]')];
+  ok(cams.length === 1, 'the Files head has one camera input', String(cams.length));
+  ok(cams[0] && cams[0].getAttribute('accept') === 'image/*', 'restricted to pictures');
+  ok(!!drawer.querySelector('[data-file-input][capture="environment"]')
+    && /Photo/.test(drawer.querySelector('.drawer-sec-head .inline').textContent),
+    'and a button that says so');
 
   // Dispatches, empty
   ok(/No dispatch recorded yet\./.test(drawer.textContent), 'an empty dispatch list says so in words');
@@ -149,8 +157,16 @@ console.log('\ndispatches read as lorries, not a spreadsheet');
   const row = box.querySelector('.disp-row');
   ok(!!row, 'a dispatch is a row in a list');
   ok(/B-1/.test(row.textContent) && /12\.5 MT/.test(row.textContent), 'with its batch and quantity');
-  ok(/19 Nov/.test(row.textContent) && /INV-77/.test(row.textContent) && /MH12AB1234/.test(row.textContent),
-    'and the date, invoice and vehicle on one line', row.textContent.replace(/\s+/g, ' '));
+  ok(/19 Nov/.test(row.textContent) && /MH12AB1234/.test(row.textContent) && /VRL/.test(row.textContent),
+    'and the date, vehicle and transporter on one line', row.textContent.replace(/\s+/g, ' '));
+
+  // The paperwork was saved and never shown: the invoice hid inside a sentence
+  // and the e-way bill and LR were dropped entirely.
+  const papers = [...row.querySelectorAll('.disp-paper')].map((p) => p.textContent.replace(/\s+/g, ' '));
+  ok(papers.some((p) => /Invoice\s*INV-77/.test(p)), 'with the invoice as its own chip', papers.join(' | '));
+  ok(papers.some((p) => /E-way\s*3311 2210 4488/.test(p)), 'the e-way bill, which was never shown before');
+  ok(papers.some((p) => /LR\s*LR-9/.test(p)), 'and the LR');
+  ok(papers.length === 3, 'but no chip for a document that was not filled in', papers.join(' | '));
   ok(!!row.querySelector('[data-act="del-dispatch"]'), 'removable by somebody with the power');
   ok(!box.querySelector('.table-wrap'), 'and no table to scroll sideways');
 }
@@ -165,7 +181,7 @@ console.log('\nthe tag is honest — marking production done removes it');
 
 console.log('\nand it is styled');
 for (const sel of ['.drawer-sec-head', '.count-pill', '.note-compose', '.note-card', '.note-ava',
-  '.disp-row', '.ov-grid', '.ov-tile', '.drawer-foot', '.danger-zone', '.empty-ico', '.late-production-tag']) {
+  '.disp-row', '.disp-paper', '.ov-grid', '.ov-tile', '.drawer-foot', '.danger-zone', '.empty-ico', '.late-production-tag']) {
   ok(css.includes(sel), sel + ' has a rule');
 }
 ok((css.match(/^\.tag \{/gm) || []).length === 1, 'tags are defined once, not three times');
