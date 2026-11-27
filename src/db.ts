@@ -1362,6 +1362,8 @@ export type OrderNote = {
   pinned: number;
   created_at: string;
   edited_at: string | null;
+  /** 'pass' | 'fail' | 'review', or null for a plain note. */
+  verdict: string | null;
 };
 
 export async function listOrderNotes(db: D1Database, orderId: string): Promise<OrderNote[]> {
@@ -1374,15 +1376,21 @@ export async function listOrderNotes(db: D1Database, orderId: string): Promise<O
 
 export async function addOrderNote(
   db: D1Database,
-  note: { orderId: string; body: string; kind?: string; authorSub: string; authorName: string; pinned?: boolean },
+  note: {
+    orderId: string; body: string; kind?: string; authorSub: string; authorName: string;
+    pinned?: boolean; verdict?: string | null;
+  },
 ) {
   const id = crypto.randomUUID();
   await db
     .prepare(
-      `INSERT INTO order_notes (id, order_id, body, author_sub, author_name, kind, pinned, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO order_notes (id, order_id, body, author_sub, author_name, kind, pinned, created_at, verdict)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .bind(id, note.orderId, note.body, note.authorSub, note.authorName, note.kind || 'note', note.pinned ? 1 : 0, nowISO())
+    .bind(
+      id, note.orderId, note.body, note.authorSub, note.authorName,
+      note.kind || 'note', note.pinned ? 1 : 0, nowISO(), note.verdict || null,
+    )
     .run();
   return id;
 }

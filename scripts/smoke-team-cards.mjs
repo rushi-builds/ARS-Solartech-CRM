@@ -22,6 +22,7 @@ import { JSDOM } from 'jsdom';
 
 const html = readFileSync('public/index.html', 'utf8');
 const appJs = readFileSync('public/app.js', 'utf8');
+const css = readFileSync('public/styles.css', 'utf8');
 
 const settings = {
   dur: { des: 5, apr: 3, pro: 10, qc: 2, dsp: 2 },
@@ -132,6 +133,27 @@ console.log('Settings: the team is a summary, not a second directory');
   ok(designGroup && [...designGroup.querySelectorAll('.person-tile')].some((t) => /Meera/.test(t.textContent)),
     'Design has its own block, with Meera in it');
   ok(!doc.querySelector('.dept-chip'), 'the old chip row is gone — the blocks carry the counts');
+  // Two columns is the requirement, not "however many fit". auto-fit gave three
+  // at 1400px, which is not a department list. And with two columns side by side
+  // there has to be a line saying where one ends.
+  {
+    // Comments are stripped first: the rule explains the old auto-fit, and that
+    // sentence must not read as the rule itself.
+    const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    const block = /(\.team-groups \{[^}]*\})/.exec(bare);
+    ok(!!block, 'the team block has a layout rule');
+    ok(block && /grid-template-columns:\s*repeat\(2,/.test(block[1]),
+      'exactly two columns of departments, whatever the window width', block && block[1].replace(/\s+/g, ' ').slice(0, 140));
+    ok(block && !/auto-fit|auto-fill/.test(block[1]),
+      'and no auto-fit, which is what allowed a third column');
+    const divider = /(\.team-groups::after \{[^}]*\})/.exec(bare);
+    ok(!!divider, 'a separator is drawn between the two columns');
+    ok(divider && /dashed|dotted/.test(divider[1]), 'dotted rather than a solid border everywhere',
+      divider && divider[1].replace(/\s+/g, ' ').slice(0, 120));
+    ok(divider && /left:\s*50%/.test(divider[1]), 'down the middle, between the departments');
+    ok(/@media \(max-width: 900px\)\s*\{\s*\.team-groups \{\s*grid-template-columns: minmax\(0, 1fr\);/.test(bare),
+      'and a narrow screen gets one column back instead of squeezed tiles');
+  }
   ok(/No one yet: Dispatch/.test(view), 'a department with nobody is named once, not drawn as an empty box');
   const link = doc.querySelector('.card a[href="#/users"]');
   ok(!!link, 'with a way to the page that edits them');

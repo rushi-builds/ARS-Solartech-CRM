@@ -48,7 +48,7 @@ const render = (opts = {}) => window.eval(`(() => {
       o_des: 5, o_pro: null, o_prd: null }],
   };
   S.notes = { orderId: 'A-1', rows: ${opts.notes ? `[
-    { id: 'n1', order_id: 'A-1', author_name: 'Ravi Sharma', created_at: '2026-11-20T10:00:00Z', body: 'Customer asked for Friday.', kind: 'note' },
+    { id: 'n1', order_id: 'A-1', author_name: 'Ravi Sharma', created_at: '2026-11-20T10:00:00Z', body: 'Customer asked for Friday.', kind: 'note', verdict: 'pass' },
     { id: 'n2', order_id: 'A-1', author_name: 'Amol Sonar', created_at: '2026-11-20T11:30:00Z', body: 'Design released.', kind: 'update' }]` : '[]'} };
   const d = document.querySelector('#drawer');
   d.innerHTML = '';
@@ -71,9 +71,16 @@ console.log('\nthe drawer is one shape, repeated');
     'each head names what kind of thing it is (Conversation, Logistics, Order)');
   ok(!heads.includes('Overrides used'), 'and the planning card that repeated Settings is gone', heads.join(' | '));
   ok(drawer.querySelector('.note-compose .avatar'), 'the composer shows who is writing');
-  ok(/Add a note for the team/.test(drawer.querySelector('.note-compose textarea').placeholder),
-    'and the box says what a note is for');
-  ok(!!drawer.querySelector('[data-act="add-note"]'), 'with a Post button');
+  ok(/Add an entry/.test(drawer.querySelector('.note-compose textarea').placeholder),
+    'and the box says what an entry is for');
+  const post = drawer.querySelector('[data-act="add-note"]');
+  ok(!!post && /Add entry/.test(post.textContent), 'with a button that names what it adds', post && post.textContent.trim());
+  // The verdict is part of the entry, not a second trip to another card.
+  const chips = [...drawer.querySelectorAll('[data-act="note-verdict"]')].map((c) => c.dataset.v);
+  ok(chips.join(',') === 'pass,fail,review', 'three verdicts sit under the box: pass, fail, under review', chips.join(','));
+  ok([...drawer.querySelectorAll('.v-chip')].every((c) => c.getAttribute('aria-pressed') === 'false'),
+    'none of them is chosen until somebody chooses one');
+  ok(!!drawer.querySelector('.note-tools .btn.primary'), 'and the entry is committed from the same row');
 
   // A photo can be taken from the drawer, not only chosen from a folder.
   const cams = [...drawer.querySelectorAll('input[data-file-input][capture="environment"]')];
@@ -136,17 +143,38 @@ console.log('\na person without the delete power never sees the zone');
   ok(!box.querySelector('[data-act="delete-order"]'), 'and no delete anywhere in the drawer');
 }
 
-console.log('\nthe notes read as a thread');
+console.log('\nthe notes read as a ledger, and a finding is not buried in it');
 {
   const box = window.document.createElement('div');
   box.innerHTML = render({ notes: true, canDelete: true }).html;
-  const cards = [...box.querySelectorAll('.note-card')];
-  ok(cards.length === 2, 'one card per note', String(cards.length));
-  ok(cards.every((c) => c.querySelector('.note-ava') && c.querySelector('.note-head b')),
+  const rows = [...box.querySelectorAll('.note-row')];
+  ok(rows.length === 2, 'one row per entry', String(rows.length));
+  ok(rows.every((c) => c.querySelector('.note-ava') && c.querySelector('.note-head b')),
     'each with a face and a name');
-  ok(/Customer asked for Friday\./.test(cards[0].textContent), 'and the note itself');
+  ok(/Customer asked for Friday\./.test(rows[0].textContent), 'and the entry itself');
   ok(!!box.querySelector('.note-head .note-kind'), 'a stage event is marked as an update, not dressed as a note');
   ok(!!box.querySelector('.note-x'), 'an admin can remove one');
+  // The reason this card was rebuilt: a verdict is the thing you scan for.
+  const badge = box.querySelector('.note-row .v-badge');
+  ok(!!badge && /^Pass$/.test(badge.textContent.trim()), 'a verdict shows as a badge, not as a sentence', badge && badge.textContent.trim());
+  ok(badge.classList.contains('v-pass') && box.querySelector('.note-row.has-verdict'),
+    'and the row it belongs to is marked, so the edge can carry the colour');
+  ok(box.querySelectorAll('.note-list').length === 1,
+    'the thread is one surface with rules between rows, not a card per line');
+
+  // Every verdict the API accepts has a badge that renders it.
+  const all = window.eval(`(() => {
+    S.notes = { orderId: 'A-1', rows: ['pass','fail','review',null].map((v, i) => ({
+      id: 'x' + i, order_id: 'A-1', author_name: 'Ravi', created_at: '2026-11-20T10:00:00Z',
+      body: 'line ' + i, kind: 'note', verdict: v })) };
+    return notesHtml('A-1');
+  })()`);
+  const b = window.document.createElement('div');
+  b.innerHTML = all;
+  const labels = [...b.querySelectorAll('.v-badge')].map((x) => x.textContent.trim());
+  ok(labels.join('|') === 'Pass|Fail|Under review', 'pass, fail and under review all read as words', labels.join('|'));
+  ok(b.querySelectorAll('.note-row').length === 4 && b.querySelectorAll('.note-row.has-verdict').length === 3,
+    'a plain entry stays plain — no empty badge, no colour edge');
 }
 
 console.log('\ndispatches read as lorries, not a spreadsheet');
@@ -179,12 +207,29 @@ console.log('\nthe tag is honest — marking production done removes it');
 }
 
 console.log('\nand it is styled');
-for (const sel of ['.drawer-sec-head', '.count-pill', '.note-compose', '.note-card', '.note-ava',
-  '.disp-row', '.disp-paper', '.drawer-foot', '.empty-ico', '.late-production-tag']) {
+for (const sel of ['.drawer-sec-head', '.count-pill', '.note-compose', '.note-row', '.note-ava',
+  '.v-chip', '.v-badge', '.disp-row', '.disp-paper', '.drawer-foot', '.empty-ico', '.late-production-tag']) {
   ok(css.includes(sel), sel + ' has a rule');
 }
 ok((css.match(/^\.tag \{/gm) || []).length === 1, 'tags are defined once, not three times');
-ok(/\.note-x \{/.test(css) && /\.note-card:hover \.note-x/.test(css), 'the delete × only appears when you mean it');
+ok(/\.note-x \{/.test(css) && /\.note-row:hover \.note-x/.test(css), 'the delete × only appears when you mean it');
+ok(!/\.note-card \{/.test(css), 'and the card-per-line this replaced is gone, not left behind');
+ok(/\.note-row \+ \.note-row \{ border-top/.test(css), 'rows are separated by one rule');
+
+console.log('\nthe verdict is stored, not just drawn');
+{
+  const schema = readFileSync('src/schema.ts', 'utf8');
+  const db = readFileSync('src/db.ts', 'utf8');
+  const worker = readFileSync('src/worker.ts', 'utf8');
+  ok(/ALTER TABLE order_notes ADD COLUMN verdict TEXT/.test(schema),
+    'a live database gains the column by itself — no hand-run DDL');
+  ok(/INSERT INTO order_notes \([^)]*verdict\)/.test(db) && /note\.verdict \|\| null/.test(db),
+    'the insert writes it');
+  ok(/body\.verdict === 'pass' \|\| body\.verdict === 'fail' \|\| body\.verdict === 'review'/.test(worker),
+    'and the Worker accepts exactly three words, nothing free-typed');
+  ok(/verdict,/.test(worker) && /kind: body\.kind === 'update'/.test(worker),
+    'while a note without one stays a note');
+}
 
 if (fails.length) {
   console.error(`\n${fails.length} check(s) failed`);

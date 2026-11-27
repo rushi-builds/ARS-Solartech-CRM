@@ -83,12 +83,26 @@ for (const [sel, label] of [
   ['.pill-status.on', 'active pill'],
   ['.pill-status.off', 'paused pill'],
   ['.day-pill', 'day pills'],
-  ['.addr-grid', 'sending addresses'],
   ['.switch-track', 'toggle switch'],
   ['.mail-foot', 'footer bar'],
+  ['.mail-addr-note', 'sending addresses'],
 ]) {
   ok(css.includes(sel), label);
 }
+
+// The addresses are fixed configuration. They used to take three panels — more
+// room than the switches this card exists for — and now they are one small line
+// at the end where a caption belongs.
+ok(!/\.addr-grid \{/.test(css) && !/class="addr-grid"/.test(appJs),
+  'the address panel is gone, not hidden');
+ok(!/\.addr \{|\n\.addr-k \{|\n\.addr-v \{/.test(css), 'and so is its CSS');
+{
+  const tail = appJs.slice(appJs.indexOf('</details>'), appJs.indexOf('data-act="mail-logs"'));
+  ok(/class="mail-addr-note"/.test(tail),
+    'the addresses are the last thing before the footer');
+  ok(/noreply@|fromAddr/.test(tail) && /replyAddr/.test(tail), 'still naming all three');
+}
+ok((css.match(/\.mail-addr-note \{/g) || []).length === 1, 'one rule for it, not two');
 // The switch must be a real checkbox: a div that looks like a toggle cannot be
 // reached with a keyboard and is not announced by a screen reader.
 ok(/\.switch input \{ position: absolute; opacity: 0/.test(css) && /input:checked \+ \.switch-track/.test(css),
