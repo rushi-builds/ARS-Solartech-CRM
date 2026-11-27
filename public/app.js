@@ -5566,7 +5566,7 @@ async function loadActivity(append = false) {
 const ENTITY_LABEL = {
   order: 'Orders', dispatch: 'Dispatches', user: 'Users', settings: 'Settings',
   session: 'Sessions', stakeholder: 'Teams', person: 'People', access: 'Access requests',
-  notify: 'Alerts', import: 'Imports',
+  notify: 'Alerts', import: 'Imports', replan: 'Planning',
 };
 
 function viewActivity() {

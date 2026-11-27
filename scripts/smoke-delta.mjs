@@ -243,6 +243,46 @@ try {
   const ratio = ((d6.bytes / before.bytes) * 100).toFixed(1);
   console.log(`    one edited order: ${d6.bytes} B delta vs ${before.bytes} B snapshot (${ratio}%)`);
   ok(d6.bytes < before.bytes / 3, 'editing one row costs a fraction of a snapshot', `${ratio}%`);
+
+  /* ── 11. the planning numbers are not a row ───────────────────────────────
+     Durations and capacity are the arithmetic every order is read through, so
+     saving them re-plans dates, RAG and the dashboard without naming a single
+     order. A settings-only delta would leave every open tab showing the old
+     dates beside the new number; the honest answer is the workspace, once, on
+     the save that moved them. A mail toggle, which moves no dates, must still
+     cost one row. */
+  {
+    // A confirmed order of its own, so the arithmetic has something to move.
+    const made = await json(await fetch(BASE + '/api/orders', {
+      method: 'POST', headers: H, body: JSON.stringify({ customer: 'Plan Probe Co', conf_date: '2026-11-20', mt: 4 }),
+    }));
+    const probe = made.id || made.order?.id || null;
+    ok(!!probe, 'a confirmed order to watch', String(probe));
+
+    const plannedOf = (snap) => ((snap.orders || []).find((o) => o.id === probe)?.live?.plannedDispatch) || null;
+    const beforePlan = await fullSnapshot();
+    const was = plannedOf(beforePlan.snap);
+
+    const plan = JSON.parse(JSON.stringify(beforePlan.snap.settings));
+    plan.dur.des = Number(plan.dur.des || 0) + 6;
+    const saved = await fetch(BASE + '/api/settings', { method: 'PUT', headers: H, body: JSON.stringify(plan) });
+    ok(saved.ok, 'the planning numbers save', String(saved.status));
+
+    const afterPlan = await fullSnapshot();
+    const now = plannedOf(afterPlan.snap);
+    ok(!!was && !!now && was !== now, 'and every order without an override is re-planned by them', `${was} -> ${now}`);
+
+    const dp = await delta(beforePlan.snap.seq, beforePlan.snap.revision);
+    ok(dp.body.note === 'full', 'so the poll after it is the workspace, not one settings row', dp.body.note);
+    ok(plannedOf(dp.body.snapshot || {}) === now, 'which carries the re-planned order');
+
+    const mail = JSON.parse(JSON.stringify(afterPlan.snap.settings));
+    mail.notify = { ...mail.notify, digestAt: '07:45' };
+    await fetch(BASE + '/api/settings', { method: 'PUT', headers: H, body: JSON.stringify(mail) });
+    const dm = await delta(afterPlan.snap.seq, afterPlan.snap.revision);
+    ok(dm.body.note === 'delta' && !!(dm.body.changes || {}).settings,
+      'while a mail toggle still costs one settings row', `${dm.body.note} ${dm.bytes} B`);
+  }
 } catch (e) {
   failed += 1;
   console.log('  FAIL threw: ' + e.message);
