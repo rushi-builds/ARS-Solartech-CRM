@@ -2415,6 +2415,13 @@ app.patch('/api/me', async (c) => {
     cols.push(['name', name]);
   }
   if (body.phone !== undefined) cols.push(['phone', str(body.phone, 30)]);
+  // The rest of a person's own profile. These are about them, not about their
+  // powers — role, department and access are an admin's call and stay on
+  // /api/users — so the card's pencil can edit the same fields an admin can,
+  // without handing anybody a way to promote themselves.
+  for (const [key, max] of [['job_title', 60], ['instagram', 120], ['linkedin', 200], ['teams', 200]] as [string, number][]) {
+    if (body[key] !== undefined) cols.push([key, str(body[key], max)]);
+  }
   // Their palette. Two values only: this app opens light by default and the
   // person can choose dark — following the operating system was tried and
   // removed, because a dark-mode laptop opening a plant's CRM dark is a

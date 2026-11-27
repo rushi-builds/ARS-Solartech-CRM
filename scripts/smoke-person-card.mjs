@@ -75,7 +75,7 @@ const ok = (cond, label, extra = '') => {
   if (!cond) fails.push(label);
 };
 
-async function buildPage(me, capabilities) {
+async function buildPage(me, capabilities, likes = 3) {
   const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously', pretendToBeVisual: true });
   const { window } = dom;
   window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
@@ -91,7 +91,7 @@ async function buildPage(me, capabilities) {
       return { ok: true, status: 200, json: async () => ({ note: 'delta', revision: '9', seq: 9, changes: {} }) };
     }
     if (url.endsWith('/likes') && method === 'GET') {
-      return { ok: true, status: 200, json: async () => ({ ok: true, likes: 3, liked: false }) };
+      return { ok: true, status: 200, json: async () => ({ ok: true, likes, liked: false }) };
     }
     if (url.endsWith('/likes') && method === 'POST') {
       writes.push({ url, method, body: null });
@@ -145,7 +145,11 @@ console.log('a person tile opens that person');
   ok(/Management · Owner/.test(text), 'the real role, not "Admin"', "(Management · Owner)");
   ok(/amol@ars\.test/.test(text), 'the email');
   ok(/95187 35528/.test(text), 'the phone number');
-  ok(/Sales/.test(text) && /Job title/i.test(text), 'the job title, beside its label');
+  // Department and the role inside it are the pair people read; a job title was a
+  // third, usually blank answer to the same question, so it is gone.
+  ok(!/Job title/i.test(text), 'no job-title row');
+  ok(/Department/.test(text) && /Management/.test(text) && /Role/.test(text) && /Owner/.test(text),
+    'department first, then the role');
   ok(/Last sign-in/i.test(text) && /2026/.test(text), 'and when they last signed in');
   ok(/First sign-in/i.test(text), 'and when they first signed in');
   ok(!/Member since/i.test(text), 'member since is not a row on this card');
@@ -195,11 +199,16 @@ console.log('\n"Edit profile" is the same values, editable');
   await wait(120);
   const edit = doc.querySelector('#modalForm');
   const val = (name) => (edit.querySelector(`[name="${name}"]`) || {}).value;
+  // This is your own card, so the form is your own profile: it saves to
+  // /api/me, the login email is read-only, and the photo picker is here.
   ok(val('email') === 'amol@ars.test', 'the email is filled in from the account', val('email'));
+  ok(!!edit.querySelector('[name="email"][disabled]'), 'and is read-only — it is the login');
   ok(val('phone') === '+91 95187 35528', 'so is the phone number', val('phone'));
-  ok(val('job_title') === 'Sales', 'and the job title', val('job_title'));
   ok(val('instagram') === 'amol_sonar', 'and the Instagram handle', val('instagram'));
   ok(val('linkedin') === 'amol-sonar', 'and LinkedIn', val('linkedin'));
+  ok(!edit.querySelector('[name="job_title"]'), 'no job-title field — it is not on the card either');
+  ok(!!edit.querySelector('[data-act="pick-photo"]') && !!edit.querySelector('#photoPreview'),
+    'the picture is changed from the same dialog');
   ok(!edit.querySelector('[name="role"]') && !edit.querySelector('[name="password"]'),
     'no role or password field — those live where the password check is');
 
@@ -207,12 +216,35 @@ console.log('\n"Edit profile" is the same values, editable');
   edit.querySelector('[name="instagram"]').value = '@amol.sonar';
   submit(window, edit);
   await wait(250);
-  const patch = writes.find((w) => w.method === 'PATCH' && w.url.endsWith('/api/users/u1'));
-  ok(!!patch, 'saving sends a PATCH for that account', patch ? patch.url : 'none');
+  const patch = writes.find((w) => w.method === 'PATCH' && w.url.endsWith('/api/me'));
+  ok(!!patch, 'saving sends a PATCH for your own profile', patch ? patch.url : 'none');
   ok(patch && patch.body.phone === '+91 90000 22222', 'with the new phone number');
   ok(patch && patch.body.instagram === '@amol.sonar', 'and the Instagram handle as typed');
   ok(patch && !('role' in patch.body) && !('active' in patch.body) && !('password' in patch.body),
     'and nothing the form does not own', patch ? Object.keys(patch.body).join(',') : '');
+}
+
+/* ── 3b. an admin editing somebody else still goes through Users ────────── */
+console.log('\nan admin corrects somebody else, and can edit their login email');
+{
+  const { window, writes } = await buildPage(OWNER, { users: true, settings: true });
+  await wait(150);
+  await go(window, '#/settings');
+  const doc = window.document;
+  click(window, [...doc.querySelectorAll('.person-tile')].find((t) => /Ravi/.test(t.textContent)));
+  await wait(120);
+  click(window, doc.querySelector('#modalForm [data-act="edit-person"]'));
+  await wait(120);
+  const edit = doc.querySelector('#modalForm');
+  const val = (name) => (edit.querySelector(`[name="${name}"]`) || {}).value;
+  ok(val('email') === 'ravi@ars.test' && !edit.querySelector('[name="email"][disabled]'),
+    'their login email is editable by an admin', val('email'));
+  ok(!edit.querySelector('[data-act="pick-photo"]'), 'but their face is not the admin\'s to change');
+  edit.querySelector('[name="phone"]').value = '+91 90000 33333';
+  submit(window, edit);
+  await wait(250);
+  const patch = writes.find((w) => w.method === 'PATCH' && w.url.endsWith('/api/users/u2'));
+  ok(!!patch && patch.body.phone === '+91 90000 33333', 'saving PATCHes that member', patch ? patch.url : 'none');
 }
 
 /* ── 4. no Users power, no editing ─────────────────────────────────────── */
@@ -222,18 +254,43 @@ console.log('\nsomebody without the Users power can look, not edit');
   await wait(150);
   await go(window, '#/settings');
   const doc = window.document;
-  const tile = [...doc.querySelectorAll('.person-tile')].find((t) => /Ravi/.test(t.textContent));
-  ok(!!tile, 'the team is still readable');
-  click(window, tile);
+  // Somebody else's card is read-only for a person without the Users power — but
+  // everything on it is still readable, which is the point of a team card.
+  const other = [...doc.querySelectorAll('.person-tile')].find((t) => /Amol/.test(t.textContent));
+  ok(!!other, 'the team is still readable');
+  click(window, other);
   await wait(120);
   const form = doc.querySelector('#modalForm');
   ok(!form.querySelector('button[type="submit"]'), 'there is no save button on a read-only card');
   ok(!form.querySelector('[data-act="reset-password"]'), 'no password reset');
   ok(!form.querySelector('[data-act="delete-person"]'), 'and no way to delete anybody');
-  ok(!form.querySelector('[data-act="edit-person"]'), 'and no pencil');
+  ok(!form.querySelector('[data-act="edit-person"]'), 'and no pencil on somebody else');
   ok(!!form.querySelector('[data-act="like-person"]'), 'but the heart is there for everyone');
-  ok(/Editor/.test(form.textContent) && /Sales/.test(form.textContent),
+  ok(/Owner/.test(form.textContent) && /Management/.test(form.textContent),
     'and the role and department are still readable');
+
+  // Their own card is theirs to correct: the pencil is there, the destructive
+  // buttons are not.
+  const mine = [...doc.querySelectorAll('.person-tile')].find((t) => /Ravi/.test(t.textContent));
+  click(window, mine);
+  await wait(120);
+  const selfCard = doc.querySelector('#modalForm');
+  ok(!!selfCard.querySelector('[data-act="edit-person"]'), 'your own card has a pencil');
+  ok(!selfCard.querySelector('[data-act="delete-person"]'), 'still without a delete');
+  ok(!selfCard.querySelector('[data-act="reset-password"]'), 'and without a reset');
+}
+
+/* ── 4b. the like count is a small footnote, and zero is not printed ────── */
+console.log('\nthe heart carries a small number, and none when nobody has liked it');
+{
+  const { window } = await buildPage(OWNER, { users: true, settings: true }, 0);
+  await wait(150);
+  await go(window, '#/settings');
+  const doc = window.document;
+  click(window, [...doc.querySelectorAll('.person-tile')].find((t) => /Ravi/.test(t.textContent)));
+  await wait(200);
+  const count = doc.querySelector('#modalForm [data-like-count]');
+  ok(!!count && count.hidden, 'a zero is not drawn — an empty heart already says it', count ? count.textContent : 'missing');
 }
 
 /* ── 5. a contact without a login still opens ──────────────────────────── */

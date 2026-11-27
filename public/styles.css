@@ -578,10 +578,31 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
    department counts below it answer "how many in Design?" without being the
    only thing the card says — which is what the previous row-per-department
    version did. */
+/* Grouped by department: the block header is the answer to "who is in Design?",
+   and the tiles under it are the people. The padding belongs to the section so
+   a group reads as one thing, not as a grid that happens to start again. */
+.team-groups { display: grid; gap: 14px; padding: 2px 18px 12px; }
+.team-group { display: grid; gap: 7px; }
+.team-group-head { display: flex; align-items: center; gap: 8px; }
+.team-group-name {
+  font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase;
+  font-weight: 700; color: var(--text-3);
+}
+.team-group-n {
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  display: inline-grid; place-items: center;
+  font-size: 10.5px; font-weight: 700; color: var(--text-2);
+  background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line);
+}
+.team-group-head::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.team-empty {
+  margin: 0 18px 4px; font-size: 11.5px; color: var(--text-3);
+}
 .people-grid {
-  display: grid; gap: 10px; padding: 4px 18px 14px;
+  display: grid; gap: 8px;
   grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
 }
+.team-group .people-grid { padding: 0; }
 .person-tile {
   display: flex; align-items: center; gap: 10px; width: 100%;
   padding: 9px 11px; text-align: left; font: inherit; cursor: pointer;
@@ -666,11 +687,14 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
    separate pills. The older card was one striped table with badges; this is
    the same data with the eye resting on the person first. */
 .modal.profile {
-  width: min(556px, 100%); padding: 22px 26px 24px;
+  /* Fits a laptop screen without a scrollbar: the details are two columns, the
+     last sign-in lives in the header, and nothing is said twice. `overflow`
+     stays as the escape hatch for a phone held sideways with the keyboard up. */
+  width: min(540px, 100%); padding: 18px 22px 20px;
 }
 .modal.profile h3 {
-  font-family: var(--display); font-size: 22px; font-weight: 700; letter-spacing: -0.02em;
-  margin: 0 0 16px; padding-right: 76px; text-align: left; line-height: 1.2;
+  font-family: var(--display); font-size: 21px; font-weight: 700; letter-spacing: -0.02em;
+  margin: 0 0 14px; padding-right: 76px; text-align: left; line-height: 1.2;
 }
 .modal.profile .modal-x { top: 14px; right: 14px; }
 
@@ -681,10 +705,10 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
   cursor: pointer; display: grid; place-items: center;
 }
 .modal-x:hover { background: var(--hover); color: var(--text); }
-.prof2 { position: relative; display: grid; gap: 14px; }
+.prof2 { position: relative; display: grid; gap: 11px; }
 .prof2-head { display: flex; align-items: center; gap: 14px; }
 .prof2-ava { flex: none; display: grid; place-items: center; }
-.prof2-ava .avatar, .prof2-ava img.avatar { width: 64px; height: 64px; border-radius: 50%; font-size: 24px; font-weight: 700; background: #f6e5ea; color: #9f1239; }
+.prof2-ava .avatar, .prof2-ava img.avatar { width: 56px; height: 56px; border-radius: 50%; font-size: 21px; font-weight: 700; background: #f6e5ea; color: #9f1239; }
 .prof2-id { min-width: 0; display: grid; gap: 4px; flex: 1; }
 .prof2-meta { color: var(--text-3); font-size: 13px; font-weight: 500; }
 .prof2-last { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 12.5px; }
@@ -700,15 +724,18 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .prof2-like.on { color: #e11d48; }
 .prof2-like.on .heart-svg path { fill: currentColor; stroke: none; }
 .prof2-like.pop .heart-svg { animation: heartPop .34s cubic-bezier(.2,.8,.25,1); }
-.prof2-like b { color: var(--text); font-size: 15px; margin-left: 2px; }
+/* The count is a footnote to the heart, not a headline: small, quiet, and not
+   drawn at all when nobody has liked the profile yet. */
+.prof2-like b { color: var(--text-3); font-size: 12px; font-weight: 700; margin-left: 1px; }
+.prof2-like b[hidden] { display: none; }
 .prof2-edit {
   flex: none; width: 34px; height: 34px; border: 0; border-radius: 9px;
   background: none; color: var(--text-3); cursor: pointer; display: grid; place-items: center;
 }
 .prof2-edit:hover { background: var(--hover); color: var(--text); }
 .prof2-edit svg { width: 16px; height: 16px; }
-.prof2 .prof-links { gap: 10px; margin-top: 2px; }
-.prof2 .prof-link { width: 42px; height: 42px; border-radius: 12px; background: var(--panel); color: var(--text-3); border: 1px solid var(--line); box-shadow: var(--shadow-sm); transition: transform .15s, border-color .15s, color .15s; }
+.prof2 .prof-links { gap: 8px; margin-top: 1px; }
+.prof2 .prof-link { width: 36px; height: 36px; border-radius: 10px; background: var(--panel); color: var(--text-3); border: 1px solid var(--line); box-shadow: var(--shadow-sm); transition: transform .15s, border-color .15s, color .15s; }
 .prof2 .prof-link:hover { transform: translateY(-2px); border-color: var(--line-2); }
 .prof2 .prof-link.wa { color: #25d366; }
 .prof2 .prof-link.ig { color: #e1306c; }
@@ -716,8 +743,21 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .prof2 .prof-link.teams { color: #5059c9; }
 .prof2 .prof-link.mail { color: var(--text-2); }
 .prof2 .prof-link svg { width: 20px; height: 20px; }
-.prof2 .prof-rows { gap: 8px; background: none; border: 0; border-radius: 0; overflow: visible; }
-.prof2 .prof-row { background: var(--surface-2); border-radius: 11px; padding: 11px 14px; }
+.prof2 .prof-rows { gap: 6px; background: none; border: 0; border-radius: 0; overflow: visible; }
+/* Two columns: five single rows were tall enough to push the buttons off the
+   bottom of a laptop screen, which is the one thing a card must never do. */
+.prof2 .prof2-fields { grid-template-columns: 1fr 1fr; }
+.prof2 .prof-row { background: var(--surface-2); border-radius: 10px; padding: 8px 12px; gap: 10px; }
+.prof2 .prof-row.is-wide { grid-column: 1 / -1; }
+.prof2 .prof-row span { font-size: 10px; }
+.prof2 .prof-row b { font-size: 12.5px; }
+.prof2-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.prof2-actions .btn { font-size: 12px; padding: 7px 12px; }
+.prof2-note { margin: 0; font-size: 11px; color: var(--text-3); line-height: 1.45; }
+@media (max-width: 420px) {
+  .prof2 .prof2-fields { grid-template-columns: 1fr; }
+  .prof2 .prof-row.is-wide { grid-column: auto; }
+}
 .prof2 .prof-row span { font-size: 10.5px; font-weight: 700; letter-spacing: .09em; }
 .prof2 .prof-row b { font-size: 13.5px; font-weight: 650; }
 .prof2-actions { display: flex; gap: 10px; flex-wrap: wrap; padding-top: 14px; border-top: 1px solid var(--line); margin-top: 2px; }
