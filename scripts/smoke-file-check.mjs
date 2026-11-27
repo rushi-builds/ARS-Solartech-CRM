@@ -174,12 +174,16 @@ const markup = w.eval(`(function(){
   S.files = { orderId: 'KTM-1', rows: ${JSON.stringify(rows)}, loading: false, maxBytes: ${10 * MB}, archive: 'gdrive' };
   return attachmentsHtml('KTM-1');
 })()`);
-ok(/Awaiting verify/.test(markup), 'a stored file waits for its one human decision');
-ok(/badge amber/.test(markup), 'and it is amber, not green');
-ok(/Stored — Purchase has to look at it/.test(markup), 'and it names the team that owns the next step');
-ok((markup.match(/Awaiting verify/g) || []).length === 3,
-  'a row from the old flow means the same thing, and is not stranded',
-  String((markup.match(/Awaiting verify/g) || []).length));
+ok(/Awaiting verify|Verification overdue/.test(markup), 'a stored file waits for its one human decision');
+ok(/badge amber|badge red/.test(markup), 'and it is amber or red, never green');
+ok(/Purchase has to look at it/.test(markup), 'and it names the team that owns the next step');
+// The clock is back on the row: a decision has a date, and the date is the
+// plant's own two working days, not a number somebody typed.
+ok(/Verify by \d{2} \w{3} \d{2}|Was due \d{2} \w{3} \d{2}/.test(markup),
+  'and the wait has a date on it');
+ok((markup.match(/Verify by/g) || []).length + (markup.match(/Verification overdue/g) || []).length === 3,
+  'a row from the old flow carries the same clock, and is not stranded',
+  String((markup.match(/Verify by/g) || []).length + (markup.match(/Verification overdue/g) || []).length));
 ok(/Verified by Amit/.test(markup) && /badge green/.test(markup), 'a verified file is green and says who verified it');
 ok(/Sent back/.test(markup) && /Old revision/.test(markup) && /badge red/.test(markup), 'a file sent back is red and carries the reason');
 ok(/>Verify</.test(markup), 'a person who may check the file gets a Verify button');
@@ -247,8 +251,10 @@ ok(!/%/.test(host.innerHTML), 'no invented percentage — the clock is the real 
 release();
 await sleep(400);
 ok(!/file-row pending/.test(host.innerHTML), 'the pending row goes away when the answer arrives');
-ok(/Awaiting verify/.test(host.innerHTML) && /Stored — Purchase has to look at it/.test(host.innerHTML),
+ok(/Awaiting verify|Verification overdue/.test(host.innerHTML) && /Purchase has to look at it/.test(host.innerHTML),
   'and the file is on the order, waiting for the next team');
+ok(/Verify by \d{2} \w{3} \d{2}|Was due \d{2} \w{3} \d{2}/.test(host.innerHTML),
+  'with the verification date on the row');
 ok(!verifyBody, 'nothing asked for a weight, a grade or a check');
 const said = [...d.querySelectorAll('.toast')].map((t) => t.textContent).join(' ');
 ok(/Purchase can verify it/.test(said), 'the toast names who can verify it', said.replace(/\s+/g, ' ').trim().slice(0, 60));

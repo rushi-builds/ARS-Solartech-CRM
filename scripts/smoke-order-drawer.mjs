@@ -5,7 +5,8 @@
  * eyebrow naming the kind of thing, a heading and a count where a count means
  * something — so the checks here are about that shape and about the words
  * inside it: the notes thread, the dispatch list and its way in, the three
- * override tiles that admit which ones are actually set, and the one action at
+ * two clean buttons at the bottom — and no planning card repeating what Settings
+ * already says, and the one action at
  * the bottom that cannot be undone.
  */
 import { readFileSync } from 'node:fs';
@@ -63,11 +64,12 @@ console.log('\nthe drawer is one shape, repeated');
   const drawer = box;
 
   const heads = [...drawer.querySelectorAll('.drawer-sec-head h3')].map((h) => h.textContent.trim());
-  for (const title of ['Notes & updates', 'Files', 'Details', 'Stages', 'QC inspection', 'Dispatches', 'Overrides used']) {
+  for (const title of ['Notes & updates', 'Files', 'Details', 'Stages', 'QC inspection', 'Dispatches']) {
     ok(heads.includes(title), 'a card head says "' + title + '"', heads.join(' | '));
   }
-  ok([...drawer.querySelectorAll('.drawer-sec-head .h-eyebrow')].length >= 7,
-    'each head names what kind of thing it is (Conversation, Logistics, Planning)');
+  ok([...drawer.querySelectorAll('.drawer-sec-head .h-eyebrow')].length >= 6,
+    'each head names what kind of thing it is (Conversation, Logistics, Order)');
+  ok(!heads.includes('Overrides used'), 'and the planning card that repeated Settings is gone', heads.join(' | '));
   ok(drawer.querySelector('.note-compose .avatar'), 'the composer shows who is writing');
   ok(/Add a note for the team/.test(drawer.querySelector('.note-compose textarea').placeholder),
     'and the box says what a note is for');
@@ -94,26 +96,17 @@ console.log('\nthe drawer is one shape, repeated');
   ok(adders.some((b) => /\+ Add/.test(b.textContent)), 'named + Add');
   ok(!!drawer.querySelector('.empty .empty-ico'), 'the empty state has an icon, not a bare line of text');
 
-  // Overrides: the ones that are set say so
-  const tiles = [...drawer.querySelectorAll('.ov-tile')];
-  ok(tiles.length === 3, 'three override tiles', String(tiles.length));
-  const design = tiles.find((t) => /Design days/.test(t.textContent));
-  const proc = tiles.find((t) => /Procurement days/.test(t.textContent));
-  ok(design && /override/.test(design.className + design.textContent) && /5/.test(design.textContent),
-    'a set override shows its own number and says "override"', design && design.textContent);
-  ok(proc && /is-auto/.test(proc.className) && /7/.test(proc.textContent),
-    'an unset one falls back to Settings and says where it came from', proc && proc.textContent);
-
-  // The bottom: ordinary actions apart from the one that is not
-  ok(!!drawer.querySelector('.drawer-foot [data-act="close-drawer"]'), 'Close sits in the footer');
-  ok(!!drawer.querySelector('.drawer-foot [data-act="edit-order"]'), 'beside Edit order');
-  const danger = drawer.querySelector('.danger-zone');
-  ok(!!danger, 'and Delete order lives in its own zone, not next to Edit');
-  ok(danger && !drawer.querySelector('.drawer-foot [data-act="delete-order"]'),
-    'so a mis-aimed click cannot remove an order');
-  ok(danger && /Delete this order/.test(danger.textContent) && /audit trail/i.test(danger.textContent),
-    'which says what happens to the record');
-  ok(!!danger.querySelector('.btn.danger'), 'and the button is the red one');
+  // The bottom: two buttons, both of them meant.
+  ok(!drawer.querySelector('.ov-grid') && !drawer.querySelector('.ov-tile'),
+    'no override tiles: the numbers live in Settings, and repeating them here made the card look editable');
+  const foot = drawer.querySelector('.drawer-foot');
+  ok(!!foot, 'the drawer ends in a footer');
+  ok(!!foot.querySelector('[data-act="edit-order"]'), 'with Edit order');
+  ok(!!foot.querySelector('[data-act="delete-order"]'), 'beside Delete order');
+  ok(!foot.querySelector('[data-act="close-drawer"]'),
+    'and no third button in the footer that only repeats the × in the header');
+  ok(!!foot.querySelector('.btn.danger'), 'delete is the red one, so it is not pressed by muscle memory');
+  ok((foot.textContent.match(/delete/i) || []).length === 1, 'and says it once');
 
   // Tag chips
   const tag = drawer.querySelector('.tag');
@@ -187,7 +180,7 @@ console.log('\nthe tag is honest — marking production done removes it');
 
 console.log('\nand it is styled');
 for (const sel of ['.drawer-sec-head', '.count-pill', '.note-compose', '.note-card', '.note-ava',
-  '.disp-row', '.disp-paper', '.ov-grid', '.ov-tile', '.drawer-foot', '.danger-zone', '.empty-ico', '.late-production-tag']) {
+  '.disp-row', '.disp-paper', '.drawer-foot', '.empty-ico', '.late-production-tag']) {
   ok(css.includes(sel), sel + ' has a rule');
 }
 ok((css.match(/^\.tag \{/gm) || []).length === 1, 'tags are defined once, not three times');

@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS users (
   instagram   TEXT,                             -- handle or full profile URL
   linkedin    TEXT,                             -- handle or full profile URL
   teams       TEXT,                             -- Teams link, or the email it opens a chat with
+  custom_label TEXT,                            -- "Portfolio", "Drawing folder"…
+  custom_url  TEXT,                             -- where that label goes
   first_login_at TEXT,
   last_login_at  TEXT,
   created_at  TEXT NOT NULL,
@@ -78,7 +80,8 @@ CREATE TABLE IF NOT EXISTS orders (
   created_at     TEXT NOT NULL,
   created_by     TEXT,
   updated_at     TEXT NOT NULL,
-  updated_by     TEXT
+  updated_by     TEXT,
+  qc_note        TEXT                              -- one note for the whole inspection
 );
 
 CREATE TABLE IF NOT EXISTS order_stages (
