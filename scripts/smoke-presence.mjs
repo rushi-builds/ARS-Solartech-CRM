@@ -136,6 +136,14 @@ try {
     'the app\'s own payload resolves to that id', `${probe.asBuilt} from ${probe.raw}`);
   ok(probe.asBuilt !== 'undefined' && probe.asBuilt !== undefined,
     'and never to the string "undefined"');
+  // The devices screen lists *which screen* each open tab is on, so the same
+  // heartbeat carries the view. It is a label the server echoes, never a
+  // permission — the DO does not read it for anything but display.
+  const viewProbe = window.eval(`(function () {
+    const built = presencePayload();
+    return { view: built.view === undefined ? null : built.view };
+  })()`);
+  ok(viewProbe.view === 'orders', 'and the screen the tab is on', JSON.stringify(viewProbe.view));
 
   /* ── a restored page keeps its cursor ── */
   // Without this, a reload inside the cache window asked for a full snapshot —

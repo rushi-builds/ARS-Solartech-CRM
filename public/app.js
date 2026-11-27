@@ -707,6 +707,9 @@ function presencePayload() {
   return {
     orderId: typeof S.open === 'string' ? S.open : undefined,
     stage: typeof S.openStage === 'string' ? S.openStage : undefined,
+    // Which screen this tab is on. A label for the admin's "who is on the
+    // dashboard" panel, never a permission: the server only ever echoes it.
+    view: typeof S.view === 'string' ? S.view : undefined,
   };
 }
 
@@ -728,6 +731,10 @@ function paintPresence() {
       .map((w) => w[0] || '').join('').toUpperCase() || '?';
     return `<span class="presence-dot" title="${esc(p.name || 'Someone')} is here${p.stage ? ' · ' + esc(p.stage) : ''}">${esc(initials)}</span>`;
   }).join('') + (here.length > 3 ? `<span class="presence-more">+${here.length - 3}</span>` : '');
+  // The devices screen draws the same list in full. It is only on screen for an
+  // admin, and only for as long as they are looking at it — a repaint here is
+  // one innerHTML write, not a view render.
+  paintLiveNow();
 }
 
 /* ── live timestamps ────────────────────────────────────────────
@@ -819,7 +826,7 @@ const S = {
   // The audit trail is fetched on demand because it is searchable/paged, and
   // the devices screen likewise: neither belongs in the 20s snapshot.
   activity: { rows: null, entities: [], entity: 'all', q: '', loading: false },
-  sessions: { rows: null, scope: 'own', loading: false },
+  sessions: { rows: null, scope: 'own', loading: false, live: null, liveAt: 0 },
   customers: { rows: null, missing: [], q: '', loading: false },
   notes: { orderId: null, rows: null, loading: false },
   // Bulk selection on the orders table.
@@ -3618,7 +3625,113 @@ async function loadSessions() {
   } finally {
     S.sessions.loading = false;
   }
+  await loadPresence();
   if (S.view === 'sessions') render();
+}
+
+/**
+ * Who has a tab open, straight from the live room.
+ *
+ * The socket already pushes this list on every connect, close and heartbeat, so
+ * this call is the backstop rather than the source: a tab whose upgrade was
+ * eaten by a proxy, a laptop that just woke, and the Refresh button all need an
+ * answer that does not wait 30 seconds for a frame. Failure is not an error —
+ * an empty list is honest, and the socket keeps working on its own.
+ */
+async function loadPresence() {
+  try {
+    const res = await api('/api/presence');
+    S.sessions.live = Array.isArray(res.here) ? res.here : [];
+  } catch {
+    S.sessions.live = S.sessions.live || [];
+  }
+  S.sessions.liveAt = Date.now();
+  paintLiveNow();
+  // The tiles are drawn from the same list, so the first answer has to reach
+  // them; after this one render the socket keeps the panel current by itself.
+  if (S.view === 'sessions') render();
+}
+
+/** A stage key in the words the rest of the app uses ("des" → "Design"). */
+function stageWord(key) {
+  const k = String(key || '');
+  if (!k) return '';
+  const meta = ((S.d && S.d.meta && S.d.meta.stages) || []).find((m) => m.key === k);
+  return meta ? (meta.label || meta.name || k) : k;
+}
+
+/** The screen a presence entry says it is on, in words a person would use. */
+function screenLabel(view) {
+  const key = String(view || '').toLowerCase();
+  if (!key) return 'the dashboard';
+  return (VIEWS[key] && VIEWS[key].title) || (key[0].toUpperCase() + key.slice(1));
+}
+
+/**
+ * Who is on the dashboard right now, joined to the roster.
+ *
+ * The socket's own list wins over the fetched one when it is non-empty: it is
+ * the newer of the two, because every heartbeat lands there. Two tabs of one
+ * account collapse to one row — the server already dedupes them, and this does
+ * it again so a reconnect frame cannot briefly show a person twice.
+ */
+function liveNow() {
+  const users = (S.d && S.d.users) || [];
+  const bySub = new Map(users.map((u) => [String(u.sub), u]));
+  const socket = (typeof LIVE !== 'undefined' && Array.isArray(LIVE.here)) ? LIVE.here : [];
+  const list = socket.length ? socket : ((S.sessions && S.sessions.live) || []);
+  const seen = new Set();
+  const out = [];
+  for (const p of list) {
+    const sub = String((p && p.sub) || '');
+    if (!sub || seen.has(sub)) continue;
+    seen.add(sub);
+    out.push({ ...p, sub, user: bySub.get(sub) || null });
+  }
+  return out.sort((a, b) => Number(b.at || 0) - Number(a.at || 0));
+}
+
+/** One row per person with a tab open. Re-rendered in place, never a view render. */
+function liveNowRows() {
+  const me = (S.d && S.d.me && S.d.me.sub) || null;
+  const list = liveNow();
+  if (!list.length) {
+    return `<div class="live-empty">Nobody has the dashboard open right now. A tab shows up here within a second of opening it.</div>`;
+  }
+  return list.map((p) => {
+    const u = p.user || {};
+    const name = u.name || p.name || u.email || 'Someone';
+    const meta = [u.role ? roleLabel(u.role) : '', u.dept || ''].filter(Boolean).join(' · ');
+    const where = screenLabel(p.view);
+    const open = p.orderId ? ` · ${esc(String(p.orderId))}` : '';
+    const at = Number(p.at) || Date.now();
+    return `<button type="button" class="live-row" data-act="live-person" data-sub="${esc(p.sub)}"
+                    title="Device, screen and recent changes for ${esc(name)}">
+      ${avatarOf(p.sub, name, u.email || '', 'team-ava')}
+      <span class="live-main">
+        <b>${esc(name)}${me && String(p.sub) === String(me) ? ' <span class="badge blue">you</span>' : ''}</b>
+        <span class="live-meta">${esc(meta ? meta + ' · ' : '')}on ${esc(where)}${open}</span>
+      </span>
+      <span class="live-when"><span class="live-dot"></span>${esc(relTime(new Date(at).toISOString()))}</span>
+      <span class="live-go">Details →</span>
+    </button>`;
+  }).join('');
+}
+
+/** Writes the live list into whatever is on screen, if it is the devices view. */
+function paintLiveNow() {
+  const host = typeof document !== 'undefined' ? document.querySelector('[data-live-now]') : null;
+  if (!host) return;
+  host.innerHTML = liveNowRows();
+  const n = liveNow().length;
+  const badge = document.querySelector('[data-live-count]');
+  if (badge) {
+    badge.textContent = `${n} online`;
+    badge.classList.toggle('green', n > 0);
+    badge.classList.toggle('grey', n === 0);
+  }
+  const stamp = document.querySelector('[data-live-at]');
+  if (stamp) stamp.textContent = 'live · ' + relTime(new Date().toISOString());
 }
 
 function relTime(iso) {
@@ -3641,14 +3754,41 @@ function viewSessions() {
   const rows = S.sessions.rows || [];
   const mine = rows.filter((r) => !r.current);
   const isAdmin = S.sessions.scope === 'all';
+  // One presence read per visit; after that the socket frames keep the list
+  // current, and Refresh asks again on purpose.
+  if (isAdmin && !S.sessions.liveAt) loadPresence();
+  const online = liveNow();
 
   return `
   <div class="grid cols-4">
+    ${kpiTile('On the dashboard now', online.length, online.length ? 'open tabs, updating live' : 'nobody has a tab open', online.length ? 'green' : 'blue')}
     ${kpiTile('Signed-in devices', rows.length, isAdmin ? 'across every account' : 'on your account', 'accent')}
     ${kpiTile('This device', 'Active', 'the one you are using now', 'green')}
     ${kpiTile('Others', mine.length, mine.length ? 'sign out anything you do not recognise' : 'nothing else is signed in', mine.length ? 'amber' : 'green')}
-    ${kpiTile('Session life', '30 days', 'idle sessions expire on their own', 'blue')}
   </div>
+
+  ${isAdmin ? `
+  <div class="card flush live-card" style="margin-top:14px">
+    <div class="card-head">
+      <div class="lead">
+        <span class="head-ico"><span class="live-pulse"></span></span>
+        <div>
+          <p class="h-eyebrow">Live</p>
+          <h3>Who has the dashboard open</h3>
+        </div>
+      </div>
+      <div class="inline" style="gap:10px">
+        <span class="badge ${online.length ? 'green' : 'grey'}" data-live-count>${online.length} online</span>
+        <span class="hint" data-live-at>live · just now</span>
+        <button class="btn ghost small" data-act="sessions-refresh">Refresh</button>
+      </div>
+    </div>
+    <div class="live-list" data-live-now>${liveNowRows()}</div>
+    <p class="sub-line" style="margin:10px 18px 14px">
+      A heartbeat every 30 seconds, and the moment a tab opens or closes. A tab that goes quiet for 90 seconds drops off on its own.
+      Click a name for the device, the screen and what they changed last.
+    </p>
+  </div>` : ''}
 
   <div class="card flush" style="margin-top:14px">
     <div class="card-head">
@@ -3695,6 +3835,93 @@ function viewSessions() {
   </div>`;
 }
 
+
+/**
+ * One person's live detail: the device they are on, the screen, the order, and
+ * what they changed last.
+ *
+ * A name in the list answers "who is here"; this answers "what are they doing"
+ * — which is the question an owner actually has when two people are editing the
+ * same order. The change log is read through /api/activity, the same endpoint
+ * and the same permission as the Activity screen, so a person who may not read
+ * the audit trail is told that instead of being shown a guess.
+ */
+async function livePersonModal(sub) {
+  const u = ((S.d && S.d.users) || []).find((x) => String(x.sub) === String(sub)) || null;
+  const online = liveNow().find((p) => String(p.sub) === String(sub)) || null;
+  const devices = (S.sessions.rows || []).filter((r) => String(r.sub) === String(sub));
+  const name = (u && (u.name || u.email)) || (online && online.name) || 'Person';
+
+  let changes = null;
+  try {
+    const res = await api('/api/activity?actor=' + encodeURIComponent(sub) + '&limit=6');
+    changes = Array.isArray(res.activity) ? res.activity : [];
+  } catch {
+    changes = null;
+  }
+
+  const row = (k, v, muted) => `<div class="prof-row"><span>${esc(k)}</span><b${muted ? ' class="muted"' : ''}>${v}</b></div>`;
+  const beat = online ? relTime(new Date(Number(online.at) || Date.now()).toISOString()) : '—';
+  const devRows = devices.length
+    ? devices.map((d) => `<div class="live-dev">
+        <span class="dev-ico">${icon(/phone|android|ios/i.test(d.device) ? 'phone' : 'monitor')}</span>
+        <span class="live-dev-main">
+          <b>${esc(d.device)}</b>
+          <small>${esc(d.ip || '—')}${
+            // touchSession only writes once an hour, so the honest wording is
+            // "around": a minute-precise claim here would be a lie most of the
+            // time.
+            d.last_seen ? ' · last active around ' + esc(relTime(d.last_seen)) : ''}${d.current ? ' · this device' : ''}</small>
+        </span>
+        ${d.current ? '<span class="badge green">Current</span>'
+          : `<button type="button" class="btn ghost small" data-act="revoke-session" data-id="${esc(d.id)}">Sign out</button>`}
+      </div>`).join('')
+    : '<p class="sub-line" style="margin:0">No device is signed in for this account.</p>';
+
+  const changeRows = changes === null
+    ? '<p class="sub-line" style="margin:0">The change log is for the owner and admins.</p>'
+    : changes.length
+      ? changes.map((e) => `<div class="live-change">
+          <span class="live-change-what">${esc(e.detail || e.action || 'changed something')}</span>
+          <span class="live-change-when">${esc(relTime(e.at))}</span>
+        </div>`).join('')
+      : '<p class="sub-line" style="margin:0">Nothing has been changed from this account yet.</p>';
+
+  const body = `
+    <div class="prof">
+      <div class="prof-head">
+        <span class="prof-ava">${avatarOf(sub, name, u ? u.email : '', 'avatar lg')}</span>
+        <div class="prof-id">
+          <div class="prof-badges">
+            <span class="badge ${online ? 'green' : 'grey'}">${online ? 'On the dashboard' : 'Not open'}</span>
+            ${u ? `<span class="badge grey">${esc(roleLabel(u.role))}</span>` : ''}
+            ${u && u.dept ? `<span class="badge grey">${esc(u.dept)}</span>` : ''}
+          </div>
+        </div>
+      </div>
+      <div class="prof-rows">
+        ${row('Screen right now', online ? esc(screenLabel(online.view)) : 'closed', !online)}
+        ${row('Order open', online && online.orderId
+          ? esc(String(online.orderId)) + (online.stage ? ' · ' + esc(stageWord(online.stage)) : '')
+          : 'none', !(online && online.orderId))}
+        ${row('Last heartbeat', esc(beat), !online)}
+        ${row('Devices signed in', String(devices.length), devices.length === 0)}
+      </div>
+      <h4 class="live-h">Devices</h4>
+      <div class="live-devs">${devRows}</div>
+      <h4 class="live-h">Recent changes</h4>
+      <div class="live-changes">${changeRows}</div>
+    </div>`;
+
+  modal({
+    title: name,
+    sub: [u && u.email, online ? 'on ' + screenLabel(online.view) : 'not on the dashboard'].filter(Boolean).join(' · '),
+    wide: true,
+    body,
+    submit: 'Done',
+    onSubmit: async () => closeModal(),
+  });
+}
 
 /* ── customers ─────────────────────────────────────────────── */
 async function loadCustomers() {
@@ -6671,6 +6898,9 @@ const ACTIONS = {
   'bulk-clear': () => { S.picked.clear(); render(); },
   'audit-more': () => loadActivity(true),
   'sessions-refresh': () => loadSessions(),
+  // A row in the live panel: who opened what, on which device, and what they
+  // changed last.
+  'live-person': (el) => { livePersonModal(el.dataset.sub); },
   'revoke-session': async (el) => {
     const id = el.dataset.id;
     if (!confirm('Sign that device out? It will have to sign in again.')) return;
