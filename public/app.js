@@ -2222,6 +2222,35 @@ function daysLeftChip(o) {
   return `<small class="dleft">${d} days left</small>`;
 }
 
+/**
+ * "Production late" — the one tag the CRM works out for itself.
+ *
+ * A stage that has not happened by the day it was planned to finish is not a
+ * colour on a dashboard; it is the thing the shop asks about on the phone. So
+ * it gets a name and it is derived, never typed: production is late when its
+ * planned finish is behind today and the "Production done" row is still empty.
+ * Nothing is stored, so nothing can go stale, and once Production is marked
+ * done the tag is gone without anybody remembering to remove it.
+ */
+function lateProduction(o) {
+  const plan = (o.live && o.live.plan) || {};
+  const due = plan.pf;
+  if (!due) return null;
+  if ((o.a && o.a.pf) || (o.live && o.live.rag === 'CLOSED')) return null;
+  const days = daysBetween(due, S.d.today || new Date().toISOString().slice(0, 10));
+  if (!Number.isFinite(days) || days <= 0) return null;
+  return { due, days };
+}
+
+/** The tag itself, wherever the order is drawn. `title` carries the promise. */
+function lateProductionTag(o, size) {
+  const late = lateProduction(o);
+  if (!late) return '';
+  const what = late.days === 1 ? '1 day' : `${late.days} days`;
+  return `<span class="late-production-tag${size ? ' ' + size : ''}" title="Production was planned to finish ${esc(late.due)} — ${what} ago">`
+    + `<i></i>Production late<small>${late.days}d</small></span>`;
+}
+
 function orderRow(o) {
   const pct = clampPct(o.live.progress);
   // `data-label` is what the row calls each cell when the table folds into cards
@@ -2240,7 +2269,7 @@ function orderRow(o) {
     <td data-label="Forecast">${fmt(o.live.forecastDispatch)}${daysLeftChip(o)}</td>
     <td class="num" data-label="Buffer">${bufferCell(o)}</td>
     <td data-label="Progress"><span class="prog"><span class="bar blue"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
-    <td data-label="Status">${ragBadge(o.live.rag)}${o.live.rag === 'CLOSED' && o.approval !== 'approved' ? '<small class="sub-line">approval pending</small>' : ''}</td>
+    <td data-label="Status">${ragBadge(o.live.rag)}${o.live.rag === 'CLOSED' && o.approval !== 'approved' ? '<small class="sub-line">approval pending</small>' : ''}${lateProductionTag(o)}</td>
   </tr>`;
 }
 
@@ -2593,6 +2622,7 @@ function openDrawer(id, silent) {
       ${ragBadge(o.live.rag)}
       <span class="badge grey">${esc(o.live.stage)}</span>
       ${o.live.sopFlag ? `<span class="badge amber">${esc(o.live.sopFlag)}</span>` : ''}
+      ${lateProductionTag(o)}
       ${(o.tags || []).map((t) => `<span class="tag" data-act="untag-order" data-id="${esc(o.id)}" data-tag="${esc(t)}" title="Remove tag">${esc(t)}</span>`).join('')}
       <button class="btn ghost small" data-act="tag-order" data-id="${esc(o.id)}">${icon('tag')}<span>Tag</span></button>
     </div>

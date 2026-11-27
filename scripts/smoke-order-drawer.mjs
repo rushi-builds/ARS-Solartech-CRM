@@ -42,7 +42,8 @@ const render = (opts = {}) => window.eval(`(() => {
     users: [{ sub: 'u1', name: 'Ravi Sharma', role: 'owner' }],
     dispatches: ${opts.dispatches ? `[{ id: 'd1', order_id: 'A-1', batch: 'B-1', qty: 12.5, adate: '2026-11-19', invoice: 'INV-77', vehicle: 'MH12AB1234' }]` : '[]'},
     orders: [{ id: 'A-1', customer: 'Bosch', project: 'Roof 120 kWp', mt: 25, tags: ['LateProductionTag'],
-      a: {}, asg: {}, verif: {}, remarks: '', live: { stageNo: 2, rag: 'AMBER', countdown: {}, plan: { des: '2026-11-18', pro: '2026-11-25' }, prodDays: 6 },
+      a: ${opts.lateDone ? "{ pf: '2026-11-12' }" : '{}'}, asg: {}, verif: {}, remarks: '',
+      live: { stageNo: 2, rag: 'AMBER', countdown: {}, plan: { des: '2026-11-18', pro: '2026-11-25', pf: ${opts.futureDue ? "'2026-12-20'" : "'2026-11-10'"} }, prodDays: 6 },
       o_des: 5, o_pro: null, o_prd: null }],
   };
   S.notes = { orderId: 'A-1', rows: ${opts.notes ? `[
@@ -51,12 +52,12 @@ const render = (opts = {}) => window.eval(`(() => {
   const d = document.querySelector('#drawer');
   d.innerHTML = '';
   openDrawer('A-1');
-  return d.innerHTML;
+  return { html: d.innerHTML, row: orderRow(S.d.orders[0]) };
 })()`);
 
 console.log('\nthe drawer is one shape, repeated');
 {
-  const html = render({ canDelete: true });
+  const { html, row } = render({ canDelete: true });
   const box = window.document.createElement('div');
   box.innerHTML = html;
   const drawer = box;
@@ -104,12 +105,26 @@ console.log('\nthe drawer is one shape, repeated');
   const tag = drawer.querySelector('.tag');
   ok(tag && /LateProductionTag/.test(tag.textContent), 'tags are drawn as pills, not bare words');
   ok(tag && tag.getAttribute('data-act') === 'untag-order', 'and know they can come off');
+
+  // Production late is worked out, not typed: the plan says 10 Nov, the
+  // production row is empty, today is the 21st.
+  const late = drawer.querySelector('.late-production-tag');
+  ok(!!late, 'an order whose production slipped says so in the header');
+  ok(late && /Production late/.test(late.textContent), 'in those words');
+  ok(late && /11d/.test(late.textContent), 'with the number of days, not just a colour');
+  ok(late && /2026-11-10/.test(late.getAttribute('title')), 'and the date it was due in the tooltip');
+  // A <tr> has to be parsed inside a table or the browser drops the cells.
+  const rowBox = window.document.createElement('table');
+  rowBox.innerHTML = '<tbody>' + row + '</tbody>';
+  ok(!!rowBox.querySelector('.late-production-tag'), 'the same tag rides on the order row');
+  ok(!!rowBox.querySelector('[data-label="Status"] .late-production-tag'),
+    'inside Status, where the eye already asks "is this ok?"');
 }
 
 console.log('\na person without the delete power never sees the zone');
 {
   const box = window.document.createElement('div');
-  box.innerHTML = render({ canDelete: false });
+  box.innerHTML = render({ canDelete: false }).html;
   ok(!box.querySelector('.danger-zone'), 'no danger zone for them');
   ok(!box.querySelector('[data-act="delete-order"]'), 'and no delete anywhere in the drawer');
 }
@@ -117,7 +132,7 @@ console.log('\na person without the delete power never sees the zone');
 console.log('\nthe notes read as a thread');
 {
   const box = window.document.createElement('div');
-  box.innerHTML = render({ notes: true, canDelete: true });
+  box.innerHTML = render({ notes: true, canDelete: true }).html;
   const cards = [...box.querySelectorAll('.note-card')];
   ok(cards.length === 2, 'one card per note', String(cards.length));
   ok(cards.every((c) => c.querySelector('.note-ava') && c.querySelector('.note-head b')),
@@ -130,7 +145,7 @@ console.log('\nthe notes read as a thread');
 console.log('\ndispatches read as lorries, not a spreadsheet');
 {
   const box = window.document.createElement('div');
-  box.innerHTML = render({ dispatches: true, canDelete: true });
+  box.innerHTML = render({ dispatches: true, canDelete: true }).html;
   const row = box.querySelector('.disp-row');
   ok(!!row, 'a dispatch is a row in a list');
   ok(/B-1/.test(row.textContent) && /12\.5 MT/.test(row.textContent), 'with its batch and quantity');
@@ -140,9 +155,17 @@ console.log('\ndispatches read as lorries, not a spreadsheet');
   ok(!box.querySelector('.table-wrap'), 'and no table to scroll sideways');
 }
 
+console.log('\nthe tag is honest — marking production done removes it');
+{
+  const row = render({ lateDone: true }).row;
+  ok(!/late-production-tag/.test(row), 'no tag once Production is marked done');
+  // ...and nothing to say when the date has not arrived yet.
+  ok(!/late-production-tag/.test(render({ futureDue: true }).row), 'and none before it is due');
+}
+
 console.log('\nand it is styled');
 for (const sel of ['.drawer-sec-head', '.count-pill', '.note-compose', '.note-card', '.note-ava',
-  '.disp-row', '.ov-grid', '.ov-tile', '.drawer-foot', '.danger-zone', '.empty-ico']) {
+  '.disp-row', '.ov-grid', '.ov-tile', '.drawer-foot', '.danger-zone', '.empty-ico', '.late-production-tag']) {
   ok(css.includes(sel), sel + ' has a rule');
 }
 ok((css.match(/^\.tag \{/gm) || []).length === 1, 'tags are defined once, not three times');
