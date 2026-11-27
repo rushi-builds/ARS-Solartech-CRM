@@ -17,6 +17,12 @@
 Everything is merged on `master`. Nothing below is a code change; it is the
 sequence that turns the merged work into something people can use.
 
+> **Handing this to OpenCode?** Give it `docs/opencode-go-live.md` instead of
+> this page. Same deploy, but written as a brief with the post-merge work in it
+> (QC sheet, dispatch kit, schema v13), the exact verification commands, and the
+> report to send back. `deploy-briefing.md` and `docs/opencode-handoff.md` are
+> historical — do not use those.
+
 Two of the three steps need **you**: Step 1 needs Cloudflare access, and Step 2
 needs a decision before it needs anything else. The last step is verification,
 and it fails loudly, so nothing gets quietly half-done.
