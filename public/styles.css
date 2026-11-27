@@ -687,14 +687,15 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
    separate pills. The older card was one striped table with badges; this is
    the same data with the eye resting on the person first. */
 .modal.profile {
-  /* Fits a laptop screen without a scrollbar: the details are two columns, the
-     last sign-in lives in the header, and nothing is said twice. `overflow`
-     stays as the escape hatch for a phone held sideways with the keyboard up. */
-  width: min(540px, 100%); padding: 18px 22px 20px;
+  /* The shape of the card in the design: 560px wide, a roomy 24px gutter, and
+     enough headroom that the two buttons at the bottom are never the thing a
+     laptop has to scroll for. `overflow` stays as the escape hatch for a phone
+     held sideways with the keyboard up. */
+  width: min(560px, 100%); padding: 22px 24px 24px; border-radius: 20px;
 }
 .modal.profile h3 {
-  font-family: var(--display); font-size: 21px; font-weight: 700; letter-spacing: -0.02em;
-  margin: 0 0 14px; padding-right: 76px; text-align: left; line-height: 1.2;
+  font-family: var(--display); font-size: 20px; font-weight: 700; letter-spacing: -0.02em;
+  margin: 0 0 16px; padding-right: 44px; text-align: left; line-height: 1.25;
 }
 .modal.profile .modal-x { top: 14px; right: 14px; }
 
@@ -705,80 +706,106 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
   cursor: pointer; display: grid; place-items: center;
 }
 .modal-x:hover { background: var(--hover); color: var(--text); }
-.prof2 { position: relative; display: grid; gap: 11px; }
-.prof2-head { display: flex; align-items: center; gap: 14px; }
+/* ── the person card ──────────────────────────────────────────────
+   A card, not a form: face, department and role, the ways to reach them,
+   then one labelled strip per fact, then the two things that change
+   anything. Everything is one column, so nothing has to be hunted for
+   across a second column on a narrow screen. */
+.prof2 { position: relative; display: grid; gap: 13px; }
+.prof2-top { display: flex; align-items: flex-start; gap: 14px; }
 .prof2-ava { flex: none; display: grid; place-items: center; }
-.prof2-ava .avatar, .prof2-ava img.avatar { width: 56px; height: 56px; border-radius: 50%; font-size: 21px; font-weight: 700; background: #f6e5ea; color: #9f1239; }
-.prof2-id { min-width: 0; display: grid; gap: 4px; flex: 1; }
-.prof2-meta { color: var(--text-3); font-size: 13px; font-weight: 500; }
-.prof2-last { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 12.5px; }
-.prof2-last i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .5; }
-.prof2-like {
-  flex: none; display: inline-flex; align-items: center; gap: 6px;
-  border: 0; background: none; color: #c7c7cc; font: inherit; font-weight: 700;
-  font-size: 15px; padding: 6px 4px; border-radius: 10px; cursor: pointer;
+.prof2-ava .avatar, .prof2-ava img.avatar {
+  width: 64px; height: 64px; border-radius: 50%;
+  font-size: 24px; font-weight: 700; background: #f7e3e8; color: #9f1239;
 }
-.prof2-like:hover { color: #9ca3af; }
-.prof2-like .heart-svg { width: 24px; height: 24px; }
-.prof2-like .heart-svg path { fill: none; stroke: currentColor; }
+.prof2-id { min-width: 0; flex: 1; display: grid; gap: 5px; padding-top: 6px; }
+.prof2-meta {
+  color: var(--text-2); font-size: 13.5px; font-weight: 550;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.prof2-last { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 12.5px; }
+.prof2-last i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .55; flex: none; }
+.prof2-tools { flex: none; display: flex; align-items: center; gap: 2px; padding-top: 2px; }
+
+/* The heart: one shape, one number, and no ceremony. Rose when it is on,
+   quiet grey when it is not, and the count sits beside it as plain text. */
+.prof2-like {
+  display: inline-flex; align-items: center; gap: 7px;
+  border: 0; background: none; padding: 6px 8px; border-radius: 10px;
+  color: var(--text-3); font: inherit; cursor: pointer;
+  transition: color .16s ease, background .16s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.prof2-like:hover { color: #e11d48; background: var(--hover); }
+.prof2-like:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent); }
+.prof2-like .heart-svg { width: 22px; height: 22px; display: block; }
+.prof2-like .heart-svg path { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; transition: fill .16s ease; }
 .prof2-like.on { color: #e11d48; }
-.prof2-like.on .heart-svg path { fill: currentColor; stroke: none; }
-.prof2-like.pop .heart-svg { animation: heartPop .34s cubic-bezier(.2,.8,.25,1); }
-/* The count is a footnote to the heart, not a headline: small, quiet, and not
-   drawn at all when nobody has liked the profile yet. */
-.prof2-like b { color: var(--text-3); font-size: 12px; font-weight: 700; margin-left: 1px; }
+.prof2-like.on .heart-svg path { fill: currentColor; stroke: currentColor; }
+.prof2-like b { color: var(--text); font-size: 14px; font-weight: 700; line-height: 1; letter-spacing: -0.01em; }
 .prof2-like b[hidden] { display: none; }
+.prof2-like.pop .heart-svg { animation: heartPop .28s cubic-bezier(.22, .8, .25, 1); }
 .prof2-edit {
-  flex: none; width: 34px; height: 34px; border: 0; border-radius: 9px;
+  flex: none; width: 32px; height: 32px; border: 0; border-radius: 9px;
   background: none; color: var(--text-3); cursor: pointer; display: grid; place-items: center;
+  transition: background .15s ease, color .15s ease;
 }
 .prof2-edit:hover { background: var(--hover); color: var(--text); }
 .prof2-edit svg { width: 16px; height: 16px; }
-.prof2 .prof-links { gap: 8px; margin-top: 1px; }
-.prof2 .prof-link { width: 36px; height: 36px; border-radius: 10px; background: var(--panel); color: var(--text-3); border: 1px solid var(--line); box-shadow: var(--shadow-sm); transition: transform .15s, border-color .15s, color .15s; }
-.prof2 .prof-link:hover { transform: translateY(-2px); border-color: var(--line-2); }
+
+/* Circles, not squares: the four ways to reach somebody, in their own colours. */
+.prof2 .prof-links { gap: 11px; margin-top: 1px; }
+.prof2 .prof-link {
+  width: 42px; height: 42px; border-radius: 50%;
+  background: var(--panel); color: var(--text-3);
+  border: 1px solid var(--line-2); box-shadow: none;
+  transition: transform .16s ease, border-color .16s ease, color .16s ease, background .16s ease;
+}
+.prof2 .prof-link:hover { transform: translateY(-2px); border-color: var(--text-3); }
 .prof2 .prof-link.wa { color: #25d366; }
 .prof2 .prof-link.ig { color: #e1306c; }
 .prof2 .prof-link.li { color: #0a66c2; }
 .prof2 .prof-link.teams { color: #5059c9; }
 .prof2 .prof-link.mail { color: var(--text-2); }
-.prof2 .prof-link svg { width: 20px; height: 20px; }
-.prof2 .prof-rows { gap: 6px; background: none; border: 0; border-radius: 0; overflow: visible; }
-/* Two columns: five single rows were tall enough to push the buttons off the
-   bottom of a laptop screen, which is the one thing a card must never do. */
-.prof2 .prof2-fields { grid-template-columns: 1fr 1fr; }
-.prof2 .prof-row { background: var(--surface-2); border-radius: 10px; padding: 8px 12px; gap: 10px; }
-.prof2 .prof-row.is-wide { grid-column: 1 / -1; }
-.prof2 .prof-row span { font-size: 10px; }
-.prof2 .prof-row b { font-size: 12.5px; }
-.prof2-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.prof2-actions .btn { font-size: 12px; padding: 7px 12px; }
-.prof2-note { margin: 0; font-size: 11px; color: var(--text-3); line-height: 1.45; }
-@media (max-width: 420px) {
-  .prof2 .prof2-fields { grid-template-columns: 1fr; }
-  .prof2 .prof-row.is-wide { grid-column: auto; }
+.prof2 .prof-link svg { width: 19px; height: 19px; }
+
+/* One strip per fact: label left in small caps, value right, both on the
+   same line. The whole card fits a laptop screen without a scrollbar. */
+.prof2 .prof-rows { gap: 7px; background: none; border: 0; border-radius: 0; overflow: visible; display: grid; }
+.prof2 .prof2-fields { grid-template-columns: 1fr; }
+.prof2 .prof-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  background: var(--surface-2); border: 1px solid transparent;
+  border-radius: 10px; padding: 10px 14px; min-height: 40px;
 }
-.prof2 .prof-row span { font-size: 10.5px; font-weight: 700; letter-spacing: .09em; }
-.prof2 .prof-row b { font-size: 13.5px; font-weight: 650; }
-.prof2-actions { display: flex; gap: 10px; flex-wrap: wrap; padding-top: 14px; border-top: 1px solid var(--line); margin-top: 2px; }
-.prof2-actions .btn { padding: 10px 18px; min-width: 0; flex: 0 0 auto; }
+.prof2 .prof-row span {
+  font-size: 10.5px; font-weight: 700; letter-spacing: .09em;
+  text-transform: uppercase; color: var(--text-3); flex: none;
+}
+.prof2 .prof-row b { font-size: 13px; font-weight: 650; text-align: right; overflow-wrap: anywhere; }
+.prof2 .prof-row b.muted { color: var(--text-3); font-weight: 550; }
+.prof2-actions {
+  display: flex; gap: 10px; flex-wrap: wrap;
+  padding-top: 15px; margin-top: 1px; border-top: 1px solid var(--line);
+}
+.prof2-actions .btn { padding: 9px 16px; font-size: 12.5px; font-weight: 600; }
 .prof2-actions .btn.delete { background: #8f1d2c; border-color: #8f1d2c; color: #fff; }
-.prof2-actions .btn.delete:hover { background: #8f1d2c; filter: brightness(1.08); }
+.prof2-actions .btn.delete:hover { background: #a1222f; border-color: #a1222f; }
 .prof2-note { margin: 0; color: var(--text-3); font-size: 11.5px; line-height: 1.55; }
-.heart-fly {
-  position: absolute; z-index: 6; pointer-events: none; color: #e11d48;
-  animation: heartFly var(--dur, 1s) ease-out forwards;
+@keyframes heartPop {
+  0% { transform: scale(.8); }
+  55% { transform: scale(1.18); }
+  100% { transform: scale(1); }
 }
-@keyframes heartPop { 0% { transform: scale(.7); } 55% { transform: scale(1.25); } 100% { transform: scale(1); } }
-@keyframes heartFly {
-  0% { opacity: 0; transform: translate(0, 0) scale(.55) rotate(-8deg); }
-  15% { opacity: 1; }
-  100% { opacity: 0; transform: translate(var(--dx, 0), -96px) scale(1.15) rotate(8deg); }
+@media (max-width: 420px) {
+  .prof2-ava .avatar, .prof2-ava img.avatar { width: 54px; height: 54px; font-size: 20px; }
+  .prof2 .prof-row { padding: 9px 12px; }
+  .prof2 .prof-row b { font-size: 12.5px; }
+  .prof2-actions .btn { flex: 1 1 auto; justify-content: center; }
 }
+
 @media (max-width: 620px) {
-  .prof2 .prof-row { flex-direction: column; gap: 3px; }
-  .prof2 .prof-row b { text-align: left; }
-  .prof2-actions .btn { flex: 1 1 100%; }
+  .prof2-actions .btn { flex: 1 1 100%; justify-content: center; }
 }
 @media (max-width: 620px) {
   .people-grid { grid-template-columns: 1fr; }
@@ -900,6 +927,12 @@ tfoot td { color: var(--text-2); font-weight: 600; }
 .cust { font-weight: 600; letter-spacing: -0.01em; }
 .cust small, .sub-line { display: block; color: var(--text-3); font-size: 11px; margin-top: 3px; font-weight: 400; }
 .empty { text-align: center; color: var(--text-3); padding: 34px 12px; font-size: 12.5px; line-height: 1.6; }
+.empty-ico {
+  display: grid; place-items: center; width: 34px; height: 34px; margin: 0 auto 8px;
+  border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line);
+  color: var(--text-3);
+}
+.empty-ico svg { width: 16px; height: 16px; }
 
 /* ── inline note ─────────────────────────────────────────────── */
 .note {
@@ -966,12 +999,6 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .inline { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
 .search { min-width: 230px; flex: 1 1 230px; }
 .holiday-tags { display: flex; flex-wrap: wrap; gap: 7px; }
-.tag {
-  display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; border-radius: 999px;
-  background: var(--surface-2); border: 1px solid var(--line-2); font-size: 11.5px;
-}
-.tag button { background: none; border: 0; color: var(--text-3); cursor: pointer; font-size: 13px; line-height: 1; padding: 0; }
-.tag button:hover { color: var(--bad); }
 .check-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .check {
   display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 10px;
@@ -1724,17 +1751,32 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   color: var(--text-2); background: var(--surface-2); border: 1px solid var(--line-2, var(--line));
 }
 
-/* ── tags ────────────────────────────────────────────────────── */
+/* ── tags ──────────────────────────────────────────────────────
+   One pill, defined once. It used to be declared in three places, which is how
+   a holiday chip and an order tag ended up with different heights.
+
+   A tag that can come off says so on hover: the × appears rather than sitting
+   on every chip, so a row of tags still reads as labels. */
 .tag {
   display: inline-flex; align-items: center; gap: 4px;
-  margin: 3px 3px 0 0; padding: 1px 8px; border-radius: 999px;
-  font-size: 10.5px; font-weight: 600; letter-spacing: .2px;
+  margin: 3px 3px 0 0; padding: 2px 8px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 650; letter-spacing: .01em;
   color: var(--text-2); background: var(--surface-2);
-  border: 1px solid var(--line-2, var(--line)); cursor: pointer;
+  border: 1px solid var(--line-2, var(--line));
+  white-space: nowrap;
   transition: color .15s ease, border-color .15s ease;
 }
 .tag:hover { color: var(--text); border-color: var(--text-3); }
-button.tag { font-family: inherit; }
+button.tag { font-family: inherit; cursor: pointer; }
+.tag button { background: none; border: 0; color: var(--text-3); cursor: pointer; font-size: 13px; line-height: 1; padding: 0; }
+.tag button:hover { color: var(--bad); }
+.tag[data-act="untag-order"] { cursor: pointer; padding-right: 6px; }
+.tag[data-act="untag-order"]::after {
+  content: "×"; font-size: 12px; line-height: 1; opacity: 0;
+  transition: opacity .12s ease;
+}
+.tag[data-act="untag-order"]:hover { border-color: var(--bad-line); color: var(--bad-ink); }
+.tag[data-act="untag-order"]:hover::after { opacity: .8; }
 tr.muted { opacity: .55; }
 tr.picked { background: var(--surface-2); }
 
@@ -2359,3 +2401,151 @@ kbd {
   #view table.rows-as-cards td.num, #view table.rows-as-cards td[data-label="Progress"] { text-align: right; }
   #view table.rows-as-cards td.empty { grid-column: 1 / -1; display: block; text-align: center; }
 }
+
+/* ── the order drawer ────────────────────────────────────────────────
+   Every section is the same card: a small icon, an eyebrow that names the
+   kind of thing (Conversation, Progress, Logistics, Planning), the heading,
+   then whatever the section is. A drawer that mixes bare headings, a table
+   and a three-column strip reads like three screens stapled together. */
+.drawer-sec-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-bottom: 12px;
+}
+.drawer-sec-head .lead { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.drawer-sec-head .h-eyebrow {
+  margin: 0 0 1px; text-transform: uppercase;
+  font-size: 9.5px; font-weight: 700; letter-spacing: .1em; color: var(--text-3);
+}
+.drawer-sec-head h3 {
+  margin: 0; font-family: var(--display); font-size: 14px; font-weight: 700;
+  letter-spacing: -0.01em; line-height: 1.2;
+}
+.drawer-sec-head .hint { font-size: 11px; color: var(--text-3); }
+.drawer-sec-head .inline { display: flex; align-items: center; gap: 8px; }
+.count-pill {
+  min-width: 22px; height: 20px; padding: 0 7px; border-radius: 999px;
+  display: inline-grid; place-items: center;
+  background: var(--surface-2); border: 1px solid var(--line);
+  color: var(--text-2); font-size: 11px; font-weight: 700; line-height: 1;
+}
+.count-pill:empty { display: none; }
+
+/* ── notes: a thread, not a log ─────────────────────────────────────── */
+.note-compose { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
+.note-compose .avatar { flex: none; margin-top: 2px; border-radius: 50%; width: 30px; height: 30px; font-size: 11px; }
+.note-compose textarea {
+  flex: 1; min-width: 0; min-height: 44px; max-height: 160px; resize: vertical;
+  padding: 10px 12px; border-radius: 11px; font-size: 13px; line-height: 1.5;
+  background: var(--surface-2); border: 1px solid var(--line-2);
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.note-compose textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft, rgba(0,0,0,.06)); }
+.note-compose .btn { flex: none; height: 38px; padding: 0 16px; }
+
+.note-list { display: grid; gap: 8px; max-height: 320px; overflow-y: auto; margin: 0 -2px; padding: 2px; }
+.note-card {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 10px 12px; border-radius: 12px;
+  background: var(--surface-2); border: 1px solid var(--line);
+  transition: border-color .15s ease;
+}
+.note-card:hover { border-color: var(--line-2); }
+.note-ava {
+  flex: none; width: 28px; height: 28px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--bg-raise, var(--panel)); border: 1px solid var(--line);
+  color: var(--text-2); font-size: 10.5px; font-weight: 700; letter-spacing: .02em;
+}
+.note-body { flex: 1; min-width: 0; }
+.note-head { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; margin-bottom: 2px; }
+.note-head b { font-size: 12px; font-weight: 650; }
+.note-head span { font-size: 11px; color: var(--text-3); }
+.note-head .note-kind {
+  font-size: 9px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase;
+  color: var(--accent); background: var(--accent-soft, var(--surface-3, var(--surface-2)));
+  border-radius: 5px; padding: 1px 5px;
+}
+.note-body p { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-x {
+  flex: none; width: 22px; height: 22px; border: 0; border-radius: 6px;
+  background: none; color: var(--text-3); font-size: 15px; line-height: 1;
+  cursor: pointer; opacity: 0; transition: opacity .14s ease, background .14s ease, color .14s ease;
+}
+.note-card:hover .note-x, .note-x:focus-visible { opacity: 1; }
+.note-x:hover { background: var(--bad-soft); color: var(--bad-ink); }
+
+/* ── dispatches: one row per lorry, not a table to read sideways ────── */
+.disp-list { display: grid; gap: 6px; }
+.disp-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 9px 12px; border-radius: 10px;
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.disp-batch {
+  flex: none; min-width: 54px; font-size: 11px; font-weight: 700;
+  color: var(--text-2); letter-spacing: .01em;
+}
+.disp-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.disp-main b { font-size: 13px; font-weight: 650; }
+.disp-main small { font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.disp-row .icon-btn { flex: none; opacity: 0; }
+.disp-row:hover .icon-btn, .disp-row .icon-btn:focus-visible { opacity: 1; }
+
+/* ── overrides: three tiles that admit which ones are actually set ──── */
+.ov-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ov-tile {
+  display: grid; gap: 3px; padding: 10px 12px; border-radius: 11px;
+  background: var(--surface-2); border: 1px solid var(--accent-soft, var(--line-2));
+}
+.ov-tile.is-auto { background: none; border-style: dashed; border-color: var(--line-2); }
+.ov-k { font-size: 10px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--text-3); }
+.ov-v { font-size: 19px; font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; }
+.ov-v small { font-size: 10.5px; font-weight: 600; color: var(--text-3); margin-left: 3px; letter-spacing: 0; }
+.ov-flag { font-size: 10px; font-weight: 600; color: var(--accent); }
+.ov-tile.is-auto .ov-flag { color: var(--text-3); }
+
+/* ── the bottom of the drawer ───────────────────────────────────────── */
+.drawer-foot {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  padding-top: 4px;
+}
+.danger-zone {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  margin-top: 16px; padding: 12px 14px;
+  border: 1px dashed var(--bad-line); border-radius: 12px;
+  background: var(--bad-soft);
+}
+.danger-zone b { display: block; font-size: 12.5px; font-weight: 650; color: var(--bad-ink); }
+.danger-zone p { margin: 2px 0 0; font-size: 11.5px; line-height: 1.5; color: var(--text-3); max-width: 46ch; }
+.danger-zone .btn { flex: none; }
+
+
+@media (max-width: 560px) {
+  .ov-grid { grid-template-columns: 1fr; }
+  .ov-tile { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  .danger-zone { flex-direction: column; align-items: flex-start; }
+  .danger-zone .btn { width: 100%; justify-content: center; }
+  .note-list { max-height: 260px; }
+  .disp-batch { min-width: 0; }
+}
+
+/* ── production late ─────────────────────────────────────────────────
+   Derived, not typed: production that was planned to finish before today and
+   has not been marked done. It reads as a state — a dot, a word, the number of
+   days — and not like the tags somebody adds by hand, because those two things
+   mean different things and should not look alike. */
+.late-production-tag {
+  display: inline-flex; align-items: center; gap: 5px;
+  margin-top: 5px; padding: 2px 7px 2px 6px; border-radius: 999px;
+  background: var(--bad-soft); border: 1px solid var(--bad-line);
+  color: var(--bad-ink); font-size: 10px; font-weight: 700;
+  letter-spacing: .02em; white-space: nowrap;
+}
+.late-production-tag i {
+  width: 5px; height: 5px; border-radius: 50%; background: currentColor; flex: none;
+}
+.late-production-tag small {
+  font-size: 9.5px; font-weight: 700; opacity: .75;
+  padding-left: 3px; border-left: 1px solid var(--bad-line); line-height: 1;
+}
+.cell-id + .late-production-tag, td[data-label="Status"] .late-production-tag { display: inline-flex; }

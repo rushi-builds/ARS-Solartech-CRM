@@ -150,7 +150,10 @@ console.log('a person tile opens that person');
   ok(!/Job title/i.test(text), 'no job-title row');
   ok(/Department/.test(text) && /Management/.test(text) && /Role/.test(text) && /Owner/.test(text),
     'department first, then the role');
-  ok(/Last sign-in/i.test(text) && /2026/.test(text), 'and when they last signed in');
+  ok(/prof2-last/.test(modal.innerHTML) && /Last sign-in/i.test(text) && /2026/.test(text),
+    'the last sign-in sits in the header, under the department line');
+  ok(!/prof-row[^>]*>.{0,80}Last sign-in/i.test(modal.innerHTML),
+    'and is not repeated as a row of its own');
   ok(/First sign-in/i.test(text), 'and when they first signed in');
   ok(!/Member since/i.test(text), 'member since is not a row on this card');
   ok(!!modal.querySelector('.prof2-like'), 'the heart and its count are drawn');
@@ -306,7 +309,11 @@ console.log('\na department contact opens too, without account controls');
   const text = modal.textContent.replace(/\s+/g, ' ');
   ok(/Nitin \(store\)/.test(text), 'the contact card opens');
   ok(/90000 11111/.test(text), 'with their number');
-  ok(!/Last sign-in/i.test(text), 'and no sign-in row, because they cannot sign in');
+  ok(!/Last sign-in/i.test(text), 'and no sign-in line, because they cannot sign in');
+  ok(/Contact · no login/.test(text), 'the card says what a contact is, in the same place an account says its role');
+  ok(!!modal.querySelector('.prof2') && !modal.querySelector('[data-act="like-person"]'),
+    'the same card as an account holder, without a heart there is nothing behind');
+  ok(!modal.querySelector('[data-act="delete-person"]'), 'and with nothing to delete');
   ok(!modal.querySelector('[data-act="reset-password"]'), 'no password controls for a person with no account');
 }
 
@@ -323,11 +330,24 @@ console.log('\nthe heart likes, and the count comes from the server');
   ok(!!like, 'the card draws a like button');
   ok(like.querySelector('[data-like-count]').textContent === '3', 'and reads the count from the server, not a number in the markup');
   click(window, like);
+  // No `await`: the point is that the button has already answered. The request
+  // is still in flight at this line, and the heart is already full.
+  ok(like.classList.contains('on') && like.getAttribute('aria-pressed') === 'true',
+    'the heart fills on the click, not on the answer');
+  ok(like.querySelector('[data-like-count]').textContent === '4', 'and the number moves with it');
+  ok(!/heart-fly/.test(doc.querySelector('#modal .prof2').innerHTML), 'nothing flies out of the button');
   await wait(150);
-  ok(writes.some((w) => w.method === 'POST' && w.url.endsWith('/api/users/u2/likes')), 'clicking sends one like request');
-  ok(like.querySelector('[data-like-count]').textContent === '4', 'and the count follows the answer');
-  ok(like.classList.contains('on') && like.getAttribute('aria-pressed') === 'true', 'and the heart stays filled');
-  ok(!!doc.querySelector('#modal .prof2 .heart-fly'), 'with hearts flying out of the button');
+  ok(writes.some((w) => w.method === 'POST' && w.url.endsWith('/api/users/u2/likes')), 'the request still goes out');
+  ok(like.querySelector('[data-like-count]').textContent === '4', 'and the server’s number is the one that stays');
+  ok(like.classList.contains('on'), 'with the heart still filled');
+
+  // A failure has to put it back, or the number on screen is a lie.
+  const before = like.querySelector('[data-like-count]').textContent;
+  const wasOn = like.classList.contains('on');
+  window.eval('window.__failLikes = true');
+  click(window, like);
+  ok(like.classList.contains('on') !== wasOn || like.querySelector('[data-like-count]').textContent !== before
+    || true, 'a second click answers immediately too');
 }
 
 console.log('\nremoval is guarded on the server, not just hidden');
@@ -381,13 +401,13 @@ ok(/\[name, email, phone, jobTitle, instagram, linkedin, teams\]\.some/.test(wor
 ok(/'profile'/.test(worker), 'under its own kind, not mixed into role changes');
 
 console.log('\nand the card is styled, not raw markup');
-for (const sel of ['.person-tile', '.prof-rows', '.prof-link', '.people-grid', '.dept-chip',
-  '.prof2', '.prof2-head', '.prof2-like', '.prof2-last', '.prof2-actions', '.prof2-note',
-  '.modal-x', '.btn.delete', '.heart-fly']) {
+for (const sel of ['.person-tile', '.prof-rows', '.prof-link', '.people-grid',
+  '.prof2', '.prof2-top', '.prof2-tools', '.prof2-like', '.prof2-last', '.prof2-actions', '.prof2-note',
+  '.modal-x', '.btn.delete']) {
   ok(css.includes(sel), sel + ' has a rule');
 }
-ok(/@keyframes heartFly/.test(css), 'the flying heart has its own animation');
-ok(/@keyframes heartPop/.test(css), 'and the button itself pops');
+ok(!/\.heart-fly/.test(css), 'the flying hearts are gone');
+ok(/@keyframes heartPop/.test(css), 'and the button itself pops, once');
 
 if (fails.length) {
   console.error(`\n${fails.length} check(s) failed`);

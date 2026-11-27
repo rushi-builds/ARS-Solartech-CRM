@@ -831,6 +831,9 @@ const icon = (name) => {
 };
 
 /* ── state ─────────────────────────────────────────────────── */
+// One in-flight like per profile, in the order they were clicked.
+const LIKE_QUEUE = new Map();
+
 const S = {
   d: null, view: 'dashboard', q: '', status: 'all', rag: 'all', stage: 'all', open: null,
   // The audit trail is fetched on demand because it is searchable/paged, and
@@ -2219,6 +2222,35 @@ function daysLeftChip(o) {
   return `<small class="dleft">${d} days left</small>`;
 }
 
+/**
+ * "Production late" — the one tag the CRM works out for itself.
+ *
+ * A stage that has not happened by the day it was planned to finish is not a
+ * colour on a dashboard; it is the thing the shop asks about on the phone. So
+ * it gets a name and it is derived, never typed: production is late when its
+ * planned finish is behind today and the "Production done" row is still empty.
+ * Nothing is stored, so nothing can go stale, and once Production is marked
+ * done the tag is gone without anybody remembering to remove it.
+ */
+function lateProduction(o) {
+  const plan = (o.live && o.live.plan) || {};
+  const due = plan.pf;
+  if (!due) return null;
+  if ((o.a && o.a.pf) || (o.live && o.live.rag === 'CLOSED')) return null;
+  const days = daysBetween(due, S.d.today || new Date().toISOString().slice(0, 10));
+  if (!Number.isFinite(days) || days <= 0) return null;
+  return { due, days };
+}
+
+/** The tag itself, wherever the order is drawn. `title` carries the promise. */
+function lateProductionTag(o, size) {
+  const late = lateProduction(o);
+  if (!late) return '';
+  const what = late.days === 1 ? '1 day' : `${late.days} days`;
+  return `<span class="late-production-tag${size ? ' ' + size : ''}" title="Production was planned to finish ${esc(late.due)} — ${what} ago">`
+    + `<i></i>Production late<small>${late.days}d</small></span>`;
+}
+
 function orderRow(o) {
   const pct = clampPct(o.live.progress);
   // `data-label` is what the row calls each cell when the table folds into cards
@@ -2237,7 +2269,7 @@ function orderRow(o) {
     <td data-label="Forecast">${fmt(o.live.forecastDispatch)}${daysLeftChip(o)}</td>
     <td class="num" data-label="Buffer">${bufferCell(o)}</td>
     <td data-label="Progress"><span class="prog"><span class="bar blue"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
-    <td data-label="Status">${ragBadge(o.live.rag)}${o.live.rag === 'CLOSED' && o.approval !== 'approved' ? '<small class="sub-line">approval pending</small>' : ''}</td>
+    <td data-label="Status">${ragBadge(o.live.rag)}${o.live.rag === 'CLOSED' && o.approval !== 'approved' ? '<small class="sub-line">approval pending</small>' : ''}${lateProductionTag(o)}</td>
   </tr>`;
 }
 
@@ -2590,17 +2622,19 @@ function openDrawer(id, silent) {
       ${ragBadge(o.live.rag)}
       <span class="badge grey">${esc(o.live.stage)}</span>
       ${o.live.sopFlag ? `<span class="badge amber">${esc(o.live.sopFlag)}</span>` : ''}
+      ${lateProductionTag(o)}
       ${(o.tags || []).map((t) => `<span class="tag" data-act="untag-order" data-id="${esc(o.id)}" data-tag="${esc(t)}" title="Remove tag">${esc(t)}</span>`).join('')}
       <button class="btn ghost small" data-act="tag-order" data-id="${esc(o.id)}">${icon('tag')}<span>Tag</span></button>
     </div>
 
     <div class="card tight" style="margin-bottom:14px">
-      <div class="card-head" style="margin-bottom:10px">
+      <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('note')}</span>
           <div><p class="h-eyebrow">Conversation</p><h3>Notes &amp; updates</h3></div></div>
-        <span class="hint" data-notes-count="${esc(o.id)}">${S.notes.orderId === o.id && S.notes.rows ? S.notes.rows.length : ''}</span>
+        <span class="count-pill" data-notes-count="${esc(o.id)}">${S.notes.orderId === o.id && S.notes.rows ? S.notes.rows.length || '' : ''}</span>
       </div>
       <div class="note-compose">
+        ${avatarFor(S.d.me || {}, 'avatar')}
         <textarea data-note-input="${esc(o.id)}" rows="2" placeholder="Add a note for the team — a phone call, a delay reason, a decision…"></textarea>
         <button class="btn primary small" data-act="add-note" data-id="${esc(o.id)}">Post</button>
       </div>
@@ -2608,7 +2642,7 @@ function openDrawer(id, silent) {
     </div>
 
     <div class="card tight" style="margin-bottom:14px">
-      <div class="card-head" style="margin-bottom:10px">
+      <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('file')}</span>
           <div><p class="h-eyebrow">Documents</p><h3>Files</h3>
             <small class="sub-line">Drawings, PDFs, photos or sheets — attach and it is on the order; the next team verifies it</small></div></div>
@@ -2639,6 +2673,11 @@ function openDrawer(id, silent) {
       : ''}
 
     <div class="card tight" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('box')}</span>
+          <div><p class="h-eyebrow">Order</p><h3>Details</h3></div></div>
+        <span class="hint">${esc(o.live.stage || '')}</span>
+      </div>
       <div class="kv">
         <div><div class="k">Quantity</div><div class="v">${n1(o.mt)} MT</div></div>
         <div><div class="k">Capacity</div><div class="v">${n1(o.kwp)} kWp</div></div>
@@ -2652,52 +2691,80 @@ function openDrawer(id, silent) {
       </div>
     </div>
 
-    <div class="card-head" style="margin-bottom:10px">
-      <h3>Stages</h3>
-      ${o.live.daysOverdue > 0
-        ? `<span class="badge amber">${o.live.daysOverdue} day(s) overdue at ${esc(o.live.stage)}</span>`
-        : `<span class="badge green">On schedule</span>`}
-    </div>
-    <div class="stage-wrap">
-      ${stageHeadHtml()}
-      <div class="stage-list">
-        ${stages.map((m) => stageRowHtml(o, m, plan)).join('')}
+    <div class="card tight" style="margin-bottom:14px;padding-bottom:6px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('check')}</span>
+          <div><p class="h-eyebrow">Progress</p><h3>Stages</h3></div></div>
+        ${o.live.daysOverdue > 0
+          ? `<span class="badge amber">${o.live.daysOverdue} day(s) overdue at ${esc(o.live.stage)}</span>`
+          : `<span class="badge green">On schedule</span>`}
+      </div>
+      <div class="stage-wrap">
+        ${stageHeadHtml()}
+        <div class="stage-list">
+          ${stages.map((m) => stageRowHtml(o, m, plan)).join('')}
+        </div>
       </div>
     </div>
 
-    <div class="card-head" style="margin:22px 0 10px">
-      <h3>Dispatches</h3>
-      <button class="btn small" data-act="new-dispatch" data-order="${esc(o.id)}" ${cap('disp') ? '' : 'disabled'}>+ Add</button>
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('truck')}</span>
+          <div><p class="h-eyebrow">Logistics</p><h3>Dispatches</h3></div></div>
+        <div class="inline">
+          ${disp.length ? `<span class="count-pill">${disp.length}</span>` : ''}
+          <button class="btn small" data-act="new-dispatch" data-order="${esc(o.id)}" ${cap('disp') ? '' : 'disabled'}>+ Add</button>
+        </div>
+      </div>
+      ${disp.length ? `<div class="disp-list">${disp.map((x) => `
+        <div class="disp-row">
+          <span class="disp-batch mono">${esc(x.batch || '—')}</span>
+          <span class="disp-main">
+            <b>${n1(x.qty)} MT</b>
+            <small>${x.adate ? fmt(x.adate) : 'not dispatched yet'}${x.invoice ? ' · Inv ' + esc(x.invoice) : ''}${x.vehicle ? ' · ' + esc(x.vehicle) : ''}</small>
+          </span>
+          ${cap('delete') ? `<button class="icon-btn" data-act="del-dispatch" data-id="${esc(x.id)}" title="Delete this dispatch">×</button>` : ''}
+        </div>`).join('')}</div>`
+        : `<div class="empty" style="padding:22px 12px 18px">
+             ${icon('truck')}
+             <div>No dispatch recorded yet.</div>
+             ${cap('disp') ? `<button class="btn ghost small" data-act="new-dispatch" data-order="${esc(o.id)}" style="margin-top:10px">+ Add the first one</button>` : ''}
+           </div>`}
     </div>
-    ${disp.length ? `
-      <div class="table-wrap"><table>
-        <thead><tr><th>Batch</th><th class="num">MT</th><th>Actual</th><th>Invoice</th><th>Vehicle</th><th></th></tr></thead>
-        <tbody>${disp.map((x) => `
-          <tr>
-            <td>${esc(x.batch || '—')}</td>
-            <td class="num">${n1(x.qty)}</td>
-            <td>${fmt(x.adate)}</td>
-            <td>${esc(x.invoice || '—')}</td>
-            <td>${esc(x.vehicle || '—')}</td>
-            <td class="num">${cap('delete') ? `<button class="icon-btn" data-act="del-dispatch" data-id="${esc(x.id)}" title="Delete">×</button>` : ''}</td>
-          </tr>`).join('')}</tbody>
-      </table></div>` : `<div class="empty">No dispatch recorded yet.</div>`}
 
     ${o.remarks ? `<div class="card tight" style="margin-top:14px"><div class="k" style="font-size:10.5px;text-transform:uppercase;letter-spacing:.9px;color:var(--dim);font-weight:700">Remarks</div><p style="margin-top:6px;font-size:13px;color:#c9d2e4;line-height:1.55">${esc(o.remarks)}</p></div>` : ''}
 
-    <div class="card-head" style="margin:22px 0 10px"><h3>Overrides used</h3></div>
-    <div class="kv" style="grid-template-columns:repeat(3,1fr)">
-      <div><div class="k">Design days</div><div class="v">${o.o_des ?? S.d.settings.dur.des}</div></div>
-      <div><div class="k">Procurement days</div><div class="v">${o.o_pro ?? S.d.settings.dur.pro}</div></div>
-      <div><div class="k">Production days</div><div class="v">${o.o_prd ?? (plan ? plan.prodDays : '—')}</div></div>
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('gear')}</span>
+          <div><p class="h-eyebrow">Planning</p><h3>Overrides used</h3></div></div>
+        <span class="hint">the rest come from Settings</span>
+      </div>
+      <div class="ov-grid">
+        ${[
+          ['Design days', o.o_des, S.d.settings.dur.des],
+          ['Procurement days', o.o_pro, S.d.settings.dur.pro],
+          ['Production days', o.o_prd, plan ? plan.prodDays : null],
+        ].map(([label, own, fallback]) => `
+          <div class="ov-tile${own === null || own === undefined ? ' is-auto' : ''}">
+            <span class="ov-k">${esc(label)}</span>
+            <b class="ov-v">${esc(String(own ?? fallback ?? '—'))}<small>days</small></b>
+            <span class="ov-flag">${own === null || own === undefined ? 'from Settings' : 'override'}</span>
+          </div>`).join('')}
+      </div>
     </div>
 
-    <div class="form-actions" style="margin-top:22px">
-      ${cap('delete') ? `<button class="btn danger small" data-act="delete-order" data-id="${esc(o.id)}">Delete order</button>` : ''}
-      <span style="flex:1"></span>
+    <div class="drawer-foot">
       <button class="btn ghost small" data-act="close-drawer">Close</button>
       ${cap('order') ? `<button class="btn primary small" data-act="edit-order" data-id="${esc(o.id)}">Edit order</button>` : ''}
     </div>
+    ${cap('delete') ? `<div class="danger-zone">
+      <div>
+        <b>Delete this order</b>
+        <p>Its stages, dispatches and files come off the board with it. The audit trail keeps the record that it existed.</p>
+      </div>
+      <button class="btn danger small" data-act="delete-order" data-id="${esc(o.id)}">Delete order</button>
+    </div>` : ''}
   </div>`;
 
   patchHtml(host, html);
@@ -2713,19 +2780,27 @@ function openDrawer(id, silent) {
 function notesHtml(orderId) {
   if (S.notes.orderId !== orderId) {
     if (!S.notes.loading) loadNotes(orderId);
-    return '<div class="empty" style="padding:14px">Loading notes…</div>';
+    return '<div class="empty" style="padding:16px">Loading notes…</div>';
   }
   const rows = S.notes.rows || [];
-  if (!rows.length) return '<div class="empty" style="padding:14px">Nothing said yet. The first note starts the thread.</div>';
+  if (!rows.length) {
+    return `<div class="empty" style="padding:22px 12px">
+      <div class="empty-ico">${icon('note')}</div>
+      <div>Nothing said yet — the first note starts the thread.</div>
+    </div>`;
+  }
   return `<div class="note-list">${rows.map((n) => `
-    <div class="note-row">
-      <span class="team-ava small">${esc(initials(n.author_name, ''))}</span>
+    <div class="note-card">
+      <span class="note-ava">${esc(initials(n.author_name, ''))}</span>
       <div class="note-body">
-        <span class="note-meta"><b>${esc(n.author_name || 'Someone')}</b> · ${esc(String(n.created_at).slice(0, 16).replace('T', ' '))}
-          ${n.kind === 'update' ? '<span class="tl-badge">update</span>' : ''}</span>
+        <div class="note-head">
+          <b>${esc(n.author_name || 'Someone')}</b>
+          <span title="${esc(String(n.created_at).slice(0, 16).replace('T', ' '))}">${esc(relTime(n.created_at))}</span>
+          ${n.kind === 'update' ? '<span class="note-kind">update</span>' : ''}
+        </div>
         <p>${esc(n.body)}</p>
       </div>
-      ${cap('delete') ? `<button class="icon-btn" data-act="del-note" data-id="${esc(n.order_id)}" data-note="${esc(n.id)}" title="Delete note">×</button>` : ''}
+      ${cap('delete') ? `<button class="note-x" data-act="del-note" data-id="${esc(n.order_id)}" data-note="${esc(n.id)}" title="Delete this note" aria-label="Delete note">×</button>` : ''}
     </div>`).join('')}</div>`;
 }
 
@@ -4987,29 +5062,28 @@ function personLinks(u) {
  *
  * The card has to answer "who is this, and how do I reach them?" without a
  * scroll: a dialog that runs past the bottom of the screen hides exactly the
- * thing people opened it for — the buttons. So the details sit in two columns,
- * the last sign-in lives in the header instead of being repeated as a row, and
- * the actions are one compact line.
+ * thing people opened it for — the buttons. So the sign-in fact lives in the
+ * header rather than as another row, every fact is one strip of the same
+ * height, and the actions are a single line under a hairline.
  *
  * The pencil is for the person themselves as well as an admin: your own number,
- * job title and links are yours to correct, and the dialog behind the pencil is
- * the same one Settings → Edit profile opens.
+ * photo and links are yours to correct, and the dialog behind the pencil is the
+ * same one Settings → Edit profile opens.
  */
 function personCardModal(u) {
   const canManage = cap('users');
   const me = S.d.me || {};
   const isMe = String(u.sub) === String(me.sub);
   const canEdit = canManage || isMe;
-  // Every line always draws, and an empty one says so. A card whose rows come
-  // and go is harder to read than one that admits a phone number was never
-  // filled in.
-  const row = (label, value, muted, wide) => `<div class="prof-row${wide ? ' is-wide' : ''}"><span>${esc(label)}</span><b${muted ? ' class="muted"' : ''}>${value}</b></div>`;
-  const roleCell = `${esc(roleLabel(u.role))}${isDeptSuper(u) ? ' · <span class="badge amber">Dept super admin</span>' : ''}`;
-  // Department, then the role inside it — that is the pair people actually read
-  // as "who is this in the plant". A job title was a third answer to the same
-  // question, and two of the three were usually blank, so it is gone.
+  // One labelled strip per fact, in the order the card was asked for: reach them
+  // (email, number), place them (department, then the role inside it), and when
+  // they first signed in. A job title used to sit between department and role —
+  // a third answer to "what do they do", usually blank, so it is gone.
+  const row = (label, value, muted) =>
+    `<div class="prof-row"><span>${esc(label)}</span><b${muted ? ' class="muted"' : ''}>${value}</b></div>`;
+  const roleCell = `${esc(roleLabel(u.role))}${isDeptSuper(u) ? ' <span class="badge amber">Dept super admin</span>' : ''}`;
   const rows = [
-    row('Email', u.email ? esc(u.email) : 'not set', !u.email, true),
+    row('Email', u.email ? esc(u.email) : 'not set', !u.email),
     row('Contact number', u.phone ? esc(u.phone) : 'not set', !u.phone),
     row('Department', u.dept ? esc(u.dept) : 'none', !u.dept),
     row('Role', roleCell, false),
@@ -5018,25 +5092,33 @@ function personCardModal(u) {
   // Department first, then role — the order the card reads in.
   const meta = [u.dept, roleLabel(u.role), u.active ? '' : 'Disabled'].filter(Boolean).join(' · ');
   const lastSeen = u.last_login_at ? esc(stampLong(u.last_login_at)) : 'never';
-  const heart = `<svg class="heart-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.1C.9 8.7 2.6 5.5 5.8 4.7c2-.5 4 .3 5.2 2 1.2-1.7 3.2-2.5 5.2-2 3.2.8 4.9 4 3.4 7.2C19.5 16.4 12 21 12 21z"/></svg>`;
+  // The heart is a shape, not a paragraph: filled when it is on, an outline when
+  // it is not, and the number beside it is the whole count. Nothing flies out of
+  // it — the click already answered, instantly, in the button itself.
+  const heart = `<svg class="heart-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.1 20.6c-.3 0-.6-.1-.8-.3C7.9 17.4 2 13.3 2 8.6 2 5.5 4.4 3 7.4 3c1.9 0 3.6 1 4.7 2.6C13 4 14.7 3 16.6 3 19.6 3 22 5.5 22 8.6c0 4.7-5.9 8.8-9.3 11.7-.2.2-.5.3-.6.3z"/></svg>`;
   const body = `
     <div class="prof2">
-      <div class="prof2-head">
+      <div class="prof2-top">
         <span class="prof2-ava">${avatarFor(u, 'avatar')}</span>
         <div class="prof2-id">
           <div class="prof2-meta">${esc(meta)}</div>
           <div class="prof2-last"><i></i>Last sign-in ${lastSeen}</div>
         </div>
-        <button type="button" class="prof2-like" data-act="like-person" data-id="${esc(u.sub)}" aria-pressed="false" title="Like this profile">${heart}<b data-like-count hidden></b></button>
-        ${canEdit ? `<button type="button" class="prof2-edit" data-act="edit-person" data-sub="${esc(u.sub)}" title="Edit profile" aria-label="Edit profile">${icon('pencil')}</button>` : ''}
+        <div class="prof2-tools">
+          <button type="button" class="prof2-like" data-act="like-person" data-id="${esc(u.sub)}"
+            aria-pressed="false" aria-label="Like this profile" title="Like">
+            ${heart}<b data-like-count hidden></b>
+          </button>
+          ${canEdit ? `<button type="button" class="prof2-edit" data-act="edit-person" data-sub="${esc(u.sub)}" title="Edit profile" aria-label="Edit profile">${icon('pencil')}</button>` : ''}
+        </div>
       </div>
       ${personLinks(u)}
       <div class="prof-rows prof2-fields">${rows.join('')}</div>
       ${canManage ? `<div class="prof2-actions">
-        <button type="button" class="btn ghost small" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Reset password</button>
-        ${isMe ? '' : `<button type="button" class="btn ghost small delete" data-act="delete-person" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Delete this User</button>`}
+        <button type="button" class="btn ghost" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Reset password</button>
+        ${isMe ? '' : `<button type="button" class="btn delete" data-act="delete-person" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Delete this User</button>`}
       </div>` : ''}
-      ${canManage ? '<p class="prof2-note">Resetting a password or removing an account signs that member out everywhere.</p>' : ''}
+      ${canManage ? '<p class="prof2-note">Only an admin or manager can manage members. Resetting a password or removing an account signs that member out everywhere.</p>' : ''}
     </div>`;
 
   modal({
@@ -5071,45 +5153,40 @@ async function wirePersonLikes(sub) {
   try {
     const r = await api('/api/users/' + encodeURIComponent(sub) + '/likes');
     if (!btn.isConnected) return;
-    setLikeCount(count, r.likes ?? 0);
+    // A click that landed while this read was in flight already owns the number;
+    // overwriting it here would make the count jump backwards for a frame.
+    if (btn.dataset.dirty === '1') return;
+    const n = Number(r.likes) || 0;
+    // The number the click starts from. Without it a click has to wait for the
+    // server before it can show anything — which is the lag being fixed.
+    btn.dataset.likes = String(n);
+    setLikeCount(count, n);
     btn.classList.toggle('on', !!r.liked);
     btn.setAttribute('aria-pressed', r.liked ? 'true' : 'false');
   } catch { /* the card is still readable without the count */ }
 }
 
 /**
- * Hearts leaving the button, the way a chat app celebrates a like. Seven is
- * enough to read as a burst; they are removed when the animation ends so a
- * long-lived card does not collect invisible nodes.
+ * The one bit of motion a like gets: the heart itself, once.
+ *
+ * It used to throw seven ❤ characters out of the button. It looked like a phone
+ * chat, not like a plant's CRM — and the animation was the thing standing
+ * between the click and the number. The class is removed by the animation's own
+ * `animationend`, so a second click restarts it instead of stacking timers.
  */
-function burstHearts(anchor) {
-  const host = anchor && anchor.closest ? anchor.closest('.prof2') : null;
-  if (!host) return;
-  const a = anchor.getBoundingClientRect();
-  const b = host.getBoundingClientRect();
-  for (let i = 0; i < 7; i++) {
-    const h = document.createElement('span');
-    h.className = 'heart-fly';
-    h.textContent = '❤';
-    h.style.left = `${Math.round(a.left - b.left + a.width / 2 - 8 + (Math.random() * 36 - 18))}px`;
-    h.style.top = `${Math.round(a.top - b.top)}px`;
-    h.style.setProperty('--dx', `${Math.round(Math.random() * 90 - 45)}px`);
-    h.style.setProperty('--dur', `${(0.75 + Math.random() * 0.55).toFixed(2)}s`);
-    h.style.fontSize = `${Math.round(12 + Math.random() * 11)}px`;
-    host.appendChild(h);
-    setTimeout(() => h.remove(), 1600);
-  }
-  anchor.classList.remove('pop');
-  void anchor.offsetWidth;          // restart the keyframes on a second click
-  anchor.classList.add('pop');
+function popHeart(el) {
+  if (!el) return;
+  el.classList.remove('pop');
+  void el.offsetWidth;              // restart the keyframes on a second click
+  el.classList.add('pop');
 }
 
 /**
  * The form behind the pencil, and behind Settings → Edit profile.
  *
  * One dialog, two audiences: you editing yourself, or an admin editing somebody
- * else. Everything that is *about the person* lives here — face, name, number,
- * job title and the three links — and everything that is about their *powers*
+ * else. Everything that is *about the person* lives here — face, name, number
+ * and the three links — and everything that is about their *powers*
  * (role, department, password) stays out, because those belong to Users & roles
  * and to the password check there.
  *
@@ -5191,25 +5268,47 @@ function editPersonModal(u) {
 }
 
 /** A department contact: no login, but still somebody the plant calls. */
+/**
+ * A department contact — somebody on the floor with no login of their own.
+ *
+ * Same card as an account holder, deliberately: a person is a person whether or
+ * not they have an account, and two different-looking cards for the same
+ * question ("who is this and how do I reach them?") is the kind of inconsistency
+ * that makes an app feel older than it is. What a contact does not get is the
+ * things it cannot have — no heart to like, no sign-in times, no password, no
+ * delete. Each one of those is absent because there is nothing behind it.
+ */
 function departmentContactModal(p) {
+  const row = (label, value, muted) =>
+    `<div class="prof-row"><span>${esc(label)}</span><b${muted ? ' class="muted"' : ''}>${value}</b></div>`;
   const rows = [
-    p.dept ? `<div class="prof-row"><span>Department</span><b>${esc(p.dept)}</b></div>` : '',
-    p.email ? `<div class="prof-row"><span>Email</span><b>${esc(p.email)}</b></div>` : '',
-    p.phone ? `<div class="prof-row"><span>Contact number</span><b>${esc(p.phone)}</b></div>` : '',
-  ].filter(Boolean);
+    row('Department', p.dept ? esc(p.dept) : 'none', !p.dept),
+    row('Email', p.email ? esc(p.email) : 'not set', !p.email),
+    row('Contact number', p.phone ? esc(p.phone) : 'not set', !p.phone),
+  ];
   const links = [];
-  if (p.phone) links.push(`<a class="prof-link wa" href="https://wa.me/${esc(String(p.phone).replace(/[^0-9]/g, ''))}" target="_blank" rel="noopener noreferrer" title="WhatsApp" aria-label="WhatsApp">${icon('phone')}</a>`);
-  if (p.email) links.push(`<a class="prof-link mail" href="mailto:${esc(p.email)}" title="Email" aria-label="Email">${icon('send')}</a>`);
+  if (p.phone) links.push(`<a class="prof-link wa" href="https://wa.me/${esc(String(p.phone).replace(/[^0-9]/g, ''))}" target="_blank" rel="noopener noreferrer" title="WhatsApp ${esc(p.phone)}" aria-label="WhatsApp">${icon('phone')}</a>`);
+  if (p.email) links.push(`<a class="prof-link mail" href="mailto:${esc(p.email)}" title="${esc(p.email)}" aria-label="Email">${icon('send')}</a>`);
+  const who = { name: p.name || 'Contact', email: p.email || '', photo_at: null };
   modal({
     title: p.name || 'Department contact',
-    sub: `${p.dept || 'No department'} · contact without an account`,
+    profile: true,
+    closeX: true,
+    plain: true,
     body: `
-      <div class="prof">
+      <div class="prof2">
+        <div class="prof2-top">
+          <span class="prof2-ava">${avatarFor(who, 'avatar')}</span>
+          <div class="prof2-id">
+            <div class="prof2-meta">${esc([p.dept, 'Contact · no login'].filter(Boolean).join(' · '))}</div>
+            <div class="prof2-last"><i></i>No account — reached by phone or mail</div>
+          </div>
+        </div>
         ${links.length ? `<div class="prof-links">${links.join('')}</div>` : ''}
-        <div class="prof-rows">${rows.join('') || '<div class="prof-row"><span>Details</span><b class="muted">nothing saved yet</b></div>'}</div>
-        <p class="sub-line" style="margin:12px 0 0">A contact has no login and gets no mail. Their name, number and department live in <a href="#/settings" data-modal-close>Settings → Access control</a>.</p>
+        <div class="prof-rows prof2-fields">${rows.join('')}</div>
+        <p class="prof2-note">A contact has no login and gets no mail. Their name, number and department live in
+          <a href="#/settings" data-modal-close>Settings → Access control</a>.</p>
       </div>`,
-    submit: 'Close',
     onSubmit() { closeModal(); },
   });
 }
@@ -7295,21 +7394,46 @@ const ACTIONS = {
     const u = (S.d.users || []).find((x) => String(x.sub) === String(el.dataset.sub));
     if (u) editPersonModal(u);
   },
-  'like-person': async (el) => {
-    if (el.dataset.busy === '1') return;
-    el.dataset.busy = '1';
-    try {
-      const r = await api('/api/users/' + encodeURIComponent(el.dataset.id) + '/likes', 'POST', {});
-      const count = el.querySelector('[data-like-count]');
-      if (count) setLikeCount(count, r.likes ?? 0);
-      el.classList.toggle('on', !!r.liked);
-      el.setAttribute('aria-pressed', r.liked ? 'true' : 'false');
-      if (r.liked) burstHearts(el);
-    } catch (e) {
-      toast(e.message, 'err');
-    } finally {
-      el.dataset.busy = '';
-    }
+  'like-person': (el) => {
+    // Instant, then honest. The heart fills and the count moves on the click —
+    // waiting for a round trip before showing anything is what made a like feel
+    // like a form submission. The request goes out right behind it; the answer
+    // is the number of record, and a failure puts the heart back.
+    const sub = el.dataset.id;
+    el.dataset.dirty = '1';            // this card's number is the click's now
+    const count = el.querySelector('[data-like-count]');
+    const wasOn = el.classList.contains('on');
+    const before = Number(el.dataset.likes) || 0;
+    const nowOn = !wasOn;
+    const after = Math.max(0, before + (nowOn ? 1 : -1));
+
+    el.classList.toggle('on', nowOn);
+    el.setAttribute('aria-pressed', nowOn ? 'true' : 'false');
+    el.dataset.likes = String(after);
+    if (count) setLikeCount(count, after);
+    popHeart(el);
+
+    // One request per person at a time, in order: a fast double click must not
+    // race two toggles and land on whichever the server answers last.
+    const run = (LIKE_QUEUE.get(sub) || Promise.resolve()).then(async () => {
+      try {
+        const r = await api('/api/users/' + encodeURIComponent(sub) + '/likes', 'POST', {});
+        if (!el.isConnected) return;
+        const truth = Number(r.likes) || 0;
+        el.dataset.likes = String(truth);
+        if (count) setLikeCount(count, truth);
+        el.classList.toggle('on', !!r.liked);
+        el.setAttribute('aria-pressed', r.liked ? 'true' : 'false');
+      } catch (e) {
+        if (!el.isConnected) return;
+        el.dataset.likes = String(before);
+        el.classList.toggle('on', wasOn);
+        el.setAttribute('aria-pressed', wasOn ? 'true' : 'false');
+        if (count) setLikeCount(count, before);
+        toast(e.message || 'That like did not save', 'err');
+      }
+    });
+    LIKE_QUEUE.set(sub, run.catch(() => {}));
   },
   'delete-person': (el) => {
     const sub = el.dataset.id;

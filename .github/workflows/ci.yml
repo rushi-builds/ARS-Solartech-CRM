@@ -92,6 +92,10 @@ jobs:
         run: npm run smoke:theme
       - name: Smoke-test premium stage rows
         run: npm run smoke:stage-rows
+      # The drawer had a bare heading here, a table there and a three-column
+      # strip at the bottom. It is one card shape now; this holds it to that.
+      - name: Smoke-test the order drawer, section by section
+        run: npm run smoke:order-drawer
       - name: Smoke-test complete responsive brand lockup
         run: npm run smoke:logo-responsive
 

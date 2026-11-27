@@ -51,6 +51,7 @@
     "smoke:schema": "node scripts/smoke-schema.mjs",
     "smoke:password-reset": "node scripts/smoke-password-reset.mjs",
     "smoke:person-card": "node scripts/smoke-person-card.mjs",
+    "smoke:order-drawer": "node scripts/smoke-order-drawer.mjs",
     "smoke:work-mail": "node scripts/smoke-work-mail.mjs",
     "smoke:live-now": "node scripts/smoke-live-now.mjs",
     "smoke:fast-sync": "node scripts/smoke-fast-sync.mjs",
