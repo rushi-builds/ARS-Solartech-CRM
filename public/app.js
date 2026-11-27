@@ -761,7 +761,15 @@ function tickTimestamps() {
 
 setInterval(tickTimestamps, REL_MS);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) { tickTimestamps(); syncPaint(); }
+  if (document.hidden) return;
+  tickTimestamps();
+  syncPaint();
+  // Coming back to a tab is the one moment the screen can be an hour old: the
+  // poll stands down while a tab is hidden (it is the whole reason a background
+  // tab costs nothing), and a socket that slept through a laptop lid closing may
+  // have missed its frames. Pull now, rather than sit on stale rows until the
+  // next tick happens to come round.
+  syncTick();
 });
 function togglePanel(sel) {
   const el = $(sel);
