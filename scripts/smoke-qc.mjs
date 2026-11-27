@@ -1,0 +1,175 @@
+/**
+ * The QC inspection, line by line.
+ *
+ * The sheet is a record first: twelve fixed lines, a verdict on each, a note when
+ * something is wrong, and photos that are files on the order. The checks here
+ * are the ones that decide whether that record is honest — that a verdict lands
+ * before the request does, that pressing the verdict already on clears the line
+ * instead of pretending to save, that a failed line keeps its reason, and that
+ * somebody the server did not authorise cannot tick anything at all.
+ */
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+
+const app = readFileSync('public/app.js', 'utf8');
+const css = readFileSync('public/styles.css', 'utf8');
+const worker = readFileSync('src/worker.ts', 'utf8');
+const schema = readFileSync('src/schema.ts', 'utf8');
+const sql = readFileSync('schema.sql', 'utf8');
+
+const dom = new JSDOM('<!doctype html><html><body><div id="toast"></div></body></html>', {
+  url: 'https://crm.test/',
+  runScripts: 'dangerously',
+  pretendToBeVisual: true,
+});
+const { window } = dom;
+window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+window.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: 'unauthorized' }) });
+const script = window.document.createElement('script');
+script.textContent = app;
+window.document.body.appendChild(script);
+
+const fails = [];
+const ok = (cond, label, detail) => {
+  if (cond) console.log('  PASS ' + label);
+  else { console.log('  FAIL ' + label + (detail ? ' — ' + detail : '')); fails.push(label); }
+};
+
+// A sheet that is half done, with one line failed and its reason written down.
+const seed = (over = {}) => window.eval(`(() => {
+  window.__puts = [];
+  api = async (path, method, body) => {
+    if (method === 'PUT') { window.__puts.push({ path, body }); return { ok: true, items: (body.items || []).map((i) => ({ ...i, checked_name: 'Ravi' })) }; }
+    return { items: [], photos: [], can_check: true };
+  };
+  S.qc = Object.assign({
+    orderId: 'A-1',
+    canCheck: true,
+    loading: false,
+    photos: [],
+    items: [
+      { item: 'mtc', result: 'pass', note: '', checked_name: 'Ravi' },
+      { item: 'dim', result: 'pass', note: '', checked_name: 'Ravi' },
+      { item: 'weld_size', result: 'fail', note: 'Leg length 4 mm against 6 mm on the drawing', checked_name: 'Ravi' },
+    ],
+  }, ${JSON.stringify(over)});
+  document.body.innerHTML = '<div id="toast"></div><div data-qc="A-1"><div data-qc-body="A-1">' + qcHtml('A-1') + '</div></div>';
+  return document.querySelector('[data-qc-body="A-1"]').innerHTML;
+})()`);
+
+const box = (html) => {
+  const el = window.document.createElement('div');
+  el.innerHTML = html;
+  return el;
+};
+const clickIn = (root, el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+console.log('\ntwelve lines, every one with a verdict');
+{
+  const root = box(seed());
+  const items = [...root.querySelectorAll('.qc-item')];
+  ok(items.length === 12, 'the sheet has twelve lines', String(items.length));
+  ok(items.every((it) => it.querySelectorAll('.qc-btn').length === 3), 'each with Pass / Fail / N/A');
+  ok(items.every((it) => it.querySelector('.qc-main b')), 'and a name for what was checked');
+  const pass = root.querySelector('[data-qc-item="mtc"] .qc-btn.pass');
+  ok(pass && pass.classList.contains('on') && pass.getAttribute('aria-pressed') === 'true',
+    'a checked line shows which verdict it carries');
+  ok(!root.querySelector('[data-qc-item="dim"] .qc-btn.fail.on'), 'and only that one');
+}
+
+console.log('\na failed line keeps its reason');
+{
+  const root = box(seed());
+  const row = root.querySelector('[data-qc-item="weld_size"]');
+  ok(row.classList.contains('is-fail'), 'the line is marked as failed, not just coloured text');
+  const note = row.querySelector('.qc-note');
+  ok(note && /Leg length 4 mm/.test(note.value), 'with the note open under it', note && note.value);
+  ok(/1 failed/.test(root.textContent), 'the header counts the failures');
+  ok(/Fix and re-check before the QC stage is cleared/.test(root.textContent),
+    'and says what a failure means for the stage');
+}
+
+console.log('\nthe verdict lands before the request does');
+{
+  seed();
+  const btn = window.document.querySelector('[data-qc-item="edges"] .qc-btn.pass');
+  // No await: the paint has to have happened on this tick.
+  window.eval(`ACTIONS['qc-set'](${JSON.stringify({ dataset: { id: 'A-1', item: 'edges', result: 'pass' } })})`);
+  const after = window.document.querySelector('[data-qc-item="edges"]');
+  ok(after.classList.contains('is-pass'), 'the line turns green on the click');
+  ok(window.document.querySelector('[data-qc-item="edges"] .qc-btn.pass.on'),
+    'with the verdict already pressed');
+  await new Promise((r) => setTimeout(r, 30));
+  const puts = window.eval('window.__puts');
+  ok(puts.length === 1 && puts[0].path.endsWith('/api/orders/A-1/qc'), 'and one sheet is written', JSON.stringify(puts.map((p) => p.path)));
+  ok(puts[0].body.items.length === 4, 'the whole sheet travels, not the changed line', String(puts[0].body.items.length));
+  ok(puts[0].body.items.every((i) => i.item && i.result), 'every line with its key and verdict');
+}
+
+console.log('\nand pressing the verdict already on takes the line back');
+{
+  seed();
+  window.eval(`ACTIONS['qc-set'](${JSON.stringify({ dataset: { id: 'A-1', item: 'mtc', result: 'pass' } })})`);
+  await new Promise((r) => setTimeout(r, 30));
+  const row = window.document.querySelector('[data-qc-item="mtc"]');
+  ok(!/is-pass/.test(row.className), 'the line is unchecked again', row.className);
+  const puts = window.eval('window.__puts');
+  ok(puts[0].body.items.filter((i) => i.item === 'mtc').length === 0, 'and the sheet no longer carries it');
+}
+
+console.log('\nsomebody without the QC power reads it and changes nothing');
+{
+  const root = box(seed({ canCheck: false }));
+  ok([...root.querySelectorAll('.qc-btn')].every((b) => b.disabled), 'every verdict is disabled');
+  ok(!root.querySelector('.qc-note'), 'there is no note field to type into');
+  ok(root.querySelector('.qc-said'), 'a note that exists is still readable as text');
+  ok(!root.querySelector('[data-qc-photo]'), 'and no way to add a photo');
+  const bar = root.querySelector('.qc-bar i');
+  ok(bar && /width:\s*2[0-9]%/.test(bar.getAttribute('style') || ''),
+    'the progress is still shown — three of twelve', bar && bar.getAttribute('style'));
+  ok(/1 line failed/.test(root.textContent), 'and so is the failure, because it is a record');
+}
+
+console.log('\nphotos belong to the inspection');
+{
+  const root = box(seed({
+    photos: [{ id: 'f1', filename: 'joint.jpg', size: 2048, kind: 'qc', uploaded_name: 'Ravi' }],
+  }));
+  const shot = root.querySelector('.qc-shot');
+  ok(!!shot, 'a photo is drawn in the card');
+  ok(shot && /\/api\/attachments\/f1\/file/.test(shot.getAttribute('href')), 'and opens the file it points at');
+  ok(shot && shot.querySelector('img'), 'as a thumbnail');
+  const cam = root.querySelector('[data-qc-photo][capture="environment"]');
+  ok(!!cam && cam.getAttribute('accept') === 'image/*', 'the camera input is restricted to pictures');
+  const gallery = [...root.querySelectorAll('[data-qc-photo]')].filter((i) => !i.hasAttribute('capture'));
+  ok(gallery.length === 1, 'and there is a second way in, from the gallery', String(gallery.length));
+}
+
+console.log('\nthe server keeps the sheet, and says who may tick it');
+{
+  ok(/app\.get\('\/api\/orders\/:id\/qc'/.test(worker), 'there is a route to read the sheet');
+  ok(/app\.put\('\/api\/orders\/:id\/qc'/.test(worker), 'and one to write it');
+  ok(/const denied = guard\(c, 'qc'\);/.test(worker), 'which is guarded by the QC power, not by being signed in');
+  ok(/can_check: !!caps\.qc/.test(worker), 'and tells the client whether to offer the buttons');
+  ok(/f\.kind === 'qc'/.test(worker), 'the photos are the attachments marked as QC');
+  ok(/result\)\) continue/.test(worker) && /QC_RESULTS/.test(worker), 'a verdict outside pass / fail / na is refused');
+  ok(/CREATE TABLE IF NOT EXISTS qc_checks/.test(schema) && /CREATE TABLE IF NOT EXISTS qc_checks/.test(sql),
+    'the table is in both the runtime schema and schema.sql');
+  ok(/SCHEMA_VERSION = 13/.test(schema), 'and the schema version moved, so a live database gets the table');
+  ok(/logs?Event|logEvent\(c\.env\.DB, \{ sub: u\.sub/.test(worker) && /QC inspection on/.test(worker),
+    'a completed sheet leaves a line in the audit trail');
+}
+
+console.log('\nand it is styled');
+for (const sel of ['.qc', '.qc-score', '.qc-bar', '.qc-verdict', '.qc-list', '.qc-item', '.qc-seg',
+  '.qc-btn', '.qc-note', '.qc-photos', '.qc-shot']) {
+  ok(css.includes(sel), sel + ' has a rule');
+}
+ok(/\.qc-item\.is-fail/.test(css) && /\.qc-btn\.fail\.on/.test(css), 'a failure is drawn as a failure');
+
+if (fails.length) {
+  console.error(`\n${fails.length} check(s) failed`);
+  process.exit(1);
+}
+console.log('\nall checks passed');
+process.exit(0);

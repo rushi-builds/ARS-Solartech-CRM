@@ -851,6 +851,9 @@ const S = {
   todayScope: 'all',
   analytics: { data: null, loading: false },
   files: { orderId: null, rows: null, loading: false, maxBytes: 10 * 1024 * 1024, archive: 'd1' },
+  // The QC sheet for the order in the drawer: its lines, its photos, and whether
+  // this person may tick them (the server's answer, not a guess).
+  qc: { orderId: null, items: [], photos: [], canCheck: false, loading: false },
   // Access control is edited one role, then one person, at a time; `draft`
   // holds unsaved ticks so a repaint cannot quietly undo them.
   accessUI: { role: '', sub: '', draft: null },
@@ -2347,6 +2350,11 @@ const FILE_ICON = (name, mime) => {
  */
 const FILE_AWAITING = ['uploaded', 'verified', 'details_pending', 'check_failed'];
 function fileState(f) {
+  // A photo taken during the inspection is evidence, not a document waiting for
+  // a signature: nobody verifies the QC of the QC photo.
+  if (f.kind === 'qc') {
+    return { tone: 'grey', label: 'QC photo', line: `Evidence for the inspection${f.uploaded_name ? ' · ' + f.uploaded_name : ''}` };
+  }
   const s = String(f.status || '');
   const on = f.reviewed_at ? String(f.reviewed_at).slice(0, 10) : '';
   const who = f.reviewed_name || 'a team member';
@@ -2517,6 +2525,146 @@ async function attachFile(orderId, file) {
   }
 }
 
+/* ── QC inspection ───────────────────────────────────────────────
+ *
+ * Twelve fixed lines, one verdict each. Fixed on purpose: a free-form checklist
+ * ends with four inspectors using four different words for "the weld is fine",
+ * and then a fail in Design cannot be compared with a fail in Dispatch. If a
+ * particular order needs to say more, the line's note and a photo can say it.
+ */
+const QC_ITEMS = [
+  ['mtc', 'Material test certificate', 'Batch and grade on the MTC match the drawing'],
+  ['dim', 'Cut lengths and holes', 'Within ±2 mm of the drawing; hole centres checked'],
+  ['weld_size', 'Weld size', 'Leg length and run as per the drawing'],
+  ['weld_quality', 'Weld quality', 'No undercut, porosity, spatter or slag'],
+  ['galv', 'Galvanising', 'DFT ≥ 80 µm, uniform coat, no bare patches'],
+  ['edges', 'Edges and surfaces', 'No burrs, sharp edges or dents on any member'],
+  ['hardware', 'Hardware', 'Bolts, nuts and washers are the grade and count on the BOM'],
+  ['threads', 'Threads and holes', 'Clean, free of galvanising dross'],
+  ['trial', 'Trial fit', 'One frame assembles without forcing or reaming'],
+  ['marking', 'Marking', 'Part numbers and bundle tags match the packing list'],
+  ['packing', 'Packing', 'Bundles strapped, corners protected, coating not rubbed'],
+  ['docs', 'Documents', 'Drawing and test certificates attached to this order'],
+];
+
+/**
+ * The card itself.
+ *
+ * It is a record, so it is readable by everybody who can see the order, and it
+ * only becomes editable for somebody the server says may tick QC — the same
+ * `can_check` the write route enforces, so the buttons a person sees are the
+ * ones that will be honoured.
+ */
+function qcHtml(orderId) {
+  if (S.qc.orderId !== orderId) {
+    if (!S.qc.loading) loadQc(orderId);
+    return '<div class="empty" style="padding:16px">Loading the inspection…</div>';
+  }
+  const byItem = new Map((S.qc.items || []).map((r) => [r.item, r]));
+  const can = !!S.qc.canCheck;
+  const checked = (S.qc.items || []).length;
+  const fails = (S.qc.items || []).filter((r) => r.result === 'fail').length;
+  const total = QC_ITEMS.length;
+  const pct = Math.round((checked / total) * 100);
+
+  const head = fails
+    ? `<span class="qc-score bad">${fails} failed</span>`
+    : checked === total
+      ? '<span class="qc-score good">All clear</span>'
+      : `<span class="qc-score">${checked}/${total}</span>`;
+
+  const rows = QC_ITEMS.map(([key, label, hint]) => {
+    const row = byItem.get(key);
+    const res = row ? row.result : '';
+    const note = row && row.note ? row.note : '';
+    const btns = [['pass', 'Pass'], ['fail', 'Fail'], ['na', 'N/A']].map(([v, text]) =>
+      `<button type="button" class="qc-btn ${v}${res === v ? ' on' : ''}" data-act="qc-set"
+        data-id="${esc(orderId)}" data-item="${key}" data-result="${v}"
+        aria-pressed="${res === v ? 'true' : 'false'}"
+        ${can ? '' : 'disabled'} title="${esc(text)} — ${esc(label)}">${esc(text)}</button>`).join('');
+    return `<div class="qc-item${res ? ' is-' + res : ''}" data-qc-item="${key}">
+      <div class="qc-main">
+        <b>${esc(label)}</b>
+        <small>${esc(hint)}${row && row.checked_name && res ? ` · ${esc(row.checked_name)}` : ''}</small>
+        ${can
+          ? `<input class="qc-note" data-qc-note="${key}" value="${esc(note)}" maxlength="300"
+               placeholder="${res === 'fail' ? 'What is wrong? This is what the shop will read' : 'Add a note (optional)'}" />`
+          : note ? `<small class="qc-said">${esc(note)}</small>` : ''}
+      </div>
+      <div class="qc-seg" role="group" aria-label="${esc(label)}">${btns}</div>
+    </div>`;
+  }).join('');
+
+  const photos = S.qc.photos || [];
+  const shots = photos.length
+    ? `<div class="qc-shots">${photos.map((f) => `<a class="qc-shot" href="/api/attachments/${esc(f.id)}/file?view=1"
+         target="_blank" rel="noopener" title="${esc(f.filename)} · ${fmtBytes(f.size)}">
+         <img src="/api/attachments/${esc(f.id)}/file?view=1" alt="${esc(f.filename)}" loading="lazy" />
+         <span>${esc(String(f.filename).slice(0, 18))}</span></a>`).join('')}</div>`
+    : `<div class="qc-shots-empty">${can ? 'No photos yet — a picture of the joint, the bundle tag or the gauge reading is worth more than a sentence.' : 'No photos on this inspection.'}</div>`;
+
+  const verdict = fails
+    ? `<div class="qc-verdict bad">${fails} line${fails === 1 ? '' : 's'} failed. Fix and re-check before the QC stage is cleared.</div>`
+    : checked === total
+      ? '<div class="qc-verdict good">All twelve lines clear. Clear the QC stage from the Stages card.</div>'
+      : `<div class="qc-verdict">${checked ? `${checked} of ${total} checked` : 'Not started'} — tick each line as you check it. The stage stays open until QC is cleared.</div>`;
+
+  return `<div class="qc">
+    <div class="qc-top">${head}<div class="qc-bar"><i style="width:${pct}%"></i></div></div>
+    ${verdict}
+    <div class="qc-list">${rows}</div>
+    <div class="qc-photos">
+      <div class="qc-photos-head">
+        <b>Photos</b><span>${photos.length || ''}</span>
+        <div class="inline">
+          ${can ? `<label class="btn ghost small" style="cursor:pointer" title="Take a picture of the part">
+            ${icon('camera')}<span>Photo</span>
+            <input type="file" data-qc-photo="${esc(orderId)}" accept="image/*" capture="environment" hidden />
+          </label>
+          <label class="btn ghost small" style="cursor:pointer" title="Attach a picture from this device">
+            + From gallery
+            <input type="file" data-qc-photo="${esc(orderId)}" accept="image/*" hidden />
+          </label>` : ''}
+        </div>
+      </div>
+      ${shots}
+    </div>
+  </div>`;
+}
+
+async function loadQc(orderId) {
+  if (S.qc.loading) return;
+  S.qc.loading = true;
+  try {
+    const res = await api('/api/orders/' + encodeURIComponent(orderId) + '/qc');
+    S.qc.orderId = orderId;
+    S.qc.items = res.items || [];
+    S.qc.photos = res.photos || [];
+    S.qc.canCheck = !!res.can_check;
+  } catch {
+    S.qc.orderId = orderId;
+    S.qc.items = [];
+    S.qc.photos = [];
+    S.qc.canCheck = false;
+  } finally {
+    S.qc.loading = false;
+  }
+  paintQc(orderId);
+}
+
+/** Repaint the card without touching the drawer around it. */
+function paintQc(orderId) {
+  const host = document.querySelector(`[data-qc-body="${orderId}"]`);
+  if (host) host.innerHTML = qcHtml(orderId);
+  const card = document.querySelector(`[data-qc="${orderId}"]`);
+  const count = card && card.querySelector('.drawer-sec-head .hint');
+  if (count) {
+    const n = (S.qc.items || []).length;
+    if (n) count.textContent = `${n} of ${QC_ITEMS.length} lines`;
+    else count.remove();
+  }
+}
+
 /* ── order drawer ──────────────────────────────────────────── */
 /**
  * The drawer rebuilds its whole panel, which is fine on a deliberate open and
@@ -2642,6 +2790,11 @@ function openDrawer(id, silent) {
   const plan = o.live.plan;
   const stages = S.d.meta.stages;
   const disp = S.d.dispatches.filter((x) => x.order_id === id);
+  // A sheet belongs to one order. Moving to another record drops it, so the card
+  // can never show last order's verdicts under this order's name.
+  if (S.qc.orderId && S.qc.orderId !== id) {
+    S.qc = { orderId: null, items: [], photos: [], canCheck: false, loading: false };
+  }
 
   const html = `
   <div class="drawer-backdrop" data-drawer-close></div>
@@ -2747,6 +2900,17 @@ function openDrawer(id, silent) {
           ${stages.map((m) => stageRowHtml(o, m, plan)).join('')}
         </div>
       </div>
+    </div>
+
+    <div class="card tight" data-qc="${esc(o.id)}" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('shield')}</span>
+          <div><p class="h-eyebrow">Quality</p><h3>QC inspection</h3></div></div>
+        ${S.qc.orderId === o.id && (S.qc.items || []).length
+          ? `<span class="hint">${(S.qc.items || []).length} of ${QC_ITEMS.length} lines</span>`
+          : ''}
+      </div>
+      <div data-qc-body="${esc(o.id)}">${qcHtml(o.id)}</div>
     </div>
 
     <div class="card tight" style="margin-bottom:14px">
@@ -7444,6 +7608,36 @@ const ACTIONS = {
     const u = (S.d.users || []).find((x) => String(x.sub) === String(el.dataset.sub));
     if (u) editPersonModal(u);
   },
+  // Ticking a QC line. The verdict lands on the screen first — an inspector with
+  // a part in one hand should never watch a spinner after tapping Pass — and the
+  // whole sheet is written behind it, because the sheet is the document and a
+  // line that saves on its own is a line somebody can lose.
+  'qc-set': async (el) => {
+    const orderId = el.dataset.id;
+    const item = el.dataset.item;
+    const result = el.dataset.result;
+    if (!orderId || !item || S.qc.orderId !== orderId) return;
+    const before = (S.qc.items || []).map((r) => ({ ...r }));
+    const row = (S.qc.items || []).find((r) => r.item === item);
+    const same = row && row.result === result;
+    // Pressing the verdict that is already on is how a line is taken back: the
+    // fix was made, the line starts again.
+    S.qc.items = same
+      ? S.qc.items.filter((r) => r.item !== item)
+      : [...S.qc.items.filter((r) => r.item !== item), { item, result, note: row ? row.note : '' }];
+    paintQc(orderId);
+    try {
+      const res = await api('/api/orders/' + encodeURIComponent(orderId) + '/qc', 'PUT', {
+        items: S.qc.items.map((r) => ({ item: r.item, result: r.result, note: r.note || '' })),
+      });
+      if (S.qc.orderId === orderId) S.qc.items = res.items || S.qc.items;
+      paintQc(orderId);
+    } catch (e) {
+      S.qc.items = before;
+      paintQc(orderId);
+      toast(e.message || 'That line did not save', 'err');
+    }
+  },
   'like-person': (el) => {
     // Instant, then honest. The heart fills and the count moves on the click —
     // waiting for a round trip before showing anything is what made a like feel
@@ -7622,6 +7816,57 @@ document.addEventListener('click', (ev) => {
 });
 
 document.addEventListener('change', async (ev) => {
+  // A note on a QC line is written when the field is left, not on every key:
+  // one save per note, and the words are only read when they are finished.
+  const note = ev.target.closest && ev.target.closest('[data-qc-note]');
+  if (note) {
+    const item = note.dataset.qcNote;
+    const card = note.closest('[data-qc-body]');
+    const orderId = card && card.dataset.qcBody;
+    if (!orderId || S.qc.orderId !== orderId) return;
+    const row = (S.qc.items || []).find((r) => r.item === item);
+    const text = String(note.value || '').trim().slice(0, 300);
+    if (!row && !text) return;
+    if (row && String(row.note || '') === text) return;
+    const before = (S.qc.items || []).map((r) => ({ ...r }));
+    if (row) row.note = text;
+    else if (text) S.qc.items = [...S.qc.items, { item, result: 'fail', note: text }];
+    try {
+      const res = await api('/api/orders/' + encodeURIComponent(orderId) + '/qc', 'PUT', {
+        items: S.qc.items.map((r) => ({ item: r.item, result: r.result, note: r.note || '' })),
+      });
+      if (S.qc.orderId === orderId) S.qc.items = res.items || S.qc.items;
+      paintQc(orderId);
+    } catch (e) {
+      S.qc.items = before;
+      paintQc(orderId);
+      toast(e.message || 'That note did not save', 'err');
+    }
+    return;
+  }
+
+  // A photo taken for the inspection. It uploads through the same pipeline as
+  // every other file — archive first, D1 as the stop-gap — and only then shows
+  // up in the card, so a tick beside it always means a file that exists.
+  const shot = ev.target.closest && ev.target.closest('[data-qc-photo]');
+  if (shot) {
+    const orderId = shot.dataset.qcPhoto;
+    const file = shot.files && shot.files[0];
+    if (!file) return;
+    shot.value = '';
+    try {
+      await uploadFile(orderId, file, 'qc');
+      S.qc.orderId = null;
+      await loadQc(orderId);
+      S.files.orderId = null;
+      loadAttachments(orderId);
+      toast('Photo added to the inspection', 'ok', 'QC photo');
+    } catch (e) {
+      toast(e.message || 'That photo could not be added', 'err');
+    }
+    return;
+  }
+
   const input = ev.target.closest && ev.target.closest('[data-photo-input]');
   if (!input) return;
   const file = input.files && input.files[0];
