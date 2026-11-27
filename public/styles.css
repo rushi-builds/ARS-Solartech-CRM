@@ -683,6 +683,31 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 /* The four numbers at the top of Users & roles. */
 .team-kpis { margin-bottom: 14px; }
 
+/* ── work email, person by person ─────────────────────────────────
+   The directory's own view of the mailbox: one line each, state on the right,
+   and the reason under the name. It is deliberately not a table — the reason
+   is a sentence, and a sentence in a 120px column is unreadable. */
+.mail-state-list { display: grid; gap: 1px; padding: 2px 0 0; }
+.mail-state-row {
+  display: flex; align-items: center; gap: 11px;
+  padding: 10px 18px; border-top: 1px solid var(--line);
+}
+.mail-state-list > .mail-state-row:first-child { border-top: 0; }
+.mail-state-row .team-ava { flex: none; }
+.mail-state-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.mail-state-main b { font-size: 13px; font-weight: 600; }
+.mail-state-main span {
+  font-size: 11.5px; color: var(--text-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mail-state-main small { font-size: 11.5px; color: var(--text-3); line-height: 1.45; }
+.mail-state-row.is-off { background: rgba(245, 165, 36, .06); }
+.mail-state-row .badge, .mail-state-row .btn { flex: none; }
+@media (max-width: 700px) {
+  .mail-state-row { flex-wrap: wrap; }
+  .mail-state-main { flex-basis: calc(100% - 46px); }
+}
+
 /* The photo picker in the profile dialog: the picture as it will look, then the
    two buttons, then one line about what happens to it. */
 .photo-pick { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
