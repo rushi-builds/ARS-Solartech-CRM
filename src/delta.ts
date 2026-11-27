@@ -184,6 +184,11 @@ export async function buildDelta(
   // Too much churn to describe, or a writer this module cannot scope: a full
   // snapshot is always correct, just bigger.
   if (rows.length >= 2000) return full(headSeq);
+
+  // A planning change re-derives every order and the dashboard while naming no
+  // row at all, so there is nothing to scope: the whole workspace is the only
+  // honest answer, and it is sent once, on the save that moved the numbers.
+  if (rows.some((r) => r.entity === 'replan')) return full(headSeq);
   if (rows.some((r) => r.entity && !ENTITY_SCOPE[r.entity])) return full(headSeq);
 
   const wanted: Record<string, Set<string>> = {};
