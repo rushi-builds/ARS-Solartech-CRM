@@ -2224,22 +2224,30 @@ const FILE_ICON = (name, mime) => {
   return 'FILE';
 };
 
-/* How a file is doing, in three states — and each one names who is next.
+/* A file has exactly one decision in its life, and a person makes it.
  *
- * `verified` is the machine's word: the Worker read the bytes and they match the
- * name, so the file is real, safe to keep and safe to open. It is not the same
- * as "this is the right drawing", which only a person can say. So an uploaded
- * file sits in amber until someone in the department the order is waiting on
- * accepts it (or an Admin does).
+ * It used to have two: first a machine check that wanted the weight, the
+ * material grade and a drawing number, then a human "verify" on top. The shop
+ * never has those numbers at upload time — a PO, a site photo or a part drawing
+ * simply does not carry them — so every file that was not a fully-titled
+ * drawing sat on an amber row forever, and the only way past it was to invent
+ * a weight. The machine half is gone. What is left is the half that means
+ * something: somebody from the team the order is waiting on looks at the file
+ * and says yes, or sends it back with a reason. Attaching a file is one click
+ * and no form; verifying it is one click and no form. Nothing else.
+ *
+ * Rows written by the old flow (`verified`, `details_pending`, `check_failed`)
+ * mean the same thing now — waiting for that person — so they are read as such
+ * instead of being stranded.
  */
+const FILE_AWAITING = ['uploaded', 'verified', 'details_pending', 'check_failed'];
 function fileState(f) {
-  const s = f.status || 'verified';
+  const s = String(f.status || '');
   const on = f.reviewed_at ? String(f.reviewed_at).slice(0, 10) : '';
   const who = f.reviewed_name || 'a team member';
   if (s === 'approved') {
-    // "Verified", not "Accepted": this is a person saying they looked at the
-    // drawing, and the signature is the point. It is the last human check before
-    // the order moves on, so the row says who put their name to it and when.
+    // "Verified", not "Accepted": a person put their name to this file, and that
+    // signature is the last human check before the order moves on.
     return { tone: 'green', label: 'Verified', line: `Verified by ${who}${on ? ' · ' + on : ''}` };
   }
   if (s === 'rejected') {
@@ -2249,169 +2257,13 @@ function fileState(f) {
       line: `${f.review_note || 'Not the right file'} — ${who}${on ? ' · ' + on : ''}`,
     };
   }
-  if (s === 'details_pending') {
-    return { tone: 'amber', label: 'Details pending', line: 'Enter weight and material grade — the drawing check will then run' };
-  }
-  if (s === 'check_failed') {
-    return {
-      tone: 'red',
-      label: `Check failed${f.check_fails ? ' — ' + f.check_fails : ''}`,
-      line: 'See the report below, fix the issues and upload again',
-    };
-  }
   return {
     tone: 'amber',
-    label: 'Check pending',
+    label: 'Awaiting verify',
     line: f.checker
-      ? `The file itself is fine — ${f.checker} still has to verify it`
-      : 'The file itself is fine — a team member still has to verify it',
+      ? `Stored — ${f.checker} has to look at it`
+      : 'Stored — an Admin has to look at it',
   };
-}
-
-/**
- * The drawing check's report, folded away behind a summary.
- *
- * Only failures are worth opening for, but warnings are what stops the same
- * mistake next month ("title alag hai", "BOM me 4 lines ek hi material"), so
- * both are listed and the passes are counted, not printed.
- */
-function fileReportHtml(f) {
-  if (!f.check_json) return '';
-  let rep;
-  try { rep = JSON.parse(f.check_json); } catch { return ''; }
-  const checks = Array.isArray(rep && rep.checks) ? rep.checks : [];
-  if (!checks.length) return '';
-  const fails = checks.filter((c) => c.level === 'fail');
-  const warns = checks.filter((c) => c.level === 'warn');
-  const passes = checks.length - fails.length - warns.length;
-  const head = [
-    fails.length ? `${fails.length} problem` : '',
-    warns.length ? `${warns.length} warning` : '',
-    `${passes} passed`,
-  ].filter(Boolean).join(' · ');
-  const row = (c) => `<li class="${c.level}"><b>${esc(c.title)}</b>${c.detail ? `<span>${esc(c.detail)}</span>` : ''}</li>`;
-  return `<details class="file-report">
-    <summary>${esc(head)}</summary>
-    <ul>${[...fails, ...warns].map(row).join('')}</ul>
-    ${f.drawing_no || f.rev ? `<small>${esc(f.drawing_no || 'no drawing no.')}${f.rev ? ' · ' + esc(f.rev) : ''}${f.weight_kg ? ' · ' + esc(String(f.weight_kg)) + ' kg' : ''}${f.grade ? ' · ' + esc(f.grade) : ''}</small>` : ''}
-  </details>`;
-}
-
-/* ── reading the PDF ─────────────────────────────────────────────
-   A CAD export carries the title block and the BOM as text, so the drawing can
-   be read instead of photographed. pdf.js is 1.7 MB, so it is fetched only when
-   a PDF is actually attached — the rest of the app never pays for it.
-
-   The reading happens here, in the browser, because the Worker has no PDF
-   engine; the judging happens on the server (src/drawing.ts), so the report the
-   reviewer sees is the one the server produced. */
-const PDFJS_V = '4.8.69';
-let pdfjsLib = null;
-async function loadPdfjs() {
-  if (!pdfjsLib) {
-    pdfjsLib = await import(`/vendor/pdfjs/pdf.min.mjs?v=${PDFJS_V}`);
-    pdfjsLib.GlobalWorkerOptions.workerSrc = `/vendor/pdfjs/pdf.worker.min.mjs?v=${PDFJS_V}`;
-  }
-  return pdfjsLib;
-}
-
-/** Pages with their text items and coordinates, or null if it is not a PDF. */
-async function readDrawing(file) {
-  const name = String((file && file.name) || '').toLowerCase();
-  if (!file || !name.endsWith('.pdf')) return null;
-  try {
-    const lib = await loadPdfjs();
-    const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
-    const pages = [];
-    for (let i = 1; i <= doc.numPages && i <= 8; i++) {
-      const pg = await doc.getPage(i);
-      const v = pg.view;
-      const tc = await pg.getTextContent();
-      const items = (tc.items || [])
-        .filter((it) => it.str && it.str.trim())
-        .map((it) => ({
-          x: Math.round(it.transform[4] * 10) / 10,
-          y: Math.round(it.transform[5] * 10) / 10,
-          t: it.str.trim().slice(0, 200),
-        }));
-      pages.push({ w: v[2] - v[0], h: v[3] - v[1], items });
-    }
-    return pages;
-  } catch {
-    return null;
-  }
-}
-
-/** Files still in this tab's memory, so a re-check does not ask for the PDF again. */
-const FILES_HELD = new Map();
-
-const GRADES = ['E250', 'E350', 'E410', 'MS', 'IS 2062', 'SS304', 'SS316', 'SS202', 'GI', 'ALUMINIUM', 'AL', 'CU', 'HDG'];
-const STATUSES = ['Draft', 'In review', 'All OK', 'Needs revision', 'Final', 'Approved'];
-
-/**
- * The step between "uploaded" and "verified".
- *
- * The file is already stored when this opens — that is the flow: attach, then
- * weight and grade, then Verify & upload, and only then does the drawing check
- * run. A designer who closes this box leaves the file in `details_pending`,
- * visibly amber, with the same box one click away.
- */
-function openFileDetails(orderId, att, file, analysis) {
-  const id = att && att.id;
-  const held = file || FILES_HELD.get(id) || null;
-  modal({
-    title: 'Enter weight and grade',
-    sub: 'The file has been uploaded. These two values come from the designer — the system will then run the full drawing check.',
-    submit: 'Verify & upload',
-    backdropClose: false,
-    body: `
-      <input type="hidden" name="id" value="${esc(id)}" />
-      <input type="hidden" name="order" value="${esc(orderId)}" />
-      <div class="form-grid">
-        <label class="field"><span>Weight (kg) *</span>
-          <input name="weightKg" type="number" step="0.01" min="0.01" required
-            value="${att && att.weight_kg ? esc(String(att.weight_kg)) : ''}" placeholder="e.g. 1240" /></label>
-        <label class="field"><span>Material grade *</span>
-          <input name="grade" list="gradeList" required
-            value="${att && att.grade ? esc(att.grade) : ''}" placeholder="E250 / SS304 …" />
-          <datalist id="gradeList">${GRADES.map((g) => `<option value="${esc(g)}"></option>`).join('')}</datalist></label>
-        <label class="field"><span>Drawing no.</span>
-          <input name="drawingNo" value="${esc((att && att.drawing_no) || '')}" placeholder="ARS-…" /></label>
-        <label class="field"><span>Status</span>
-          <select name="rev" data-pick="status">
-            <option value="">— none —</option>
-            ${STATUSES.map((s) => `<option value="${esc(s)}"${(att && att.rev === s) ? ' selected' : ''}>${esc(s)}</option>`).join('')}
-            <option value="__custom__"${(att && att.rev && !STATUSES.includes(att.rev)) ? ' selected' : ''}>+ Custom…</option>
-          </select></label>
-        <label class="field" data-custom-for="status" ${(att && att.rev && !STATUSES.includes(att.rev)) ? '' : 'hidden'}><span>Custom status</span>
-          <input name="rev_custom" autocomplete="off" value="${esc((att && att.rev && !STATUSES.includes(att.rev)) ? att.rev : '')}" placeholder="e.g. Awaiting client approval" /></label>
-      </div>
-      ${held ? '' : `<label class="field"><span>PDF — only if the last check could not read it</span>
-        <input type="file" name="pdf" accept=".pdf" />
-        <small class="sub-line">The text from the first check is kept, so a re-check runs every check again — pick the file only if that report said it could not be read.</small></label>`}
-      <p class="fine">After the check the report is saved and shown to the next team.</p>`,
-    onSubmit: async (data, form) => {
-      const btn = form.querySelector('button[type="submit"]');
-      let pages = analysis || null;
-      const picked = data.pdf;
-      if ((!pages || !pages.length) && picked && picked.size) pages = await readDrawing(picked);
-      if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
-      const res = await api('/api/attachments/' + encodeURIComponent(data.id) + '/verify', 'POST', {
-        weightKg: Number(data.weightKg),
-        grade: String(data.grade || '').trim(),
-        drawingNo: String(data.drawingNo || '').trim(),
-        rev: data.rev === '__custom__' ? String(data.rev_custom || '').trim() : String(data.rev || '').trim(),
-        pages: pages || undefined,
-      });
-      FILES_HELD.delete(data.id);
-      closeModal();
-      paintFiles(data.order, res.attachments || []);
-      apply(res.snapshot);
-      // Every check the server ran, revealed one line at a time, ending in either
-      // "Uploaded successfully" or the count of problems still to fix.
-      await showCheckReport(res, data.id, { weightKg: Number(data.weightKg), grade: String(data.grade || '').trim() });
-    },
-  });
 }
 
 function attachmentsHtml(orderId) {
@@ -2422,17 +2274,17 @@ function attachmentsHtml(orderId) {
   const rows = S.files.rows || [];
   const wait = S.files.pending && S.files.pending.orderId === orderId ? S.files.pending : null;
   // While the bytes are in flight the row is visible and orange, so nobody is
-  // left wondering whether the click landed.
-  // Big files take a few seconds, and a still screen reads as a stuck one: the
-  // row says where the file is going and counts the seconds it has been going
-  // there for. It is the real elapsed time, not a guessed percentage.
+  // left wondering whether the click landed. Big files take a few seconds, and a
+  // still screen reads as a stuck one: the row says where the file is going and
+  // counts the seconds it has been going there for — the real elapsed time, not
+  // a guessed percentage.
   const waited = wait ? Math.max(0, Math.round((Date.now() - (wait.at || Date.now())) / 1000)) : 0;
   const pendingRow = wait
     ? `<div class="file-row pending">
          <span class="file-kind">…</span>
          <div class="file-main">
            <b>${esc(wait.name)}</b>
-           <small>${S.files.archive === 'gdrive' ? 'Uploading to the private archive' : 'Uploading'}${waited >= 1 ? ` · ${waited}s` : ''} — then the file is checked.</small>
+           <small>${S.files.archive === 'gdrive' ? 'Uploading to the private archive' : 'Uploading'}${waited >= 1 ? ` · ${waited}s` : ''} — then it is on the order.</small>
          </div>
          <span class="badge amber">Uploading</span>
        </div>`
@@ -2440,7 +2292,7 @@ function attachmentsHtml(orderId) {
   if (!rows.length) {
     return (
       (pendingRow || '') +
-      '<div class="empty" style="padding:12px">No files yet. Attach the PO, a drawing or a site photo.</div>'
+      '<div class="empty" style="padding:12px">No files yet. Attach the PO, a drawing or a site photo — nothing to fill in.</div>'
     );
   }
   const list = rows.map((f) => {
@@ -2455,14 +2307,10 @@ function attachmentsHtml(orderId) {
           <span class="badge ${st.tone}">${esc(st.label)}</span>
           <small>${esc(st.line)}</small>
         </div>
-        ${fileReportHtml(f)}
       </div>
       <div class="file-acts">
-        ${f.can_fill && (f.status === 'details_pending' || f.status === 'check_failed')
-          ? `<button class="btn ghost small" data-act="file-details" data-id="${esc(f.id)}" data-order="${esc(orderId)}">${f.status === 'details_pending' ? 'Fill weight & grade' : 'Fix & re-check'}</button>`
-          : ''}
         ${f.can_review
-          ? `<button class="btn primary small" data-act="file-ok" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="You looked at it — this is the drawing for this order">Verify</button>
+          ? `<button class="btn primary small" data-act="file-ok" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="You looked at it — this is the right file">Verify</button>
              <button class="btn ghost small" data-act="file-no" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="Send it back with a reason">Send back</button>`
           : ''}
         <a class="btn ghost small" href="/api/attachments/${esc(f.id)}/file?view=1" target="_blank" rel="noopener" title="Open the file in a new tab">View</a>
@@ -2515,9 +2363,9 @@ async function uploadFile(orderId, file, kind) {
   fd.append('file', file);
   fd.append('order_id', orderId);
   if (kind) fd.append('kind', kind);
-  // Show the row before the request leaves: the check is on the server, and a
-  // file that is being read byte by byte deserves a visible state, not a toast
-  // that fades while nothing has happened yet.
+  // Show the row before the request leaves: a file that is being read byte by
+  // byte deserves a visible state, not a toast that fades while nothing has
+  // happened yet.
   S.files.pending = { orderId, name: file.name, at: Date.now() };
   paintFiles(orderId);
   // A still row for ten seconds looks broken; a row whose clock moves does not.
@@ -2543,304 +2391,25 @@ async function uploadFile(orderId, file, kind) {
   return body;
 }
 
-/* ── the checking panel ──────────────────────────────────────────
-   A file upload is not one event, it is a queue of small ones: the name and the
-   size, the bytes (is this really a PDF?), the pages inside it, and the row on
-   the order. All of that used to happen in one silent second behind an orange
-   toast that said "checking" and a second toast that said something else — noise
-   that told nobody what had actually been looked at.
-
-   Now each one is a line: it spins while it is happening and then turns into a
-   tick with what it found. The pause between them is deliberate — a check that
-   finishes before the eye reaches it may as well not have run — but nothing is
-   invented: every line is the result of the work it names, and a line goes red
-   with the reason when that work fails.
-*/
-const CHECK_ICON = {
-  idle: '<span class="check-dot"></span>',
-  run: '<span class="check-spin"></span>',
-  done: icon('check'),
-  warn: '<span class="check-mark">!</span>',
-  fail: '<span class="check-mark">✕</span>',
-};
-const CHECK_RING = 2 * Math.PI * 18;
-
-function openCheckPanel(opts) {
-  const host = $('#modal');
-  host.classList.add('open');
-  host.innerHTML = `
-    <div class="modal-backdrop">
-      <div class="modal check-panel">
-        <button type="button" class="check-x" data-check-x aria-label="Close">✕</button>
-        <h3>${esc(opts.title)}</h3>
-        <p class="modal-sub">${esc(opts.sub || '')}</p>
-        <div class="check-hero" data-tone="run">
-          <span class="check-ring">
-            <svg viewBox="0 0 44 44" aria-hidden="true">
-              <circle class="ring-bg" cx="22" cy="22" r="18"></circle>
-              <circle class="ring-fg" cx="22" cy="22" r="18"></circle>
-            </svg>
-            <b data-check-pct>0%</b>
-          </span>
-          <span class="check-file"><b>${esc(opts.name || '')}</b><small>${esc(opts.meta || '')}</small></span>
-        </div>
-        <ul class="check-list">
-          ${(opts.steps || []).map((st) => `
-            <li class="check-step" data-step="${esc(st.id)}" data-state="idle">
-              <span class="check-ico">${CHECK_ICON.idle}</span>
-              <div><b>${esc(st.label)}</b><small></small></div>
-            </li>`).join('')}
-        </ul>
-        <div class="check-sum" data-check-sum hidden></div>
-        <div class="form-actions" data-check-foot></div>
-      </div>
-    </div>`;
-
-  const pctEl = host.querySelector('[data-check-pct]');
-  const ring = host.querySelector('.ring-fg');
-  const xBtn = host.querySelector('[data-check-x]');
-  const backdrop = host.querySelector('.modal-backdrop');
-  if (xBtn) xBtn.addEventListener('click', () => closeModal());
-  if (backdrop) backdrop.addEventListener('click', (ev) => { if (ev.target === backdrop) closeModal(); });
-  const hero = host.querySelector('.check-hero');
-  const shell = host.querySelector('.check-panel');
-  if (ring) {
-    ring.style.strokeDasharray = String(CHECK_RING);
-    ring.style.strokeDashoffset = String(CHECK_RING);
-  }
-
-  return {
-    step(id, state, detail) {
-      const li = host.querySelector(`[data-step="${id}"]`);
-      if (!li) return;
-      li.dataset.state = state;
-      const ico = li.querySelector('.check-ico');
-      if (ico) ico.innerHTML = CHECK_ICON[state] || CHECK_ICON.idle;
-      const small = li.querySelector('small');
-      if (small && detail !== undefined) small.textContent = detail || '';
-    },
-    pct(n) {
-      const v = Math.max(0, Math.min(100, Math.round(n)));
-      if (pctEl) pctEl.textContent = v + '%';
-      if (ring) ring.style.strokeDashoffset = String(CHECK_RING - (CHECK_RING * v) / 100);
-    },
-    tone(t) {
-      if (hero) hero.dataset.tone = t;
-      // On the panel as well, so the summary below can take its colour without
-      // relying on :has() — the one selector older engines still stumble on.
-      if (shell) shell.dataset.tone = t;
-    },
-    summary(html) {
-      const box = host.querySelector('[data-check-sum]');
-      if (!box) return;
-      box.hidden = !html;
-      box.innerHTML = html || '';
-    },
-    foot(html) {
-      const f = host.querySelector('[data-check-foot]');
-      if (f) f.innerHTML = html;
-      return f;
-    },
-    close() { closeModal(); },
-  };
-}
-
 /**
- * Runs the lines one at a time, each held on screen long enough to be read.
+ * Attach one file — the whole flow, in one call.
  *
- * `stopOnFail` is for the upload: once the bytes are refused there is nothing
- * after that to check. The report keeps going, because the reason a drawing is
- * refused is usually the third line, not the first.
+ * The row appears at once and counts the seconds the bytes have been uploading
+ * for; when the Worker has stored them the row becomes a real file, and the
+ * person who can verify it is named in the toast. There is no second form to
+ * fill in and no second screen to dismiss: attaching is the action, and the
+ * only thing left is the human verify that the next team owns.
  */
-async function runCheckSteps(panel, steps, opts = {}) {
-  const stopOnFail = opts.stopOnFail !== false;
-  let done = 0;
-  let failed = false;
-  for (const st of steps) {
-    panel.step(st.id, 'run');
-    const started = Date.now();
-    let state = 'done';
-    let detail = '';
-    try {
-      const out = await st.run();
-      if (out && typeof out === 'object') {
-        state = out.state || 'done';
-        detail = out.detail || '';
-      } else {
-        detail = out ? String(out) : '';
-      }
-    } catch (e) {
-      state = 'fail';
-      detail = (e && e.message) || 'Something went wrong';
+async function attachFile(orderId, file) {
+  try {
+    const body = await uploadFile(orderId, file);
+    const next = body && body.checker;
+    toast(next ? `Attached — ${next} can verify it` : 'Attached — an Admin can verify it', 'ok', 'File attached');
+    if (body && body.archiveNote) {
+      toast('The file archive did not answer, so this file is kept locally for now', 'warn', 'Kept locally');
     }
-    const dwell = st.dwell || 800;
-    const wait = dwell - (Date.now() - started);
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    panel.step(st.id, state, detail);
-    done += 1;
-    panel.pct((done / steps.length) * 100);
-    if (state === 'fail') {
-      failed = true;
-      if (stopOnFail) break;
-    }
-  }
-  return { failed, done };
-}
-
-/**
- * Attach a file, and say what is happening while it happens.
- *
- * The order of these four lines is the order the work happens in: the name and
- * size are read here, the bytes are judged and stored by the Worker, the PDF is
- * read here, and only then is the file a row on the order.
- */
-async function uploadWithChecks(orderId, file) {
-  const kind = (String(file.type || '').split('/')[1] || 'file').toUpperCase();
-  const panel = openCheckPanel({
-    title: 'Checking the file',
-    sub: 'Every aspect is verified separately — nothing is skipped.',
-    name: file.name,
-    meta: `${kind} · ${fmtBytes(file.size)}`,
-    steps: [
-      { id: 'name', label: 'Name and size read' },
-      { id: 'bytes', label: 'Bytes verified, then saved' },
-      { id: 'pages', label: 'PDF pages read' },
-      { id: 'ready', label: 'File ready on the order' },
-    ],
-  });
-  let att = null;
-  let analysis = null;
-  const { failed } = await runCheckSteps(panel, [
-    {
-      id: 'name', dwell: 800,
-      run: () => {
-        if (!file.size) throw new Error('File is empty — 0 bytes');
-        return `${file.name} · ${fmtBytes(file.size)}`;
-      },
-    },
-    {
-      id: 'bytes', dwell: 1900,
-      run: async () => {
-        const body = await uploadFile(orderId, file);
-        const id = body && body.id;
-        att = ((body && body.attachments) || []).find((a) => a.id === id) || { id };
-        if (id) FILES_HELD.set(id, file);
-        return `${att.mime || 'file'} — bytes match the name`;
-      },
-    },
-    {
-      id: 'pages', dwell: 1300,
-      run: async () => {
-        analysis = await readDrawing(file);
-        if (!analysis || !analysis.length) return 'Not a PDF — reading skipped';
-        const items = analysis.reduce((n, pg) => n + pg.items.length, 0);
-        return `${analysis.length} page, ${items} text items`;
-      },
-    },
-    { id: 'ready', dwell: 700, run: () => `Saved on order ${orderId}` },
-  ]);
-
-  if (failed) {
-    panel.tone('bad');
-    const f = panel.foot('<button type="button" class="btn ghost" data-check-close>Close</button>');
-    const b = f && f.querySelector('[data-check-close]');
-    if (b) b.addEventListener('click', () => panel.close());
-    return;
-  }
-
-  panel.pct(100);
-  panel.tone('ok');
-  panel.summary('<b>File uploaded</b><small>Next: weight and grade — then the full drawing check runs.</small>');
-  let went = false;
-  const next = () => {
-    if (went) return;
-    went = true;
-    panel.close();
-    openFileDetails(orderId, att, file, analysis);
-  };
-  const f = panel.foot('<button type="button" class="btn primary" data-check-next>Next: weight and grade</button>');
-  const b = f && f.querySelector('[data-check-next]');
-  if (b) b.addEventListener('click', next);
-  setTimeout(next, 1500);
-}
-
-/**
- * The drawing check, shown as it is read out.
- *
- * The server judged the file in one go and returned the whole report; each line
- * here is one of its real checks, revealed in order so the eye can follow, with
- * a tick, a warning or a cross of its own. The last thing on screen is either
- * "Uploaded successfully" or the count of problems to fix — never a toast that
- * fades before it can be read.
- */
-async function showCheckReport(res, id, entered = {}) {
-  const rep = (res && res.report) || {};
-  const checks = Array.isArray(rep.checks) ? rep.checks : [];
-  const row = ((res && res.attachments) || []).find((a) => a.id === id) || {};
-  const stateFor = (level) => (level === 'fail' ? 'fail' : level === 'warn' ? 'warn' : 'done');
-  const meta = [
-    entered.weightKg ? `${entered.weightKg} kg` : '',
-    entered.grade ? String(entered.grade) : '',
-    rep.meta && rep.meta.pieces ? `${rep.meta.pieces} pieces` : '',
-  ].filter(Boolean).join(' · ');
-
-  const panel = openCheckPanel({
-    title: 'Verifying the drawing',
-    sub: 'The server has read the file — each check now opens one by one.',
-    name: row.filename || 'file',
-    meta,
-    steps: checks.length
-      ? checks.map((c, i) => ({ id: 'c' + i, label: c.title || c.id || 'check' }))
-      : [{ id: 'c0', label: 'Report' }],
-  });
-
-  const steps = checks.length
-    ? checks.map((c, i) => ({ id: 'c' + i, dwell: 600, run: () => ({ state: stateFor(c.level), detail: c.detail || '' }) }))
-    : [{ id: 'c0', dwell: 500, run: () => ({ state: 'warn', detail: 'The report came back empty' }) }];
-
-  await runCheckSteps(panel, steps, { stopOnFail: false });
-
-  const fails = Number(rep.fails || 0);
-  const warns = Number(rep.warns || 0);
-  const passes = Number(rep.passes || 0);
-  const bad = (res && res.status === 'check_failed') || fails > 0;
-  panel.pct(100);
-  panel.tone(bad ? 'bad' : 'ok');
-  if (bad) {
-    panel.summary(`<b>${fails} problem${fails === 1 ? '' : 's'} found</b>
-      <small>See the red lines above — fix them and upload again.</small>`);
-  } else {
-    panel.summary(`<b>Uploaded successfully</b>
-      <small>${passes} check${passes === 1 ? '' : 's'} pass${warns ? `, ${warns} warning` : ''}${meta ? ' · ' + esc(meta) : ''}</small>`);
-  }
-  const f = panel.foot(bad
-    ? '<button type="button" class="btn ghost" data-check-fix>Fix &amp; re-check</button><button type="button" class="btn primary" data-check-upload>Upload with issues</button>'
-    : '<button type="button" class="btn primary" data-check-close>Done</button>');
-  const closeBtn = f && f.querySelector('[data-check-close]');
-  if (closeBtn) closeBtn.addEventListener('click', () => panel.close());
-  const fixBtn = f && f.querySelector('[data-check-fix]');
-  if (fixBtn) {
-    fixBtn.addEventListener('click', () => {
-      panel.close();
-      ACTIONS['file-details']({ dataset: { id, order: row.order_id || row.customer_id || '' } });
-    });
-  }
-  const uploadBtn = f && f.querySelector('[data-check-upload]');
-  if (uploadBtn) {
-    uploadBtn.addEventListener('click', () => {
-      modal({
-        title: 'Issues found',
-        icon: '<span class="warn-ico red">⚠</span>',
-        sub: `${fails} problem${fails === 1 ? '' : 's'} in this file. Fix and re-check, or upload with the issues as they are?`,
-        submit: 'Upload with issues',
-        body: `<p class="sub-line" style="margin:0">Fixing first keeps the file clean. Uploading with issues keeps the file on the order but flags it for review.</p>`,
-        async onSubmit() {
-          closeModal();
-          panel.close();
-          toast('Uploaded with issues — review before accepting', 'warn', 'Uploaded');
-        },
-      });
-    });
+  } catch (e) {
+    toast((e && e.message) || 'Upload failed', 'err', 'Not attached');
   }
 }
 
@@ -3006,7 +2575,7 @@ function openDrawer(id, silent) {
       <div class="card-head" style="margin-bottom:10px">
         <div class="lead"><span class="head-ico grey">${icon('file')}</span>
           <div><p class="h-eyebrow">Documents</p><h3>Files</h3>
-            <small class="sub-line">Drawings, PDFs, photos or sheets — each one is checked before it is kept</small></div></div>
+            <small class="sub-line">Drawings, PDFs, photos or sheets — attach and it is on the order; the next team verifies it</small></div></div>
         <label class="btn ghost small" style="cursor:pointer" title="Drawings, PDFs, photos, sheets or a zip">
           + Attach
           <input type="file" data-file-input="${esc(o.id)}" hidden
@@ -6918,11 +6487,6 @@ const ACTIONS = {
       },
     });
   },
-  'file-details': (el) => {
-    const id = el.dataset.id;
-    const att = (S.files.rows || []).find((f) => f.id === id) || { id };
-    openFileDetails(el.dataset.order, att, FILES_HELD.get(id) || null);
-  },
   'file-ok': async (el) => {
     const order = el.dataset.order;
     el.disabled = true;
@@ -7970,9 +7534,9 @@ document.addEventListener('change', async (ev) => {
       toast(`That file is ${fmtBytes(file.size)} — the limit is ${fmtBytes(limit)}`, 'err');
       return;
     }
-    // Every step of the check is shown while it runs, and a refusal is a red
-    // line with the reason on it — not a toast that fades before it is read.
-    await uploadWithChecks(orderId, file);
+    // One click, no form: the row shows the bytes going up, and the file is
+    // then a file — nothing to fill in afterwards.
+    await attachFile(orderId, file);
     return;
   }
   if (ev.target.id === 'auditEntity') {

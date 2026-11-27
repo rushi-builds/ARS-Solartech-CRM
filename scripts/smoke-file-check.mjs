@@ -161,19 +161,12 @@ const w = boot(owner, '#/orders');
 await sleep(400);
 const d = w.document;
 
-const report = {
-  checks: [
-    { id: 'drawing_no', level: 'fail', title: 'DRAWING NO. is blank', detail: 'A drawing cannot be tracked without a number.' },
-    { id: 'scale', level: 'warn', title: 'SCALE is “N.T.S.”', detail: 'A fabrication drawing should carry a scale.' },
-    { id: 'bom', level: 'pass', title: 'BOM found — 18 line(s), 381 pieces' },
-  ],
-  fails: 1, warns: 1, passes: 1,
-  meta: { pieces: 381, perPieceKg: 3.25 },
-};
 const rows = [
-  { id: 'f0', filename: 'TDS_Leakproof.pdf', mime: 'application/pdf', size: 642038, uploaded_name: 'Rushi', created_at: '2026-11-21T10:00:00Z', status: 'details_pending', can_review: false, can_fill: true },
-  { id: 'f4', filename: 'TDS_rev2.pdf', mime: 'application/pdf', size: 512000, uploaded_name: 'Neha', created_at: '2026-11-21T08:00:00Z', status: 'check_failed', check_fails: 1, check_warns: 1, check_json: JSON.stringify(report), can_review: false, can_fill: true },
-  { id: 'f1', filename: 'PO-2241.pdf', mime: 'application/pdf', size: 40210, uploaded_name: 'Rushi', created_at: '2026-11-21T09:00:00Z', status: 'verified', checker: 'Purchase', can_review: true },
+  { id: 'f1', filename: 'PO-2241.pdf', mime: 'application/pdf', size: 40210, uploaded_name: 'Rushi', created_at: '2026-11-21T09:00:00Z', status: 'uploaded', checker: 'Purchase', can_review: true },
+  // Rows written by the old two-step flow still exist in a live workspace. They
+  // are waiting for exactly the same person, so they must not be stranded.
+  { id: 'f0', filename: 'TDS_Leakproof.pdf', mime: 'application/pdf', size: 642038, uploaded_name: 'Rushi', created_at: '2026-11-21T10:00:00Z', status: 'details_pending', can_review: true },
+  { id: 'f4', filename: 'TDS_rev2.pdf', mime: 'application/pdf', size: 512000, uploaded_name: 'Neha', created_at: '2026-11-21T08:00:00Z', status: 'check_failed', can_review: true },
   { id: 'f2', filename: 'front-elevation.png', mime: 'image/png', size: 910200, uploaded_name: 'Rushi', created_at: '2026-11-20T09:00:00Z', status: 'approved', reviewed_name: 'Amit', reviewed_at: '2026-11-20T12:00:00Z', can_review: false },
   { id: 'f3', filename: 'old-plan.pdf', mime: 'application/pdf', size: 1200, uploaded_name: 'Neha', created_at: '2026-11-19T09:00:00Z', status: 'rejected', reviewed_name: 'Amit', reviewed_at: '2026-11-19T15:00:00Z', review_note: 'Old revision', can_review: true },
 ];
@@ -181,22 +174,25 @@ const markup = w.eval(`(function(){
   S.files = { orderId: 'KTM-1', rows: ${JSON.stringify(rows)}, loading: false, maxBytes: ${10 * MB}, archive: 'gdrive' };
   return attachmentsHtml('KTM-1');
 })()`);
-ok(/Details pending/.test(markup), 'a file whose weight/grade is missing says so');
+ok(/Awaiting verify/.test(markup), 'a stored file waits for its one human decision');
 ok(/badge amber/.test(markup), 'and it is amber, not green');
+ok(/Stored — Purchase has to look at it/.test(markup), 'and it names the team that owns the next step');
+ok((markup.match(/Awaiting verify/g) || []).length === 3,
+  'a row from the old flow means the same thing, and is not stranded',
+  String((markup.match(/Awaiting verify/g) || []).length));
 ok(/Verified by Amit/.test(markup) && /badge green/.test(markup), 'a verified file is green and says who verified it');
 ok(/Sent back/.test(markup) && /Old revision/.test(markup) && /badge red/.test(markup), 'a file sent back is red and carries the reason');
 ok(/>Verify</.test(markup), 'a person who may check the file gets a Verify button');
 ok(/>Send back</.test(markup), 'and a Send back beside it');
-ok(!/data-act="file-ok"[^]*data-act="file-ok"[^]*old-plan/.test(markup.replace(/data-act="file-ok"/g, 'OK')), 'no stray check buttons');
-ok((markup.match(/data-act="file-ok"/g) || []).length === 2, 'exactly the two rows this person may call have the button');
-ok(/Check failed — 1/.test(markup), 'a failed check is counted on the row');
-ok(/DRAWING NO. is blank/.test(markup), 'and the report lists the problem');
-ok(/SCALE is “N.T.S.”/.test(markup), 'warnings are listed too');
-ok(/Fill weight & grade/.test(markup), 'the uploader gets a button to finish the paperwork');
-ok(!/data-act="file-ok"[^>]*data-id="f4"/.test(markup), 'a failed file cannot be verified');
+ok((markup.match(/data-act="file-ok"/g) || []).length === 4,
+  'exactly the four rows awaiting a decision have the button',
+  String((markup.match(/data-act="file-ok"/g) || []).length));
+ok(!/data-act="file-ok"[^>]*data-id="f2"/.test(markup), 'a file already verified is not offered again');
+ok(!/Fill weight & grade|Fix & re-check|Check failed|DRAWING NO\./.test(markup),
+  'no weight / grade / report wording is left on any row');
 
-/* ── 2. orange while it is being read, green when it is kept ───────────── */
-console.log('an upload is orange while the system checks it, green once it is kept');
+/* ── 2. one click: an upload, and then a file ──────────────────────────── */
+console.log('an upload is one click — a moving row while the bytes go, then a file');
 const host = d.createElement('div');
 host.setAttribute('data-files', 'KTM-1');
 d.body.appendChild(host);
@@ -207,40 +203,22 @@ const heldFetch = new Promise((r) => { release = r; });
 const w2 = w; // same window; swap the fetch for a held response
 const realFetch = w2.fetch;
 let verifyBody = null;
-const finalReport = {
-  checks: [
-    { id: 'bom', level: 'pass', title: 'BOM mila — 18 line, 381 pieces' },
-    { id: 'weight', level: 'pass', title: '1240 kg — 3.25 kg per piece (381 pieces)' },
-  ],
-  fails: 0, warns: 0, passes: 9, meta: { pieces: 381, perPieceKg: 3.25 },
-};
 w2.fetch = async (p, o = {}) => {
   const url = String(p);
   if (/\/api\/attachments\/[^/]+\/verify$/.test(url)) {
     verifyBody = JSON.parse(o.body || '{}');
-    return {
-      ok: true, status: 200,
-      json: async () => ({
-        ok: true, status: 'verified', revision: '3', report: finalReport,
-        attachments: [{
-          id: 'f9', filename: 'layout.pdf', mime: 'application/pdf', size: 900,
-          uploaded_name: 'Rushi', created_at: '2026-11-21T10:00:00Z', status: 'verified',
-          checker: 'Purchase', can_review: true, can_fill: true,
-          weight_kg: 1240, grade: 'E250', check_json: JSON.stringify(finalReport),
-        }],
-      }),
-    };
+    return { ok: false, status: 404, json: async () => ({ error: 'not_found' }) };
   }
   if (url.includes('/api/attachments') && (o.method || 'GET') === 'POST') {
     await heldFetch;
     return {
       ok: true, status: 200,
       json: async () => ({
-        ok: true, id: 'f9', revision: '2', status: 'details_pending',
+        ok: true, id: 'f9', revision: '2', status: 'uploaded', checker: 'Purchase',
         attachments: [{
           id: 'f9', filename: 'layout.pdf', mime: 'application/pdf', size: 900,
-          uploaded_name: 'Rushi', created_at: '2026-11-21T10:00:00Z',
-          status: 'details_pending', can_review: false, can_fill: true,
+          uploaded_name: 'Rushi', created_at: '2026-11-21T10:00:00Z', status: 'uploaded',
+          checker: 'Purchase', can_review: true,
         }],
       }),
     };
@@ -255,69 +233,27 @@ const file = new w.File([Buffer.from('%PDF-1.7\nhello\n')], 'layout.pdf', { type
 Object.defineProperty(input, 'files', { value: [file], configurable: true });
 d.body.appendChild(input);
 input.dispatchEvent(new w.Event('change', { bubbles: true }));
-await sleep(120);
 
-// The checking panel, not a toast: every step of the work is a line on screen.
-const panel = d.querySelector('.check-panel');
-ok(!!panel, 'a checking panel opens instead of a toast');
-ok(!d.querySelector('.toast.warn'), 'and nothing is said twice in a toast');
-const stepEls = [...((panel && panel.querySelectorAll('.check-step')) || [])];
-ok(stepEls.length === 4, 'the four things that happen are listed', String(stepEls.length));
-ok(stepEls[0] && stepEls[0].dataset.state === 'run', 'the first one is spinning while it runs');
-ok(!!(stepEls[0] && stepEls[0].querySelector('.check-spin')), 'the spinner sits on the line being worked on');
-ok(panel && panel.querySelector('[data-check-pct]').textContent === '0%', 'the ring starts at zero');
-
-// The row appears when the bytes actually start moving, not before: a row that
-// says "checking" while nothing is being sent is the same lie the toast told.
+// The row shows up when the bytes actually start moving, not before.
 await sleep(1000);
-ok(/file-row pending/.test(host.innerHTML) && /Uploading to the private archive/.test(host.innerHTML), 'the row shows up once the bytes are in flight, and says where they are going');
+ok(/file-row pending/.test(host.innerHTML) && /Uploading to the private archive/.test(host.innerHTML),
+  'the row shows up once the bytes are in flight, and says where they are going');
 ok(/badge amber/.test(host.innerHTML), 'that state is orange/amber');
+ok(/· \d+s/.test(host.innerHTML), 'and it counts the seconds it has been uploading for');
+ok(!d.querySelector('.check-panel'), 'there is no checking panel to sit through');
+ok(!d.querySelector('#modal.open'), 'and no second box opens over the order');
+ok(!/%/.test(host.innerHTML), 'no invented percentage — the clock is the real one');
 
 release();
-// 800 + 1900 + 1300 + 700ms of pacing, and the upload itself
-await sleep(3900);
+await sleep(400);
 ok(!/file-row pending/.test(host.innerHTML), 'the pending row goes away when the answer arrives');
-ok(/Details pending/.test(host.innerHTML), 'the kept file asks for the weight and grade first');
-const states = [...d.querySelectorAll('.check-step')].map((x) => x.dataset.state);
-ok(states.length === 4 && states.every((x) => x === 'done'), 'every line ends on a tick', states.join(','));
-ok(/100%/.test(d.querySelector('[data-check-pct]')?.textContent || ''), 'the ring is full');
-ok(/File uploaded/.test(d.querySelector('[data-check-sum]')?.textContent || ''),
-  'and the panel says the file is in');
-await sleep(2200); // the panel hands over to the weight/grade box on its own
-
-/* the file is uploaded first, then the details, then the check */
-console.log('\nthe file uploads, then weight/grade, then the check runs');
-const form = d.querySelector('#modalForm');
-ok(!!form, 'the weight/grade box opened after the upload');
-const wIn = form && form.querySelector('input[name="weightKg"]');
-const gIn = form && form.querySelector('input[name="grade"]');
-ok(!!wIn && !!gIn, 'weight and grade are asked for');
-ok(form && form.querySelector('input[name="id"]')?.value === 'f9', 'the box is tied to the file just uploaded');
-ok(!verifyBody, 'nothing has been checked yet — the details come first');
-if (form) {
-  wIn.value = '1240';
-  gIn.value = 'E250';
-  form.dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
-  await sleep(300);
-}
-ok(!!verifyBody, 'Verify & upload called the check');
-ok(verifyBody && verifyBody.weightKg === 1240, 'the weight reaches the server', String(verifyBody && verifyBody.weightKg));
-ok(verifyBody && verifyBody.grade === 'E250', 'and so does the grade', String(verifyBody && verifyBody.grade));
-ok(!!d.querySelector('.check-panel'), 'the drawing check reads itself out, line by line');
-ok(/layout\.pdf/.test(d.querySelector('.check-file')?.textContent || ''), 'and names the file it is checking');
-await sleep(1800);
-const sum = d.querySelector('[data-check-sum]')?.textContent || '';
-ok(/Uploaded successfully/.test(sum), 'the last thing on screen is "Uploaded successfully"',
-  sum.replace(/\s+/g, ' ').trim().slice(0, 58));
-ok(/9 checks pass/.test(sum), 'with what was checked and what was found');
-const settled = [...d.querySelectorAll('.check-step')].map((x) => x.dataset.state);
-ok(settled.every((x) => x !== 'idle' && x !== 'run'), 'no line is left spinning', settled.join(','));
-const doneBtn = d.querySelector('[data-check-close]');
-ok(!!doneBtn, 'Done is offered');
-if (doneBtn) doneBtn.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-await sleep(80);
-ok(!d.querySelector('#modal.open'), 'the panel closes on Done');
-ok(/Check pending/.test(host.innerHTML), 'only then does it wait for the next team to verify it');
+ok(/Awaiting verify/.test(host.innerHTML) && /Stored — Purchase has to look at it/.test(host.innerHTML),
+  'and the file is on the order, waiting for the next team');
+ok(!verifyBody, 'nothing asked for a weight, a grade or a check');
+const said = [...d.querySelectorAll('.toast')].map((t) => t.textContent).join(' ');
+ok(/Purchase can verify it/.test(said), 'the toast names who can verify it', said.replace(/\s+/g, ' ').trim().slice(0, 60));
+ok(!d.querySelector('#modal.open'), 'the order is still the screen you are looking at');
+ok(w.eval('typeof FILES_HELD') === 'undefined', 'nothing is held in memory waiting for a second step');
 
 /* ── 3. a refused file never becomes a row ─────────────────────────────── */
 console.log('a refused file is explained and not listed');
@@ -339,17 +275,13 @@ const liar = new w.File([Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03])], 'invoice.
 Object.defineProperty(bad2, 'files', { value: [liar], configurable: true });
 d.body.appendChild(bad2);
 bad2.dispatchEvent(new w.Event('change', { bubbles: true }));
-// 800ms on the name, then the Worker refuses the bytes and the line holds for
-// its 1.9s before turning red — the wait is the point, not lag.
-await sleep(3100);
+await sleep(400);
 const rowsAfter = (host.innerHTML.match(/file-row/g) || []).length;
 ok(rowsAfter === rowsBefore, 'no row was added for the refused file', `${rowsBefore} → ${rowsAfter}`);
-const panel3 = d.querySelector('.check-panel');
-ok(!!panel3, 'the panel stays up with the reason instead of fading away');
-const failedStep = panel3 && panel3.querySelector('.check-step[data-state="fail"]');
-ok(!!failedStep, 'the line that failed is red');
-ok(/picture/i.test(failedStep?.textContent || ''), 'and it repeats the server’s reason');
-ok(!d.querySelector('.toast.err'), 'without a toast saying the same thing underneath it');
+const errToast = [...d.querySelectorAll('.toast')].find((t) => /picture/i.test(t.textContent));
+ok(!!errToast, 'the refusal is explained, in the words the server used');
+ok(/Not attached/.test(errToast?.textContent || ''), 'and it says plainly that nothing was attached');
+ok(!d.querySelector('.check-panel'), 'with no panel left over');
 
 /* ── 4. the activity log is for the owner and admins ───────────────────── */
 console.log('the activity log is owner/admin only');

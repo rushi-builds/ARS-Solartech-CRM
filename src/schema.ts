@@ -239,8 +239,10 @@ export const ALTERS: string[] = [
     kind TEXT NOT NULL DEFAULT 'file', storage TEXT NOT NULL DEFAULT 'd1',
     r2_key TEXT, data TEXT, note TEXT,
     uploaded_by TEXT, uploaded_name TEXT, created_at TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'verified', reviewed_by TEXT, reviewed_name TEXT,
+    status TEXT NOT NULL DEFAULT 'uploaded', reviewed_by TEXT, reviewed_name TEXT,
     reviewed_at TEXT, review_note TEXT,
+    -- Legacy, kept so nothing has to be migrated on a live workspace: the old
+    -- two-step upload wrote these. No code reads or writes them now.
     weight_kg REAL, grade TEXT, drawing_no TEXT, rev TEXT,
     check_json TEXT, check_fails INTEGER NOT NULL DEFAULT 0,
     check_warns INTEGER NOT NULL DEFAULT 0, details_by TEXT, details_at TEXT

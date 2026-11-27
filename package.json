@@ -40,7 +40,6 @@
     "smoke:snappy-save": "node scripts/smoke-snappy-save.mjs",
     "smoke:wrong-save": "node scripts/smoke-wrong-save.mjs",
     "smoke:file-check": "node scripts/smoke-file-check.mjs",
-    "smoke:drawing-check": "node scripts/smoke-drawing-check.mjs",
     "smoke:build-stamp": "node scripts/smoke-build-stamp.mjs",
     "smoke:mail-new-people": "node scripts/smoke-mail-new-people.mjs",
     "smoke:db-budget": "node scripts/smoke-db-budget.mjs",
@@ -64,7 +63,6 @@
   "devDependencies": {
     "esbuild": "^0.28.2",
     "jsdom": "^25.0.1",
-    "pdfjs-dist": "^4.8.69",
     "wrangler": "^4.165.0"
   }
 }

@@ -107,7 +107,6 @@ import {
   readAttachmentChunks,
   saveAttachmentChunk,
   reviewAttachment,
-  recordDrawing,
   type Attachment,
   departmentOf,
   listSavedViews,
@@ -158,7 +157,6 @@ import {
 } from './db';
 import { inspectFile } from './files';
 import { base64Of, bytesOf, driveConfigured, driveRead, driveUpload } from './gdrive';
-import { checkDrawing, checkAttachment, type PageText } from './drawing';
 
 export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -4178,6 +4176,16 @@ async function nextDeptForOrder(db: D1Database, orderId: string): Promise<string
 }
 
 /**
+ * The statuses that mean "stored, waiting for its one human decision".
+ *
+ * `verified`, `details_pending` and `check_failed` are what the old two-step flow
+ * wrote. Nothing writes them any more, but a workspace already full of files
+ * still holds them, and every one of those files is simply waiting for the same
+ * person — so they are read as that, not left on a badge nobody can clear.
+ */
+const AWAITING_VERIFY = new Set(['uploaded', 'verified', 'details_pending', 'check_failed', 'rejected']);
+
+/**
  * Tell the browser, per file, whether *this* person is the one who calls it.
  *
  * The rule lives on the server so the button and the endpoint can never
@@ -4196,12 +4204,12 @@ async function withReviewRights(db: D1Database, rows: any[], u: User, caps: Reco
     out.push({
       ...r,
       checker: dept,
-      // A file whose weight/grade is missing, or that failed the drawing check,
-      // is not the next team's to accept: nothing to accept yet.
-      can_review: (r.status === 'verified' || r.status === 'approved' || r.status === 'rejected')
+      // One decision per file, and the team the order is waiting on owns it.
+      // `uploaded` is what a new file is written as; the three older states are
+      // the same thing by another name, so they stay verifiable rather than
+      // being stranded by a rename.
+      can_review: AWAITING_VERIFY.has(String(r.status || ''))
         && (!!caps.approve || (!!dept && sameDept(dept, departmentOf(u)))),
-      // Weight/grade are the uploader's to fill (or an admin's, to unblock).
-      can_fill: r.uploaded_by === u.sub || !!caps.delete,
     });
   }
   return out;
@@ -4401,7 +4409,7 @@ app.post('/api/attachments', async (c) => {
   return c.json({
     ok: true,
     id,
-    status: 'verified',
+    status: 'uploaded',
     storage,
     // A file that fell back to D1 says so, on the row and in the toast, instead
     // of pretending the archive took it.
@@ -4475,114 +4483,6 @@ app.get('/api/attachments/:id/file', async (c) => {
 });
 
 /**
- * The designer's step, and the drawing check.
- *
- * The file is already stored by the time this arrives — the flow the shop asked
- * for is: attach, then fill the weight and grade, then Verify & upload. The
- * browser read the PDF's text (pdf.js, lazily, only for PDFs) and sends the
- * items here, so the judging happens on the server: the same report is what the
- * reviewer later sees, and it is stored, not recomputed.
- *
- * Status after this call:
- *   check_failed    — the drawing check found something that must be fixed
- *   verified        — the paperwork is complete and the check passed; the next
- *                     department can accept the file
- */
-app.post('/api/attachments/:id/verify', async (c) => {
-  const u: User = c.get('user');
-  const caps = c.get('caps') as Record<string, boolean>;
-  const row = await getAttachment(c.env.DB, c.req.param('id'));
-  if (!row) return c.json({ error: 'not_found' }, 404);
-  if (row.uploaded_by !== u.sub && !caps.delete) {
-    return c.json({ error: 'forbidden', message: 'Only the uploader or an admin can fill in these details' }, 403);
-  }
-
-  const body = await jsonBody(c);
-  const weightRaw = Number(body.weightKg);
-  const weightKg = Number.isFinite(weightRaw) && weightRaw > 0 ? Math.round(weightRaw * 100) / 100 : null;
-  if (weightKg !== null && weightKg > 1e6) {
-    return c.json({ error: 'bad_request', message: 'That weight is not believable.' }, 400);
-  }
-  const grade = str(body.grade, 40);
-
-  // The analysis is untrusted input: it is capped before it reaches the rules.
-  const pages: PageText[] = [];
-  if (Array.isArray(body.pages)) {
-    for (const p of body.pages.slice(0, 8)) {
-      if (!p || typeof p !== 'object') continue;
-      const w = Number(p.w);
-      const h = Number(p.h);
-      const items = Array.isArray(p.items) ? p.items.slice(0, 4000) : [];
-      pages.push({
-        w: Number.isFinite(w) ? w : 0,
-        h: Number.isFinite(h) ? h : 0,
-        items: items
-          .filter((it: any) => it && Number.isFinite(Number(it.x)) && Number.isFinite(Number(it.y)))
-          .map((it: any) => ({
-            x: Number(it.x), y: Number(it.y), t: String(it.t ?? '').slice(0, 200),
-          })),
-      });
-    }
-  }
-
-  // A re-check judges the *same* text, not a smaller set of questions.
-  //
-  // The browser reads the PDF once, at the first verify, and that text is kept
-  // with the report. Without it, "fix & re-check" had nothing to read the second
-  // time: the checker could only judge the weight and the grade, so a drawing
-  // that had just failed five real checks came back as three passes and "the
-  // machine could not read this file" — a re-check that quietly checked less
-  // than the first one.
-  const storedPages = (): PageText[] => {
-    if (!row.check_pages) return [];
-    try {
-      const back = JSON.parse(row.check_pages);
-      return Array.isArray(back) ? back.slice(0, 8) : [];
-    } catch {
-      return [];
-    }
-  };
-  const judgedPages = pages.length ? pages : storedPages();
-
-  // A drawing is read and judged; a PO or a photo has no title block, so only the
-  // two numbers are judged there rather than failing a file for having no BOM.
-  const isPdf = /pdf/i.test(String(row.mime || '')) || /\.pdf$/i.test(String(row.filename || ''));
-  const report = isPdf
-    ? checkDrawing(judgedPages, { weightKg, grade })
-    : checkAttachment({ weightKg, grade });
-  const status = report.fails > 0 ? 'check_failed' : 'verified';
-  await recordDrawing(c.env.DB, row.id, {
-    weightKg,
-    grade,
-    drawingNo: str(body.drawingNo, 60) || report.meta.drawingNo,
-    rev: str(body.rev, 40) || report.meta.rev,
-    checkJson: JSON.stringify(report),
-    // Kept so every later check is a full one. Capped: a page of CAD text is a
-    // few KB, and a file that somehow arrives with a million items must not push
-    // the row towards the 2 MB a D1 row can hold.
-    pagesJson: judgedPages.length && JSON.stringify(judgedPages).length < 400_000
-      ? JSON.stringify(judgedPages)
-      : (row.check_pages || null),
-    fails: report.fails,
-    warns: report.warns,
-    status,
-    by: u.sub,
-  });
-  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'attachment', row.order_id || row.customer_id,
-    'file_checked', `${row.filename}: ${report.fails} problem(s), ${report.warns} warning(s)`
-      + `${weightKg ? ', ' + weightKg + ' kg' : ''}${grade ? ', ' + grade : ''}`);
-
-  const rows = await listAttachments(c.env.DB, row.order_id ? { orderId: row.order_id } : { customerId: row.customer_id || '' });
-  return c.json({
-    ok: true,
-    status,
-    report,
-    attachments: await withReviewRights(c.env.DB, rows, u, caps),
-    ...await receipt(c),
-  });
-});
-
-/**
  * The human half of the check.
  *
  * The Worker already read the bytes; what it cannot judge is whether this is the
@@ -4600,17 +4500,6 @@ app.post('/api/attachments/:id/review', async (c) => {
   const verdict = body.ok === false || body.verdict === 'rejected' ? 'rejected' : 'approved';
   const note = str(body.note, 300);
 
-  if (row.status === 'details_pending' || row.status === 'check_failed') {
-    return c.json(
-      {
-        error: 'not_ready',
-        message: row.status === 'details_pending'
-          ? 'Enter weight and grade first — the file can only be accepted after that.'
-          : 'This file failed its check — fix the issues first, then accept it.',
-      },
-      409,
-    );
-  }
   const nextDept = row.order_id ? await nextDeptForOrder(c.env.DB, row.order_id) : null;
   const inDept = !!nextDept && departmentOf(u) === nextDept;
   if (!caps.approve && !inDept) {
