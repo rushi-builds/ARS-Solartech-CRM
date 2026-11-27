@@ -76,17 +76,12 @@ jobs:
       # date field reopening a finished step.
       - name: Smoke-test a save stores what was meant
         run: npm run smoke:wrong-save
-      # An attachment is checked twice: the Worker reads the bytes (nothing
-      # renamed or executable gets stored) and then a person in the department
-      # the order is waiting on accepts or rejects it. The activity log is
-      # owner/admin only.
-      - name: Smoke-test the file check and the activity gate
+      # An attachment is checked once by a machine — the Worker reads the bytes,
+      # so nothing renamed or executable gets stored — and then once by a person
+      # in the department the order is waiting on. There is no weight/grade form
+      # between the two. The activity log is owner/admin only.
+      - name: Smoke-test the file flow and the activity gate
         run: npm run smoke:file-check
-      # The drawing check, run against a real 2-sheet CAD export: the BOM has to
-      # parse to 18 lines, the title block fields to be read, and the five real
-      # defects in that file to be caught.
-      - name: Smoke-test the drawing check on a real sheet
-        run: npm run smoke:drawing-check
       # Access control spoke only in roles, so one person could not differ from
       # their role — and an Editor in Sales could not raise an order at all.
       - name: Smoke-test per-person access and the department rule
@@ -189,7 +184,7 @@ jobs:
       # number, and a re-check after a cancel that asks every question again
       # (it used to fall back to three). Verifying a drawing finishes Drawing
       # approval, once, with the verifier's name on it.
-      - name: Smoke-test big drawings, the full re-check and Verify
+      - name: Smoke-test big drawings, the one-step upload and Verify
         run: npm run smoke:attachments
 
       # A drawing is 2-10 MB and a D1 row is 2 MB, so bytes in the database is
