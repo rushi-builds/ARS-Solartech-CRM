@@ -53,7 +53,8 @@
     "smoke:password-reset": "node scripts/smoke-password-reset.mjs",
     "smoke:person-card": "node scripts/smoke-person-card.mjs",
     "smoke:work-mail": "node scripts/smoke-work-mail.mjs",
-    "smoke:live-now": "node scripts/smoke-live-now.mjs"
+    "smoke:live-now": "node scripts/smoke-live-now.mjs",
+    "smoke:fast-sync": "node scripts/smoke-fast-sync.mjs"
   },
   "dependencies": {
     "hono": "^4.13.19"

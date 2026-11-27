@@ -733,19 +733,34 @@ app.use('/api/*', async (c, next) => {
   if (revRow) c.set('revRow', revRow);
 
   const token = readSessionToken(c.req.raw);
-  const user = token ? await sessionUser(c.env.DB, await sha256(token)) : null;
+  // Hashed once, not three times. The same token is checked against the
+  // session, stored on the context for the routes that revoke things, and
+  // written against "last active" — and this middleware runs on every single
+  // request the app makes, including the seven-second poll. Three SHA-256s of
+  // one string is small, but it is pure loss on the path of every save.
+  const tokenHash = token ? await sha256(token) : '';
+  const user = tokenHash ? await sessionUser(c.env.DB, tokenHash) : null;
   if (!user) {
     // Save the client a second round trip: the 401 itself says whether the
     // very first admin account still has to be created.
     return c.json({ error: 'signin_required', message: 'Sign in required', needsSetup: await noUsersYet(c.env.DB) }, 401);
   }
   c.set('user', user);
-  c.set('sessionHash', await sha256(token as string));
+  c.set('sessionHash', tokenHash);
   // "Last active" on the devices screen. Written on the requests a person makes,
   // never on the poll: a read that writes costs a row read *and* a row written,
   // every seven seconds, for a timestamp no one looks at more than once a day.
-  if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
-    await touchSession(c.env.DB, await sha256(token as string), new Date().toISOString());
+  //
+  // Not awaited, either. The column is read once a day by a human and written at
+  // most once an hour (the UPDATE itself skips anything newer), so making a save
+  // wait for a second write to say "somebody is still here" is a round trip
+  // spent on nothing the person who pressed Save can see.
+  if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && tokenHash) {
+    const seen = touchSession(c.env.DB, tokenHash, new Date().toISOString());
+    let ctx: ExecutionContext | undefined;
+    try { ctx = c.executionCtx; } catch { ctx = undefined; }
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(seen);
+    else await seen;
   }
   // Permissions come from the matrix an admin edits in Settings, resolved once
   // per request so every guard below sees the same answer.
