@@ -130,80 +130,6 @@ function bigPdf(size) {
   return bytes;
 }
 
-/* ── two drawings, as text ────────────────────────────────────────────────
-   The same shape the browser hands over after pdf.js has read a sheet: page
-   size in points, and every text item with its position. Page 1 carries the
-   title block and the bill of material, page 2 the views and dimensions.
-
-   `broken` is the real 2-sheet export from the fixtures (12 checks, 5 fails,
-   2 warnings). `clean` is its fixed twin — a drawing that passes everything —
-   because a file can only be verified once the check has passed it. */
-const PW = 1190.55;
-const PH = 841.89;
-const tb = (y, pairs) => pairs.map(([x, t]) => ({ x, y, t }));
-const title = (drawingNo, sheetNo, extra = []) => [
-  ...tb(150, [[660, 'SHEET SIZE A3']]),
-  ...tb(130, [[660, `DRAWING NO. ${drawingNo}`]]),
-  ...tb(110, [[660, `SHEET NO. ${sheetNo}`]]),
-  ...tb(90, [[660, 'REV. NO. R2']]),
-  ...tb(70, [[660, 'CLIENT NAME GREENFIELD INFRA']]),
-  ...tb(50, [[660, 'DRAWING TITLE MODULE MOUNTING STRUCTURE']]),
-  ...extra,
-];
-
-const cleanPages = () => [
-  {
-    w: PW, h: PH,
-    items: [
-      ...title('ARS-2627-01', '01 OF 02'),
-      { x: 60, y: 320, t: 'ITEM NO.' }, { x: 140, y: 320, t: 'DESCRIPTION' }, { x: 380, y: 320, t: 'QTY' },
-      { x: 60, y: 300, t: '1' }, { x: 140, y: 300, t: 'PLATE 10 THK' }, { x: 380, y: 300, t: '2' },
-      { x: 60, y: 280, t: '2' }, { x: 140, y: 280, t: 'ANGLE 50X50X5' }, { x: 380, y: 280, t: '4' },
-      { x: 60, y: 260, t: '3' }, { x: 140, y: 260, t: 'BOLT M16 X 60' }, { x: 380, y: 260, t: '12' },
-      { x: 60, y: 200, t: 'MATERIAL CONFORMS TO IS 2062' },
-      { x: 60, y: 180, t: 'All dimensions are in mm' },
-    ],
-  },
-  {
-    w: PW, h: PH,
-    items: [
-      ...title('ARS-2627-01', '02 OF 02'),
-      { x: 300, y: 600, t: 'FRONT VIEW' }, { x: 650, y: 600, t: 'SIDE VIEW' },
-      { x: 900, y: 600, t: 'TOP VIEW' }, { x: 300, y: 780, t: 'ISOMETRIC VIEW' },
-      { x: 300, y: 560, t: '1200' }, { x: 500, y: 560, t: '450' },
-      { x: 650, y: 560, t: '2400' }, { x: 820, y: 560, t: '300' },
-      { x: 300, y: 400, t: '180' }, { x: 500, y: 400, t: '75' },
-      { x: 700, y: 400, t: '60' }, { x: 820, y: 400, t: '25' },
-    ],
-  },
-];
-
-/** The fixture's own text, read the way the browser reads it. */
-async function fixturePages() {
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const data = new Uint8Array(readFileSync(join(ROOT, 'scripts', 'fixtures', 'drawing-2page.pdf')));
-  const doc = await pdfjs.getDocument({ data, useWorkerFetch: false, isEvalSupported: false, disableFontFace: true, useSystemFonts: false }).promise;
-  const pages = [];
-  for (let i = 1; i <= doc.numPages; i++) {
-    const pg = await doc.getPage(i);
-    const v = pg.view;
-    const tc = await pg.getTextContent();
-    pages.push({
-      w: Math.round(v[2] - v[0]),
-      h: Math.round(v[3] - v[1]),
-      items: (tc.items || [])
-        .filter((it) => it.str && it.str.trim())
-        .map((it) => ({
-          x: Math.round(it.transform[4] * 10) / 10,
-          y: Math.round(it.transform[5] * 10) / 10,
-          t: it.str.trim(),
-        })),
-    });
-  }
-  return pages;
-}
-
-const verify = (id, body) => call('POST', `/api/attachments/${id}/verify`, body);
 const review = (id, body) => call('POST', `/api/attachments/${id}/review`, body);
 const orderOf = async (id) => (await call('GET', '/api/bootstrap')).json.orders?.find((o) => o.id === id);
 
@@ -263,30 +189,20 @@ try {
     'a 6 MB file with no archive is refused at the local limit',
     `${localTooBig.status} ${String(localTooBig.json.message || '').slice(0, 60)}`);
 
-  console.log('a re-check after a cancel is the full check, not the leftovers');
+  console.log('one click to attach, one click to verify — there is no form in between');
   const fixture = new Uint8Array(readFileSync(join(ROOT, 'scripts', 'fixtures', 'drawing-2page.pdf')));
-  const badUp = await upload('drawing.pdf', fixture, orderId);
-  const first = await verify(badUp.first.id, { weightKg: 1240, grade: 'E250', pages: await fixturePages() });
-  const firstChecks = first.json.report?.checks || [];
-  const full = firstChecks.length;
-  const fails = first.json.report?.fails;
-  check(full >= 12 && fails === 5, 'the first check reads the whole sheet', `${full} checks, ${fails} fails`);
-
-  // The cancel: the browser has no file to send back the second time.
-  const second = await verify(badUp.first.id, { weightKg: 1240, grade: 'E250' });
-  const secondChecks = second.json.report?.checks || [];
-  const sameIds = (a, b) => a.length === b.length && a.every((c, i) => c.id === b[i].id && c.level === b[i].level);
-  check(sameIds(firstChecks, secondChecks) && second.json.report?.fails === fails,
-    'the re-check asks exactly the same questions', `${secondChecks.length} checks, ${second.json.report?.fails} fails`);
-  check(!(second.json.report?.checks || []).some((c) => /could not read this file/i.test(c.title)),
-    'and does not fall back to "the machine could not read this file"');
+  const att = await upload('drawing.pdf', fixture, orderId);
+  check(att.status === 200 && att.json.status === 'uploaded',
+    'an attached file is stored as `uploaded`', `status=${att.json.status}`);
+  check(att.first.can_review === true, 'and the team that owns the next step can verify it');
+  check(!('can_fill' in att.first), 'nothing asks anybody to fill in weight and grade');
+  const noVerify = await call('POST', `/api/attachments/${att.first.id}/verify`, { weightKg: 1240, grade: 'E250' });
+  check(noVerify.status === 404 || noVerify.status === 405, 'the old weight / grade / drawing-check step is gone', `HTTP ${noVerify.status}`);
 
   console.log('verifying a drawing is the Drawing approval, and it says who did it');
   const cleanUp = await upload('clean-drawing.pdf', bigPdf(4096), orderId);
-  const judged = await verify(cleanUp.first.id, { weightKg: 1240, grade: 'E250', pages: cleanPages() });
-  const cleanStatus = (judged.json.attachments || []).find((a) => a.id === cleanUp.first.id)?.status;
-  check(judged.json.report?.fails === 0 && cleanStatus === 'verified', 'a clean drawing passes the check',
-    `${(judged.json.report?.checks || []).length} checks, status ${cleanStatus}`);
+  const cleanStatus = cleanUp.first.status;
+  check(cleanStatus === 'uploaded', 'a fresh upload waits for its one human decision', `status ${cleanStatus}`);
 
   const approved = await review(cleanUp.first.id, { verdict: 'approved' });
   check(approved.json.stage === 'apr', 'verifying it finishes Drawing approval', `stage=${approved.json.stage}`);
@@ -311,6 +227,9 @@ try {
   check(/title="Send it back with a reason">Send back</.test(ui), 'and its counterpart says Send back');
   check(!/Looks right/.test(ui) && !/Accepted by/.test(ui), 'no "Looks right" / "Accepted by" is left behind');
   check(/Verified by \$\{who\}/.test(ui), 'a verified file says who verified it');
+  check(!/Fill weight & grade|Fix & re-check|weightKg|drawingNo/.test(ui),
+    'none of the weight / grade / drawing-number wording survives on the page');
+  check(!/Checking the file|Verifying the drawing/.test(ui), 'and there is no second check panel to sit through');
 } catch (e) {
   bad('the smoke itself ran', String(e && e.message).slice(0, 200));
 } finally {

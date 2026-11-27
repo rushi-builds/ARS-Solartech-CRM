@@ -1184,19 +1184,10 @@ export type Attachment = {
   reviewed_name: string | null;
   reviewed_at: string | null;
   review_note: string | null;
-  /** What only the designer knows: filled in right after the upload. */
-  weight_kg: number | null;
-  grade: string | null;
-  drawing_no: string | null;
-  rev: string | null;
-  /** The drawing check's report, as JSON, exactly as it was judged. */
-  check_json: string | null;
-  check_fails: number;
-  check_warns: number;
-  details_by: string | null;
-  details_at: string | null;
-  /** The PDF text the check was judged on; kept so a re-check re-judges it all. */
-  check_pages?: string | null;
+  /* The weight / grade / drawing-number / drawing-check columns still exist in
+     the table — a file already stored keeps its history — but no code writes or
+     reads them any more. The flow is one human decision per file, and a report
+     nobody can act on is not worth shipping to the page. */
   /** The archive's pointer when `storage` is `gdrive` — the bytes live there. */
   drive_file_id?: string | null;
   /** The folder the bridge filed it under, e.g. `Orders/ARS-2627-001`. */
@@ -1215,9 +1206,7 @@ export async function listAttachments(
       `SELECT id, order_id, customer_id, filename, mime, size, kind, storage, r2_key, note,
               drive_file_id, drive_folder,
               uploaded_by, uploaded_name, created_at, status,
-              reviewed_by, reviewed_name, reviewed_at, review_note,
-              weight_kg, grade, drawing_no, rev, check_json, check_fails, check_warns,
-              details_by, details_at
+              reviewed_by, reviewed_name, reviewed_at, review_note
          FROM attachments WHERE ${col} = ? ORDER BY created_at DESC`,
     )
     .bind(value)
@@ -1263,49 +1252,10 @@ export async function saveAttachment(
     .bind(
       row.id, row.orderId, row.customerId, row.filename, row.mime, row.size, row.kind,
       row.storage, row.r2Key, row.data, row.note, row.by, row.byName, nowISO(),
-      // The bits are safe to keep, but the paperwork is not done: the designer
-      // still has to give the weight and grade, and the drawing check has not run
-      // yet. `details_pending` is that state, and it cannot be accepted until it
-      // is filled in.
-      'details_pending',
+      // Stored, and waiting for the one thing a file needs: a person in the next
+      // team looking at it. There is no form between those two moments.
+      'uploaded',
       row.driveFileId || null, row.driveFolder || null,
-    )
-    .run();
-}
-
-/**
- * The designer's half of the paperwork, and the drawing check's verdict.
- *
- * Called after the file is already stored — the upload comes first, the weight
- * and grade second — which is why the row is updated rather than inserted.
- */
-export async function recordDrawing(
-  db: D1Database,
-  id: string,
-  row: {
-    weightKg: number | null;
-    grade: string | null;
-    drawingNo: string | null;
-    rev: string | null;
-    checkJson: string | null;
-    /** The PDF text it was judged on, so a re-check asks every question again. */
-    pagesJson: string | null;
-    fails: number;
-    warns: number;
-    status: string;
-    by: string;
-  },
-): Promise<void> {
-  await db
-    .prepare(
-      `UPDATE attachments SET weight_kg = ?, grade = ?, drawing_no = ?, rev = ?, check_json = ?,
-              check_pages = ?, check_fails = ?, check_warns = ?, status = ?, details_by = ?,
-              details_at = ?
-        WHERE id = ?`,
-    )
-    .bind(
-      row.weightKg, row.grade, row.drawingNo, row.rev, row.checkJson, row.pagesJson,
-      row.fails, row.warns, row.status, row.by, nowISO(), id,
     )
     .run();
 }
