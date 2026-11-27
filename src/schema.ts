@@ -184,6 +184,18 @@ export const ALTERS: string[] = [
   // a person can find the same drawing in Drive without asking the CRM.
   `ALTER TABLE attachments ADD COLUMN drive_file_id TEXT`,
   `ALTER TABLE attachments ADD COLUMN drive_folder TEXT`,
+  // The QC inspection. One row per line per order, replaced as it is filled in —
+  // there is no revision history because a rejected part is re-made and the line
+  // simply goes back to pass, with the audit trail holding the fact that it
+  // moved. Kept out of REVISION_TABLES on purpose: the event written beside it
+  // already wakes every open tab, and a delta that cannot carry the rows would
+  // only repaint a card with the same data in it.
+  `CREATE TABLE IF NOT EXISTS qc_checks (
+    order_id TEXT NOT NULL, item TEXT NOT NULL, result TEXT NOT NULL,
+    note TEXT, checked_by TEXT, checked_name TEXT, checked_at TEXT NOT NULL,
+    PRIMARY KEY (order_id, item)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_qc_checks_order ON qc_checks(order_id)`,
   `CREATE TABLE IF NOT EXISTS notifications (
     id TEXT PRIMARY KEY, at TEXT NOT NULL, channel TEXT NOT NULL, target TEXT,
     title TEXT, body TEXT, status TEXT NOT NULL DEFAULT 'queued', error TEXT,
@@ -414,7 +426,7 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

@@ -96,6 +96,9 @@ jobs:
       # strip at the bottom. It is one card shape now; this holds it to that.
       - name: Smoke-test the order drawer, section by section
         run: npm run smoke:order-drawer
+      # "QC done" used to be one click and nothing you could look at afterwards.
+      - name: Smoke-test the QC inspection sheet
+        run: npm run smoke:qc
       # Handoffs and files sent back were painted blue — the colour of "nothing
       # to do here" — for the two alerts that most need a person.
       - name: Smoke-test what the bell's colours claim

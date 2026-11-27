@@ -128,6 +128,7 @@ import {
   listEventEntities,
   listEventActors,
   listNotifications,
+  listQcChecks,
   listStageRows,
   listStakeholders,
   loginAllowed,
@@ -146,6 +147,7 @@ import {
   queueNotification,
   saveDispatch,
   saveOrder,
+  saveQcChecks,
   saveSettings,
   saveStakeholder,
   setStage,
@@ -4813,6 +4815,59 @@ app.delete('/api/orders/:id/notes/:noteId', async (c) => {
 });
 
 // ---------------------------------------------------------------- order tags
+/* ---------------------------------------------------------------- QC inspection
+ *
+ * Twelve fixed lines, one verdict each, on the order itself. The point is not to
+ * replace the drawing check or the QC stage tick — it is that "QC done" used to
+ * mean one click and nothing you could look at afterwards. A rejected part is
+ * re-made and the line goes back to pass; the audit trail keeps the fact that it
+ * moved, which is the whole history anybody needs.
+ */
+const QC_RESULTS = ['pass', 'fail', 'na'];
+
+app.get('/api/orders/:id/qc', async (c) => {
+  const me: User = c.get('user');
+  const caps = (c.get('caps') || {}) as Record<string, boolean>;
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+  const files = (await listAttachments(c.env.DB, { orderId: id })).filter((f: any) => f.kind === 'qc');
+  return c.json({
+    items: await listQcChecks(c.env.DB, id),
+    photos: await withReviewRights(c.env.DB, files, me, caps),
+    can_check: !!caps.qc,
+  });
+});
+
+app.put('/api/orders/:id/qc', async (c) => {
+  const denied = guard(c, 'qc');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare('SELECT id, customer FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+
+  const body = await jsonBody(c);
+  const raw = Array.isArray(body.items) ? body.items.slice(0, 40) : [];
+  const items: { item: string; result: string; note: string | null }[] = [];
+  for (const it of raw) {
+    const key = str(it && it.item, 40);
+    const result = String((it && it.result) || '');
+    // The key is what the sheet is stored under, so it is constrained rather
+    // than trusted: a client that sends "Weld size" gets a stored key that can
+    // never match the checklist and silently loses the line.
+    if (!key || !/^[a-z0-9_]{1,40}$/i.test(key)) continue;
+    if (!QC_RESULTS.includes(result)) continue;
+    items.push({ item: key, result, note: str(it.note, 300) });
+  }
+
+  const u: User = c.get('user');
+  const rows = await saveQcChecks(c.env.DB, id, items, { sub: u.sub, name: u.name || u.email });
+  const fails = rows.filter((r) => r.result === 'fail').length;
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'qc',
+    `QC inspection on ${order.customer || id}: ${rows.length} line(s)${fails ? `, ${fails} failed` : ''}`);
+  return c.json({ ok: true, items: rows, ...await receipt(c) });
+});
+
 app.put('/api/orders/:id/tags', async (c) => {
   const id = c.req.param('id');
   const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();

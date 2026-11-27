@@ -1420,6 +1420,59 @@ export async function listAllTags(db: D1Database): Promise<{ tag: string; n: num
   return results || [];
 }
 
+// ---------------- QC inspection ----------------
+/**
+ * One row per checklist line, per order.
+ *
+ * The lines are fixed: letting people define their own checklist sounds
+ * generous and ends with four inspectors using four different words for "the
+ * weld is fine". The standard is the same in every order, so a fail in Design
+ * and a fail in Dispatch can be compared — and an inspector who wants to say
+ * more says it in the line's note, or in a photo.
+ */
+export interface QcCheckRow {
+  order_id: string;
+  item: string;
+  result: 'pass' | 'fail' | 'na';
+  note: string | null;
+  checked_by: string | null;
+  checked_name: string | null;
+  checked_at: string;
+}
+
+export async function listQcChecks(db: D1Database, orderId: string): Promise<QcCheckRow[]> {
+  const { results } = await db
+    .prepare('SELECT * FROM qc_checks WHERE order_id = ? ORDER BY item')
+    .bind(orderId)
+    .all<QcCheckRow>();
+  return results || [];
+}
+
+/**
+ * Replace the whole sheet for one order, in a transaction, so two inspectors on
+ * two phones cannot interleave half a checklist each.
+ */
+export async function saveQcChecks(
+  db: D1Database,
+  orderId: string,
+  items: { item: string; result: string; note?: string | null }[],
+  who: { sub: string; name: string | null },
+): Promise<QcCheckRow[]> {
+  const at = nowISO();
+  await db.batch([
+    db.prepare('DELETE FROM qc_checks WHERE order_id = ?').bind(orderId),
+    ...items.map((it) =>
+      db
+        .prepare(
+          `INSERT INTO qc_checks (order_id, item, result, note, checked_by, checked_name, checked_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(orderId, it.item, it.result, it.note || null, who.sub, who.name, at),
+    ),
+  ]);
+  return listQcChecks(db, orderId);
+}
+
 // ---------------- dispatches ----------------
 export async function saveDispatch(
   db: D1Database,

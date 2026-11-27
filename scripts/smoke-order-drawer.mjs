@@ -63,10 +63,10 @@ console.log('\nthe drawer is one shape, repeated');
   const drawer = box;
 
   const heads = [...drawer.querySelectorAll('.drawer-sec-head h3')].map((h) => h.textContent.trim());
-  for (const title of ['Notes & updates', 'Files', 'Details', 'Stages', 'Dispatches', 'Overrides used']) {
+  for (const title of ['Notes & updates', 'Files', 'Details', 'Stages', 'QC inspection', 'Dispatches', 'Overrides used']) {
     ok(heads.includes(title), 'a card head says "' + title + '"', heads.join(' | '));
   }
-  ok([...drawer.querySelectorAll('.drawer-sec-head .h-eyebrow')].length >= 6,
+  ok([...drawer.querySelectorAll('.drawer-sec-head .h-eyebrow')].length >= 7,
     'each head names what kind of thing it is (Conversation, Logistics, Planning)');
   ok(drawer.querySelector('.note-compose .avatar'), 'the composer shows who is writing');
   ok(/Add a note for the team/.test(drawer.querySelector('.note-compose textarea').placeholder),
@@ -80,6 +80,12 @@ console.log('\nthe drawer is one shape, repeated');
   ok(!!drawer.querySelector('[data-file-input][capture="environment"]')
     && /Photo/.test(drawer.querySelector('.drawer-sec-head .inline').textContent),
     'and a button that says so');
+
+  // QC inspection sits between the stages and the lorries: the part is checked
+  // before it is loaded.
+  const heads2 = [...drawer.querySelectorAll('.drawer-sec-head h3')].map((h) => h.textContent.trim());
+  ok(heads2.indexOf('QC inspection') === heads2.indexOf('Stages') + 1,
+    'the QC card comes straight after the stages', heads2.join(' | '));
 
   // Dispatches, empty
   ok(/No dispatch recorded yet\./.test(drawer.textContent), 'an empty dispatch list says so in words');

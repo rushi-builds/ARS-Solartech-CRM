@@ -176,6 +176,23 @@ CREATE INDEX IF NOT EXISTS idx_disp_order      ON dispatches(order_id);
 CREATE INDEX IF NOT EXISTS idx_events_at       ON events(at DESC);
 
 -- A like on a person's profile card. One row per (viewer, profile) pair.
+-- The QC inspection: one row per checklist line per order. A line is either
+-- passed, failed or not applicable, and it keeps who said so and when. Not a
+-- workflow and not a revision history — if a part has to be re-made, the line
+-- goes back from fail to pass, and the audit trail remembers the change.
+CREATE TABLE IF NOT EXISTS qc_checks (
+  order_id     TEXT NOT NULL,
+  item         TEXT NOT NULL,
+  result       TEXT NOT NULL,
+  note         TEXT,
+  checked_by   TEXT,
+  checked_name TEXT,
+  checked_at   TEXT NOT NULL,
+  PRIMARY KEY (order_id, item)
+);
+
+CREATE INDEX IF NOT EXISTS idx_qc_checks_order ON qc_checks(order_id);
+
 CREATE TABLE IF NOT EXISTS user_likes (
   from_sub   TEXT NOT NULL,
   to_sub     TEXT NOT NULL,
