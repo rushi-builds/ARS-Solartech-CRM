@@ -167,7 +167,10 @@ console.log('\na delta that follows a save reads only what changed');
   // orders and 8 stages each, one of them is 1,200 rows per save, per tab.
   const worker = (await import('node:fs')).readFileSync('src/worker.ts', 'utf8');
   const expand = worker.slice(worker.indexOf('async function expandDelta'));
-  const body = expand.slice(0, expand.indexOf('\n}\n'));
+  // Tolerate CRLF checkouts: a Windows clone stores "\r\n", so matching only
+  // "\n}\n" would miss the closing brace and scan the whole file.
+  const close = expand.search(/\r?\n\}\r?\n/);
+  const body = close === -1 ? expand : expand.slice(0, close);
   ok(!/listStageRows\(/.test(body), 'the delta never lists every stage');
   ok(!/listDispatchRows\(/.test(body), 'never lists every dispatch');
   ok(/listDispatchesByIds\(db, changes\.dispatches/.test(body), 'a dispatch change is fetched by its own id');
