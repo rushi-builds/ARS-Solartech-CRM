@@ -145,7 +145,7 @@ function boot(me, hash, opts = {}) {
     if (url.includes('/api/activity')) {
       return { ok: false, status: 403, json: async () => ({ error: 'forbidden', message: 'The activity log is for the owner and admins.' }) };
     }
-    if (url.includes('/api/attachments')) return { ok: true, status: 200, json: async () => ({ attachments: [], maxBytes: 8 * MB, storage: 'r2' }) };
+    if (url.includes('/api/attachments')) return { ok: true, status: 200, json: async () => ({ attachments: [], maxBytes: 10 * MB, archive: 'gdrive' }) };
     return { ok: true, status: 200, json: async () => ({ ok: true, revision: '1' }) };
   };
   const script = window.document.createElement('script');
@@ -178,7 +178,7 @@ const rows = [
   { id: 'f3', filename: 'old-plan.pdf', mime: 'application/pdf', size: 1200, uploaded_name: 'Neha', created_at: '2026-11-19T09:00:00Z', status: 'rejected', reviewed_name: 'Amit', reviewed_at: '2026-11-19T15:00:00Z', review_note: 'Old revision', can_review: true },
 ];
 const markup = w.eval(`(function(){
-  S.files = { orderId: 'KTM-1', rows: ${JSON.stringify(rows)}, loading: false, maxBytes: ${8 * MB}, storage: 'r2' };
+  S.files = { orderId: 'KTM-1', rows: ${JSON.stringify(rows)}, loading: false, maxBytes: ${10 * MB}, archive: 'gdrive' };
   return attachmentsHtml('KTM-1');
 })()`);
 ok(/Details pending/.test(markup), 'a file whose weight/grade is missing says so');
@@ -200,7 +200,7 @@ console.log('an upload is orange while the system checks it, green once it is ke
 const host = d.createElement('div');
 host.setAttribute('data-files', 'KTM-1');
 d.body.appendChild(host);
-w.eval(`S.files = { orderId: 'KTM-1', rows: [], loading: false, maxBytes: ${8 * MB}, storage: 'r2' }`);
+w.eval(`S.files = { orderId: 'KTM-1', rows: [], loading: false, maxBytes: ${10 * MB}, archive: 'gdrive' }`);
 
 let release;
 const heldFetch = new Promise((r) => { release = r; });
@@ -270,7 +270,7 @@ ok(panel && panel.querySelector('[data-check-pct]').textContent === '0%', 'the r
 // The row appears when the bytes actually start moving, not before: a row that
 // says "checking" while nothing is being sent is the same lie the toast told.
 await sleep(1000);
-ok(/file-row pending/.test(host.innerHTML) && /Checking/.test(host.innerHTML), 'the row shows up once the bytes are in flight');
+ok(/file-row pending/.test(host.innerHTML) && /Uploading to the private archive/.test(host.innerHTML), 'the row shows up once the bytes are in flight, and says where they are going');
 ok(/badge amber/.test(host.innerHTML), 'that state is orange/amber');
 
 release();

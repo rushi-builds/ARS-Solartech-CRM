@@ -9,7 +9,7 @@
  *  1. **1 MB.** This app had no storage bucket bound, so every file went into a
  *     D1 row, and a row holds about 2 MB. A CAD export is 6-12 MB, so the upload
  *     was refused at 1 MB. Files above a row are now kept in pieces and streamed
- *     back out whole — 5 MB is the ceiling, and the error names it.
+ *     back out whole — 10 MB is the ceiling, and the error names it.
  *  2. **A re-check checked less.** The browser reads the PDF text at the first
  *     verify. A re-check after "fix & re-check" had no text to read, so the
  *     checker could only judge the weight and the grade: a drawing that had just
@@ -227,7 +227,7 @@ try {
   check(Boolean(orderId), 'an order to hang the drawings on', orderId || 'none');
 
   const list = await call('GET', `/api/attachments?order=${encodeURIComponent(orderId)}`);
-  check(list.json.maxBytes === 5 * MB, 'the upload form is told 5 MB', `${list.json.maxBytes}`);
+  check(list.json.maxBytes === 10 * MB, 'the upload form is told 10 MB', `${list.json.maxBytes}`);
 
   const big = bigPdf(Math.round(4.5 * MB));
   const bigUp = await upload('mod-structure-full-set.pdf', big, orderId);
@@ -246,13 +246,22 @@ try {
   const again = await fetch(`${BASE}/api/attachments/${bigUp.first.id}/file`, { headers: { cookie } });
   check(/^attachment/.test(again.headers.get('content-disposition') || ''), 'Download still saves a copy');
 
-  await call('DELETE', `/api/attachments/${bigUp.first.id}`);
+  // Deleting needs the person's own password — the archive rule from the next
+  // test applies here too, and this file is local, so the row and pieces go.
+  await call('DELETE', `/api/attachments/${bigUp.first.id}`, { password: 'TestPass123!' });
   const gone = await fetch(`${BASE}/api/attachments/${bigUp.first.id}/file`, { headers: { cookie } });
   check(gone.status === 404, 'deleting it takes every piece with it', `HTTP ${gone.status}`);
 
-  const huge = await upload('too-big.pdf', bigPdf(6 * MB), orderId);
-  check(huge.status === 413 && /5 MB/.test(String(huge.json.message || '')), '6 MB is refused, and the message says 5',
+  const huge = await upload('too-big.pdf', bigPdf(11 * MB), orderId);
+  check(huge.status === 413 && /10 MB/.test(String(huge.json.message || '')), '11 MB is refused, and the message says 10',
     `${huge.status} ${huge.json.message || ''}`);
+
+  // Past the local stop-gap, with no archive configured: refused with the number,
+  // not stored halfway.
+  const localTooBig = await upload('big-for-local.pdf', bigPdf(6 * MB), orderId);
+  check(localTooBig.status === 503 && /up to 5 MB/.test(String(localTooBig.json.message || '')),
+    'a 6 MB file with no archive is refused at the local limit',
+    `${localTooBig.status} ${String(localTooBig.json.message || '').slice(0, 60)}`);
 
   console.log('a re-check after a cancel is the full check, not the leftovers');
   const fixture = new Uint8Array(readFileSync(join(ROOT, 'scripts', 'fixtures', 'drawing-2page.pdf')));

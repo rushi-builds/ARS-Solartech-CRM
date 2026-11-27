@@ -157,6 +157,7 @@ import {
   type User,
 } from './db';
 import { inspectFile } from './files';
+import { base64Of, bytesOf, driveConfigured, driveRead, driveUpload } from './gdrive';
 import { checkDrawing, checkAttachment, type PageText } from './drawing';
 
 export interface Env {
@@ -170,6 +171,11 @@ export interface Env {
   // alert and the in-app bell keeps working.
   RESEND_API_KEY?: string;
   NOTIFY_FROM?: string;
+  // The private file archive: an Apps Script Web App in front of a Drive account
+  // this shop owns. Both halves are set with `wrangler secret put`; with either
+  // missing the app stores files locally instead of failing the upload.
+  GDRIVE_WEBHOOK_URL?: string;
+  GDRIVE_BRIDGE_SECRET?: string;
   // Used only when Settings has no Reply-To of its own. Without an env fallback
   // the secret an operator sets is silently ignored on every briefing.
   REPLY_TO?: string;
@@ -4119,12 +4125,14 @@ app.delete('/api/notifications/:id', async (c) => {
 });
 
 // ---------------------------------------------------------------- attachments
-// 5 MB. Enough for a real drawing set (a 2-sheet CAD export runs 2-4 MB) and
-// well inside what Cloudflare's storage wants to hold: the free D1 tier is 5 GB
-// in total and a single person's order can carry a dozen files, so the ceiling
-// is per file, not per order. Anything past a row is still chunked, so 5 MB works
-// with no bucket bound.
-const MAX_FILE = 5 * 1024 * 1024;
+// 10 MB per file. With the archive configured nothing lands in D1 at all, so
+// this is the bridge's ceiling and not the database's: a scanned 2-sheet set is
+// 2-4 MB, a heavy CAD export 8-10 MB.
+const MAX_FILE = 10 * 1024 * 1024;
+// The local stop-gap. If the archive is unreachable, a file up to this size is
+// still accepted into D1 (in pieces when it needs them) rather than turned away;
+// past it the upload is refused, because D1 is a database and not a file server.
+const D1_FALLBACK_MAX = 5 * 1024 * 1024;
 // A row can hold about 2 MB, so anything past this is stored in pieces — see
 // `attachment_chunks`. This is the threshold, not the ceiling: the ceiling is
 // MAX_FILE either way.
@@ -4236,8 +4244,11 @@ app.get('/api/attachments', async (c) => {
   const rows = await listAttachments(c.env.DB, orderId ? { orderId } : { customerId });
   return c.json({
     attachments: await withReviewRights(c.env.DB, rows, u, caps),
-    storage: c.env.FILES ? 'r2' : 'd1',
+    // Where a new upload goes, so the page can say it honestly instead of
+    // promising storage this deployment does not have.
+    archive: c.env.FILES ? 'r2' : driveConfigured(c.env) ? 'gdrive' : 'd1',
     maxBytes: MAX_FILE,
+    fallbackMaxBytes: D1_FALLBACK_MAX,
   });
 });
 
@@ -4286,9 +4297,17 @@ app.post('/api/attachments', async (c) => {
   const size = bytes.length || declared;
   const kind = String(form.get('kind') || '').slice(0, 24) || seen.kind;
 
+  // Where the bytes go, in order of preference: a bound bucket, the private
+  // archive, then D1. The archive is the intended home — that is what keeps a
+  // 10 MB drawing from eating the workspace's 5 GB of database — and D1 is the
+  // stop-gap for the day the bridge is down, so a person with a drawing in hand
+  // is not told to come back later.
+  const folder = orderId ? `Orders/${orderId}` : `Customers/${customerId}`;
   let storage = 'd1';
   let r2Key: string | null = null;
   let data: string | null = null;
+  let driveFileId: string | null = null;
+  let archiveNote: string | null = null;
 
   if (c.env.FILES) {
     r2Key = `attachments/${id}/${filename}`;
@@ -4297,22 +4316,53 @@ app.post('/api/attachments', async (c) => {
       customMetadata: { order: orderId || '', customer: customerId || '', by: u.sub },
     });
     storage = 'r2';
-  } else if (bytes.length > D1_FILE_LIMIT) {
-    // No bucket, and the file is bigger than a row: pieces. The metadata row is
-    // written first so the id exists, then each piece — and if a piece fails the
-    // row goes with it, because a file that cannot be downloaded is worse than a
-    // refused upload.
-    storage = 'd1-chunks';
-  } else {
-    let bin = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) {
-      bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  } else if (driveConfigured(c.env)) {
+    const sent = await driveUpload(c.env, {
+      base64: base64Of(bytes), fileName: filename, mimeType: mime, folder,
+    });
+    if (sent.ok) {
+      storage = 'gdrive';
+      driveFileId = sent.fileId;
+    } else if (bytes.length > D1_FALLBACK_MAX) {
+      // Too big to park locally and the archive will not take it: say so plainly
+      // rather than shrinking the file or losing it.
+      return c.json(
+        {
+          error: 'archive_unavailable',
+          message: `The file archive is not answering (${sent.message}). This file is `
+            + `${(bytes.length / 1048576).toFixed(1)} MB — up to ${Math.round(D1_FALLBACK_MAX / 1048576)} MB can be kept locally, so try again in a minute.`,
+        },
+        503,
+      );
+    } else {
+      archiveNote = sent.message;
     }
-    data = btoa(bin);
+  }
+
+  if (storage === 'd1') {
+    if (bytes.length > D1_FALLBACK_MAX) {
+      return c.json(
+        {
+          error: 'storage_unavailable',
+          message: `No file archive is configured, and files up to ${Math.round(D1_FALLBACK_MAX / 1048576)} MB can be stored locally. Bind a bucket or set the archive secrets.`,
+        },
+        503,
+      );
+    }
+    if (bytes.length > D1_FILE_LIMIT) {
+      // Bigger than a row, but within what the stop-gap promises: pieces. The
+      // metadata row is written first so the id exists, then each piece — and if
+      // a piece fails the row goes with it, because a file that cannot be
+      // downloaded is worse than a refused upload.
+      storage = 'd1-chunks';
+    } else {
+      data = base64Of(bytes);
+    }
   }
 
   await saveAttachment(c.env.DB, {
     id, orderId, customerId, filename, mime, size, kind, storage, r2Key, data, note,
+    driveFileId, driveFolder: driveFileId ? folder : null,
     by: u.sub, byName: u.name || u.email || '',
   });
 
@@ -4338,12 +4388,17 @@ app.post('/api/attachments', async (c) => {
     }
   }
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'attachment', orderId || customerId, 'upload',
-    `${filename} attached${orderId ? ' to ' + orderId : ''}`);
+    `${filename} attached${orderId ? ' to ' + orderId : ''}`
+    + (storage === 'gdrive' ? ` — archived in Drive (${folder})` : ` — kept ${storage === 'd1' ? 'in the database' : 'locally'}${archiveNote ? ' (archive unavailable)' : ''}`));
   const rows = await listAttachments(c.env.DB, orderId ? { orderId } : { customerId });
   return c.json({
     ok: true,
     id,
     status: 'verified',
+    storage,
+    // A file that fell back to D1 says so, on the row and in the toast, instead
+    // of pretending the archive took it.
+    archiveNote,
     checker: orderId ? await nextDeptForOrder(c.env.DB, orderId) : null,
     attachments: await withReviewRights(c.env.DB, rows, u, caps),
     ...await receipt(c),
@@ -4364,6 +4419,25 @@ app.get('/api/attachments/:id/file', async (c) => {
   headers.set('Content-Disposition',
     `${inline ? 'inline' : 'attachment'}; filename="${encodeURIComponent(row.filename)}"`);
   headers.set('Cache-Control', 'private, max-age=3600');
+  if (row.storage === 'gdrive' && row.drive_file_id) {
+    // The archive file is private: nobody opens it directly, and Drive never
+    // needs a sharing rule. Every look goes through this session-checked route,
+    // which is also what keeps a drawing from becoming a link that works
+    // forever for whoever it was forwarded to.
+    const got = await driveRead(c.env, row.drive_file_id);
+    if (!got.ok) {
+      return c.json(
+        {
+          error: 'archive_unavailable',
+          message: `The file archive is not answering (${got.message}). Try again in a moment — the file is safe.`,
+        },
+        502,
+      );
+    }
+    const bytes = bytesOf(got.base64);
+    if (got.mimeType && !row.mime) headers.set('Content-Type', got.mimeType);
+    return new Response(bytes, { headers });
+  }
   if (row.storage === 'r2' && row.r2_key && c.env.FILES) {
     const obj = await c.env.FILES.get(row.r2_key);
     if (!obj) return c.json({ error: 'not_found', message: 'The stored file is missing' }, 404);
@@ -4563,6 +4637,21 @@ app.post('/api/attachments/:id/review', async (c) => {
   });
 });
 
+/**
+ * Removing a file from an order. Password-locked, and the archive is never
+ * touched.
+ *
+ * A click on a small × is not a high enough bar for "this drawing is gone": the
+ * record of a shop's work should not disappear because a tab was open on a
+ * shared machine. So the delete carries the person's own password, the same one
+ * they sign in with.
+ *
+ * What it removes is the row — the file disappears from the order, the list and
+ * the drawing check, and the audit keeps the name of who did it. What it must
+ * never remove is the archived copy: Drive is the tamper-proof record of what
+ * was actually received, and a file that a mistake deleted from the CRM is still
+ * there to be found. The bridge is never asked to trash anything.
+ */
 app.delete('/api/attachments/:id', async (c) => {
   const u: User = c.get('user');
   const caps = c.get('caps') as Record<string, boolean>;
@@ -4571,12 +4660,24 @@ app.delete('/api/attachments/:id', async (c) => {
   if (row.uploaded_by !== u.sub && !caps.delete) {
     return c.json({ error: 'forbidden', message: 'Only the uploader or an admin can remove a file' }, 403);
   }
+  const body = await c.req.json().catch(() => ({})) as { password?: string };
+  const password = String(body?.password || '');
+  if (!password) {
+    return c.json({ error: 'password_required', message: 'Type your password to remove a file' }, 400);
+  }
+  const mine = await findUserByEmail(c.env.DB, u.email || '');
+  if (!mine || !(await verifyPassword(password, mine.pass_hash))) {
+    return c.json({ error: 'bad_password', message: 'That password is not right' }, 403);
+  }
   if (row.storage === 'r2' && row.r2_key && c.env.FILES) {
     try { await c.env.FILES.delete(row.r2_key); } catch { /* the row still goes */ }
   }
+  // 'gdrive' is deliberately absent from the calls above: the archived copy
+  // stays, which is the point of the archive.
   await deleteAttachment(c.env.DB, row.id);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'attachment', row.order_id || row.customer_id, 'delete',
-    `${row.filename} removed`);
+    `${row.filename} removed by ${u.name || u.email || 'a team member'}`
+    + (row.drive_file_id ? ` — kept in the Drive archive (${row.drive_file_id})` : row.storage === 'gdrive' ? ' — kept in the Drive archive' : ''));
   const left = await listAttachments(c.env.DB, row.order_id ? { orderId: row.order_id } : { customerId: row.customer_id || '' });
   return c.json({
     ok: true,

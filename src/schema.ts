@@ -177,6 +177,13 @@ export const ALTERS: string[] = [
   // a minute earlier. Keeping the text makes a re-check the same scan, not a
   // smaller one.
   `ALTER TABLE attachments ADD COLUMN check_pages TEXT`,
+  // Where a file actually lives when it is not in D1. `drive_file_id` is the
+  // whole pointer: the archive owns the bytes, and the row keeps the name, the
+  // size, the mime type and this id — a few hundred bytes instead of megabytes.
+  // `drive_folder` is what the bridge filed it under (`Orders/ARS-2627-001`), so
+  // a person can find the same drawing in Drive without asking the CRM.
+  `ALTER TABLE attachments ADD COLUMN drive_file_id TEXT`,
+  `ALTER TABLE attachments ADD COLUMN drive_folder TEXT`,
   `CREATE TABLE IF NOT EXISTS notifications (
     id TEXT PRIMARY KEY, at TEXT NOT NULL, channel TEXT NOT NULL, target TEXT,
     title TEXT, body TEXT, status TEXT NOT NULL DEFAULT 'queued', error TEXT,
@@ -240,12 +247,11 @@ export const ALTERS: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_attachments_order ON attachments(order_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_attachments_customer ON attachments(customer_id, created_at DESC)`,
-  // Big files, stored without a bucket: the row in `attachments` keeps the name
-  // and the metadata, and the bytes are cut into pieces a row can hold. D1 is
-  // not a blob store and this is not pretending otherwise — it is what makes a
-  // 5 MB drawing uploadable on a deployment that has nothing but D1. Bind an R2
-  // bucket and the same upload goes to the bucket instead, with this table left
-  // empty.
+  // The stop-gap, not the home. Files belong in the archive (`drive_file_id`) or
+  // in a bucket; this table exists for the case where the archive cannot be
+  // reached and somebody still has a drawing to attach — a file that can be
+  // downloaded beats a polite error. Pieces stay empty whenever the archive
+  // answers, which is the normal path.
   `CREATE TABLE IF NOT EXISTS attachment_chunks (
     attachment_id TEXT NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL,
     PRIMARY KEY (attachment_id, seq)
@@ -406,7 +412,7 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

@@ -116,35 +116,95 @@ the request (set it only if you serve the app from several hostnames).
 Custom domain: Workers & Pages → your Worker → Settings → Domains & Routes →
 Add custom domain.
 
-### File attachments (optional bucket)
+### File attachments: the private Drive archive
 
-Attachments work out of the box: without any extra setup the file is stored in
-D1, up to **5 MB per file** — a full 2-sheet CAD export fits with room to spare.
+A drawing set is 2-10 MB, a D1 row holds about 2 MB, and the whole workspace
+gets 5 GB — so **file bytes never go into the database**. They go to a Google
+Drive account this shop owns, behind a small Apps Script bridge; D1 keeps the
+name, the size, the mime type, a Drive file id and who uploaded it (a few
+hundred bytes).
 
-A D1 row holds about 2 MB, so a file bigger than that is split into pieces
-(`attachment_chunks`, one row per ~220 KB) and joined again on download. The
-metadata stays on the `attachments` row, so the list, the drawing check and the
-verifier trail work exactly the same as for a small file.
+Storage is tried in this order:
 
-A bucket is still the better home for a big archive, and the app switches over
-automatically when one is bound:
+1. **An R2 bucket**, if one is bound — the fastest path, and the same ceiling.
+2. **The archive** (`GDRIVE_WEBHOOK_URL` + `GDRIVE_BRIDGE_SECRET` set) — the
+   normal path on a Worker with no bucket, up to **10 MB per file**.
+3. **D1**, only when neither is available: files up to **5 MB**, in pieces, so a
+   person with a drawing in hand is never turned away. The row says "kept
+   locally", so nobody believes it reached the archive.
 
-```bash
-npx wrangler r2 bucket create ars-attachments
+#### The bridge
+
+Create an Apps Script project in the storage account and deploy it as a Web App
+(*Execute as: me*, *Who has access: anyone with the link*). The link is public —
+the secret is the lock, so use a long random value:
+
+```javascript
+const SECRET = 'CHANGE_THIS_TO_A_LONG_RANDOM_STRING';
+const ROOT = 'CRM_Cloud_Attachments';
+
+function folder_(parent, name) {
+  const it = parent.getFoldersByName(name);
+  return it.hasNext() ? it.next() : parent.createFolder(name);
+}
+function json_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function doPost(e) {
+  const body = JSON.parse(e.postData.contents);
+  if (body.secret !== SECRET) return json_({ ok: false, error: 'unauthorized' });
+  const root = folder_(DriveApp.getRootFolder(), ROOT);
+
+  if (body.action === 'read') {
+    const file = DriveApp.getFileById(body.fileId);
+    return json_({
+      ok: true,
+      base64: Utilities.base64Encode(file.getBlob().getBytes()),
+      mimeType: file.getMimeType(),
+      name: file.getName(),
+    });
+  }
+
+  // Upload. Files stay PRIVATE: no setSharing, no link. The CRM is the only way
+  // in, through an authenticated proxy route.
+  let target = root;
+  for (const part of String(body.folder || '').split('/').filter(Boolean)) target = folder_(target, part);
+  const file = target.createFile(Utilities.newBlob(
+    Utilities.base64Decode(body.base64), body.mimeType || 'application/octet-stream', body.fileName));
+  return json_({ ok: true, fileId: file.getId(), size: file.getSize() });
+}
 ```
 
-Then add the binding to `wrangler.jsonc` and redeploy:
+Then set the two secrets — never in the repository, never in the page:
+
+```bash
+npx wrangler secret put GDRIVE_WEBHOOK_URL      # https://script.google.com/…/exec
+npx wrangler secret put GDRIVE_BRIDGE_SECRET    # the same long random string
+```
+
+`/exec` answers with a 302 to `script.googleusercontent.com`; the Worker follows
+it (`redirect: 'follow'`), which is why the bridge is called over plain JSON.
+
+#### Reading, and deleting
+
+* **View** and **Download** both go through `GET /api/attachments/:id/file` for
+  a signed-in user. The Worker asks the bridge for the bytes and streams them
+  back. There is no sharing link on the Drive file, so a forwarded URL opens
+  nothing.
+* **Removing a file** needs the person's own password. It removes the row — the
+  file leaves the order, the list and the check, and the audit records who did
+  it — but it **never deletes the archived copy**. Drive is the tamper-proof
+  record of what was actually received, and a mistaken delete is recoverable.
+
+Deployments with an R2 bucket keep working: bind it and the same upload goes to
+the bucket instead, with the same proxy route in front.
 
 ```jsonc
 "r2_buckets": [
   { "binding": "FILES", "bucket_name": "ars-attachments" }
 ]
 ```
-
-With `FILES` bound, blobs live in the bucket instead of D1 and the ceiling is
-the same **5 MB per file**. No code change and no migration is
-needed — the app reports which storage it is using in
-`GET /api/attachments`.
 
 ## Alerts, email and WhatsApp
 
