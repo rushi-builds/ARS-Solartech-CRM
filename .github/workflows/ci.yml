@@ -182,3 +182,12 @@ jobs:
       # verified by reintroducing it.
       - name: Smoke-test that presence publishes the open record
         run: npm run smoke:presence
+
+      # A real CAD export is 6-12 MB and this app had no bucket, so the upload
+      # stopped at 1 MB in production. This runs the Worker on a throwaway D1:
+      # 13 MB in and out byte for byte, View inline, 16 MB refused with the
+      # number, and a re-check after a cancel that asks every question again
+      # (it used to fall back to three). Verifying a drawing finishes Drawing
+      # approval, once, with the verifier's name on it.
+      - name: Smoke-test big drawings, the full re-check and Verify
+        run: npm run smoke:attachments

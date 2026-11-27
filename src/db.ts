@@ -1195,6 +1195,8 @@ export type Attachment = {
   check_warns: number;
   details_by: string | null;
   details_at: string | null;
+  /** The PDF text the check was judged on; kept so a re-check re-judges it all. */
+  check_pages?: string | null;
 };
 
 /** Everything except the blob, which is fetched separately on download. */
@@ -1277,6 +1279,8 @@ export async function recordDrawing(
     drawingNo: string | null;
     rev: string | null;
     checkJson: string | null;
+    /** The PDF text it was judged on, so a re-check asks every question again. */
+    pagesJson: string | null;
     fails: number;
     warns: number;
     status: string;
@@ -1286,11 +1290,12 @@ export async function recordDrawing(
   await db
     .prepare(
       `UPDATE attachments SET weight_kg = ?, grade = ?, drawing_no = ?, rev = ?, check_json = ?,
-              check_fails = ?, check_warns = ?, status = ?, details_by = ?, details_at = ?
+              check_pages = ?, check_fails = ?, check_warns = ?, status = ?, details_by = ?,
+              details_at = ?
         WHERE id = ?`,
     )
     .bind(
-      row.weightKg, row.grade, row.drawingNo, row.rev, row.checkJson,
+      row.weightKg, row.grade, row.drawingNo, row.rev, row.checkJson, row.pagesJson,
       row.fails, row.warns, row.status, row.by, nowISO(), id,
     )
     .run();
@@ -1322,7 +1327,34 @@ export async function getAttachment(db: D1Database, id: string): Promise<(Attach
 }
 
 export async function deleteAttachment(db: D1Database, id: string) {
+  await db.prepare('DELETE FROM attachment_chunks WHERE attachment_id = ?').bind(id).run();
   await db.prepare('DELETE FROM attachments WHERE id = ?').bind(id).run();
+}
+
+/**
+ * One piece of a file that is too big for a single row.
+ *
+ * `seq` starts at 0 and the pieces are written in order. A piece is raw base64 of
+ * at most CHUNK_BYTES, so it is a plain string column and a whole file is a plain
+ * loop of inserts — no protocol, no manifest. What it is *not* is concatenable:
+ * base64 padding lives at the end of every piece, so the reader decodes each one
+ * and appends the bytes. Concatenating the strings would produce a file that
+ * looks right until the first seam.
+ */
+export async function saveAttachmentChunk(db: D1Database, id: string, seq: number, data: string) {
+  await db
+    .prepare('INSERT OR REPLACE INTO attachment_chunks (attachment_id, seq, data) VALUES (?, ?, ?)')
+    .bind(id, seq, data)
+    .run();
+}
+
+/** The pieces, in order, still base64. */
+export async function readAttachmentChunks(db: D1Database, id: string): Promise<string[]> {
+  const { results } = await db
+    .prepare('SELECT data FROM attachment_chunks WHERE attachment_id = ? ORDER BY seq')
+    .bind(id)
+    .all<{ data: string }>();
+  return (results || []).map((r) => r.data);
 }
 
 // ---------------- saved views (server-side) ----------------

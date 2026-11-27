@@ -289,7 +289,11 @@ ok(/UPDATE order_stages SET assigned_sub = NULL/.test(dbSrc), 'and finished work
 console.log('\na like is one row per viewer, and a deleted member is named in the delta');
 ok(/CREATE TABLE IF NOT EXISTS user_likes \(/.test(schemaSrc), 'user_likes is in the repair list');
 ok(/PRIMARY KEY \(from_sub, to_sub\)/.test(schemaSrc), 'so a second like from the same person cannot double-count');
-ok(/SCHEMA_VERSION = 10/.test(schemaSrc), 'the schema version was bumped for it');
+// "Bumped for it" means at least 9 (the version that introduced user_likes);
+// every later feature bumps it again — Teams links, attachment chunks — so
+// pinning the exact number made this fail on every unrelated change.
+const schemaVer = Number((/SCHEMA_VERSION = (\d+)/.exec(schemaSrc) || [])[1] || 0);
+ok(schemaVer >= 9, 'the schema version was bumped for it');
 ok(/CREATE TABLE IF NOT EXISTS user_likes \(/.test(readFileSync('schema.sql', 'utf8')), 'and schema.sql mirrors it');
 ok(/deletedUsers/.test(worker) && /deletedUsers/.test(appJs), 'the delta names a removed member instead of silently omitting them');
 ok(/snap\.users = \(snap\.users \|\| \[\]\)\.filter/.test(appJs), 'and the browser drops that row');

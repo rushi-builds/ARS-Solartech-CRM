@@ -170,6 +170,13 @@ export const ALTERS: string[] = [
   `ALTER TABLE attachments ADD COLUMN check_warns INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE attachments ADD COLUMN details_by TEXT`,
   `ALTER TABLE attachments ADD COLUMN details_at TEXT`,
+  // The text the browser read out of the PDF, kept with the report. Without it,
+  // "fix & re-check" had nothing to read the second time and judged the file on
+  // its weight and grade alone — three checks instead of twelve, ending in "the
+  // machine could not read this file" for a drawing it had read perfectly well
+  // a minute earlier. Keeping the text makes a re-check the same scan, not a
+  // smaller one.
+  `ALTER TABLE attachments ADD COLUMN check_pages TEXT`,
   `CREATE TABLE IF NOT EXISTS notifications (
     id TEXT PRIMARY KEY, at TEXT NOT NULL, channel TEXT NOT NULL, target TEXT,
     title TEXT, body TEXT, status TEXT NOT NULL DEFAULT 'queued', error TEXT,
@@ -233,6 +240,16 @@ export const ALTERS: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_attachments_order ON attachments(order_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_attachments_customer ON attachments(customer_id, created_at DESC)`,
+  // Big files, stored without a bucket: the row in `attachments` keeps the name
+  // and the metadata, and the bytes are cut into pieces a row can hold. D1 is
+  // not a blob store and this is not pretending otherwise — it is what makes a
+  // 5 MB drawing uploadable on a deployment that has nothing but D1. Bind an R2
+  // bucket and the same upload goes to the bucket instead, with this table left
+  // empty.
+  `CREATE TABLE IF NOT EXISTS attachment_chunks (
+    attachment_id TEXT NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL,
+    PRIMARY KEY (attachment_id, seq)
+  )`,
 
   // Saved views live on the server when someone wants them on every device;
   // the browser-only version stays as the fallback.
@@ -389,7 +406,7 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

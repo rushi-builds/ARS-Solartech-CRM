@@ -183,17 +183,17 @@ const markup = w.eval(`(function(){
 })()`);
 ok(/Details pending/.test(markup), 'a file whose weight/grade is missing says so');
 ok(/badge amber/.test(markup), 'and it is amber, not green');
-ok(/Accepted/.test(markup) && /badge green/.test(markup), 'an accepted file is green and says who accepted it');
-ok(/Amit/.test(markup), 'the name of the person who accepted it is on screen');
-ok(/Rejected/.test(markup) && /Old revision/.test(markup) && /badge red/.test(markup), 'a rejected file is red and carries the reason');
-ok(/data-act="file-ok"/.test(markup), 'a person who may check the file gets a button for it');
+ok(/Verified by Amit/.test(markup) && /badge green/.test(markup), 'a verified file is green and says who verified it');
+ok(/Sent back/.test(markup) && /Old revision/.test(markup) && /badge red/.test(markup), 'a file sent back is red and carries the reason');
+ok(/>Verify</.test(markup), 'a person who may check the file gets a Verify button');
+ok(/>Send back</.test(markup), 'and a Send back beside it');
 ok(!/data-act="file-ok"[^]*data-act="file-ok"[^]*old-plan/.test(markup.replace(/data-act="file-ok"/g, 'OK')), 'no stray check buttons');
 ok((markup.match(/data-act="file-ok"/g) || []).length === 2, 'exactly the two rows this person may call have the button');
 ok(/Check failed — 1/.test(markup), 'a failed check is counted on the row');
 ok(/DRAWING NO. is blank/.test(markup), 'and the report lists the problem');
 ok(/SCALE is “N.T.S.”/.test(markup), 'warnings are listed too');
 ok(/Fill weight & grade/.test(markup), 'the uploader gets a button to finish the paperwork');
-ok(!/data-act="file-ok"[^>]*data-id="f4"/.test(markup), 'a failed file cannot be accepted');
+ok(!/data-act="file-ok"[^>]*data-id="f4"/.test(markup), 'a failed file cannot be verified');
 
 /* ── 2. orange while it is being read, green when it is kept ───────────── */
 console.log('an upload is orange while the system checks it, green once it is kept');
@@ -317,7 +317,7 @@ ok(!!doneBtn, 'Done is offered');
 if (doneBtn) doneBtn.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
 await sleep(80);
 ok(!d.querySelector('#modal.open'), 'the panel closes on Done');
-ok(/Check pending/.test(host.innerHTML), 'only then does it wait for the next team to accept it');
+ok(/Check pending/.test(host.innerHTML), 'only then does it wait for the next team to verify it');
 
 /* ── 3. a refused file never becomes a row ─────────────────────────────── */
 console.log('a refused file is explained and not listed');
