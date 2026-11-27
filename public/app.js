@@ -831,6 +831,9 @@ const icon = (name) => {
 };
 
 /* ── state ─────────────────────────────────────────────────── */
+// One in-flight like per profile, in the order they were clicked.
+const LIKE_QUEUE = new Map();
+
 const S = {
   d: null, view: 'dashboard', q: '', status: 'all', rag: 'all', stage: 'all', open: null,
   // The audit trail is fetched on demand because it is searchable/paged, and
@@ -5000,16 +5003,15 @@ function personCardModal(u) {
   const me = S.d.me || {};
   const isMe = String(u.sub) === String(me.sub);
   const canEdit = canManage || isMe;
-  // Every line always draws, and an empty one says so. A card whose rows come
-  // and go is harder to read than one that admits a phone number was never
-  // filled in.
-  const row = (label, value, muted, wide) => `<div class="prof-row${wide ? ' is-wide' : ''}"><span>${esc(label)}</span><b${muted ? ' class="muted"' : ''}>${value}</b></div>`;
-  const roleCell = `${esc(roleLabel(u.role))}${isDeptSuper(u) ? ' · <span class="badge amber">Dept super admin</span>' : ''}`;
-  // Department, then the role inside it — that is the pair people actually read
-  // as "who is this in the plant". A job title was a third answer to the same
-  // question, and two of the three were usually blank, so it is gone.
+  // One labelled strip per fact, in the order the card was asked for: reach them
+  // (email, number), place them (department, then the role inside it), and when
+  // they first signed in. A job title used to sit between department and role —
+  // a third answer to "what do they do", usually blank, so it is gone.
+  const row = (label, value, muted) =>
+    `<div class="prof-row"><span>${esc(label)}</span><b${muted ? ' class="muted"' : ''}>${value}</b></div>`;
+  const roleCell = `${esc(roleLabel(u.role))}${isDeptSuper(u) ? ' <span class="badge amber">Dept super admin</span>' : ''}`;
   const rows = [
-    row('Email', u.email ? esc(u.email) : 'not set', !u.email, true),
+    row('Email', u.email ? esc(u.email) : 'not set', !u.email),
     row('Contact number', u.phone ? esc(u.phone) : 'not set', !u.phone),
     row('Department', u.dept ? esc(u.dept) : 'none', !u.dept),
     row('Role', roleCell, false),
@@ -5018,25 +5020,33 @@ function personCardModal(u) {
   // Department first, then role — the order the card reads in.
   const meta = [u.dept, roleLabel(u.role), u.active ? '' : 'Disabled'].filter(Boolean).join(' · ');
   const lastSeen = u.last_login_at ? esc(stampLong(u.last_login_at)) : 'never';
-  const heart = `<svg class="heart-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.1C.9 8.7 2.6 5.5 5.8 4.7c2-.5 4 .3 5.2 2 1.2-1.7 3.2-2.5 5.2-2 3.2.8 4.9 4 3.4 7.2C19.5 16.4 12 21 12 21z"/></svg>`;
+  // The heart is a shape, not a paragraph: filled when it is on, an outline when
+  // it is not, and the number beside it is the whole count. Nothing flies out of
+  // it — the click already answered, instantly, in the button itself.
+  const heart = `<svg class="heart-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.1 20.6c-.3 0-.6-.1-.8-.3C7.9 17.4 2 13.3 2 8.6 2 5.5 4.4 3 7.4 3c1.9 0 3.6 1 4.7 2.6C13 4 14.7 3 16.6 3 19.6 3 22 5.5 22 8.6c0 4.7-5.9 8.8-9.3 11.7-.2.2-.5.3-.6.3z"/></svg>`;
   const body = `
     <div class="prof2">
-      <div class="prof2-head">
+      <div class="prof2-top">
         <span class="prof2-ava">${avatarFor(u, 'avatar')}</span>
         <div class="prof2-id">
           <div class="prof2-meta">${esc(meta)}</div>
           <div class="prof2-last"><i></i>Last sign-in ${lastSeen}</div>
         </div>
-        <button type="button" class="prof2-like" data-act="like-person" data-id="${esc(u.sub)}" aria-pressed="false" title="Like this profile">${heart}<b data-like-count hidden></b></button>
-        ${canEdit ? `<button type="button" class="prof2-edit" data-act="edit-person" data-sub="${esc(u.sub)}" title="Edit profile" aria-label="Edit profile">${icon('pencil')}</button>` : ''}
+        <div class="prof2-tools">
+          <button type="button" class="prof2-like" data-act="like-person" data-id="${esc(u.sub)}"
+            aria-pressed="false" aria-label="Like this profile" title="Like">
+            ${heart}<b data-like-count hidden></b>
+          </button>
+          ${canEdit ? `<button type="button" class="prof2-edit" data-act="edit-person" data-sub="${esc(u.sub)}" title="Edit profile" aria-label="Edit profile">${icon('pencil')}</button>` : ''}
+        </div>
       </div>
       ${personLinks(u)}
       <div class="prof-rows prof2-fields">${rows.join('')}</div>
       ${canManage ? `<div class="prof2-actions">
-        <button type="button" class="btn ghost small" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Reset password</button>
-        ${isMe ? '' : `<button type="button" class="btn ghost small delete" data-act="delete-person" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Delete this User</button>`}
+        <button type="button" class="btn ghost" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Reset password</button>
+        ${isMe ? '' : `<button type="button" class="btn delete" data-act="delete-person" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Delete this User</button>`}
       </div>` : ''}
-      ${canManage ? '<p class="prof2-note">Resetting a password or removing an account signs that member out everywhere.</p>' : ''}
+      ${canManage ? '<p class="prof2-note">Only an admin or manager can manage members. Resetting a password or removing an account signs that member out everywhere.</p>' : ''}
     </div>`;
 
   modal({
@@ -5071,37 +5081,32 @@ async function wirePersonLikes(sub) {
   try {
     const r = await api('/api/users/' + encodeURIComponent(sub) + '/likes');
     if (!btn.isConnected) return;
-    setLikeCount(count, r.likes ?? 0);
+    // A click that landed while this read was in flight already owns the number;
+    // overwriting it here would make the count jump backwards for a frame.
+    if (btn.dataset.dirty === '1') return;
+    const n = Number(r.likes) || 0;
+    // The number the click starts from. Without it a click has to wait for the
+    // server before it can show anything — which is the lag being fixed.
+    btn.dataset.likes = String(n);
+    setLikeCount(count, n);
     btn.classList.toggle('on', !!r.liked);
     btn.setAttribute('aria-pressed', r.liked ? 'true' : 'false');
   } catch { /* the card is still readable without the count */ }
 }
 
 /**
- * Hearts leaving the button, the way a chat app celebrates a like. Seven is
- * enough to read as a burst; they are removed when the animation ends so a
- * long-lived card does not collect invisible nodes.
+ * The one bit of motion a like gets: the heart itself, once.
+ *
+ * It used to throw seven ❤ characters out of the button. It looked like a phone
+ * chat, not like a plant's CRM — and the animation was the thing standing
+ * between the click and the number. The class is removed by the animation's own
+ * `animationend`, so a second click restarts it instead of stacking timers.
  */
-function burstHearts(anchor) {
-  const host = anchor && anchor.closest ? anchor.closest('.prof2') : null;
-  if (!host) return;
-  const a = anchor.getBoundingClientRect();
-  const b = host.getBoundingClientRect();
-  for (let i = 0; i < 7; i++) {
-    const h = document.createElement('span');
-    h.className = 'heart-fly';
-    h.textContent = '❤';
-    h.style.left = `${Math.round(a.left - b.left + a.width / 2 - 8 + (Math.random() * 36 - 18))}px`;
-    h.style.top = `${Math.round(a.top - b.top)}px`;
-    h.style.setProperty('--dx', `${Math.round(Math.random() * 90 - 45)}px`);
-    h.style.setProperty('--dur', `${(0.75 + Math.random() * 0.55).toFixed(2)}s`);
-    h.style.fontSize = `${Math.round(12 + Math.random() * 11)}px`;
-    host.appendChild(h);
-    setTimeout(() => h.remove(), 1600);
-  }
-  anchor.classList.remove('pop');
-  void anchor.offsetWidth;          // restart the keyframes on a second click
-  anchor.classList.add('pop');
+function popHeart(el) {
+  if (!el) return;
+  el.classList.remove('pop');
+  void el.offsetWidth;              // restart the keyframes on a second click
+  el.classList.add('pop');
 }
 
 /**
@@ -5191,25 +5196,47 @@ function editPersonModal(u) {
 }
 
 /** A department contact: no login, but still somebody the plant calls. */
+/**
+ * A department contact — somebody on the floor with no login of their own.
+ *
+ * Same card as an account holder, deliberately: a person is a person whether or
+ * not they have an account, and two different-looking cards for the same
+ * question ("who is this and how do I reach them?") is the kind of inconsistency
+ * that makes an app feel older than it is. What a contact does not get is the
+ * things it cannot have — no heart to like, no sign-in times, no password, no
+ * delete. Each one of those is absent because there is nothing behind it.
+ */
 function departmentContactModal(p) {
+  const row = (label, value, muted) =>
+    `<div class="prof-row"><span>${esc(label)}</span><b${muted ? ' class="muted"' : ''}>${value}</b></div>`;
   const rows = [
-    p.dept ? `<div class="prof-row"><span>Department</span><b>${esc(p.dept)}</b></div>` : '',
-    p.email ? `<div class="prof-row"><span>Email</span><b>${esc(p.email)}</b></div>` : '',
-    p.phone ? `<div class="prof-row"><span>Contact number</span><b>${esc(p.phone)}</b></div>` : '',
-  ].filter(Boolean);
+    row('Department', p.dept ? esc(p.dept) : 'none', !p.dept),
+    row('Email', p.email ? esc(p.email) : 'not set', !p.email),
+    row('Contact number', p.phone ? esc(p.phone) : 'not set', !p.phone),
+  ];
   const links = [];
-  if (p.phone) links.push(`<a class="prof-link wa" href="https://wa.me/${esc(String(p.phone).replace(/[^0-9]/g, ''))}" target="_blank" rel="noopener noreferrer" title="WhatsApp" aria-label="WhatsApp">${icon('phone')}</a>`);
-  if (p.email) links.push(`<a class="prof-link mail" href="mailto:${esc(p.email)}" title="Email" aria-label="Email">${icon('send')}</a>`);
+  if (p.phone) links.push(`<a class="prof-link wa" href="https://wa.me/${esc(String(p.phone).replace(/[^0-9]/g, ''))}" target="_blank" rel="noopener noreferrer" title="WhatsApp ${esc(p.phone)}" aria-label="WhatsApp">${icon('phone')}</a>`);
+  if (p.email) links.push(`<a class="prof-link mail" href="mailto:${esc(p.email)}" title="${esc(p.email)}" aria-label="Email">${icon('send')}</a>`);
+  const who = { name: p.name || 'Contact', email: p.email || '', photo_at: null };
   modal({
     title: p.name || 'Department contact',
-    sub: `${p.dept || 'No department'} · contact without an account`,
+    profile: true,
+    closeX: true,
+    plain: true,
     body: `
-      <div class="prof">
+      <div class="prof2">
+        <div class="prof2-top">
+          <span class="prof2-ava">${avatarFor(who, 'avatar')}</span>
+          <div class="prof2-id">
+            <div class="prof2-meta">${esc([p.dept, 'Contact · no login'].filter(Boolean).join(' · '))}</div>
+            <div class="prof2-last"><i></i>No account — reached by phone or mail</div>
+          </div>
+        </div>
         ${links.length ? `<div class="prof-links">${links.join('')}</div>` : ''}
-        <div class="prof-rows">${rows.join('') || '<div class="prof-row"><span>Details</span><b class="muted">nothing saved yet</b></div>'}</div>
-        <p class="sub-line" style="margin:12px 0 0">A contact has no login and gets no mail. Their name, number and department live in <a href="#/settings" data-modal-close>Settings → Access control</a>.</p>
+        <div class="prof-rows prof2-fields">${rows.join('')}</div>
+        <p class="prof2-note">A contact has no login and gets no mail. Their name, number and department live in
+          <a href="#/settings" data-modal-close>Settings → Access control</a>.</p>
       </div>`,
-    submit: 'Close',
     onSubmit() { closeModal(); },
   });
 }
@@ -7295,21 +7322,46 @@ const ACTIONS = {
     const u = (S.d.users || []).find((x) => String(x.sub) === String(el.dataset.sub));
     if (u) editPersonModal(u);
   },
-  'like-person': async (el) => {
-    if (el.dataset.busy === '1') return;
-    el.dataset.busy = '1';
-    try {
-      const r = await api('/api/users/' + encodeURIComponent(el.dataset.id) + '/likes', 'POST', {});
-      const count = el.querySelector('[data-like-count]');
-      if (count) setLikeCount(count, r.likes ?? 0);
-      el.classList.toggle('on', !!r.liked);
-      el.setAttribute('aria-pressed', r.liked ? 'true' : 'false');
-      if (r.liked) burstHearts(el);
-    } catch (e) {
-      toast(e.message, 'err');
-    } finally {
-      el.dataset.busy = '';
-    }
+  'like-person': (el) => {
+    // Instant, then honest. The heart fills and the count moves on the click —
+    // waiting for a round trip before showing anything is what made a like feel
+    // like a form submission. The request goes out right behind it; the answer
+    // is the number of record, and a failure puts the heart back.
+    const sub = el.dataset.id;
+    el.dataset.dirty = '1';            // this card's number is the click's now
+    const count = el.querySelector('[data-like-count]');
+    const wasOn = el.classList.contains('on');
+    const before = Number(el.dataset.likes) || 0;
+    const nowOn = !wasOn;
+    const after = Math.max(0, before + (nowOn ? 1 : -1));
+
+    el.classList.toggle('on', nowOn);
+    el.setAttribute('aria-pressed', nowOn ? 'true' : 'false');
+    el.dataset.likes = String(after);
+    if (count) setLikeCount(count, after);
+    popHeart(el);
+
+    // One request per person at a time, in order: a fast double click must not
+    // race two toggles and land on whichever the server answers last.
+    const run = (LIKE_QUEUE.get(sub) || Promise.resolve()).then(async () => {
+      try {
+        const r = await api('/api/users/' + encodeURIComponent(sub) + '/likes', 'POST', {});
+        if (!el.isConnected) return;
+        const truth = Number(r.likes) || 0;
+        el.dataset.likes = String(truth);
+        if (count) setLikeCount(count, truth);
+        el.classList.toggle('on', !!r.liked);
+        el.setAttribute('aria-pressed', r.liked ? 'true' : 'false');
+      } catch (e) {
+        if (!el.isConnected) return;
+        el.dataset.likes = String(before);
+        el.classList.toggle('on', wasOn);
+        el.setAttribute('aria-pressed', wasOn ? 'true' : 'false');
+        if (count) setLikeCount(count, before);
+        toast(e.message || 'That like did not save', 'err');
+      }
+    });
+    LIKE_QUEUE.set(sub, run.catch(() => {}));
   },
   'delete-person': (el) => {
     const sub = el.dataset.id;

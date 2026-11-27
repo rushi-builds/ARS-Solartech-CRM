@@ -687,14 +687,15 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
    separate pills. The older card was one striped table with badges; this is
    the same data with the eye resting on the person first. */
 .modal.profile {
-  /* Fits a laptop screen without a scrollbar: the details are two columns, the
-     last sign-in lives in the header, and nothing is said twice. `overflow`
-     stays as the escape hatch for a phone held sideways with the keyboard up. */
-  width: min(540px, 100%); padding: 18px 22px 20px;
+  /* The shape of the card in the design: 560px wide, a roomy 24px gutter, and
+     enough headroom that the two buttons at the bottom are never the thing a
+     laptop has to scroll for. `overflow` stays as the escape hatch for a phone
+     held sideways with the keyboard up. */
+  width: min(560px, 100%); padding: 22px 24px 24px; border-radius: 20px;
 }
 .modal.profile h3 {
-  font-family: var(--display); font-size: 21px; font-weight: 700; letter-spacing: -0.02em;
-  margin: 0 0 14px; padding-right: 76px; text-align: left; line-height: 1.2;
+  font-family: var(--display); font-size: 20px; font-weight: 700; letter-spacing: -0.02em;
+  margin: 0 0 16px; padding-right: 44px; text-align: left; line-height: 1.25;
 }
 .modal.profile .modal-x { top: 14px; right: 14px; }
 
@@ -705,80 +706,106 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
   cursor: pointer; display: grid; place-items: center;
 }
 .modal-x:hover { background: var(--hover); color: var(--text); }
-.prof2 { position: relative; display: grid; gap: 11px; }
-.prof2-head { display: flex; align-items: center; gap: 14px; }
+/* ── the person card ──────────────────────────────────────────────
+   A card, not a form: face, department and role, the ways to reach them,
+   then one labelled strip per fact, then the two things that change
+   anything. Everything is one column, so nothing has to be hunted for
+   across a second column on a narrow screen. */
+.prof2 { position: relative; display: grid; gap: 13px; }
+.prof2-top { display: flex; align-items: flex-start; gap: 14px; }
 .prof2-ava { flex: none; display: grid; place-items: center; }
-.prof2-ava .avatar, .prof2-ava img.avatar { width: 56px; height: 56px; border-radius: 50%; font-size: 21px; font-weight: 700; background: #f6e5ea; color: #9f1239; }
-.prof2-id { min-width: 0; display: grid; gap: 4px; flex: 1; }
-.prof2-meta { color: var(--text-3); font-size: 13px; font-weight: 500; }
-.prof2-last { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 12.5px; }
-.prof2-last i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .5; }
-.prof2-like {
-  flex: none; display: inline-flex; align-items: center; gap: 6px;
-  border: 0; background: none; color: #c7c7cc; font: inherit; font-weight: 700;
-  font-size: 15px; padding: 6px 4px; border-radius: 10px; cursor: pointer;
+.prof2-ava .avatar, .prof2-ava img.avatar {
+  width: 64px; height: 64px; border-radius: 50%;
+  font-size: 24px; font-weight: 700; background: #f7e3e8; color: #9f1239;
 }
-.prof2-like:hover { color: #9ca3af; }
-.prof2-like .heart-svg { width: 24px; height: 24px; }
-.prof2-like .heart-svg path { fill: none; stroke: currentColor; }
+.prof2-id { min-width: 0; flex: 1; display: grid; gap: 5px; padding-top: 6px; }
+.prof2-meta {
+  color: var(--text-2); font-size: 13.5px; font-weight: 550;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.prof2-last { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 12.5px; }
+.prof2-last i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .55; flex: none; }
+.prof2-tools { flex: none; display: flex; align-items: center; gap: 2px; padding-top: 2px; }
+
+/* The heart: one shape, one number, and no ceremony. Rose when it is on,
+   quiet grey when it is not, and the count sits beside it as plain text. */
+.prof2-like {
+  display: inline-flex; align-items: center; gap: 7px;
+  border: 0; background: none; padding: 6px 8px; border-radius: 10px;
+  color: var(--text-3); font: inherit; cursor: pointer;
+  transition: color .16s ease, background .16s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.prof2-like:hover { color: #e11d48; background: var(--hover); }
+.prof2-like:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent); }
+.prof2-like .heart-svg { width: 22px; height: 22px; display: block; }
+.prof2-like .heart-svg path { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; transition: fill .16s ease; }
 .prof2-like.on { color: #e11d48; }
-.prof2-like.on .heart-svg path { fill: currentColor; stroke: none; }
-.prof2-like.pop .heart-svg { animation: heartPop .34s cubic-bezier(.2,.8,.25,1); }
-/* The count is a footnote to the heart, not a headline: small, quiet, and not
-   drawn at all when nobody has liked the profile yet. */
-.prof2-like b { color: var(--text-3); font-size: 12px; font-weight: 700; margin-left: 1px; }
+.prof2-like.on .heart-svg path { fill: currentColor; stroke: currentColor; }
+.prof2-like b { color: var(--text); font-size: 14px; font-weight: 700; line-height: 1; letter-spacing: -0.01em; }
 .prof2-like b[hidden] { display: none; }
+.prof2-like.pop .heart-svg { animation: heartPop .28s cubic-bezier(.22, .8, .25, 1); }
 .prof2-edit {
-  flex: none; width: 34px; height: 34px; border: 0; border-radius: 9px;
+  flex: none; width: 32px; height: 32px; border: 0; border-radius: 9px;
   background: none; color: var(--text-3); cursor: pointer; display: grid; place-items: center;
+  transition: background .15s ease, color .15s ease;
 }
 .prof2-edit:hover { background: var(--hover); color: var(--text); }
 .prof2-edit svg { width: 16px; height: 16px; }
-.prof2 .prof-links { gap: 8px; margin-top: 1px; }
-.prof2 .prof-link { width: 36px; height: 36px; border-radius: 10px; background: var(--panel); color: var(--text-3); border: 1px solid var(--line); box-shadow: var(--shadow-sm); transition: transform .15s, border-color .15s, color .15s; }
-.prof2 .prof-link:hover { transform: translateY(-2px); border-color: var(--line-2); }
+
+/* Circles, not squares: the four ways to reach somebody, in their own colours. */
+.prof2 .prof-links { gap: 11px; margin-top: 1px; }
+.prof2 .prof-link {
+  width: 42px; height: 42px; border-radius: 50%;
+  background: var(--panel); color: var(--text-3);
+  border: 1px solid var(--line-2); box-shadow: none;
+  transition: transform .16s ease, border-color .16s ease, color .16s ease, background .16s ease;
+}
+.prof2 .prof-link:hover { transform: translateY(-2px); border-color: var(--text-3); }
 .prof2 .prof-link.wa { color: #25d366; }
 .prof2 .prof-link.ig { color: #e1306c; }
 .prof2 .prof-link.li { color: #0a66c2; }
 .prof2 .prof-link.teams { color: #5059c9; }
 .prof2 .prof-link.mail { color: var(--text-2); }
-.prof2 .prof-link svg { width: 20px; height: 20px; }
-.prof2 .prof-rows { gap: 6px; background: none; border: 0; border-radius: 0; overflow: visible; }
-/* Two columns: five single rows were tall enough to push the buttons off the
-   bottom of a laptop screen, which is the one thing a card must never do. */
-.prof2 .prof2-fields { grid-template-columns: 1fr 1fr; }
-.prof2 .prof-row { background: var(--surface-2); border-radius: 10px; padding: 8px 12px; gap: 10px; }
-.prof2 .prof-row.is-wide { grid-column: 1 / -1; }
-.prof2 .prof-row span { font-size: 10px; }
-.prof2 .prof-row b { font-size: 12.5px; }
-.prof2-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.prof2-actions .btn { font-size: 12px; padding: 7px 12px; }
-.prof2-note { margin: 0; font-size: 11px; color: var(--text-3); line-height: 1.45; }
-@media (max-width: 420px) {
-  .prof2 .prof2-fields { grid-template-columns: 1fr; }
-  .prof2 .prof-row.is-wide { grid-column: auto; }
+.prof2 .prof-link svg { width: 19px; height: 19px; }
+
+/* One strip per fact: label left in small caps, value right, both on the
+   same line. The whole card fits a laptop screen without a scrollbar. */
+.prof2 .prof-rows { gap: 7px; background: none; border: 0; border-radius: 0; overflow: visible; display: grid; }
+.prof2 .prof2-fields { grid-template-columns: 1fr; }
+.prof2 .prof-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  background: var(--surface-2); border: 1px solid transparent;
+  border-radius: 10px; padding: 10px 14px; min-height: 40px;
 }
-.prof2 .prof-row span { font-size: 10.5px; font-weight: 700; letter-spacing: .09em; }
-.prof2 .prof-row b { font-size: 13.5px; font-weight: 650; }
-.prof2-actions { display: flex; gap: 10px; flex-wrap: wrap; padding-top: 14px; border-top: 1px solid var(--line); margin-top: 2px; }
-.prof2-actions .btn { padding: 10px 18px; min-width: 0; flex: 0 0 auto; }
+.prof2 .prof-row span {
+  font-size: 10.5px; font-weight: 700; letter-spacing: .09em;
+  text-transform: uppercase; color: var(--text-3); flex: none;
+}
+.prof2 .prof-row b { font-size: 13px; font-weight: 650; text-align: right; overflow-wrap: anywhere; }
+.prof2 .prof-row b.muted { color: var(--text-3); font-weight: 550; }
+.prof2-actions {
+  display: flex; gap: 10px; flex-wrap: wrap;
+  padding-top: 15px; margin-top: 1px; border-top: 1px solid var(--line);
+}
+.prof2-actions .btn { padding: 9px 16px; font-size: 12.5px; font-weight: 600; }
 .prof2-actions .btn.delete { background: #8f1d2c; border-color: #8f1d2c; color: #fff; }
-.prof2-actions .btn.delete:hover { background: #8f1d2c; filter: brightness(1.08); }
+.prof2-actions .btn.delete:hover { background: #a1222f; border-color: #a1222f; }
 .prof2-note { margin: 0; color: var(--text-3); font-size: 11.5px; line-height: 1.55; }
-.heart-fly {
-  position: absolute; z-index: 6; pointer-events: none; color: #e11d48;
-  animation: heartFly var(--dur, 1s) ease-out forwards;
+@keyframes heartPop {
+  0% { transform: scale(.8); }
+  55% { transform: scale(1.18); }
+  100% { transform: scale(1); }
 }
-@keyframes heartPop { 0% { transform: scale(.7); } 55% { transform: scale(1.25); } 100% { transform: scale(1); } }
-@keyframes heartFly {
-  0% { opacity: 0; transform: translate(0, 0) scale(.55) rotate(-8deg); }
-  15% { opacity: 1; }
-  100% { opacity: 0; transform: translate(var(--dx, 0), -96px) scale(1.15) rotate(8deg); }
+@media (max-width: 420px) {
+  .prof2-ava .avatar, .prof2-ava img.avatar { width: 54px; height: 54px; font-size: 20px; }
+  .prof2 .prof-row { padding: 9px 12px; }
+  .prof2 .prof-row b { font-size: 12.5px; }
+  .prof2-actions .btn { flex: 1 1 auto; justify-content: center; }
 }
+
 @media (max-width: 620px) {
-  .prof2 .prof-row { flex-direction: column; gap: 3px; }
-  .prof2 .prof-row b { text-align: left; }
-  .prof2-actions .btn { flex: 1 1 100%; }
+  .prof2-actions .btn { flex: 1 1 100%; justify-content: center; }
 }
 @media (max-width: 620px) {
   .people-grid { grid-template-columns: 1fr; }
