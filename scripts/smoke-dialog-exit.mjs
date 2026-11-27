@@ -123,6 +123,26 @@ async function main() {
   await wait(30);
   ok(modalHost.classList.contains('open'), 'clicking a field does not close it');
 
+  // Keyboard: the dialog takes focus itself, and Tab cannot walk out of it into
+  // the page behind — the panel is a dialog, not a layer of sticky notes.
+  const field = form.querySelector('input[name="customer"]');
+  ok(d.activeElement === field || d.activeElement === form.querySelector('button'),
+    'the dialog puts focus on its first control', (d.activeElement && d.activeElement.tagName) || 'none');
+  const tab = (shift) => {
+    const ev = new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true, shiftKey: !!shift });
+    form.dispatchEvent(ev);
+  };
+  const buttons = [...form.querySelectorAll('button')];
+  const lastBtn = buttons[buttons.length - 1];
+  lastBtn.focus();
+  tab(false);
+  ok(form.contains(d.activeElement), 'Tab on the last control stays inside the dialog',
+    d.activeElement ? d.activeElement.tagName : 'left the panel');
+  form.querySelector('button, input').focus();
+  tab(true);
+  ok(form.contains(d.activeElement), 'and Shift-Tab on the first one does too',
+    d.activeElement ? d.activeElement.tagName : 'left the panel');
+
   const save = form.querySelector('button[type=submit]');
   click(window, save);
   await wait(30);

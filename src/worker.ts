@@ -126,6 +126,7 @@ import {
   getNotificationStatus,
   listEvents,
   listEventEntities,
+  listEventActors,
   listNotifications,
   listStageRows,
   listStakeholders,
@@ -1415,6 +1416,9 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
   const label = STAGE_META.find((m) => m.key === stage)?.actual || stage;
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, d ? 'stage_done' : 'stage_reopen',
     d ? `${label} - ${d}` : `${label} cleared`);
+  // Ticking a step hands the order on; the next department hears about it here
+  // rather than when it is already late.
+  if (d) await handoffAlert(c.env.DB, id, u).catch(() => {});
 
   return c.json({ ok: true, ...await receipt(c) });
 });
@@ -4040,6 +4044,12 @@ app.get('/api/presence', async (c) => {
 });
 
 // ---------------------------------------------------------------- activity
+/** A `YYYY-MM-DD` query value, or nothing — a half-typed date must not filter. */
+function dayOrUndefined(v: string | undefined): string | undefined {
+  const d = String(v || '').trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : undefined;
+}
+
 app.get('/api/activity', async (c) => {
   const u: User = c.get('user');
   if (!canSeeActivity(u)) {
@@ -4053,11 +4063,14 @@ app.get('/api/activity', async (c) => {
     entity: c.req.query('entity') || undefined,
     actor: c.req.query('actor') || undefined,
     q: c.req.query('q') || undefined,
+    from: dayOrUndefined(c.req.query('from')),
+    to: dayOrUndefined(c.req.query('to')),
     before: Number(c.req.query('before')) || undefined,
   });
   return c.json({
     activity: events,
     entities: await listEventEntities(c.env.DB),
+    actors: await listEventActors(c.env.DB),
     nextBefore: events.length ? (events[events.length - 1] as any).id : null,
   });
 });
@@ -4169,7 +4182,10 @@ async function nextDeptForOrder(db: D1Database, orderId: string): Promise<string
   const order = await db.prepare('SELECT * FROM orders WHERE id = ?').bind(orderId).first<any>();
   if (!order) return null;
   const settings = await getSettings(db);
-  const stageRows = await db.prepare('SELECT stage, actual_date, planned_date FROM order_stages WHERE order_id = ?').bind(orderId).all<any>();
+  // `order_id` is not decoration: enrich() keys every actual date by it, so a
+  // query without it produces an order that looks like nothing has been done —
+  // every file then points at department one, whoever the order really waits on.
+  const stageRows = await db.prepare('SELECT order_id, stage, actual_date, planned_date FROM order_stages WHERE order_id = ?').bind(orderId).all<any>();
   const enriched = enrich([scrubOrderDates(order)], stageRows.results as any[], [], settings, {}, todayISO())[0];
   const meta = STAGE_META.find((m) => m.no === enriched.live.stageNo && !(enriched.a || {})[m.key]);
   return meta ? meta.dept : null;
@@ -4184,6 +4200,50 @@ async function nextDeptForOrder(db: D1Database, orderId: string): Promise<string
  * person — so they are read as that, not left on a badge nobody can clear.
  */
 const AWAITING_VERIFY = new Set(['uploaded', 'verified', 'details_pending', 'check_failed', 'rejected']);
+
+/**
+ * "It is your turn now."
+ *
+ * The bell used to learn about a stage only once it went late. A handoff is the
+ * opposite fact, and the more useful one: the moment a step is ticked, the next
+ * department can start, and the person it lands on should not have to find that
+ * out by opening the dashboard. The alert goes to the person the next step is
+ * assigned to, or else to that department — never to the person who just
+ * ticked it, and never to nobody.
+ *
+ * Deliberately quiet: one alert per person per order per step per day (the
+ * alerts table's key), and nothing at all when every step is done.
+ */
+async function handoffAlert(db: D1Database, orderId: string, by: User) {
+  const order = await db.prepare('SELECT * FROM orders WHERE id = ?').bind(orderId).first<any>();
+  if (!order) return;
+  const settings = await getSettings(db);
+  const stageRows = await db
+    .prepare('SELECT order_id, stage, actual_date, assigned_sub, assigned_name FROM order_stages WHERE order_id = ?')
+    .bind(orderId)
+    .all<any>();
+  const enriched = enrich([scrubOrderDates(order)], stageRows.results as any[], [], settings, {}, todayISO())[0];
+  if (!enriched || enriched.live.rag === 'CLOSED') return;
+  const next = STAGE_META.find((m) => m.no === enriched.live.stageNo && !(enriched.a || {})[m.key]);
+  if (!next) return;
+  const here = (stageRows.results || []).find((r) => r.stage === next.key);
+  const people = await listUsers(db);
+  const targets = here?.assigned_sub
+    ? people.filter((p) => p.sub === here.assigned_sub)
+    : people.filter((p) => p.active && sameDept(next.dept, departmentOf(p)));
+  const who = by.name || by.email || 'a team member';
+  for (const t of targets) {
+    if (t.sub === by.sub) continue;
+    await raiseAlert(db, {
+      sub: t.sub,
+      orderId,
+      kind: 'handoff',
+      stage: next.key,
+      title: `${next.dept} is next: ${next.actual}`,
+      body: `${order.customer || orderId} · ${orderId} — ${who} finished the step before, so this one is live now.`,
+    });
+  }
+}
 
 /**
  * Tell the browser, per file, whether *this* person is the one who calls it.
@@ -4521,8 +4581,21 @@ app.post('/api/attachments/:id/review', async (c) => {
     verdict === 'approved'
       ? `${row.filename} verified by ${who}`
       : `${row.filename} sent back by ${who}${note ? ' — ' + note : ''}`);
+  // A file that was sent back has to reach the person who sent it. The reason
+  // used to live only on the row in the order drawer, so the uploader found out
+  // by going back to look — or did not, and waited.
+  if (verdict === 'rejected' && row.uploaded_by && row.uploaded_by !== u.sub) {
+    await raiseAlert(c.env.DB, {
+      sub: row.uploaded_by,
+      orderId: row.order_id,
+      kind: 'file_sent_back',
+      title: `Sent back: ${row.filename}`,
+      body: `${who} sent it back${note ? ' — ' + note : ''}. Upload the right file on ${row.order_id || 'the order'}.`,
+    }).catch(() => {});
+  }
   // Verifying a drawing is the approval; the stage follows it, once.
   const stage = verdict === 'approved' ? await tickDrawingApproval(c.env.DB, row, u) : null;
+  if (stage && row.order_id) await handoffAlert(c.env.DB, row.order_id, u).catch(() => {});
   const rows = await listAttachments(c.env.DB, row.order_id ? { orderId: row.order_id } : { customerId: row.customer_id || '' });
   return c.json({
     ok: true,

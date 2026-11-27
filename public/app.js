@@ -835,17 +835,25 @@ const S = {
   d: null, view: 'dashboard', q: '', status: 'all', rag: 'all', stage: 'all', open: null,
   // The audit trail is fetched on demand because it is searchable/paged, and
   // the devices screen likewise: neither belongs in the 20s snapshot.
-  activity: { rows: null, entities: [], entity: 'all', q: '', loading: false },
+  // `actor` / `from` / `to` are the two questions a mistake asks: whose change was
+  // it, and was it on the day I think it was.
+  activity: { rows: null, entities: [], actors: [], entity: 'all', actor: '', from: '', to: '', q: '', loading: false },
   sessions: { rows: null, scope: 'own', loading: false, live: null, liveAt: 0 },
   customers: { rows: null, missing: [], q: '', loading: false },
   notes: { orderId: null, rows: null, loading: false },
   // Bulk selection on the orders table.
   picked: new Set(),
+  // "Who does what next" answers two questions with one list: what the plant has
+  // to do, and what *I* have to do. The scope is the switch between them.
+  todayScope: 'all',
   analytics: { data: null, loading: false },
-  files: { orderId: null, rows: null, loading: false, maxBytes: 10 * 1024 * 1024, archive: 'd1', fallbackMaxBytes: 5 * 1024 * 1024 },
+  files: { orderId: null, rows: null, loading: false, maxBytes: 10 * 1024 * 1024, archive: 'd1' },
   // Access control is edited one role, then one person, at a time; `draft`
   // holds unsaved ticks so a repaint cannot quietly undo them.
   accessUI: { role: '', sub: '', draft: null },
+  // Which Settings tab is open. Kept in the session so a repaint (a save, a live
+  // update) does not throw the person back to the first tab.
+  settingsTab: 'planning',
   // The profile dialog's pending picture: undefined = leave it alone,
   // null = remove it, a data URL = the new one. The upload waits for Save.
   photoDraft: undefined,
@@ -864,7 +872,7 @@ const VIEWS = {
   dispatch: { title: 'Dispatch log', sub: 'Batches, vehicles, invoices and e-way bills', icon: 'truck' },
   capacity: { title: 'Capacity plan', sub: 'Working-day load against plant capacity', icon: 'chart' },
   users: { title: 'Users & roles', sub: 'Who can see what, and who can change it', icon: 'users' },
-  settings: { title: 'Settings', sub: 'Advanced backend settings — planning, access control, alerts and teams', icon: 'gear' },
+  settings: { title: 'Settings', sub: 'Planning numbers, the team, and how the mail goes out', icon: 'gear' },
   activity: { title: 'Activity', sub: 'Every change, who made it and when', icon: 'clock' },
   sessions: { title: 'Sessions & devices', sub: 'Where this workspace is signed in, and how to sign it out', icon: 'shield' },
   customers: { title: 'Customers', sub: 'The customer master behind every order', icon: 'building' },
@@ -1862,19 +1870,43 @@ function ragBadge(rag) {
  * stuck on, whose desk it is on, and how long is left. Sorted with the most
  * overdue first, because that is the order people actually work in.
  */
+const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+
 function todayBoard() {
-  const rows = (S.d.orders || [])
+  const me = S.d.me || {};
+  const mine = S.todayScope === 'mine';
+  const everyone = (S.d.orders || [])
     .filter((o) => o.live.rag !== 'CLOSED')
     .map((o) => {
-      const stageKey = S.d.meta.stages.find((m) => m.key !== 'ps' && !(o.a || {})[m.key])?.key;
-      const asg = (o.asg || {})[stageKey] || {};
+      const meta = S.d.meta.stages.find((m) => m.key !== 'ps' && !(o.a || {})[m.key]);
+      const asg = (o.asg || {})[meta?.key] || {};
       const d = o.live.daysLeft;
-      return { o, stageKey, who: asg.name || '', d };
+      // "Mine" is two things: the step whose name is on me, and the step that
+      // belongs to my department — which is what a person means by "my work".
+      const isMine = (asg.name && same(asg.name, me.name)) || (meta && same(meta.dept, me.dept));
+      return { o, stageKey: meta?.key, who: asg.name || '', d, isMine: !!isMine };
     })
     .sort((a, b) => (a.d ?? 9999) - (b.d ?? 9999));
+  const rows = mine ? everyone.filter((r) => r.isMine) : everyone;
 
-  if (!rows.length) {
+  const scopeSwitch = `<span class="scope-switch">
+      <button type="button" class="scope-btn${mine ? '' : ' on'}" data-act="today-scope" data-scope="all">Everyone</button>
+      <button type="button" class="scope-btn${mine ? ' on' : ''}" data-act="today-scope" data-scope="mine">Mine</button>
+    </span>`;
+
+  if (!everyone.length) {
     return `<div class="card" style="margin-top:14px"><div class="empty">Nothing is live right now. A new order will show up here with its first step and deadline.</div></div>`;
+  }
+  if (!rows.length) {
+    return `<div class="card" style="margin-top:14px">
+      <div class="card-head">
+        <div class="lead"><span class="head-ico grey">${icon('clock')}</span>
+          <div><p class="h-eyebrow">Today</p><h3>Who does what next</h3></div></div>
+        ${scopeSwitch}
+      </div>
+      <div class="empty">Nothing of yours is next — the ${everyone.length} live step${everyone.length === 1 ? '' : 's'} below belong${everyone.length === 1 ? 's' : ''} to other departments.
+        <button type="button" class="btn ghost small" data-act="today-scope" data-scope="all" style="margin-top:10px">Show everyone</button></div>
+    </div>`;
   }
 
   return `<div class="card flush" style="margin-top:14px">
@@ -1883,7 +1915,10 @@ function todayBoard() {
         <span class="head-ico grey">${icon('clock')}</span>
         <div><p class="h-eyebrow">Today</p><h3>Who does what next</h3></div>
       </div>
-      <span class="hint">${rows.filter((r) => (r.d ?? 0) < 0).length} late · ${rows.filter((r) => r.d === 0).length} due today</span>
+      <div class="inline">
+        <span class="hint">${rows.filter((r) => (r.d ?? 0) < 0).length} late · ${rows.filter((r) => r.d === 0).length} due today</span>
+        ${scopeSwitch}
+      </div>
     </div>
     <div class="today-list">
       ${rows.slice(0, 8).map(({ o, stageKey, who, d }) => {
@@ -2347,7 +2382,6 @@ async function loadAttachments(orderId) {
     S.files.rows = res.attachments || [];
     S.files.maxBytes = res.maxBytes || S.files.maxBytes;
     S.files.archive = res.archive || 'd1';
-    S.files.fallbackMaxBytes = res.fallbackMaxBytes || S.files.fallbackMaxBytes;
   } catch {
     S.files.orderId = orderId;
     S.files.rows = [];
@@ -4883,20 +4917,6 @@ function myPasswordModal() {
 }
 
 /**
- * "27 Nov 26, 12:10" — a moment, for a profile row.
- *
- * Stored timestamps are UTC ISO strings and every other screen shows them as
- * they are, so this does the same; it only reads better than a T and a Z.
- */
-function stamp(v) {
-  if (!v) return '';
-  const s = String(v);
-  const day = fmt(s.slice(0, 10));
-  const time = s.length > 11 ? s.slice(11, 16) : '';
-  return time ? `${day}, ${time}` : day;
-}
-
-/**
  * The longer stamp the profile card uses: "Nov 27, 2026, 12:10 PM".
  *
  * Timestamps are stored as UTC ISO strings. The card shows them in the
@@ -4909,14 +4929,13 @@ function stampLong(v) {
   const raw = String(v);
   const iso = /[zZ]|[+-]\d\d:?\d\d$/.test(raw) ? raw : raw + 'Z';
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return stamp(v);
+  if (Number.isNaN(d.getTime())) return String(v).slice(0, 10);
   return d.toLocaleString('en-US', {
     month: 'short', day: '2-digit', year: 'numeric',
     hour: '2-digit', minute: '2-digit', hour12: true,
   });
 }
 
-/** The social half of a profile: only the links this person actually has. */
 /**
  * Links to a person, built from what the card knows.
  *
@@ -4961,15 +4980,6 @@ function personLinks(u) {
   return out.length ? `<div class="prof-links">${out.join('')}</div>` : '';
 }
 
-/**
- * One person, opened.
- *
- * The card is the answer to "who is this?" — the same details an operator would
- * otherwise collect by asking around: how to reach them, what they do, which
- * department they are in, which role they hold, and when they last signed in.
- * Every line is read-only; the two things that change anything sit at the
- * bottom, and the primary button opens the form that edits the profile.
- */
 /**
  * One person, opened.
  *
@@ -5337,10 +5347,28 @@ function viewSettings() {
   // disabled inputs.
   if (!canEdit && !canAccess && !canPower) return mySettingsPage();
 
+  // Settings used to be one long page: planning numbers, the calendar, the team,
+  // access control, mail, alerts and an outbox, all in one scroll. Most of that is
+  // read once a month, so it is three tabs — and the tab you were on is the tab you
+  // come back to, because the one you actually use should not need hunting.
+  const tab = ['people', 'mail'].includes(S.settingsTab) ? S.settingsTab : 'planning';
+  const TABS = [
+    { id: 'planning', label: 'Planning', icon: 'chart' },
+    { id: 'people', label: 'People', icon: 'users' },
+    { id: 'mail', label: 'Mail & alerts', icon: 'send' },
+  ];
+  const panel = (id, html) => `<div class="set-panel" data-set-panel="${id}"${tab === id ? '' : ' hidden'}>${html}</div>`;
+
   return `
+  <div class="set-tabs" role="tablist" aria-label="Settings">
+    ${TABS.map((t) => `<button type="button" role="tab" aria-selected="${tab === t.id}"
+      class="set-tab${tab === t.id ? ' on' : ''}" data-act="set-tab" data-tab="${t.id}">
+      ${icon(t.icon)}<span>${esc(t.label)}</span></button>`).join('')}
+  </div>
+
+  ${panel('planning', `
   <div class="split">
     <div style="display:grid;gap:14px">
-      ${accountCard()}
       <div class="card">
         <div class="form-grid">
           ${numField('Design & BOM', 'dur_des', s.dur.des, canEdit)}
@@ -5368,9 +5396,19 @@ function viewSettings() {
           ${s.holidays.length ? s.holidays.map((h) => `<span class="tag">${fmt(h)}<button data-act="del-holiday" data-date="${esc(h)}">×</button></span>`).join('') : '<span class="sub-line">No holidays added.</span>'}
         </div>
       </div>
+      ${canEdit ? `<div class="form-actions" style="justify-content:flex-start">
+        <button class="btn primary" data-act="save-settings">Save planning settings</button>
+      </div>` : `<p class="sub-line">Only an admin can change settings.</p>`}
+    </div>
 
-      ${teamSummaryCard(roster)}
+        ${sopCard()}
+  </div>
+  `)}
 
+  ${panel('people', `
+  <div style="display:grid;gap:14px">
+      ${accountCard()}
+            ${teamSummaryCard(roster)}
       ${canPower ? `<div class="card">
         <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('box')}</span><div><p class="h-eyebrow">Data</p><h3>Backup &amp; import</h3></div></div><span class="badge grey">admin only</span></div>
         <div class="inline">
@@ -5379,24 +5417,17 @@ function viewSettings() {
         </div>
         <p class="sub-line" style="margin-top:10px">Export before a bulk import — imports always create new orders. Both write across the whole workspace, so they belong to an admin rather than to whoever may edit the plan.</p>
       </div>` : ''}
-
-      ${canEdit ? `<div class="form-actions" style="justify-content:flex-start">
-        <button class="btn primary" data-act="save-settings">Save planning settings</button>
-      </div>` : `<p class="sub-line">Only an admin can change settings.</p>`}
-    </div>
-
-    ${sopCard()}
   </div>
-
   ${canAccess ? '' : `<div class="note" style="margin-top:14px">
     <strong>Access control is locked.</strong>
   </div>`}
   ${canAccess ? `<div class="card flush access-card" style="margin-top:14px" data-access-card>
     ${accessCardHtml(canEdit, canPower)}
   </div>` : ''}
+  `)}
 
-  ${mailDispatchCard(s, nfy, canEdit, tzNow, channels)}
-
+  ${panel('mail', `
+    ${mailDispatchCard(s, nfy, canEdit, tzNow, channels)}
   <div class="card" style="margin-top:14px">
     <div class="card-head">
       <div class="lead">
@@ -5437,7 +5468,8 @@ function viewSettings() {
       </table>
     </div>
   </div>
-  </div>`;
+  `)}
+  `;
 }
 
 function numField(label, name, value, enabled, step) {
@@ -5454,10 +5486,14 @@ async function loadActivity(append = false) {
   try {
     const before = append && A.rows && A.rows.length ? A.rows[A.rows.length - 1].id : '';
     const qs = new URLSearchParams({ limit: '150', entity: A.entity === 'all' ? '' : A.entity, q: A.q });
+    if (A.actor) qs.set('actor', A.actor);
+    if (A.from) qs.set('from', A.from);
+    if (A.to) qs.set('to', A.to);
     if (before) qs.set('before', String(before));
     const res = await api('/api/activity?' + qs.toString());
     A.rows = append ? [...(A.rows || []), ...(res.activity || [])] : res.activity || [];
     A.entities = res.entities || A.entities;
+    A.actors = res.actors || A.actors;
   } catch (e) {
     toast(e.message || 'Could not load activity', 'err');
     if (!append) A.rows = [];
@@ -5480,6 +5516,7 @@ function viewActivity() {
     return `<div class="empty">Loading activity…</div>`;
   }
   const rows = A.rows || [];
+  const today = new Date().toISOString().slice(0, 10);
   return `<div class="card flush">
     <div class="card-head">
       <div class="lead">
@@ -5497,6 +5534,23 @@ function viewActivity() {
         </select>
       </div>
     </div>
+    <div class="audit-filters">
+      <label class="field compact"><span>Whose change</span>
+        <select id="auditActor">
+          <option value="">Anyone</option>
+          ${(A.actors || []).map((a) => `<option value="${esc(a.sub)}" ${A.actor === a.sub ? 'selected' : ''}>${esc(a.name || a.sub)}</option>`).join('')}
+        </select>
+      </label>
+      <label class="field compact"><span>From</span>
+        <input type="date" id="auditFrom" value="${esc(A.from)}" max="${esc(today)}" />
+      </label>
+      <label class="field compact"><span>To</span>
+        <input type="date" id="auditTo" value="${esc(A.to)}" max="${esc(today)}" />
+      </label>
+      ${A.actor || A.from || A.to || A.q || A.entity !== 'all'
+        ? '<button class="btn ghost small" data-act="audit-clear">Clear filters</button>'
+        : ''}
+    </div>
     <div style="padding:6px 18px 16px">
     ${rows.length ? `<div class="timeline">${rows.map((e) => `
       <div class="tl-row">
@@ -5510,7 +5564,7 @@ function viewActivity() {
       <div class="inline" style="justify-content:center;margin-top:16px">
         <button class="btn ghost small" data-act="audit-more">Load older</button>
       </div>`
-      : `<div class="empty">${A.q || A.entity !== 'all' ? 'Nothing matches that filter.' : 'No activity yet.'}</div>`}
+      : `<div class="empty">${A.q || A.entity !== 'all' || A.actor || A.from || A.to ? 'Nothing matches that filter.' : 'No activity yet.'}</div>`}
     </div>
   </div>`;
 }
@@ -5690,6 +5744,43 @@ function modal(opts) {
       closeModal();
     });
   });
+  // Keyboard: a dialog that opens with focus still on the page behind it is a
+  // dialog a keyboard user has to Tab *into* — and one that lets Tab walk back
+  // out into the page behind it is a trap in the other direction. So the first
+  // real control takes focus, and Tab cycles inside the panel: the close button,
+  // the fields, Cancel and Save, and back to the start.
+  // Everything focusable, preferring what is actually painted: a control behind
+  // a hidden row is not a Tab stop. When nothing reports a layout (an engine or
+  // a test DOM that does not paint), every control counts rather than none.
+  const focusables = () => {
+    const all = $$(
+      'button:not([disabled]), [href], input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      form,
+    );
+    const shown = all.filter((el) => el.offsetParent !== null || typeof el.offsetParent === 'undefined');
+    return shown.length ? shown : all;
+  };
+  const first = focusables()[0];
+  if (first) {
+    try { first.focus({ preventScroll: true }); } catch { /* older engines */ }
+  }
+  form.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Tab') return;
+    const list = focusables();
+    if (!list.length) return;
+    const head = list[0];
+    const tail = list[list.length - 1];
+    // Shift-Tab on the first control wraps to the last, Tab on the last wraps to
+    // the first — the two ends where a browser would otherwise leave the panel.
+    if (ev.shiftKey && (document.activeElement === head || !form.contains(document.activeElement))) {
+      ev.preventDefault();
+      tail.focus();
+    } else if (!ev.shiftKey && document.activeElement === tail) {
+      ev.preventDefault();
+      head.focus();
+    }
+  });
+
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     // A second click while the first is still in flight used to post twice.
@@ -6598,6 +6689,10 @@ const ACTIONS = {
     } catch (e) { toast(e.message, 'err'); }
   },
   'bulk-clear': () => { S.picked.clear(); render(); },
+  'audit-clear': () => {
+    Object.assign(S.activity, { q: '', entity: 'all', actor: '', from: '', to: '' });
+    loadActivity();
+  },
   'audit-more': () => loadActivity(true),
   'sessions-refresh': () => loadSessions(),
   // A row in the live panel: who opened what, on which device, and what they
@@ -6894,6 +6989,15 @@ const ACTIONS = {
       toast(`${res.orders} overdue order(s) · ${res.alerts} alert(s) queued`, res.alerts ? 'ok' : 'err');
     } catch (e) { toast(e.message, 'err'); el.disabled = false; }
   },
+  'set-tab': (el) => {
+    const tab = el.dataset.tab;
+    if (!tab || tab === S.settingsTab) return;
+    S.settingsTab = tab;
+    render();
+    // The bar stays where it was instead of jumping under the pointer.
+    const again = document.querySelector(`.set-tab[data-tab="${tab}"]`);
+    if (again) again.focus({ preventScroll: true });
+  },
   'save-settings': async () => {
     const dur = {};
     $$('[data-set^="dur_"]').forEach((i) => { dur[i.dataset.set.slice(4)] = Number(i.value); });
@@ -7120,6 +7224,12 @@ const ACTIONS = {
       const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, holidays });
       apply(res); render(); toast('Holiday removed', 'ok');
     } catch (e) { toast(e.message, 'err'); }
+  },
+  'today-scope': (el) => {
+    const scope = el.dataset.scope === 'mine' ? 'mine' : 'all';
+    if (scope === S.todayScope) return;
+    S.todayScope = scope;
+    render();
   },
   'open-stage': (el) => {
     S.stage = el.dataset.stage;
@@ -7541,6 +7651,19 @@ document.addEventListener('change', async (ev) => {
   }
   if (ev.target.id === 'auditEntity') {
     S.activity.entity = ev.target.value;
+    loadActivity();
+    return;
+  }
+  if (ev.target.id === 'auditActor') {
+    S.activity.actor = ev.target.value;
+    loadActivity();
+    return;
+  }
+  if (ev.target.id === 'auditFrom' || ev.target.id === 'auditTo') {
+    // Two boxes, one range: picking only "to" would otherwise mean "before that
+    // day", which is not what a person means when they fill one of them.
+    S.activity.from = document.getElementById('auditFrom')?.value || '';
+    S.activity.to = document.getElementById('auditTo')?.value || '';
     loadActivity();
     return;
   }
