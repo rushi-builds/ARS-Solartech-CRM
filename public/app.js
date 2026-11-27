@@ -867,7 +867,7 @@ const S = {
   activity: { rows: null, entities: [], actors: [], entity: 'all', actor: '', from: '', to: '', q: '', loading: false },
   sessions: { rows: null, scope: 'own', loading: false, live: null, liveAt: 0 },
   customers: { rows: null, missing: [], q: '', loading: false },
-  notes: { orderId: null, rows: null, loading: false },
+  notes: { orderId: null, rows: null, loading: false, verdict: null },
   // Bulk selection on the orders table.
   picked: new Set(),
   // "Who does what next" answers two questions with one list: what the plant has
@@ -2971,6 +2971,8 @@ function openDrawer(id, silent) {
   if (S.qc.orderId && S.qc.orderId !== id) {
     S.qc = { orderId: null, items: [], photos: [], canCheck: false, loading: false };
   }
+  // A verdict picked on one order must not follow you to the next one.
+  if (S.notes.orderId && S.notes.orderId !== id) S.notes.verdict = null;
 
   const html = `
   <div class="drawer-backdrop" data-drawer-close></div>
@@ -3000,8 +3002,23 @@ function openDrawer(id, silent) {
       </div>
       <div class="note-compose">
         ${avatarFor(S.d.me || {}, 'avatar')}
-        <textarea data-note-input="${esc(o.id)}" rows="2" placeholder="Add a note for the team — a phone call, a delay reason, a decision…"></textarea>
-        <button class="btn primary small" data-act="add-note" data-id="${esc(o.id)}">Post</button>
+        <div class="note-in">
+          <textarea data-note-input="${esc(o.id)}" rows="1"
+            placeholder="Add an entry — a call, a delay reason, something you checked…"></textarea>
+          <div class="note-tools">
+            <span class="note-tools-lab">Verdict</span>
+            ${['pass', 'fail', 'review'].map((v) => {
+              const on = S.notes.orderId === o.id && S.notes.verdict === v;
+              return `
+              <button type="button" class="v-chip v-${v}${on ? ' is-on' : ''}" data-act="note-verdict"
+                data-id="${esc(o.id)}" data-v="${v}" aria-pressed="${on ? 'true' : 'false'}"
+                title="${v === 'review' ? 'Read it, not settled yet' : v === 'pass' ? 'It is right' : 'It is wrong'}">
+                ${VERDICT_LABEL[v]}
+              </button>`;
+            }).join('')}
+            <button class="btn primary small" data-act="add-note" data-id="${esc(o.id)}">Add entry</button>
+          </div>
+        </div>
       </div>
       <div data-notes="${esc(o.id)}">${notesHtml(o.id)}</div>
     </div>
@@ -3135,6 +3152,8 @@ function openDrawer(id, silent) {
   });
 }
 
+const VERDICT_LABEL = { pass: 'Pass', fail: 'Fail', review: 'Under review' };
+
 function notesHtml(orderId) {
   if (S.notes.orderId !== orderId) {
     if (!S.notes.loading) loadNotes(orderId);
@@ -3144,22 +3163,47 @@ function notesHtml(orderId) {
   if (!rows.length) {
     return `<div class="empty" style="padding:22px 12px">
       <div class="empty-ico">${icon('note')}</div>
-      <div>Nothing said yet — the first note starts the thread.</div>
+      <div>Nothing yet. The first entry starts the record.</div>
     </div>`;
   }
-  return `<div class="note-list">${rows.map((n) => `
-    <div class="note-card">
+  // A flat ledger rather than a stack of cards: a card per line gave eight
+  // notes eight borders, which is the "filler" look this replaced. One quieter
+  // surface, a rule between entries, and the verdict — when there is one — is
+  // the loudest thing in the row, because that is what somebody came to read.
+  return `<div class="note-list">${rows.map((n) => {
+    const v = n.verdict && VERDICT_LABEL[n.verdict] ? n.verdict : null;
+    return `
+    <div class="note-row${v ? ' has-verdict' : ''}">
       <span class="note-ava">${esc(initials(n.author_name, ''))}</span>
       <div class="note-body">
         <div class="note-head">
           <b>${esc(n.author_name || 'Someone')}</b>
           <span title="${esc(String(n.created_at).slice(0, 16).replace('T', ' '))}">${esc(relTime(n.created_at))}</span>
           ${n.kind === 'update' ? '<span class="note-kind">update</span>' : ''}
+          ${v ? `<span class="v-badge v-${v}">${VERDICT_LABEL[v]}</span>` : ''}
         </div>
         <p>${esc(n.body)}</p>
       </div>
       ${cap('delete') ? `<button class="note-x" data-act="del-note" data-id="${esc(n.order_id)}" data-note="${esc(n.id)}" title="Delete this note" aria-label="Delete note">×</button>` : ''}
-    </div>`).join('')}</div>`;
+    </div>`;
+  }).join('')}</div>`;
+}
+
+/**
+ * Which verdict chip is chosen right now.
+ *
+ * The choice lives in state rather than in the DOM because the card is repainted
+ * whenever anything else on the page changes, and a half-typed entry that loses
+ * its verdict has to go back and pick again. Repainting only the chips keeps the
+ * text in the box.
+ */
+function paintNoteChalk(orderId, verdict) {
+  const card = document.querySelector(`[data-notes="${orderId}"]`)?.closest('.card') || document;
+  card.querySelectorAll('[data-act="note-verdict"]').forEach((b) => {
+    const on = b.dataset.v === verdict;
+    b.classList.toggle('is-on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
 }
 
 async function loadNotes(orderId) {
@@ -4274,6 +4318,11 @@ function viewAnalytics() {
  */
 function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
   const dis = canEdit ? '' : 'disabled';
+  // The master switch owns the three below it. While it is off they are shown
+  // off and cannot be switched: a lit switch under "System Paused" is a control
+  // that lies, and one switch governing the section is the whole point.
+  const mailOn = !!nfy.email;
+  const kidsDis = mailOn ? dis : 'disabled';
   const days = Array.isArray(nfy.digestDays) && nfy.digestDays.length === 7
     ? nfy.digestDays
     : [false, true, true, true, true, true, true];
@@ -4382,50 +4431,38 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
         <div class="mail-sect-head"><b>What goes out</b><span class="hint">each switch is one kind of mail</span></div>
         <div class="mail-features">
           <div class="mail-feature">
-            <label class="switch small"><input type="checkbox" data-notify="digest" ${nfy.digest ? 'checked' : ''} ${dis} />
+            <label class="switch small"><input type="checkbox" data-notify="digest" ${mailOn && nfy.digest ? 'checked' : ''} ${kidsDis} />
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
               <b>Daily Morning Briefing</b>
               <p>Your tasks and your board, every morning.</p>
             </div>
-            <span class="pill-time" data-digest-time>${esc(timeValue)}</span>
+            <span class="pill-time${mailOn ? '' : ' is-off'}" data-digest-time>${esc(timeValue)}</span>
           </div>
 
           <div class="mail-feature">
-            <label class="switch small"><input type="checkbox" data-notify="urgent" ${nfy.urgent ? 'checked' : ''} ${dis} />
+            <label class="switch small"><input type="checkbox" data-notify="urgent" ${mailOn && nfy.urgent ? 'checked' : ''} ${kidsDis} />
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
               <b>AI Smart Slip &amp; Escalation Routing</b>
               <p>A late stage is mailed to its team and to the person on it.</p>
             </div>
-            <span class="pill-ai">${nfy.urgent ? 'AI Enabled' : 'Off'}</span>
+            <span class="pill-ai">${mailOn && nfy.urgent ? 'AI Enabled' : 'Off'}</span>
           </div>
 
           <label class="mail-feature">
-            <label class="switch small"><input type="checkbox" data-notify="digestOnlyWithWork" ${nfy.digestOnlyWithWork !== false ? 'checked' : ''} ${dis} />
+            <label class="switch small"><input type="checkbox" data-notify="digestOnlyWithWork" ${mailOn && nfy.digestOnlyWithWork !== false ? 'checked' : ''} ${kidsDis} />
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
               <b>Skip people who have nothing to read</b>
               <p>Nothing of their own and nothing waiting in their department — no mail that morning.</p>
             </div>
-            <span class="pill-time">${nfy.digestOnlyWithWork !== false ? 'Quiet' : 'Everyone'}</span>
+            <span class="pill-time${mailOn ? '' : ' is-off'}">${mailOn && nfy.digestOnlyWithWork !== false ? 'Quiet' : 'Everyone'}</span>
           </label>
 
         </div>
       </section>
 
-      <section class="mail-sect">
-        <div class="mail-sect-head">
-          <b><span class="ok-tick">✓</span> Sending addresses</b>
-          <span class="hint">fixed, on the verified domain</span>
-        </div>
-        <div class="addr-grid">
-          <div class="addr"><span class="addr-k">Briefing</span><span class="addr-v">${esc(fromAddr)}</span></div>
-          <div class="addr"><span class="addr-k">Alerts</span><span class="addr-v">${esc(alertAddr)}</span></div>
-          <div class="addr"><span class="addr-k">Reply-To</span><span class="addr-v">${esc(replyAddr)}</span></div>
-        </div>
-        <p class="sub-line" style="margin-top:9px;font-size:11.5px">Every mail carries the Reply-To, so a reply never bounces.</p>
-      </section>
     </div>
 
     <details class="mail-people">
@@ -4495,6 +4532,12 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
         : ''}
       </div>
     </details>
+
+      <p class="mail-addr-note">
+        <span class="ok-tick">✓</span> Verified domain — briefing <b>${esc(fromAddr)}</b>,
+        alerts <b>${esc(alertAddr)}</b>, replies to <b>${esc(replyAddr)}</b>.
+        Every mail carries the Reply-To, so a reply never bounces.
+      </p>
 
     <div class="mail-foot">
       <button type="button" class="link-btn" data-act="mail-logs">View Dispatch Logs →</button>
@@ -4891,6 +4934,39 @@ function mailNotifyFromDom() {
 const MAIL_TOGGLES = ['email', 'digest', 'urgent', 'digestOnlyWithWork'];
 
 /**
+ * The switches a master switch owns.
+ *
+ * "System Paused" with "Daily Morning Briefing" still lit is the one state this
+ * card must never show: an operator reads the lit switch, not the pill. So the
+ * master write carries its dependents with it — off takes them all off, on puts
+ * them back on — and the small switches still work individually while it is on,
+ * with one exception in the other direction: turning every kind off turns the
+ * system off, because that is what it now is.
+ */
+const MAIL_CHILDREN = ['digest', 'urgent', 'digestOnlyWithWork'];
+
+/** Paint the switches from a value, before the request lands. */
+function paintMailSwitches(on) {
+  for (const key of MAIL_CHILDREN) {
+    const box = document.querySelector(`[data-notify="${key}"]`);
+    if (box) box.checked = on;
+  }
+  const pill = document.querySelector('.pill-ai');
+  const urgent = document.querySelector('[data-notify="urgent"]');
+  if (pill && urgent) pill.textContent = urgent.checked ? 'AI Enabled' : 'Off';
+  const digestPill = document.querySelector('[data-digest-time]');
+  if (digestPill) digestPill.classList.toggle('is-off', !on);
+}
+
+function paintMailStatus(on) {
+  const pill = document.querySelector('[data-mail-status]');
+  if (!pill) return;
+  pill.classList.toggle('on', on);
+  pill.classList.toggle('off', !on);
+  pill.innerHTML = `<span class="dot"></span>${on ? 'System Active' : 'System Paused'}`;
+}
+
+/**
  * A single person switched on or off.
  *
  * Same argument as the master switches: it is a switch, it is three screens away
@@ -4943,13 +5019,43 @@ function mailToggleMessage(key, on) {
 async function saveMailToggle(key, on) {
   if (!S.d || !S.d.settings) return;
   const before = { ...S.d.settings.notify };
-  const notify = { ...mailNotifyFromDom(), [key]: on };
-  S.d.settings.notify = { ...before, [key]: on };
+  // The master carries its children; a child that is switched off while it is
+  // the last one standing switches the master off.
+  const fromDom = mailNotifyFromDom();
+  const notify = { ...fromDom, [key]: on };
+  let cascade = null;
+  if (key === 'email') {
+    // The master is the section: off takes every kind with it, on gives them
+    // all back. One write, so the four switches can never be half-saved.
+    cascade = on;
+    for (const child of MAIL_CHILDREN) notify[child] = on;
+    notify.email = on;
+    paintMailSwitches(on);
+    paintMailStatus(on);
+  } else {
+    // A kind switched off while it is the last one on means nothing will ever
+    // be sent — say so by switching the master off too, rather than leaving a
+    // lit switch above an empty section.
+    const anyOn = MAIL_CHILDREN.some((child) => !!notify[child]);
+    if (notify.email !== anyOn) {
+      notify.email = anyOn;
+      paintMailStatus(anyOn);
+    }
+  }
+  S.d.settings.notify = { ...S.d.settings.notify, ...notify };
   try {
     const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
     apply(res);
     render();
-    toast(mailToggleMessage(key, on), key === 'email' && !on ? 'warn' : 'ok');
+    const quiet = key === 'email' && !on;
+    toast(
+      cascade === null
+        ? mailToggleMessage(key, on)
+        : cascade
+          ? 'Mail is on — briefing, alerts and the quiet rule came back with it.'
+          : 'Mail is off — nothing is sent until this is switched back on.',
+      quiet ? 'warn' : 'ok',
+    );
   } catch (e) {
     S.d.settings.notify = before;
     render();
@@ -7177,18 +7283,27 @@ const ACTIONS = {
     const body = box ? box.value.trim() : '';
     if (!body) { if (box) box.focus(); return; }
     el.disabled = true;
+    const verdict = S.notes.verdict || null;
     try {
-      const res = await apiWithDelta('/api/orders/' + encodeURIComponent(id) + '/notes', 'POST', { body });
+      const res = await apiWithDelta('/api/orders/' + encodeURIComponent(id) + '/notes', 'POST', { body, verdict });
       S.notes.orderId = id;
       S.notes.rows = res.notes || [];
+      S.notes.verdict = null;
       if (box) box.value = '';
+      paintNoteChalk(id, null);
       const host = document.querySelector(`[data-notes="${id}"]`);
       if (host) host.innerHTML = notesHtml(id);
       const count = document.querySelector(`[data-notes-count="${id}"]`);
       if (count) count.textContent = S.notes.rows.length || '';
-      toast('Note posted', 'ok');
+      toast(verdict ? `Entry added — ${VERDICT_LABEL[verdict]}` : 'Entry added', verdict === 'fail' ? 'warn' : 'ok');
     } catch (e) { toast(e.message, 'err'); }
     el.disabled = false;
+  },
+  'note-verdict': (el) => {
+    // The chip is a toggle: the same one again means "no verdict, just a note".
+    const v = el.dataset.v;
+    S.notes.verdict = S.notes.verdict === v ? null : v;
+    paintNoteChalk(el.dataset.id, S.notes.verdict);
   },
   'del-note': async (el) => {
     if (!confirm('Delete this note?')) return;
@@ -7199,6 +7314,8 @@ const ACTIONS = {
       S.notes.rows = res.notes || [];
       const host = document.querySelector(`[data-notes="${id}"]`);
       if (host) host.innerHTML = notesHtml(id);
+      const count = document.querySelector(`[data-notes-count="${id}"]`);
+      if (count) count.textContent = S.notes.rows.length || '';
     } catch (e) { toast(e.message, 'err'); }
   },
   'tag-order': (el) => tagModal(el.dataset.id),
@@ -8232,12 +8349,7 @@ document.addEventListener('change', (ev) => {
     saveMailToggle(notifyKey, !!t.checked);
   }
   if (t.getAttribute && t.getAttribute('data-notify') === 'email') {
-    const pill = document.querySelector('[data-mail-status]');
-    if (pill) {
-      pill.classList.toggle('on', t.checked);
-      pill.classList.toggle('off', !t.checked);
-      pill.innerHTML = `<span class="dot"></span>${t.checked ? 'System Active' : 'System Paused'}`;
-    }
+    paintMailStatus(t.checked);
   }
   if (t.getAttribute && t.getAttribute('data-notify') === 'urgent') {
     const pill = document.querySelector('.pill-ai');

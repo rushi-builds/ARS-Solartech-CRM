@@ -163,7 +163,10 @@ console.log('\nthe server keeps the sheet, and says who may tick it');
   ok(/result\)\) continue/.test(worker) && /QC_RESULTS/.test(worker), 'a verdict outside pass / fail / na is refused');
   ok(/CREATE TABLE IF NOT EXISTS qc_checks/.test(schema) && /CREATE TABLE IF NOT EXISTS qc_checks/.test(sql),
     'the table is in both the runtime schema and schema.sql');
-  ok(/SCHEMA_VERSION = 14/.test(schema), 'and the schema version moved, so a live database gets the table');
+  // Any version from the one that added qc_checks onward must repair itself; the
+  // exact number is not the point, a stale one is.
+  const ver = Number((/SCHEMA_VERSION = (\d+)/.exec(schema) || [])[1]);
+  ok(ver >= 14, 'and the schema version moved past 13, so a live database gets the table', String(ver));
   ok(/logs?Event|logEvent\(c\.env\.DB, \{ sub: u\.sub/.test(worker) && /QC inspection on/.test(worker),
     'a completed sheet leaves a line in the audit trail');
 }

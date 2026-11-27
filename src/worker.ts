@@ -4823,10 +4823,17 @@ app.post('/api/orders/:id/notes', async (c) => {
   const text = str(body.body, 4000);
   if (!text) return c.json({ error: 'bad_request', message: 'Write something first' }, 400);
   const u: User = c.get('user');
+  // A verdict is one of three words and nothing else. Anything else is treated
+  // as "no verdict" rather than an error: the entry still gets saved, and a
+  // typo in a client must not lose what somebody wrote.
+  const verdict = body.verdict === 'pass' || body.verdict === 'fail' || body.verdict === 'review'
+    ? body.verdict
+    : null;
   const noteId = await addOrderNote(c.env.DB, {
     orderId: id,
     body: text,
     kind: body.kind === 'update' ? 'update' : 'note',
+    verdict,
     authorSub: u.sub,
     authorName: u.name || u.email || 'Someone',
   });

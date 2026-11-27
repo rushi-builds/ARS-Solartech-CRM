@@ -582,13 +582,23 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
    and the tiles under it are the people. The padding belongs to the section so
    a group reads as one thing, not as a grid that happens to start again. */
 .team-groups {
-  display: grid; gap: 14px 20px; padding: 2px 18px 12px;
-  /* Half and half: one department on the left, the next on the right, so eight
-     people read in two columns instead of one long ribbon. Auto-fit rather than
-     a hard 2 because a narrow window gets one column back instead of squeezed
-     tiles. */
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  /* Two halves, not "as many as fit": auto-fit gave three columns at 1400px and
+     that is not what a department list is. Exactly two, and a dotted rule down
+     the middle so the eye can tell where one department ends. */
+  position: relative;
+  display: grid; gap: 14px 26px; padding: 2px 18px 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
+}
+.team-groups::after {
+  content: '';
+  position: absolute; top: 6px; bottom: 16px; left: 50%;
+  border-left: 1px dashed var(--line-2);
+  pointer-events: none;
+}
+@media (max-width: 900px) {
+  .team-groups { grid-template-columns: minmax(0, 1fr); }
+  .team-groups::after { content: none; }
 }
 .team-group { display: grid; gap: 7px; }
 .team-group-head { display: flex; align-items: center; gap: 8px; }
@@ -1806,7 +1816,29 @@ th.pick input, td.pick input { cursor: pointer; }
    One composer with a face on it, and a thread of cards underneath. Defined
    here and nowhere else: this block used to be split in two, and the halves
    disagreed about the list's scroll height and the body's colour. */
-.note-compose { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
+.note-compose { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
+.note-in { flex: 1; min-width: 0; display: grid; gap: 7px; }
+/* The tools row under the box: three verdicts that are obviously optional, and
+   the button that commits. Kept on one line so the composer never grows into a
+   form. */
+.note-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.note-tools-lab {
+  font-size: 9.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase;
+  color: var(--text-3); margin-right: 1px;
+}
+.note-tools .btn { margin-left: auto; height: 28px; padding: 0 13px; font-size: 12px; }
+.v-chip {
+  height: 24px; padding: 0 9px; border-radius: 7px; cursor: pointer;
+  font: inherit; font-size: 11px; font-weight: 600;
+  background: transparent; color: var(--text-3);
+  border: 1px dashed var(--line-2, var(--line));
+  transition: background .13s ease, color .13s ease, border-color .13s ease;
+}
+.v-chip:hover { color: var(--text); border-color: var(--text-3); }
+.v-chip.is-on { border-style: solid; }
+.v-chip.v-pass.is-on { color: var(--ok-ink); border-color: var(--ok-ink); background: rgba(31, 138, 76, .10); }
+.v-chip.v-fail.is-on { color: var(--bad-ink); border-color: var(--bad-ink); background: var(--bad-soft); }
+.v-chip.v-review.is-on { color: var(--amber-ink, #8a5a00); border-color: var(--amber-ink, #8a5a00); background: rgba(255, 176, 32, .12); }
 .note-compose .avatar {
   flex: none; margin-top: 2px; border-radius: 50%; width: 30px; height: 30px; font-size: 11px;
 }
@@ -1821,17 +1853,25 @@ th.pick input, td.pick input { cursor: pointer; }
   outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .note-compose .btn { flex: none; height: 38px; padding: 0 16px; }
+/* One surface for the whole thread, a hairline between rows. Eight notes used to
+   mean eight boxes with eight borders — all that chrome said nothing. */
 .note-list {
-  display: grid; gap: 8px; max-height: 320px; overflow-y: auto;
-  margin: 0 -2px; padding: 2px;
+  max-height: 340px; overflow-y: auto;
+  border: 1px solid var(--line); border-radius: 11px; background: var(--surface-2);
 }
-.note-card {
-  display: flex; align-items: flex-start; gap: 10px;
-  padding: 10px 12px; border-radius: 12px;
-  background: var(--surface-2); border: 1px solid var(--line);
-  transition: border-color .15s ease;
+.note-row {
+  position: relative; display: flex; align-items: flex-start; gap: 9px;
+  padding: 9px 11px;
 }
-.note-card:hover { border-color: var(--line-2); }
+.note-row + .note-row { border-top: 1px solid var(--line); }
+.note-row:hover { background: var(--bg-raise, rgba(255, 255, 255, .02)); }
+/* A verdict gets a colour edge, so a failure is findable by scanning the left
+   side of the thread rather than reading every line. */
+.note-row.has-verdict::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px;
+}
+.note-row.has-verdict .v-badge { border: 0; }
+.note-row.has-verdict::before { background: transparent; }
 .note-ava {
   flex: none; width: 28px; height: 28px; border-radius: 50%;
   display: grid; place-items: center;
@@ -1842,6 +1882,16 @@ th.pick input, td.pick input { cursor: pointer; }
 .note-head { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; margin-bottom: 2px; }
 .note-head b { font-size: 12px; font-weight: 650; }
 .note-head span { font-size: 11px; color: var(--text-3); }
+.v-badge {
+  font-size: 9.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  border-radius: 5px; padding: 1px 6px; border: 1px solid transparent;
+}
+.v-badge.v-pass { color: var(--ok-ink); background: rgba(31, 138, 76, .12); }
+.v-badge.v-fail { color: var(--bad-ink); background: var(--bad-soft); }
+.v-badge.v-review { color: var(--amber-ink, #8a5a00); background: rgba(255, 176, 32, .12); }
+.note-row:has(.v-pass)::before { background: var(--ok-ink); }
+.note-row:has(.v-fail)::before { background: var(--bad-ink); }
+.note-row:has(.v-review)::before { background: var(--amber-ink, #8a5a00); }
 .note-head .note-kind {
   font-size: 9px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase;
   color: var(--accent); background: var(--accent-soft); border-radius: 5px; padding: 1px 5px;
@@ -1856,7 +1906,7 @@ th.pick input, td.pick input { cursor: pointer; }
   cursor: pointer; opacity: 0;
   transition: opacity .14s ease, background .14s ease, color .14s ease;
 }
-.note-card:hover .note-x, .note-x:focus-visible { opacity: 1; }
+.note-row:hover .note-x, .note-x:focus-visible { opacity: 1; }
 .note-x:hover { background: var(--bad-soft); color: var(--bad-ink); }
 
 /* ── command palette ─────────────────────────────────────────── */
@@ -2177,26 +2227,6 @@ kbd {
 .live-change { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--text-2); }
 .live-change-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-change-when { font-size: 11px; color: var(--text-3); white-space: nowrap; }
-
-/* ── sending addresses ────────────────────────────────────────────────
-   Three fixed addresses, read once. Chips rather than a sentence: the eye
-   takes the labels in a column, and a long line of bold addresses was the
-   kind of text nobody reads. */
-.addr-grid { display: grid; gap: 8px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-@media (max-width: 780px) { .addr-grid { grid-template-columns: 1fr; } }
-.addr {
-  display: grid; gap: 2px; min-width: 0;
-  padding: 9px 11px; border-radius: 11px;
-  background: var(--bg-raise); border: 1px solid var(--line);
-}
-.addr-k {
-  font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase;
-  font-weight: 700; color: var(--text-3);
-}
-.addr-v {
-  font-size: 12.5px; color: var(--text-2); font-weight: 600;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
 
 /* ── who gets the briefing ────────────────────────────────────────────
    A roster is long by nature (six designers, four in sales), so it is grouped
@@ -2522,6 +2552,7 @@ kbd {
 
 @media (max-width: 560px) {
   .note-list { max-height: 260px; }
+  .note-tools .btn { margin-left: 0; }
   .disp-batch { min-width: 0; }
 }
 
@@ -2826,3 +2857,14 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 /* Dispatches: the row answers on hover, so the actions read as available. */
 .disp-row { transition: border-color .15s ease, background .15s ease; }
 .disp-row:hover { border-color: var(--line-2); background: var(--hover, var(--surface-3, var(--surface-2))); }
+
+/* Sending addresses, as a footnote. They are fixed configuration: worth saying
+   once, at the end, in the size of a caption — not worth three panels that push
+   the switches this card exists for below the fold. */
+.mail-addr-note {
+  margin: 10px 20px 0;
+  font-size: 11px; line-height: 1.65; color: var(--text-3);
+}
+.mail-addr-note b { font-weight: 600; color: var(--text-2); overflow-wrap: anywhere; }
+.mail-addr-note .ok-tick { color: var(--ok-ink); font-weight: 700; margin-right: 3px; }
+[data-digest-time].is-off { opacity: .45; text-decoration: line-through; }

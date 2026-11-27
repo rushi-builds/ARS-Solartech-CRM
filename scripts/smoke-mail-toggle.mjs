@@ -107,9 +107,10 @@ await new Promise((r) => setTimeout(r, 120));
 ok(puts.length === 2 && puts[1]?.notify?.digestOnlyWithWork === true, 'turning it back on saves that too');
 ok(/Only people with something to read/.test(d.body.textContent || ''), 'and says so');
 
-// The other three switches behave the same way; a switch that only some of them
-// save is the same bug for whoever clicks the exception.
-for (const key of ['email', 'digest', 'urgent']) {
+// The other switches behave the same way; a switch that only some of them save
+// is the same bug for whoever clicks the exception. The three under the master
+// are tried while it is on — that is the only time they are theirs to switch.
+for (const key of ['digest', 'urgent']) {
   const el = d.querySelector(`[data-notify="${key}"]`);
   if (!el) { ok(false, `${key} switch exists`); continue; }
   const was = el.checked;
@@ -118,6 +119,69 @@ for (const key of ['email', 'digest', 'urgent']) {
   await new Promise((r) => setTimeout(r, 120));
   const last = puts[puts.length - 1];
   ok(last?.notify?.[key] === !was, `${key} saves on click`, JSON.stringify(last?.notify?.[key]));
+}
+{
+  const el = d.querySelector('[data-notify="email"]');
+  ok(!el.disabled, 'the master is there to be clicked');
+}
+
+/* The master switch is the section, not one more row in it.
+ *
+ * "System Paused" sitting above three lit switches is a lie an operator reads at
+ * a glance, and the old card told it. One click on the master must carry the
+ * three kinds with it in a single save — four separate writes could land
+ * half-applied — and the switches on screen must agree with the pill. */
+{
+  const master = () => d.querySelector('[data-notify="email"]');
+  const kids = () => ['digest', 'urgent', 'digestOnlyWithWork']
+    .map((k) => d.querySelector(`[data-notify="${k}"]`));
+  const pill = () => (d.querySelector('[data-mail-status]')?.textContent || '').trim();
+
+  // Children are the master's while it is off: shown off, and not switchable.
+  master().checked = false;
+  master().dispatchEvent(new window.Event('change', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 160));
+  const off = puts[puts.length - 1];
+  ok(puts.length > 0 && off?.notify?.email === false, 'the master saves itself off');
+  ok(['digest', 'urgent', 'digestOnlyWithWork'].every((k) => off?.notify?.[k] === false),
+    'and takes every kind off in the same save, not a second one',
+    JSON.stringify(['digest', 'urgent', 'digestOnlyWithWork'].map((k) => off?.notify?.[k])));
+  const before = puts.length;
+  ok(kids().every((el) => el && el.checked === false),
+    'the switches on screen are off too, not just the stored value',
+    kids().map((el) => el && el.checked).join(','));
+  ok(/Paused/.test(pill()), 'and the status pill says the system is paused', pill());
+  ok(kids().every((el) => el && el.disabled), 'while the master is off its three switches are disabled, not live controls');
+  ok(/nothing is sent/i.test(d.body.textContent || ''), 'the screen says what that means');
+
+  master().checked = true;
+  master().dispatchEvent(new window.Event('change', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 160));
+  const on = puts[puts.length - 1];
+  ok(puts.length === before + 1, 'switching it back on is one save again', String(puts.length - before));
+  ok(['digest', 'urgent', 'digestOnlyWithWork'].every((k) => on?.notify?.[k] === true),
+    'and brings every kind back with it');
+  ok(kids().every((el) => el && el.checked === true), 'the switches come back on too',
+    kids().map((el) => el && el.checked).join(','));
+  ok(/Active/.test(pill()), 'and the pill says active', pill());
+
+  // Turning the last kind off means nothing will ever be sent — the master has
+  // to admit that rather than glowing over an empty section.
+  for (const k of ['digest', 'urgent', 'digestOnlyWithWork']) {
+    const el = d.querySelector(`[data-notify="${k}"]`);
+    el.checked = false;
+    el.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  const last = puts[puts.length - 1];
+  ok(last?.notify?.email === false, 'the last kind switched off switches the master off with it');
+  ok(d.querySelector('[data-notify="email"]').checked === false, 'and the master shows it');
+  ok(/Paused/.test((d.querySelector('[data-mail-status]')?.textContent || '')), 'and the pill agrees');
+
+  // Leave the workspace as it was, so the Worker half below starts from on.
+  master().checked = true;
+  master().dispatchEvent(new window.Event('change', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 160));
 }
 
 // A person, not a master switch: the same silent no-save applied to the list.

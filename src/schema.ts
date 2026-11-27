@@ -150,6 +150,15 @@ export const ALTERS: string[] = [
   // off also goes to an admin, and it has to be told apart from an access ask
   // in the same list. 'access' | 'mail'.
   `ALTER TABLE access_requests ADD COLUMN kind TEXT NOT NULL DEFAULT 'access'`,
+  // A note can carry a verdict, the same three the drawing check uses.
+  //
+  // The conversation on an order is not only chatter: "plate 8 mm confirmed",
+  // "galvanising is thin" are findings, and a finding that reads like every
+  // other line of talk gets skimmed. One nullable column is enough to let a
+  // person mark their entry Pass / Fail / Under review and have it stand out,
+  // and null means the entry is just a note. Deliberately not a separate table:
+  // a verdict without the sentence it belongs to is not information.
+  `ALTER TABLE order_notes ADD COLUMN verdict TEXT`,
   // Attachment checking: what the Worker made of the bytes, and the person who
   // looked at it after that. `status` is 'verified' when the file passed the
   // automatic check and no human has ruled on it yet.
@@ -230,7 +239,8 @@ export const ALTERS: string[] = [
   `CREATE TABLE IF NOT EXISTS order_notes (
     id TEXT PRIMARY KEY, order_id TEXT NOT NULL, body TEXT NOT NULL,
     author_sub TEXT, author_name TEXT, kind TEXT NOT NULL DEFAULT 'note',
-    pinned INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, edited_at TEXT
+    pinned INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, edited_at TEXT,
+    verdict TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_notes_order ON order_notes(order_id, created_at DESC)`,
 
@@ -435,7 +445,7 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
