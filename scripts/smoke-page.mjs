@@ -58,6 +58,29 @@ if (missing.length) {
 }
 console.log(`ok — all ${used.size} icons the page asks for have a glyph`);
 
+// The orders table folds into cards on a phone, and a folded table has no head:
+// every cell has to name itself. A cell that forgets its label is a number with
+// no unit — the kind of thing that only shows up on the device nobody tests on.
+const rowFn = (appJs.match(/function orderRow\(o\) \{[\s\S]*?\n\}/) || [''])[0];
+const cells = rowFn.split('<td').length - 1;
+const labelled = (rowFn.match(/data-label="/g) || []).length;
+if (!/class="rows-as-cards"/.test(appJs)) {
+  console.error('FAIL — the orders table is not marked for the phone layout');
+  process.exit(1);
+}
+if (cells !== labelled + 1) {
+  console.error(`FAIL — ${cells - 1} cells but ${labelled} labels on the order row`);
+  process.exit(1);
+}
+const css = readFileSync('public/styles.css', 'utf8');
+for (const rule of ['@media (max-width: 760px)', 'table.rows-as-cards thead { display: none; }', 'content: attr(data-label);']) {
+  if (!css.includes(rule)) {
+    console.error('FAIL — the phone layout is missing: ' + rule);
+    process.exit(1);
+  }
+}
+console.log(`ok — ${cells - 1} order cells each name themselves when the table folds`);
+
 console.log('ok — the page boots and shows the sign-in screen');
 // The app keeps a sync timer alive; stop the process rather than waiting on it.
 process.exit(0);
