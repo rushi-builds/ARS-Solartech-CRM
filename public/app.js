@@ -840,7 +840,7 @@ const S = {
   // Bulk selection on the orders table.
   picked: new Set(),
   analytics: { data: null, loading: false },
-  files: { orderId: null, rows: null, loading: false, maxBytes: 1048576, storage: 'd1' },
+  files: { orderId: null, rows: null, loading: false, maxBytes: 15 * 1024 * 1024, storage: 'd1' },
   // Access control is edited one role, then one person, at a time; `draft`
   // holds unsaved ticks so a repaint cannot quietly undo them.
   accessUI: { role: '', sub: '', draft: null },
@@ -2235,12 +2235,15 @@ function fileState(f) {
   const on = f.reviewed_at ? String(f.reviewed_at).slice(0, 10) : '';
   const who = f.reviewed_name || 'a team member';
   if (s === 'approved') {
-    return { tone: 'green', label: 'Accepted', line: `Accepted by ${who}${on ? ' · ' + on : ''}` };
+    // "Verified", not "Accepted": this is a person saying they looked at the
+    // drawing, and the signature is the point. It is the last human check before
+    // the order moves on, so the row says who put their name to it and when.
+    return { tone: 'green', label: 'Verified', line: `Verified by ${who}${on ? ' · ' + on : ''}` };
   }
   if (s === 'rejected') {
     return {
       tone: 'red',
-      label: 'Rejected',
+      label: 'Sent back',
       line: `${f.review_note || 'Not the right file'} — ${who}${on ? ' · ' + on : ''}`,
     };
   }
@@ -2258,8 +2261,8 @@ function fileState(f) {
     tone: 'amber',
     label: 'Check pending',
     line: f.checker
-      ? `The file itself is fine — ${f.checker} still has to accept it`
-      : 'The file itself is fine — a team member still has to accept it',
+      ? `The file itself is fine — ${f.checker} still has to verify it`
+      : 'The file itself is fine — a team member still has to verify it',
   };
 }
 
@@ -2381,8 +2384,9 @@ function openFileDetails(orderId, att, file, analysis) {
         <label class="field" data-custom-for="status" ${(att && att.rev && !STATUSES.includes(att.rev)) ? '' : 'hidden'}><span>Custom status</span>
           <input name="rev_custom" autocomplete="off" value="${esc((att && att.rev && !STATUSES.includes(att.rev)) ? att.rev : '')}" placeholder="e.g. Awaiting client approval" /></label>
       </div>
-      ${held ? '' : `<label class="field"><span>Choose the PDF again (for verification only)</span>
-        <input type="file" name="pdf" accept=".pdf" /></label>`}
+      ${held ? '' : `<label class="field"><span>PDF — only if the last check could not read it</span>
+        <input type="file" name="pdf" accept=".pdf" />
+        <small class="sub-line">The text from the first check is kept, so a re-check runs every check again — pick the file only if that report said it could not be read.</small></label>`}
       <p class="fine">After the check the report is saved and shown to the next team.</p>`,
     onSubmit: async (data, form) => {
       const btn = form.querySelector('button[type="submit"]');
@@ -2452,10 +2456,11 @@ function attachmentsHtml(orderId) {
           ? `<button class="btn ghost small" data-act="file-details" data-id="${esc(f.id)}" data-order="${esc(orderId)}">${f.status === 'details_pending' ? 'Fill weight & grade' : 'Fix & re-check'}</button>`
           : ''}
         ${f.can_review
-          ? `<button class="btn ghost small" data-act="file-ok" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="This is the right file">Looks right</button>
-             <button class="btn ghost small" data-act="file-no" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="Ask for the correct file">Reject</button>`
+          ? `<button class="btn primary small" data-act="file-ok" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="You looked at it — this is the drawing for this order">Verify</button>
+             <button class="btn ghost small" data-act="file-no" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="Send it back with a reason">Send back</button>`
           : ''}
-        <a class="btn ghost small" href="/api/attachments/${esc(f.id)}/file" download>Download</a>
+        <a class="btn ghost small" href="/api/attachments/${esc(f.id)}/file?view=1" target="_blank" rel="noopener" title="Open the file in a new tab">View</a>
+        <a class="btn ghost small" href="/api/attachments/${esc(f.id)}/file" download title="Save a copy">Download</a>
         <button class="icon-btn" data-act="del-file" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="Remove">×</button>
       </div>
     </div>`;
@@ -6804,7 +6809,11 @@ const ACTIONS = {
       const res = await apiWithDelta('/api/attachments/' + encodeURIComponent(el.dataset.id) + '/review', 'POST', { verdict: 'approved' });
       paintFiles(order, res.attachments || []);
       apply(res.snapshot);
-      toast('File accepted — the team can use it', 'ok', 'Checked');
+      // Verifying a drawing also finishes Drawing approval, so say so: a stage
+      // that ticks itself silently is a stage nobody trusts.
+      toast(res.stage === 'apr'
+        ? 'Verified — drawing approval marked done, the order moves on'
+        : 'Verified — the team can use this file', 'ok', 'Verified');
     } catch (e) {
       el.disabled = false;
       toast(e.message, 'err');
@@ -6814,9 +6823,9 @@ const ACTIONS = {
     const order = el.dataset.order;
     const id = el.dataset.id;
     modal({
-      title: 'Reject this file',
+      title: 'Send this file back',
       sub: 'Say what is wrong, so the uploader knows what to send instead.',
-      submit: 'Reject file',
+      submit: 'Send back',
       body: `<label class="field"><span>Reason</span>
         <input name="note" maxlength="120" placeholder="Wrong drawing / old revision / cut-off page 2…" required />
       </label>`,
@@ -6828,7 +6837,7 @@ const ACTIONS = {
         closeModal();
         paintFiles(order, res.attachments || []);
         apply(res.snapshot);
-        toast('File rejected — it stays on the order, marked rejected', 'warn', 'Rejected');
+        toast('Sent back — it stays on the order with the reason', 'warn', 'Sent back');
       },
     });
   },
@@ -7837,7 +7846,7 @@ document.addEventListener('change', async (ev) => {
     input.value = '';
     const limit = S.files.maxBytes || 1048576;
     if (file.size > limit) {
-      toast(`That file is ${fmtBytes(file.size)} — the limit is ${fmtBytes(limit)}${S.files.storage === 'd1' ? ' without a storage bucket bound' : ''}`, 'err');
+      toast(`That file is ${fmtBytes(file.size)} — the limit is ${fmtBytes(limit)}`, 'err');
       return;
     }
     // Every step of the check is shown while it runs, and a refusal is a red

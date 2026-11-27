@@ -43,6 +43,7 @@ import {
   digestIsDue,
   ACCESS_VERSION,
   withAccessVersion,
+  planOrder,
   foldDept,
   sameDept,
   type Settings,
@@ -103,8 +104,11 @@ import {
   saveAttachment,
   getAttachment,
   deleteAttachment,
+  readAttachmentChunks,
+  saveAttachmentChunk,
   reviewAttachment,
   recordDrawing,
+  type Attachment,
   departmentOf,
   listSavedViews,
   createSavedView,
@@ -4104,8 +4108,15 @@ app.delete('/api/notifications/:id', async (c) => {
 });
 
 // ---------------------------------------------------------------- attachments
-const MAX_FILE = 8 * 1024 * 1024;          // 8 MB per file
-const D1_FILE_LIMIT = 1024 * 1024;         // 1 MB when there is no bucket
+// 15 MB. A real ARS drawing set leaves a CAD export at 6-12 MB, which is why 8
+// was not enough and 1 (the old no-bucket cap) was nowhere near it.
+const MAX_FILE = 15 * 1024 * 1024;
+// A row can hold about 2 MB, so anything past this is stored in pieces — see
+// `attachment_chunks`. This is the threshold, not the ceiling: the ceiling is
+// MAX_FILE either way.
+const D1_FILE_LIMIT = 1024 * 1024;
+/** Raw bytes per piece: base64 inflates by a third, so ~300 KB of text a row. */
+const CHUNK_BYTES = 224 * 1024;
 
 function safeName(name: string): string {
   const clean = String(name || 'file')
@@ -4167,6 +4178,40 @@ async function withReviewRights(db: D1Database, rows: any[], u: User, caps: Reco
   return out;
 }
 
+/**
+ * The stage a verified drawing finishes: Drawing approval.
+ *
+ * A drawing that a human has looked at and verified *is* the approval. Making
+ * somebody then walk to the stage list and tick the same thing again is how a
+ * step gets ticked a week late, or not at all — so verifying it here ticks it
+ * there, with the verifier's name on the row (`done_sub`/`done_name`) and in the
+ * audit trail.
+ *
+ * Deliberately narrow. Only a drawing (PDF or CAD — not a PO, a photo or a
+ * sheet) does this, only on an order, only on approve, and only when the stage
+ * is not ticked already: a second drawing on the same order cannot re-approve
+ * something that is already approved, and a file can never move a stage
+ * backwards.
+ */
+async function tickDrawingApproval(db: D1Database, row: Attachment, u: User): Promise<string | null> {
+  if (!row.order_id) return null;
+  if (!['pdf', 'cad'].includes(String(row.kind || ''))) return null;
+  const order = await db.prepare('SELECT * FROM orders WHERE id = ?').bind(row.order_id).first<any>();
+  if (!order) return null;
+  const done = await db
+    .prepare("SELECT actual_date FROM order_stages WHERE order_id = ? AND stage = 'apr'")
+    .bind(row.order_id)
+    .first<{ actual_date: string | null }>();
+  if (done && done.actual_date) return null;
+  const settings = await getSettings(db);
+  const plan = planOrder(scrubOrderDates(order) as any, settings);
+  const today = todayISO();
+  await setStage(db, row.order_id, 'apr', today, plan ? plan.apr : null, u.sub, u.name || u.email || '');
+  await logEvent(db, { sub: u.sub, name: u.name }, 'order', row.order_id, 'stage_done',
+    `Drawing approval — ${today} · verified by ${u.name || u.email || 'a team member'}`);
+  return 'apr';
+}
+
 /** Attachments for one order or one customer, without the blobs. */
 app.get('/api/attachments', async (c) => {
   const u: User = c.get('user');
@@ -4178,7 +4223,7 @@ app.get('/api/attachments', async (c) => {
   return c.json({
     attachments: await withReviewRights(c.env.DB, rows, u, caps),
     storage: c.env.FILES ? 'r2' : 'd1',
-    maxBytes: c.env.FILES ? MAX_FILE : D1_FILE_LIMIT,
+    maxBytes: MAX_FILE,
   });
 });
 
@@ -4200,13 +4245,10 @@ app.post('/api/attachments', async (c) => {
   if (!orderId && !customerId) return c.json({ error: 'bad_request', message: 'Which order or customer?' }, 400);
 
   const declared = (file as File).size || 0;
-  const limit = c.env.FILES ? MAX_FILE : D1_FILE_LIMIT;
+  const limit = MAX_FILE;
   if (declared > limit) {
     return c.json(
-      {
-        error: 'too_large',
-        message: `Files up to ${Math.round(limit / 1048576)} MB are allowed${c.env.FILES ? '' : ' without a bucket bound'}`,
-      },
+      { error: 'too_large', message: `Files up to ${Math.round(limit / 1048576)} MB are allowed` },
       413,
     );
   }
@@ -4241,8 +4283,13 @@ app.post('/api/attachments', async (c) => {
       customMetadata: { order: orderId || '', customer: customerId || '', by: u.sub },
     });
     storage = 'r2';
+  } else if (bytes.length > D1_FILE_LIMIT) {
+    // No bucket, and the file is bigger than a row: pieces. The metadata row is
+    // written first so the id exists, then each piece — and if a piece fails the
+    // row goes with it, because a file that cannot be downloaded is worse than a
+    // refused upload.
+    storage = 'd1-chunks';
   } else {
-    // Base64 in D1, deliberately small: enough for a PO PDF or a drawing photo.
     let bin = '';
     for (let i = 0; i < bytes.length; i += 0x8000) {
       bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -4254,6 +4301,28 @@ app.post('/api/attachments', async (c) => {
     id, orderId, customerId, filename, mime, size, kind, storage, r2Key, data, note,
     by: u.sub, byName: u.name || u.email || '',
   });
+
+  if (storage === 'd1-chunks') {
+    try {
+      for (let seq = 0, at = 0; at < bytes.length; seq += 1, at += CHUNK_BYTES) {
+        let bin = '';
+        const piece = bytes.subarray(at, at + CHUNK_BYTES);
+        for (let i = 0; i < piece.length; i += 0x8000) {
+          bin += String.fromCharCode(...piece.subarray(i, i + 0x8000));
+        }
+        await saveAttachmentChunk(c.env.DB, id, seq, btoa(bin));
+      }
+    } catch (e) {
+      await deleteAttachment(c.env.DB, id).catch(() => {});
+      return c.json(
+        {
+          error: 'storage_failed',
+          message: 'That file could not be stored in the database — try a smaller file, or bind a storage bucket.',
+        },
+        507,
+      );
+    }
+  }
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'attachment', orderId || customerId, 'upload',
     `${filename} attached${orderId ? ' to ' + orderId : ''}`);
   const rows = await listAttachments(c.env.DB, orderId ? { orderId } : { customerId });
@@ -4273,12 +4342,35 @@ app.get('/api/attachments/:id/file', async (c) => {
   if (!row) return c.json({ error: 'not_found' }, 404);
   const headers = new Headers();
   headers.set('Content-Type', row.mime || 'application/octet-stream');
-  headers.set('Content-Disposition', `attachment; filename="${encodeURIComponent(row.filename)}"`);
+  // `?view=1` opens it in the browser instead of saving it. A drawing is
+  // something people look at first and download second — and an inline PDF
+  // prints correctly from the tab it opens in, which is how the shop actually
+  // reads one.
+  const inline = c.req.query('view') === '1';
+  headers.set('Content-Disposition',
+    `${inline ? 'inline' : 'attachment'}; filename="${encodeURIComponent(row.filename)}"`);
   headers.set('Cache-Control', 'private, max-age=3600');
   if (row.storage === 'r2' && row.r2_key && c.env.FILES) {
     const obj = await c.env.FILES.get(row.r2_key);
     if (!obj) return c.json({ error: 'not_found', message: 'The stored file is missing' }, 404);
     return new Response(obj.body, { headers });
+  }
+  if (row.storage === 'd1-chunks') {
+    const parts = await readAttachmentChunks(c.env.DB, row.id);
+    if (!parts.length) return c.json({ error: 'not_found', message: 'The stored file is missing' }, 404);
+    // Each piece is decoded on its own: base64 padding sits at the end of every
+    // piece, so the strings cannot simply be joined.
+    let total = 0;
+    const decoded = parts.map((p) => atob(p)).map((s) => {
+      total += s.length;
+      return s;
+    });
+    const bytes = new Uint8Array(total);
+    let at = 0;
+    for (const s of decoded) {
+      for (let i = 0; i < s.length; i++) bytes[at++] = s.charCodeAt(i);
+    }
+    return new Response(bytes, { headers });
   }
   if (!row.data) return c.json({ error: 'not_found', message: 'The stored file is missing' }, 404);
   const bin = atob(row.data);
@@ -4338,11 +4430,30 @@ app.post('/api/attachments/:id/verify', async (c) => {
     }
   }
 
+  // A re-check judges the *same* text, not a smaller set of questions.
+  //
+  // The browser reads the PDF once, at the first verify, and that text is kept
+  // with the report. Without it, "fix & re-check" had nothing to read the second
+  // time: the checker could only judge the weight and the grade, so a drawing
+  // that had just failed five real checks came back as three passes and "the
+  // machine could not read this file" — a re-check that quietly checked less
+  // than the first one.
+  const storedPages = (): PageText[] => {
+    if (!row.check_pages) return [];
+    try {
+      const back = JSON.parse(row.check_pages);
+      return Array.isArray(back) ? back.slice(0, 8) : [];
+    } catch {
+      return [];
+    }
+  };
+  const judgedPages = pages.length ? pages : storedPages();
+
   // A drawing is read and judged; a PO or a photo has no title block, so only the
   // two numbers are judged there rather than failing a file for having no BOM.
   const isPdf = /pdf/i.test(String(row.mime || '')) || /\.pdf$/i.test(String(row.filename || ''));
   const report = isPdf
-    ? checkDrawing(pages, { weightKg, grade })
+    ? checkDrawing(judgedPages, { weightKg, grade })
     : checkAttachment({ weightKg, grade });
   const status = report.fails > 0 ? 'check_failed' : 'verified';
   await recordDrawing(c.env.DB, row.id, {
@@ -4351,6 +4462,12 @@ app.post('/api/attachments/:id/verify', async (c) => {
     drawingNo: str(body.drawingNo, 60) || report.meta.drawingNo,
     rev: str(body.rev, 40) || report.meta.rev,
     checkJson: JSON.stringify(report),
+    // Kept so every later check is a full one. Capped: a page of CAD text is a
+    // few KB, and a file that somehow arrives with a million items must not push
+    // the row towards the 2 MB a D1 row can hold.
+    pagesJson: judgedPages.length && JSON.stringify(judgedPages).length < 400_000
+      ? JSON.stringify(judgedPages)
+      : (row.check_pages || null),
     fails: report.fails,
     warns: report.warns,
     status,
@@ -4414,13 +4531,19 @@ app.post('/api/attachments/:id/review', async (c) => {
   }
 
   await reviewAttachment(c.env.DB, row.id, verdict, u.sub, u.name || u.email || '', note);
+  const who = u.name || u.email || 'a team member';
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'attachment', row.order_id || row.customer_id,
     verdict === 'approved' ? 'file_approved' : 'file_rejected',
-    `${row.filename} ${verdict === 'approved' ? 'checked and accepted' : 'checked and rejected'}${note ? ' — ' + note : ''}`);
+    verdict === 'approved'
+      ? `${row.filename} verified by ${who}`
+      : `${row.filename} sent back by ${who}${note ? ' — ' + note : ''}`);
+  // Verifying a drawing is the approval; the stage follows it, once.
+  const stage = verdict === 'approved' ? await tickDrawingApproval(c.env.DB, row, u) : null;
   const rows = await listAttachments(c.env.DB, row.order_id ? { orderId: row.order_id } : { customerId: row.customer_id || '' });
   return c.json({
     ok: true,
     verdict,
+    stage,
     attachments: await withReviewRights(c.env.DB, rows, u, caps),
     ...await receipt(c),
   });

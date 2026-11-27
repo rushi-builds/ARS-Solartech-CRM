@@ -119,9 +119,15 @@ Add custom domain.
 ### File attachments (optional bucket)
 
 Attachments work out of the box: without any extra setup the file is stored in
-D1, capped at **1 MB per file** (enough for a PO PDF or a drawing photo).
+D1, up to **15 MB per file** — the size of a full CAD export.
 
-For bigger files, bind an R2 bucket and the app switches over automatically:
+A D1 row holds about 2 MB, so a file bigger than that is split into pieces
+(`attachment_chunks`, one row per ~220 KB) and joined again on download. The
+metadata stays on the `attachments` row, so the list, the drawing check and the
+verifier trail work exactly the same as for a small file.
+
+A bucket is still the better home for a big archive, and the app switches over
+automatically when one is bound:
 
 ```bash
 npx wrangler r2 bucket create ars-attachments
@@ -135,8 +141,8 @@ Then add the binding to `wrangler.jsonc` and redeploy:
 ]
 ```
 
-With `FILES` bound the limit becomes **8 MB per file** and blobs live in the
-bucket while the metadata stays in D1. No code change and no migration is
+With `FILES` bound, blobs live in the bucket instead of D1 and the ceiling is
+the same **15 MB per file**. No code change and no migration is
 needed — the app reports which storage it is using in
 `GET /api/attachments`.
 
