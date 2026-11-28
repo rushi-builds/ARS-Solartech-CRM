@@ -70,17 +70,21 @@ console.log('\nthe drawer is one shape, repeated');
   ok([...drawer.querySelectorAll('.drawer-sec-head .h-eyebrow')].length >= 6,
     'each head names what kind of thing it is (Conversation, Logistics, Order)');
   ok(!heads.includes('Overrides used'), 'and the planning card that repeated Settings is gone', heads.join(' | '));
-  ok(drawer.querySelector('.note-compose .avatar'), 'the composer shows who is writing');
-  ok(/Add an entry/.test(drawer.querySelector('.note-compose textarea').placeholder),
-    'and the box says what an entry is for');
+  // One box, one button in its corner. A face per composer and four controls in
+  // a row was a form, and a note is a line.
+  ok(!drawer.querySelector('.note-compose .avatar'), 'the box is just a box — no face to repeat the header');
+  ok(/Add a public note/.test(drawer.querySelector('.note-compose textarea').placeholder),
+    'and it says what an entry is for');
   const post = drawer.querySelector('[data-act="add-note"]');
   ok(!!post && /Add entry/.test(post.textContent), 'with a button that names what it adds', post && post.textContent.trim());
-  // The verdict is part of the entry, not a second trip to another card.
-  const chips = [...drawer.querySelectorAll('[data-act="note-verdict"]')].map((c) => c.dataset.v);
-  ok(chips.join(',') === 'pass,fail,review', 'three verdicts sit under the box: pass, fail, under review', chips.join(','));
-  ok([...drawer.querySelectorAll('.v-chip')].every((c) => c.getAttribute('aria-pressed') === 'false'),
-    'none of them is chosen until somebody chooses one');
-  ok(!!drawer.querySelector('.note-tools .btn.primary'), 'and the entry is committed from the same row');
+  ok(['pass', 'fail', 'review'].join(',') ===
+    [...drawer.querySelectorAll('[data-act="note-verdict"]')].map((c) => c.dataset.v).join(','),
+    'the three verdicts are there, one click away');
+  ok(!drawer.querySelector('.note-tools').classList.contains('chips-open'),
+    'but they stay folded away until the word Verdict is clicked');
+  const menu = drawer.querySelector('[data-act="note-verdict-menu"]');
+  ok(!!menu && /Verdict/.test(menu.textContent), 'which is what that little button is for', menu && menu.textContent.trim());
+  ok(menu.getAttribute('aria-expanded') === 'false', 'and it says it is closed');
 
   // A photo can be taken from the drawer, not only chosen from a folder.
   const cams = [...drawer.querySelectorAll('input[data-file-input][capture="environment"]')];
@@ -149,8 +153,9 @@ console.log('\nthe notes read as a ledger, and a finding is not buried in it');
   box.innerHTML = render({ notes: true, canDelete: true }).html;
   const rows = [...box.querySelectorAll('.note-row')];
   ok(rows.length === 2, 'one row per entry', String(rows.length));
-  ok(rows.every((c) => c.querySelector('.note-ava') && c.querySelector('.note-head b')),
-    'each with a face and a name');
+  ok(rows.every((c) => c.querySelector('.note-head b') && c.querySelector('.note-head span')),
+    'each with a name and a time on one line');
+  ok(!box.querySelector('.note-ava'), 'and no initials circle to repeat the name that is right there');
   ok(/Customer asked for Friday\./.test(rows[0].textContent), 'and the entry itself');
   ok(!!box.querySelector('.note-head .note-kind'), 'a stage event is marked as an update, not dressed as a note');
   ok(!!box.querySelector('.note-x'), 'an admin can remove one');
@@ -175,6 +180,66 @@ console.log('\nthe notes read as a ledger, and a finding is not buried in it');
   ok(labels.join('|') === 'Pass|Fail|Under review', 'pass, fail and under review all read as words', labels.join('|'));
   ok(b.querySelectorAll('.note-row').length === 4 && b.querySelectorAll('.note-row.has-verdict').length === 3,
     'a plain entry stays plain — no empty badge, no colour edge');
+}
+
+console.log('\nthe verdict is one click away, and it travels with the entry');
+{
+  // The real panel, in the real document: the clicks must travel through the
+  // app's own handler, not a copy of its markup. The panel remembers the string
+  // it last painted, so that has to be forgotten first or the repaint is
+  // skipped and there is nothing to click.
+  window.eval(`S.open = null; const h = document.querySelector('#drawer'); h.__html = null; h.innerHTML = '';`);
+  render({ notes: true, canDelete: true });
+  const drawer = window.document.querySelector('#drawer');
+  const menu = drawer.querySelector('[data-act="note-verdict-menu"]');
+  const click = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  const tick = () => new Promise((r) => setTimeout(r, 40));
+
+  ok(!drawer.querySelector('.note-tools').classList.contains('chips-open'), 'the three start folded');
+  click(menu);
+  await tick();
+  ok(drawer.querySelector('.note-tools').classList.contains('chips-open'),
+    'clicking Verdict opens Pass / Fail / Under review in place');
+
+  const fail = drawer.querySelector('.v-chip.v-fail');
+  click(fail);
+  await tick();
+  ok(fail.classList.contains('is-on') && fail.getAttribute('aria-pressed') === 'true',
+    'and choosing one marks it chosen');
+  ok(/Fail/.test(menu.textContent), 'the small button now says what was chosen', menu.textContent.trim());
+  ok(window.eval('S.notes.verdict') === 'fail', 'the choice is remembered outside the DOM, so a repaint cannot lose it');
+
+  // Post it: the entry carries the verdict back from the server, and the count
+  // under the box says how many there are.
+  const realFetch = window.fetch;
+  window.fetch = async (p, o = {}) => {
+    if (String(p).includes('/notes') && o.method === 'POST') {
+      const sent = JSON.parse(o.body || '{}');
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          notes: [
+            { id: 'n9', order_id: 'A-1', author_name: 'Ravi Sharma', created_at: '2026-11-25T09:00:00Z',
+              body: sent.body, kind: 'note', verdict: sent.verdict },
+          ],
+          revision: '2', seq: 2, changes: {},
+        }),
+      };
+    }
+    return realFetch(p, o);
+  };
+  drawer.querySelector('[data-note-input="A-1"]').value = 'Galvanising is thin at the base plate';
+  click(drawer.querySelector('[data-act="add-note"]'));
+  await tick();
+  await tick();
+  window.fetch = realFetch;
+  const row = drawer.querySelector('.note-row');
+  ok(!!row && /Fail/.test(row.querySelector('.v-badge')?.textContent || ''),
+    'the posted entry comes back with its verdict on it');
+  ok(/Galvanising/.test(row.textContent), 'and the words that were written');
+  ok(/1 entry/.test(drawer.querySelector('.note-count').textContent),
+    'the count under the box is a sentence, not a bare number',
+    drawer.querySelector('.note-count').textContent.trim());
 }
 
 console.log('\ndispatches read as lorries, not a spreadsheet');
@@ -207,14 +272,18 @@ console.log('\nthe tag is honest — marking production done removes it');
 }
 
 console.log('\nand it is styled');
-for (const sel of ['.drawer-sec-head', '.count-pill', '.note-compose', '.note-row', '.note-ava',
-  '.v-chip', '.v-badge', '.disp-row', '.disp-paper', '.drawer-foot', '.empty-ico', '.late-production-tag']) {
+for (const sel of ['.drawer-sec-head', '.count-pill', '.note-compose', '.note-row', '.note-count',
+  '.note-verdict', '.note-chips', '.v-chip', '.v-badge', '.file-ring',
+  '.disp-row', '.disp-paper', '.drawer-foot', '.empty-ico', '.late-production-tag']) {
   ok(css.includes(sel), sel + ' has a rule');
 }
 ok((css.match(/^\.tag \{/gm) || []).length === 1, 'tags are defined once, not three times');
 ok(/\.note-x \{/.test(css) && /\.note-row:hover \.note-x/.test(css), 'the delete × only appears when you mean it');
 ok(!/\.note-card \{/.test(css), 'and the card-per-line this replaced is gone, not left behind');
 ok(/\.note-row \+ \.note-row \{ border-top/.test(css), 'rows are separated by one rule');
+ok(/\.note-tools\.chips-open \.note-chips \{ display: inline-flex/.test(css),
+  'the verdict chips are folded until asked for');
+ok(/\.note-compose:focus-within/.test(css), 'and the whole box lights up when you type in it, not a bare input');
 
 console.log('\nthe verdict is stored, not just drawn');
 {
