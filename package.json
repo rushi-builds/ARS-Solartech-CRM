@@ -53,6 +53,7 @@
     "smoke:password-reset": "node scripts/smoke-password-reset.mjs",
     "smoke:person-card": "node scripts/smoke-person-card.mjs",
     "smoke:order-drawer": "node scripts/smoke-order-drawer.mjs",
+    "smoke:reports": "node scripts/smoke-reports.mjs",
     "smoke:qc": "node scripts/smoke-qc.mjs",
     "smoke:kit": "node scripts/smoke-kit.mjs",
     "smoke:alert-tones": "node scripts/smoke-alert-tones.mjs",
