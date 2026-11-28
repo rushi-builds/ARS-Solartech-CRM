@@ -31,8 +31,8 @@ const users = [
   { sub: 'u3', name: 'Ketan Patil', role: 'manager', dept: 'Sales', email: 'ketan@ars.test', active: 1 },
 ];
 const sessions = [
-  { id: 'abc12345', device: 'Chrome on Windows', ip: '10.0.0.4', created_at: new Date(now - 3600e3).toISOString(), last_seen: new Date(now - 60e3).toISOString(), current: true, sub: 'u1' },
-  { id: 'def67890', device: 'Safari on iPhone', ip: '10.0.0.9', created_at: new Date(now - 7200e3).toISOString(), last_seen: new Date(now - 900e3).toISOString(), current: false, sub: 'u2' },
+  { id: 'abc12345', device: 'Chrome on Windows', ip: '10.0.0.4', created_at: new Date(now - 3600e3).toISOString(), last_seen: new Date(now - 60e3).toISOString(), current: true, sub: 'u1', minutes: 60 },
+  { id: 'def67890', device: 'Safari on iPhone', ip: '10.0.0.9', created_at: new Date(now - 7200e3).toISOString(), last_seen: new Date(now - 900e3).toISOString(), current: false, sub: 'u2', minutes: 120 },
 ];
 const presence = [
   { sub: 'u2', name: 'Ravi Kumar', view: 'orders', orderId: 'ARS-2627-001', stage: 'des', at: now - 4000 },
@@ -209,6 +209,31 @@ async function go(hash) {
   window.location.hash = hash;
   window.dispatchEvent(new window.HashChangeEvent('hashchange'));
   await wait(400);
+}
+
+/* The question behind "who is live" is two questions: who, and for how long.
+   A heartbeat time answers the first and never the second. */
+console.log('\na session says when it started and how long it has been open');
+{
+  const worker = readFileSync('src/worker.ts', 'utf8');
+  ok(/minutes: Math\.max\(0, Math\.round\(/.test(worker),
+    'the devices route sends the age of each session, computed on the server');
+  ok(/logEvent\(c\.env\.DB, \{ sub: user\.sub, name: user\.name \}, 'session', user\.sub, 'signin'/.test(worker),
+    'a sign-in is filed under sessions, where the audit log can filter for it');
+  ok(/describeAgent\(c\.req\.header\('user-agent'\)/.test(worker) && /clientIp\(c\)/.test(worker),
+    'with the device and the address beside it');
+  ok(/'session', row\.sub, 'signout'/.test(worker) && /was live \$\{how\}/.test(worker),
+    'and a sign-out closes the pair, saying how long it was live');
+}
+
+console.log('\nexact times, not only "3h ago"');
+{
+  ok(/function clockOf\(/.test(appJs) && /function spanWord\(/.test(appJs),
+    'there is one clock and one duration, defined once');
+  ok(/tl-clock/.test(appJs), 'each audit row carries the exact time beside the relative one');
+  ok(/esc\(stampLong\(r\.created_at\)\)/.test(appJs), 'and the devices table shows when each one signed in, to the minute');
+  ok(/live \$\{esc\(spanWord\(r\.minutes\)\)\}/.test(appJs), 'with how long it has been open');
+  ok(/live \$\{spanWord\(session\.minutes\)\}/.test(appJs), 'and the live list says the same for each person');
 }
 
 if (failures.length) {

@@ -40,6 +40,7 @@
     "smoke:snappy-save": "node scripts/smoke-snappy-save.mjs",
     "smoke:wrong-save": "node scripts/smoke-wrong-save.mjs",
     "smoke:file-check": "node scripts/smoke-file-check.mjs",
+    "smoke:dispatch-import": "node scripts/smoke-dispatch-import.mjs",
     "smoke:build-stamp": "node scripts/smoke-build-stamp.mjs",
     "smoke:mail-new-people": "node scripts/smoke-mail-new-people.mjs",
     "smoke:db-budget": "node scripts/smoke-db-budget.mjs",

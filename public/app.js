@@ -877,7 +877,7 @@ const S = {
   files: { orderId: null, rows: null, loading: false, maxBytes: 10 * 1024 * 1024, archive: 'd1' },
   // The QC sheet for the order in the drawer: its lines, its photos, and whether
   // this person may tick them (the server's answer, not a guess).
-  qc: { orderId: null, items: [], note: '', photos: [], canCheck: false, loading: false },
+  qc: { orderId: null, items: [], note: '', photos: [], canCheck: false, loading: false, writing: false, dirty: false, seq: 0 },
   // Access control is edited one role, then one person, at a time; `draft`
   // holds unsaved ticks so a repaint cannot quietly undo them.
   accessUI: { role: '', sub: '', draft: null },
@@ -2731,6 +2731,60 @@ const QC_ITEMS = [
  * `can_check` the write route enforces, so the buttons a person sees are the
  * ones that will be honoured.
  */
+/**
+ * Which lines this order has.
+ *
+ * The twelve fixed ones, in their fixed order, plus whatever the shop added to
+ * this particular lot. A custom line is stored with its own key and a label, and
+ * it is treated exactly like a fixed one: same three verdicts, same sheet, same
+ * print. Nothing else in the app has to know which is which.
+ */
+function qcLines(orderId) {
+  const custom = (S.qc.items || [])
+    // A line added before anybody judged it is stored with result 'pending', so
+    // it survives a reload — waiting for a verdict must not lose the line.
+    .filter((r) => r.label)
+    .map((r) => [r.item, r.label])
+    .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  return [...QC_ITEMS, ...custom];
+}
+
+/** The numbers on the top of the sheet, so one click can repaint just them. */
+function qcStats(orderId) {
+  const items = S.qc.items || [];
+  const counted = items.filter((r) => r.result !== 'pending');
+  const total = qcLines(orderId).length;
+  return {
+    checked: counted.length,
+    total,
+    lines: total,
+    fails: counted.filter((r) => r.result === 'fail').length,
+    review: counted.filter((r) => r.result === 'review').length,
+    pct: total ? Math.round((counted.length / total) * 100) : 0,
+  };
+}
+
+function qcHeadHtml(orderId) {
+  const { checked, total, fails, review } = qcStats(orderId);
+  return fails
+    ? `<span class="qc-score bad">${fails} failed</span>`
+    : checked === total && total
+      ? '<span class="qc-score good">All clear</span>'
+      : `<span class="qc-score">${checked}/${total}${review ? ` · ${review} in review` : ''}</span>`;
+}
+
+function qcVerdictHtml(orderId) {
+  const { checked, total, fails, review } = qcStats(orderId);
+  const done = checked === total && total;
+  return fails
+    ? `<div class="qc-verdict bad">${fails} line${fails === 1 ? '' : 's'} failed. Fix and re-check before the QC stage is cleared.</div>`
+    : review
+      ? `<div class="qc-verdict review">${review} line${review === 1 ? '' : 's'} held for review — the batch does not leave until it is settled.</div>`
+      : done
+        ? `<div class="qc-verdict good">All ${total} lines clear. Clear the QC stage from the Stages card.</div>`
+        : `<div class="qc-verdict">${checked ? `${checked} of ${total} checked` : 'Not started'} — pass, fail or review each line. The stage stays open until QC is cleared.</div>`;
+}
+
 function qcHtml(orderId) {
   if (S.qc.orderId !== orderId) {
     if (!S.qc.loading) loadQc(orderId);
@@ -2738,33 +2792,28 @@ function qcHtml(orderId) {
   }
   const byItem = new Map((S.qc.items || []).map((r) => [r.item, r]));
   const can = !!S.qc.canCheck;
-  const checked = (S.qc.items || []).length;
-  const fails = (S.qc.items || []).filter((r) => r.result === 'fail').length;
-  const review = (S.qc.items || []).filter((r) => r.result === 'review').length;
-  const total = QC_ITEMS.length;
+  const lines = qcLines(orderId);
+  const { pct } = qcStats(orderId);
   const sheetNote = S.qc.note || '';
-  const pct = Math.round((checked / total) * 100);
-
-  const head = fails
-    ? `<span class="qc-score bad">${fails} failed</span>`
-    : checked === total
-      ? '<span class="qc-score good">All clear</span>'
-      : `<span class="qc-score">${checked}/${total}${review ? ` · ${review} in review` : ''}</span>`;
+  const head = qcHeadHtml(orderId);
 
   // No hint line per row. Twelve explanations under twelve labels is a form to
   // read; the label is the check, and the one note at the bottom is where a
   // person says what they actually saw.
-  const rows = QC_ITEMS.map(([key, label]) => {
+  const rows = lines.map(([key, label]) => {
     const row = byItem.get(key);
-    const res = row ? row.result : '';
+    const custom = !!row?.label;
+    const res = row && row.result !== 'pending' ? row.result : '';
     const btns = [['pass', 'Pass'], ['fail', 'Fail'], ['review', 'Review']].map(([v, text]) =>
       `<button type="button" class="qc-btn ${v}${res === v ? ' on' : ''}" data-act="qc-set"
         data-id="${esc(orderId)}" data-item="${key}" data-result="${v}"
         aria-pressed="${res === v ? 'true' : 'false'}"
         ${can ? '' : 'disabled'} title="${esc(text)} — ${esc(label)}">${esc(text)}</button>`).join('');
-    return `<div class="qc-item${res ? ' is-' + res : ''}" data-qc-item="${key}">
+    return `<div class="qc-item${res ? ' is-' + res : ''}${custom ? ' is-custom' : ''}" data-qc-item="${key}">
       <b class="qc-label">${esc(label)}</b>
       <div class="qc-seg" role="group" aria-label="${esc(label)}">${btns}</div>
+      ${custom && can ? `<button type="button" class="qc-x" data-act="qc-remove-line" data-id="${esc(orderId)}"
+        data-item="${key}" title="Remove this check from the sheet" aria-label="Remove this check">×</button>` : ''}
     </div>`;
   }).join('');
 
@@ -2776,13 +2825,7 @@ function qcHtml(orderId) {
          <span>${esc(String(f.filename).slice(0, 18))}</span></a>`).join('')}</div>`
     : `<div class="qc-shots-empty">${can ? 'No photos yet — a picture of the joint, the bundle tag or the gauge reading is worth more than a sentence.' : 'No photos on this inspection.'}</div>`;
 
-  const verdict = fails
-    ? `<div class="qc-verdict bad">${fails} line${fails === 1 ? '' : 's'} failed. Fix and re-check before the QC stage is cleared.</div>`
-    : review
-      ? `<div class="qc-verdict review">${review} line${review === 1 ? '' : 's'} held for review — the batch does not leave until it is settled.</div>`
-      : checked === total
-        ? '<div class="qc-verdict good">All twelve lines clear. Clear the QC stage from the Stages card.</div>'
-        : `<div class="qc-verdict">${checked ? `${checked} of ${total} checked` : 'Not started'} — pass, fail or review each line. The stage stays open until QC is cleared.</div>`;
+  const verdict = qcVerdictHtml(orderId);
 
   const noteBox = can
     ? `<label class="qc-note-box"><span>Inspection note</span>
@@ -2792,21 +2835,40 @@ function qcHtml(orderId) {
       ? `<p class="qc-sheet-note">${esc(sheetNote)}</p>`
       : '';
 
+  // Three verdicts on one line, above the sheet: a lot that arrives right is
+  // twelve clicks otherwise, and the twelfth is the one somebody skips.
+  const bulk = can
+    ? `<div class="qc-bulk" role="group" aria-label="Set every line at once">
+         <span class="qc-bulk-lab">All lines</span>
+         ${[['pass', 'All pass'], ['fail', 'All fail'], ['review', 'All review']].map(([v, text]) => `
+           <button type="button" class="qc-all ${v}" data-act="qc-all" data-id="${esc(orderId)}" data-result="${v}"
+             title="${esc(text)} — applies to every line on this sheet, including your own">${esc(text)}</button>`).join('')}
+       </div>`
+    : '';
+
+  // A check of the shop's own, at the end of the sheet. The twelve stay fixed;
+  // this is for the thing about this lot that none of the twelve covers.
+  const addLine = can
+    ? `<div class="qc-add">
+         <input type="text" data-qc-new-label="${esc(orderId)}" maxlength="80"
+           placeholder="Add your own check — e.g. Site welding at column C4" aria-label="Name of the check to add" />
+         <button type="button" class="btn ghost small" data-act="qc-add-line" data-id="${esc(orderId)}">+ Add check</button>
+       </div>`
+    : '';
+
   return `<div class="qc">
     <div class="qc-top">${head}<div class="qc-bar"><i style="width:${pct}%"></i></div></div>
     ${verdict}
+    ${bulk}
     <div class="qc-list">${rows}</div>
+    ${addLine}
     ${noteBox}
     <div class="qc-photos">
       <div class="qc-photos-head">
         <b>Photos</b><span>${photos.length || ''}</span>
         <div class="inline">
-          ${can ? `<label class="btn ghost small" style="cursor:pointer" title="Take a picture of the part">
-            ${icon('camera')}<span>Photo</span>
-            <input type="file" data-qc-photo="${esc(orderId)}" accept="image/*" capture="environment" hidden />
-          </label>
-          <label class="btn ghost small" style="cursor:pointer" title="Attach a picture from this device">
-            + From gallery
+          ${can ? `<label class="btn ghost small" style="cursor:pointer" title="Attach a picture of the part, the joint or the gauge reading">
+            + Add photo
             <input type="file" data-qc-photo="${esc(orderId)}" accept="image/*" hidden />
           </label>` : ''}
         </div>
@@ -2848,6 +2910,102 @@ function paintQc(orderId) {
     const n = (S.qc.items || []).length;
     if (n) count.textContent = `${n} of ${QC_ITEMS.length} lines`;
     else count.remove();
+  }
+}
+
+const QC_RESULTS_UI = ['pass', 'fail', 'review'];
+
+/** Paint one row from state, without touching its neighbours. */
+function qcPaintRow(item) {
+  const el = document.querySelector(`[data-qc-item="${item}"]`);
+  if (!el) return;
+  const row = (S.qc.items || []).find((r) => r.item === item);
+  const res = row && row.result !== 'pending' ? row.result : '';
+  el.classList.remove('is-pass', 'is-fail', 'is-review');
+  if (res) el.classList.add('is-' + res);
+  el.querySelectorAll('.qc-btn').forEach((b) => {
+    const on = b.dataset.result === res;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
+/** Paint every row from state — bulk verdicts and a fresh load. */
+function qcPaintRows(orderId) {
+  for (const [item] of qcLines(orderId)) qcPaintRow(item);
+}
+
+/** The score and the sentence at the top, which are the only things a click changes. */
+function qcPaintSummary(orderId) {
+  const card = document.querySelector(`[data-qc-body="${orderId}"]`);
+  if (!card) return;
+  const top = card.querySelector('.qc-top');
+  if (top) {
+    const { pct } = qcStats(orderId);
+    top.innerHTML = `${qcHeadHtml(orderId)}<div class="qc-bar"><i style="width:${pct}%"></i></div>`;
+  }
+  const host = document.createElement('div');
+  host.innerHTML = qcVerdictHtml(orderId);
+  const fresh = host.firstElementChild;
+  if (!fresh) return;
+  const verdict = card.querySelector('.qc-verdict');
+  if (verdict) {
+    verdict.replaceWith(fresh);
+  } else {
+    const qc = card.querySelector('.qc') || card;
+    const top = qc.querySelector('.qc-top');
+    if (top) top.after(fresh); else qc.prepend(fresh);
+  }
+}
+
+/**
+ * One save at a time, newest state wins.
+ *
+ * A QC sheet is a whole document: the write replaces every line. Two clicks a
+ * second apart used to send two of those in parallel, and the answer to the
+ * *first* one — which still had the line marked — could land last and repaint
+ * the sheet with the verdict that had just been taken back. That is the "I
+ * un-ticked it and a second later it came back" bug.
+ *
+ * So there is one writer. A click while a save is in flight marks the sheet
+ * dirty; when the answer comes back the newest state goes out once more, and
+ * only the answer to the last write is allowed to touch the sheet. A failed
+ * write reloads from the server instead of guessing.
+ */
+async function qcWrite(orderId) {
+  if (S.qc.writing) { S.qc.dirty = true; return; }
+  S.qc.writing = true;
+  try {
+    do {
+      S.qc.dirty = false;
+      const seq = ++S.qc.seq;
+      const payload = (S.qc.items || []).map((r) => ({
+        item: r.item, result: r.result, note: r.note || '', label: r.label || '',
+      }));
+      try {
+        const res = await api('/api/orders/' + encodeURIComponent(orderId) + '/qc', 'PUT', {
+          items: payload,
+          note: S.qc.note || '',
+        });
+        if (S.qc.orderId === orderId && seq === S.qc.seq && !S.qc.dirty && Array.isArray(res.items)) {
+          // The server is the record; the local guess only has to last until it
+          // answers. Lines added while the write was in flight are kept.
+          const pendingCustom = (S.qc.items || []).filter(
+            (r) => r.label && !res.items.some((x) => x.item === r.item),
+          );
+          S.qc.items = [...res.items, ...pendingCustom];
+          if (typeof res.note === 'string') S.qc.note = res.note;
+        }
+      } catch (e) {
+        if (S.qc.orderId === orderId) {
+          toast(e.message || 'That line did not save', 'err');
+          loadQc(orderId);
+        }
+        break;
+      }
+    } while (S.qc.dirty);
+  } finally {
+    S.qc.writing = false;
   }
 }
 
@@ -2979,7 +3137,7 @@ function openDrawer(id, silent) {
   // A sheet belongs to one order. Moving to another record drops it, so the card
   // can never show last order's verdicts under this order's name.
   if (S.qc.orderId && S.qc.orderId !== id) {
-    S.qc = { orderId: null, items: [], photos: [], canCheck: false, loading: false };
+    S.qc = { orderId: null, items: [], note: '', photos: [], canCheck: false, loading: false, writing: false, dirty: false, seq: 0 };
   }
   // A verdict picked on one order must not follow you to the next one.
   if (S.notes.orderId && S.notes.orderId !== id) S.notes.verdict = null;
@@ -3043,10 +3201,6 @@ function openDrawer(id, silent) {
           <div><p class="h-eyebrow">Documents</p><h3>Files</h3>
             <small class="sub-line">Drawings, PDFs, photos or sheets — attach and it is on the order; the next team verifies it</small></div></div>
         <div class="inline">
-        <label class="btn ghost small" style="cursor:pointer" title="Take a photo of the part, the drawing or the lorry">
-          ${icon('camera')}<span>Photo</span>
-          <input type="file" data-file-input="${esc(o.id)}" hidden accept="image/*" capture="environment" />
-        </label>
         <label class="btn ghost small" style="cursor:pointer" title="Drawings, PDFs, photos, sheets or a zip">
           + Attach
           <input type="file" data-file-input="${esc(o.id)}" hidden
@@ -3469,6 +3623,8 @@ function viewDispatch() {
           <span><b>${pending}</b> pending</span>
         </div>
         <button class="btn ghost small" data-act="export">Export CSV</button>
+        <button class="btn ghost small" data-act="import-dispatches" ${cap('disp') ? '' : 'disabled'}
+          title="Import invoices and lorry rows from a CSV">Import</button>
         <button class="btn primary small" data-act="new-dispatch" ${cap('disp') ? '' : 'disabled'}>+ Dispatch entry</button>
       </div>
     </div>
@@ -3845,12 +4001,16 @@ function liveNowRows() {
     const where = screenLabel(p.view);
     const open = p.orderId ? ` · ${esc(String(p.orderId))}` : '';
     const at = Number(p.at) || Date.now();
+    // When their session started, if the devices list is loaded — "live 2h 14m"
+    // answers "since when", which the heartbeat time alone never does.
+    const session = ((S.sessions && S.sessions.rows) || []).find((r) => String(r.sub) === String(p.sub));
+    const since = session ? ` · live ${spanWord(session.minutes)}` : '';
     return `<button type="button" class="live-row" data-act="live-person" data-sub="${esc(p.sub)}"
                     title="Device, screen and recent changes for ${esc(name)}">
       ${avatarOf(p.sub, name, u.email || '', 'team-ava')}
       <span class="live-main">
         <b>${esc(name)}${me && String(p.sub) === String(me) ? ' <span class="badge blue">you</span>' : ''}</b>
-        <span class="live-meta">${esc(meta ? meta + ' · ' : '')}on ${esc(where)}${open}</span>
+        <span class="live-meta">${esc(meta ? meta + ' · ' : '')}on ${esc(where)}${open}${esc(since)}</span>
       </span>
       <span class="live-when"><span class="live-dot"></span>${esc(relTime(new Date(at).toISOString()))}</span>
       <span class="live-go">Details →</span>
@@ -3956,8 +4116,11 @@ function viewSessions() {
             </td>
             ${isAdmin ? `<td><span class="cust">${esc((r.user && (r.user.name || r.user.email)) || '—')}</span>${r.user ? `<small class="sub-line">${esc(r.user.email || '')}</small>` : ''}</td>` : ''}
             <td class="mono" style="font-size:11.5px">${esc(r.ip || '—')}</td>
-            <td><span data-rel="${esc(r.created_at)}">${relTime(r.created_at)}</span></td>
-            <td><span data-rel="${esc(r.last_seen)}">${relTime(r.last_seen)}</span></td>
+            <td>
+              <span>${esc(stampLong(r.created_at))}</span>
+              <small class="sub-line">live ${esc(spanWord(r.minutes))}${r.current ? ' · this tab' : ''}</small>
+            </td>
+            <td title="${esc(stampLong(r.last_seen))}"><span data-rel="${esc(r.last_seen)}">${relTime(r.last_seen)}</span></td>
             <td class="num">
               ${r.current
                 ? '<span class="badge green">Current</span>'
@@ -5516,6 +5679,24 @@ function stampLong(v) {
   });
 }
 
+/** The clock alone: "12:10 PM". For a timeline that already says which day. */
+function clockOf(v) {
+  const raw = String(v || '');
+  if (!raw) return '';
+  const iso = /[zZ]|[+-]\d\d:?\d\d$/.test(raw) ? raw : raw + 'Z';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+}
+
+/** "2h 14m" — how long something has been open. */
+function spanWord(mins) {
+  const m = Math.max(0, Math.round(Number(mins) || 0));
+  if (m < 1) return 'under a minute';
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
 /**
  * Links to a person, built from what the card knows.
  *
@@ -5752,12 +5933,10 @@ function editPersonModal(u) {
         <span class="photo-preview" id="photoPreview">${avatarFor(u, 'avatar lg')}</span>
         <div class="photo-acts">
           <button type="button" class="btn small" data-act="pick-photo">${u.photo_at ? 'Change photo' : 'Add a photo'}</button>
-          <button type="button" class="btn ghost small" data-act="camera-photo">${icon('camera')}<span>Take one</span></button>
           <button type="button" class="btn ghost small" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove</button>
           <small class="sub-line">Square is best — it is shrunk to 176×176 in this browser.</small>
         </div>
         <input type="file" id="photoInput" data-photo-input accept="image/png,image/jpeg,image/webp" hidden />
-        <input type="file" id="photoCamera" data-photo-input accept="image/*" capture="environment" hidden />
       </div>`
     : '';
 
@@ -6212,7 +6391,10 @@ function viewActivity() {
     <div style="padding:6px 18px 16px">
     ${rows.length ? `<div class="timeline">${rows.map((e) => `
       <div class="tl-row">
-        <div class="tl-time" title="${esc(String(e.at).slice(0, 19).replace('T', ' '))}"><span data-rel="${esc(e.at)}">${esc(relTime(e.at))}</span></div>
+        <div class="tl-time" title="${esc(stampLong(e.at))}">
+          <span data-rel="${esc(e.at)}">${esc(relTime(e.at))}</span>
+          <b class="tl-clock">${esc(clockOf(e.at))}</b>
+        </div>
         <div class="tl-body">
           <span class="tl-badge">${esc(ENTITY_LABEL[e.entity] || e.entity)}</span>
           <strong>${esc(e.actor_name || 'System')}</strong> ${esc(e.detail || e.action)}
@@ -7130,6 +7312,141 @@ function parseOrderCsv(text) {
   return out;
 }
 
+/**
+ * A dispatch row from the transporter's sheet.
+ *
+ * The office already keeps this file — an invoice per lorry, with the order it
+ * belongs to. The aliases are the words that actually appear in those sheets,
+ * not the names our columns happen to have.
+ */
+const DISPATCH_ALIASES = {
+  order_id: ['orderid', 'order', 'orderno', 'ordernumber', 'orderref', 'sono', 'jobno'],
+  invoice: ['invoice', 'invoiceno', 'invoicenumber', 'inv', 'billno', 'taxinvoice'],
+  qty: ['qty', 'mt', 'quantity', 'weight', 'qtymt', 'tonnes', 'tons'],
+  batch: ['batch', 'batchno', 'lot', 'lotno', 'bundle'],
+  pdate: ['pdate', 'planned', 'planneddate', 'plandate', 'dispatchdate', 'loadingdate'],
+  adate: ['adate', 'actual', 'actualdate', 'deliverydate', 'deliveredon', 'ddate'],
+  vehicle: ['vehicle', 'vehicleno', 'vehiclenumber', 'truck', 'lorry', 'truckno'],
+  transporter: ['transporter', 'transport', 'carrier', 'transportername', 'fleet'],
+  eway: ['eway', 'ewaybill', 'ewb', 'ewaybillno', 'ewaybillnumber'],
+  lr: ['lr', 'lrno', 'lrn', 'lorryreceipt', 'consignment'],
+  remarks: ['remarks', 'remark', 'notes', 'note'],
+};
+
+function parseDispatchCsv(text) {
+  const table = parseCsv(text);
+  if (table.length < 2) return [];
+  const head = table[0].map(norm);
+  const idx = {};
+  for (const [field, aliases] of Object.entries(DISPATCH_ALIASES)) {
+    const i = head.findIndex((h) => aliases.includes(h));
+    if (i >= 0) idx[field] = i;
+  }
+  const get = (r, f) => (idx[f] === undefined ? '' : String(r[idx[f]] ?? '').trim());
+  const out = [];
+  for (const r of table.slice(1)) {
+    const orderId = get(r, 'order_id').toUpperCase();
+    const qtyRaw = get(r, 'qty');
+    if (!orderId && !qtyRaw) continue;
+    out.push({
+      order_id: orderId,
+      invoice: get(r, 'invoice'),
+      qty: qtyRaw ? Number(qtyRaw.replace(/[^0-9.]/g, '')) : null,
+      batch: get(r, 'batch'),
+      pdate: parseDate(get(r, 'pdate')),
+      adate: parseDate(get(r, 'adate')),
+      vehicle: get(r, 'vehicle'),
+      transporter: get(r, 'transporter'),
+      eway: get(r, 'eway'),
+      lr: get(r, 'lr'),
+      remarks: get(r, 'remarks'),
+    });
+  }
+  return out;
+}
+
+/**
+ * Import invoices into the dispatch log.
+ *
+ * The rows that could not be saved are shown, one per line, with the reason —
+ * "Order X is not in the order book" is the difference between a rejection and
+ * a mystery. Nothing is guessed and nothing is overwritten.
+ */
+function dispatchImportModal() {
+  const body = `
+    <div class="inline" style="margin-bottom:12px">
+      <input type="file" id="dspCsvFile" accept=".csv,text/csv" />
+      <a class="btn ghost small" href="#" id="dspTpl">Download column template</a>
+    </div>
+    <label class="field"><span>Paste rows (CSV, first line = headers)</span>
+      <textarea name="csv" style="min-height:180px" class="mono"
+        placeholder="Order,Invoice,Qty,Batch,Planned Date,Actual Date,Vehicle,Transporter,E-way,LR"></textarea>
+    </label>
+    <p class="sub-line" style="margin-top:10px">
+      Needs an order id and a quantity; the invoice, dates, lorry and paperwork are optional and can be filled in later.
+      Recognised columns: Order, Invoice, Qty / MT, Batch, Planned Date, Actual Date, Vehicle, Transporter, E-way, LR, Remarks.
+      Rows are added to the log — nothing already recorded is changed. Excel: save the sheet as CSV first.
+    </p>`;
+
+  modal({
+    title: 'Import dispatches',
+    sub: 'One row per lorry or invoice. New entries only.',
+    body,
+    submit: 'Import',
+    wide: true,
+    async onSubmit(data) {
+      const text = String(data.csv || '').trim();
+      if (!text) throw new Error('Paste CSV rows or choose a file first');
+      const rows = parseDispatchCsv(text);
+      if (!rows.length) throw new Error('No rows with an order id and a quantity found');
+      if (rows.length > 500) throw new Error('Import up to 500 rows at a time');
+      const res = await apiWithDelta('/api/dispatches/import', 'POST', { rows });
+      apply(res);
+      closeModal();
+      render();
+      const problems = res.problems || [];
+      if (res.created) {
+        toast(`${res.created} dispatch${res.created === 1 ? '' : 'es'} imported${problems.length ? ` · ${problems.length} row(s) need a look` : ''}`,
+          problems.length ? 'warn' : 'ok');
+      } else {
+        toast(problems.length ? `${problems.length} row(s) could not be imported` : 'Nothing to import', 'err');
+      }
+      if (problems.length) {
+        // The reasons are the useful part; say them once, on screen, rather
+        // than in a console nobody opens.
+        modal({
+          title: 'Rows that need a look',
+          sub: `${problems.length} of ${rows.length} rows were not imported. The rest are in the log.`,
+          body: `<div class="dsp-problems">${problems.slice(0, 60).map((p) => `
+            <div class="dsp-problem"><span class="mono">row ${esc(p.row)}</span>
+              <b>${esc(p.text)}</b><span>${esc(p.reason)}</span></div>`).join('')}</div>`,
+          submit: 'Close',
+          onSubmit() { closeModal(); },
+        });
+      }
+    },
+  });
+  const fileInput = $('#dspCsvFile');
+  if (fileInput) {
+    fileInput.addEventListener('change', async () => {
+      const f = fileInput.files && fileInput.files[0];
+      if (!f) return;
+      const text = await f.text();
+      const ta = $('textarea[name=csv]');
+      if (ta) ta.value = text;
+    });
+  }
+  const tpl = $('#dspTpl');
+  if (tpl) {
+    tpl.addEventListener('click', (e) => {
+      e.preventDefault();
+      downloadCsv('ars-dispatch-import-template.csv',
+        'Order,Invoice,Qty,Batch,Planned Date,Actual Date,Vehicle,Transporter,E-way,LR,Remarks\n' +
+        'ARS-2627-001,INV-1001,4.2,B-1,2026-11-25,2026-11-26,MH12AB1234,VRL,331122104488,LR-9,\n');
+    });
+  }
+}
+
 /* ── CSV export ────────────────────────────────────────────── */
 function downloadCsv(name, text) {
   const blob = new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' });
@@ -7359,6 +7676,7 @@ const ACTIONS = {
       paintNoteCount(id);
     } catch (e) { toast(e.message, 'err'); }
   },
+  'import-dispatches': () => dispatchImportModal(),
   'tag-order': (el) => tagModal(el.dataset.id),
   'untag-order': async (el) => {
     const o = S.d.orders.find((x) => x.id === el.dataset.id);
@@ -7979,35 +8297,68 @@ const ACTIONS = {
   // a part in one hand should never watch a spinner after tapping Pass — and the
   // whole sheet is written behind it, because the sheet is the document and a
   // line that saves on its own is a line somebody can lose.
-  'qc-set': async (el) => {
+  'qc-set': (el) => {
     const orderId = el.dataset.id;
     const item = el.dataset.item;
     const result = el.dataset.result;
     if (!orderId || !item || S.qc.orderId !== orderId) return;
-    const before = (S.qc.items || []).map((r) => ({ ...r }));
     const row = (S.qc.items || []).find((r) => r.item === item);
     const same = row && row.result === result;
     // Pressing the verdict that is already on is how a line is taken back: the
-    // fix was made, the line starts again.
-    S.qc.items = same
-      ? S.qc.items.filter((r) => r.item !== item)
-      : [...S.qc.items.filter((r) => r.item !== item), { item, result, note: row ? row.note : '' }];
-    paintQc(orderId);
-    try {
-      const res = await api('/api/orders/' + encodeURIComponent(orderId) + '/qc', 'PUT', {
-        items: S.qc.items.map((r) => ({ item: r.item, result: r.result, note: r.note || '' })),
-        note: S.qc.note || '',
-      });
-      if (S.qc.orderId === orderId) {
-        S.qc.items = res.items || S.qc.items;
-        if (typeof res.note === 'string') S.qc.note = res.note;
-      }
-      paintQc(orderId);
-    } catch (e) {
-      S.qc.items = before;
-      paintQc(orderId);
-      toast(e.message || 'That line did not save', 'err');
+    // fix was made, the line starts again. A custom line goes back to waiting
+    // rather than off the sheet — the check is still this lot's.
+    if (same && row && row.label) {
+      S.qc.items = S.qc.items.map((r) => (r.item === item ? { ...r, result: 'pending' } : r));
+    } else if (same) {
+      S.qc.items = S.qc.items.filter((r) => r.item !== item);
+    } else {
+      S.qc.items = [
+        ...S.qc.items.filter((r) => r.item !== item),
+        { item, result, note: row ? row.note : '', label: row ? row.label : null },
+      ];
     }
+    // The row is painted in place, not the whole sheet: replacing twelve rows
+    // on every click is what made the buttons feel like they jumped, and it
+    // took the focus with it.
+    qcPaintRow(item);
+    qcPaintSummary(orderId);
+    qcWrite(orderId);
+  },
+  'qc-all': (el) => {
+    const orderId = el.dataset.id;
+    const result = el.dataset.result;
+    if (!orderId || !QC_RESULTS_UI.includes(result) || S.qc.orderId !== orderId) return;
+    const byItem = new Map((S.qc.items || []).map((r) => [r.item, r]));
+    // Every line, in one click — the twelve fixed ones and any the shop added.
+    S.qc.items = qcLines(orderId).map(([item]) => {
+      const row = byItem.get(item);
+      return { item, result, note: row ? row.note : '', label: row ? row.label : null };
+    });
+    qcPaintRows(orderId);
+    qcPaintSummary(orderId);
+    qcWrite(orderId);
+    toast(`Every line set to ${result === 'review' ? 'under review' : result}`, result === 'fail' ? 'warn' : 'ok');
+  },
+  'qc-add-line': (el) => {
+    const orderId = el.dataset.id;
+    if (!orderId || S.qc.orderId !== orderId) return;
+    const box = document.querySelector(`[data-qc-new-label="${orderId}"]`);
+    const label = (box ? box.value : '').trim();
+    if (!label) { if (box) box.focus(); return; }
+    // The key is generated here, never typed: it has to be stable across
+    // reloads and short enough to print, and a sentence cannot be either.
+    const key = 'x_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    S.qc.items = [...(S.qc.items || []), { item: key, result: 'pending', note: null, label }];
+    paintQc(orderId);
+    qcWrite(orderId);
+  },
+  'qc-remove-line': (el) => {
+    const orderId = el.dataset.id;
+    const item = el.dataset.item;
+    if (!orderId || !item || S.qc.orderId !== orderId) return;
+    S.qc.items = (S.qc.items || []).filter((r) => r.item !== item);
+    paintQc(orderId);
+    qcWrite(orderId);
   },
   'kit-print': () => window.print(),
   // Back to the record, not to the top of the orders list: the person came from
@@ -8091,14 +8442,6 @@ const ACTIONS = {
   // web; the actual upload happens on Save, like every other field.
   'pick-photo': () => {
     const input = document.getElementById('photoInput');
-    if (input) input.click();
-  },
-  // The same picker with the camera on the other end of it. On a phone this
-  // opens the shutter instead of the gallery — which is the difference between
-  // "add a photo" being one tap and being a trip through Photos. On a desktop
-  // `capture` is ignored, so it is simply a file picker again.
-  'camera-photo': () => {
-    const input = document.getElementById('photoCamera');
     if (input) input.click();
   },
   'clear-photo': () => {

@@ -475,15 +475,35 @@ app.post('/api/auth/login', async (c) => {
   // The account's own two dates, before the audit row. Sessions come and go, so
   // this is the only honest answer to "when did they last sign in".
   await touchSignIn(c.env.DB, user.sub);
-  await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'user', user.sub, 'signin',
-    `${user.name || email} signed in`);
+  // A sign-in is a session event, not a change to the person's account: filed
+  // under `session`, "who was here and when" has its own filter in the audit log
+  // instead of being mixed into edits of that person's row. The device and the
+  // address come with it, so an unfamiliar sign-in can be recognised.
+  await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'session', user.sub, 'signin',
+    `${user.name || email} signed in · ${describeAgent(c.req.header('user-agent') || null)}${clientIp(c) ? ' · ' + clientIp(c) : ''}`);
   c.set('user', user);
   return c.json({ ok: true, me: user, snapshot: await snapshot(c) });
 });
 
 app.post('/api/auth/logout', async (c) => {
   const token = readSessionToken(c.req.raw);
-  if (token) await deleteSession(c.env.DB, await sha256(token));
+  if (token) {
+    const hash = await sha256(token);
+    // How long this session was open, read before the row goes. Without it the
+    // audit log can say somebody signed in but never that they left, and "who
+    // is on right now" then has to guess.
+    const row = await c.env.DB
+      .prepare('SELECT s.sub, s.created_at, u.name, u.email FROM sessions s LEFT JOIN users u ON u.sub = s.sub WHERE s.token_hash = ?')
+      .bind(hash)
+      .first<{ sub: string; created_at: string; name: string | null; email: string | null }>();
+    await deleteSession(c.env.DB, hash);
+    if (row) {
+      const mins = Math.max(0, Math.round((Date.now() - Date.parse(row.created_at)) / 60000));
+      const how = mins < 60 ? `${mins} min` : `${Math.floor(mins / 60)}h ${mins % 60}m`;
+      await logEvent(c.env.DB, { sub: row.sub, name: row.name }, 'session', row.sub, 'signout',
+        `${row.name || row.email || 'A user'} signed out · was live ${how}`);
+    }
+  }
   c.header('Set-Cookie', clearSessionCookie(siteOrigin(c)));
   return c.json({ ok: true });
 });
@@ -1558,6 +1578,95 @@ app.post('/api/dispatches', async (c) => {
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'dispatch', id, 'create',
     `${qty} MT for ${orderId}${body.invoice ? ' (invoice ' + body.invoice + ')' : ''}`);
   return c.json({ ok: true, id, ...await receipt(c) });
+});
+
+/**
+ * Import a lorry sheet.
+ *
+ * The dispatch log is filled from paperwork that already exists — a row per
+ * invoice in the transporter's sheet, or in the shop's own. Typing fourteen
+ * rows by hand is how a log ends up a week behind, so the same CSV that the
+ * office keeps can be handed over as is: an order id, a quantity and an
+ * invoice are enough to record a dispatch, and the rest is filled in when it
+ * is known.
+ *
+ * Rows are checked one at a time and reported one at a time. A bad row does not
+ * stop the import and does not get a guessed order id: it comes back in
+ * `problems` with the reason, and the rows around it are saved.
+ */
+app.post('/api/dispatches/import', async (c) => {
+  const denied = guard(c, 'disp');
+  if (denied) return denied;
+  const body = await jsonBody(c);
+  const rows = Array.isArray(body.rows) ? body.rows.slice(0, 500) : [];
+  const u: User = c.get('user');
+  const dryRun = body.dryRun === true;
+  const created: string[] = [];
+  const problems: { row: number; text: string; reason: string }[] = [];
+  // One read for the order book, not one per row: an import of two hundred
+  // rows would otherwise be two hundred queries.
+  const known = new Set(
+    ((await c.env.DB.prepare('SELECT id FROM orders').all<{ id: string }>()).results || []).map((r) => r.id),
+  );
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i] || {};
+    const orderId = str(r.order_id, 40).toUpperCase();
+    const label = `${orderId || 'row ' + (i + 1)}${r.invoice ? ' · ' + String(r.invoice).slice(0, 20) : ''}`;
+    if (!orderId) {
+      problems.push({ row: i + 1, text: label, reason: 'No order id' });
+      continue;
+    }
+    if (!known.has(orderId)) {
+      problems.push({ row: i + 1, text: label, reason: `Order ${orderId} is not in the order book` });
+      continue;
+    }
+    const qty = num(r.qty);
+    if (qty === null || qty <= 0) {
+      problems.push({ row: i + 1, text: label, reason: 'Quantity must be a number above zero' });
+      continue;
+    }
+    for (const k of ['pdate', 'adate']) {
+      if (r[k] && !validDate(r[k])) {
+        problems.push({ row: i + 1, text: label, reason: `${k} "${String(r[k]).slice(0, 24)}" is not a date` });
+      }
+    }
+    if (dryRun) continue;
+    try {
+      const id = await nextId(c.env.DB, 'DSP-', 'dispatches');
+      await saveDispatch(c.env.DB, {
+        id,
+        order_id: orderId,
+        batch: str(r.batch, 40),
+        qty,
+        pdate: validDate(r.pdate) ? r.pdate : null,
+        adate: validDate(r.adate) ? r.adate : null,
+        vehicle: str(r.vehicle, 40),
+        transporter: str(r.transporter, 80),
+        invoice: str(r.invoice, 60),
+        eway: str(r.eway, 40),
+        lr: str(r.lr, 40),
+        remarks: str(r.remarks, 300),
+      }, u.sub, true);
+      created.push(id);
+    } catch {
+      problems.push({ row: i + 1, text: label, reason: 'Could not be saved' });
+    }
+  }
+  const summary = dryRun
+    ? `${rows.length} rows checked, ${problems.length} problem(s)`
+    : `${created.length} dispatch${created.length === 1 ? '' : 'es'} imported, ${problems.length} problem(s)`;
+  if (!dryRun) {
+    await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'dispatch', null, 'import', summary);
+  }
+  return c.json({
+    ok: true,
+    dryRun,
+    checked: rows.length,
+    created: created.length,
+    ids: created,
+    problems,
+    ...(dryRun ? {} : await receipt(c)),
+  });
 });
 
 app.patch('/api/dispatches/:id', async (c) => {
@@ -4022,6 +4131,10 @@ app.get('/api/sessions', async (c) => {
       created_at: r.created_at,
       last_seen: r.last_seen,
       expires_at: r.expires_at,
+      // How long this one has been open. Computed on the server so two tabs do
+      // not disagree about it, and so a sleeping laptop's clock cannot turn a
+      // long session into a short one.
+      minutes: Math.max(0, Math.round((Date.now() - Date.parse(r.created_at)) / 60000)),
       current: current.startsWith(r.id),
       // The account this device belongs to. Without it the devices screen could
       // print a name but never group two tabs of one person, and the live panel
@@ -4870,7 +4983,10 @@ app.delete('/api/orders/:id/notes/:noteId', async (c) => {
 // Three verdicts, and the third one means something on paper: "under review" is
 // a batch held back, not a line that does not apply. `na` is still accepted from
 // a browser that has not reloaded since the rename, and stored as review.
-const QC_RESULTS = ['pass', 'fail', 'review', 'na'];
+// 'pending' is not a verdict: it is a line the shop added that nobody has judged
+// yet. It exists so an added check survives a reload instead of vanishing until
+// somebody clicks one of its three buttons.
+const QC_RESULTS = ['pass', 'fail', 'review', 'na', 'pending'];
 
 app.get('/api/orders/:id/qc', async (c) => {
   const me: User = c.get('user');
@@ -4897,8 +5013,8 @@ app.put('/api/orders/:id/qc', async (c) => {
   if (!order) return c.json({ error: 'not_found' }, 404);
 
   const body = await jsonBody(c);
-  const raw = Array.isArray(body.items) ? body.items.slice(0, 40) : [];
-  const items: { item: string; result: string; note: string | null }[] = [];
+  const raw = Array.isArray(body.items) ? body.items.slice(0, 60) : [];
+  const items: { item: string; result: string; note: string | null; label: string | null }[] = [];
   for (const it of raw) {
     const key = str(it && it.item, 40);
     const result = String((it && it.result) || '');
@@ -4907,9 +5023,18 @@ app.put('/api/orders/:id/qc', async (c) => {
     // never match the checklist and silently loses the line.
     if (!key || !/^[a-z0-9_]{1,40}$/i.test(key)) continue;
     if (!QC_RESULTS.includes(result)) continue;
+    // A line the shop added itself carries its own words. They are kept as
+    // text and only as text — the key is still short and machine-safe, so a
+    // sentence typed into the label can never become a stored item name.
+    const label = str(it && it.label, 80);
     // The old third verdict, written down once so the column never holds two
     // spellings of the same state.
-    items.push({ item: key, result: result === 'na' ? 'review' : result, note: str(it.note, 300) });
+    items.push({
+      item: key,
+      result: result === 'na' ? 'review' : result,
+      note: str(it.note, 300),
+      label: label || null,
+    });
   }
 
   const u: User = c.get('user');
