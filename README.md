@@ -263,3 +263,23 @@ Priority, Sales Owner, Design days, Procurement days, Production days, Remarks`
 
 Dates may be `YYYY-MM-DD` or `DD-MM-YYYY`. Imports only create new orders; they
 never overwrite existing ones.
+
+## Reports (the paper that leaves the building)
+
+**Reports** in the sidebar holds five A4 documents: the full report, the order
+register, the dispatch register, the invoice register and the inspection
+register. An individual order has its own file — **Report** in the order drawer —
+with its particulars, every stage planned against actual, its lorries and its
+inspection, and three lines to sign.
+
+Each document carries the ARS lockup, a document number
+(`ARS/RPT/ORD/2026-11-28`), the day it speaks for and the minute it was made, so
+two copies can be told apart. Every section starts on its own page, table headers
+repeat across a page break, and numbers are right-aligned with a total row at the
+foot.
+
+**Download PDF** is the browser's own print-to-PDF: the sheet is already laid out
+for A4, so choosing *Save as PDF* in the dialog gives the file exactly as drawn,
+logo included. Nothing is fetched to build a report — it is drawn from the
+snapshot the screen is showing, which is why it opens instantly and is true at the
+moment it is printed.

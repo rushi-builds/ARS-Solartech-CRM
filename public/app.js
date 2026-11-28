@@ -908,6 +908,10 @@ const VIEWS = {
   customers: { title: 'Customers', sub: 'The customer master behind every order', icon: 'building' },
   analytics: { title: 'Analytics', sub: 'Throughput, department cycle times and delivery performance', icon: 'chart' },
   kit: { title: 'Dispatch kit', sub: 'The paperwork for one lorry load', icon: 'truck' },
+  reports: { title: 'Reports', sub: 'The documents that leave the building — print, or save as PDF', icon: 'file' },
+  // The report itself is a document rather than a page: it carries which one,
+  // and for an order file which order. Like the kit it is not in the nav.
+  report: { title: 'Report', sub: 'An A4 document', icon: 'file' },
 };
 
 /* ── API ───────────────────────────────────────────────────── */
@@ -1631,6 +1635,8 @@ function render() {
     customers: viewCustomers,
     analytics: viewAnalytics,
     kit: viewKit,
+    reports: viewReports,
+    report: viewReport,
   })[S.view]();
   const viewEl = $('#view');
   // The view used to be torn down and rebuilt with a staggered "rise" animation
@@ -1853,7 +1859,8 @@ function reqAsk(r) {
 
 function renderNav() {
   const items = [
-    { id: 'dashboard' }, { id: 'orders' }, { id: 'dispatch' }, { id: 'customers' }, { id: 'capacity' }, { id: 'analytics' },
+    { id: 'dashboard' }, { id: 'orders' }, { id: 'dispatch' }, { id: 'reports' }, { id: 'customers' },
+    { id: 'capacity' }, { id: 'analytics' },
     { sep: 'Administration' },
     { id: 'users', hide: !cap('users') && !cap('settings') },
     // Settings now opens on your own account, so it is not an admin screen any
@@ -2317,7 +2324,7 @@ function viewOrders() {
     </div>` : ''}
     <span style="flex:1"></span>
     <button class="btn ghost small" data-act="save-view" title="Save these filters">Save view</button>
-    <button class="btn ghost small" data-act="print" title="Print this list">Print</button>
+    <a class="btn ghost small" href="#/report/orders" title="A4 register of every order — print or save as PDF">Report</a>
     <button class="btn ghost small" data-act="import">Import</button>
     <button class="btn ghost small" data-act="export">Export</button>
     <button class="btn primary small" data-act="new-order" ${cap('order') ? '' : 'disabled'}>+ New order</button>
@@ -3305,6 +3312,8 @@ function openDrawer(id, silent) {
     ${o.remarks ? `<div class="card tight" style="margin-top:14px"><div class="k" style="font-size:10.5px;text-transform:uppercase;letter-spacing:.9px;color:var(--dim);font-weight:700">Remarks</div><p style="margin-top:6px;font-size:13px;color:#c9d2e4;line-height:1.55">${esc(o.remarks)}</p></div>` : ''}
 
     <div class="drawer-foot">
+      <a class="btn ghost" href="#/report/order/${encodeURIComponent(o.id)}"
+        title="Everything about this order on one A4 sheet">${icon('file')}<span>Report</span></a>
       ${cap('order') ? `<button class="btn primary" data-act="edit-order" data-id="${esc(o.id)}">${icon('pencil')}<span>Edit order</span></button>` : ''}
       ${cap('delete') ? `<button class="btn danger" data-act="delete-order" data-id="${esc(o.id)}">Delete order</button>` : ''}
     </div>
@@ -3622,6 +3631,7 @@ function viewDispatch() {
           <span><b>${n1(mt)}</b> MT</span>
           <span><b>${pending}</b> pending</span>
         </div>
+        <a class="btn ghost small" href="#/report/dispatch" title="A4 lorry register — print or save as PDF">Report</a>
         <button class="btn ghost small" data-act="export">Export CSV</button>
         <button class="btn ghost small" data-act="import-dispatches" ${cap('disp') ? '' : 'disabled'}
           title="Import invoices and lorry rows from a CSV">Import</button>
@@ -6440,6 +6450,10 @@ function paletteItems(query) {
   if (cap('order')) out.push({ kind: 'Action', label: 'New customer', hint: 'Add to the customer master', run: () => customerModal(null) });
   if (cap('disp')) out.push({ kind: 'Action', label: 'Dispatch entry', hint: 'Record a batch, vehicle and invoice', run: () => dispatchModal(null) });
   out.push({ kind: 'Action', label: 'Export orders', hint: 'Download the order book as CSV', run: () => exportOrders() });
+  // The paper is a command too: Cmd-K then "report" is how the office will use it.
+  out.push({ kind: 'Action', label: 'Full report', hint: 'Every register on A4, ready to print or save as PDF', run: () => { location.hash = '#/report/full'; } });
+  out.push({ kind: 'Action', label: 'Order register', hint: 'A4 register of the order book', run: () => { location.hash = '#/report/orders'; } });
+  out.push({ kind: 'Action', label: 'Dispatch register', hint: 'A4 register of every lorry load', run: () => { location.hash = '#/report/dispatch'; } });
   out.push({ kind: 'Action', label: 'Toggle theme', hint: 'Light / dark', run: () => toggleTheme() });
 
   const orders = (S.d && S.d.orders) || [];
@@ -7447,6 +7461,538 @@ function dispatchImportModal() {
   }
 }
 
+/* ── reports ──────────────────────────────────────────────────
+ * A report is a document, not a screen.
+ *
+ * Everything above this line answers a question by drawing a dashboard. The
+ * thing that leaves the building — to a customer, a transporter, the CA — is
+ * paper: one heading, one table, one total, the logo in the corner. So a report
+ * is built here from the snapshot the app already holds, laid out as an A4
+ * sheet, and the browser turns it into a PDF (or a printer does the work).
+ *
+ * Three rules keep the five documents from drifting apart:
+ *   · every document has the same head (logo, title, document number, the four
+ *     facts that say what it is) and the same foot;
+ *   · every table is the same table — a repeated header, right-aligned numbers,
+ *     and a total row that is always the last row;
+ *   · nothing is fetched. The numbers on the paper are the numbers on the
+ *     screen at the moment it is opened, which is what makes it instant and,
+ *     more importantly, true when it is printed.
+ */
+
+const REPORTS = {
+  full: {
+    title: 'Full report',
+    sub: 'The order book, the lorries, the invoices and the inspections',
+    code: 'FULL',
+    icon: 'box',
+  },
+  orders: {
+    title: 'Order register',
+    sub: 'Every order with its stage, due date and progress',
+    code: 'ORD',
+    icon: 'box',
+  },
+  dispatch: {
+    title: 'Dispatch register',
+    sub: 'Every lorry load with its vehicle and its paperwork',
+    code: 'DSP',
+    icon: 'truck',
+  },
+  invoices: {
+    title: 'Invoice register',
+    sub: 'Invoice numbers against orders, quantities and e-way bills',
+    code: 'INV',
+    icon: 'file',
+  },
+  qc: {
+    title: 'Inspection register',
+    sub: 'What was checked, by whom, and what was found',
+    code: 'QC',
+    icon: 'check',
+  },
+};
+
+const REP_LONG_MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+  'August', 'September', 'October', 'November', 'December'];
+
+/** 2026-11-28 → "28 November 2026". A date on paper is written out in full. */
+function repDate(v) {
+  const p = String(v || '').slice(0, 10).split('-');
+  if (p.length !== 3 || !p[0]) return '—';
+  const day = +p[2];
+  const mon = REP_LONG_MON[+p[1] - 1];
+  if (!day || !mon) return '—';
+  return `${day} ${mon} ${p[0]}`;
+}
+
+/** The minute the paper was made — two copies printed an hour apart differ. */
+function repStamp() {
+  const d = new Date();
+  const hh = d.getHours();
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ampm = hh < 12 ? 'am' : 'pm';
+  return `${repDate(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`)}, ${String(hh % 12 || 12)}:${mm} ${ampm}`;
+}
+
+function repDocNo(code) {
+  return `ARS/RPT/${code}/${(S.d && S.d.today) || '—'}`;
+}
+
+/** A verdict as a word, coloured — never colour alone, so it survives a fax. */
+function repTag(word, tone) {
+  return `<span class="rep-tag ${tone || ''}">${esc(word)}</span>`;
+}
+
+function repStatus(o) {
+  if (o.status === 'cancelled') return repTag('Cancelled', 'grey');
+  if (o.status === 'closed' || (o.live && o.live.rag === 'CLOSED')) return repTag('Closed', 'grey');
+  if (o.live && o.live.rag === 'RED') return repTag('Late', 'red');
+  if (o.live && o.live.rag === 'AMBER') return repTag('At risk', 'amber');
+  return repTag('On track', 'green');
+}
+
+/* One table. Cells arrive already escaped (they carry a <small> or a tag), so
+ * the builder does not escape them again — that would print the markup. */
+function repTable(cols, rows, foot, empty) {
+  const head = `<thead><tr>${cols.map((c) => `<th class="${c.num ? 'num' : ''}">${esc(c.h)}</th>`).join('')}</tr></thead>`;
+  const body = rows.length
+    ? rows.map((r) => `<tr>${r.map((cell, i) => `<td class="${cols[i] && cols[i].num ? 'num' : ''}">${cell === '' || cell === null || cell === undefined ? '—' : cell}</td>`).join('')}</tr>`).join('')
+    : `<tr><td class="rep-none" colspan="${cols.length}">${esc(empty || 'Nothing recorded yet.')}</td></tr>`;
+  const tft = foot
+    ? `<tfoot><tr>${foot.map((cell, i) => `<td class="${cols[i] && cols[i].num ? 'num' : ''}">${cell}</td>`).join('')}</tr></tfoot>`
+    : '';
+  return `<table class="rep-table">
+    <colgroup>${cols.map((c) => `<col style="width:${c.w}%">`).join('')}</colgroup>
+    ${head}<tbody>${body}</tbody>${tft}
+  </table>`;
+}
+
+/* Each section is a page of its own on the printed copy. */
+function repSec(title, note, body) {
+  return `<section class="rep-sec">
+    <div class="rep-sec-head">
+      <h2>${esc(title)}</h2>
+      ${note ? `<span>${esc(note)}</span>` : ''}
+    </div>
+    ${body}
+  </section>`;
+}
+
+/* ── the sections ────────────────────────────────────────── */
+
+function repOrderList() {
+  return (S.d.orders || []).slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
+}
+
+function repDispatchList() {
+  // Newest first: a lorry register is read from the top.
+  return (S.d.dispatches || []).slice().sort((a, b) => {
+    const x = String(a.adate || a.pdate || '');
+    const y = String(b.adate || b.pdate || '');
+    if (x !== y) return y.localeCompare(x);
+    return String(a.id).localeCompare(String(b.id));
+  });
+}
+
+function repSummarySec() {
+  const orders = repOrderList();
+  const disp = S.d.dispatches || [];
+  const mt = orders.reduce((s, o) => s + (Number(o.mt) || 0), 0);
+  const kwp = orders.reduce((s, o) => s + (Number(o.kwp) || 0), 0);
+  const sent = disp.reduce((s, d) => s + (Number(d.qty) || 0), 0);
+  const late = orders.filter((o) => o.live && o.live.rag === 'RED').length;
+  const invoices = disp.filter((d) => d.invoice).length;
+  const inspected = orders.filter((o) => o.qc && o.qc.n).length;
+  const failed = orders.reduce((s, o) => s + ((o.qc && o.qc.fails) || 0), 0);
+
+  const stat = (k, v, note) => `<div class="rep-stat"><b>${v}</b><span>${esc(k)}</span>${note ? `<small>${esc(note)}</small>` : ''}</div>`;
+  const stats = `<div class="rep-stats">
+    ${stat('orders', String(orders.length), `${orders.filter((o) => o.status === 'open').length} open · ${late} late`)}
+    ${stat('MT booked', n1(mt), 'across the book')}
+    ${stat('MT dispatched', n1(sent), `${disp.length} lorry load${disp.length === 1 ? '' : 's'}`)}
+    ${stat('kWp', n1(kwp), 'total capacity')}
+    ${stat('invoices', String(invoices), 'issued')}
+    ${stat('inspected', `${inspected}/${orders.length}`, failed ? `${failed} failed line${failed === 1 ? '' : 's'}` : 'no failures')}
+  </div>`;
+
+  // Per customer: what was ordered, what has left. The one table a manager
+  // reads first, because it says who is waiting.
+  const byCust = new Map();
+  for (const o of orders) {
+    const k = o.customer || '—';
+    const r = byCust.get(k) || { orders: 0, mt: 0, sent: 0, late: 0 };
+    r.orders += 1;
+    r.mt += Number(o.mt) || 0;
+    if (o.live && o.live.rag === 'RED') r.late += 1;
+    byCust.set(k, r);
+  }
+  for (const d of disp) {
+    const o = orders.find((x) => x.id === d.order_id);
+    const r = byCust.get((o && o.customer) || '—');
+    if (r) r.sent += Number(d.qty) || 0;
+  }
+  const custRows = [...byCust.entries()]
+    .sort((a, b) => b[1].mt - a[1].mt)
+    .map(([name, r]) => [
+      `<b>${esc(name)}</b>`,
+      String(r.orders),
+      n1(r.mt),
+      n1(r.sent),
+      n1(Math.max(0, r.mt - r.sent)),
+      r.late ? repTag(`${r.late} late`, 'red') : repTag('none', 'green'),
+    ]);
+  const custTable = repTable(
+    [{ h: 'Customer', w: 38 }, { h: 'Orders', w: 11, num: true }, { h: 'MT booked', w: 14, num: true },
+      { h: 'MT sent', w: 13, num: true }, { h: 'Balance', w: 13, num: true }, { h: 'Late', w: 11 }],
+    custRows,
+    ['<b>Total</b>', String(orders.length), n1(mt), n1(sent), n1(Math.max(0, mt - sent)), ''],
+    'No customers on the book yet.',
+  );
+
+  return repSec('Summary', 'the book at a glance',
+    `${stats}
+     <h3 class="rep-sub">By customer</h3>
+     ${custTable}`);
+}
+
+function repOrdersSec() {
+  const rows = repOrderList();
+  const cols = [
+    { h: 'Order', w: 12 },
+    { h: 'Customer / project', w: 27 },
+    { h: 'MT', w: 7, num: true },
+    { h: 'kWp', w: 8, num: true },
+    { h: 'Due', w: 11 },
+    { h: 'With whom', w: 15 },
+    { h: 'Progress', w: 8, num: true },
+    { h: 'Status', w: 12 },
+  ];
+  const body = rows.map((o) => [
+    `<b class="mono">${esc(o.id)}</b>`,
+    `<b>${esc(o.customer || '—')}</b>${o.project ? `<small>${esc(o.project)}</small>` : ''}`,
+    n1(o.mt),
+    o.kwp ? n1(o.kwp) : '—',
+    esc(fmt(o.due_date)),
+    esc((o.live && o.live.stage) || '—'),
+    `${Math.round(Number((o.live && o.live.progress) || 0))}%`,
+    repStatus(o),
+  ]);
+  const mt = rows.reduce((s, o) => s + (Number(o.mt) || 0), 0);
+  const kwp = rows.reduce((s, o) => s + (Number(o.kwp) || 0), 0);
+  const open = rows.filter((o) => o.status === 'open').length;
+  const late = rows.filter((o) => o.live && o.live.rag === 'RED').length;
+  const foot = [
+    `<b>${rows.length} order${rows.length === 1 ? '' : 's'}</b>`,
+    `${open} open · ${late} late`, n1(mt), n1(kwp), '', '', '', '',
+  ];
+  return repSec('Order book', `${rows.length} order${rows.length === 1 ? '' : 's'} · ${n1(mt)} MT`,
+    repTable(cols, body, foot, 'No orders on the book yet.'));
+}
+
+function repDispatchSec() {
+  const rows = repDispatchList();
+  const byOrder = new Map((S.d.orders || []).map((o) => [o.id, o]));
+  const cols = [
+    { h: 'Lorry', w: 11 },
+    { h: 'Order / customer', w: 24 },
+    { h: 'Qty', w: 7, num: true },
+    { h: 'Dispatched', w: 12 },
+    { h: 'Vehicle / transporter', w: 22 },
+    { h: 'Papers', w: 24 },
+  ];
+  const body = rows.map((d) => {
+    const o = byOrder.get(d.order_id);
+    const papers = [
+      d.invoice ? `Inv ${esc(d.invoice)}` : '',
+      d.eway ? `E-way ${esc(d.eway)}` : '',
+      d.lr ? `LR ${esc(d.lr)}` : '',
+    ].filter(Boolean).join(' · ');
+    return [
+      `<b class="mono">${esc(d.batch || d.id)}</b>`,
+      `<b class="mono">${esc(d.order_id)}</b><small>${esc((o && o.customer) || '')}</small>`,
+      n1(d.qty),
+      d.adate
+        ? esc(fmt(d.adate))
+        : `${repTag('pending', 'amber')}${d.pdate ? `<small>planned ${esc(fmt(d.pdate))}</small>` : ''}`,
+      `${esc(d.vehicle || '—')}${d.transporter ? `<small>${esc(d.transporter)}</small>` : ''}`,
+      papers || '<span class="rep-none-cell">no papers yet</span>',
+    ];
+  });
+  const mt = rows.reduce((s, d) => s + (Number(d.qty) || 0), 0);
+  const foot = [`<b>${rows.length} load${rows.length === 1 ? '' : 's'}</b>`, '', n1(mt), '', '', ''];
+  return repSec('Dispatch register', `${rows.length} lorry load${rows.length === 1 ? '' : 's'} · ${n1(mt)} MT`,
+    repTable(cols, body, foot, 'Nothing has been dispatched yet.'));
+}
+
+function repInvoicesSec() {
+  const rows = repDispatchList().filter((d) => d.invoice);
+  const byOrder = new Map((S.d.orders || []).map((o) => [o.id, o]));
+  const cols = [
+    { h: 'Invoice', w: 20 },
+    { h: 'Order / customer', w: 28 },
+    { h: 'Qty', w: 8, num: true },
+    { h: 'Dispatched', w: 13 },
+    { h: 'E-way', w: 17 },
+    { h: 'LR', w: 14 },
+  ];
+  const body = rows.map((d) => {
+    const o = byOrder.get(d.order_id);
+    return [
+      `<b class="mono">${esc(d.invoice)}</b>`,
+      `<b class="mono">${esc(d.order_id)}</b><small>${esc((o && o.customer) || '')}</small>`,
+      n1(d.qty),
+      esc(fmt(d.adate || d.pdate)),
+      esc(d.eway || '—'),
+      esc(d.lr || '—'),
+    ];
+  });
+  const mt = rows.reduce((s, d) => s + (Number(d.qty) || 0), 0);
+  const foot = [`<b>${rows.length} invoice${rows.length === 1 ? '' : 's'}</b>`, '', n1(mt), '', '', ''];
+  return repSec('Invoice register', `${rows.length} invoice${rows.length === 1 ? '' : 's'} · ${n1(mt)} MT`,
+    repTable(cols, body, foot, 'No invoice numbers recorded on any dispatch yet.'));
+}
+
+function repQcSec() {
+  const rows = (S.d.orders || []).filter((o) => o.qc && o.qc.n)
+    .sort((a, b) => String(b.qc.at || '').localeCompare(String(a.qc.at || '')));
+  const cols = [
+    { h: 'Order', w: 13 },
+    { h: 'Customer', w: 26 },
+    { h: 'Checked', w: 10, num: true },
+    { h: 'Failed', w: 9, num: true },
+    { h: 'Verdict', w: 18 },
+    { h: 'By', w: 14 },
+    { h: 'On', w: 10 },
+  ];
+  const body = rows.map((o) => [
+    `<b class="mono">${esc(o.id)}</b>`,
+    esc(o.customer || '—'),
+    String(o.qc.n),
+    String(o.qc.fails || 0),
+    o.qc.fails ? repTag(`${o.qc.fails} failed`, 'red') : repTag('cleared', 'green'),
+    esc(o.qc.by || '—'),
+    esc(fmt(o.qc.at)),
+  ]);
+  const checked = rows.reduce((s, o) => s + (Number(o.qc.n) || 0), 0);
+  const failed = rows.reduce((s, o) => s + (Number(o.qc.fails) || 0), 0);
+  const foot = [`<b>${rows.length} sheet${rows.length === 1 ? '' : 's'}</b>`, '', String(checked), String(failed),
+    failed ? `${rows.filter((o) => o.qc.fails).length} order(s) held` : 'all clear', '', ''];
+  return repSec('Inspection register', `${rows.length} inspection sheet${rows.length === 1 ? '' : 's'}`,
+    repTable(cols, body, foot, 'No inspection sheet has been filled in yet.'));
+}
+
+/* ── the sheet ───────────────────────────────────────────── */
+
+function repHead(meta, stampNo) {
+  // The lockup already carries the name and the line under it; the sheet adds
+  // only what the logo cannot say — what this document is, and its number.
+  return `<header class="rep-head">
+    <div class="rep-brand">
+      <img class="rep-logo" src="/ars-logo-full.png" alt="ARS Solartech — All Renewable Solutions" />
+    </div>
+    <div class="rep-title">
+      <h1>${esc(meta.title)}</h1>
+      <p>${esc(meta.sub)}</p>
+      <span class="rep-no">${esc(stampNo || repDocNo(meta.code))}</span>
+    </div>
+  </header>
+  <div class="rep-meta">
+    <span><i>As on</i> <b>${esc(repDate(S.d && S.d.today))}</b></span>
+    <span><i>Prepared by</i> <b>${esc((S.d.me && (S.d.me.name || S.d.me.email)) || '—')}</b></span>
+    <span><i>Generated</i> <b>${esc(repStamp())}</b></span>
+  </div>`;
+}
+
+function repFoot(meta) {
+  return `<footer class="rep-foot">
+    <span>ARS Solartech · All Renewable Solutions</span>
+    <span>${esc(meta.docNo || repDocNo(meta.code))}</span>
+    <span>Made by ARS CRM</span>
+  </footer>`;
+}
+
+function repFrame(meta, sections, tail) {
+  return `<div class="rep">
+    <div class="rep-bar no-print">
+      <a class="btn ghost small" href="#/reports">← All reports</a>
+      <span class="hint">A4 · ${esc('choose “Save as PDF” in the print dialog to keep a copy')}</span>
+      <button class="btn primary small" data-act="report-print">${icon('download')}<span>Download PDF</span></button>
+    </div>
+    <div class="rep-sheet">
+      ${repHead(meta)}
+      ${sections.join('')}
+      ${tail || ''}
+      ${repFoot(meta)}
+    </div>
+  </div>`;
+}
+
+/* Three lines to sign. An order file that leaves the building is a record of
+ * an agreement, so it has somewhere for the two names to go. */
+function repSign() {
+  const who = (S.d.me && (S.d.me.name || S.d.me.email)) || '';
+  const line = (label, value) => `<div><span>${esc(label)}</span><b>${esc(value || '\u00a0')}</b></div>`;
+  return `<div class="rep-sign">
+    ${line('Prepared by — ARS Solartech', who)}
+    ${line('Checked by', '')}
+    ${line('Customer acknowledgement', '')}
+  </div>`;
+}
+
+/** The order's own file: everything about one order on one sheet. */
+function viewReportOrder(id) {
+  const o = (S.d.orders || []).find((x) => x.id === id);
+  if (!o) {
+    return `<div class="empty" style="padding:60px 12px">
+      That order is not on this workspace any more.
+      <div style="margin-top:12px"><a class="btn ghost small" href="#/reports">Back to reports</a></div>
+    </div>`;
+  }
+  const meta = {
+    title: `Order ${o.id}`,
+    sub: `${o.customer || 'Customer'} · ${o.project || 'order file'}`,
+    code: 'ORD',
+    docNo: `ARS/${o.id}`,
+  };
+  const pair = (k, v) => `<div class="rep-pair"><i>${esc(k)}</i><b>${v}</b></div>`;
+  const particulars = `<div class="rep-grid">
+    ${pair('Customer', esc(o.customer || '—'))}
+    ${pair('Project', esc(o.project || '—'))}
+    ${pair('Structure', esc(o.structure_type || '—'))}
+    ${pair('Capacity', o.kwp ? `${n1(o.kwp)} kWp` : '—')}
+    ${pair('Quantity', `${n1(o.mt)} MT`)}
+    ${pair('Priority', esc(o.priority || '—'))}
+    ${pair('PO date', esc(fmt(o.po_date)))}
+    ${pair('Confirmed', esc(fmt(o.conf_date)))}
+    ${pair('Due date', esc(fmt(o.due_date)))}
+    ${pair('Sales owner', esc(o.sales_owner || '—'))}
+    ${pair('Stage now', esc((o.live && o.live.stage) || '—'))}
+    ${pair('Status', repStatus(o))}
+  </div>
+  ${o.remarks ? `<p class="rep-remarks"><b>Remarks</b> ${esc(o.remarks)}</p>` : ''}`;
+
+  const stages = (S.d.meta.stages || []).filter((m, i, a) => a.findIndex((x) => x.key === m.key) === i);
+  const stageRows = stages.map((m) => {
+    const planned = m.key === 'sal' ? o.conf_date : o.live && o.live.plan ? o.live.plan[m.key] : null;
+    const actual = (o.a && o.a[m.key]) || null;
+    const slip = planned && actual ? daysBetween(planned, actual) : null;
+    return [
+      esc(m.label || m.key),
+      esc(m.dept || '—'),
+      esc(fmt(planned)),
+      actual ? esc(fmt(actual)) : repTag('pending', 'grey'),
+      slip === null ? '—' : slip > 0 ? repTag(`${slip}d late`, 'red') : slip < 0 ? `${Math.abs(slip)}d early` : 'on time',
+    ];
+  });
+  const stageTable = repTable(
+    [{ h: 'Stage', w: 30 }, { h: 'Department', w: 18 }, { h: 'Planned', w: 17 },
+      { h: 'Actual', w: 17 }, { h: 'Against plan', w: 18 }],
+    stageRows, null, 'No stages configured.');
+
+  const mine = (S.d.dispatches || []).filter((d) => d.order_id === o.id)
+    .sort((a, b) => String(a.adate || a.pdate || '').localeCompare(String(b.adate || b.pdate || '')));
+  const dispRows = mine.map((d) => [
+    `<b class="mono">${esc(d.batch || d.id)}</b>`,
+    n1(d.qty),
+    esc(fmt(d.pdate)),
+    d.adate ? esc(fmt(d.adate)) : repTag('pending', 'amber'),
+    esc(d.vehicle || '—'),
+    esc(d.transporter || '—'),
+    [d.invoice ? `Inv ${esc(d.invoice)}` : '', d.eway ? `E-way ${esc(d.eway)}` : '', d.lr ? `LR ${esc(d.lr)}` : '']
+      .filter(Boolean).join(' · ') || '—',
+  ]);
+  const sent = mine.reduce((s, d) => s + (Number(d.qty) || 0), 0);
+  const dispTable = repTable(
+    [{ h: 'Batch', w: 12 }, { h: 'Qty', w: 8, num: true }, { h: 'Planned', w: 12 }, { h: 'Actual', w: 12 },
+      { h: 'Vehicle', w: 16 }, { h: 'Transporter', w: 16 }, { h: 'Papers', w: 24 }],
+    dispRows,
+    [`<b>${mine.length} load${mine.length === 1 ? '' : 's'}</b>`, n1(sent), '', '', '', '', `${n1(Math.max(0, (Number(o.mt) || 0) - sent))} MT to go`],
+    'Nothing dispatched on this order yet.');
+
+  const q = o.qc;
+  const qcBody = q && q.n
+    ? `<div class="rep-grid three">
+        ${pair('Lines checked', String(q.n))}
+        ${pair('Failed', String(q.fails || 0))}
+        ${pair('Verdict', q.fails ? repTag(`${q.fails} failed`, 'red') : repTag('cleared', 'green'))}
+        ${pair('Checked by', esc(q.by || '—'))}
+        ${pair('On', esc(fmt(q.at)))}
+        ${pair('Stage signed off', (o.a && o.a.qc) ? esc(fmt(o.a.qc)) : 'not signed off')}
+      </div>`
+    : `<p class="rep-note">No inspection sheet has been filled in for this order.</p>`;
+
+  const sections = [
+    repSec('Particulars', `${n1(o.mt)} MT · ${o.kwp ? n1(o.kwp) + ' kWp' : 'capacity not recorded'}`, particulars),
+    repSec('Production stages', 'planned against actual', stageTable),
+    repSec('Dispatches', `${mine.length} load${mine.length === 1 ? '' : 's'} · ${n1(sent)} MT sent`, dispTable),
+    repSec('Inspection', 'the shop floor check before loading', qcBody),
+  ];
+  return repFrame(meta, sections, repSign());
+}
+
+function repSingleHtml(kind) {
+  const meta = REPORTS[kind];
+  if (!meta) return viewReports();
+  const secs = kind === 'full'
+    ? [repSummarySec(), repOrdersSec(), repDispatchSec(), repInvoicesSec(), repQcSec()]
+    : kind === 'orders' ? [repOrdersSec()]
+      : kind === 'dispatch' ? [repDispatchSec()]
+        : kind === 'invoices' ? [repInvoicesSec()]
+          : [repQcSec()];
+  return repFrame({ ...meta, docNo: repDocNo(meta.code) }, secs);
+}
+
+/** The reports page: what can be printed, and what is on each one. */
+function viewReports() {
+  const orders = S.d.orders || [];
+  const disp = S.d.dispatches || [];
+  const invoices = disp.filter((d) => d.invoice).length;
+  const sheets = orders.filter((o) => o.qc && o.qc.n).length;
+  const count = {
+    full: `${orders.length} orders · ${disp.length} loads · ${invoices} invoices`,
+    orders: `${orders.length} order${orders.length === 1 ? '' : 's'}`,
+    dispatch: `${disp.length} lorry load${disp.length === 1 ? '' : 's'}`,
+    invoices: `${invoices} invoice${invoices === 1 ? '' : 's'}`,
+    qc: `${sheets} sheet${sheets === 1 ? '' : 's'} filled`,
+  };
+  const tile = (kind) => {
+    const meta = REPORTS[kind];
+    return `<a class="rep-tile" href="#/report/${kind}">
+      <span class="rep-tile-ico">${icon(meta.icon)}</span>
+      <span class="rep-tile-main">
+        <b>${esc(meta.title)}</b>
+        <span>${esc(meta.sub)}</span>
+        <small>${esc(count[kind])}</small>
+      </span>
+      <span class="rep-tile-go">${icon('download')}</span>
+    </a>`;
+  };
+  return `<div class="rep-hub">
+    <div class="card tight">
+      <div class="card-head">
+        <div class="lead">
+          <span class="head-ico">${icon('file')}</span>
+          <div><p class="h-eyebrow">Documents</p><h3>Reports</h3></div>
+        </div>
+        <span class="hint">One report, one A4 sheet — each section starts on its own page</span>
+      </div>
+      <div class="rep-tiles">
+        ${tile('full')}${tile('orders')}${tile('dispatch')}${tile('invoices')}${tile('qc')}
+      </div>
+      <p class="rep-hint-line">A single order has its own file too: open the order and press
+        <b>Report</b> in its drawer. Every sheet carries the ARS lockup, a document number and the
+        minute it was made, so two copies can be told apart.</p>
+    </div>
+  </div>`;
+}
+
+function viewReport() {
+  const r = S.report || {};
+  if (r.kind === 'order') return viewReportOrder(r.id);
+  return repSingleHtml(r.kind || 'full');
+}
+
 /* ── CSV export ────────────────────────────────────────────── */
 function downloadCsv(name, text) {
   const blob = new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' });
@@ -7600,6 +8146,9 @@ const ACTIONS = {
   'palette-open': () => paletteOpen(),
   'palette-close': () => paletteClose(),
   'print': () => window.print(),
+  // A report is already laid out for paper; "download" is the browser's own
+  // print-to-PDF, which keeps the logo and the type exactly as drawn.
+  'report-print': () => window.print(),
   'save-view': () => saveViewModal(),
   'apply-view': (el) => applyView(el.dataset.view),
   'del-view': (el) => deleteView(el.dataset.view),
@@ -8920,6 +9469,10 @@ function routeFromHash() {
   // load it is for, and it is reachable only by opening it from a dispatch.
   S.kit = h === 'kit'
     ? { orderId: decodeURIComponent(segs[1] || ''), dispatchId: decodeURIComponent(segs[2] || '') }
+    : null;
+  // #/report/<kind>, and #/report/order/<id> for one order's own file.
+  S.report = h === 'report'
+    ? { kind: decodeURIComponent(segs[1] || 'full'), id: decodeURIComponent(segs[2] || '') }
     : null;
   const want = VIEWS[h] ? h : 'dashboard';
   if (want === 'activity' && S.d && !canSeeActivity()) {
