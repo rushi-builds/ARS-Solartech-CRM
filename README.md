@@ -283,3 +283,26 @@ for A4, so choosing *Save as PDF* in the dialog gives the file exactly as drawn,
 logo included. Nothing is fetched to build a report — it is drawn from the
 snapshot the screen is showing, which is why it opens instantly and is true at the
 moment it is printed.
+
+## Money: one price, and every document derived from it
+
+The price is kept in exactly one place — **₹/MT** and a **GST %** on the order.
+An invoice value is a lorry's quantity against that rate, computed when the sheet
+is drawn, so re-pricing an order moves the invoice register, the order file and
+every lorry's invoice together. Nothing stores a total that could drift from the
+rows it is supposed to add up.
+
+- **Invoice / delivery challan** — open it from the invoice number on the dispatch
+  log, or from the lorry's **Invoice** button in an order. A priced order gives a
+  tax invoice (CGST + SGST for the same state, IGST across states, the amount in
+  words); an order nobody has priced gives a **delivery challan** with quantities
+  and transport details and no money columns at all.
+- **Letterhead** — Settings → **Documents** holds the firm's name, GSTIN, address
+  and state. Whatever is not filled in prints as "not recorded"; a GSTIN that is
+  not the right shape is refused, never printed.
+- **Buyer details** come from the customer master (address, GSTIN, state). If
+  either state is missing, the invoice prints one GST line instead of inventing a
+  place of supply.
+
+Rounding is done once, at the line, and the two halves of a CGST/SGST split are
+derived from the same paise so they always add back to the tax.

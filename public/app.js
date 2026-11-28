@@ -2466,7 +2466,7 @@ function orderRow(o) {
       ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</td>
     <td data-label="Customer"><span class="cust">${esc(o.customer || '—')}</span>
       <small class="sub-line">${esc(o.project || '')}${o.sales_owner ? (o.project ? ' · ' : '') + 'taken by ' + esc(o.sales_owner) : ''}</small></td>
-    <td class="num" data-label="MT">${n1(o.mt)}<small class="sub-line" style="text-align:right">MT</small></td>
+    <td class="num" data-label="MT">${n1(o.mt)}<small class="sub-line" style="text-align:right">${orderRate(o) === null ? 'MT' : inr(orderValue(o).basic)}</small></td>
     <td data-label="Confirmed">${fmt(o.conf_date)}</td>
     <td data-label="Due">${fmt(o.due_date)}</td>
     <td data-label="With whom"><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.dept)}${o.live.head ? ' · ' + esc(o.live.head) : ''}</small></td>
@@ -3251,6 +3251,14 @@ function openDrawer(id, silent) {
         <div><div class="k">Forecast dispatch</div><div class="v">${fmt(o.live.forecastDispatch)}</div></div>
         <div><div class="k">Dispatched</div><div class="v">${n1(o.live.dispatchedMt)} / ${n1(o.mt)} MT</div></div>
         <div><div class="k">Priority</div><div class="v">${esc(o.priority || '—')}</div></div>
+        ${(() => {
+          const v = orderValue(o);
+          return v.rate === null
+            ? '<div><div class="k">Value</div><div class="v">not priced</div></div>'
+            : `<div><div class="k">Rate</div><div class="v">${inr(v.rate)} / MT</div></div>
+               <div><div class="k">Order value</div><div class="v">${inr(v.basic)}${v.gst === null ? '' : ` + ${v.gst}% GST`}</div></div>
+               <div><div class="k">Invoiced</div><div class="v">${inr(v.sentValue)}</div></div>`;
+        })()}
       </div>
     </div>
 
@@ -3298,6 +3306,8 @@ function openDrawer(id, silent) {
             <small>${x.adate ? fmt(x.adate) : 'not dispatched yet'}${x.vehicle ? ' · ' + esc(x.vehicle) : ''}${x.transporter ? ' · ' + esc(x.transporter) : ''}</small>
             ${dispPapers(x)}
           </span>
+          <a class="btn ghost small kit-link" href="#/report/invoice/${encodeURIComponent(x.id)}"
+            title="${x.invoice ? 'Invoice ' + esc(x.invoice) : 'Invoice sheet — no number yet'}">${icon('file')}<span>${x.invoice ? 'Invoice' : 'Challan'}</span></a>
           <a class="btn ghost small kit-link" href="#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(x.id)}"
             title="Dispatch note, packing list and signatures — printable">${icon('box')}<span>Kit</span></a>
           ${cap('delete') ? `<button class="icon-btn" data-act="del-dispatch" data-id="${esc(x.id)}" title="Delete this dispatch">×</button>` : ''}
@@ -3656,7 +3666,11 @@ function viewDispatch() {
               <td>${r.adate ? fmt(r.adate) : '<span class="badge amber">pending</span>'}</td>
               <td>${esc(r.vehicle || '—')}</td>
               <td>${esc(r.transporter || '—')}</td>
-              <td>${esc(r.invoice || '—')}</td>
+              <td>${r.invoice
+                ? `<a class="mono inv-link" href="#/report/invoice/${encodeURIComponent(r.id)}"
+                     title="Invoice for this lorry — print or save as PDF">${esc(r.invoice)}</a>`
+                : `<a class="inv-link grey" href="#/report/invoice/${encodeURIComponent(r.id)}"
+                     title="No invoice number yet — open the sheet">challan</a>`}</td>
               <td>${esc(r.eway || '—')}</td>
               <td>${esc(r.lr || '—')}</td>
               <td class="num">${cap('delete') ? `<button class="icon-btn" data-act="del-dispatch" data-id="${esc(r.id)}" title="Delete">×</button>` : ''}</td>
@@ -4250,7 +4264,7 @@ async function loadCustomers() {
   } finally {
     S.customers.loading = false;
   }
-  if (S.view === 'customers') render();
+  if (S.view === 'customers' || S.view === 'report') render();
 }
 
 function viewCustomers() {
@@ -6169,6 +6183,65 @@ function teamSummaryCard(roster) {
       </div>`;
 }
 
+/**
+ * Settings → Documents: the letterhead.
+ *
+ * Everything here is printed on an invoice, so nothing here is guessed. The
+ * GSTIN field says out loud what shape it expects — a mistyped one is refused
+ * before it reaches a sheet, and the invoice keeps saying "not recorded" until a
+ * real one is in place.
+ */
+const IN_STATES = ['Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh', 'Delhi', 'Goa',
+  'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jammu & Kashmir', 'Jharkhand', 'Karnataka', 'Kerala',
+  'Ladakh', 'Lakshadweep', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram', 'Nagaland',
+  'Odisha', 'Puducherry', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura',
+  'Uttar Pradesh', 'Uttarakhand', 'West Bengal', 'Andaman & Nicobar Islands', 'Chandigarh',
+  'Dadra & Nagar Haveli and Daman & Diu', 'Other'];
+
+function documentsPanel(canEdit) {
+  const c = (S.d.settings && S.d.settings.company) || {};
+  const ro = canEdit ? '' : 'disabled';
+  const states = IN_STATES.includes(c.state) || !c.state ? IN_STATES : [c.state, ...IN_STATES];
+  return `<div class="split">
+    <div style="display:grid;gap:14px">
+      <div class="card">
+        <div class="card-head">
+          <div class="lead"><span class="head-ico grey">${icon('file')}</span>
+            <div><p class="h-eyebrow">Letterhead</p><h3>ARS Solartech, as printed</h3></div></div>
+          <span class="hint">every invoice and challan reads this</span>
+        </div>
+        <div class="form-grid">
+          ${field('Firm name', 'co_name', c.name, 'text', `maxlength="120" ${ro}`)}
+          ${field('GSTIN', 'co_gstin', c.gstin, 'text', `maxlength="15" spellcheck="false" placeholder="27ABCDE1234F1Z5" ${ro}`)}
+          ${field('Phone', 'co_phone', c.phone, 'tel', ro)}
+          ${field('Email', 'co_email', c.email, 'email', ro)}
+          ${field('City', 'co_city', c.city, ro)}
+          <label class="field"><span>State</span>
+            <select name="co_state" ${ro}>
+              ${opt('', 'Not set', c.state)}
+              ${states.map((x) => opt(x, x, c.state)).join('')}
+            </select></label>
+          ${field('PIN', 'co_pincode', c.pincode, 'text', `maxlength="6" inputmode="numeric" ${ro}`)}
+        </div>
+        <label class="field" style="margin-top:10px"><span>Address</span>
+          <textarea name="co_address" rows="3" ${ro} placeholder="Plot / gat no, street, area">${esc(c.address || '')}</textarea></label>
+        <div class="inline" style="margin-top:12px">
+          <button class="btn primary small" data-act="save-company" ${canEdit ? '' : 'disabled'}>Save letterhead</button>
+          <span class="hint">A GSTIN must be 15 characters; anything else is left blank rather than printed.</span>
+        </div>
+      </div>
+
+      <div class="card tight">
+        <p class="sub-line" style="margin:0">
+          <b>Why the state matters.</b> When the firm's state and the customer's state differ, the invoice
+          charges IGST; when they match, it splits the same amount into CGST and SGST. If either state is
+          missing, the invoice prints one GST line instead of guessing a place of supply.
+        </p>
+      </div>
+    </div>
+  </div>`;
+}
+
 function viewSettings() {
   const s = S.d.settings;
   const canEdit = cap('settings');
@@ -6197,11 +6270,15 @@ function viewSettings() {
   // access control, mail, alerts and an outbox, all in one scroll. Most of that is
   // read once a month, so it is three tabs — and the tab you were on is the tab you
   // come back to, because the one you actually use should not need hunting.
-  const tab = ['people', 'mail'].includes(S.settingsTab) ? S.settingsTab : 'planning';
+  const tab = ['people', 'mail', 'documents'].includes(S.settingsTab) ? S.settingsTab : 'planning';
   const TABS = [
     { id: 'planning', label: 'Planning', icon: 'chart' },
     { id: 'people', label: 'People', icon: 'users' },
     { id: 'mail', label: 'Mail & alerts', icon: 'send' },
+    // The firm's own letterhead: what every invoice and challan prints at the
+    // top. It lives in Settings because it changes once and then applies to
+    // every document, not per order.
+    { id: 'documents', label: 'Documents', icon: 'file' },
   ];
   const panel = (id, html) => `<div class="set-panel" data-set-panel="${id}"${tab === id ? '' : ' hidden'}>${html}</div>`;
 
@@ -6271,6 +6348,8 @@ function viewSettings() {
     ${accessCardHtml(canEdit, canPower)}
   </div>` : ''}
   `)}
+
+  ${panel('documents', documentsPanel(canEdit))}
 
   ${panel('mail', `
   ${mailPrefCard()}
@@ -6730,6 +6809,8 @@ function orderModal(existing) {
     ${field('Structure type', 'structure_type', o.structure_type)}
     ${field('kWp', 'kwp', o.kwp, 'number', 'step="0.01" min="0"')}
     ${field('Quantity (MT) *', 'mt', o.mt, 'number', 'step="0.001" min="0"')}
+    ${field('Rate ₹ per MT', 'rate', o.rate, 'number', 'step="0.01" min="0" placeholder="ex-works"')}
+    ${field('GST %', 'gst', o.gst, 'number', 'step="0.01" min="0" max="50" placeholder="0 – 50"')}
     ${selectField('Priority', 'priority', o.priority || 'Medium', [['High', 'High'], ['Medium', 'Medium'], ['Low', 'Low']])}
     ${field('PO date', 'po_date', o.po_date, 'date')}
     ${field('ERP confirmation date', 'conf_date', o.conf_date, 'date')}
@@ -6750,6 +6831,14 @@ function orderModal(existing) {
     async onSubmit(data) {
       if (!data.customer || !data.customer.trim()) throw new Error('Customer is required');
       if (!data.mt || Number(data.mt) <= 0) throw new Error('Quantity (MT) must be greater than zero');
+      // Blank is "not priced yet" and is allowed. A number that is not a price
+      // is refused here rather than stored and printed on an invoice later.
+      if (data.rate !== '' && data.rate !== undefined && !(Number(data.rate) >= 0)) {
+        throw new Error('Rate must be a number of rupees per MT, or left blank');
+      }
+      if (data.gst !== '' && data.gst !== undefined && !(Number(data.gst) >= 0 && Number(data.gst) <= 50)) {
+        throw new Error('GST must be between 0 and 50 percent, or left blank');
+      }
       // Move the screen before the network answers. An edit previews its new
       // values on the row; a new order cannot be invented (the server owns the
       // id and the derived dates), so it waits for the delta instead.
@@ -7123,6 +7212,13 @@ function customerModal(existing) {
     body,
     submit: existing ? 'Save customer' : 'Add customer',
     async onSubmit(data) {
+      // The same refusal as the letterhead: a GSTIN that is not one is caught
+      // here, in words, because the server would only blank it.
+      const gstApi = String(data.gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+      if (gstApi && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(gstApi)) {
+        throw new Error('That GSTIN is not 15 characters in the GST shape (27ABCDE1234F1Z5)');
+      }
+      data = { ...data, gstin: gstApi };
       const payload = { ...data, active: existing ? (data.active ? 1 : 0) : 1 };
       const res = existing
         ? await apiWithDelta('/api/customers/' + encodeURIComponent(c.id), 'PATCH', payload)
@@ -7607,6 +7703,15 @@ function repSummarySec() {
   const failed = orders.reduce((s, o) => s + ((o.qc && o.qc.fails) || 0), 0);
 
   const stat = (k, v, note) => `<div class="rep-stat"><b>${v}</b><span>${esc(k)}</span>${note ? `<small>${esc(note)}</small>` : ''}</div>`;
+  // Value only appears when somebody has priced something: a row of ₹0.00 on a
+  // book that has never carried money would be a figure, and a false one.
+  const priced = orders.filter((o) => orderRate(o) !== null);
+  const bookedValue = priced.reduce((s, o) => s + (orderValue(o).basic || 0), 0);
+  const invoicedValue = disp.reduce((s, d) => {
+    const o = orders.find((x) => x.id === d.order_id);
+    const v = invoiceOf(d, o);
+    return s + (v.basic || 0);
+  }, 0);
   const stats = `<div class="rep-stats">
     ${stat('orders', String(orders.length), `${orders.filter((o) => o.status === 'open').length} open · ${late} late`)}
     ${stat('MT booked', n1(mt), 'across the book')}
@@ -7614,6 +7719,8 @@ function repSummarySec() {
     ${stat('kWp', n1(kwp), 'total capacity')}
     ${stat('invoices', String(invoices), 'issued')}
     ${stat('inspected', `${inspected}/${orders.length}`, failed ? `${failed} failed line${failed === 1 ? '' : 's'}` : 'no failures')}
+    ${priced.length ? stat('booked value', inr(bookedValue), `${priced.length} of ${orders.length} orders priced`) : ''}
+    ${priced.length ? stat('invoiced value', inr(invoicedValue), 'despatched against those rates') : ''}
   </div>`;
 
   // Per customer: what was ordered, what has left. The one table a manager
@@ -7729,27 +7836,42 @@ function repInvoicesSec() {
   const rows = repDispatchList().filter((d) => d.invoice);
   const byOrder = new Map((S.d.orders || []).map((o) => [o.id, o]));
   const cols = [
-    { h: 'Invoice', w: 20 },
-    { h: 'Order / customer', w: 28 },
-    { h: 'Qty', w: 8, num: true },
-    { h: 'Dispatched', w: 13 },
-    { h: 'E-way', w: 17 },
-    { h: 'LR', w: 14 },
+    { h: 'Invoice', w: 18 },
+    { h: 'Order / customer', w: 24 },
+    { h: 'Qty', w: 7, num: true },
+    { h: 'Dispatched', w: 11 },
+    { h: 'Taxable', w: 13, num: true },
+    { h: 'GST', w: 11, num: true },
+    { h: 'Total', w: 16, num: true },
   ];
   const body = rows.map((d) => {
     const o = byOrder.get(d.order_id);
+    const v = invoiceOf(d, o);
     return [
       `<b class="mono">${esc(d.invoice)}</b>`,
       `<b class="mono">${esc(d.order_id)}</b><small>${esc((o && o.customer) || '')}</small>`,
       n1(d.qty),
       esc(fmt(d.adate || d.pdate)),
-      esc(d.eway || '—'),
-      esc(d.lr || '—'),
+      v.basic === null ? repTag('not priced', 'grey') : inr(v.basic),
+      v.tax === null ? '—' : inr(v.tax),
+      v.total === null ? '—' : inr(v.total),
     ];
   });
   const mt = rows.reduce((s, d) => s + (Number(d.qty) || 0), 0);
-  const foot = [`<b>${rows.length} invoice${rows.length === 1 ? '' : 's'}</b>`, '', n1(mt), '', '', ''];
-  return repSec('Invoice register', `${rows.length} invoice${rows.length === 1 ? '' : 's'} · ${n1(mt)} MT`,
+  const priced = rows.map((d) => invoiceOf(d, byOrder.get(d.order_id))).filter((v) => v.basic !== null);
+  const basic = priced.reduce((s, v) => s + v.basic, 0);
+  const tax = priced.reduce((s, v) => s + (v.tax || 0), 0);
+  const total = priced.reduce((s, v) => s + (v.total || 0), 0);
+  const unpriced = rows.length - priced.length;
+  const foot = [
+    `<b>${rows.length} invoice${rows.length === 1 ? '' : 's'}</b>`, '', n1(mt), '',
+    priced.length ? inr(basic) : '—',
+    priced.length ? inr(tax) : '—',
+    priced.length ? inr(total) : '—',
+  ];
+  const note = `${rows.length} invoice${rows.length === 1 ? '' : 's'} · ${n1(mt)} MT`
+    + (unpriced ? ` · ${unpriced} load${unpriced === 1 ? '' : 's'} on an unpriced order` : '');
+  return repSec('Invoice register', note,
     repTable(cols, body, foot, 'No invoice numbers recorded on any dispatch yet.'));
 }
 
@@ -7820,7 +7942,7 @@ function repFrame(meta, sections, tail) {
       <button class="btn primary small" data-act="report-print">${icon('download')}<span>Download PDF</span></button>
     </div>
     <div class="rep-sheet">
-      ${repHead(meta)}
+      ${repHead(meta, meta.docNo)}
       ${sections.join('')}
       ${tail || ''}
       ${repFoot(meta)}
@@ -7922,8 +8044,26 @@ function viewReportOrder(id) {
       </div>`
     : `<p class="rep-note">No inspection sheet has been filled in for this order.</p>`;
 
+  const val = orderValue(o);
+  const valueBody = val.rate === null
+    ? `<p class="rep-note">This order has no rate recorded, so it has no value and no lorry on it can be
+        invoiced. The rate is entered on the order, and every document that mentions money reads it from there.</p>`
+    : `<div class="rep-grid">
+        ${pair('Rate', `${inr(val.rate)} / MT`)}
+        ${pair('Quantity', `${n1(val.mt)} MT`)}
+        ${pair('Order value', inr(val.basic))}
+        ${pair('GST', val.gst === null ? 'not recorded' : `${val.gst}%`)}
+        ${pair('GST amount', val.tax === null ? '—' : inr(val.tax))}
+        ${pair('Order total', inr(val.total))}
+        ${pair('Invoiced on lorries', inr(val.sentValue))}
+        ${pair('Balance to invoice', inr(val.balance))}
+      </div>
+      <p class="rep-note">${n1(val.sent)} MT of ${n1(val.mt)} MT has left. Each lorry's invoice is its quantity
+        against this rate, so the figures move together when the order is re-priced.</p>`;
+
   const sections = [
     repSec('Particulars', `${n1(o.mt)} MT · ${o.kwp ? n1(o.kwp) + ' kWp' : 'capacity not recorded'}`, particulars),
+    repSec('Value', val.rate === null ? 'not priced' : `${inr(val.rate)} per MT`, valueBody),
     repSec('Production stages', 'planned against actual', stageTable),
     repSec('Dispatches', `${mine.length} load${mine.length === 1 ? '' : 's'} · ${n1(sent)} MT sent`, dispTable),
     repSec('Inspection', 'the shop floor check before loading', qcBody),
@@ -7990,7 +8130,298 @@ function viewReports() {
 function viewReport() {
   const r = S.report || {};
   if (r.kind === 'order') return viewReportOrder(r.id);
+  // An invoice is a document about one lorry load, not a register.
+  if (r.kind === 'invoice') return viewReportInvoice(r.id);
   return repSingleHtml(r.kind || 'full');
+}
+
+/* ── money ────────────────────────────────────────────────────
+ * One price, on the order, and everything else derived from it.
+ *
+ * The temptation with money is to store totals — an invoice value here, an
+ * order value there — and then to spend the rest of the product's life finding
+ * the places where two of them disagree. So nothing is stored but ₹/MT and the
+ * GST percent on the order; a lorry's invoice is its quantity against that
+ * rate, worked out when the sheet is drawn. Change the rate and every document
+ * changes with it, together.
+ */
+
+function round2(n) {
+  const x = Number(n);
+  return Number.isFinite(x) ? Math.round(x * 100) / 100 : 0;
+}
+
+/** ₹ with the grouping an Indian invoice uses: ₹12,34,567.00 */
+function inr(v) {
+  // Absent is a dash, not a zero: "not priced" and "₹0.00" are different
+  // claims, and only one of them belongs on paper.
+  if (v === null || v === undefined || v === '') return '—';
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  const parts = Math.abs(n).toFixed(2).split('.');
+  const digits = parts[0];
+  const head = digits.length > 3 ? digits.slice(0, -3) : '';
+  const tail = digits.slice(-3);
+  const grouped = head ? head.replace(/\B(?=(\d{2})+(?!\d))/g, ',') + ',' + tail : tail;
+  return `${n < 0 ? '-' : ''}₹${grouped}.${parts[1]}`;
+}
+
+/** ₹12,34,567 → "Twelve lakh thirty-four thousand five hundred sixty-seven" */
+const MONEY_ONES = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
+  'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+const MONEY_TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+
+function words999(n) {
+  const out = [];
+  const h = Math.floor(n / 100);
+  const rest = n % 100;
+  if (h) out.push(`${MONEY_ONES[h]} hundred`);
+  if (rest) {
+    if (rest < 20) out.push(MONEY_ONES[rest]);
+    else out.push(MONEY_TENS[Math.floor(rest / 10)] + (rest % 10 ? '-' + MONEY_ONES[rest % 10] : ''));
+  }
+  return out.join(' ');
+}
+
+/** The amount in words, the way a tax invoice carries it. */
+function amountInWords(v) {
+  const n = Math.round(Math.abs(Number(v) || 0) * 100);
+  const rupees = Math.floor(n / 100);
+  const paise = n % 100;
+  const crore = Math.floor(rupees / 10000000);
+  const lakh = Math.floor((rupees % 10000000) / 100000);
+  const thousand = Math.floor((rupees % 100000) / 1000);
+  const rest = rupees % 1000;
+  const bits = [];
+  if (crore) bits.push(`${words999(crore)} crore`);
+  if (lakh) bits.push(`${words999(lakh)} lakh`);
+  if (thousand) bits.push(`${words999(thousand)} thousand`);
+  if (rest) bits.push(words999(rest));
+  const main = bits.length ? bits.join(' ') : 'zero';
+  // One rupee, two rupees; one paisa, fifty paise. Small thing, but an invoice
+  // that says "one rupees" is an invoice somebody else typed.
+  const tail = paise ? ` and ${words999(paise)} ${paise === 1 ? 'paisa' : 'paise'}` : '';
+  // A line on a document, not a sentence: it begins with a capital and ends in
+  // "only", the way an Indian invoice has always read it.
+  const text = `${main} ${rupees === 1 ? 'rupee' : 'rupees'}${tail} only`;
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** The order's own price, or null when nobody has priced it yet. */
+function orderRate(o) {
+  const r = o ? Number(o.rate) : NaN;
+  return Number.isFinite(r) && r > 0 ? r : null;
+}
+function orderGst(o) {
+  const g = o && o.gst !== null && o.gst !== undefined && o.gst !== '' ? Number(o.gst) : NaN;
+  return Number.isFinite(g) && g >= 0 ? g : null;
+}
+
+/**
+ * What one lorry is worth.
+ *
+ * `basic` is quantity × rate, `tax` is that against the order's GST percent,
+ * and `total` is what the customer owes for this load. Anything unpriced comes
+ * back null rather than zero: a document must be able to say "not priced",
+ * which a number cannot.
+ */
+function invoiceOf(d, o) {
+  const qty = Number(d && d.qty) || 0;
+  const rate = orderRate(o);
+  const gst = orderGst(o);
+  const basic = rate === null ? null : round2(qty * rate);
+  const tax = basic === null || gst === null ? null : round2((basic * gst) / 100);
+  const total = basic === null ? null : round2(basic + (tax || 0));
+  return { qty, rate, gst, basic, tax, total };
+}
+
+/** An order's whole value, and how much of it has been invoiced. */
+function orderValue(o) {
+  const rate = orderRate(o);
+  const gst = orderGst(o);
+  const mt = Number(o && o.mt) || 0;
+  const basic = rate === null ? null : round2(mt * rate);
+  const tax = basic === null || gst === null ? null : round2((basic * gst) / 100);
+  const sent = (S.d.dispatches || []).filter((d) => d.order_id === o.id)
+    .reduce((s, d) => s + (Number(d.qty) || 0), 0);
+  const sentValue = rate === null ? null : round2(sent * rate);
+  return {
+    rate, gst, mt, basic, tax,
+    total: basic === null ? null : round2(basic + (tax || 0)),
+    sent, sentValue,
+    balance: basic === null ? null : round2(basic - sentValue),
+  };
+}
+
+/** A state name, folded, for comparing two of them. */
+function foldState(v) {
+  return String(v || '').toLowerCase().replace(/[^a-z]/g, '');
+}
+
+/** The buyer's master record, when the customer list is already in hand. */
+function customerOf(o) {
+  const rows = (S.customers && S.customers.rows) || [];
+  const name = String((o && o.customer) || '').trim().toLowerCase();
+  if (!name) return null;
+  return rows.find((c) => String(c.name || '').trim().toLowerCase() === name) || null;
+}
+
+/**
+ * Where the GST splits.
+ *
+ * Two states known and different: one IGST line. The same state: CGST and SGST
+ * halves. A state missing on either side: no split is claimed at all — a single
+ * GST line is honest, inventing a place of supply is not.
+ */
+function gstSplit(o) {
+  const firm = (S.d.settings && S.d.settings.company) || {};
+  const cust = customerOf(o);
+  const a = foldState(firm.state);
+  const b = foldState(cust && cust.state);
+  if (!a || !b) return { kind: 'single', why: !a ? 'the firm state is not set' : 'the customer state is not set' };
+  return a === b ? { kind: 'intra' } : { kind: 'inter' };
+}
+
+/* ── the invoice / challan for one lorry ───────────────────────
+ * A lorry leaves with two possible papers.
+ *
+ * If the order carries a rate, the load has a value and the paper is an
+ * invoice: quantity × rate, GST split by place of supply, the total in words.
+ * If the order has not been priced, the same load still needs paper to travel
+ * with, and the honest name for that is a delivery challan — quantities and
+ * transport details, no money columns at all. It never prints ₹0.00 for an
+ * amount nobody has agreed to.
+ */
+
+function invLine(label, value) {
+  return `<div class="inv-line"><span>${esc(label)}</span><b>${value}</b></div>`;
+}
+
+function invAddress(name, lines) {
+  const filled = lines.filter(Boolean).map((l) => `<span>${esc(l)}</span>`).join('');
+  return `<div class="inv-box">
+    <h3>${esc(name)}</h3>
+    ${filled || '<span class="rep-none-cell">address not recorded</span>'}
+  </div>`;
+}
+
+function viewReportInvoice(id) {
+  const d = (S.d.dispatches || []).find((x) => x.id === id);
+  if (!d) {
+    return `<div class="empty" style="padding:60px 12px">
+      That dispatch is not on this workspace any more.
+      <div style="margin-top:12px"><a class="btn ghost small" href="#/reports">Back to reports</a></div>
+    </div>`;
+  }
+  const o = (S.d.orders || []).find((x) => x.id === d.order_id) || null;
+  const firm = (S.d.settings && S.d.settings.company) || {};
+  const inv = invoiceOf(d, o);
+  const priced = inv.basic !== null;
+
+  // The buyer's address and GSTIN live in the customer master, which is not in
+  // the snapshot. One small request, cached for the session; a viewer without
+  // the order power simply gets the name and no split, which is still true.
+  if (S.customers.rows === null && !S.customers.loading && cap('order')) loadCustomers();
+  const master = customerOf(o);
+  const loading = S.customers.rows === null && S.customers.loading;
+
+  const split = priced ? gstSplit(o) : { kind: 'single' };
+  // An invoice is raised when the goods go. A priced load still on the floor is
+  // a proforma — calling it a tax invoice before the lorry moves would be a
+  // claim about a supply that has not happened.
+  const title = !priced ? 'Delivery challan'
+    : !d.adate ? 'Proforma invoice'
+      : firm.gstin ? 'Tax invoice' : 'Invoice';
+  const meta = {
+    title,
+    sub: priced
+      ? `${d.batch ? 'Batch ' + d.batch + ' · ' : ''}${n1(d.qty)} MT against order ${d.order_id}`
+      : `${d.batch ? 'Batch ' + d.batch + ' · ' : ''}${n1(d.qty)} MT against order ${d.order_id} — goods move, no value is invoiced`,
+    code: 'INV',
+    // An invoice is known by its number; a challan by the order and batch it
+    // moved. Either way the sheet has something to quote on the phone.
+    docNo: d.invoice ? String(d.invoice) : `ARS/DC/${d.order_id}${d.batch ? '/' + d.batch : ''}`,
+  };
+
+  const firmLines = [
+    firm.address ? firm.address.split('\n').join(', ') : '',
+    [firm.city, firm.state, firm.pincode].filter(Boolean).join(' · '),
+    firm.gstin ? `GSTIN ${firm.gstin}` : 'GSTIN not recorded',
+    [firm.phone, firm.email].filter(Boolean).join(' · '),
+  ];
+  const buyerLines = loading
+    ? ['loading the customer master…']
+    : [
+      master && master.address ? String(master.address).replace(/\n/g, ', ') : '',
+      master ? [master.city, master.state, master.pincode].filter(Boolean).join(' · ') : '',
+      master && master.gstin ? `GSTIN ${master.gstin}` : 'GSTIN not recorded in the customer master',
+      master ? [master.phone, master.email].filter(Boolean).join(' · ') : '',
+    ];
+
+  const parties = `<div class="inv-parties">
+    ${invAddress(firm.name || 'ARS Solartech', firmLines)}
+    ${invAddress((o && o.customer) || 'Customer', buyerLines)}
+  </div>`;
+
+  const item = `<table class="rep-table inv-items">
+    <colgroup>${priced
+      ? '<col style="width:46%"><col style="width:10%"><col style="width:12%"><col style="width:16%"><col style="width:16%">'
+      : '<col style="width:52%"><col style="width:12%"><col style="width:18%"><col style="width:18%">'}</colgroup>
+    <thead><tr><th>Description</th><th class="num">Qty (MT)</th>${priced ? '<th class="num">Rate</th><th class="num">Taxable value</th>' : '<th class="num">Dispatched</th>'}<th class="num">${priced ? 'GST' : 'Vehicle'}</th></tr></thead>
+    <tbody><tr>
+      <td><b>Solar mounting structure${o && o.structure_type ? ' — ' + esc(o.structure_type) : ''}</b>
+        <small>${o && o.project ? esc(o.project) + ' · ' : ''}Order ${esc(d.order_id)}${d.batch ? ' · batch ' + esc(d.batch) : ''}</small></td>
+      <td class="num">${n1(d.qty)}</td>
+      ${priced ? `<td class="num">${inr(inv.rate)}</td>
+        <td class="num">${inr(inv.basic)}</td>
+        <td class="num">${inv.gst === null ? 'not set' : inv.gst + '%'}</td>` : `<td class="num">${esc(fmt(d.adate || d.pdate))}</td>
+        <td class="num">${esc(d.vehicle || '—')}</td>`}
+    </tr></tbody>
+  </table>`;
+
+  const taxRows = priced ? (() => {
+    const rows = [`<div class="inv-line"><span>Taxable value</span><b>${inr(inv.basic)}</b></div>`];
+    if (inv.tax === null) {
+      rows.push(`<div class="inv-line muted"><span>GST</span><b>percent not recorded on this order</b></div>`);
+    } else if (split.kind === 'intra') {
+      const half = round2(inv.tax / 2);
+      const other = round2(inv.tax - half);
+      rows.push(`<div class="inv-line"><span>CGST @ ${round2(inv.gst / 2)}%</span><b>${inr(half)}</b></div>`);
+      rows.push(`<div class="inv-line"><span>SGST @ ${round2(inv.gst - round2(inv.gst / 2))}%</span><b>${inr(other)}</b></div>`);
+    } else if (split.kind === 'inter') {
+      rows.push(`<div class="inv-line"><span>IGST @ ${inv.gst}%</span><b>${inr(inv.tax)}</b></div>`);
+    } else {
+      rows.push(`<div class="inv-line"><span>GST @ ${inv.gst}%</span><b>${inr(inv.tax)}</b></div>`);
+      rows.push(`<div class="inv-note">Place of supply not recorded — ${esc(split.why)}, so the tax is shown as one line rather than split into CGST and SGST.</div>`);
+    }
+    return rows.join('');
+  })() : '';
+
+  const totals = priced ? `<div class="inv-totals">
+    <div class="inv-totals-rows">${taxRows}
+      <div class="inv-line total"><span>Invoice total</span><b>${inr(inv.total)}</b></div>
+    </div>
+    <p class="inv-words"><i>Amount in words</i> <b>${esc(amountInWords(inv.total))}</b></p>
+  </div>` : `<p class="inv-note loud">This order has no rate recorded, so this load has no invoice value.
+    Add the rate on order ${esc(d.order_id)} to raise an invoice against it — until then this sheet travels as a delivery challan.</p>`;
+
+  const refs = `<div class="inv-refs">
+    ${invLine('Order', esc(d.order_id))}
+    ${invLine('Batch / lot', esc(d.batch || '—'))}
+    ${invLine('Dispatched', esc(d.adate ? fmt(d.adate) : 'not yet — planned ' + fmt(d.pdate)))}
+    ${invLine('Vehicle', esc(d.vehicle || '—'))}
+    ${invLine('Transporter', esc(d.transporter || '—'))}
+    ${invLine('E-way bill', d.eway ? esc(d.eway) : '<span class="rep-none-cell">not recorded</span>')}
+    ${invLine('LR / docket', d.lr ? esc(d.lr) : '<span class="rep-none-cell">not recorded</span>')}
+    ${invLine('Invoice number', d.invoice ? esc(d.invoice) : '<span class="rep-none-cell">not recorded</span>')}
+  </div>`;
+
+  const signed = `<div class="inv-sign">
+    <div class="rep-sign-box"><span>For ${esc(firm.name || 'ARS Solartech')}</span><b>Authorised signatory</b></div>
+    <div class="rep-sign-box"><span>Received by</span><b>Buyer / transporter</b></div>
+  </div>`;
+
+  return repFrame(meta, [parties + item + totals + refs + signed]);
 }
 
 /* ── CSV export ────────────────────────────────────────────── */
@@ -8537,6 +8968,42 @@ const ACTIONS = {
       apply(res); render();
       toast(`${res.orders} overdue order(s) · ${res.alerts} alert(s) queued`, res.alerts ? 'ok' : 'err');
     } catch (e) { toast(e.message, 'err'); el.disabled = false; }
+  },
+  'save-company': async (el) => {
+    const panel = document.querySelector('.set-panel[data-set-panel="documents"]');
+    if (!panel) return;
+    const val = (n) => {
+      const f = panel.querySelector(`[name="${n}"]`);
+      return f ? String(f.value || '').trim() : '';
+    };
+    const company = {
+      name: val('co_name'),
+      gstin: val('co_gstin').toUpperCase(),
+      address: val('co_address'),
+      city: val('co_city'),
+      state: val('co_state'),
+      pincode: val('co_pincode'),
+      phone: val('co_phone'),
+      email: val('co_email'),
+    };
+    if (!company.name) return toast('The firm needs a name — it is printed at the top of every sheet', 'err');
+    // Refused here, in words, before it can reach a document: the server would
+    // only blank it, and a field that quietly empties itself is worse than one
+    // that says what it wants.
+    if (company.gstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(company.gstin)) {
+      return toast('That GSTIN is not 15 characters in the GST shape (27ABCDE1234F1Z5) — nothing was saved', 'err');
+    }
+    el.disabled = true;
+    try {
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, company });
+      apply(res);
+      render();
+      const first = (res.warnings || [])[0];
+      toast(first || 'Letterhead saved — every document prints it from now on', first ? 'warn' : 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+      el.disabled = false;
+    }
   },
   'set-tab': (el) => {
     const tab = el.dataset.tab;

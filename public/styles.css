@@ -3128,3 +3128,51 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 @media print {
   .rep-sign { break-inside: avoid; }
 }
+
+/* ── the invoice sheet ────────────────────────────────────────
+ * Same paper as a report, a stricter grid: two parties, one line, the tax
+ * below it. Everything is stated in ink so it survives the dark theme.
+ */
+.inv-parties { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding-top: 16px; }
+.inv-box { border: 1px solid #d7dbe2; border-radius: 4px; padding: 10px 12px; font-size: 10.5px; line-height: 1.5; color: #14161a; }
+.inv-box h3 { margin: 0 0 4px; font-size: 9px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: #4b5563; }
+.inv-box span { display: block; }
+.inv-box .rep-none-cell { font-style: italic; }
+.inv-items { margin-top: 16px; }
+.inv-totals { margin-top: 12px; margin-left: auto; width: 64%; }
+.inv-totals-rows { border-top: 1px solid #d7dbe2; }
+.inv-line { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; padding: 4px 2px; border-bottom: 1px dotted #e2e5ea; }
+.inv-line span { font-size: 10.5px; color: #4b5563; }
+.inv-line b { font-size: 11px; font-weight: 650; text-align: right; font-variant-numeric: tabular-nums; }
+.inv-line.muted b { font-weight: 500; color: #6b7280; font-style: italic; }
+.inv-line.total { border-bottom: none; border-top: 1.5px solid #14161a; margin-top: 4px; padding-top: 6px; }
+.inv-line.total span { font-size: 9px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: #14161a; }
+.inv-line.total b { font-size: 14px; font-weight: 800; }
+.inv-words { margin: 10px 0 0; font-size: 10.5px; line-height: 1.5; color: #14161a; }
+.inv-words i { display: block; font-style: normal; font-size: 8px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: #6b7280; margin-bottom: 2px; }
+.inv-words b { font-weight: 650; }
+.inv-refs { display: grid; grid-template-columns: 1fr 1fr; gap: 0 26px; margin-top: 18px; padding-top: 12px; border-top: 1px solid #d7dbe2; }
+.inv-note { margin: 6px 0 0; font-size: 9.5px; line-height: 1.5; color: #6b7280; }
+.inv-note.loud {
+  margin-top: 14px; padding: 10px 12px; font-size: 10.5px; color: #8a5400;
+  background: #fdf6e8; border: 1px solid #f0dcb4; border-radius: 4px;
+}
+.inv-sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 34px; }
+.rep-sign-box { border-top: 1px solid #14161a; padding-top: 6px; }
+.rep-sign-box span { display: block; font-size: 8px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: #6b7280; }
+.rep-sign-box b { display: block; margin-top: 26px; font-size: 10px; font-weight: 600; color: #4b5563; }
+
+/* The way into a lorry's invoice, on the dispatch log. */
+.inv-link { color: var(--accent-text); text-decoration: none; border-bottom: 1px dotted var(--accent-line); }
+.inv-link:hover { border-bottom-style: solid; }
+.inv-link.grey { color: var(--text-3); border-bottom-color: var(--line-2); }
+
+@media (max-width: 720px) {
+  .inv-parties, .inv-refs, .inv-sign { grid-template-columns: 1fr; gap: 10px; }
+  .inv-totals { width: 100%; }
+}
+
+@media print {
+  .inv-parties, .inv-items, .inv-totals, .inv-refs, .inv-sign, .inv-note { break-inside: avoid; }
+  .inv-box, .inv-note.loud { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

@@ -69,6 +69,10 @@ CREATE TABLE IF NOT EXISTS orders (
   due_date       TEXT,
   priority       TEXT DEFAULT 'Medium',
   sales_owner    TEXT,
+  -- ₹ per MT and the GST percent on this order. NULL = not priced yet, which
+  -- is a real state: a document prints "not priced", never ₹0.
+  rate           REAL,
+  gst            REAL,
   o_des          INTEGER,
   o_pro          INTEGER,
   o_prd          INTEGER,

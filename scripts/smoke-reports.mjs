@@ -217,11 +217,11 @@ console.log("\none order's own file");
   ok(/Order ARS-2627-001/.test(text), 'it names the order in the title');
   ok(/ARS\/ARS-2627-001/.test(text), 'and the file carries the order number as its own document number');
   const heads = [...doc.querySelectorAll('.rep-sec-head h2')].map((h) => h.textContent);
-  ok(heads.join('|') === 'Particulars|Production stages|Dispatches|Inspection',
-    'particulars, the stages, the lorries and the inspection', heads.join(' / '));
+  ok(heads.join('|') === 'Particulars|Value|Production stages|Dispatches|Inspection',
+    'particulars, the value, the stages, the lorries and the inspection', heads.join(' / '));
   ok(/Trial fit at bay 2/.test(text), 'remarks are on it, not only in the app');
   ok(/21 MT sent/.test(text) && /21 MT to go/.test(text), 'what has gone and what is still to go', text.slice(0, 200));
-  const stageRows = [...doc.querySelectorAll('.rep-sec')][1].querySelectorAll('tbody tr');
+  const stageRows = [...doc.querySelectorAll('.rep-sec')][2].querySelectorAll('tbody tr');
   ok(stageRows.length === 4, 'one line per stage', String(stageRows.length));
   ok(/late/.test(flat(stageRows[1])), 'a stage done after its planned date says so', flat(stageRows[1]));
   ok(/pending/.test(flat(stageRows[2])), 'and a stage nobody has reached is pending, not blank');
