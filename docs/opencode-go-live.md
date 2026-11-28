@@ -24,7 +24,7 @@ Current state this brief assumes:
 | | value |
 |---|---|
 | deploy from | `master`, at or after `6bae11e` (PR #113, #114, #115, #116, #117 and this one merged) |
-| schema version | **16** (`revision.schema_version`), adds `qc_checks.label` (a check the shop adds itself) on top of v15's `order_notes.verdict` |
+| schema version | **17** (`revision.schema_version`), adds `orders.rate` and `orders.gst` (the price an invoice is computed from) on top of v16's `qc_checks.label` |
 | Worker name | `ars-solartech-crm` |
 | production URL today | `https://ars-solartech-crm.ktmenergyexperts.workers.dev` |
 | URL once the domain is decided | `https://cloud.arssolartech.in` (Step 2 of `DEPLOY.md`, **owner-blocked**) |
@@ -63,7 +63,7 @@ Sequence:
    d. npm run verify:deploy -- <host>             -> fingerprints match this build
    e. npx wrangler d1 execute DB --remote --command
         "SELECT n, schema_version, events_seq FROM revision WHERE id = 1"
-      -> schema_version must be 16
+      -> schema_version must be 17
    f. npx wrangler d1 execute DB --remote --command
         "SELECT name FROM sqlite_master WHERE type='table' AND name='qc_checks'"
       -> one row: qc_checks
@@ -96,8 +96,9 @@ incident this check exists for. Pass the host explicitly; its default is the
 old domain.
 
 **(e) and (f) together are the only honest answer to "is the new work live?"**
-Version 16 is the schema the QC sheet (including a check the shop adds itself),
-the profile link and a verdict on a note need. If it is still 15, the first
+Version 17 is the schema the invoice needs: the rate and GST percent live on the
+order, and every money figure on a document is computed from those two columns.
+If it is still 16, the first
 request that hits the live database will repair it — hit `/healthz` again and
 re-read the row. If it stays 15 after that, the repair is failing: stop and
 report the error rather than hand-running DDL against production.
@@ -181,7 +182,7 @@ healthz:      {"ok":true,"db":"ready",...}
 headers:      X-Robots-Tag: noindex, nofollow, noarchive
 live socket:  {"error":"signin_required"}
 verify:deploy:<n> ok, 0 failed
-schema:       n=..., schema_version=16, events_seq=...
+schema:       n=..., schema_version=17, events_seq=...
 qc_checks:    present
 qc route:     401 (signin required)
 app.js:       qc-set x<n>, viewKit x<n>

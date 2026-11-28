@@ -167,11 +167,14 @@ console.log('Settings: the team is a summary, not a second directory');
   ok(/WhatsApp, webhook/.test(view), 'and delivery');
   ok(!!doc.querySelector('[data-access-card]'), 'and Access control');
 
-  // One screen, three tabs: the long scroll is split, and only one panel is on
+  // One screen, four tabs: the long scroll is split, and only one panel is on
   // screen at a time — but nothing is unmounted, so a hidden panel's inputs
-  // still carry their values into the save.
+  // still carry their values into the save. Documents joined the three when the
+  // invoice needed a letterhead to print.
   const tabs = [...doc.querySelectorAll('.set-tab')];
-  ok(tabs.length === 3, 'Settings is three tabs', String(tabs.length));
+  const labels = tabs.map((t) => t.textContent.trim());
+  ok(tabs.length === 4 && labels.join('|') === 'Planning|People|Mail & alerts|Documents',
+    'Settings is four tabs, and no more', labels.join(' / '));
   ok(tabs[0] && tabs[0].classList.contains('on'), 'Planning is the one open');
   const shown = () => [...window.document.querySelectorAll('[data-set-panel]')].filter((x) => !x.hidden);
   ok(shown().length === 1 && shown()[0].dataset.setPanel === 'planning',
