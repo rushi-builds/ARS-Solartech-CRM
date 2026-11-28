@@ -2558,12 +2558,22 @@ function attachmentsHtml(orderId) {
   // counts the seconds it has been going there for — the real elapsed time, not
   // a guessed percentage.
   const waited = wait ? Math.max(0, Math.round((Date.now() - (wait.at || Date.now())) / 1000)) : 0;
+  // One circle, one pass. The ring turns while the bytes are going up and the
+  // seconds run in the middle of it — a still row for eight seconds looks
+  // broken, and a percentage would be a guess. Once the answer lands the ring is
+  // gone and the row is in its final state.
   const pendingRow = wait
     ? `<div class="file-row pending">
-         <span class="file-kind">…</span>
+         <span class="file-ring" role="status" aria-label="Uploading ${esc(wait.name)}">
+           <svg viewBox="0 0 34 34" aria-hidden="true">
+             <circle class="ring-track" cx="17" cy="17" r="14"></circle>
+             <circle class="ring-sweep" cx="17" cy="17" r="14"></circle>
+           </svg>
+           <span class="ring-t">${waited}s</span>
+         </span>
          <div class="file-main">
            <b>${esc(wait.name)}</b>
-           <small>${S.files.archive === 'gdrive' ? 'Uploading to the private archive' : 'Uploading'}${waited >= 1 ? ` · ${waited}s` : ''} — then it is on the order.</small>
+           <small>${S.files.archive === 'gdrive' ? 'Uploading to the private archive' : 'Uploading'} — then it is on the order.</small>
          </div>
          <span class="badge amber">Uploading</span>
        </div>`
@@ -2973,6 +2983,7 @@ function openDrawer(id, silent) {
   }
   // A verdict picked on one order must not follow you to the next one.
   if (S.notes.orderId && S.notes.orderId !== id) S.notes.verdict = null;
+  const draftVerdict = S.notes.orderId === id ? S.notes.verdict : null;
 
   const html = `
   <div class="drawer-backdrop" data-drawer-close></div>
@@ -3001,25 +3012,28 @@ function openDrawer(id, silent) {
         <span class="count-pill" data-notes-count="${esc(o.id)}">${S.notes.orderId === o.id && S.notes.rows ? S.notes.rows.length || '' : ''}</span>
       </div>
       <div class="note-compose">
-        ${avatarFor(S.d.me || {}, 'avatar')}
-        <div class="note-in">
-          <textarea data-note-input="${esc(o.id)}" rows="1"
-            placeholder="Add an entry — a call, a delay reason, something you checked…"></textarea>
-          <div class="note-tools">
-            <span class="note-tools-lab">Verdict</span>
-            ${['pass', 'fail', 'review'].map((v) => {
-              const on = S.notes.orderId === o.id && S.notes.verdict === v;
-              return `
-              <button type="button" class="v-chip v-${v}${on ? ' is-on' : ''}" data-act="note-verdict"
-                data-id="${esc(o.id)}" data-v="${v}" aria-pressed="${on ? 'true' : 'false'}"
+        <textarea data-note-input="${esc(o.id)}" rows="2"
+          placeholder="Add a public note — a call, a delay reason, or an update for the team…"></textarea>
+        <div class="note-tools">
+          <button type="button" class="note-verdict${draftVerdict ? ' v-' + draftVerdict : ' is-empty'}"
+            data-act="note-verdict-menu" aria-expanded="${draftVerdict ? 'true' : 'false'}"
+            title="Mark this entry Pass, Fail or Under review">
+            ${draftVerdict ? VERDICT_LABEL[draftVerdict] : 'Verdict'}
+          </button>
+          <span class="note-chips">
+            ${['pass', 'fail', 'review'].map((v) => `
+              <button type="button" class="v-chip v-${v}${draftVerdict === v ? ' is-on' : ''}" data-act="note-verdict"
+                data-id="${esc(o.id)}" data-v="${v}" aria-pressed="${draftVerdict === v ? 'true' : 'false'}"
                 title="${v === 'review' ? 'Read it, not settled yet' : v === 'pass' ? 'It is right' : 'It is wrong'}">
                 ${VERDICT_LABEL[v]}
-              </button>`;
-            }).join('')}
-            <button class="btn primary small" data-act="add-note" data-id="${esc(o.id)}">Add entry</button>
-          </div>
+              </button>`).join('')}
+          </span>
+          <button class="btn primary small" data-act="add-note" data-id="${esc(o.id)}">Add entry</button>
         </div>
       </div>
+      <p class="note-count" data-notes-caption="${esc(o.id)}">${S.notes.orderId === o.id && S.notes.rows
+        ? `${S.notes.rows.length} ${S.notes.rows.length === 1 ? 'entry' : 'entries'}`
+        : ''}</p>
       <div data-notes="${esc(o.id)}">${notesHtml(o.id)}</div>
     </div>
 
@@ -3170,17 +3184,19 @@ function notesHtml(orderId) {
   // notes eight borders, which is the "filler" look this replaced. One quieter
   // surface, a rule between entries, and the verdict — when there is one — is
   // the loudest thing in the row, because that is what somebody came to read.
+  // One line of who and when, then what was said. No face per entry: the name
+  // is already there, and a row of identical initials is decoration.
   return `<div class="note-list">${rows.map((n) => {
     const v = n.verdict && VERDICT_LABEL[n.verdict] ? n.verdict : null;
     return `
-    <div class="note-row${v ? ' has-verdict' : ''}">
-      <span class="note-ava">${esc(initials(n.author_name, ''))}</span>
+    <div class="note-row${v ? ' has-verdict' : ''}" title="${esc(String(n.created_at).slice(0, 16).replace('T', ' '))}">
       <div class="note-body">
         <div class="note-head">
           <b>${esc(n.author_name || 'Someone')}</b>
-          <span title="${esc(String(n.created_at).slice(0, 16).replace('T', ' '))}">${esc(relTime(n.created_at))}</span>
-          ${n.kind === 'update' ? '<span class="note-kind">update</span>' : ''}
+          <span class="note-sep">·</span>
+          <span>${esc(relTime(n.created_at))}</span>
           ${v ? `<span class="v-badge v-${v}">${VERDICT_LABEL[v]}</span>` : ''}
+          ${n.kind === 'update' ? '<span class="note-kind">update</span>' : ''}
         </div>
         <p>${esc(n.body)}</p>
       </div>
@@ -3204,6 +3220,15 @@ function paintNoteChalk(orderId, verdict) {
     b.classList.toggle('is-on', on);
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
+  const btn = card.querySelector('[data-act="note-verdict-menu"]');
+  if (btn) {
+    btn.classList.remove('is-empty', 'v-pass', 'v-fail', 'v-review');
+    btn.textContent = verdict ? VERDICT_LABEL[verdict] : 'Verdict';
+    btn.classList.add(verdict ? 'v-' + verdict : 'is-empty');
+    btn.setAttribute('aria-expanded', verdict ? 'true' : 'false');
+  }
+  const tools = card.querySelector('.note-tools');
+  if (tools) tools.classList.toggle('chips-open', !!verdict);
 }
 
 async function loadNotes(orderId) {
@@ -3222,8 +3247,16 @@ async function loadNotes(orderId) {
   // redraw only the note block so the date pickers and scroll position survive
   const host = document.querySelector(`[data-notes="${orderId}"]`);
   if (host) host.innerHTML = notesHtml(orderId);
-  const count = document.querySelector(`[data-notes-count="${orderId}"]`);
-  if (count) count.textContent = S.notes.rows ? S.notes.rows.length || '' : '';
+  paintNoteCount(orderId);
+}
+
+/** The count, written in three places: the head pill and the caption under it. */
+function paintNoteCount(orderId) {
+  const n = S.notes.orderId === orderId && S.notes.rows ? S.notes.rows.length : 0;
+  const pill = document.querySelector(`[data-notes-count="${orderId}"]`);
+  if (pill) pill.textContent = n || '';
+  const cap = document.querySelector(`[data-notes-caption="${orderId}"]`);
+  if (cap) cap.textContent = n ? `${n} ${n === 1 ? 'entry' : 'entries'}` : '';
 }
 
 /**
@@ -7293,11 +7326,20 @@ const ACTIONS = {
       paintNoteChalk(id, null);
       const host = document.querySelector(`[data-notes="${id}"]`);
       if (host) host.innerHTML = notesHtml(id);
-      const count = document.querySelector(`[data-notes-count="${id}"]`);
-      if (count) count.textContent = S.notes.rows.length || '';
+      paintNoteCount(id);
       toast(verdict ? `Entry added — ${VERDICT_LABEL[verdict]}` : 'Entry added', verdict === 'fail' ? 'warn' : 'ok');
     } catch (e) { toast(e.message, 'err'); }
     el.disabled = false;
+  },
+  'note-verdict-menu': (el) => {
+    // The three verdicts stay out of the way until somebody asks for one: a
+    // composer with four controls in it reads as a form, and a note is a line.
+    const tools = el.closest('.note-tools');
+    if (!tools) return;
+    const open = !tools.classList.contains('chips-open');
+    tools.classList.toggle('chips-open', open);
+    el.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) tools.querySelector('.v-chip')?.focus();
   },
   'note-verdict': (el) => {
     // The chip is a toggle: the same one again means "no verdict, just a note".
@@ -7314,8 +7356,7 @@ const ACTIONS = {
       S.notes.rows = res.notes || [];
       const host = document.querySelector(`[data-notes="${id}"]`);
       if (host) host.innerHTML = notesHtml(id);
-      const count = document.querySelector(`[data-notes-count="${id}"]`);
-      if (count) count.textContent = S.notes.rows.length || '';
+      paintNoteCount(id);
     } catch (e) { toast(e.message, 'err'); }
   },
   'tag-order': (el) => tagModal(el.dataset.id),

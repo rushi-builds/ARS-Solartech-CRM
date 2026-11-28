@@ -243,14 +243,23 @@ await sleep(1000);
 ok(/file-row pending/.test(host.innerHTML) && /Uploading to the private archive/.test(host.innerHTML),
   'the row shows up once the bytes are in flight, and says where they are going');
 ok(/badge amber/.test(host.innerHTML), 'that state is orange/amber');
-ok(/· \d+s/.test(host.innerHTML), 'and it counts the seconds it has been uploading for');
+// The circle with the clock in it, the way the row used to show it: one pass,
+// and it settles into the file's final state when the answer lands.
+ok(/class="file-ring"/.test(host.innerHTML), 'a ring in place of the kind cell while it uploads');
+ok(/class="ring-track"/.test(host.innerHTML) && /class="ring-sweep"/.test(host.innerHTML),
+  'two circles — the track and the sweep that turns');
+ok(/class="ring-t">\d+s</.test(host.innerHTML), 'with the real seconds in the middle',
+  (/class="ring-t">([^<]*)</.exec(host.innerHTML) || [])[1]);
+ok(/Uploading/.test(host.innerHTML) && !/· \d+s/.test(host.innerHTML),
+  'the seconds are in the ring, not repeated in the sentence beside it');
 ok(!d.querySelector('.check-panel'), 'there is no checking panel to sit through');
 ok(!d.querySelector('#modal.open'), 'and no second box opens over the order');
 ok(!/%/.test(host.innerHTML), 'no invented percentage — the clock is the real one');
 
 release();
 await sleep(400);
-ok(!/file-row pending/.test(host.innerHTML), 'the pending row goes away when the answer arrives');
+ok(!/file-row pending/.test(host.innerHTML) && !/file-ring/.test(host.innerHTML),
+  'the pending row and its ring go away when the answer arrives — one scan, then the verdict');
 ok(/Awaiting verify|Verification overdue/.test(host.innerHTML) && /Purchase has to look at it/.test(host.innerHTML),
   'and the file is on the order, waiting for the next team');
 ok(/Verify by \d{2} \w{3} \d{2}|Was due \d{2} \w{3} \d{2}/.test(host.innerHTML),

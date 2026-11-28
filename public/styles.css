@@ -1813,20 +1813,45 @@ th.pick, td.pick { width: 30px; padding-right: 0; }
 th.pick input, td.pick input { cursor: pointer; }
 
 /* ── notes ───────────────────────────────────────────────────────
-   One composer with a face on it, and a thread of cards underneath. Defined
-   here and nowhere else: this block used to be split in two, and the halves
-   disagreed about the list's scroll height and the body's colour. */
-.note-compose { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
-.note-in { flex: 1; min-width: 0; display: grid; gap: 7px; }
-/* The tools row under the box: three verdicts that are obviously optional, and
-   the button that commits. Kept on one line so the composer never grows into a
-   form. */
-.note-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.note-tools-lab {
-  font-size: 9.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase;
-  color: var(--text-3); margin-right: 1px;
+   One box to write in, and one line per entry underneath. The box carries its
+   own button in the corner, so adding a note is a sentence and a click rather
+   than a row of controls. Defined here and nowhere else: this block used to be
+   split in two, and the halves disagreed about the list's scroll height and the
+   body's colour. */
+.note-compose {
+  display: grid; gap: 0; margin-bottom: 8px;
+  border: 1px solid var(--line-2, var(--line)); border-radius: 11px;
+  background: var(--surface-2);
+  transition: border-color .15s ease, box-shadow .15s ease;
 }
+.note-compose:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.note-compose textarea {
+  width: 100%; min-height: 46px; max-height: 160px; resize: vertical;
+  padding: 11px 13px 4px; border: 0; border-radius: 11px 11px 0 0;
+  font-size: 13px; line-height: 1.5; background: transparent;
+  color: var(--text); font: inherit; font-size: 13px;
+}
+.note-compose textarea:focus { outline: none; }
+.note-compose textarea::placeholder { color: var(--text-3); }
+
+/* The one row under the box: an optional verdict on the left, the button that
+   commits on the right. The three verdicts only appear when the word is
+   clicked — a composer with four controls in it reads as a form. */
+.note-tools { display: flex; align-items: center; gap: 6px; padding: 0 10px 9px 11px; flex-wrap: wrap; }
 .note-tools .btn { margin-left: auto; height: 28px; padding: 0 13px; font-size: 12px; }
+.note-verdict {
+  border: 0; background: none; cursor: pointer; padding: 3px 6px; border-radius: 6px;
+  font: inherit; font-size: 11px; font-weight: 600; color: var(--text-3);
+  transition: background .13s ease, color .13s ease;
+}
+.note-verdict::before { content: '+ '; font-weight: 700; }
+.note-verdict:hover { background: var(--bg-raise, rgba(255,255,255,.04)); color: var(--text); }
+.note-verdict.v-pass { color: var(--ok-ink); background: rgba(31, 138, 76, .10); }
+.note-verdict.v-fail { color: var(--bad-ink); background: var(--bad-soft); }
+.note-verdict.v-review { color: var(--amber-ink, #8a5a00); background: rgba(255, 176, 32, .12); }
+.note-verdict.v-pass::before, .note-verdict.v-fail::before, .note-verdict.v-review::before { content: ''; }
+.note-chips { display: none; gap: 5px; }
+.note-tools.chips-open .note-chips { display: inline-flex; }
 .v-chip {
   height: 24px; padding: 0 9px; border-radius: 7px; cursor: pointer;
   font: inherit; font-size: 11px; font-weight: 600;
@@ -1839,20 +1864,11 @@ th.pick input, td.pick input { cursor: pointer; }
 .v-chip.v-pass.is-on { color: var(--ok-ink); border-color: var(--ok-ink); background: rgba(31, 138, 76, .10); }
 .v-chip.v-fail.is-on { color: var(--bad-ink); border-color: var(--bad-ink); background: var(--bad-soft); }
 .v-chip.v-review.is-on { color: var(--amber-ink, #8a5a00); border-color: var(--amber-ink, #8a5a00); background: rgba(255, 176, 32, .12); }
-.note-compose .avatar {
-  flex: none; margin-top: 2px; border-radius: 50%; width: 30px; height: 30px; font-size: 11px;
-}
-.note-compose textarea {
-  flex: 1; min-width: 0; min-height: 44px; max-height: 160px; resize: vertical;
-  padding: 10px 12px; border-radius: 11px; font-size: 13px; line-height: 1.5;
-  background: var(--surface-2); border: 1px solid var(--line-2, var(--line));
-  color: var(--text); font: inherit;
-  transition: border-color .15s ease, box-shadow .15s ease;
-}
-.note-compose textarea:focus {
-  outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
-}
-.note-compose .btn { flex: none; height: 38px; padding: 0 16px; }
+
+/* "1 entry" — said once, quietly, between the box and the list. */
+.note-count { margin: 0 0 6px; font-size: 11px; color: var(--text-3); }
+.note-count:empty { display: none; }
+
 /* One surface for the whole thread, a hairline between rows. Eight notes used to
    mean eight boxes with eight borders — all that chrome said nothing. */
 .note-list {
@@ -1861,27 +1877,23 @@ th.pick input, td.pick input { cursor: pointer; }
 }
 .note-row {
   position: relative; display: flex; align-items: flex-start; gap: 9px;
-  padding: 9px 11px;
+  padding: 9px 11px 9px 14px;
 }
 .note-row + .note-row { border-top: 1px solid var(--line); }
 .note-row:hover { background: var(--bg-raise, rgba(255, 255, 255, .02)); }
-/* A verdict gets a colour edge, so a failure is findable by scanning the left
-   side of the thread rather than reading every line. */
-.note-row.has-verdict::before {
-  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px;
+/* Every entry carries a hairline on its left edge; a verdict colours it, so a
+   failure is findable by scanning the side of the thread rather than reading
+   every line. */
+.note-row::before {
+  content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px;
+  border-radius: 2px; background: var(--line-2, var(--line));
 }
 .note-row.has-verdict .v-badge { border: 0; }
-.note-row.has-verdict::before { background: transparent; }
-.note-ava {
-  flex: none; width: 28px; height: 28px; border-radius: 50%;
-  display: grid; place-items: center;
-  background: var(--bg-raise, var(--panel)); border: 1px solid var(--line);
-  color: var(--text-2); font-size: 10.5px; font-weight: 700; letter-spacing: .02em;
-}
 .note-body { flex: 1; min-width: 0; }
-.note-head { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; margin-bottom: 2px; }
-.note-head b { font-size: 12px; font-weight: 650; }
+.note-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; margin-bottom: 2px; }
+.note-head b { font-size: 12px; font-weight: 650; color: var(--text); }
 .note-head span { font-size: 11px; color: var(--text-3); }
+.note-head .note-sep { color: var(--text-3); }
 .v-badge {
   font-size: 9.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
   border-radius: 5px; padding: 1px 6px; border: 1px solid transparent;
@@ -2552,7 +2564,6 @@ kbd {
 
 @media (max-width: 560px) {
   .note-list { max-height: 260px; }
-  .note-tools .btn { margin-left: 0; }
   .disp-batch { min-width: 0; }
 }
 
@@ -2868,3 +2879,34 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 .mail-addr-note b { font-weight: 600; color: var(--text-2); overflow-wrap: anywhere; }
 .mail-addr-note .ok-tick { color: var(--ok-ink); font-weight: 700; margin-right: 3px; }
 [data-digest-time].is-off { opacity: .45; text-decoration: line-through; }
+
+/* ── the ring on a file that is going up ──────────────────────────────
+   A circle with the seconds in the middle, the way it was before the file row
+   was rewritten. One pass and it settles: when the answer comes back the ring
+   is replaced by the row's final state — verified, sent back, or the date the
+   next team has to look at it by. Nothing loops, nothing re-scans. */
+.file-ring {
+  flex: none; position: relative; width: 34px; height: 34px;
+  display: grid; place-items: center;
+}
+.file-ring svg { position: absolute; inset: 0; width: 34px; height: 34px; }
+.file-ring circle {
+  fill: none; stroke-width: 2.6; stroke-linecap: round;
+  transform-origin: 50% 50%;
+}
+.file-ring .ring-track { stroke: var(--line-2, var(--line)); }
+.file-ring .ring-sweep {
+  stroke: var(--amber-ink, #8a5a00);
+  stroke-dasharray: 24 58;
+  animation: ring-spin 1.1s linear infinite;
+}
+.file-ring .ring-t {
+  font-size: 9.5px; font-weight: 700; color: var(--text-3);
+  font-variant-numeric: tabular-nums; letter-spacing: -.02em;
+}
+@keyframes ring-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .file-ring .ring-sweep { animation: none; stroke-dasharray: 60 22; }
+}
+/* The file row already centres its kind cell; the ring sits in its place. */
+.file-row.pending .file-ring { align-self: center; }
