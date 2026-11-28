@@ -191,6 +191,8 @@ CREATE TABLE IF NOT EXISTS qc_checks (
   checked_by   TEXT,
   checked_name TEXT,
   checked_at   TEXT NOT NULL,
+  -- Set on a check the shop added itself; null on the twelve fixed lines.
+  label        TEXT,
   PRIMARY KEY (order_id, item)
 );
 

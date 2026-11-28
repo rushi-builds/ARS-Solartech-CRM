@@ -86,13 +86,15 @@ console.log('\nthe drawer is one shape, repeated');
   ok(!!menu && /Verdict/.test(menu.textContent), 'which is what that little button is for', menu && menu.textContent.trim());
   ok(menu.getAttribute('aria-expanded') === 'false', 'and it says it is closed');
 
-  // A photo can be taken from the drawer, not only chosen from a folder.
-  const cams = [...drawer.querySelectorAll('input[data-file-input][capture="environment"]')];
-  ok(cams.length === 1, 'the Files head has one camera input', String(cams.length));
-  ok(cams[0] && cams[0].getAttribute('accept') === 'image/*', 'restricted to pictures');
-  ok(!!drawer.querySelector('[data-file-input][capture="environment"]')
-    && /Photo/.test(drawer.querySelector('.drawer-sec-head .inline').textContent),
-    'and a button that says so');
+  // One way in, and it is the file picker: the camera input is gone from every
+  // screen because the phone already offers camera-or-gallery itself.
+  const cams = [...drawer.querySelectorAll('input[data-file-input][capture]')];
+  ok(cams.length === 0, 'the Files head has no camera input', String(cams.length));
+  ok(drawer.querySelectorAll('input[data-file-input]').length === 1, 'one attach control, with one picker');
+  ok(/^\.pdf/.test((drawer.querySelector('input[data-file-input]') || {}).accept || ''),
+    'and it takes drawings, PDFs and sheets, not only photos');
+  ok(!/Photo/.test(drawer.querySelector('.drawer-sec-head .inline').textContent),
+    'with no separate Photo button left beside it');
 
   // QC inspection sits between the stages and the lorries: the part is checked
   // before it is loaded.

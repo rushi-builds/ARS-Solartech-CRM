@@ -1449,6 +1449,8 @@ export interface QcCheckRow {
   item: string;
   result: 'pass' | 'fail' | 'review';
   note: string | null;
+  /** Set on a line the inspector added themselves; null on the fixed twelve. */
+  label?: string | null;
   checked_by: string | null;
   checked_name: string | null;
   checked_at: string;
@@ -1477,7 +1479,7 @@ export async function qcSummary(db: D1Database): Promise<Record<string, QcSummar
               GROUP_CONCAT(CASE WHEN result = 'fail' THEN item END, ',') AS failed,
               MAX(checked_at) AS at,
               MAX(checked_name) AS by_name
-         FROM qc_checks GROUP BY order_id`,
+         FROM qc_checks WHERE result <> 'pending' GROUP BY order_id`,
     )
     .all<any>();
   const out: Record<string, QcSummary> = {};
@@ -1513,7 +1515,7 @@ export async function listQcChecks(db: D1Database, orderId: string): Promise<QcC
 export async function saveQcChecks(
   db: D1Database,
   orderId: string,
-  items: { item: string; result: string; note?: string | null }[],
+  items: { item: string; result: string; note?: string | null; label?: string | null }[],
   who: { sub: string; name: string | null },
 ): Promise<QcCheckRow[]> {
   const at = nowISO();
@@ -1522,10 +1524,10 @@ export async function saveQcChecks(
     ...items.map((it) =>
       db
         .prepare(
-          `INSERT INTO qc_checks (order_id, item, result, note, checked_by, checked_name, checked_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO qc_checks (order_id, item, result, note, label, checked_by, checked_name, checked_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .bind(orderId, it.item, it.result, it.note || null, who.sub, who.name, at),
+        .bind(orderId, it.item, it.result, it.note || null, it.label || null, who.sub, who.name, at),
     ),
   ]);
   return listQcChecks(db, orderId);

@@ -124,6 +124,100 @@ console.log('\nand pressing the verdict already on takes the line back');
   ok(puts[0].body.items.filter((i) => i.item === 'mtc').length === 0, 'and the sheet no longer carries it');
 }
 
+console.log('\none save at a time — an un-tick cannot come back a second later');
+{
+  seed();
+  // A slow first save: the second click happens while it is in flight, which is
+  // exactly what a person does when the first one felt slow.
+  window.eval(`(() => {
+    window.__release = [];
+    window.__puts = [];
+    api = (path, method, body) => new Promise((res) => {
+      window.__puts.push({ path, body });
+      window.__release.push(() => res({ ok: true, items: (body.items || []).map((i) => ({ ...i })) }));
+    });
+  })()`);
+  const act = (item, result) => window.eval(`ACTIONS['qc-set'](${JSON.stringify({ dataset: { id: 'A-1', item, result } })})`);
+  act('edges', 'pass');
+  act('edges', 'pass');
+  const rowAfter = window.document.querySelector('[data-qc-item="edges"]');
+  ok(!rowAfter.classList.contains('is-pass'), 'the second click takes the line back at once');
+
+  const release = window.eval('window.__release');
+  ok(release.length === 1, 'and only one write is in flight, not two racing', String(release.length));
+  release[0]();
+  await new Promise((r) => setTimeout(r, 30));
+  const release2 = window.eval('window.__release');
+  ok(release2.length === 2, 'the newer state goes out as one follow-up write', String(release2.length));
+  release2[1]();
+  await new Promise((r) => setTimeout(r, 40));
+
+  const puts = window.eval('window.__puts');
+  const last = puts[puts.length - 1];
+  ok(!last.body.items.some((i) => i.item === 'edges'), 'and the last write is the un-ticked sheet');
+  ok(!window.eval(`S.qc.items.some(i => i.item === 'edges')`), 'the sheet in memory agrees');
+  const dom = window.document.querySelector('[data-qc-item="edges"]');
+  ok(!dom.classList.contains('is-pass') && !dom.querySelector('.qc-btn.pass.on'),
+    'and the row is still un-ticked after both answers have landed — nothing snaps back', dom.className);
+}
+
+console.log('\nevery line at once, from one row of three buttons');
+{
+  const root = box(seed());
+  const bulk = [...root.querySelectorAll('.qc-all')].map((b) => (b.textContent || '').trim());
+  ok(bulk.join('|') === 'All pass|All fail|All review', 'three buttons above the sheet', bulk.join('|'));
+  ok(!!root.querySelector('.qc-bulk'), 'in their own row, above the twelve lines');
+
+  seed();
+  const act = (item, result) => window.eval(`ACTIONS['qc-set'](${JSON.stringify({ dataset: { id: 'A-1', item, result } })})`);
+  void act;
+  window.eval(`ACTIONS['qc-all'](${JSON.stringify({ dataset: { id: 'A-1', result: 'pass' } })})`);
+  const rows = [...window.document.querySelectorAll('.qc-item')];
+  ok(rows.length === 12 && rows.every((r) => r.classList.contains('is-pass')), 'one click passes all twelve');
+  await new Promise((r) => setTimeout(r, 40));
+  const puts = window.eval('window.__puts');
+  ok(puts.length === 1 && puts[0].body.items.length === 12,
+    'in one write, not twelve', `${puts.length} write(s), ${puts[0] ? puts[0].body.items.length : 0} line(s)`);
+  ok(/All clear/.test(window.document.querySelector('[data-qc-body="A-1"]').textContent),
+    'and the sheet reads as clear');
+}
+
+console.log('\na check of the shop\'s own, after the twelve');
+{
+  const root = box(seed());
+  const add = root.querySelector('.qc-add');
+  ok(!!add && !!add.querySelector('[data-qc-new-label]'), 'the sheet ends with a way to add a line');
+  ok(/Add your own check/.test(add.querySelector('[data-qc-new-label]').placeholder), 'and says what it is for');
+  ok(root.querySelectorAll('.qc-item').length === 12, 'the twelve fixed lines are untouched by it');
+
+  seed();
+  window.document.querySelector('[data-qc-new-label="A-1"]').value = 'Site welding at column C4';
+  window.eval(`ACTIONS['qc-add-line'](${JSON.stringify({ dataset: { id: 'A-1' } })})`);
+  const rows = [...window.document.querySelectorAll('.qc-item')];
+  ok(rows.length === 13, 'the line is on the sheet', String(rows.length));
+  const custom = rows[rows.length - 1];
+  ok(/Site welding at column C4/.test(custom.textContent), 'with the words that were typed');
+  ok(custom.classList.contains('is-custom'), 'and marked as theirs');
+  ok(custom.querySelectorAll('.qc-btn').length === 3, 'carrying the same three verdicts');
+  await new Promise((r) => setTimeout(r, 40));
+  const put = window.eval('window.__puts').pop();
+  const added = put.body.items.find((i) => i.label === 'Site welding at column C4');
+  ok(!!added && added.result === 'pending', 'it is saved before it is judged, so a reload cannot lose it', JSON.stringify(added));
+  ok(!!custom.querySelector('[data-act="qc-remove-line"]'), 'and it can be taken off the sheet');
+
+  // Judging it, then un-judging it, leaves the line waiting rather than gone.
+  const key = added.item;
+  const act = (item, result) => window.eval(`ACTIONS['qc-set'](${JSON.stringify({ dataset: { id: 'A-1', item, result } })})`);
+  act(key, 'fail');
+  const row = window.document.querySelector(`[data-qc-item="${key}"]`);
+  ok(row.classList.contains('is-fail'), 'a custom line takes a verdict like any other');
+  act(key, 'fail');
+  ok(window.document.querySelector(`[data-qc-item="${key}"]`).classList.contains('is-custom') &&
+    !window.document.querySelector(`[data-qc-item="${key}"]`).classList.contains('is-fail'),
+    'and pressing it again leaves the check waiting, not deleted');
+  ok(window.eval(`S.qc.items.some(i => i.item === '${key}' && i.result === 'pending')`), 'state agrees');
+}
+
 console.log('\nsomebody without the QC power reads it and changes nothing');
 {
   const root = box(seed({ canCheck: false }));
@@ -147,10 +241,11 @@ console.log('\nphotos belong to the inspection');
   ok(!!shot, 'a photo is drawn in the card');
   ok(shot && /\/api\/attachments\/f1\/file/.test(shot.getAttribute('href')), 'and opens the file it points at');
   ok(shot && shot.querySelector('img'), 'as a thumbnail');
-  const cam = root.querySelector('[data-qc-photo][capture="environment"]');
-  ok(!!cam && cam.getAttribute('accept') === 'image/*', 'the camera input is restricted to pictures');
-  const gallery = [...root.querySelectorAll('[data-qc-photo]')].filter((i) => !i.hasAttribute('capture'));
-  ok(gallery.length === 1, 'and there is a second way in, from the gallery', String(gallery.length));
+  const pickers = [...root.querySelectorAll('[data-qc-photo]')];
+  ok(pickers.length === 1, 'one way in, and it is the file picker', String(pickers.length));
+  ok(pickers.every((i) => i.getAttribute('accept') === 'image/*'), 'restricted to pictures');
+  ok(pickers.every((i) => !i.hasAttribute('capture')),
+    'and no camera button anywhere: the phone offers its own choice');
 }
 
 console.log('\nthe server keeps the sheet, and says who may tick it');
@@ -169,6 +264,11 @@ console.log('\nthe server keeps the sheet, and says who may tick it');
   ok(ver >= 14, 'and the schema version moved past 13, so a live database gets the table', String(ver));
   ok(/logs?Event|logEvent\(c\.env\.DB, \{ sub: u\.sub/.test(worker) && /QC inspection on/.test(worker),
     'a completed sheet leaves a line in the audit trail');
+  ok(/ALTER TABLE qc_checks ADD COLUMN label TEXT/.test(schema), 'a live database gains the label column on its own');
+  ok(/'pending'/.test(worker) && /QC_RESULTS/.test(worker), 'a line can wait for a verdict without losing the line');
+  ok(/WHERE result <> 'pending'/.test(readFileSync('src/db.ts', 'utf8')),
+    'and a waiting line is not counted as a check somebody made');
+  ok(!/capture=/.test(app), 'no camera input anywhere in the app — the phone offers its own choice');
 }
 
 console.log('\nand it is styled');

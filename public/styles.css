@@ -2628,6 +2628,55 @@ kbd {
 .qc-item.is-review .qc-label { color: var(--amber-ink, #8a5a00); }
 
 .qc-seg { display: flex; flex: none; gap: 2px; padding: 2px; border-radius: 9px; background: var(--panel); border: 1px solid var(--line); }
+
+/* Three words that set the whole sheet. Above the lines, quiet until hovered:
+   a lot that arrives right is twelve clicks otherwise, and the twelfth is the
+   one somebody skips at six in the evening. */
+.qc-bulk {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 0 0 9px;
+}
+.qc-bulk-lab {
+  font-size: 9.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase;
+  color: var(--text-3); margin-right: 2px;
+}
+.qc-all {
+  border: 1px solid var(--line-2, var(--line)); background: var(--surface-2);
+  color: var(--text-2); font: inherit; font-size: 11px; font-weight: 650;
+  padding: 4px 10px; border-radius: 7px; cursor: pointer;
+  transition: background .13s ease, color .13s ease, border-color .13s ease;
+}
+.qc-all:hover { color: var(--text); border-color: var(--text-3); }
+.qc-all.pass:hover { color: var(--ok-ink); border-color: var(--ok-ink); background: rgba(31, 138, 76, .10); }
+.qc-all.fail:hover { color: var(--bad-ink); border-color: var(--bad-ink); background: var(--bad-soft); }
+.qc-all.review:hover { color: var(--amber-ink, #8a5a00); border-color: var(--amber-ink, #8a5a00); background: rgba(255, 176, 32, .12); }
+
+/* A line the shop added: same three verdicts, its own words, and a way off the
+   sheet. Marked with a thin left edge so it is obviously theirs. */
+.qc-item.is-custom { padding-left: 9px; position: relative; }
+.qc-item.is-custom::before {
+  content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 2px;
+  border-radius: 2px; background: var(--line-2, var(--line));
+}
+.qc-item.is-custom.is-pass::before { background: var(--ok-ink); }
+.qc-item.is-custom.is-fail::before { background: var(--bad-ink); }
+.qc-item.is-custom.is-review::before { background: var(--amber-ink, #8a5a00); }
+.qc-item.is-custom .qc-label { font-weight: 600; }
+.qc-x {
+  flex: none; width: 22px; height: 22px; border: 0; border-radius: 6px;
+  background: none; color: var(--text-3); font-size: 15px; line-height: 1; cursor: pointer;
+  transition: background .14s ease, color .14s ease;
+}
+.qc-x:hover { background: var(--bad-soft); color: var(--bad-ink); }
+
+.qc-add { display: flex; gap: 7px; padding: 10px 0 2px; border-top: 1px solid var(--line); margin-top: 2px; }
+.qc-add input {
+  flex: 1; min-width: 0; height: 32px; padding: 0 10px; border-radius: 8px;
+  border: 1px dashed var(--line-2, var(--line)); background: transparent;
+  color: var(--text); font: inherit; font-size: 12.5px;
+}
+.qc-add input:focus { outline: none; border-style: solid; border-color: var(--accent); }
+.qc-add .btn { flex: none; height: 32px; }
 .qc-btn {
   border: 0; background: none; cursor: pointer; font: inherit;
   font-size: 10.5px; font-weight: 650; color: var(--text-3);
@@ -2910,3 +2959,22 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 }
 /* The file row already centres its kind cell; the ring sits in its place. */
 .file-row.pending .file-ring { align-self: center; }
+
+/* The exact clock on an audit row, under the "3h ago". One is how long it has
+   been; the other is when it happened, and an argument about a login needs the
+   second one. */
+.tl-time { display: flex; flex-direction: column; gap: 1px; }
+.tl-clock { font-size: 10.5px; font-weight: 600; color: var(--text-3); }
+
+/* Rows an import refused, with the reason next to them. */
+.dsp-problems { display: grid; gap: 6px; max-height: 340px; overflow-y: auto; }
+.dsp-problem {
+  display: grid; grid-template-columns: 62px minmax(0, 160px) minmax(0, 1fr);
+  gap: 10px; align-items: baseline;
+  padding: 7px 9px; border-radius: 8px;
+  background: var(--surface-2); border: 1px solid var(--line);
+  font-size: 12px;
+}
+.dsp-problem .mono { color: var(--text-3); font-size: 11px; }
+.dsp-problem b { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.dsp-problem span:last-child { color: var(--bad-ink); }

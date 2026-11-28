@@ -202,9 +202,16 @@ export const ALTERS: string[] = [
   `CREATE TABLE IF NOT EXISTS qc_checks (
     order_id TEXT NOT NULL, item TEXT NOT NULL, result TEXT NOT NULL,
     note TEXT, checked_by TEXT, checked_name TEXT, checked_at TEXT NOT NULL,
+    label TEXT,
     PRIMARY KEY (order_id, item)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_qc_checks_order ON qc_checks(order_id)`,
+  // A check of the shop's own. The twelve fixed lines stay fixed — they are what
+  // makes two inspections comparable — but a particular lot sometimes has
+  // something else worth signing off ("site welding at column C4"). A custom
+  // line is a row with a label and a key of its own, so it lives in the same
+  // table and is read by the same code.
+  `ALTER TABLE qc_checks ADD COLUMN label TEXT`,
   // One note for the whole inspection instead of a note on every line: twelve
   // boxes to fill is a form, and a form gets filled in with dashes. What a shop
   // actually needs is the one sentence the inspector would say out loud.
@@ -445,7 +452,7 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 15;
+export const SCHEMA_VERSION = 16;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

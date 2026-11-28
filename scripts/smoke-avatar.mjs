@@ -147,12 +147,13 @@ console.log('\npicking a file previews it, and Save is what sends it');
 
   const form = doc.querySelector('#modalForm');
   ok(!!doc.querySelector('#photoInput'), 'the profile dialog has a file input');
-  const cam = doc.querySelector('#photoCamera');
-  ok(!!cam, 'and a second one for the camera');
-  ok(cam && cam.getAttribute('capture') === 'environment', 'which opens the shutter on a phone, not the gallery');
-  ok(cam && cam.hasAttribute('data-photo-input'),
-    'and runs through the same shrink-and-preview path as the picker');
-  ok(!!doc.querySelector('[data-act="camera-photo"]'), 'with a button next to Add a photo');
+  // One picker, not two. The camera input is gone from every screen: the phone
+  // offers its own choice of camera or gallery, and a second button only ever
+  // guessed which one somebody wanted.
+  ok(!doc.querySelector('#photoCamera'), 'and no separate camera input');
+  ok(!doc.querySelector('[data-act="camera-photo"]'), 'nor a button that opens the shutter');
+  ok(!/capture=/.test(doc.querySelector('#modalForm').innerHTML), 'nothing in the dialog asks for the camera');
+  ok(doc.querySelectorAll('[data-photo-input]').length === 1, 'so a photo has one way in');
   ok(/Add a photo/.test((doc.querySelector('[data-act="pick-photo"]') || {}).textContent || ''), 'with a button that says Add a photo');
   ok(doc.querySelector('[data-act="clear-photo"]').hidden, 'and Remove is hidden while there is nothing to remove');
 
