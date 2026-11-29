@@ -81,7 +81,7 @@ console.log('\nand the things that are, are judged by how fast they matter');
   ok(!/a1b2c3d4e5f6a7b8/.test(opaque?.about || ''), 'an opaque id is not printed at a person', opaque?.about);
 }
 
-console.log('\nthe owner and the admin hear about it — nobody else does');
+console.log('\nthe admin hears about it — and the owner does not');
 {
   const people = [
     { sub: 'u1', email: 'owner@x.com', role: 'owner', active: true },
@@ -92,19 +92,35 @@ console.log('\nthe owner and the admin hear about it — nobody else does');
     { sub: 'u6', email: 'gone@x.com', role: 'admin', active: false },
   ];
   const all = securityRecipients(people, [], 'high', null).map((r) => r.sub);
-  ok(all.includes('u1') && all.includes('u2'), 'the owner and the admin are told', all.join(','));
-  ok(!all.includes('u3') && !all.includes('u4'), 'a manager and an editor are not');
+  ok(all.includes('u2') && all.length === 1, 'the admin, and only the admin', all.join(','));
+  ok(!all.includes('u1'), 'the owner carries the company, not the workspace, so no');
+  ok(!all.includes('u3') && !all.includes('u4'), 'a manager and an editor are not told either');
   ok(!all.includes('u5'), 'an account with no address is skipped');
   ok(!all.includes('u6'), 'a switched-off account is skipped');
 
-  const notActor = securityRecipients(people, [], 'high', 'u2').map((r) => r.sub);
-  ok(!notActor.includes('u2') && notActor.includes('u1'),
+  // A second admin hears what the first one did; the actor never hears his own.
+  const two = [...people, { sub: 'u7', email: 'admin2@x.com', role: 'admin', active: true }];
+  const notActor = securityRecipients(two, [], 'high', 'u2').map((r) => r.sub);
+  ok(!notActor.includes('u2') && notActor.includes('u7'),
     'the person who did it is not mailed their own action', notActor.join(','));
 
   const muted = securityRecipients(people, ['u2'], 'normal', null).map((r) => r.sub);
-  ok(!muted.includes('u2'), 'a muted admin is left out of the hourly round-up');
+  ok(muted.length === 0, 'a muted admin is left out of the hourly round-up');
   const mutedHigh = securityRecipients(people, ['u2'], 'high', null).map((r) => r.sub);
   ok(mutedHigh.includes('u2'), 'but never out of a warning that matters', mutedHigh.join(','));
+
+  // No admin account at all: the owner is the only person who runs anything, and
+  // silence would be worse than the wrong desk.
+  const onlyOwner = [{ sub: 'u1', email: 'owner@x.com', role: 'owner', active: true },
+    { sub: 'u4', email: 'design@x.com', role: 'editor', active: true }];
+  const fallback = securityRecipients(onlyOwner, [], 'high', null).map((r) => r.sub);
+  ok(fallback.length === 1 && fallback[0] === 'u1',
+    'with no admin at all the owner is the fallback', fallback.join(','));
+
+  // ...but the moment an admin exists, the owner is out of it for good.
+  const withAdmin = [...onlyOwner, { sub: 'u2', email: 'admin@x.com', role: 'admin', active: true }];
+  const withAdminOut = securityRecipients(withAdmin, [], 'high', null).map((r) => r.sub);
+  ok(withAdminOut.join(',') === 'u2', 'and is dropped again the moment there is an admin', withAdminOut.join(','));
 }
 
 console.log('\nand one fact is one mail');

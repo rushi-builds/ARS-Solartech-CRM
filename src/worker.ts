@@ -44,6 +44,7 @@ import {
   securityMailKey,
   securityRecipients,
   securityRoundupKey,
+  systemRecipients,
   salesMailKey,
   shortHash,
   turnIsWorthMailing,
@@ -230,6 +231,16 @@ export interface Env {
   // value can act as the fallback without a redeploy.
   AI_FALLBACK_MODEL?: string;
   AI_MODEL1?: string;
+  /**
+   * The model a greeting or a four-word question goes to.
+   *
+   * Separate from `AI_MODEL` because speed and depth are different jobs: a
+   * greeting should answer before the person lifts their finger off the Enter
+   * key, and a "where is the Sunrise order" needs the model that can read the
+   * board. On a provider that does not know this name the request fails over to
+   * `AI_MODEL`, so setting it is safe anywhere.
+   */
+  AI_MODEL_FAST?: string;
   // Optional: the account that always stays owner (see db.rootAdminEmail).
   ROOT_ADMIN_EMAIL?: string;
   // Optional: bind a bucket and attachments are stored there instead of D1.
@@ -4729,7 +4740,43 @@ app.post('/api/ai/chat', async (c) => {
   const base = String(c.env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
   const primary = String(c.env.AI_MODEL || 'openai/gpt-oss-120b');
   const fallback = String(c.env.AI_FALLBACK_MODEL || (c.env as any).AI_MODEL1 || 'openai/gpt-oss-20b');
-  const ask = async (m: string) => timedFetch(base + '/chat/completions', {
+  /**
+   * The model a greeting goes to.
+   *
+   * "hi" spent two minutes on a reasoning model, which is absurd: there is
+   * nothing to reason about. An instant model answers a greeting in a few
+   * hundred milliseconds, and because the name is configuration (`AI_MODEL_FAST`)
+   * a deployment on a provider that does not know it simply fails over to the
+   * primary below instead of being stuck with this one.
+   */
+  const instant = String((c.env as any).AI_MODEL_FAST || 'llama-3.1-8b-instant');
+
+  /**
+   * The system prompt, short and long.
+   *
+   * The long one teaches the JSON action contract; it is about 700 tokens of
+   * instruction before the model has read a single word of the question, and
+   * that is most of the wait on a short question. The short one is for questions
+   * whose answer is a sentence.
+   */
+  const SYSTEM_LONG =
+    'You are the ARS Solartech CRM assistant. Answer only from the CRM data supplied. ' +
+    'Be short, factual and useful: name the order id, stage, department and dates. ' +
+    'If the data does not contain the answer, say so plainly. Never invent orders, people or dates. ' +
+    'When the user asks you to DO something (create order, mark stage done, assign, dispatch, create user), ' +
+    'reply with ONLY a JSON object in this exact shape, no extra text: ' +
+    '{"act":"create_order|update_order|set_stage|assign_stage|create_dispatch|create_user|update_user","desc":"short human summary","params":{...}} ' +
+    'Valid params: create_order->{customer,project,structure_type,kwp,mt,po_date,conf_date,due_date,priority,sales_owner,remarks}, ' +
+    'update_order->{id plus any order fields}, set_stage->{id,stage,date}, assign_stage->{id,stage,sub,name}, ' +
+    'create_dispatch->{order_id,batch,qty,pdate,adate,vehicle,transporter,invoice,eway,lr,qc_ref,remarks}, ' +
+    'create_user->{email,password,name,role,dept,phone}, update_user->{sub plus role/dept/active/phone}. ' +
+    'Dates must be YYYY-MM-DD. If unsure, ask the user first instead of acting.';
+  const SYSTEM_SHORT =
+    'You are the ARS Solartech CRM assistant. Answer only from the CRM data supplied, in one or two ' +
+    'short sentences of plain English. Never invent an order, a person or a date. If the answer is not ' +
+    'in the data, say so in one line.';
+
+  const ask = async (m: string, ms: number) => timedFetch(base + '/chat/completions', {
       method: 'POST',
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -4737,48 +4784,45 @@ app.post('/api/ai/chat', async (c) => {
         temperature: 0.2,
         // Reasoning models burn most of the output budget on internal thinking;
         // low effort + a small cap keeps a short answer inside the token window
-        // and off the long reasoning loop.
-        reasoning_effort: 'low',
-        max_tokens: 350,
+        // and off the long reasoning loop. Other models reject the field outright,
+        // so it is only sent to the ones that understand it.
+        ...(/gpt-oss|deepseek-r1|\bo1|\bo3/i.test(m) ? { reasoning_effort: 'low' } : {}),
+        max_tokens: quick ? 160 : 400,
         messages: [
-          {
-            role: 'system',
-            content:
-              'You are the ARS Solartech CRM assistant. Answer only from the CRM data supplied. ' +
-              'Be short, factual and useful: name the order id, stage, department and dates. ' +
-              'If the data does not contain the answer, say so plainly. Never invent orders, people or dates. ' +
-              'When the user asks you to DO something (create order, mark stage done, assign, dispatch, create user), ' +
-              'reply with ONLY a JSON object in this exact shape, no extra text: ' +
-              '{"act":"create_order|update_order|set_stage|assign_stage|create_dispatch|create_user|update_user","desc":"short human summary","params":{...}} ' +
-              'Valid params: create_order->{customer,project,structure_type,kwp,mt,po_date,conf_date,due_date,priority,sales_owner,remarks}, ' +
-              'update_order->{id plus any order fields}, set_stage->{id,stage,date}, assign_stage->{id,stage,sub,name}, ' +
-              'create_dispatch->{order_id,batch,qty,pdate,adate,vehicle,transporter,invoice,eway,lr,qc_ref,remarks}, ' +
-              'create_user->{email,password,name,role,dept,phone}, update_user->{sub plus role/dept/active/phone}. ' +
-              'Dates must be YYYY-MM-DD. If unsure, ask the user first instead of acting.',
-          },
-          { role: 'system', content: 'CRM snapshot JSON:\n' + JSON.stringify(context).slice(0, 15000) },
+          { role: 'system', content: quick ? SYSTEM_SHORT : SYSTEM_LONG },
+          { role: 'system', content: 'CRM snapshot JSON:\n' + JSON.stringify(context).slice(0, quick ? 3000 : 15000) },
           ...history,
           { role: 'user', content: message },
         ],
       }),
-    }, 45000);
+    }, ms);
   try {
-    // Quick queries (short messages, greetings, simple status checks) go
-    // straight to the fast model; analytical ones start on the primary.
-    const first = quick ? fallback : primary;
-    const second = quick ? primary : fallback;
-    let res = await ask(first);
-    let used = first;
-    // A failed attempt (bad status, timeout, provider error) is retried once on
-    // the other model after a short pause, so a busy primary never surfaces a raw
-    // error the person in front of the screen cannot act on.
-    if (!res.ok) {
-      await new Promise((r) => setTimeout(r, 1500));
-      res = await ask(second);
-      used = second;
+    // A greeting is answered by the instant model, a real question by the primary.
+    // Every attempt has a hard deadline of its own, so the worst case is about
+    // half a minute — the two minutes this used to take came from a 45-second
+    // attempt, a pause, and a second 45-second attempt after a question that had
+    // already been answered badly once.
+    const order = quick ? [instant, primary, fallback] : [primary, fallback];
+    let res: Response | null = null;
+    let used = order[0];
+    for (const model of order) {
+      used = model;
+      res = await ask(model, quick ? 12000 : 20000);
+      const status = res.status;
+      if (res.ok) break;
+      // A refused key is the same refusal on every model. Retrying it only makes
+      // the person wait twice as long for the same sentence.
+      if (status === 401 || status === 403) break;
     }
+    if (!res) return c.json({ error: 'ai_failed', message: 'The assistant could not be reached.' }, 502);
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
+      if (res.status === 401 || res.status === 403) {
+        return c.json({
+          error: 'ai_key_rejected',
+          message: 'The assistant provider refused the key on the Worker. Check OPENAI_API_KEY (and AI_BASE_URL if you use another provider).',
+        }, 502);
+      }
       return c.json({ error: 'ai_failed', message: `Assistant provider returned ${res.status}: ${detail.slice(0, 200)}` }, 502);
     }
     const data: any = await res.json();
@@ -6468,10 +6512,14 @@ async function runAdminReport(env: Env, db: D1Database, opts: { force?: boolean 
   }
 
   const payload = buildAdminReport(settings, facts, today);
-  // The people who run the workspace, and only them. A manager reads the board,
-  // not the mail-server log.
-  const admins = users.filter((u) => u.active && u.email && !mailSilent(settings, u)
-    && ['owner', 'admin'].includes(String(u.role || '').toLowerCase()));
+  // The admin runs the workspace; the owner runs the company. This is a report
+  // about the workspace — logins, refused mail, gaps in the data — so it goes to
+  // the admin. The owner is a fallback only when there is no separate admin
+  // account, because silence in that case would be worse than the wrong desk.
+  const adminIds = systemRecipients(users, { muted: settings.notify.mailMute || [] });
+  const adminSet = new Set(adminIds.map((r) => r.sub));
+  const admins = users.filter((u) => u.active && u.email && adminSet.has(String(u.sub))
+    && !mailSilent(settings, u));
 
   const out = { skipped: '', sent: 0, failed: 0, people: admins.length, subject: payload.subject, decisions: payload.decisions };
   for (const u of admins) {

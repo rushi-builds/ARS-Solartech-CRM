@@ -172,10 +172,15 @@ try {
   ok(one && one.from === 'ARS Solartech <briefing@arssolartech.co.in>', 'from the briefing address', one && one.from);
   ok(one && one.replyTo === 'replies@arssolartech.co.in', 'with the reply-to set for that stream', one && one.replyTo);
 
-  console.log('\nthe admin report goes to the people who run it, and nobody else');
-  ok(admins.length === 2, 'two admins were written to', String(admins.length));
-  ok(admins.every((m) => m.to === 'owner@ars.test' || m.to === 'admin@ars.test'), 'owner and admin only',
+  console.log('\nthe admin report goes to the admin, and not the owner');
+  // The admin runs the workspace; the owner runs the company. A report about
+  // logins and refused mail is the admin's mail, and putting it in the owner's
+  // inbox is how the owner learns to filter the mail that also carries his
+  // order alerts.
+  ok(admins.length === 1, 'exactly one person was written to', String(admins.length));
+  ok(admins.every((m) => m.to === 'admin@ars.test'), 'the admin, not the owner',
     admins.map((m) => m.to).join(', '));
+  ok(!admins.some((m) => m.to === 'owner@ars.test'), 'the owner got no system report');
   ok(!first.some((m) => (m.to === 'manager@ars.test' || m.to === 'design@ars.test') && /^System report/.test(m.subject)),
     'the manager and the editor got no system mail');
   ok(admins[0] && admins[0].from === 'ARS Solartech Admin <admin@arssolartech.co.in>', 'from the admin address', admins[0] && admins[0].from);
