@@ -172,6 +172,11 @@ try {
   settings.notify = {
     ...settings.notify,
     email: true, urgent: true, digest: true,
+    // Every weekday, because this file is about rationing rules, not about
+    // which day the owner wants the briefing. Left at the product default the
+    // whole file fails on a Sunday - and it took a red CI run on a Sunday to
+    // notice that the test, not the product, was wrong.
+    digestDays: [true, true, true, true, true, true, true],
     digestAt: '00:00', tz: 'UTC',
     fromName: 'ARS Solartech', fromEmail: 'alerts@arssolartech.in', replyTo: '',
     leadership: ['owner', 'admin', 'manager'],

@@ -105,7 +105,11 @@ try {
   const settings = boot.json.settings;
   // 00:00 local so every tick in the day is "due" — the harshest possible case
   // for double sending, and the one the cron change actually affects.
+  // Every weekday as well: 24 ticks is a day in the life of the *rules*, and
+  // the product's own default keeps Sunday quiet. Without this the file fails
+  // every Sunday, which is how it announced itself.
   settings.notify = { ...settings.notify, email: true, urgent: true, digest: true,
+    digestDays: [true, true, true, true, true, true, true],
     digestAt: '00:00', tz: 'UTC', fromName: 'ARS Solartech',
     fromEmail: 'alerts@arssolartech.in', replyTo: '', leadership: ['owner', 'admin', 'manager'] };
   await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(settings) }, cookie);

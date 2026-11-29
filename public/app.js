@@ -2041,7 +2041,7 @@ function viewKit() {
       </section>
 
       <section class="kit-sign">
-        <div><span>Prepared by</span><i></i><small>name &amp; date</small></div>
+        <div><span>Despatched by</span><i></i><small>name &amp; date</small></div>
         <div><span>QC cleared by</span><i></i><small>name &amp; date</small></div>
         <div><span>Loaded by</span><i></i><small>name &amp; date</small></div>
         <div><span>Received by</span><i></i><small>customer, stamp &amp; date</small></div>
@@ -7664,14 +7664,54 @@ function repTable(cols, rows, foot, empty) {
   </table>`;
 }
 
-/* Each section is a page of its own on the printed copy. */
-function repSec(title, note, body) {
+/**
+ * Each section is a page of its own on the printed copy, and — in a document
+ * made of several — carries its number, because a reader who is told "see
+ * section 3" should be able to find it. A single-register report has one
+ * section and no number: numbering a thing that has one part is decoration.
+ */
+function repSec(title, note, body, no) {
   return `<section class="rep-sec">
     <div class="rep-sec-head">
-      <h2>${esc(title)}</h2>
+      <h2>${no ? `<span class="rep-sec-no">${esc(no)}</span> ` : ''}${esc(title)}</h2>
       ${note ? `<span>${esc(note)}</span>` : ''}
     </div>
     ${body}
+  </section>`;
+}
+
+/**
+ * The cover of a document with more than one part.
+ *
+ * A full report is a pack, not a screen: what it covers, what is in it, and the
+ * four numbers that decide whether anybody reads further. The contents list is
+ * the section numbers themselves, so the two cannot drift apart.
+ */
+function repCover(meta, toc, figures) {
+  const firm = repFirm();
+  return `<section class="rep-cover">
+    <div class="rep-cover-top">
+      <img class="rep-logo" src="/ars-logo-full.png" alt="ARS Solartech — All Renewable Solutions" />
+      <span class="rep-cover-tag">Confidential · for internal circulation</span>
+    </div>
+    <h1>${esc(meta.title)}</h1>
+    <p class="rep-cover-sub">${esc(meta.sub)}</p>
+    ${figures.length ? `<div class="rep-cover-band">${figures.map(([v, k, note]) =>
+      `<div><b>${v}</b><span>${esc(k)}</span>${note ? `<small>${esc(note)}</small>` : ''}</div>`).join('')}</div>` : ''}
+    <div class="rep-cover-toc">
+      <h2>Contents</h2>
+      <ol>${toc.map(([no, title, note]) => `<li>
+        <span class="toc-no">${esc(no)}</span>
+        <span class="toc-name">${esc(title)}</span>
+        <span class="toc-note">${esc(note || '')}</span>
+      </li>`).join('')}</ol>
+    </div>
+    <div class="rep-cover-foot">
+      <div><span>As on</span> <b>${esc(repDate(S.d && S.d.today))}</b></div>
+      <div><span>Document</span> <b>${esc(meta.docNo)}</b></div>
+      <div><span>Issued by</span> <b>${esc(firm.name)}${firm.lines.length ? `, ${esc(firm.lines.slice(0, 2).join(', '))}` : ''}</b></div>
+      <div><span>Generated</span> <b>by ARS CRM · ${esc(repStamp())}</b></div>
+    </div>
   </section>`;
 }
 
@@ -7691,7 +7731,7 @@ function repDispatchList() {
   });
 }
 
-function repSummarySec() {
+function repSummarySec(no) {
   const orders = repOrderList();
   const disp = S.d.dispatches || [];
   const mt = orders.reduce((s, o) => s + (Number(o.mt) || 0), 0);
@@ -7760,10 +7800,10 @@ function repSummarySec() {
   return repSec('Summary', 'the book at a glance',
     `${stats}
      <h3 class="rep-sub">By customer</h3>
-     ${custTable}`);
+     ${custTable}`, no);
 }
 
-function repOrdersSec() {
+function repOrdersSec(no) {
   const rows = repOrderList();
   const cols = [
     { h: 'Order', w: 12 },
@@ -7794,10 +7834,10 @@ function repOrdersSec() {
     `${open} open · ${late} late`, n1(mt), n1(kwp), '', '', '', '',
   ];
   return repSec('Order book', `${rows.length} order${rows.length === 1 ? '' : 's'} · ${n1(mt)} MT`,
-    repTable(cols, body, foot, 'No orders on the book yet.'));
+    repTable(cols, body, foot, 'No orders on the book yet.'), no);
 }
 
-function repDispatchSec() {
+function repDispatchSec(no) {
   const rows = repDispatchList();
   const byOrder = new Map((S.d.orders || []).map((o) => [o.id, o]));
   const cols = [
@@ -7829,10 +7869,10 @@ function repDispatchSec() {
   const mt = rows.reduce((s, d) => s + (Number(d.qty) || 0), 0);
   const foot = [`<b>${rows.length} load${rows.length === 1 ? '' : 's'}</b>`, '', n1(mt), '', '', ''];
   return repSec('Dispatch register', `${rows.length} lorry load${rows.length === 1 ? '' : 's'} · ${n1(mt)} MT`,
-    repTable(cols, body, foot, 'Nothing has been dispatched yet.'));
+    repTable(cols, body, foot, 'Nothing has been dispatched yet.'), no);
 }
 
-function repInvoicesSec() {
+function repInvoicesSec(no) {
   const rows = repDispatchList().filter((d) => d.invoice);
   const byOrder = new Map((S.d.orders || []).map((o) => [o.id, o]));
   const cols = [
@@ -7872,10 +7912,10 @@ function repInvoicesSec() {
   const note = `${rows.length} invoice${rows.length === 1 ? '' : 's'} · ${n1(mt)} MT`
     + (unpriced ? ` · ${unpriced} load${unpriced === 1 ? '' : 's'} on an unpriced order` : '');
   return repSec('Invoice register', note,
-    repTable(cols, body, foot, 'No invoice numbers recorded on any dispatch yet.'));
+    repTable(cols, body, foot, 'No invoice numbers recorded on any dispatch yet.'), no);
 }
 
-function repQcSec() {
+function repQcSec(no) {
   const rows = (S.d.orders || []).filter((o) => o.qc && o.qc.n)
     .sort((a, b) => String(b.qc.at || '').localeCompare(String(a.qc.at || '')));
   const cols = [
@@ -7901,17 +7941,53 @@ function repQcSec() {
   const foot = [`<b>${rows.length} sheet${rows.length === 1 ? '' : 's'}</b>`, '', String(checked), String(failed),
     failed ? `${rows.filter((o) => o.qc.fails).length} order(s) held` : 'all clear', '', ''];
   return repSec('Inspection register', `${rows.length} inspection sheet${rows.length === 1 ? '' : 's'}`,
-    repTable(cols, body, foot, 'No inspection sheet has been filled in yet.'));
+    repTable(cols, body, foot, 'No inspection sheet has been filled in yet.'), no);
 }
 
 /* ── the sheet ───────────────────────────────────────────── */
 
-function repHead(meta, stampNo) {
-  // The lockup already carries the name and the line under it; the sheet adds
-  // only what the logo cannot say — what this document is, and its number.
+/**
+ * The firm, as it is printed.
+ *
+ * Name, address, GSTIN and contact come from Settings → Documents — the same
+ * block a tax invoice uses, so a register and an invoice cannot disagree about
+ * who issued them. Blank fields simply do not appear; nothing is invented.
+ */
+function repFirm() {
+  const c = (S.d.settings && S.d.settings.company) || {};
+  const lines = [];
+  if (c.address) lines.push(String(c.address).split('\n').filter(Boolean).join(', '));
+  const place = [c.city, c.state, c.pincode].filter(Boolean).join(' · ');
+  if (place) lines.push(place);
+  const ids = [c.gstin ? `GSTIN ${c.gstin}` : '', [c.phone, c.email].filter(Boolean).join(' · ')]
+    .filter(Boolean).join('  ·  ');
+  if (ids) lines.push(ids);
+  return { name: c.name || 'ARS Solartech', lines };
+}
+
+/** The label/value strip under the masthead: what this sheet is, in four facts. */
+function repMetaStrip(items) {
+  return `<div class="rep-meta">${items
+    .map(([k, v]) => `<span><i>${esc(k)}</i> <b>${v}</b></span>`)
+    .join('')}</div>`;
+}
+
+/**
+ * The masthead.
+ *
+ * The lockup already carries the firm's name and the line under it, so the
+ * block beside it holds only what a logo cannot say: where the firm is, its
+ * GSTIN, and how to reach it. `plain` drops that block on documents that print
+ * both parties in full a few lines lower (an invoice), so the address is not
+ * stated twice on one page.
+ */
+function repHead(meta, stampNo, plain) {
+  const firm = repFirm();
   return `<header class="rep-head">
     <div class="rep-brand">
       <img class="rep-logo" src="/ars-logo-full.png" alt="ARS Solartech — All Renewable Solutions" />
+      ${plain || !firm.lines.length ? '' : `<div class="rep-firm">${firm.lines
+        .map((l) => `<span>${esc(l)}</span>`).join('')}</div>`}
     </div>
     <div class="rep-title">
       <h1>${esc(meta.title)}</h1>
@@ -7919,22 +7995,31 @@ function repHead(meta, stampNo) {
       <span class="rep-no">${esc(stampNo || repDocNo(meta.code))}</span>
     </div>
   </header>
-  <div class="rep-meta">
-    <span><i>As on</i> <b>${esc(repDate(S.d && S.d.today))}</b></span>
-    <span><i>Prepared by</i> <b>${esc((S.d.me && (S.d.me.name || S.d.me.email)) || '—')}</b></span>
-    <span><i>Generated</i> <b>${esc(repStamp())}</b></span>
-  </div>`;
+  ${repMetaStrip(meta.meta || [
+    ['As on', esc(repDate(S.d && S.d.today))],
+    ['Document', esc(stampNo || repDocNo(meta.code))],
+  ])}`;
 }
 
+/**
+ * The foot.
+ *
+ * "Prepared by <person>" was wrong for a register: the sheet is produced by the
+ * system from the register, not typed by whoever happened to press Print, and a
+ * name there reads as an author who may not have seen it. So the foot names the
+ * system, the minute, and the document number — the three facts an auditor
+ * actually uses. Who changed what lives in the audit log, not on the paper.
+ */
 function repFoot(meta) {
+  const firm = repFirm();
   return `<footer class="rep-foot">
-    <span>ARS Solartech · All Renewable Solutions</span>
-    <span>${esc(meta.docNo || repDocNo(meta.code))}</span>
-    <span>Made by ARS CRM</span>
+    <span>${esc(firm.name)} · All Renewable Solutions</span>
+    <span class="rep-foot-doc">${esc(meta.docNo || repDocNo(meta.code))}</span>
+    <span>Generated by ARS CRM · ${esc(repStamp())}</span>
   </footer>`;
 }
 
-function repFrame(meta, sections, tail) {
+function repFrame(meta, sections, tail, opts = {}) {
   return `<div class="rep">
     <div class="rep-bar no-print">
       <a class="btn ghost small" href="#/reports">← All reports</a>
@@ -7942,7 +8027,7 @@ function repFrame(meta, sections, tail) {
       <button class="btn primary small" data-act="report-print">${icon('download')}<span>Download PDF</span></button>
     </div>
     <div class="rep-sheet">
-      ${repHead(meta, meta.docNo)}
+      ${opts.cover || repHead(meta, meta.docNo, meta.plain)}
       ${sections.join('')}
       ${tail || ''}
       ${repFoot(meta)}
@@ -7950,16 +8035,14 @@ function repFrame(meta, sections, tail) {
   </div>`;
 }
 
-/* Three lines to sign. An order file that leaves the building is a record of
- * an agreement, so it has somewhere for the two names to go. */
-function repSign() {
-  const who = (S.d.me && (S.d.me.name || S.d.me.email)) || '';
-  const line = (label, value) => `<div><span>${esc(label)}</span><b>${esc(value || '\u00a0')}</b></div>`;
-  return `<div class="rep-sign">
-    ${line('Prepared by — ARS Solartech', who)}
-    ${line('Checked by', '')}
-    ${line('Customer acknowledgement', '')}
-  </div>`;
+/* Lines to sign. An order file that leaves the building is a record of an
+ * agreement, so it has somewhere for the names to go — written by hand, which is
+ * what a signature is for. The issuer line says who the paper is from; the
+ * person who printed it is not the point. */
+function repSign(labels) {
+  const [a, b, c] = labels || ['For ARS Solartech', 'Checked by', 'Customer acknowledgement'];
+  const line = (label) => `<div><span>${esc(label)}</span><b>\u00a0</b></div>`;
+  return `<div class="rep-sign">${line(a)}${line(b)}${line(c)}</div>`;
 }
 
 /** The order's own file: everything about one order on one sheet. */
@@ -7975,7 +8058,11 @@ function viewReportOrder(id) {
     title: `Order ${o.id}`,
     sub: `${o.customer || 'Customer'} · ${o.project || 'order file'}`,
     code: 'ORD',
-    docNo: `ARS/${o.id}`,
+    docNo: `ARS/ORD/${o.id}`,
+    meta: [
+      ['As on', esc(repDate(S.d && S.d.today))],
+      ['Order', esc(o.id)],
+    ],
   };
   const pair = (k, v) => `<div class="rep-pair"><i>${esc(k)}</i><b>${v}</b></div>`;
   const particulars = `<div class="rep-grid">
@@ -8071,16 +8158,63 @@ function viewReportOrder(id) {
   return repFrame(meta, sections, repSign());
 }
 
+const REP_SECTIONS = [
+  ['01', 'Summary', 'the book at a glance'],
+  ['02', 'Order book', 'every order, and who holds it'],
+  ['03', 'Dispatch register', 'every lorry load'],
+  ['04', 'Invoice register', 'numbers, taxable value and tax'],
+  ['05', 'Inspection register', 'what was checked, and what failed'],
+];
+
 function repSingleHtml(kind) {
   const meta = REPORTS[kind];
   if (!meta) return viewReports();
-  const secs = kind === 'full'
-    ? [repSummarySec(), repOrdersSec(), repDispatchSec(), repInvoicesSec(), repQcSec()]
-    : kind === 'orders' ? [repOrdersSec()]
-      : kind === 'dispatch' ? [repDispatchSec()]
-        : kind === 'invoices' ? [repInvoicesSec()]
-          : [repQcSec()];
-  return repFrame({ ...meta, docNo: repDocNo(meta.code) }, secs);
+  const orders = S.d.orders || [];
+  const disp = S.d.dispatches || [];
+  const docNo = repDocNo(meta.code);
+
+  if (kind === 'full') {
+    const mt = orders.reduce((s, o) => s + (Number(o.mt) || 0), 0);
+    const sent = disp.reduce((s, d) => s + (Number(d.qty) || 0), 0);
+    const late = orders.filter((o) => o.live && o.live.rag === 'RED').length;
+    const invoices = disp.filter((d) => d.invoice).length;
+    const figures = [
+      [String(orders.length), 'orders on the book', `${orders.filter((o) => o.status === 'open').length} open · ${late} late`],
+      [n1(mt), 'MT booked', 'across every order'],
+      [n1(sent), 'MT despatched', `${disp.length} lorry load${disp.length === 1 ? '' : 's'}`],
+      [String(invoices), 'invoices raised', 'with a number on them'],
+    ];
+    // A slim running line at the top of every section page: on a six-page pack
+    // the reader who drops it on the floor should still know whose it is and
+    // which document it belongs to.
+    const run = `<div class="rep-run"><span>${esc(repFirm().name)}</span><span>${esc(docNo)}</span></div>`;
+    const secs = [
+      repSummarySec('01'), repOrdersSec('02'), repDispatchSec('03'), repInvoicesSec('04'), repQcSec('05'),
+    ].map((html) => html.replace('<section class="rep-sec">', `<section class="rep-sec">${run}`));
+    return repFrame({ ...meta, docNo }, secs,
+      repSign(['For ARS Solartech', 'Checked by', 'Approved by']),
+      { cover: repCover({ ...meta, docNo }, REP_SECTIONS, figures) });
+  }
+
+  const single = kind === 'orders' ? repOrdersSec()
+    : kind === 'dispatch' ? repDispatchSec()
+      : kind === 'invoices' ? repInvoicesSec()
+        : repQcSec();
+  const count = kind === 'orders'
+    ? `${orders.length} order${orders.length === 1 ? '' : 's'}`
+    : kind === 'dispatch'
+      ? `${disp.length} lorry load${disp.length === 1 ? '' : 's'}`
+      : kind === 'invoices'
+        ? `${disp.filter((d) => d.invoice).length} invoice${disp.filter((d) => d.invoice).length === 1 ? '' : 's'}`
+        : `${orders.filter((o) => o.qc && o.qc.n).length} inspection sheet${orders.filter((o) => o.qc && o.qc.n).length === 1 ? '' : 's'}`;
+  return repFrame({
+    ...meta,
+    docNo,
+    meta: [
+      ['As on', esc(repDate(S.d && S.d.today))],
+      ['Records', esc(count)],
+    ],
+  }, [single]);
 }
 
 /** The reports page: what can be printed, and what is on each one. */
@@ -8332,6 +8466,7 @@ function viewReportInvoice(id) {
   const title = !priced ? 'Delivery challan'
     : !d.adate ? 'Proforma invoice'
       : firm.gstin ? 'Tax invoice' : 'Invoice';
+  const docNo = d.invoice ? String(d.invoice) : `ARS/DC/${d.order_id}${d.batch ? '/' + d.batch : ''}`;
   const meta = {
     title,
     sub: priced
@@ -8340,7 +8475,16 @@ function viewReportInvoice(id) {
     code: 'INV',
     // An invoice is known by its number; a challan by the order and batch it
     // moved. Either way the sheet has something to quote on the phone.
-    docNo: d.invoice ? String(d.invoice) : `ARS/DC/${d.order_id}${d.batch ? '/' + d.batch : ''}`,
+    docNo,
+    // Both parties print in full a few lines down, so the masthead carries no
+    // address of its own — and the strip answers what an invoice is asked:
+    // dated when, against which order, produced by what.
+    plain: true,
+    meta: [
+      ['Date', esc(repDate(d.adate || d.pdate))],
+      ['Order', esc(d.order_id)],
+      ['Raised by', 'ARS CRM'],
+    ],
   };
 
   const firmLines = [
