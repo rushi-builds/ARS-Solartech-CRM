@@ -3157,21 +3157,59 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 .rep-cover-foot b { display: block; margin-top: 2px; font-size: 10px; font-weight: 600; color: #14161a; }
 
 /* The hub: five documents, one per sheet of paper. */
-.rep-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; padding: 14px 16px 4px; }
+/* Three columns, and the full report takes two of them: five documents fill two
+   rows exactly (2+1, then 3). With four narrow columns the fifth tile sat alone
+   on a second row, which reads as a mistake rather than a layout. */
+.rep-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 14px 16px 4px; }
 .rep-tile {
-  display: flex; align-items: center; gap: 12px; padding: 13px 14px; border-radius: 10px;
+  display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto;
+  gap: 4px 12px; padding: 14px; border-radius: 11px;
   border: 1px solid var(--line); background: var(--surface-2); text-decoration: none;
-  transition: border-color .12s ease, transform .12s ease;
+  transition: border-color .12s ease, transform .12s ease, box-shadow .12s ease;
 }
 .rep-tile:hover { border-color: var(--accent-line); transform: translateY(-1px); }
-.rep-tile-ico { flex: none; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-text); }
+.rep-tile:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.rep-tile.is-hero { grid-column: span 2; }
+.rep-tile-ico { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-text); }
 .rep-tile-ico svg { width: 17px; height: 17px; }
-.rep-tile-main { flex: 1; min-width: 0; }
+.rep-tile.is-hero .rep-tile-ico { width: 42px; height: 42px; border-radius: 11px; }
+.rep-tile.is-hero .rep-tile-ico svg { width: 21px; height: 21px; }
+.rep-tile-main { min-width: 0; align-self: center; }
 .rep-tile-main b { display: block; font-size: 13.5px; font-weight: 650; }
+.rep-tile.is-hero .rep-tile-main b { font-size: 15.5px; }
 .rep-tile-main span { display: block; font-size: 11.5px; color: var(--text-2); line-height: 1.4; margin-top: 2px; }
-.rep-tile-main small { display: block; font-size: 10.5px; color: var(--text-3); margin-top: 4px; }
-.rep-tile-go { flex: none; width: 15px; height: 15px; color: var(--text-3); }
-.rep-tile-go svg { width: 15px; height: 15px; }
+.rep-tile.is-hero .rep-tile-main span { font-size: 12px; }
+/* The foot: how much is on the sheet, and the one thing this tile does. */
+.rep-tile-foot {
+  grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 8px; padding-top: 9px; border-top: 1px dashed var(--line);
+}
+.rep-count {
+  font-size: 10.5px; line-height: 1; color: var(--text-2); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 999px; padding: 5px 9px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.rep-go { flex: none; width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent-text); transition: transform .12s ease; }
+/* A right-pointing chevron: the tile opens the sheet, it does not download one.
+   A download arrow here promised a file and delivered a page. */
+.rep-go svg { width: 15px; height: 15px; transform: rotate(-90deg); }
+.rep-tile:hover .rep-go { transform: translateY(1px); }
+@media (max-width: 900px) {
+  .rep-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rep-tile.is-hero { grid-column: span 2; }
+}
+@media (max-width: 600px) {
+  .rep-tiles { grid-template-columns: minmax(0, 1fr); }
+  .rep-tile.is-hero { grid-column: span 1; }
+}
+/* A line being written: the sentence, then the days it should ride on. */
+.notice-add { margin-top: 10px; display: flex; flex-direction: column; gap: 9px; }
+.notice-add-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.notice-add-row input { flex: 1; min-width: 200px; }
+.notice-add-days { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.notice-add-days .day-row { margin: 0; }
+
 .rep-hint-line { margin: 10px 16px 16px; font-size: 11.5px; line-height: 1.55; color: var(--text-2); }
 .rep-hint-line b { color: inherit; font-weight: 650; }
 
