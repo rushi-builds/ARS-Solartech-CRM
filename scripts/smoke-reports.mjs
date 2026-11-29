@@ -112,6 +112,14 @@ console.log('\nthe reports page: five documents, one per sheet');
   ok(/2 orders/.test(flat(hub)) && /2 lorry loads/.test(flat(hub)), 'with how much is on each',
     flat(hub).slice(0, 120));
   ok(!/Download PDF/.test(flat(hub)), 'the hub does not offer to print — the document does');
+  // Five tiles in a three-column grid, the full report taking two: two rows,
+  // full. Four narrow columns left the fifth alone on a row of its own, which
+  // reads as a mistake.
+  const hero = hub.querySelectorAll('.rep-tile.is-hero');
+  ok(hero.length === 1 && /Full report/.test(hero[0].textContent || ''),
+    'the full report is the wide tile, and there is exactly one');
+  ok(tiles.every((t) => !!t.querySelector('.rep-count') && !!t.querySelector('.rep-go')),
+    'every tile carries its count and its arrow in the same place');
 }
 
 console.log('\nevery sheet: the lockup, a number, and a minute');

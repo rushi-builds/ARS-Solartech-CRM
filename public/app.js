@@ -862,6 +862,21 @@ const LIKE_QUEUE = new Map();
 
 const S = {
   d: null, view: 'dashboard', q: '', status: 'all', rag: 'all', stage: 'all', open: null,
+  /**
+   * Which settings drawers are open.
+   *
+   * Settings is a page of `<details>` cards, and every save repaints the page —
+   * so a drawer you had just used shut itself the moment it worked. A card that
+   * collapses after "Add line" is indistinguishable from a button that does
+   * nothing: the line is saved, the count changes, and the thing you were
+   * looking at is gone. Kept per drawer, for this session.
+   */
+  doors: {},
+  // The days a line being added should ride on, before it is saved.
+  noticeDays: [1, 2, 3, 4, 5, 6],
+  // Half-written notice. Picking a day repaints the card, and a repaint used to
+  // take the sentence you were typing with it.
+  noticeDraft: '',
   // The audit trail is fetched on demand because it is searchable/paged, and
   // the devices screen likewise: neither belongs in the 20s snapshot.
   // `actor` / `from` / `to` are the two questions a mistake asks: whose change was
@@ -4723,7 +4738,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
     </div>`;
   const noticeRows = notices.length
     ? notices.map(noticeRow).join('')
-    : `<p class="sub-line" style="margin:0 0 4px">Nothing saved yet. A line you add here appears at the foot of the morning briefing on the days you tick — not as a separate mail.</p>`;
+    : `<p class="sub-line" style="margin:0 0 4px">Nothing saved yet. Type a line, tick the days it should ride on, then press <b>Add line</b> — it appears at the foot of that morning's briefing, never as a separate mail.</p>`;
 
   return `
   <div class="card mail-card" style="margin-top:14px">
@@ -4871,7 +4886,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
 
     </div>
 
-    <details class="mail-people">
+    <details class="mail-people" data-drawer="briefing" ${S.doors.briefing ? 'open' : ''}>
       <summary class="mail-people-head">
         <span class="summary-chev" aria-hidden="true">${icon('chevron')}</span>
         <div>
@@ -4939,7 +4954,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
       </div>
     </details>
 
-      <details class="mail-people">
+      <details class="mail-people" data-drawer="addresses" ${S.doors.addresses ? 'open' : ''}>
         <summary class="mail-people-head">
           <span class="summary-chev" aria-hidden="true">${icon('chevron')}</span>
           <div>
@@ -4960,7 +4975,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
         </div>
       </details>
 
-      <details class="mail-people">
+      <details class="mail-people" data-drawer="notices" ${S.doors.notices ? 'open' : ''}>
         <summary class="mail-people-head">
           <span class="summary-chev" aria-hidden="true">${icon('chevron')}</span>
           <div>
@@ -4976,11 +4991,26 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
         </summary>
         <div class="mail-people-body">
           <div class="mail-notices">${noticeRows}</div>
-          <div class="inline" style="margin-top:8px;gap:8px">
-            <input data-notice-new maxlength="240" placeholder="One line for the team…"
-                   style="flex:1;min-width:180px" ${dis} />
-            <button type="button" class="btn ghost small" data-act="notice-add" ${dis}>Add line</button>
-            <button type="button" class="btn ghost small" data-act="notice-suggest" ${dis} title="Ask the assistant for a few options">Suggest</button>
+          <div class="notice-add">
+            <div class="notice-add-row">
+              <input data-notice-new maxlength="240" placeholder="One line for the team…"
+                     value="${esc(S.noticeDraft || '')}" ${dis} />
+              <button type="button" class="btn primary small" data-act="notice-add" ${dis}>Add line</button>
+              <button type="button" class="btn ghost small" data-act="notice-suggest" ${dis}
+                      title="Ask the assistant for a few options">Suggest</button>
+            </div>
+            <div class="notice-add-days">
+              <span class="hint">Show it on</span>
+              <div class="day-row">${[1, 2, 3, 4, 5, 6, 0].map((d) => {
+                const on = (S.noticeDays || []).includes(d);
+                return `<button type="button" class="day-pill ${on ? 'on' : 'off'}"
+                          data-act="notice-day-pick" data-day="${d}" ${dis}
+                          aria-pressed="${on ? 'true' : 'false'}"
+                          title="${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d]}"
+                        >${'MTWTFSS'[d === 0 ? 6 : d - 1]}</button>`;
+              }).join('')}</div>
+              <span class="hint">${noticeDaySummary(S.noticeDays)}</span>
+            </div>
           </div>
           <label class="mail-feature" style="margin-top:10px">
             <label class="switch small"><input type="checkbox" data-notify="aiWording" ${nfy.aiWording !== false ? 'checked' : ''} ${kidsDis} />
@@ -5003,7 +5033,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
         </div>
       </details>
 
-      <details class="mail-people">
+      <details class="mail-people" data-drawer="broadcast" ${S.doors.broadcast ? 'open' : ''}>
         <summary class="mail-people-head">
           <span class="summary-chev" aria-hidden="true">${icon('chevron')}</span>
           <div>
@@ -6607,6 +6637,22 @@ function documentsPanel(canEdit) {
   </div>`;
 }
 
+/**
+ * "Mon–Sat", "Every day", "Sunday only" — the days as a sentence.
+ *
+ * Seven pills say which days at a glance; the words are for the question people
+ * actually ask out loud ("is that every day?"), and they cost one line.
+ */
+function noticeDaySummary(days) {
+  const set = [...new Set((days || []).map(Number))].sort((a, b) => a - b);
+  const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  if (!set.length) return 'no day picked yet';
+  if (set.length === 7) return 'every day';
+  if (set.join(',') === '1,2,3,4,5') return 'Mon–Fri';
+  if (set.join(',') === '1,2,3,4,5,6') return 'Mon–Sat';
+  return set.map((d) => names[d]).join(', ');
+}
+
 function viewSettings() {
   const s = S.d.settings;
   const canEdit = cap('settings');
@@ -6867,6 +6913,24 @@ function viewActivity() {
 /* ══════════════════════════════════════════════════════════════
    modals
    ══════════════════════════════════════════════════════════════ */
+/**
+ * Remember a drawer's open state as it is used.
+ *
+ * `toggle` does not bubble, so it is caught on the way down. Nothing is saved to
+ * the server: this is the shape of the page, not a setting — the next person who
+ * signs in on this browser starts with the drawers as the page defines them.
+ */
+document.addEventListener('input', (ev) => {
+  const box = ev.target && ev.target.closest ? ev.target.closest('[data-notice-new]') : null;
+  if (box) S.noticeDraft = String(box.value || '');
+});
+
+document.addEventListener('toggle', (ev) => {
+  const el = ev.target;
+  if (!el || el.tagName !== 'DETAILS' || !el.dataset || !el.dataset.drawer) return;
+  S.doors[el.dataset.drawer] = !!el.open;
+}, true);
+
 function closeModal() {
   const host = $('#modal');
   if (pendingPasswordResolve) { const r = pendingPasswordResolve; pendingPasswordResolve = null; r(null); }
@@ -8643,16 +8707,27 @@ function viewReports() {
     invoices: `${invoices} invoice${invoices === 1 ? '' : 's'}`,
     qc: `${sheets} sheet${sheets === 1 ? '' : 's'} filled`,
   };
+  /**
+   * One tile per document, and the full report is the wide one.
+   *
+   * The count used to be a line of 10px grey text under a two-line description,
+   * where it read as a caption nobody asked for; it is the thing the office
+   * checks before printing ("is this month on it?"), so it sits in a pill beside
+   * the arrow. The arrow is a 26px target rather than a 15px glyph floating in
+   * the corner of a card that is a link anyway.
+   */
   const tile = (kind) => {
     const meta = REPORTS[kind];
-    return `<a class="rep-tile" href="#/report/${kind}">
+    return `<a class="rep-tile${kind === 'full' ? ' is-hero' : ''}" href="#/report/${kind}">
       <span class="rep-tile-ico">${icon(meta.icon)}</span>
       <span class="rep-tile-main">
         <b>${esc(meta.title)}</b>
         <span>${esc(meta.sub)}</span>
-        <small>${esc(count[kind])}</small>
       </span>
-      <span class="rep-tile-go">${icon('download')}</span>
+      <span class="rep-tile-foot">
+        <span class="rep-count">${esc(count[kind])}</span>
+        <span class="rep-go" aria-hidden="true">${icon('chevron')}</span>
+      </span>
     </a>`;
   };
   return `<div class="rep-hub">
@@ -9727,7 +9802,9 @@ const ACTIONS = {
     if (!text) return;
     const list = (S.d.settings.notify.notices || []).slice();
     if (list.length >= 12) { toast('Twelve lines is the limit — delete one first', 'warn'); return; }
-    list.push({ id: 'n' + Math.random().toString(36).slice(2, 10), text: text.slice(0, 240), days: [1, 2, 3, 4, 5, 6], on: true });
+    const days = [...new Set(S.noticeDays || [])].sort((a, b) => a - b);
+    list.push({ id: 'n' + Math.random().toString(36).slice(2, 10), text: text.slice(0, 240),
+      days: days.length ? days : [1, 2, 3, 4, 5, 6], on: true });
     closeModal();
     await saveNotifyExtra({ notices: list }, 'Line added to the briefing');
   },
@@ -9748,14 +9825,34 @@ const ACTIONS = {
     toast(msg, bits.length ? 'ok' : '', 'Event mail');
   },
 
+  /**
+   * The days a line will ride on, picked before it is saved.
+   *
+   * The pills used to exist only on a saved row, so the first thing anybody did
+   * with a new line — choosing its days — had no control at all, and the line
+   * arrived on Mon–Sat whatever the person wanted. Picking a day costs no
+   * request: it is the shape of what you are about to write.
+   */
+  'notice-day-pick': (el) => {
+    const day = Number(el.dataset.day);
+    if (!Number.isInteger(day)) return;
+    const set = new Set(S.noticeDays || []);
+    if (set.has(day)) set.delete(day); else set.add(day);
+    S.noticeDays = [...set].sort((a, b) => a - b);
+    render();
+  },
+
   'notice-add': async (el) => {
     const input = $('[data-notice-new]');
     const text = String((input && input.value) || '').replace(/\s+/g, ' ').trim();
     if (!text) { if (input) input.focus(); return; }
+    S.noticeDraft = '';
+    const days = [...new Set(S.noticeDays || [])].sort((a, b) => a - b);
+    if (!days.length) { toast('Pick at least one day for the line', 'warn'); return; }
     const list = (S.d.settings.notify.notices || []).slice();
     if (list.length >= 12) { toast('Twelve lines is the limit — delete one first', 'warn'); return; }
-    list.push({ id: 'n' + Math.random().toString(36).slice(2, 10), text: text.slice(0, 240), days: [1, 2, 3, 4, 5, 6], on: true });
-    await saveNotifyExtra({ notices: list }, 'Line added to the briefing');
+    list.push({ id: 'n' + Math.random().toString(36).slice(2, 10), text: text.slice(0, 240), days, on: true });
+    await saveNotifyExtra({ notices: list }, `Line added — ${noticeDaySummary(days)}`);
   },
 
   'notice-del': async (el) => {

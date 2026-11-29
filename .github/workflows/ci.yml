@@ -171,6 +171,9 @@ jobs:
       - name: The screen, the server and the mail agree
         run: npm run smoke:coherence
 
+      - name: A card does not shut itself when it works
+        run: npm run smoke:settings-cards
+
       - name: A reload asks the server
         run: npm run smoke:reload-fresh
 
