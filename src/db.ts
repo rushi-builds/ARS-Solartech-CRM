@@ -258,6 +258,9 @@ export async function getSettings(db: D1Database): Promise<Settings> {
       ...parsed,
       dur: { ...DEFAULT_SETTINGS.dur, ...(parsed.dur || {}) },
       notify: { ...DEFAULT_SETTINGS.notify, ...(parsed.notify || {}) },
+      // Read key by key: a workspace saved before this existed must get the
+      // default name and empty document fields, not `undefined` on a sheet.
+      company: { ...DEFAULT_SETTINGS.company, ...(parsed.company || {}) },
       access: { ...DEFAULT_SETTINGS.access, ...(parsed.access || {}) },
       accessPeople: { ...(parsed.accessPeople || {}) },
       // Read through the upgrade, so a row written before the matrix governed
@@ -942,6 +945,17 @@ export async function saveOrder(db: D1Database, id: string, body: Record<string,
     if (v === undefined) return undefined;
     if (v === '' || v === null) return null;
     if (k === 'kwp' || k === 'mt') return Number(v);
+    // Money, in two decimals and never below zero. A negative rate would draw a
+    // credit note nobody asked for; a NaN would print ₹NaN on a customer's
+    // invoice. Both are stored as "not priced" instead.
+    if (k === 'rate') {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+    }
+    if (k === 'gst') {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 && n <= 50 ? Math.round(n * 100) / 100 : null;
+    }
     if (k === 'o_des' || k === 'o_pro' || k === 'o_prd') return Number(v) || null;
     // Stored dates must be real calendar days. The planner does date maths on
     // every row, so one "31/12/2026" used to throw and blank the whole
@@ -949,7 +963,7 @@ export async function saveOrder(db: D1Database, id: string, body: Record<string,
     if (k === 'po_date' || k === 'conf_date' || k === 'due_date') return validDate(String(v));
     return String(v);
   };
-  const cols = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date', 'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks', 'status'];
+  const cols = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'rate', 'gst', 'po_date', 'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks', 'status'];
   if (isNew) {
     const vals = cols.map((c) => (f(c) === undefined ? null : f(c)));
     await db
@@ -1113,6 +1127,13 @@ export async function saveCustomer(
   };
   const name = pick('name');
   const at = nowISO();
+  // A GSTIN is printed on an invoice, so a value that is not one is stored as
+  // nothing rather than as a confident lie. The shape is checked again on the
+  // client, where the person can be told which character to fix.
+  const gstin = (() => {
+    const v = String(pick('gstin') || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+    return /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(v) ? v : null;
+  })();
   if (isNew) {
     await db
       .prepare(
@@ -1120,7 +1141,7 @@ export async function saveCustomer(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
-        id, name || 'Unnamed', pick('contact'), pick('phone'), pick('email'), pick('gstin'),
+        id, name || 'Unnamed', pick('contact'), pick('phone'), pick('email'), gstin,
         pick('address'), pick('city'), pick('state'), pick('pincode'), pick('notes'),
         body.active === undefined ? 1 : body.active ? 1 : 0, at, at,
       )
@@ -1130,7 +1151,7 @@ export async function saveCustomer(
   const cols: [string, any][] = [];
   for (const k of ['name', 'contact', 'phone', 'email', 'gstin', 'address', 'city', 'state', 'pincode', 'notes']) {
     if (body[k] === undefined) continue;
-    cols.push([k, pick(k)]);
+    cols.push([k, k === 'gstin' ? gstin : pick(k)]);
   }
   if (body.active !== undefined) cols.push(['active', body.active ? 1 : 0]);
   if (!cols.length) return;

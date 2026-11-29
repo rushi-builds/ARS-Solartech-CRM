@@ -127,6 +127,26 @@ export type NotifySettings = {
   digestDays: boolean[];
 };
 
+/**
+ * The firm, as it appears on a document.
+ *
+ * Kept in Settings rather than hard-coded, because a tax invoice that prints a
+ * guessed GSTIN, or an address nobody checked, is worse than one that prints
+ * nothing there: the office fills this in once and every sheet is right from
+ * then on. Empty stays empty — a blank GSTIN is drawn as "not recorded", never
+ * invented.
+ */
+export type CompanySettings = {
+  name: string;
+  gstin: string;
+  address: string;
+  city: string;
+  state: string;
+  pincode: string;
+  phone: string;
+  email: string;
+};
+
 export type Settings = {
   dur: { des: number; apr: number; pro: number; qc: number; dsp: number };
   cap: number;          // MT per working day
@@ -147,6 +167,7 @@ export type Settings = {
   accessPeople: PeopleAccess; // account sub -> exactly what that person may do
   accessCustom: AccessDef[];  // access controls an admin added, e.g. Login
   notify: NotifySettings;
+  company: CompanySettings;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -181,6 +202,18 @@ export const DEFAULT_SETTINGS: Settings = {
     // A mail that opens with "nothing on you" is a mail people learn to ignore,
     // so by default only people with something to read are written to.
     digestOnlyWithWork: true,
+  },
+  // Only the name is known. Everything a tax invoice would need — GSTIN,
+  // address, state — starts empty and is filled in under Settings → Documents.
+  company: {
+    name: 'ARS Solartech',
+    gstin: '',
+    address: '',
+    city: '',
+    state: '',
+    pincode: '',
+    phone: '',
+    email: '',
   },
 };
 

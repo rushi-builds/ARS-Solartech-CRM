@@ -46,6 +46,7 @@ import {
   planOrder,
   foldDept,
   sameDept,
+  type CompanySettings,
   type Settings,
   type StageKey,
 } from './plan';
@@ -1750,6 +1751,46 @@ function sanitizeAccessCustom(raw: any): { key: string; label: string }[] {
   return out;
 }
 
+/**
+ * The firm, as printed on a tax invoice.
+ *
+ * A GSTIN is 15 characters in a fixed shape: two digits of state code, the PAN,
+ * a serial and a checksum letter. A value that does not fit is not stored as
+ * typed — an invoice with a made-up GSTIN is a document somebody can be fined
+ * over — it is emptied and the person is told, so the field goes back to being
+ * honestly blank instead of confidently wrong.
+ */
+const GSTIN_SHAPE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/;
+function sanitizeCompany(raw: any): CompanySettings {
+  const text = (v: unknown, max: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const gstin = String(raw?.gstin ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 15);
+  return {
+    name: text(raw?.name, 120) || DEFAULT_SETTINGS.company.name,
+    gstin: GSTIN_SHAPE.test(gstin) ? gstin : '',
+    // An address keeps its line breaks: two lines on an invoice are two lines.
+    address: String(raw?.address ?? '').replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 4).join('\n').slice(0, 300),
+    city: text(raw?.city, 60),
+    state: text(raw?.state, 60),
+    pincode: String(raw?.pincode ?? '').replace(/\D/g, '').slice(0, 6),
+    phone: text(raw?.phone, 30),
+    email: String(raw?.email ?? '').trim().toLowerCase().slice(0, 120),
+  };
+}
+
+function companyWarnings(raw: any): string[] {
+  const c = raw?.company;
+  if (!c || typeof c !== 'object') return [];
+  const out: string[] = [];
+  const typed = String(c.gstin ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+  if (typed && !GSTIN_SHAPE.test(typed.slice(0, 15))) {
+    out.push(`GSTIN "${String(c.gstin).slice(0, 20)}" is not a 15-character GSTIN, so it was left blank.`);
+  }
+  if (c.email !== undefined && String(c.email).trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(c.email).trim())) {
+    out.push(`"${String(c.email).slice(0, 60)}" is not a valid email, so it was left blank.`);
+  }
+  return out;
+}
+
 function sanitizeSettings(raw: any): Settings {
   const d = raw?.dur || {};
   const off = Array.isArray(raw?.off) ? raw.off.map(Number).filter((n: number) => Number.isInteger(n) && n >= 0 && n <= 6) : DEFAULT_SETTINGS.off;
@@ -1855,6 +1896,7 @@ function sanitizeSettings(raw: any): Settings {
         ? raw.notify.digestDays.map((v: any) => !!v)
         : [...DEFAULT_SETTINGS.notify.digestDays],
     },
+    company: sanitizeCompany(raw?.company),
   };
 }
 
@@ -2006,6 +2048,9 @@ app.put('/api/settings', async (c) => {
   // Same rule for the invented controls: a card that does not send them (the
   // planning form, an older tab) must not delete every one of them.
   if (!body || body.accessCustom === undefined) s.accessCustom = before.accessCustom || [];
+  // The firm's own details are edited on one card only; every other save posts
+  // the rest of Settings without them and must not blank the invoice header.
+  if (!body || body.company === undefined) s.company = before.company;
   // Access control belongs to the Super Admin department. Everyone else keeps
   // the rest of Settings but cannot change the matrix, even through the API.
   // The owner is never limited by a department label. Before this, a first-run
@@ -2076,7 +2121,7 @@ app.put('/api/settings', async (c) => {
   // The settings above are already safe to store; this only tells the person
   // which of the values they typed did not survive, so nothing important
   // quietly goes back to a default.
-  const warnings = notifyWarnings(body);
+  const warnings = [...notifyWarnings(body), ...companyWarnings(body)];
   return c.json({ ok: true, warnings, settings: s, ...await receipt(c) });
 });
 

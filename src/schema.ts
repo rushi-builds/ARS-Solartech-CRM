@@ -212,6 +212,14 @@ export const ALTERS: string[] = [
   // line is a row with a label and a key of its own, so it lives in the same
   // table and is read by the same code.
   `ALTER TABLE qc_checks ADD COLUMN label TEXT`,
+  // Price is recorded on the order and nowhere else. A lorry's invoice value is
+  // its quantity against this rate, computed when the document is drawn — one
+  // number to change means one number to change, and no stored total can drift
+  // away from the rows it is supposed to add up. Both nullable: an order that
+  // has not been priced is a real state, and printing ₹0.00 for it would be a
+  // lie on paper.
+  `ALTER TABLE orders ADD COLUMN rate REAL`,
+  `ALTER TABLE orders ADD COLUMN gst REAL`,
   // One note for the whole inspection instead of a note on every line: twelve
   // boxes to fill is a form, and a form gets filled in with dashes. What a shop
   // actually needs is the one sentence the inspector would say out loud.
@@ -452,7 +460,7 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 16;
+export const SCHEMA_VERSION = 17;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
