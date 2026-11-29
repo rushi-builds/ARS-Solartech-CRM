@@ -6610,11 +6610,12 @@ function documentsPanel(canEdit) {
 function viewSettings() {
   const s = S.d.settings;
   const canEdit = cap('settings');
-  // Access control is the admin-only part of Settings: it needs the account's
-  // department to be Super Admin (the server refuses the matrix otherwise, and
-  // says so). Planning, calendar, teams and alerts stay open to everyone with
-  // the Settings power.
-  const canAccess = isDeptSuper(S.d.me);
+  // Access control is the admin-only part of Settings: the Super Admin
+  // department, or any account that may hand out access in the first place —
+  // the server applies the same rule, which is the only way the card can be
+  // trusted. Planning, calendar, teams and alerts stay open to everyone with the
+  // Settings power.
+  const canAccess = isDeptSuper(S.d.me) || cap('users');
   const canPower = cap('users');
   // The access card reads the same lists through accessCatalogue().
   const roster = S.d.deptPeople || [];
