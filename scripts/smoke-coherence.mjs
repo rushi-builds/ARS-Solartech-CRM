@@ -242,6 +242,59 @@ try {
     const stillOff = (await post('/api/mail/events/run', {})).json;
     ok(stillOff?.sales === 0, 'and a brand-new order does not sneak past it', String(stillOff?.sales));
   }
+
+  console.log('\nsettings: every field that is typed is the field that comes back');
+  {
+    // A settings screen can lie in a quieter way than a permission can: the save
+    // returns 200, the form keeps what you typed, and the value is simply not in
+    // the row — so the next reader (an invoice, a mail, a planner) uses the old
+    // one. This writes a distinctive value into every kind of field the cards
+    // hold and reads them all back from a fresh bootstrap.
+    const base = (await api('/api/bootstrap', {}, owner)).json.settings;
+    const want = JSON.parse(JSON.stringify(base));
+    want.dur = { des: 6, apr: 4, pro: 11, qc: 3, dsp: 3 };
+    want.cap = 13;
+    want.tight = 2;
+    want.off = [0, 6];
+    want.holidays = ['2026-12-25'];
+    want.notify = { ...want.notify, email: true, whatsapp: false, digestAt: '07:45', tz: 'Asia/Kolkata',
+      mailLimit: 4, escalate: 3, testRecipient: 'probe@ars.test', digestOnlyWithWork: false,
+      aiWording: true, adminInstant: true, salesMail: true, turnMail: false, adminReport: true };
+    want.company = { ...(want.company || {}), name: 'ARS Probe', gstin: '27ABCDE1234F1Z5',
+      address: 'Plot 1', city: 'Pune', state: 'Maharashtra', pincode: '411001', phone: '020-1234',
+      email: 'office@arsprobe.test', terms: 'Payment within 30 days',
+      declaration: 'Goods once sold are not taken back',
+      bank: { name: 'HDFC', account: '501000123456', ifsc: 'HDFC0000123', branch: 'Baner', upi: 'ars@hdfc' } };
+    const saved = await put('/api/settings', want, owner);
+    ok(saved.status === 200 && (saved.json?.warnings || []).length === 0, 'the save is accepted with no warnings',
+      JSON.stringify(saved.json?.warnings || []));
+    const back = (await api('/api/bootstrap', {}, owner)).json.settings;
+    const lost = [];
+    const same = (path, a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) lost.push(`${path}: wrote ${JSON.stringify(a)} read ${JSON.stringify(b)}`); };
+    for (const k of ['dur', 'cap', 'tight', 'off', 'holidays']) same(k, want[k], back[k]);
+    for (const k of ['email', 'digestAt', 'tz', 'mailLimit', 'escalate', 'testRecipient', 'digestOnlyWithWork',
+      'aiWording', 'adminInstant', 'salesMail', 'turnMail', 'adminReport']) same('notify.' + k, want.notify[k], back.notify?.[k]);
+    for (const k of ['name', 'gstin', 'address', 'city', 'state', 'pincode', 'phone', 'email', 'terms', 'declaration']) {
+      same('company.' + k, want.company[k], back.company?.[k]);
+    }
+    for (const k of ['name', 'account', 'ifsc', 'branch', 'upi']) same('company.bank.' + k, want.company.bank[k], back.company?.bank?.[k]);
+    ok(lost.length === 0, 'and every one of them comes back from a fresh read', lost.join('; '));
+
+    // Saving exactly what is stored must change nothing: that is what makes a
+    // card that posts the whole object safe.
+    const again = (await put('/api/settings', back, owner)).json?.settings;
+    const drift = [];
+    const walk = (a, b, path) => {
+      if (JSON.stringify(a) === JSON.stringify(b)) return;
+      if (a && b && typeof a === 'object' && typeof b === 'object') {
+        for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) walk(a[k], b[k], path ? `${path}.${k}` : k);
+        return;
+      }
+      drift.push(`${path}: ${JSON.stringify(a)} -> ${JSON.stringify(b)}`);
+    };
+    walk(back, again, '');
+    ok(drift.length === 0, 'a save of what is already stored is not a change', drift.slice(0, 4).join('; '));
+  }
 } catch (e) {
   console.log('  FAIL the run threw: ' + (e && e.message ? e.message : e));
   fails.push('run threw');
