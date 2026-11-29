@@ -33,11 +33,37 @@ const ok = (cond, label, detail) => {
 
 // Every kind the bell can show. `overdue` and `due_today` are built from a
 // condition rather than a literal, so they are named here as well.
+const mailSource = readFileSync('src/mail.ts', 'utf8');
+
+/**
+ * Every kind of *mail* the Worker can send, read out of its own type.
+ *
+ * The scrape below collects every `kind: '...'` literal in the Worker, which is
+ * how a new bell kind gets caught — but mail is drawn by the mailbox, not by the
+ * bell, and a mail kind needs no colour. The list is parsed from `MailKind` and
+ * from the event-mail input rather than written out here, because a hand-kept
+ * list is exactly what made this file fail twice: the mail system grew and the
+ * list did not.
+ */
+function quotedKinds(src, re) {
+  const m = re.exec(src);
+  if (!m) return [];
+  return [...m[1].matchAll(/'([a-z_-]+)'/g)].map((x) => x[1]);
+}
+const mailKinds = new Set([
+  ...quotedKinds(worker, /type MailKind =([^;]+);/),
+  ...quotedKinds(mailSource, /export type EventMailInput = \{[\s\S]*?kind:\s*([^;]+);/),
+]);
+
 const kinds = [...worker.matchAll(/kind:\s*'([a-z_]+)'/g)].map((m) => m[1]);
-// Everything that is a *mail* kind rather than a bell kind is excluded: the bell
-// never draws those, so they need no tone. `admin` and `accounts` joined the mail
-// routing table and would otherwise be scraped as new alert kinds.
-const unique = [...new Set([...kinds, 'overdue', 'due_today'])].filter((k) => !['mail', 'mail-on', 'digest', 'digest_quiet', 'alert', 'reset', 'admin', 'accounts', 'file_approved', 'file_rejected'].includes(k));
+const unique = [...new Set([...kinds, 'overdue', 'due_today'])]
+  .filter((k) => !mailKinds.has(k))
+  .filter((k) => !['mail', 'mail-on', 'digest_quiet', 'file_approved', 'file_rejected'].includes(k));
+
+console.log('\nthe two vocabularies are read, not guessed');
+ok(mailKinds.has('security') && mailKinds.has('sales') && mailKinds.has('turn') && mailKinds.has('digest'),
+  'every mail kind is recognised as mail', [...mailKinds].join(','));
+ok(mailKinds.size >= 8, 'and the list is not empty by accident', String(mailKinds.size));
 
 console.log('\nevery kind of alert has a tone of its own');
 ok(unique.length >= 4, 'the bell shows more than one kind', unique.join(', '));
