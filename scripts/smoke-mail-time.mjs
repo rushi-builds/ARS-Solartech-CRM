@@ -74,6 +74,45 @@ ok(at('2026-11-23T18:30:00Z', '').due === false, 'so midnight is quiet', at('202
 ok(at('2026-11-24T03:30:00Z', '9:00').due === true, '"9:00" and "09:00" are the same morning');
 ok(at('2026-11-24T03:30:00Z', 'nonsense').due === true, 'and nonsense is 09:00 too');
 
+/* ── 1b. the admin report's minute, and the line for the day ────────────── */
+
+const { adminReportIsDue, noticeFor } = await (async () => {
+  const out = await build({
+    entryPoints: ['src/plan.ts'], bundle: true, write: false, format: 'esm',
+    platform: 'neutral', logLevel: 'silent',
+  });
+  return import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
+})();
+
+console.log('\nthe admin report has its own minute, and follows the briefing by default');
+const adminAt = (iso, adminReportAt = '') => {
+  const settings = { notify: { digestAt: '09:00', adminReportAt, tz: 'Asia/Kolkata' } };
+  return adminReportIsDue(settings, new Date(iso)).due;
+};
+ok(adminAt('2026-11-24T03:30:00Z') === true, 'blank means the briefing minute (09:00)');
+ok(adminAt('2026-11-24T03:30:00Z', '07:00') === false, 'a 07:00 report is not sent at 09:00');
+ok(adminAt('2026-11-24T01:30:00Z', '07:00') === true, 'it is sent at 07:00');
+
+console.log('\na notice rides the day it was written for, and the app line only Fridays');
+const noticeSettings = (over = {}) => ({
+  notify: {
+    notices: [
+      { id: 'n1', text: 'Stock count at 4pm', days: [1], on: true },
+      { id: 'n2', text: 'Off line', days: [1, 2, 3, 4, 5, 6, 0], on: false },
+    ],
+    noticeAuto: false,
+    ...over,
+  },
+});
+ok(noticeFor(noticeSettings(), 1, '2026-11-23') === 'Stock count at 4pm', 'Monday gets the Monday line');
+ok(noticeFor(noticeSettings(), 2, '2026-11-24') === '', 'Tuesday gets nothing');
+ok(noticeFor(noticeSettings({ noticeAuto: true }), 2, '2026-11-24') === '', 'the app line stays quiet midweek');
+ok(noticeFor(noticeSettings({ noticeAuto: true }), 5, '2026-11-27').length > 10, 'and speaks on a Friday');
+ok(noticeFor(noticeSettings({ notices: [], noticeAuto: false }), 5, '2026-11-27') === '', 'off means off');
+// the same day always picks the same line, so a retried tick cannot change it
+ok(noticeFor(noticeSettings({ noticeAuto: true }), 5, '2026-11-27') === noticeFor(noticeSettings({ noticeAuto: true }), 5, '2026-11-27'),
+  'and the same morning always reads the same');
+
 /* ── 2. a person with no department gets the plant, not an empty heading ─ */
 
 const settings = { notify: { leadership: ['owner', 'admin', 'manager'], fromName: 'ARS Solartech', digestOnlyWithWork: true, mailMute: [] } };

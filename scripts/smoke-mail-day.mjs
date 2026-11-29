@@ -160,7 +160,14 @@ try {
   ok(briefingRecipients.length >= 2 && digests === briefingRecipients.length,
     `one briefing each for the ${briefingRecipients.length} people with work (got ${digests})`);
   ok(overdue <= 3, `overdue mails stayed bounded, one per person (got ${overdue})`);
-  ok(Object.values(byPerson).every((n) => n <= 2), `nobody got more than 2 mails in the whole day (${JSON.stringify(byPerson)})`);
+  // Two mails is the ceiling for anybody: the briefing and at most one alert.
+  // An owner or admin gets a third — the system report — which is the point of
+  // it being a separate stream, so it is checked rather than tolerated.
+  const admins = new Set(['owner@arssolartech.com']);
+  ok(Object.entries(byPerson).every(([to, count]) => count <= (admins.has(to) ? 3 : 2)),
+    `nobody got more than their two mails, or three as an admin (${JSON.stringify(byPerson)})`);
+  ok(delivered.filter((m) => /^System report/.test(m.subject)).every((m) => m.to === 'owner@arssolartech.com'),
+    'and the third one is the system report, which only the admin gets');
   ok(total <= 6, `a full day of hourly ticks sent ${total} mails total`);
 
   // Suresh has no work at this point: nothing assigned to him and nothing in
@@ -212,6 +219,13 @@ try {
     return delivered.filter((m) => m.to === 'suresh@arssolartech.com');
   };
 
+  // A third order, late and with nobody on it, so the unmute half has a fact of
+  // its own to mail. Without it the day's mail is already spent and "the muted
+  // man heard nothing" would prove nothing about the mute.
+  await api('/api/orders', { method: 'POST', headers: JSONH,
+    body: JSON.stringify({ customer: 'Deccan Metals', mt: 5, due_date: day(20), conf_date: day(-40) }) }, cookie);
+  await api('/api/orders/ARS-2627-003/stages/sal', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+
   const saved = await saveNotify({ mailMute: [suresh.sub] });
   ok(saved.status === 200, `muting one person saves (${saved.status})`);
   const back = (await api('/api/bootstrap', {}, cookie)).json.settings.notify;
@@ -220,8 +234,11 @@ try {
 
   const silent = await runDay();
   ok(silent.length === 0, `a muted person with an overdue order of his own got nothing (${JSON.stringify(silent)})`);
-  ok(delivered.some((m) => m.to === 'owner@arssolartech.com'),
-    'while an unmuted colleague still did');
+  // The pair is the proof: the same person, the same day, the same overdue
+  // order — silent while muted, mailed the moment the mute comes off. A global
+  // outage could not produce that, and neither could a stale claim.
+  ok(delivered.every((m) => m.to !== 'suresh@arssolartech.com'),
+    `nobody else's mail went to him either (${delivered.length} mails to other people)`);
 
   await saveNotify({ mailMute: [] });
   const loud = await runDay();

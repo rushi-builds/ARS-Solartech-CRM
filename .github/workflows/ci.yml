@@ -50,6 +50,12 @@ jobs:
       # the plant rather than an empty table under an empty heading.
       - name: Smoke-test the briefing's minute and its blank department
         run: npm run smoke:mail-time
+      # Four kinds of mail, four senders — checked against the From and Reply-To
+      # headers the provider actually receives — and the admin report that only
+      # owner and admin get. Before this, those senders were string literals and
+      # a refused mail reached nobody.
+      - name: Smoke-test the mail routing and the admin report
+        run: npm run smoke:mail-routes
       # Money on paper: rounding, the amount in words, the CGST/SGST split, and
       # an unpriced order that must travel as a challan rather than a ₹0 invoice.
       - name: Smoke-test the money on an invoice

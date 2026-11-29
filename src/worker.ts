@@ -26,7 +26,7 @@ import {
   validEmail,
   verifyPassword,
 } from './auth';
-import { buildDigest, buildUrgentMail } from './mail';
+import { buildAdminReport, buildDigest, buildUrgentMail, type AdminFacts } from './mail';
 import { buildDelta, revisionValue, newestSeq } from './delta';
 import {
   ACCESS_ACTIONS,
@@ -41,6 +41,8 @@ import {
   validDate,
   zonedNow,
   digestIsDue,
+  adminReportIsDue,
+  noticeFor,
   ACCESS_VERSION,
   withAccessVersion,
   planOrder,
@@ -1897,6 +1899,20 @@ function sanitizeSettings(raw: any): Settings {
       digestOnlyWithWork: raw?.notify?.digestOnlyWithWork === undefined
         ? DEFAULT_SETTINGS.notify.digestOnlyWithWork
         : !!raw.notify.digestOnlyWithWork,
+      routes: {
+        briefing: sanitizeRoute(raw?.notify?.routes?.briefing, raw?.notify?.fromEmail, DEFAULT_SETTINGS.notify.routes.briefing),
+        alert: sanitizeRoute(raw?.notify?.routes?.alert, raw?.notify?.alertFromEmail, DEFAULT_SETTINGS.notify.routes.alert),
+        admin: sanitizeRoute(raw?.notify?.routes?.admin, '', DEFAULT_SETTINGS.notify.routes.admin),
+        accounts: sanitizeRoute(raw?.notify?.routes?.accounts, '', DEFAULT_SETTINGS.notify.routes.accounts),
+      },
+      // Absent means on: a workspace that has never been asked still gets the
+      // one report that surfaces a failed send.
+      adminReport: raw?.notify?.adminReport === undefined ? DEFAULT_SETTINGS.notify.adminReport : !!raw.notify.adminReport,
+      adminReportAt: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(raw?.notify?.adminReportAt || ''))
+        ? String(raw.notify.adminReportAt)
+        : '',
+      notices: sanitizeNotices(raw?.notify?.notices),
+      noticeAuto: !!raw?.notify?.noticeAuto,
       fromName: String(raw?.notify?.fromName || DEFAULT_SETTINGS.notify.fromName).trim().slice(0, 80),
       fromEmail: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(raw?.notify?.fromEmail || ''))
         ? String(raw.notify.fromEmail).trim().toLowerCase().slice(0, 120)
@@ -1930,6 +1946,40 @@ function sanitizeSettings(raw: any): Settings {
 function addr(v: unknown): string {
   const s = String(v ?? '').trim().toLowerCase();
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s) ? s.slice(0, 120) : '';
+}
+
+/**
+ * One sender in the routing table.
+ *
+ * `legacy` is what the field it replaced held: nothing, if the workspace never
+ * touched it, in which case the default stands. A value that is not an address
+ * is dropped to the default rather than saved, because a sender nobody can
+ * parse is a mail that never leaves.
+ */
+function sanitizeRoute(raw: any, legacy: unknown, fallback: { from: string; replyTo: string }) {
+  const from = addr(raw?.from) || addr(legacy) || fallback.from;
+  // Reply-To may be deliberately empty: a notice stream people should not
+  // answer is a real choice, and the sender still carries the workspace one.
+  const typed = raw?.replyTo === undefined ? '' : String(raw.replyTo ?? '').trim();
+  return { from, replyTo: typed ? addr(typed) : '' };
+}
+
+/** Saved notices: short lines, real weekdays, at most a dozen. */
+function sanitizeNotices(raw: any) {
+  if (!Array.isArray(raw)) return [];
+  const out: any[] = [];
+  for (const item of raw.slice(0, 12)) {
+    const text = String(item?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 240);
+    if (!text) continue;
+    const days = Array.isArray(item?.days)
+      ? [...new Set(item.days.map(Number).filter((d: number) => Number.isInteger(d) && d >= 0 && d <= 6))].sort()
+      : [];
+    const id = /^n[A-Za-z0-9-]{1,36}$/.test(String(item?.id || '')) ? String(item.id) : 'n' + crypto.randomUUID().slice(0, 8);
+    // No days means every working day the briefing runs: the honest reading of
+    // "I wrote a line and did not pick a day".
+    out.push({ id, text, days: days.length ? days : [1, 2, 3, 4, 5, 6], on: item?.on === undefined ? true : !!item.on });
+  }
+  return out;
 }
 
 /**
@@ -3007,7 +3057,7 @@ async function logMail(
  * a daily summary is understood to be a summary. Both share one reputation,
  * because the domain is the unit the receiving mail server scores.
  */
-type MailKind = 'digest' | 'alert' | 'reset';
+type MailKind = 'digest' | 'alert' | 'reset' | 'admin' | 'accounts';
 
 const DEFAULT_REPLY_TO = 'enquiry.arssolartech@gmail.com';
 
@@ -3020,20 +3070,50 @@ const DEFAULT_REPLY_TO = 'enquiry.arssolartech@gmail.com';
  * wins, then the Worker secret, then the company enquiry inbox: something a
  * human actually reads, in that order, on every single send.
  */
-function replyAddress(env: Env, settings: Settings): string {
-  return addr(settings.notify.replyTo) || addr(env.REPLY_TO) || DEFAULT_REPLY_TO;
+function replyAddress(env: Env, settings: Settings, kind: MailKind = 'digest'): string {
+  const stream = kind === 'digest' || kind === 'reset' ? 'briefing' : kind;
+  const route = (settings.notify.routes || {} as any)[stream] || {};
+  return addr(route.replyTo) || addr(settings.notify.replyTo) || addr(env.REPLY_TO) || DEFAULT_REPLY_TO;
 }
 
-/** The From header for one kind of mail. */
+/**
+ * The From header for one kind of mail.
+ *
+ * Four streams, four addresses. `routes` is the table the operator edits; the
+ * older `fromEmail` / `alertFromEmail` fields are still read underneath it so a
+ * workspace that tuned them years ago keeps its sender. Nothing here is a
+ * literal: a hardcoded sender is a setting that only looks like a setting.
+ */
 function senderFor(env: Env, settings: Settings, kind: MailKind): { name: string; email: string } {
   const n = settings.notify;
-  const name = String(n.fromName || 'ARS Solartech').trim() || 'ARS Solartech';
-  // A password-reset code is account mail, not an alarm: it goes out as the same
-  // sender the briefing uses, so people recognise it.
+  const base = String(n.fromName || 'ARS Solartech').trim() || 'ARS Solartech';
+  // `digest` and `reset` are both the briefing stream: one is the morning mail,
+  // the other is the code people recognise it by.
+  const stream = kind === 'digest' || kind === 'reset' ? 'briefing' : kind;
+  const route = (n.routes || {} as any)[stream] || {};
+  const pick = (want: string, ...rest: string[]) => addr(want) || rest.map(addr).find(Boolean) || '';
   if (kind === 'digest' || kind === 'reset') {
-    return { name, email: addr(n.fromEmail) || addr(env.NOTIFY_FROM) || addr(DEFAULT_SETTINGS.notify.fromEmail) };
+    return {
+      name: base,
+      email: pick(route.from, n.fromEmail || '', env.NOTIFY_FROM || '', DEFAULT_SETTINGS.notify.fromEmail),
+    };
   }
-  return { name: `${name} Alerts`, email: addr(n.alertFromEmail) || addr(DEFAULT_SETTINGS.notify.alertFromEmail) };
+  if (kind === 'admin') {
+    return {
+      name: `${base} Admin`,
+      email: pick(route.from, DEFAULT_SETTINGS.notify.routes.admin.from),
+    };
+  }
+  if (kind === 'accounts') {
+    return {
+      name: `${base} Accounts`,
+      email: pick(route.from, DEFAULT_SETTINGS.notify.routes.accounts.from),
+    };
+  }
+  return {
+    name: `${base} Alerts`,
+    email: pick(route.from, n.alertFromEmail || '', DEFAULT_SETTINGS.notify.alertFromEmail),
+  };
 }
 
 /**
@@ -3111,7 +3191,7 @@ async function sendMail(
       await logDispatch(db, {
         kind, to: mail.to,
         from: fromOverride || senderFor(env, settings, kind).email,
-        replyTo: replyAddress(env, settings), subject: mail.subject, status: 'failed', error,
+        replyTo: replyAddress(env, settings, kind), subject: mail.subject, status: 'failed', error,
       });
     }
     return { status: 'failed' as const, error };
@@ -3138,7 +3218,7 @@ async function sendMail(
   const from = typeof fromOverride === 'string' && fromOverride.trim()
     ? fromOverride.trim()
     : `${sender.name} <${sender.email}>`;
-  const replyTo = replyAddress(env, settings);
+  const replyTo = replyAddress(env, settings, kind);
   try {
     const res = await timedFetch(env.RESEND_URL || 'https://api.resend.com/emails', {
       method: 'POST',
@@ -3217,6 +3297,8 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
   // Everyone who could get mail, minus the ones switched off. A muted person is
   // skipped here and in the alert loop, so "off" means off on both channels
   // rather than off for the summary and still on for the 6am slip.
+  // The line today's briefing carries, if the admin wrote one for this weekday.
+  const notice = noticeFor(settings, weekday, today);
   const active = users.filter((u) => u.active && u.email && !mailSilent(settings, u));
 
   // People are counted, not just skipped, so the log can say why a briefing
@@ -3224,7 +3306,7 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
   const quiet: string[] = [];
   const out = { skipped: '', sent: 0, failed: 0, people: active.length, quiet: 0, firsts: 0, day: today, hour, results: [] as any[] };
   for (const u of active) {
-    let payload = buildDigest(u, enriched, settings, users, today);
+    let payload = buildDigest(u, enriched, settings, users, today, { notice });
     if (!payload) continue;
     // A mail that opens with "nothing on you" teaches people to stop opening
     // it. Only people with something to read get one, unless the operator
@@ -3250,7 +3332,7 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
       // Their one silent-morning mail is written as a first briefing, so it does
       // not read like the "nothing on you" mail the rule exists to prevent.
       out.firsts++;
-      payload = buildDigest(u, enriched, settings, users, today, { first: true }) || payload;
+      payload = buildDigest(u, enriched, settings, users, today, { first: true, notice }) || payload;
     }
     if (!opts.force) {
       // Claim first, then send. With force the operator is explicitly asking for
@@ -3261,7 +3343,7 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
         continue;
       }
     }
-    const r = await sendMail(env, settings, payload, `digest:${u.sub}:${today}`, 'ARS Solartech <noreply@arssolartech.co.in>', { sub: u.sub, kind: 'digest', day: today });
+    const r = await sendMail(env, settings, payload, `digest:${u.sub}:${today}`, undefined, { sub: u.sub, kind: 'digest', day: today });
     await logMail(db, {
       sub: u.sub, day: today, kind: 'digest', to: payload.to,
       subject: payload.subject, status: r.status, error: r.error,
@@ -3381,7 +3463,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
           if (recently) continue;
           const claimed = await claimMail(db, { sub: t.sub, day: today, kind: urgentKind, to: mail.to });
           if (!claimed) continue;
-          const r = await sendMail(env, settings, mail, `urgent:${t.sub}:${today}:${stageKey}:${o.id}:${kind}`, 'ARS Solartech Alerts <alerts@arssolartech.co.in>', { sub: t.sub, kind: 'alert', day: today });
+          const r = await sendMail(env, settings, mail, `urgent:${t.sub}:${today}:${stageKey}:${o.id}:${kind}`, undefined, { sub: t.sub, kind: 'alert', day: today });
           await logMail(db, {
             sub: t.sub, day: today, kind: `urgent:${stageKey}:${o.id}:${kind}`,
             to: mail.to, subject: mail.subject, status: r.status, error: r.error,
@@ -5445,7 +5527,11 @@ app.post('/api/docs/:kind/:id/send', async (c) => {
   }
 
   const fromName = company.sendFromName || company.name || 'ARS Solartech';
-  const fromEmail = company.sendFromEmail || settings.notify.alertFromEmail || c.env.NOTIFY_FROM || 'alerts@arssolartech.co.in';
+  // Documents are accounts mail: the per-workspace "Sending" card wins, then the
+  // accounts address from the routing table, then the old alert sender.
+  const fromEmail = company.sendFromEmail
+    || (settings.notify.routes && settings.notify.routes.accounts && settings.notify.routes.accounts.from)
+    || settings.notify.alertFromEmail || c.env.NOTIFY_FROM || 'alerts@arssolartech.co.in';
   const from = `${fromName} <${fromEmail}>`;
   const replyTo = company.sendReplyTo || settings.notify.replyTo || c.env.REPLY_TO || company.email || '';
 
@@ -5558,6 +5644,134 @@ app.onError((err, c) => {
   return c.json({ error: 'internal', message }, 500);
 });
 
+/**
+ * The daily report to the people who run the workspace.
+ *
+ * Everything in it is counted from what the app already stores: the audit trail
+ * for sign-ins, `access_requests` for what is waiting on a decision,
+ * `dispatch_logs` for what the mail provider refused, the planner for what is
+ * late or unassigned, and the records themselves for the fields that would stop
+ * a document from printing correctly.
+ *
+ * One mail per admin per day, claimed in mail_log exactly like the briefing, so
+ * a tick that runs twice cannot send it twice. It is not sent to anybody else:
+ * this is the only mail in the product that is about the system rather than the
+ * work.
+ */
+async function runAdminReport(env: Env, db: D1Database, opts: { force?: boolean } = {}) {
+  const [settings, orders, stages, dispatches, users, customers] = await Promise.all([
+    getSettings(db),
+    listOrderRows(db),
+    listStageRows(db),
+    listDispatchRows(db),
+    listUsers(db),
+    listCustomers(db),
+  ]);
+  const zone = settings.notify.tz || 'Asia/Kolkata';
+  const { date: today } = zonedNow(zone);
+  const roster = await deptRoster(db);
+  const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
+  const since = new Date(Date.now() - 86400000).toISOString();
+
+  const [signinRows, requestRows, mailRows, failRows, senderRows, volumeRow] = await Promise.all([
+    db.prepare("SELECT actor_name, detail, at FROM events WHERE entity = 'session' AND action = 'signin' AND at > ? ORDER BY at DESC LIMIT 40")
+      .bind(since).all<any>(),
+    db.prepare("SELECT name, ask_role, ask_dept, created_at FROM access_requests WHERE status = 'pending' ORDER BY created_at LIMIT 20")
+      .all<any>(),
+    db.prepare('SELECT status, COUNT(*) AS n FROM dispatch_logs WHERE at > ? GROUP BY status')
+      .bind(since).all<any>(),
+    db.prepare("SELECT to_addr, subject, error FROM dispatch_logs WHERE status = 'failed' AND at > ? ORDER BY at DESC LIMIT 6")
+      .bind(since).all<any>(),
+    db.prepare('SELECT DISTINCT from_addr FROM dispatch_logs WHERE at > ? AND from_addr IS NOT NULL LIMIT 6')
+      .bind(since).all<any>(),
+    db.prepare(`SELECT
+        (SELECT COUNT(*) FROM orders WHERE created_at > ?1) AS orders,
+        (SELECT COUNT(*) FROM dispatches WHERE COALESCE(pdate, '') >= ?2) AS dispatches,
+        (SELECT COUNT(*) FROM doc_sends WHERE sent_at > ?1 AND status IN ('sent', 'opened')) AS documents`)
+      .bind(since, today).first<any>(),
+  ]);
+
+  const live = enriched.filter((o) => o.status === 'open' && o.live.rag !== 'CLOSED');
+  let late = 0;
+  let unassigned = 0;
+  const worst: { customer: string; step: string; days: number | null }[] = [];
+  for (const o of live) {
+    const pending = STAGE_META.find((m: any) => m.key !== 'ps' && !(o.a as any)[m.key]);
+    if (!pending) continue;
+    const asg = (o.asg || {})[pending.key] || {};
+    const days = (o.live.countdown || {})[pending.key] ?? null;
+    const step = pending.key === 'sal' ? 'Order handed over' : pending.label;
+    if (days !== null && days < 0) {
+      late += 1;
+      worst.push({ customer: o.customer || o.id, step, days });
+    }
+    if (!asg.sub) unassigned += 1;
+  }
+  worst.sort((a, b) => (a.days ?? 0) - (b.days ?? 0));
+
+  const mail = { sent: 0, failed: 0, failures: [] as AdminFacts['mail']['failures'], senders: [] as string[] };
+  for (const r of mailRows.results || []) {
+    if (r.status === 'sent') mail.sent = Number(r.n);
+    else if (r.status === 'failed') mail.failed = Number(r.n);
+  }
+  for (const f of failRows.results || []) mail.failures.push({ to: String(f.to_addr || ''), subject: String(f.subject || ''), error: String(f.error || 'refused') });
+  for (const r of senderRows.results || []) if (r.from_addr) mail.senders.push(String(r.from_addr));
+
+  const gaps = [
+    { key: 'rate', label: 'Open orders with no rate', n: orders.filter((o: any) => o.status === 'open' && (o.rate === null || o.rate === undefined || Number(o.rate) <= 0)).length },
+    { key: 'gstin', label: 'Customers with no GSTIN', n: customers.filter((c: any) => !c.gstin).length },
+    { key: 'dept', label: 'People with no department', n: users.filter((u) => u.active && !u.dept).length },
+    { key: 'email', label: 'People with no email address', n: users.filter((u) => u.active && !u.email).length },
+  ];
+
+  const facts: AdminFacts = {
+    since,
+    signins: (signinRows.results || []).map((r: any) => ({ name: String(r.actor_name || ''), detail: String(r.detail || ''), at: String(r.at || '') })),
+    requests: (requestRows.results || []).map((r: any) => ({
+      name: String(r.name || ''), at: String(r.created_at || ''),
+      ask: [r.ask_role, r.ask_dept].filter(Boolean).join(' · ') || 'access',
+    })),
+    mail,
+    risk: { late, unassigned, worst: worst.slice(0, 4) },
+    gaps,
+    volume: {
+      orders: Number(volumeRow?.orders) || 0,
+      dispatches: Number(volumeRow?.dispatches) || 0,
+      documents: Number(volumeRow?.documents) || 0,
+    },
+    totals: {
+      people: users.filter((u) => u.active).length,
+      orders: orders.length,
+      customers: customers.length,
+      events: 0,
+    },
+  };
+
+  if (!settings.notify.email && !opts.force) {
+    return { skipped: 'email channel is off', sent: 0, failed: 0, people: 0 };
+  }
+
+  const payload = buildAdminReport(settings, facts, today);
+  // The people who run the workspace, and only them. A manager reads the board,
+  // not the mail-server log.
+  const admins = users.filter((u) => u.active && u.email && !mailSilent(settings, u)
+    && ['owner', 'admin'].includes(String(u.role || '').toLowerCase()));
+
+  const out = { skipped: '', sent: 0, failed: 0, people: admins.length, subject: payload.subject, decisions: payload.decisions };
+  for (const u of admins) {
+    if (!opts.force) {
+      const claimed = await claimMail(db, { sub: u.sub, day: today, kind: 'admin', to: u.email });
+      if (!claimed) continue;
+    }
+    const r = await sendMail(env, settings, { to: u.email as string, subject: payload.subject, html: payload.html, text: payload.text },
+      `admin:${u.sub}:${today}`, undefined, { sub: u.sub, kind: 'admin', day: today });
+    await logMail(db, { sub: u.sub, day: today, kind: 'admin', to: u.email as string, subject: payload.subject, status: r.status, error: r.error });
+    if (r.status === 'sent') out.sent += 1;
+    else out.failed += 1;
+  }
+  return out;
+}
+
 // The runtime finds Durable Object classes by this export.
 export { LiveDurableObject } from './live';
 
@@ -5598,6 +5812,20 @@ export default {
             console.log('digest', JSON.stringify({ cron: event.cron, date, hour, minute, ...digest, results: undefined }));
           } else {
             console.log('digest skipped', JSON.stringify({ cron: event.cron, date, hour, minute, due, enabled: settings.notify.digest }));
+          }
+
+          // The admin report rides the same tick and the same weekdays, at its
+          // own minute if one was set. It is separate from the briefing, so
+          // switching the briefing off does not silently switch off the one mail
+          // that reports a broken sender.
+          const adminDue = adminReportIsDue(settings);
+          const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+          const onDay = Array.isArray(settings.notify.digestDays) && settings.notify.digestDays.length === 7
+            ? settings.notify.digestDays[weekday] !== false
+            : true;
+          if (settings.notify.adminReport && settings.notify.email && adminDue.due && onDay) {
+            const report = await runAdminReport(env, env.DB);
+            console.log('admin report', JSON.stringify({ cron: event.cron, ...report }));
           }
         } catch (e) {
           console.error('scheduled run failed', (e as Error)?.stack || e);

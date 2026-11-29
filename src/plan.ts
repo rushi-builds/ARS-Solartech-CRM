@@ -74,6 +74,20 @@ export function withAccessVersion<S extends { access?: AccessMap; accessVersion?
   return { ...s, access, accessVersion: ACCESS_VERSION };
 }
 
+/** One purpose's sender. `from` is a bare address; the display name is the
+ * stream's own, so an accounts mail cannot arrive looking like a briefing. */
+export type MailRoute = { from: string; replyTo: string };
+export type MailRoutes = { briefing: MailRoute; alert: MailRoute; admin: MailRoute; accounts: MailRoute };
+
+/**
+ * A line the admin saved, carried by the briefing on chosen days.
+ *
+ * Not a mail of its own: a second envelope for one sentence is exactly the kind
+ * of mail people filter. It rides at the foot of one they were going to open
+ * anyway, at most one a day.
+ */
+export type MailNotice = { id: string; text: string; days: number[]; on: boolean };
+
 export type NotifySettings = {
   email: boolean;       // send to the account email (needs RESEND_API_KEY)
   whatsapp: boolean;    // send to the account mobile (needs WHATSAPP_TOKEN + WHATSAPP_PHONE_ID)
@@ -107,6 +121,28 @@ export type NotifySettings = {
   // tomorrow must start hearing the briefing without anyone remembering to
   // switch them on. Muted is the exception, so it is what gets stored.
   mailMute: string[];
+  /**
+   * Which address each kind of mail goes out from, and where a reply lands.
+   *
+   * Before this, the two senders were string literals inside the cron, so
+   * Settings showed a sending address that nothing read: `noreply@` and
+   * `alerts@` were permanent, and `info@` / `accounts@` / `admin@` could not
+   * exist at all. A stream is a purpose, not a mailbox — the address behind it
+   * is the workspace's to choose, as long as the domain is verified with the
+   * mail provider.
+   */
+  routes: MailRoutes;
+  /**
+   * The daily admin report: what happened in the system, to the people who run
+   * it. Separate from the briefing because it is not about anybody's work — it
+   * is about logins, requests, mail health and the gaps in the data.
+   */
+  adminReport: boolean;
+  adminReportAt: string;   // '' means "with the briefing", same minute
+  /** Messages the admin writes once and the briefing carries on chosen days. */
+  notices: MailNotice[];
+  /** The app's own occasional line (Fridays), for workspaces that want one. */
+  noticeAuto: boolean;
   fromName: string;     // sender name, e.g. 'ARS Solartech'
   fromEmail: string;    // briefing sender; must be on a verified domain
   // Alerts go out as a different name so they are recognisable in a list. Same
@@ -211,6 +247,22 @@ export const DEFAULT_SETTINGS: Settings = {
     digest: false, digestAt: '09:00', tz: 'Asia/Kolkata', urgent: false,
     leadership: ['owner', 'admin', 'manager'],
     fromName: 'ARS Solartech',
+    // Defaults are the addresses the app has always used, so an existing
+    // workspace keeps sending exactly what it sent yesterday until somebody
+    // changes a field.
+    routes: {
+      briefing: { from: 'noreply@arssolartech.co.in', replyTo: '' },
+      alert: { from: 'alerts@arssolartech.co.in', replyTo: '' },
+      admin: { from: 'admin@arssolartech.co.in', replyTo: '' },
+      accounts: { from: 'accounts@arssolartech.co.in', replyTo: '' },
+    },
+    // On by default: the report is for the people who run the system, it is one
+    // mail a day, and it is the only place a failed send or a pending access
+    // request is ever surfaced outside the app.
+    adminReport: true,
+    adminReportAt: '',
+    notices: [],
+    noticeAuto: false,
     // Both are on the sending domain. `noreply` on the briefing is deliberate:
     // it carries the daily summary and has Reply-To, so a reply still reaches a
     // human - the name only tells the reader they are not expected to answer it.
@@ -436,6 +488,46 @@ export function digestIsDue(
   // cost somebody their whole day's briefing, and the per-person log in
   // mail_log already guarantees the mail itself goes out once.
   return { due: nowM >= at && nowM < at + 30, date, hour, minute };
+}
+
+/**
+ * The admin report's own minute, or the briefing's if it was left blank.
+ *
+ * Same window, same reasons: the report is one mail a day and a missed tick must
+ * not lose it.
+ */
+export function adminReportIsDue(
+  settings: Settings,
+  now: Date = new Date(),
+): { due: boolean; date: string; hour: number; minute: number } {
+  const at = settings.notify.adminReportAt || settings.notify.digestAt;
+  return digestIsDue({ ...settings, notify: { ...settings.notify, digestAt: at } }, now);
+}
+
+/**
+ * The line the briefing carries today, if any.
+ *
+ * One at most, chosen by the day the admin picked. Custom lines win over the
+ * app's own; the auto line is only for a workspace that asked for it, and only
+ * on a Friday — so a "have a good weekend" cannot arrive on a Tuesday.
+ */
+export function noticeFor(settings: Settings, weekday: number, date: string): string {
+  const list = (settings.notify.notices || []).filter((n) => n.on && n.text && n.days.includes(weekday));
+  if (list.length) {
+    // Stable within the day: the same tick cannot pick a different line on a
+    // retry, and two people never get different lines on the same morning.
+    const seed = [...date].reduce((a, c) => a + c.charCodeAt(0), 0);
+    return list[seed % list.length].text;
+  }
+  if (!settings.notify.noticeAuto || weekday !== 5) return '';
+  const lines = [
+    'It is Friday. Finish the week with a clear desk — Monday reads what you leave behind.',
+    'Friday reminder: an order that ends with a photograph today saves an argument next week.',
+    'Almost the weekend. One honest update to the customer today is worth three follow-ups on Monday.',
+    'Friday is a good day to write down the one thing that slowed you down this week.',
+  ];
+  const seed = [...date].reduce((a, c) => a + c.charCodeAt(0), 0);
+  return lines[seed % lines.length];
 }
 
 export function addDays(s: string, n: number): string {

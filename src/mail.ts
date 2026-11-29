@@ -127,7 +127,7 @@ export function buildDigest(
    * hears nothing at all for weeks, and nobody discovers their address is wrong.
    * The wording says so, so it does not read like the "nothing on you" mail.
    */
-  opts: { first?: boolean } = {},
+  opts: { first?: boolean; notice?: string } = {},
 ): DigestPayload | null {
   if (!user.email) return null;
 
@@ -324,6 +324,11 @@ export function buildDigest(
         ${allHtml}
       </table>
     </td></tr>
+    ${opts.notice ? `<tr><td style="padding:14px 22px 0">
+      <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:#f7f8fa;border-left:3px solid #c9d2dd;border-radius:4px">
+        <tr><td style="padding:11px 13px;font-size:13px;line-height:1.55;color:#374151">${esc(opts.notice)}</td></tr>
+      </table>
+    </td></tr>` : ''}
     <tr><td style="padding:14px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
       <span style="font-size:12px;color:#6b7280">This is the daily briefing — one a day, at ${esc(settings.notify.digestAt || '09:00')} ${esc(settings.notify.tz || 'Asia/Kolkata')}. Open the CRM for the full order, comments and files.</span>
     </td></tr>
@@ -336,6 +341,7 @@ export function buildDigest(
   const text = [
     `Good morning, ${name}`,
     `${today} · ${deptLabel}`,
+    ...(opts.notice ? ['', opts.notice] : []),
     ...(opts.first && !mine.length ? ['This is your first briefing — you will get one every working morning.'] : []),
     '',
     'ON YOU',
@@ -422,4 +428,206 @@ export function buildUrgentMail(
     hasWork: true,
     summary: { mine: 1, late: 0, dueToday: 0, deptRows: 0, orders: 0 },
   };
+}
+
+// ---------------------------------------------------------------- the admin report
+/**
+ * The mail the people who run the system get, and nobody else.
+ *
+ * It exists because four kinds of trouble had no way of reaching anybody:
+ * a mail the provider refused, an access request nobody answered, a step with
+ * no name against it, and a record missing the field that makes it printable.
+ * All four are invisible until somebody opens the app and goes looking, which is
+ * exactly what nobody does on a busy morning.
+ *
+ * Deliberately not a dashboard in an email. A handful of numbers, the items that
+ * need a decision, and a link. If there is nothing to decide it says so in the
+ * subject and stays short.
+ */
+export type AdminFacts = {
+  /** Everything looked at happened after this instant. */
+  since: string;
+  signins: { name: string; detail: string; at: string }[];
+  requests: { name: string; ask: string; at: string }[];
+  mail: {
+    sent: number; failed: number;
+    failures: { to: string; subject: string; error: string }[];
+    /** The addresses the last day went out from, so a misrouted sender is seen. */
+    senders: string[];
+  };
+  risk: { late: number; unassigned: number; worst: { customer: string; step: string; days: number | null }[] };
+  gaps: { key: string; label: string; n: number }[];
+  volume: { orders: number; dispatches: number; documents: number };
+  totals: { people: number; orders: number; customers: number; events: number };
+};
+
+export type AdminPayload = { subject: string; html: string; text: string; decisions: number };
+
+const shortDate = (at: string, tz: string): string => {
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return at || '—';
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: tz || 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true,
+    }).format(d);
+  } catch { return d.toISOString().slice(11, 16); }
+};
+
+export function buildAdminReport(
+  settings: Settings,
+  facts: AdminFacts,
+  today: string,
+): AdminPayload {
+  const tz = settings.notify.tz || 'Asia/Kolkata';
+  const firm = settings.notify.fromName || 'ARS Solartech';
+
+  const late = facts.risk.late;
+  const unassigned = facts.risk.unassigned;
+  const gaps = facts.gaps.filter((g) => g.n > 0);
+  const failed = facts.mail.failed;
+  const requests = facts.requests.length;
+  // "Decisions" is the count of things a person has to do something about. It is
+  // the number in the subject, so a quiet day is one glance and a busy one is
+  // not buried.
+  const decisions = requests + (failed ? 1 : 0) + (unassigned ? 1 : 0) + gaps.length;
+
+  const subject = decisions
+    ? `System report · ${decisions} thing${decisions === 1 ? '' : 's'} to look at`
+    : `System report · all clear`;
+
+  const cell = 'padding:9px 10px;border-top:1px solid #eef0f3;font-size:13px;color:#374151;vertical-align:top';
+  const row = (cells: string[]) => `<tr>${cells.map((c) => `<td style="${cell}">${c}</td>`).join('')}</tr>`;
+  const head = (title: string, hint = '') =>
+    `<tr><td colspan="3" style="padding:18px 10px 6px"><span style="font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#6b7280;font-weight:700">${esc(title)}</span>${
+      hint ? `<span style="font-size:11px;color:#9aa1ab"> &nbsp;·&nbsp; ${esc(hint)}</span>` : ''
+    }</td></tr>`;
+  const th = (label: string) =>
+    `<th align="left" style="padding:0 10px 6px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#9aa1ab;font-weight:600">${esc(label)}</th>`;
+  const quiet = (text: string, colspan = 3) =>
+    `<tr><td colspan="${colspan}" style="padding:12px 10px;border-top:1px solid #eef0f3;font-size:13px;color:#067647">${esc(text)}</td></tr>`;
+
+  const signinRows = facts.signins.length
+    ? facts.signins.slice(0, 12).map((e) => row([
+      `<b>${esc(e.name || 'someone')}</b>`,
+      `<span style="font-size:12px;color:#6b7280">${esc(shortDate(e.at, tz))}</span>`,
+      `<span style="font-size:12px;color:#6b7280">${esc(e.detail || '')}</span>`,
+    ])).join('')
+    : quiet('Nobody signed in over this window.');
+
+  const requestRows = requests
+    ? facts.requests.map((r) => row([
+      `<b>${esc(r.name || 'someone')}</b>`,
+      esc(r.ask || 'access'),
+      `<span style="font-size:12px;color:#6b7280">${esc(shortDate(r.at, tz))}</span>`,
+    ])).join('')
+    : quiet('No access request waiting.');
+
+  const mailRows = facts.mail.failures.length
+    ? facts.mail.failures.slice(0, 6).map((f) => row([
+      `<b>${esc(f.to || '—')}</b>`,
+      `<span style="font-size:12px">${esc(f.subject || '—')}</span>`,
+      `<span style="font-size:12px;color:#b42318">${esc(f.error || 'refused')}</span>`,
+    ])).join('')
+    : quiet('Every mail was accepted by the provider.');
+
+  const worstRows = facts.risk.worst.length
+    ? facts.risk.worst.map((w) => row([
+      `<b>${esc(w.customer)}</b>`,
+      esc(w.step),
+      `<b style="color:${(w.days ?? 0) < 0 ? '#b42318' : '#374151'}">${w.days === null ? '—' : w.days < 0 ? `${Math.abs(w.days)} days late` : `${w.days} days left`}</b>`,
+    ])).join('')
+    : quiet('Nothing late and nothing unassigned.');
+
+  const gapRows = gaps.length
+    ? gaps.map((g) => row([`<b>${esc(g.label)}</b>`, `${g.n}`, '<span style="font-size:12px;color:#6b7280">a record that cannot print correctly yet</span>'])).join('')
+    : quiet('No gaps in the data.');
+
+  const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:660px;margin:0 auto;background:#ffffff;border:1px solid #e3e6ea;border-radius:10px">
+    <tr><td style="padding:18px 22px;border-bottom:1px solid #eef0f3">
+      <span style="font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#6b7280;font-weight:700">${esc(firm)}</span>
+      <span style="font-size:12px;color:#9aa1ab"> &nbsp;·&nbsp; ${esc(today)} · admin</span>
+    </td></tr>
+    <tr><td style="padding:20px 22px 6px">
+      <h1 style="margin:0 0 6px;font-size:18px;line-height:1.3;color:#111827">System report</h1>
+      <p style="margin:0;font-size:13px;line-height:1.6;color:#4b5563">
+        ${decisions
+          ? `<b>${decisions}</b> thing${decisions === 1 ? '' : 's'} need${decisions === 1 ? 's' : ''} a decision: ${[
+            requests ? `${requests} access request${requests === 1 ? '' : 's'}` : '',
+            failed ? `${failed} failed mail${failed === 1 ? '' : 's'}` : '',
+            unassigned ? `${unassigned} step${unassigned === 1 ? '' : 's'} with nobody on ${unassigned === 1 ? 'it' : 'them'}` : '',
+            gaps.length ? `${gaps.length} gap${gaps.length === 1 ? '' : 's'} in the data` : '',
+          ].filter(Boolean).join(' · ')}.`
+          : 'Nothing needs a decision. Everything below is for the record.'}
+        ${facts.totals.people} people · ${facts.totals.orders} orders · ${facts.totals.customers} customers.
+      </p>
+    </td></tr>
+    <tr><td style="padding:6px 12px 4px">
+      <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
+        ${head('Sign-ins', 'who was in the app, and when')}
+        <tr>${th('Person')}${th('When')}${th('From')}</tr>
+        ${signinRows}
+
+        ${head('Waiting on you', 'access requests nobody has answered')}
+        <tr>${th('Person')}${th('Asked for')}${th('When')}</tr>
+        ${requestRows}
+
+        ${head('Mail', 'what the provider actually accepted')}
+        <tr>${th('To')}${th('Subject')}${th('Provider said')}</tr>
+        ${mailRows}
+
+        ${head('At risk', `${late} step${late === 1 ? '' : 's'} late · ${unassigned} unassigned`)}
+        <tr>${th('Customer')}${th('Step')}${th('Countdown')}</tr>
+        ${worstRows}
+
+        ${head('Gaps', 'records that will not print correctly')}
+        ${gapRows}
+
+        ${head('The last day', 'what moved')}
+        ${row([
+          `<b>${facts.volume.orders}</b> new order${facts.volume.orders === 1 ? '' : 's'}`,
+          `<b>${facts.volume.dispatches}</b> lorry load${facts.volume.dispatches === 1 ? '' : 's'}`,
+          `<b>${facts.volume.documents}</b> document${facts.volume.documents === 1 ? '' : 's'} sent`,
+        ])}
+        ${row([
+          `<b>${facts.mail.sent}</b> mail${facts.mail.sent === 1 ? '' : 's'} accepted`,
+          `<b>${facts.mail.failed}</b> refused`,
+          `<span style="font-size:12px;color:#6b7280">${esc(facts.mail.senders.length ? 'from ' + [...new Set(facts.mail.senders)].join(', ') : 'no sender recorded')}</span>`,
+        ])}
+      </table>
+    </td></tr>
+    <tr><td style="padding:14px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
+      <span style="font-size:12px;color:#6b7280">One report a day, to the people who run the workspace. Cloudflare plan usage and billing live in the Cloudflare dashboard — this mail only reports what the app itself can see.</span>
+    </td></tr>
+  </table>
+  </body></html>`;
+
+  const pad = (s: string, n: number) => (s.length >= n ? s.slice(0, n - 1) + '…' : s.padEnd(n));
+  const text = [
+    `System report — ${today}`,
+    decisions ? `${decisions} thing(s) to look at.` : 'Nothing needs a decision.',
+    '',
+    'SIGN-INS',
+    ...(facts.signins.length ? facts.signins.slice(0, 12).map((e) => `  ${pad(e.name || 'someone', 22)} ${shortDate(e.at, tz)}  ${e.detail || ''}`) : ['  nobody']),
+    '',
+    'WAITING ON YOU',
+    ...(requests ? facts.requests.map((r) => `  ${pad(r.name || 'someone', 22)} ${r.ask || 'access'}  ${shortDate(r.at, tz)}`) : ['  no access request waiting']),
+    '',
+    'MAIL',
+    `  ${facts.mail.sent} accepted, ${facts.mail.failed} refused`,
+    ...(facts.mail.failures.length ? facts.mail.failures.slice(0, 6).map((f) => `  ${pad(f.to || '—', 24)} ${f.error || 'refused'}`) : []),
+    '',
+    'AT RISK',
+    `  ${late} late, ${unassigned} unassigned`,
+    ...(facts.risk.worst.length ? facts.risk.worst.map((w) => `  ${pad(w.customer, 24)} ${pad(w.step, 20)} ${w.days === null ? '—' : w.days < 0 ? `${Math.abs(w.days)} days late` : `${w.days} days left`}`) : []),
+    '',
+    'GAPS',
+    ...(gaps.length ? gaps.map((g) => `  ${pad(g.label, 34)} ${g.n}`) : ['  none']),
+    '',
+    `The last day: ${facts.volume.orders} new orders, ${facts.volume.dispatches} lorry loads, ${facts.volume.documents} documents sent.`,
+    '',
+    `Open the CRM for the full list. Cloudflare plan usage and billing are in the Cloudflare dashboard.`,
+  ].join('\n');
+
+  return { subject, html, text, decisions };
 }

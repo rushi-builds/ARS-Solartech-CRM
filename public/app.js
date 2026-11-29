@@ -4579,10 +4579,51 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
   const mutedCount = recipients.filter((u) => mute.has(String(u.sub))).length;
   const activeNoEmail = (S.d.users || []).filter((u) => u.active && !u.email).length;
   const live = !!nfy.email && !!nfy.digest;
-  const fromAddr = nfy.fromEmail || 'noreply@arssolartech.co.in';
-  const alertAddr = nfy.alertFromEmail || 'alerts@arssolartech.co.in';
-  const replyAddr = nfy.replyTo || 'enquiry.arssolartech@gmail.com';
   const timeValue = (nfy.digestAt || '09:00');
+  const adminAt = nfy.adminReportAt || timeValue;
+  // The routing table: one purpose, one address. The hint under each name says
+  // what that stream actually is, so nobody has to guess which one the customer
+  // sees.
+  const routes = nfy.routes || {};
+  const routeRow = (key, label, hint) => {
+    const r = routes[key] || {};
+    return `<div class="mail-route">
+      <div class="mail-route-name"><b>${esc(label)}</b><span>${esc(hint)}</span></div>
+      <label class="field"><span>From</span>
+        <input data-route="${esc(key)}.from" value="${esc(r.from || '')}" placeholder="name@yourdomain"
+               spellcheck="false" autocomplete="off" ${dis} /></label>
+      <label class="field"><span>Reply-to</span>
+        <input data-route="${esc(key)}.replyTo" value="${esc(r.replyTo || '')}" placeholder="briefing default"
+               spellcheck="false" autocomplete="off" ${dis} /></label>
+    </div>`;
+  };
+  const routeRows = [
+    routeRow('briefing', 'Morning briefing', 'to everyone, every working morning'),
+    routeRow('alert', 'Stage alerts', 'when a step is late or due today'),
+    routeRow('admin', 'Admin report', 'the system mail, to owner and admin only'),
+    routeRow('accounts', 'Accounts mail', 'invoices and challans sent to a customer'),
+  ].join('');
+
+  // Notices: lines the admin writes once. They ride at the foot of the briefing
+  // on the days chosen, at most one a day — never a second envelope for one
+  // sentence.
+  const notices = Array.isArray(nfy.notices) ? nfy.notices : [];
+  const noticeRow = (n) => `<div class="mail-notice ${n.on ? '' : 'is-off'}">
+      <div class="mail-notice-text">${esc(n.text)}</div>
+      <div class="day-row">${[1, 2, 3, 4, 5, 6, 0].map((d) =>
+        `<button type="button" class="day-pill ${(n.days || []).includes(d) ? 'on' : 'off'}"
+                 data-act="notice-day" data-notice="${esc(n.id)}" data-day="${d}" ${dis}
+                 title="${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d]}"
+           >${'MTWTFSS'[d === 0 ? 6 : d - 1]}</button>`).join('')}</div>
+      <label class="switch small" title="${n.on ? 'In the briefing' : 'Saved, not sent'}">
+        <input type="checkbox" data-notice-on="${esc(n.id)}" ${n.on ? 'checked' : ''} ${dis} />
+        <span class="switch-track"><span class="switch-dot"></span></span></label>
+      <button type="button" class="icon-btn" data-act="notice-del" data-notice="${esc(n.id)}" ${dis}
+              aria-label="Delete this line">✕</button>
+    </div>`;
+  const noticeRows = notices.length
+    ? notices.map(noticeRow).join('')
+    : `<p class="sub-line" style="margin:0 0 4px">Nothing saved yet. A line you add here appears at the foot of the morning briefing on the days you tick — not as a separate mail.</p>`;
 
   return `
   <div class="card mail-card" style="margin-top:14px">
@@ -4670,6 +4711,16 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
             <span class="pill-ai">${mailOn && nfy.urgent ? 'AI Enabled' : 'Off'}</span>
           </div>
 
+          <div class="mail-feature">
+            <label class="switch small"><input type="checkbox" data-notify="adminReport" ${mailOn && nfy.adminReport ? 'checked' : ''} ${kidsDis} />
+              <span class="switch-track"><span class="switch-dot"></span></span></label>
+            <div class="feature-main">
+              <b>Admin Report</b>
+              <p>Sign-ins, access requests, refused mail, late steps and gaps — to owner and admin only.</p>
+            </div>
+            <span class="pill-time${mailOn && nfy.adminReport ? '' : ' is-off'}">${esc(adminAt)}</span>
+          </div>
+
           <label class="mail-feature">
             <label class="switch small"><input type="checkbox" data-notify="digestOnlyWithWork" ${mailOn && nfy.digestOnlyWithWork !== false ? 'checked' : ''} ${kidsDis} />
               <span class="switch-track"><span class="switch-dot"></span></span></label>
@@ -4753,11 +4804,59 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
       </div>
     </details>
 
-      <p class="mail-addr-note">
-        <span class="ok-tick">✓</span> Verified domain — briefing <b>${esc(fromAddr)}</b>,
-        alerts <b>${esc(alertAddr)}</b>, replies to <b>${esc(replyAddr)}</b>.
-        Every mail carries the Reply-To, so a reply never bounces.
-      </p>
+      <details class="mail-people">
+        <summary class="mail-people-head">
+          <span class="summary-chev" aria-hidden="true">${icon('chevron')}</span>
+          <div>
+            <b>Sending addresses</b>
+            <p class="sub-line" style="margin-top:3px">
+              Four kinds of mail, four senders. The domain of every address here must be verified
+              with the mail provider — Resend refuses the rest, and a refusal is reported here.
+            </p>
+          </div>
+          <span class="pill-time">${esc((routes.briefing || {}).from || 'not set')}</span>
+        </summary>
+        <div class="mail-people-body">
+          <div class="mail-routes">${routeRows}</div>
+          <div class="inline" style="margin-top:11px">
+            <button type="button" class="btn primary small" data-act="save-routes" ${dis}>Save addresses</button>
+            <span class="hint">A reply lands on the row's Reply-to; empty means the briefing's default.</span>
+          </div>
+        </div>
+      </details>
+
+      <details class="mail-people">
+        <summary class="mail-people-head">
+          <span class="summary-chev" aria-hidden="true">${icon('chevron')}</span>
+          <div>
+            <b>Notices &amp; light lines</b>
+            <p class="sub-line" style="margin-top:3px">
+              Up to one line a day, at the foot of the briefing: a reminder, a thank-you, a Friday note.
+              Rides inside a mail people already open — never a separate envelope.
+            </p>
+          </div>
+          <span class="pill-status ${notices.some((n) => n.on) ? 'on' : 'off'}">
+            <span class="dot"></span>${notices.filter((n) => n.on).length} on
+          </span>
+        </summary>
+        <div class="mail-people-body">
+          <div class="mail-notices">${noticeRows}</div>
+          <div class="inline" style="margin-top:8px;gap:8px">
+            <input data-notice-new maxlength="240" placeholder="One line for the team…"
+                   style="flex:1;min-width:180px" ${dis} />
+            <button type="button" class="btn ghost small" data-act="notice-add" ${dis}>Add line</button>
+          </div>
+          <label class="mail-feature" style="margin-top:12px">
+            <label class="switch small"><input type="checkbox" data-notify="noticeAuto" ${nfy.noticeAuto ? 'checked' : ''} ${kidsDis} />
+              <span class="switch-track"><span class="switch-dot"></span></span></label>
+            <div class="feature-main">
+              <b>A line from the app, on Fridays</b>
+              <p>Only on a Friday, only when you have not written one yourself.</p>
+            </div>
+            <span class="pill-time">Fridays</span>
+          </label>
+        </div>
+      </details>
 
     <div class="mail-foot">
       <button type="button" class="link-btn" data-act="mail-logs">View Dispatch Logs →</button>
@@ -5130,6 +5229,8 @@ function mailNotifyFromDom() {
     email: chk('email'),
     digest: chk('digest'),
     urgent: chk('urgent'),
+    adminReport: chk('adminReport'),
+    noticeAuto: chk('noticeAuto'),
     digestAt: val('digestAt', stored.digestAt || '09:00') || '09:00',
     mailLimit: chosen === 'custom'
       ? Math.max(1, Math.min(50, Number(val('mailLimitCustom')) || 3))
@@ -5151,7 +5252,7 @@ function mailNotifyFromDom() {
 }
 
 /** The switches that save the moment they are clicked, and what to say about it. */
-const MAIL_TOGGLES = ['email', 'digest', 'urgent', 'digestOnlyWithWork'];
+const MAIL_TOGGLES = ['email', 'digest', 'urgent', 'digestOnlyWithWork', 'adminReport', 'noticeAuto'];
 
 /**
  * The switches a master switch owns.
@@ -5163,7 +5264,7 @@ const MAIL_TOGGLES = ['email', 'digest', 'urgent', 'digestOnlyWithWork'];
  * with one exception in the other direction: turning every kind off turns the
  * system off, because that is what it now is.
  */
-const MAIL_CHILDREN = ['digest', 'urgent', 'digestOnlyWithWork'];
+const MAIL_CHILDREN = ['digest', 'urgent', 'digestOnlyWithWork', 'adminReport'];
 
 /** Paint the switches from a value, before the request lands. */
 function paintMailSwitches(on) {
@@ -5281,6 +5382,40 @@ async function saveMailToggle(key, on) {
     render();
     toast(e.message || 'That switch could not be saved', 'err');
   }
+}
+
+/**
+ * Save one part of the mail settings on its own.
+ *
+ * The card saves switches the moment they move; the address table and the
+ * notices list are text, so they save on one button or one click. Both go
+ * through the same PUT as everything else, because a half-saved notify block is
+ * how a workspace ends up sending from an address nobody chose.
+ */
+async function saveNotifyExtra(patch, message = 'Saved') {
+  if (!S.d || !S.d.settings) return;
+  const notify = { ...mailNotifyFromDom(), ...patch };
+  try {
+    const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
+    apply(res);
+    render();
+    if (message) toast(message, 'ok');
+  } catch (e) {
+    toast(e.message || 'That could not be saved', 'err');
+    try { apply(await api('/api/bootstrap')); render(); } catch {}
+  }
+}
+
+/** The address table as it is in the inputs right now. */
+function routesFromDom() {
+  const out = {};
+  for (const el of $$('[data-route]')) {
+    const [stream, field] = String(el.dataset.route).split('.');
+    if (!stream || !field) continue;
+    if (!out[stream]) out[stream] = { from: '', replyTo: '' };
+    out[stream][field] = String(el.value || '').trim();
+  }
+  return out;
 }
 
 /**
@@ -9298,6 +9433,47 @@ const ACTIONS = {
   // A report is already laid out for paper; "download" is the browser's own
   // print-to-PDF, which keeps the logo and the type exactly as drawn.
   'report-print': () => window.print(),
+
+  'save-routes': async (el) => {
+    const routes = routesFromDom();
+    const before = (S.d.settings.notify.routes || {});
+    // A typo in a sender is an address that never leaves; say so before saving
+    // rather than learning it from a bounce.
+    const bad = Object.entries(routes).filter(([, r]) => r.from && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r.from));
+    if (bad.length) { toast(`"${bad[0][1].from}" is not an address`, 'err'); return; }
+    if (JSON.stringify(before) === JSON.stringify({ ...before, ...routes })) { toast('Nothing changed', 'ok'); return; }
+    await saveNotifyExtra({ routes: { ...before, ...routes } }, 'Sending addresses saved');
+  },
+
+  'notice-add': async (el) => {
+    const input = $('[data-notice-new]');
+    const text = String((input && input.value) || '').replace(/\s+/g, ' ').trim();
+    if (!text) { if (input) input.focus(); return; }
+    const list = (S.d.settings.notify.notices || []).slice();
+    if (list.length >= 12) { toast('Twelve lines is the limit — delete one first', 'warn'); return; }
+    list.push({ id: 'n' + Math.random().toString(36).slice(2, 10), text: text.slice(0, 240), days: [1, 2, 3, 4, 5, 6], on: true });
+    await saveNotifyExtra({ notices: list }, 'Line added to the briefing');
+  },
+
+  'notice-del': async (el) => {
+    const id = el.dataset.notice;
+    const list = (S.d.settings.notify.notices || []).filter((n) => n.id !== id);
+    await saveNotifyExtra({ notices: list }, 'Line removed');
+  },
+
+  'notice-day': async (el) => {
+    const id = el.dataset.notice;
+    const day = Number(el.dataset.day);
+    const list = (S.d.settings.notify.notices || []).map((n) => {
+      if (n.id !== id) return n;
+      const days = new Set(n.days || []);
+      if (days.has(day)) days.delete(day); else days.add(day);
+      return { ...n, days: [...days].sort((a, b) => a - b) };
+    });
+    const target = list.find((n) => n.id === id);
+    if (target && !target.days.length) { toast('Pick at least one day, or switch the line off', 'warn'); return; }
+    await saveNotifyExtra({ notices: list }, 'Days updated');
+  },
   // The sheet on screen and the file the customer opens are drawn by two
   // renderers, so the download on a document is the server's own PDF rather than
   // the browser's print of the screen: one artefact, the one that was mailed.
@@ -9632,7 +9808,13 @@ const ACTIONS = {
   },
 
   'mail-save': async () => {
-    const notify = mailNotifyFromDom();
+    // The panel's own Save is the wide door: it takes the switches, the
+    // schedule and anything typed in the address table that has not been saved
+    // by its own button yet, in one write.
+    const typedRoutes = $$('[data-route]').length ? routesFromDom() : null;
+    const notify = typedRoutes
+      ? { ...mailNotifyFromDom(), routes: { ...(S.d.settings.notify.routes || {}), ...typedRoutes } }
+      : mailNotifyFromDom();
     try {
       const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
       apply(res); render();
@@ -10562,6 +10744,12 @@ document.addEventListener('change', (ev) => {
   const notifyKey = t.getAttribute && t.getAttribute('data-notify');
   if (notifyKey && MAIL_TOGGLES.includes(notifyKey) && t.type === 'checkbox' && !t.disabled) {
     saveMailToggle(notifyKey, !!t.checked);
+  }
+  if (t.getAttribute && t.getAttribute('data-notice-on')) {
+    const id = t.getAttribute('data-notice-on');
+    const list = ((S.d.settings.notify.notices) || []).map((n) => (n.id === id ? { ...n, on: !!t.checked } : n));
+    saveNotifyExtra({ notices: list }, t.checked ? 'Line is back in the briefing' : 'Line saved but not sent');
+    return;
   }
   if (t.getAttribute && t.getAttribute('data-notify') === 'email') {
     paintMailStatus(t.checked);
