@@ -372,7 +372,7 @@ Speed is a matter of four lines of configuration, not of the key:
 | --- | --- | --- |
 | `AI_BASE_URL` | any OpenAI-compatible endpoint | `https://api.groq.com/openai/v1` |
 | `AI_MODEL` | the model a real question goes to | `openai/gpt-oss-120b` |
-| `AI_MODEL_FAST` | the model a greeting goes to | `llama-3.1-8b-instant` |
+| `AI_MODEL_FAST` | the model a greeting goes to | `openai/gpt-oss-20b` |
 | `AI_FALLBACK_MODEL` | tried only when those fail | `openai/gpt-oss-20b` |
 
 Plus `OPENAI_API_KEY` (or `wrangler secret put OPENAI_API_KEY`). In local

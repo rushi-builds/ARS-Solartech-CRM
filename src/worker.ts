@@ -4749,7 +4749,7 @@ app.post('/api/ai/chat', async (c) => {
    * a deployment on a provider that does not know it simply fails over to the
    * primary below instead of being stuck with this one.
    */
-  const instant = String((c.env as any).AI_MODEL_FAST || 'llama-3.1-8b-instant');
+  const instant = String((c.env as any).AI_MODEL_FAST || 'openai/gpt-oss-20b');
 
   /**
    * The system prompt, short and long.

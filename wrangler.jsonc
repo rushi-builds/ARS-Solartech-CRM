@@ -18,7 +18,7 @@
     // A greeting does not need a model that reasons. This one answers in a few
     // hundred milliseconds, which is the difference between the assistant being
     // used and the assistant being waited for.
-    "AI_MODEL_FAST": "llama-3.1-8b-instant",
+    "AI_MODEL_FAST": "openai/gpt-oss-20b",
     "AI_FALLBACK_MODEL": "openai/gpt-oss-20b"
   },
   "assets": {
