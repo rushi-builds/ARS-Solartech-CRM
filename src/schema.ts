@@ -387,6 +387,36 @@ export const ALTERS: string[] = [
     n INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (sub, day)
   )`,
+  // How far the event sweep has read the audit log, one row per stream.
+  //
+  // The audit log is already the record of everything that happens, so event
+  // mail reads it rather than growing a second outbox that could drift from it.
+  // The cursor is what stops a fresh deployment from mailing a week of history,
+  // and it is only advanced past events that were handled — a send that failed
+  // is retried on the next tick instead of being skipped.
+  `CREATE TABLE IF NOT EXISTS mail_cursor (
+    key TEXT PRIMARY KEY,
+    value INTEGER NOT NULL DEFAULT 0,
+    at TEXT
+  )`,
+  // The lines the briefing has already carried, so a notice does not come back
+  // every Monday. One row per day per line; the reader takes the last month.
+  `CREATE TABLE IF NOT EXISTS notice_used (
+    day TEXT NOT NULL,
+    sig TEXT NOT NULL,
+    text TEXT,
+    PRIMARY KEY (day, sig)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_notice_used_day ON notice_used(day DESC)`,
+  // Wording the assistant produced, kept so the same fact is not sent to the
+  // model twice: a briefing line is written once per person per day, and a
+  // retry of the same morning reuses it instead of paying for it again.
+  `CREATE TABLE IF NOT EXISTS ai_cache (
+    key TEXT PRIMARY KEY,
+    text TEXT NOT NULL,
+    model TEXT,
+    at TEXT NOT NULL
+  )`,
   // A heart on a profile card: one row per (viewer, profile) pair, so the count
   // is honest without a counter column that could drift, and taking the like
   // back is a delete rather than a second number to keep in step. Deliberately
@@ -509,7 +539,7 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 18;
+export const SCHEMA_VERSION = 19;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

@@ -258,3 +258,32 @@ CREATE TABLE IF NOT EXISTS doc_links (
 );
 
 CREATE INDEX IF NOT EXISTS idx_doc_links_doc ON doc_links(doc_kind, doc_id);
+
+-- How far the event sweep has read the audit log, one row per stream.
+-- Event mail reads the audit log rather than keeping a second outbox, so this
+-- cursor is what stops a fresh deployment mailing a week of history, and it is
+-- only advanced past events that were handled.
+CREATE TABLE IF NOT EXISTS mail_cursor (
+  key   TEXT PRIMARY KEY,
+  value INTEGER NOT NULL DEFAULT 0,
+  at    TEXT
+);
+
+-- The lines the briefing has already carried, so a notice does not come back
+-- every Monday. One row per day per line.
+CREATE TABLE IF NOT EXISTS notice_used (
+  day  TEXT NOT NULL,
+  sig  TEXT NOT NULL,
+  text TEXT,
+  PRIMARY KEY (day, sig)
+);
+
+CREATE INDEX IF NOT EXISTS idx_notice_used_day ON notice_used(day DESC);
+
+-- Wording the assistant produced, so the same fact is not paid for twice.
+CREATE TABLE IF NOT EXISTS ai_cache (
+  key   TEXT PRIMARY KEY,
+  text  TEXT NOT NULL,
+  model TEXT,
+  at    TEXT NOT NULL
+);

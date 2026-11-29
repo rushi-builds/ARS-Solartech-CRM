@@ -26,7 +26,31 @@ import {
   validEmail,
   verifyPassword,
 } from './auth';
-import { buildAdminReport, buildDigest, buildUrgentMail, type AdminFacts } from './mail';
+import {
+  buildAdminReport,
+  buildDigest,
+  buildEventMail,
+  buildUrgentMail,
+  type AdminFacts,
+  type EventItem,
+} from './mail';
+import {
+  SALES_MAX_PER_DAY,
+  SALES_MAX_RECIPIENTS,
+  SALES_WINDOW_MINUTES,
+  TURN_MAX_PER_DAY,
+  bucketKey,
+  securityFactOf,
+  securityMailKey,
+  securityRecipients,
+  securityRoundupKey,
+  salesMailKey,
+  shortHash,
+  turnIsWorthMailing,
+  turnMailKey,
+  type SecurityFact,
+} from './events';
+import { aiFocus, aiNoticeIdeas, aiReady, checkLine, type AiEnv } from './wording';
 import { buildDelta, revisionValue, newestSeq } from './delta';
 import {
   ACCESS_ACTIONS,
@@ -43,6 +67,7 @@ import {
   digestIsDue,
   adminReportIsDue,
   noticeFor,
+  noticeSignature,
   ACCESS_VERSION,
   withAccessVersion,
   planOrder,
@@ -404,6 +429,11 @@ function loginBlocked(keys: string[]): number {
   return wait;
 }
 
+function loginFailCount(key: string): number {
+  const rec = LOGIN_FAILS.get(key);
+  return rec ? rec.n : 0;
+}
+
 function noteLoginFail(keys: string[]) {
   const now = Date.now();
   if (LOGIN_FAILS.size > 5000) LOGIN_FAILS.clear();       // keep memory bounded
@@ -440,6 +470,18 @@ app.post('/api/auth/login', async (c) => {
   const ok = row ? await verifyPassword(password, row.pass_hash) : false;
   if (!row || !ok) {
     noteLoginFail(throttleKeys);
+    // A wrong password is usually somebody mistyping, and mailing the admin
+    // about every typo is how a warning becomes noise. Three in five minutes on
+    // an account that exists is a different thing, and the blocked case is
+    // different again — those two are written to the audit log, where the event
+    // sweep picks them up and mails the admin once a day about it.
+    const n = loginFailCount('email:' + email);
+    if (row && (n === 3 || n === LOGIN_MAX_FAILS)) {
+      await logEvent(c.env.DB, { sub: row.sub, name: row.name }, 'session', row.sub, 'signin_fail',
+        n === LOGIN_MAX_FAILS
+          ? `Sign-in blocked for ${email} after ${n} wrong passwords in five minutes · ${describeAgent(c.req.header('user-agent') || null)}${ip && ip !== 'local' ? ' · ' + ip : ''}`
+          : `${n} wrong passwords for ${email} in five minutes · ${describeAgent(c.req.header('user-agent') || null)}${ip && ip !== 'local' ? ' · ' + ip : ''}`);
+    }
     return c.json({ error: 'bad_credentials', message: 'Wrong email or password' }, 401);
   }
   clearLoginFails(throttleKeys);
@@ -1819,6 +1861,27 @@ function companyWarnings(raw: any): string[] {
   return out;
 }
 
+/**
+ * Whether two stored values are the same thing.
+ *
+ * `JSON.stringify` is not a comparison: it is order-sensitive, and a settings
+ * object that has been through the database and back can hold the same keys in
+ * a different order. That made every save look like a permission change, which
+ * turned a security warning into a receipt.
+ */
+function sameJson(a: unknown, b: unknown): boolean {
+  const canon = (v: any): any => {
+    if (Array.isArray(v)) return v.map(canon);
+    if (v && typeof v === 'object') {
+      const out: Record<string, any> = {};
+      for (const k of Object.keys(v).sort()) out[k] = canon(v[k]);
+      return out;
+    }
+    return v === undefined ? null : v;
+  };
+  return JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+}
+
 function sanitizeSettings(raw: any): Settings {
   const d = raw?.dur || {};
   const off = Array.isArray(raw?.off) ? raw.off.map(Number).filter((n: number) => Number.isInteger(n) && n >= 0 && n <= 6) : DEFAULT_SETTINGS.off;
@@ -1913,6 +1976,23 @@ function sanitizeSettings(raw: any): Settings {
         : '',
       notices: sanitizeNotices(raw?.notify?.notices),
       noticeAuto: !!raw?.notify?.noticeAuto,
+      // Absent means on, for the same reason the admin report is: these only
+      // ever fire for something that actually happened, and a workspace saved
+      // before the field existed should not silently lose its warnings.
+      adminInstant: raw?.notify?.adminInstant === undefined
+        ? DEFAULT_SETTINGS.notify.adminInstant
+        : !!raw.notify.adminInstant,
+      salesMail: raw?.notify?.salesMail === undefined
+        ? DEFAULT_SETTINGS.notify.salesMail
+        : !!raw.notify.salesMail,
+      turnMail: raw?.notify?.turnMail === undefined
+        ? DEFAULT_SETTINGS.notify.turnMail
+        : !!raw.notify.turnMail,
+      // Wording is a preference, not a fact: off means the same mail, plainly
+      // written, and it must be switchable without redeploying anything.
+      aiWording: raw?.notify?.aiWording === undefined
+        ? DEFAULT_SETTINGS.notify.aiWording
+        : !!raw.notify.aiWording,
       fromName: String(raw?.notify?.fromName || DEFAULT_SETTINGS.notify.fromName).trim().slice(0, 80),
       fromEmail: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(raw?.notify?.fromEmail || ''))
         ? String(raw.notify.fromEmail).trim().toLowerCase().slice(0, 120)
@@ -2174,6 +2254,17 @@ app.put('/api/settings', async (c) => {
   await saveSettings(c.env.DB, s, u.sub);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'settings', '1', 'update',
     `Design ${s.dur.des}d, approval ${s.dur.apr}d, procurement ${s.dur.pro}d, capacity ${s.cap} MT/day`);
+  // Who may do what is not a planning number. A change to the permission matrix
+  // gets its own audit row, because it is the one settings save that can hand
+  // somebody the power to delete an order — and it is what the security mail
+  // reads. Only an actual change is written, so the ordinary weekly tweak of a
+  // lead time stays one row.
+  const matrixMoved = ['access', 'accessPeople', 'accessDept', 'accessCustom']
+    .filter((k) => !sameJson((before as unknown as Record<string, unknown>)[k], (s as unknown as Record<string, unknown>)[k]));
+  if (matrixMoved.length) {
+    await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'access', null, 'access-changed',
+      `Permission matrix updated by ${u.name || u.email || 'an admin'} (${matrixMoved.join(', ')})`);
+  }
 
   /* The planning numbers are not a row: they are the arithmetic every order is
    * read through. Saving them changes each order's planned dates, its RAG and
@@ -3057,7 +3148,17 @@ async function logMail(
  * a daily summary is understood to be a summary. Both share one reputation,
  * because the domain is the unit the receiving mail server scores.
  */
-type MailKind = 'digest' | 'alert' | 'reset' | 'admin' | 'accounts';
+/**
+ * Every kind of mail the Worker can send, named by what it is for.
+ *
+ * The kind decides two things and nothing else: which address it goes out from
+ * (`senderFor`) and where a reply lands (`replyAddress`). `security` is grouped
+ * with the admin stream because it is mail about running the system, and a
+ * warning about a guessed password should come from the same place as the
+ * report that would have mentioned it. `sales` and `turn` are event mail and
+ * belong with alerts.
+ */
+type MailKind = 'digest' | 'alert' | 'reset' | 'admin' | 'accounts' | 'security' | 'sales' | 'turn';
 
 const DEFAULT_REPLY_TO = 'enquiry.arssolartech@gmail.com';
 
@@ -3070,8 +3171,21 @@ const DEFAULT_REPLY_TO = 'enquiry.arssolartech@gmail.com';
  * wins, then the Worker secret, then the company enquiry inbox: something a
  * human actually reads, in that order, on every single send.
  */
+/**
+ * Which row of the sending table a kind of mail belongs to.
+ *
+ * Kept as one function so the From address and the reply path can never
+ * disagree about where a mail came from: both ask this.
+ */
+function streamFor(kind: MailKind): 'briefing' | 'alert' | 'admin' | 'accounts' {
+  if (kind === 'digest' || kind === 'reset') return 'briefing';
+  if (kind === 'admin' || kind === 'security') return 'admin';
+  if (kind === 'accounts') return 'accounts';
+  return 'alert';
+}
+
 function replyAddress(env: Env, settings: Settings, kind: MailKind = 'digest'): string {
-  const stream = kind === 'digest' || kind === 'reset' ? 'briefing' : kind;
+  const stream = streamFor(kind);
   const route = (settings.notify.routes || {} as any)[stream] || {};
   return addr(route.replyTo) || addr(settings.notify.replyTo) || addr(env.REPLY_TO) || DEFAULT_REPLY_TO;
 }
@@ -3087,9 +3201,7 @@ function replyAddress(env: Env, settings: Settings, kind: MailKind = 'digest'): 
 function senderFor(env: Env, settings: Settings, kind: MailKind): { name: string; email: string } {
   const n = settings.notify;
   const base = String(n.fromName || 'ARS Solartech').trim() || 'ARS Solartech';
-  // `digest` and `reset` are both the briefing stream: one is the morning mail,
-  // the other is the code people recognise it by.
-  const stream = kind === 'digest' || kind === 'reset' ? 'briefing' : kind;
+  const stream = streamFor(kind);
   const route = (n.routes || {} as any)[stream] || {};
   const pick = (want: string, ...rest: string[]) => addr(want) || rest.map(addr).find(Boolean) || '';
   if (kind === 'digest' || kind === 'reset') {
@@ -3098,7 +3210,7 @@ function senderFor(env: Env, settings: Settings, kind: MailKind): { name: string
       email: pick(route.from, n.fromEmail || '', env.NOTIFY_FROM || '', DEFAULT_SETTINGS.notify.fromEmail),
     };
   }
-  if (kind === 'admin') {
+  if (kind === 'admin' || kind === 'security') {
     return {
       name: `${base} Admin`,
       email: pick(route.from, DEFAULT_SETTINGS.notify.routes.admin.from),
@@ -3268,6 +3380,47 @@ async function sendMail(
  * clock in the workspace timezone has reached the configured hour, so the same
  * deploy works in any timezone.
  */
+/** The lines the briefing has carried lately, so one does not come back weekly. */
+async function recentNoticeLines(db: D1Database, today: string, days = 30): Promise<string[]> {
+  const from = new Date(Date.parse(today + 'T00:00:00Z') - days * 86400000).toISOString().slice(0, 10);
+  const { results } = await db
+    .prepare('SELECT DISTINCT text FROM notice_used WHERE day >= ? AND day < ? ORDER BY day DESC LIMIT 200')
+    .bind(from, today)
+    .all<{ text: string }>();
+  return (results || []).map((r) => String(r.text || '')).filter(Boolean);
+}
+
+async function recordNotice(db: D1Database, day: string, text: string): Promise<void> {
+  if (!text) return;
+  await db
+    .prepare('INSERT INTO notice_used (day, sig, text) VALUES (?, ?, ?) ON CONFLICT(day, sig) DO NOTHING')
+    .bind(day, noticeSignature(text).slice(0, 200), text.slice(0, 400))
+    .run();
+}
+
+/**
+ * Run the assistant once per fact, ever.
+ *
+ * A briefing line is written per person per day, and the cron retries. Without
+ * a cache a provider that is having a bad morning turns one morning's mail into
+ * a hundred calls; with it, the second tick pays nothing and the mail goes out
+ * with the wording the first tick already had checked.
+ */
+async function aiCacheGet(db: D1Database, key: string): Promise<string | null> {
+  const row = await db.prepare('SELECT text FROM ai_cache WHERE key = ?').bind(key).first<{ text: string }>();
+  return row?.text ? String(row.text) : null;
+}
+
+async function aiCachePut(db: D1Database, key: string, text: string, model?: string): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO ai_cache (key, text, model, at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET text = excluded.text, model = excluded.model, at = excluded.at`,
+    )
+    .bind(key, text.slice(0, 600), model || null, new Date().toISOString())
+    .run();
+}
+
 async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {}) {
   const [settings, orders, stages, dispatches, users] = await Promise.all([
     getSettings(db),
@@ -3298,7 +3451,11 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
   // skipped here and in the alert loop, so "off" means off on both channels
   // rather than off for the summary and still on for the 6am slip.
   // The line today's briefing carries, if the admin wrote one for this weekday.
-  const notice = noticeFor(settings, weekday, today);
+  // Lines used in the last month are passed in and skipped while a fresh one
+  // exists: the same Friday line every week is how a light touch becomes noise.
+  const recentNotices = await recentNoticeLines(db, today);
+  const notice = noticeFor(settings, weekday, today, recentNotices);
+  let noticeRecorded = false;
   const active = users.filter((u) => u.active && u.email && !mailSilent(settings, u));
 
   // People are counted, not just skipped, so the log can say why a briefing
@@ -3308,6 +3465,9 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
   for (const u of active) {
     let payload = buildDigest(u, enriched, settings, users, today, { notice });
     if (!payload) continue;
+    // Their first briefing is written as one, and that flag has to survive the
+    // rebuild below or the mail loses the sentence that explains itself.
+    let isFirst = false;
     // A mail that opens with "nothing on you" teaches people to stop opening
     // it. Only people with something to read get one, unless the operator
     // turned that off. Forced runs ignore it - a test should always deliver.
@@ -3332,7 +3492,40 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
       // Their one silent-morning mail is written as a first briefing, so it does
       // not read like the "nothing on you" mail the rule exists to prevent.
       out.firsts++;
+      isFirst = true;
       payload = buildDigest(u, enriched, settings, users, today, { first: true, notice }) || payload;
+    }
+
+    // The opening line. Facts are the ones the mail already carries; the
+    // assistant is only allowed to say them better. A line that does not match
+    // the facts is thrown away by `checkLine` and the plain sentence stands, so
+    // the mail is complete whether or not a model answered.
+    if (settings.notify.aiWording && payload.focus && aiReady(env)) {
+      const facts = payload.focus.facts;
+      const cacheKey = `focus:${u.sub}:${today}:${shortHash(facts.join('|'))}`;
+      let text = await aiCacheGet(db, cacheKey).catch(() => null);
+      if (!text) {
+        const got = await aiFocus(env as AiEnv, {
+          facts,
+          fallback: payload.focus.fallback,
+          name: (u.name || u.email || '').split(/[\s@]/)[0],
+        });
+        if (got.by === 'ai') {
+          text = got.text;
+          await aiCachePut(db, cacheKey, text, env.AI_MODEL || '').catch(() => {});
+        }
+      }
+      // The line is printed either way. The fallback is not a degraded mode, it
+      // is the sentence the rules wrote — so switching the assistant off changes
+      // the wording of one line and nothing else about the mail.
+      payload = buildDigest(u, enriched, settings, users, today, {
+        first: isFirst, notice, focus: text || payload.focus.fallback,
+      }) || payload;
+    } else if (payload.focus) {
+      // No assistant, by choice or for lack of a key: the same line, plainly.
+      payload = buildDigest(u, enriched, settings, users, today, {
+        first: isFirst, notice, focus: payload.focus.fallback,
+      }) || payload;
     }
     if (!opts.force) {
       // Claim first, then send. With force the operator is explicitly asking for
@@ -3348,8 +3541,15 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
       sub: u.sub, day: today, kind: 'digest', to: payload.to,
       subject: payload.subject, status: r.status, error: r.error,
     });
-    if (r.status === 'sent') out.sent++;
-    else out.failed++;
+    if (r.status === 'sent') {
+      out.sent++;
+      // Remembered once, for the whole day: the picker then knows not to choose
+      // this line again for a month, whoever else is on today's list.
+      if (notice && !noticeRecorded) {
+        noticeRecorded = true;
+        await recordNotice(db, today, notice).catch(() => {});
+      }
+    } else out.failed++;
     out.results.push({ sub: u.sub, to: payload.to, status: r.status, error: r.error, subject: payload.subject, ...payload.summary });
   }
   out.quiet = quiet.length;
@@ -3502,6 +3702,491 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
 
   return { today, orders: enriched.length, raised: raised.length, delivered, urgentMail: urgentSent, alerts: raised.slice(0, 40) };
 }
+
+// ---------------------------------------------------------------- event mail
+/**
+ * The sweep that turns "something happened" into one mail to the right person.
+ *
+ * Three rules decide everything here, and they are the same three everywhere:
+ *
+ *   1. **One fact, one mail.** Every send claims a row keyed by the fact, so a
+ *      five-minute cron, an overlapping cron and a manual run cannot post the
+ *      same thing twice. A claim is permanent; a failed send stays claimable.
+ *   2. **Volume is decided here, not by whoever is typing.** Security warnings
+ *      always go out (a ceiling on mail must never silence a warning); normal
+ *      ones ride an hourly round-up; sales is batched into half hours and twice
+ *      a day; a "this is your step" mail is at most three a day per person.
+ *   3. **Nothing historical.** The first run after a deploy records where the
+ *      audit log had got to and mails nothing, because a new deployment
+ *      announcing last week's events is the worst possible first impression.
+ *
+ * The source of truth is the audit log the app already writes. A separate
+ * outbox was considered and rejected: it would be a second record of what
+ * happened, and the two would drift.
+ */
+
+async function cursorOf(db: D1Database, key: string): Promise<{ value: number; known: boolean }> {
+  const row = await db.prepare('SELECT value FROM mail_cursor WHERE key = ?').bind(key).first<{ value: number }>();
+  if (!row) return { value: 0, known: false };
+  return { value: Number(row.value) || 0, known: true };
+}
+
+async function setCursor(db: D1Database, key: string, value: number): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO mail_cursor (key, value, at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at`,
+    )
+    .bind(key, Math.max(0, Math.round(value)), new Date().toISOString())
+    .run();
+}
+
+/** How many mails of one family this person has already had today. */
+async function mailCountByPrefix(db: D1Database, sub: string, day: string, prefix: string): Promise<number> {
+  const row = await db
+    .prepare('SELECT COUNT(*) AS n FROM mail_log WHERE sub = ? AND day = ? AND kind LIKE ?')
+    .bind(sub, day, prefix.replace(/[%_]/g, '') + '%')
+    .first<{ n: number }>();
+  return Number(row?.n) || 0;
+}
+
+/** Claim, send, record. The one path every event mail takes. */
+async function sendEventMail(
+  env: Env,
+  settings: Settings,
+  user: { sub: string; email: string | null; name?: string | null },
+  payload: { to: string; subject: string; html: string; text: string },
+  claimKind: string,
+  kind: MailKind,
+  day: string,
+): Promise<'sent' | 'failed' | 'claimed' | 'ceiling'> {
+  if (!user.email || user.email !== payload.to) return 'failed';
+  // The ceiling is a promise about envelopes arriving, so it is read here too —
+  // except for security, which is checked by its own caller.
+  if (kind !== 'security' && settings.notify.mailLimit > 0) {
+    const used = await mailCountToday(env.DB, user.sub, day);
+    if (used >= settings.notify.mailLimit) return 'ceiling';
+  }
+  const claimed = await claimMail(env.DB, { sub: user.sub, day, kind: claimKind, to: payload.to });
+  if (!claimed) return 'claimed';
+  const r = await sendMail(env, settings, payload as any, `${claimKind}:${day}`, undefined, {
+    sub: user.sub, kind, day,
+  });
+  await logMail(env.DB, {
+    sub: user.sub, day, kind: claimKind, to: payload.to,
+    subject: payload.subject, status: r.status, error: r.error,
+  });
+  return r.status === 'sent' ? 'sent' : 'failed';
+}
+
+type EventSweepResult = {
+  today: string;
+  security: number;
+  sales: number;
+  turn: number;
+  sent: number;
+  failed: number;
+  capped: number;
+  seeded: string[];
+  skipped: string;
+};
+
+/**
+ * Reads the audit log and mails what cannot wait.
+ *
+ * `force` is the manual "run it now" button in Settings: it ignores the email
+ * master switch so an operator can test the plumbing, but it still honours the
+ * claim rules and the caps — a test button that posts four copies of the same
+ * alert would be worse than no test button.
+ */
+async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean } = {}): Promise<EventSweepResult> {
+  const settings = await getSettings(db);
+  const zone = settings.notify.tz || 'Asia/Kolkata';
+  const { date: today, hour } = zonedNow(zone);
+  const out: EventSweepResult = {
+    today, security: 0, sales: 0, turn: 0, sent: 0, failed: 0, capped: 0, seeded: [], skipped: '',
+  };
+  if (!settings.notify.email && !opts.force) {
+    out.skipped = 'email channel is off';
+    return out;
+  }
+  const users = await listUsers(db);
+  const bySub = new Map(users.filter((u) => u.active && u.email).map((u) => [String(u.sub), u]));
+  const muted = new Set((settings.notify.mailMute || []).map(String));
+
+  /**
+   * The newest audit row, read once.
+   *
+   * A stream that is switched off still moves its cursor to here. Without that,
+   * two weeks of quiet would be mailed the moment somebody turned the switch
+   * back on — the one behaviour that makes an operator leave a switch off for
+   * good. "Off" has to mean "from now on", never "from where I left off".
+   */
+  const topRow = await db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM events').first<{ id: number }>();
+  const topId = Number(topRow?.id) || 0;
+
+  // ── security ────────────────────────────────────────────────────────
+  if (!settings.notify.adminInstant) {
+    await setCursor(db, 'security', topId);
+  } else {
+    const cur = await cursorOf(db, 'security');
+    const { results } = await db
+      .prepare(
+        `SELECT id, at, actor_sub, actor_name, entity, entity_id, action, detail
+           FROM events
+          WHERE id > ? AND entity IN ('user', 'session', 'access', 'settings')
+          ORDER BY id LIMIT 200`,
+      )
+      .bind(cur.value)
+      .all<any>();
+    const rows = results || [];
+    if (!cur.known) {
+      // First run: learn where the log is, mail nothing. A deployment that
+      // announces a week of old events is a deployment nobody trusts again.
+      const top = rows.length ? Number(rows[rows.length - 1].id) || 0 : cur.value;
+      await setCursor(db, 'security', top);
+      out.seeded.push('security');
+    } else {
+      const roundup = new Map<string, { user: User; facts: SecurityFact[] }>();
+      const failedBefore = out.failed;
+      let lastOk = cur.value;
+      for (const row of rows) {
+        const fact = securityFactOf(row);
+        // An audit row that is not a security fact is ordinary work: skip it
+        // and keep the cursor moving, or one uninteresting row would block the
+        // stream for ever.
+        if (!fact) { lastOk = Number(row.id) || lastOk; continue; }
+        const recipients = securityRecipients(users, settings.notify.mailMute || [], fact.severity, row.actor_sub);
+        if (!recipients.length) { lastOk = Number(row.id) || lastOk; continue; }
+        for (const r of recipients) {
+          const user = bySub.get(r.sub);
+          if (!user) continue;
+          // A busy day can produce a dozen real warnings. The first four go out
+          // one by one — they are the ones that matter — and the rest are
+          // collected into an hourly round-up so the mailbox stays readable.
+          const highToday = fact.severity === 'high'
+            ? await mailCountByPrefix(db, r.sub, today, 'evt:sec:')
+            : 0;
+          if (fact.severity === 'high' && highToday < 4) {
+            const payload = buildEventMail(user, settings, {
+              kind: 'security',
+              label: 'Security',
+              // Never reworded by the assistant: a warning is read fastest in the
+              // words the person who wrote the rule chose.
+              subject: `${fact.label} — ${fact.about}`,
+              title: fact.label,
+              // The audit line first: it is the one that names the account, the
+              // role, or what was changed. `about` says who did it.
+              items: [{ head: fact.detail, sub: fact.about }],
+              note: 'This goes to the owner and the admin only. Nothing in the CRM was changed by this mail.',
+              foot: 'Activity has the full trail.',
+            });
+            if (!payload) continue;
+            const status = await sendEventMail(env, settings, user, payload, securityMailKey(r.sub, today, fact), 'security', today);
+            if (status === 'sent') { out.security++; out.sent++; } 
+            else if (status === 'failed') { out.failed++; break; }
+          } else {
+            const key = securityRoundupKey(r.sub, today, hour);
+            const slot = roundup.get(key) || { user, facts: [] };
+            slot.facts.push(fact);
+            roundup.set(key, slot);
+          }
+        }
+        lastOk = Number(row.id) || lastOk;
+      }
+      for (const [key, slot] of roundup) {
+        const title = slot.facts.length === 1
+          ? slot.facts[0].label
+          : `${slot.facts.length} system notices`;
+        const payload = buildEventMail(slot.user, settings, {
+          kind: 'security',
+          label: 'Security',
+          subject: title,
+          title,
+          items: slot.facts.slice(0, 8).map((f) => ({ head: `${f.label}: ${f.detail}`, sub: f.about })),
+          note: 'Collected for the last hour, so a busy afternoon is one mail instead of twenty.',
+          foot: 'Activity has the full trail.',
+        });
+        if (!payload) continue;
+        const status = await sendEventMail(env, settings, slot.user, payload, key, 'security', today);
+        if (status === 'sent') { out.security++; out.sent++; }
+        else if (status === 'failed') out.failed++;
+      }
+      // Only advance past what was handled. A provider outage leaves the cursor
+      // where it was, so the next tick retries the warning instead of swallowing
+      // it — the failed claim is already re-claimable.
+      if (out.failed === failedBefore) await setCursor(db, 'security', lastOk);
+    }
+  }
+
+  // ── sales: a new order ──────────────────────────────────────────────
+  if (!settings.notify.salesMail) {
+    await setCursor(db, 'sales', topId);
+  } else {
+    const cur = await cursorOf(db, 'sales');
+    const { results } = await db
+      .prepare(
+        `SELECT id, at, actor_sub, actor_name, entity_id FROM events
+          WHERE id > ? AND entity = 'order' AND action = 'create'
+          ORDER BY id LIMIT 100`,
+      )
+      .bind(cur.value)
+      .all<any>();
+    const rows = results || [];
+    if (!cur.known) {
+      await setCursor(db, 'sales', rows.length ? Number(rows[rows.length - 1].id) || 0 : cur.value);
+      out.seeded.push('sales');
+    } else {
+      const ids = [...new Set(rows.map((r) => String(r.entity_id || '')).filter(Boolean))];
+      const orders = ids.length
+        ? (await db
+            .prepare(`SELECT * FROM orders WHERE id IN (${ids.map(() => '?').join(',')})`)
+            .bind(...ids)
+            .all<any>()).results || []
+        : [];
+      const failedBefore = out.failed;
+      const orderById = new Map(orders.map((o: any) => [String(o.id), o]));
+      // One mail per person per half hour: five orders entered in one sitting
+      // are one fact about a good morning, not five separate announcements.
+      const batches = new Map<string, { user: User; orders: any[] }>();
+      for (const row of rows) {
+        const order = orderById.get(String(row.entity_id || ''));
+        if (!order || String(order.status) !== 'open') continue;
+        for (const user of salesRecipients(order, users, row.actor_sub || order.created_by)) {
+          if (!bySub.has(String(user.sub)) || muted.has(String(user.sub))) continue;
+          const key = salesMailKey(String(user.sub), today, String(row.at || new Date().toISOString()));
+          const slot = batches.get(key) || { user, orders: [] };
+          if (!slot.orders.some((o) => o.id === order.id)) slot.orders.push(order);
+          batches.set(key, slot);
+        }
+      }
+      for (const [key, slot] of batches) {
+        const already = await mailCountByPrefix(env.DB, String(slot.user.sub), today, 'evt:sales:');
+        if (already >= SALES_MAX_PER_DAY) { out.capped++; continue; }
+        const one = slot.orders.length === 1 ? slot.orders[0] : null;
+        const payload = buildEventMail(slot.user, settings, {
+          kind: 'sales',
+          label: 'New order',
+          subject: one
+            ? `New order: ${one.customer || one.id}`
+            : `${slot.orders.length} new orders`,
+          title: one ? `${one.customer || 'New order'} is in` : `${slot.orders.length} new orders came in`,
+          items: slot.orders.slice(0, 8).map((o) => ({
+            head: `${o.customer || o.id}${o.project ? ' — ' + o.project : ''}`,
+            sub: salesOrderLine(o),
+          })),
+          note: 'Hand the order over when the confirmation is in — the plant plans from that date, not from the PO.',
+          foot: 'It is on your Orders screen.',
+        });
+        if (!payload) continue;
+        const status = await sendEventMail(env, settings, slot.user, payload, key, 'sales', today);
+        if (status === 'sent') { out.sales++; out.sent++; }
+        else if (status === 'failed') out.failed++;
+        else if (status === 'ceiling') out.capped++;
+      }
+      if (out.failed === failedBefore) {
+        await setCursor(db, 'sales', rows.length ? Number(rows[rows.length - 1].id) || cur.value : cur.value);
+      }
+    }
+  }
+
+  // ── turn: a step became somebody's ──────────────────────────────────
+  if (!settings.notify.turnMail) {
+    await setCursor(db, 'turn', topId);
+  } else {
+    const cur = await cursorOf(db, 'turn');
+    const { results } = await db
+      .prepare(
+        `SELECT id, at, actor_sub, entity_id, action FROM events
+          WHERE id > ? AND entity = 'order' AND action IN ('assign', 'stage_done', 'approved', 'stage_reopen', 'dept_person')
+          ORDER BY id LIMIT 120`,
+      )
+      .bind(cur.value)
+      .all<any>();
+    const rows = results || [];
+    if (!cur.known) {
+      await setCursor(db, 'turn', rows.length ? Number(rows[rows.length - 1].id) || 0 : cur.value);
+      out.seeded.push('turn');
+    } else {
+      const failedBefore = out.failed;
+      const ids = [...new Set(rows.map((r) => String(r.entity_id || '')).filter(Boolean))];
+      if (ids.length) {
+        const [orders, stages, dispatches] = await Promise.all([
+          listOrderRows(db), listStageRows(db), listDispatchRows(db),
+        ]);
+        const roster = await deptRoster(db);
+        const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today).filter((o) => ids.includes(o.id));
+        for (const o of enriched) {
+          if (o.status !== 'open' || o.live.rag === 'CLOSED') continue;
+          const meta = STAGE_META.find((m) => m.actual === o.live.stage) ||
+            STAGE_META.find((m) => sameDept(m.dept, o.live.dept) && !(o.a as any)[m.key]);
+          const stageKey = meta?.key;
+          if (!stageKey) continue;
+          // Only a step with days left. A step that is late or due today has its
+          // own alert; two envelopes about one fact on one morning is exactly
+          // what this system is built to avoid.
+          if (!turnIsWorthMailing(o.live.daysLeft)) continue;
+          const sub = o.asg?.[stageKey]?.sub;
+          const user = sub ? bySub.get(String(sub)) : null;
+          if (!user) continue;
+          // The person who moved the step is not told about their own action...
+          const actor = rows.find((r) => String(r.entity_id || '') === o.id)?.actor_sub;
+          if (actor && String(actor) === String(user.sub)) continue;
+          const used = await mailCountByPrefix(env.DB, String(user.sub), today, 'evt:turn:');
+          if (used >= TURN_MAX_PER_DAY) { out.capped++; continue; }
+          const late = o.live.stageDue ? o.live.stageDue : '';
+          const days = o.live.daysLeft as number;
+          const payload = buildEventMail(user, settings, {
+            kind: 'turn',
+            label: 'Your turn',
+            subject: `${meta?.label || o.live.stage}: ${o.customer || o.id}`,
+            title: `${meta?.label || o.live.stage} is yours`,
+            items: [{
+              head: `${o.customer || o.id}${o.project ? ' — ' + o.project : ''}`,
+              sub: `${o.id} · ${days} day${days === 1 ? '' : 's'} left${late ? ` · due ${late}` : ''}`,
+            }],
+            note: 'The next step cannot start until this one is done. The briefing will keep it in front of you.',
+            foot: 'Mark it done on the order.',
+          });
+          if (!payload) continue;
+          const status = await sendEventMail(env, settings, user, payload, turnMailKey(String(user.sub), today, o.id, stageKey), 'turn', today);
+          if (status === 'sent') { out.turn++; out.sent++; }
+          else if (status === 'failed') out.failed++;
+          else if (status === 'ceiling') out.capped++;
+        }
+      }
+      // Only advance past events an honest attempt was made at. A provider
+      // outage leaves the cursor where it was, so the next tick retries.
+      if (out.failed === failedBefore) {
+        await setCursor(db, 'turn', rows.length ? Number(rows[rows.length - 1].id) || cur.value : cur.value);
+      }
+    }
+  }
+
+  return out;
+}
+
+/** The one-line facts of an order, for a new-order mail. */
+function salesOrderLine(o: any): string {
+  const bits: string[] = [String(o.id || '')];
+  if (Number(o.kwp) > 0) bits.push(`${Number(o.kwp)} kWp`);
+  if (Number(o.mt) > 0) bits.push(`${Number(o.mt)} MT`);
+  if (o.due_date) bits.push(`due ${o.due_date}`);
+  if (o.conf_date) bits.push(`confirmed ${o.conf_date}`);
+  return bits.filter(Boolean).join(' · ');
+}
+
+/**
+ * Who hears that an order arrived.
+ *
+ * The order's own sales owner first — one person who knows the customer. If
+ * nobody owns it, the head of Sales; if there is no head, Sales itself, capped:
+ * nine envelopes for one order is how the ninth person stops reading.
+ */
+function salesRecipients(order: any, users: User[], excludeSub?: string | null): User[] {
+  const active = users.filter((u) => u.active && u.email);
+  const not = (u: User) => String(u.sub) !== String(excludeSub || '');
+  const owner = String(order.sales_owner || '').trim().toLowerCase();
+  const named = owner
+    ? active.filter((u) => not(u) && (
+        String(u.name || '').trim().toLowerCase() === owner ||
+        String(u.email || '').toLowerCase() === owner ||
+        String(u.email || '').toLowerCase().split('@')[0] === owner
+      ))
+    : [];
+  if (named.length) return named.slice(0, SALES_MAX_RECIPIENTS);
+  const sales = active.filter((u) => not(u) && foldDept(String(u.dept || '')) === foldDept('Sales'));
+  const heads = sales.filter((u) => u.dept_admin || ['owner', 'admin', 'manager'].includes(String(u.role)));
+  return (heads.length ? heads : sales).slice(0, SALES_MAX_RECIPIENTS);
+}
+
+/**
+ * Run the event sweep by hand.
+ *
+ * Settings → Mail gets a button for this because the alternative is waiting for
+ * something to go wrong at nine in the morning to find out whether the warning
+ * path works. It reports what it decided, not just what it sent, so an operator
+ * can see "first run, nothing historical" instead of a silent zero.
+ */
+/**
+ * One message from the office, to everybody (or one department).
+ *
+ * The admin's own channel, and deliberately a separate route from the briefing:
+ * a person writing to the team is not a scheduled job, and the two must not share
+ * a claim or a counter. Three properties matter more than the feature:
+ *
+ *   · **not a repeat machine** — the claim key is a hash of the sender, the
+ *     subject, the message and the day, so pressing Send twice, or the browser
+ *     retrying, produces one envelope per person, not two;
+ *   · **not a way around a mute** — somebody who switched mail off does not get
+ *     it, because "off" has to mean off everywhere;
+ *   · **not silent when mail is paused** — with the master switch off this refuses
+ *     and says so, rather than reporting a send that never left.
+ */
+app.post('/api/mail/broadcast', async (c) => {
+  const denied = guard(c, 'settings');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const subject = String(str(body?.subject, 120) || '').trim().slice(0, 110) || 'A message from the office';
+  const message = String(body?.message ?? '').replace(/\r/g, '').trim().slice(0, 1500);
+  if (message.length < 5) {
+    return c.json({ error: 'bad_request', message: 'Write the message first — a subject alone is not a message.' }, 400);
+  }
+  const dept = String(str(body?.dept, 60) || '').trim();
+  const settings = await getSettings(c.env.DB);
+  if (!settings.notify.email) {
+    return c.json({ error: 'mail_off', message: 'Mail is paused. Switch the system on before sending to the team.' }, 400);
+  }
+  const users = await listUsers(c.env.DB);
+  const muted = new Set((settings.notify.mailMute || []).map(String));
+  const targets = users.filter((u) => u.active && u.email && !muted.has(String(u.sub)) &&
+    (!dept || foldDept(String(u.dept || '')) === foldDept(dept)));
+  if (!targets.length) {
+    return c.json({ error: 'nobody', message: dept ? `Nobody in ${dept} has an address that takes mail.` : 'Nobody has an address that takes mail.' }, 400);
+  }
+  const { date: today } = zonedNow(settings.notify.tz || 'Asia/Kolkata');
+  const id = shortHash(`${me.sub}|${dept}|${subject}|${message}|${today}`);
+  const out = { sent: 0, failed: 0, skipped: 0, people: targets.length, today };
+  for (const u of targets) {
+    const payload = buildEventMail(u, settings, {
+      kind: 'message',
+      label: 'From the office',
+      subject,
+      title: subject,
+      items: [],
+      note: message,
+      // Who wrote it, so a message carries the same accountability as any other
+      // mail that leaves the building.
+      foot: `Sent by ${me.name || me.email || 'an admin'} from Settings.`,
+    });
+    if (!payload) continue;
+    const claimKind = `bc:${id}`;
+    const claimed = await claimMail(c.env.DB, { sub: u.sub, day: today, kind: claimKind, to: payload.to });
+    if (!claimed) { out.skipped += 1; continue; }
+    const r = await sendMail(c.env, settings, payload, `bc:${id}:${u.sub}`, undefined, {
+      sub: u.sub, kind: 'admin', day: today,
+    });
+    await logMail(c.env.DB, {
+      sub: u.sub, day: today, kind: claimKind, to: payload.to,
+      subject: payload.subject, status: r.status, error: r.error,
+    });
+    if (r.status === 'sent') out.sent += 1; else out.failed += 1;
+  }
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'notify', null, 'broadcast',
+    `Message to ${dept || 'everyone'}: ${subject.slice(0, 60)} — ${out.sent} sent, ${out.failed} failed`);
+  return c.json({ ok: true, ...out, ...await receipt(c) });
+});
+
+app.post('/api/mail/events/run', async (c) => {
+  const denied = guard(c, 'settings');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const result = await runEventSweep(c.env, c.env.DB, { force: true });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'notify', null, 'event_sweep',
+    `${result.security} security, ${result.sales} new-order, ${result.turn} hand-off mail(s) — ${result.failed} failed`);
+  return c.json({ ok: true, ...result, ...await receipt(c) });
+});
 
 app.post('/api/alerts/run', async (c) => {
   const denied = guard(c, 'settings');
@@ -4112,6 +4797,37 @@ app.post('/api/ai/chat', async (c) => {
     }
     return c.json({ error: 'ai_failed', message: String((e as Error)?.message || e) }, 502);
   }
+});
+
+/**
+ * A few notice lines to choose from, from a theme the admin types.
+ *
+ * Suggestions only: this endpoint saves nothing. The picked line goes through
+ * the ordinary notices save, which is validated like any other — so the model
+ * can propose, but it cannot write to the team's mail on its own.
+ */
+app.post('/api/ai/notices', async (c) => {
+  const denied = guard(c, 'settings');
+  if (denied) return denied;
+  const body = await jsonBody(c).catch(() => ({} as any));
+  // `str()` returns undefined for a missing field, and `.trim()` on undefined is
+  // a 500 where the person deserves a sentence telling them what to type.
+  const theme = String(str(body?.theme, 80) || '').trim();
+  if (!theme) {
+    return c.json({ error: 'bad_request', message: 'Give a theme first — for example "lunch", "Diwali" or "safety".' }, 400);
+  }
+  const settings = await getSettings(c.env.DB);
+  const configured = aiReady(c.env);
+  if (!configured) {
+    // Not an error the operator can fix by trying again: say what is missing.
+    return c.json({ ok: true, configured: false, ideas: [] });
+  }
+  const ideas = await aiNoticeIdeas(c.env as AiEnv, {
+    theme,
+    existing: (settings.notify.notices || []).map((n) => n.text),
+    count: 3,
+  });
+  return c.json({ ok: true, configured: true, ideas });
 });
 
 // ---------------------------------------------------------------- ai act
@@ -5806,6 +6522,15 @@ export default {
 
           const sweep = await runAlertSweep(env, env.DB);
           console.log('alert sweep', JSON.stringify({ cron: event.cron, ...sweep, alerts: undefined }));
+
+          // Event mail rides the same tick: a security fact or a new order is
+          // mailed within five minutes, and the claim rules make a repeated tick
+          // harmless. It is skipped entirely when the master switch is off, so a
+          // paused workspace writes nothing to the audit log it does not need.
+          if (settings.notify.email) {
+            const events = await runEventSweep(env, env.DB);
+            console.log('event mail', JSON.stringify({ cron: event.cron, ...events }));
+          }
 
           if (due && settings.notify.digest) {
             const digest = await runDigest(env, env.DB);

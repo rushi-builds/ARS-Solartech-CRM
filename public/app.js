@@ -4471,6 +4471,27 @@ function saveViewModal() {
   });
 }
 
+/**
+ * The three lines the assistant offered, as buttons.
+ *
+ * A separate dialog rather than radio buttons inside the first one: the answer
+ * to "suggest" is content, and content needs room to be read. Each button is
+ * the line itself, so choosing is one tap on the words you liked.
+ */
+function openNoticeIdeas(ideas) {
+  modal({
+    title: 'Pick a line',
+    sub: 'Added as a notice. It rides at the foot of the briefing on the days you tick.',
+    plain: true,
+    body: `<div class="notice-ideas">
+      ${ideas.map((t) => `<button type="button" class="notice-idea" data-act="notice-idea" data-text="${esc(t)}">${esc(t)}</button>`).join('')}
+    </div>
+    <div class="form-actions">
+      <button type="button" class="btn ghost" data-modal-close>Cancel</button>
+    </div>`,
+  });
+}
+
 function viewChips() {
   const list = savedViews();
   if (!list.length) return '';
@@ -4810,6 +4831,41 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
             <span class="pill-time${mailOn ? '' : ' is-off'}">${mailOn && nfy.digestOnlyWithWork !== false ? 'Quiet' : 'Everyone'}</span>
           </label>
 
+          <div class="mail-feat-head">
+            <b>Event mail</b>
+            <span>The facts that cannot wait for tomorrow</span>
+          </div>
+
+          <div class="mail-feature">
+            <label class="switch small"><input type="checkbox" data-notify="adminInstant" ${mailOn && nfy.adminInstant !== false ? 'checked' : ''} ${kidsDis} />
+              <span class="switch-track"><span class="switch-dot"></span></span></label>
+            <div class="feature-main">
+              <b>Security &amp; user incidents</b>
+              <p>An account created, a role or password changed, repeated wrong passwords — to owner and admin, the moment it happens.</p>
+            </div>
+            <span class="pill-time${mailOn && nfy.adminInstant !== false ? '' : ' is-off'}">Instant</span>
+          </div>
+
+          <div class="mail-feature">
+            <label class="switch small"><input type="checkbox" data-notify="salesMail" ${mailOn && nfy.salesMail !== false ? 'checked' : ''} ${kidsDis} />
+              <span class="switch-track"><span class="switch-dot"></span></span></label>
+            <div class="feature-main">
+              <b>New orders to Sales</b>
+              <p>Whoever owns the order hears first. Five entered in one sitting are one mail, not five.</p>
+            </div>
+            <span class="pill-time${mailOn && nfy.salesMail !== false ? '' : ' is-off'}">Half hour</span>
+          </div>
+
+          <div class="mail-feature">
+            <label class="switch small"><input type="checkbox" data-notify="turnMail" ${mailOn && nfy.turnMail !== false ? 'checked' : ''} ${kidsDis} />
+              <span class="switch-track"><span class="switch-dot"></span></span></label>
+            <div class="feature-main">
+              <b>“This step is yours now”</b>
+              <p>When a step becomes one person's turn that person hears, and nobody else does.</p>
+            </div>
+            <span class="pill-time${mailOn && nfy.turnMail !== false ? '' : ' is-off'}">One person</span>
+          </div>
+
         </div>
       </section>
 
@@ -4924,7 +4980,17 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
             <input data-notice-new maxlength="240" placeholder="One line for the team…"
                    style="flex:1;min-width:180px" ${dis} />
             <button type="button" class="btn ghost small" data-act="notice-add" ${dis}>Add line</button>
+            <button type="button" class="btn ghost small" data-act="notice-suggest" ${dis} title="Ask the assistant for a few options">Suggest</button>
           </div>
+          <label class="mail-feature" style="margin-top:10px">
+            <label class="switch small"><input type="checkbox" data-notify="aiWording" ${nfy.aiWording !== false ? 'checked' : ''} ${kidsDis} />
+              <span class="switch-track"><span class="switch-dot"></span></span></label>
+            <div class="feature-main">
+              <b>Assistant wording</b>
+              <p>The opening line of the briefing and the suggestion button. It may reword a line; it never supplies a date, an amount or a name.</p>
+            </div>
+            <span class="pill-time${nfy.aiWording !== false ? '' : ' is-off'}">${nfy.aiWording !== false ? 'Words only' : 'Off'}</span>
+          </label>
           <label class="mail-feature" style="margin-top:12px">
             <label class="switch small"><input type="checkbox" data-notify="noticeAuto" ${nfy.noticeAuto ? 'checked' : ''} ${kidsDis} />
               <span class="switch-track"><span class="switch-dot"></span></span></label>
@@ -4937,8 +5003,41 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
         </div>
       </details>
 
+      <details class="mail-people">
+        <summary class="mail-people-head">
+          <span class="summary-chev" aria-hidden="true">${icon('chevron')}</span>
+          <div>
+            <b>Message everyone</b>
+            <p class="sub-line" style="margin-top:3px">
+              One mail from the admin address to the whole team, or to one department.
+              Somebody who switched mail off does not get it.
+            </p>
+          </div>
+          <span class="pill-time">Admin</span>
+        </summary>
+        <div class="mail-people-body">
+          <div class="inline" style="gap:8px;margin-bottom:8px">
+            <select data-bc-dept ${dis} style="min-width:170px" aria-label="Who to send to">
+              <option value="">Everyone</option>
+              ${accessDepts().map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
+            </select>
+            <input data-bc-subject maxlength="110" placeholder="Subject (optional)" style="flex:1;min-width:180px" ${dis} />
+          </div>
+          <textarea data-bc-message rows="3" maxlength="1500" ${dis}
+                    placeholder="What do you want the team to know? One or two sentences is usually enough."
+                    style="width:100%;resize:vertical"></textarea>
+          <div class="inline" style="margin-top:9px">
+            <button type="button" class="btn primary small" data-act="mail-broadcast" ${dis}>Send message</button>
+            <span class="hint">Goes to everyone with an address, once. The same message is never sent twice in a day.</span>
+          </div>
+        </div>
+      </details>
+
     <div class="mail-foot">
-      <button type="button" class="link-btn" data-act="mail-logs">View Dispatch Logs →</button>
+      <div class="inline" style="gap:12px">
+        <button type="button" class="link-btn" data-act="mail-logs">View Dispatch Logs →</button>
+        <button type="button" class="link-btn" data-act="mail-events-run" title="Check the security, new-order and hand-off mail right now">Run event mail now</button>
+      </div>
       <div class="inline" style="gap:8px">
         <button type="button" class="btn ghost small" data-act="mail-preview">Preview Mail</button>
         <button type="button" class="btn ghost small" data-act="mail-test" ${dis}>Send Test</button>
@@ -5293,9 +5392,11 @@ function mailNotifyFromDom() {
     const el = $(`[data-notify="${k}"]`);
     return el && el.value !== undefined ? String(el.value).trim() : (fallback || '');
   };
-  const chk = (k) => {
+  const chk = (k, absentOn = false) => {
     const el = $(`[data-notify="${k}"]`);
-    return el ? !!el.checked : !!stored[k];
+    if (el) return !!el.checked;
+    if (stored[k] === undefined || stored[k] === null) return absentOn;
+    return !!stored[k];
   };
   const chosen = val('mailLimit', String(stored.mailLimit ?? 3));
   const people = document.querySelectorAll('[data-mail-person]');
@@ -5310,6 +5411,12 @@ function mailNotifyFromDom() {
     urgent: chk('urgent'),
     adminReport: chk('adminReport'),
     noticeAuto: chk('noticeAuto'),
+    // Absent means on, exactly as the server reads it: a card opened before this
+    // build must not save the new switches off by omission.
+    adminInstant: chk('adminInstant', true),
+    salesMail: chk('salesMail', true),
+    turnMail: chk('turnMail', true),
+    aiWording: chk('aiWording', true),
     digestAt: val('digestAt', stored.digestAt || '09:00') || '09:00',
     mailLimit: chosen === 'custom'
       ? Math.max(1, Math.min(50, Number(val('mailLimitCustom')) || 3))
@@ -5331,7 +5438,10 @@ function mailNotifyFromDom() {
 }
 
 /** The switches that save the moment they are clicked, and what to say about it. */
-const MAIL_TOGGLES = ['email', 'digest', 'urgent', 'digestOnlyWithWork', 'adminReport', 'noticeAuto'];
+const MAIL_TOGGLES = [
+  'email', 'digest', 'urgent', 'digestOnlyWithWork', 'adminReport', 'noticeAuto',
+  'adminInstant', 'salesMail', 'turnMail', 'aiWording',
+];
 
 /**
  * The switches a master switch owns.
@@ -5343,7 +5453,7 @@ const MAIL_TOGGLES = ['email', 'digest', 'urgent', 'digestOnlyWithWork', 'adminR
  * with one exception in the other direction: turning every kind off turns the
  * system off, because that is what it now is.
  */
-const MAIL_CHILDREN = ['digest', 'urgent', 'digestOnlyWithWork', 'adminReport'];
+const MAIL_CHILDREN = ['digest', 'urgent', 'digestOnlyWithWork', 'adminReport', 'adminInstant', 'salesMail', 'turnMail'];
 
 /** Paint the switches from a value, before the request lands. */
 function paintMailSwitches(on) {
@@ -9522,6 +9632,94 @@ const ACTIONS = {
     if (bad.length) { toast(`"${bad[0][1].from}" is not an address`, 'err'); return; }
     if (JSON.stringify(before) === JSON.stringify({ ...before, ...routes })) { toast('Nothing changed', 'ok'); return; }
     await saveNotifyExtra({ routes: { ...before, ...routes } }, 'Sending addresses saved');
+  },
+
+  /**
+   * Ask the assistant for a few lines to choose from.
+   *
+   * Deliberately two dialogs and never one click: the model proposes, the person
+   * picks, and only the picked line is saved. Nothing the assistant writes can
+   * reach the team's inbox without somebody reading it first.
+   */
+  /**
+   * The admin writing to the team.
+   *
+   * A confirmation step, because this is the one control on the card that puts a
+   * mail in every inbox at once: the dialog names the audience and the number of
+   * people before anything is sent.
+   */
+  'mail-broadcast': async () => {
+    const deptEl = $('[data-bc-dept]');
+    const subjectEl = $('[data-bc-subject]');
+    const msgEl = $('[data-bc-message]');
+    const dept = String((deptEl && deptEl.value) || '').trim();
+    const subject = String((subjectEl && subjectEl.value) || '').trim();
+    const message = String((msgEl && msgEl.value) || '').trim();
+    if (message.length < 5) { if (msgEl) msgEl.focus(); toast('Write the message first', 'warn'); return; }
+    const people = (S.d.users || []).filter((u) => u.active && u.email &&
+      (!dept || foldDeptUi(u.dept) === foldDeptUi(dept))).length;
+    modal({
+      title: dept ? `Send to ${dept}?` : 'Send to everyone?',
+      sub: `${people} ${people === 1 ? 'person' : 'people'} will get this from the admin address. It cannot be unsent.`,
+      body: `<div class="bc-preview">
+        <b>${esc(subject || 'A message from the office')}</b>
+        <p>${esc(message)}</p>
+      </div>`,
+      submit: 'Send it',
+      submitClass: 'primary',
+      centerTitle: false,
+      async onSubmit() {
+        const res = await api('/api/mail/broadcast', 'POST', { dept, subject, message });
+        closeModal();
+        if (subjectEl) subjectEl.value = '';
+        if (msgEl) msgEl.value = '';
+        toast(`${res.sent} sent${res.skipped ? ` · ${res.skipped} already had it` : ''}${res.failed ? ` · ${res.failed} failed` : ''}`, res.failed ? 'warn' : 'ok', 'Message');
+      },
+    });
+  },
+
+  'notice-suggest': async () => {
+    modal({
+      title: 'Suggest a line',
+      sub: 'Give a theme. The assistant writes a few options; you pick one. Nothing is saved until you do.',
+      body: field('Theme', 'theme', '', 'text', 'required maxlength="60" placeholder="lunch, Diwali, safety, Friday"'),
+      submit: 'Suggest lines',
+      async onSubmit(data) {
+        const theme = String(data.theme || '').trim();
+        if (!theme) throw new Error('Give a theme first');
+        const res = await api('/api/ai/notices', 'POST', { theme });
+        if (!res.configured) throw new Error('The assistant is not switched on — add OPENAI_API_KEY to the Worker secrets.');
+        const ideas = res.ideas || [];
+        if (!ideas.length) throw new Error('Nothing usable came back. Try a different theme.');
+        openNoticeIdeas(ideas);
+      },
+    });
+  },
+
+  'notice-idea': async (el) => {
+    const text = String(el.dataset.text || '').trim();
+    if (!text) return;
+    const list = (S.d.settings.notify.notices || []).slice();
+    if (list.length >= 12) { toast('Twelve lines is the limit — delete one first', 'warn'); return; }
+    list.push({ id: 'n' + Math.random().toString(36).slice(2, 10), text: text.slice(0, 240), days: [1, 2, 3, 4, 5, 6], on: true });
+    closeModal();
+    await saveNotifyExtra({ notices: list }, 'Line added to the briefing');
+  },
+
+  /**
+   * The manual run. Reports what it decided rather than what it sent, so a first
+   * run reads "started from now" instead of a silent zero.
+   */
+  'mail-events-run': async () => {
+    const res = await api('/api/mail/events/run', 'POST', {});
+    const bits = [];
+    if (res.security) bits.push(`${res.security} security`);
+    if (res.sales) bits.push(`${res.sales} new order`);
+    if (res.turn) bits.push(`${res.turn} hand-off`);
+    let msg = bits.length ? `Sent ${bits.join(' · ')}` : 'Nothing new to send';
+    if (res.seeded && res.seeded.length) msg = 'Started from now — nothing historical is mailed';
+    if (res.capped) msg += ` · ${res.capped} held back by the limit`;
+    toast(msg, bits.length ? 'ok' : '', 'Event mail');
   },
 
   'notice-add': async (el) => {
