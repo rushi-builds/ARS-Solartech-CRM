@@ -399,6 +399,53 @@ export const ALTERS: string[] = [
     PRIMARY KEY (from_sub, to_sub)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_user_likes_to ON user_likes(to_sub)`,
+  // ── documents that leave the building ──────────────────────────────
+  // The pencil marks on a printed document. One row per sheet, a JSON object of
+  // the lines somebody typed over. Deliberately not columns: what a document may
+  // edit is a list in code (DOC_FIELDS), and a column added there would be a
+  // schema change every time the office wants one more line.
+  `CREATE TABLE IF NOT EXISTS doc_edits (
+    doc_kind TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    fields TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT,
+    updated_by TEXT,
+    updated_by_name TEXT,
+    PRIMARY KEY (doc_kind, doc_id)
+  )`,
+  // Every send, successful or not. A mail that failed has to be visible as a
+  // failure, with the provider's reason, or the office believes it went.
+  `CREATE TABLE IF NOT EXISTS doc_sends (
+    id TEXT PRIMARY KEY,
+    doc_kind TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    doc_no TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    to_addr TEXT,
+    status TEXT NOT NULL,
+    error TEXT,
+    link_id TEXT,
+    sent_at TEXT NOT NULL,
+    by_sub TEXT,
+    by_name TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_doc_sends_doc ON doc_sends(doc_kind, doc_id, sent_at DESC)`,
+  // A share link is a capability: the token itself is never stored, only its
+  // hash, so a copy of the database cannot be turned into working links.
+  `CREATE TABLE IF NOT EXISTS doc_links (
+    id TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    doc_kind TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    doc_no TEXT NOT NULL,
+    expires_at TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    created_by_name TEXT,
+    views INTEGER NOT NULL DEFAULT 0,
+    last_view_at TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_doc_links_doc ON doc_links(doc_kind, doc_id)`,
 ];
 /**
  * `ALTERS` holds two different kinds of statement, and the repair has to treat
@@ -444,6 +491,8 @@ const REVISION_TABLES = [
   'access_requests', 'notifications', 'events', 'alerts', 'order_notes', 'order_tags',
   // These reach the snapshot or a screen, so a change must wake the tabs:
   'customers', 'attachments', 'saved_views', 'notification_reads',
+  // A send is shown on the invoice it belongs to, so it must wake the poll.
+  'doc_sends',
 ] as const;
 
 /**
@@ -460,7 +509,7 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 17;
+export const SCHEMA_VERSION = 18;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

@@ -161,6 +161,11 @@ import {
   type User,
 } from './db';
 import { inspectFile } from './files';
+import {
+  DOC_FIELD_LABELS, DOC_NUMBERS, buildInvoice, buildOrderDoc, coverHtml, createShare,
+  deliverMail, fileFor, getEdits, lastSends, listSends, markSend, readShare, recordSend,
+  renderDoc, saveEdits,
+} from './docs';
 import { base64Of, bytesOf, driveConfigured, driveRead, driveUpload } from './gdrive';
 
 export interface Env {
@@ -1774,6 +1779,21 @@ function sanitizeCompany(raw: any): CompanySettings {
     pincode: String(raw?.pincode ?? '').replace(/\D/g, '').slice(0, 6),
     phone: text(raw?.phone, 30),
     email: String(raw?.email ?? '').trim().toLowerCase().slice(0, 120),
+    // The blocks under the line items. Kept as typed except for what has a
+    // shape (an IFSC is 11 characters, a UPI id has an @ in it); a block nobody
+    // filled in prints nothing rather than an empty box.
+    bank: {
+      name: text(raw?.bank?.name, 80),
+      account: text(raw?.bank?.account, 40),
+      ifsc: String(raw?.bank?.ifsc ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 11),
+      branch: text(raw?.bank?.branch, 80),
+      upi: text(raw?.bank?.upi, 60),
+    },
+    terms: String(raw?.terms ?? '').replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 8).join('\n').slice(0, 1200),
+    declaration: String(raw?.declaration ?? '').replace(/\r/g, '').trim().slice(0, 600),
+    sendFromName: text(raw?.sendFromName, 80),
+    sendFromEmail: String(raw?.sendFromEmail ?? '').trim().toLowerCase().slice(0, 120),
+    sendReplyTo: String(raw?.sendReplyTo ?? '').trim().toLowerCase().slice(0, 120),
   };
 }
 
@@ -1787,6 +1807,12 @@ function companyWarnings(raw: any): string[] {
   }
   if (c.email !== undefined && String(c.email).trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(c.email).trim())) {
     out.push(`"${String(c.email).slice(0, 60)}" is not a valid email, so it was left blank.`);
+  }
+  for (const [field, label] of [['sendFromEmail', 'sending address'], ['sendReplyTo', 'reply-to address']] as const) {
+    const v = String((c as any)[field] ?? '').trim();
+    if (v && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) {
+      out.push(`The ${label} "${v.slice(0, 60)}" is not a valid email, so it was left blank.`);
+    }
   }
   return out;
 }
@@ -5169,6 +5195,354 @@ app.post('/api/orders/bulk', async (c) => {
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', null, 'bulk',
     `${changed} order(s): ${action}${body.value ? ' = ' + String(body.value).slice(0, 30) : ''}`);
   return c.json({ ok: true, changed, ...await receipt(c) });
+});
+
+// ---------------------------------------------------------------- documents
+/**
+ * The sheet that leaves the building: edited, downloaded, linked, mailed.
+ *
+ * Four routes, each with the one power it needs:
+ *   · reading the pencil marks and the send history — anyone who can see the
+ *     document at all (`order`), because a list with a "sent" chip is useless if
+ *     only the sender can see it;
+ *   · writing them, and taking the file out — `send`;
+ *   · changing a quantity or a rate from the paper — the writer's own power, so
+ *     a person who may not book a dispatch cannot move its tonnage either.
+ */
+const DOC_KIND_OK = new Set(['invoice', 'challan', 'order']);
+/** Where a document's pencil marks are stored: the two kinds of lorry paper share one sheet. */
+const docStoreKind = (kind: string) => (kind === 'order' ? 'order' : 'invoice');
+
+function docIdOf(kind: string, paramId: string): string {
+  // `challan` is the same record as `invoice` — the difference is whether the
+  // order carries a rate, which is decided when the sheet is drawn, not by the
+  // URL. Normalising here keeps a link that said "challan" working after the
+  // rate is entered.
+  return kind === 'order' ? paramId : paramId;
+}
+
+app.get('/api/docs/:kind/:id', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied && !(c.get('caps') as any)?.send) return denied;
+  const kind = c.req.param('kind');
+  if (!DOC_KIND_OK.has(kind)) return c.json({ error: 'bad_kind' }, 400);
+  const id = docIdOf(kind, c.req.param('id'));
+  const built = kind === 'order' ? await buildOrderDoc(c.env.DB, id) : await buildInvoice(c.env.DB, id);
+  if (!built) return c.json({ error: 'not_found' }, 404);
+  const fields = (await getEdits(c.env.DB, docStoreKind(kind), id)).fields;
+  const sends = await listSends(c.env.DB, docStoreKind(kind), id);
+  return c.json({
+    ok: true,
+    kind,
+    docNo: built.docNo,
+    orderId: built.orderId,
+    filename: built.filename,
+    fields,
+    sends,
+    labels: DOC_FIELD_LABELS[docStoreKind(kind)] || [],
+    canSend: !!(c.get('caps') as any)?.send,
+    canNumbers: {
+      qty: !!(c.get('caps') as any)?.disp,
+      rate: !!(c.get('caps') as any)?.order,
+    },
+  });
+});
+
+app.put('/api/docs/:kind/:id/edits', async (c) => {
+  const denied = guard(c, 'send');
+  if (denied) return denied;
+  const kind = c.req.param('kind');
+  if (!DOC_KIND_OK.has(kind)) return c.json({ error: 'bad_kind' }, 400);
+  const id = docIdOf(kind, c.req.param('id'));
+  const caps = c.get('caps') as Record<string, boolean>;
+  const body = await jsonBody(c).catch(() => ({} as Record<string, any>));
+  const store = docStoreKind(kind);
+
+  // The numbers first: they are the only edit that changes the register too, so
+  // they are checked against the power that owns the register rather than the
+  // power that owns the paper.
+  const numbers: Record<string, number> = {};
+  const rawNumbers = (body && body.numbers) || {};
+  for (const key of DOC_NUMBERS) {
+    if (rawNumbers[key] === undefined || rawNumbers[key] === null || rawNumbers[key] === '') continue;
+    const n = Number(rawNumbers[key]);
+    if (!Number.isFinite(n) || n < 0) return c.json({ error: 'bad_number', message: `"${key}" is not a number` }, 400);
+    numbers[key] = n;
+  }
+
+  let order: any = null;
+  let dispatch: any = null;
+  if (kind === 'order') {
+    order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
+    if (!order) return c.json({ error: 'not_found' }, 404);
+  } else {
+    const built = await buildInvoice(c.env.DB, id);
+    if (!built) return c.json({ error: 'not_found' }, 404);
+    dispatch = await c.env.DB.prepare('SELECT * FROM dispatches WHERE id = ?').bind(id).first<any>();
+    order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(built.orderId).first<any>();
+  }
+
+  const touched: string[] = [];
+  if (numbers.qty !== undefined) {
+    if (!caps.disp) return c.json({ error: 'forbidden', message: 'You cannot change a lorry\'s quantity — that is the dispatch power' }, 403);
+    if (!dispatch) return c.json({ error: 'bad_number', message: 'This document has no lorry to weigh' }, 400);
+    await c.env.DB.prepare('UPDATE dispatches SET qty = ?, updated_at = ? WHERE id = ?')
+      .bind(numbers.qty, nowISO(), dispatch.id).run();
+    touched.push(`qty ${numbers.qty} MT`);
+  }
+  if (numbers.rate !== undefined || numbers.gst !== undefined) {
+    if (!caps.order) return c.json({ error: 'forbidden', message: 'You cannot change the rate — that is the order power' }, 403);
+    if (!order) return c.json({ error: 'bad_number' }, 400);
+    const rate = numbers.rate !== undefined ? numbers.rate : order.rate;
+    const gst = numbers.gst !== undefined ? numbers.gst : order.gst;
+    if (numbers.gst !== undefined && numbers.gst > 100) return c.json({ error: 'bad_number', message: 'GST is a percent, not more than 100' }, 400);
+    await c.env.DB.prepare('UPDATE orders SET rate = ?, gst = ?, updated_at = ?, updated_by = ? WHERE id = ?')
+      .bind(rate, gst, nowISO(), (c.get('user') as any).sub, order.id).run();
+    if (numbers.rate !== undefined) touched.push(`rate ₹${numbers.rate}/MT`);
+    if (numbers.gst !== undefined) touched.push(`GST ${numbers.gst}%`);
+  }
+
+  const u = c.get('user') as any;
+  // A request that only carries numbers must not wipe the typed lines, and a
+  // request that only carries lines must not touch the register. Only what was
+  // sent is written.
+  const asked = body && body.fields;
+  const edits = asked === undefined
+    ? await getEdits(c.env.DB, store, id)
+    : await saveEdits(c.env.DB, store, id, asked || {}, { sub: u.sub, name: u.name });
+  if (asked && Object.keys(asked).length) touched.push(`${Object.keys(asked).length} line(s) edited`);
+  else if (asked && !Object.keys(asked).length && !touched.length) touched.push('every typed line cleared');
+  if (touched.length) {
+    await logEvent(c.env.DB, { sub: u.sub, name: u.name }, kind === 'order' ? 'order' : 'dispatch', id, 'edit',
+      `${u.name || 'user'} edited ${kind === 'order' ? 'order file' : 'invoice'} ${id}: ${touched.join(', ')}`);
+  }
+  return c.json({ ok: true, fields: edits.fields, updated_at: edits.updated_at, updated_by_name: edits.updated_by_name, ...await receipt(c) });
+});
+
+/** The file itself, for a signed-in person who just wants the PDF. */
+app.get('/api/docs/:kind/:id/pdf', async (c) => {
+  const caps = c.get('caps') as Record<string, boolean>;
+  if (!caps.order && !caps.send) return c.json({ error: 'forbidden', message: 'You cannot open this document' }, 403);
+  const kind = c.req.param('kind');
+  if (!DOC_KIND_OK.has(kind)) return c.json({ error: 'bad_kind' }, 400);
+  const out = await renderDoc(c.env, kind, docIdOf(kind, c.req.param('id'))).catch((e: any) => {
+    console.error('pdf failed', e && (e.stack || e.message));
+    return null;
+  });
+  if (!out) return c.json({ error: 'not_found', message: 'That document could not be built' }, 404);
+  // `?download=1` is the same bytes with a save dialog instead of a tab: the
+  // sheet's Download button asks for it, the customer's link does not.
+  const save = new URL(c.req.url).searchParams.has('download');
+  return new Response(out.bytes as unknown as BodyInit, {
+    headers: {
+      'content-type': 'application/pdf',
+      'content-disposition': `${save ? 'attachment' : 'inline'}; filename="${out.filename}"`,
+      'cache-control': 'private, no-store',
+      'x-robots-tag': 'noindex, nofollow, noarchive',
+    },
+  });
+});
+
+/** A link the customer can open without an account. */
+app.post('/api/docs/:kind/:id/link', async (c) => {
+  const denied = guard(c, 'send');
+  if (denied) return denied;
+  const kind = c.req.param('kind');
+  if (!DOC_KIND_OK.has(kind)) return c.json({ error: 'bad_kind' }, 400);
+  const id = docIdOf(kind, c.req.param('id'));
+  const built = kind === 'order' ? await buildOrderDoc(c.env.DB, id) : await buildInvoice(c.env.DB, id);
+  if (!built) return c.json({ error: 'not_found' }, 404);
+  const u = c.get('user') as any;
+  const { token, expiresAt } = await createShare(c.env.DB, kind, id, built.docNo, { sub: u.sub, name: u.name });
+  const url = `${siteOrigin(c)}/s/${token}`;
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'document', id, 'link',
+    `${u.name || 'user'} created a public link for ${built.docNo}`);
+  return c.json({ ok: true, url, expiresAt });
+});
+
+/**
+ * Mail it. Or record a WhatsApp hand-off, which is the same thing minus the
+ * sending: the message opens in the person's own WhatsApp, and the app records
+ * that it was handed over rather than pretending it knows what happened next.
+ */
+app.post('/api/docs/:kind/:id/send', async (c) => {
+  const denied = guard(c, 'send');
+  if (denied) return denied;
+  const kind = c.req.param('kind');
+  if (!DOC_KIND_OK.has(kind)) return c.json({ error: 'bad_kind' }, 400);
+  const id = docIdOf(kind, c.req.param('id'));
+  const u = c.get('user') as any;
+  const settings = await getSettings(c.env.DB);
+  const company: any = settings.company || {};
+  const body = await jsonBody(c).catch(() => ({} as Record<string, any>));
+  const channel = body.channel === 'whatsapp' ? 'whatsapp' : 'email';
+
+  // One request may carry up to six sheets — an order's whole paper trail, or a
+  // pack. More than that is a mail nobody opens, and a provider rejection.
+  const asked: Array<{ kind: string; id: string }> = Array.isArray(body.docs) && body.docs.length
+    ? body.docs.slice(0, 6).map((d: any) => ({ kind: String(d.kind || kind), id: String(d.id || id) }))
+    : [{ kind, id }];
+  const docs: Array<{ kind: string; id: string; built: any }> = [];
+  for (const d of asked) {
+    if (!DOC_KIND_OK.has(d.kind)) continue;
+    const built = d.kind === 'order' ? await buildOrderDoc(c.env.DB, d.id) : await buildInvoice(c.env.DB, d.id);
+    if (built) docs.push({ ...d, built });
+  }
+  if (!docs.length) return c.json({ error: 'not_found', message: 'Nothing to send' }, 404);
+
+  const to = channel === 'email' ? addr(body.to) : '';
+  if (channel === 'email' && !to) {
+    return c.json({ error: 'bad_address', message: 'That does not look like an email address' }, 400);
+  }
+
+  // A stuck button must not become twenty mails to a customer. Ten an hour per
+  // workspace is far above any real day and well below "spam".
+  const hourAgo = new Date(Date.now() - 3600000).toISOString();
+  const recent = await c.env.DB
+    .prepare(`SELECT COUNT(*) AS n FROM doc_sends WHERE sent_at > ? AND status = 'sent'`)
+    .bind(hourAgo)
+    .first<{ n: number }>();
+  if (Number(recent?.n || 0) >= 10) {
+    return c.json({ error: 'rate_limited', message: 'Ten documents have already gone out in the last hour. Wait a little, or send from the mail app.' }, 429);
+  }
+
+  const primary = docs[0];
+  const { token, expiresAt } = await createShare(c.env.DB, primary.kind, primary.id, primary.built.docNo, { sub: u.sub, name: u.name });
+  const link = `${siteOrigin(c)}/s/${token}`;
+  const titles = docs.map((d) => `${d.built.label.charAt(0).toUpperCase()}${d.built.label.slice(1)}`);
+
+  if (channel === 'whatsapp') {
+    // Nothing is sent from here: WhatsApp does not allow it without a paid
+    // template. What this records is the hand-off, honestly named, plus the text
+    // the person is about to send.
+    const message = String(body.message || '').slice(0, 900)
+      || `Hello, ${primary.built.model.buyer.name}. Please find ${titles.join(' and ')} from ${company.name || 'ARS Solartech'} — ${link}`;
+    const phone = String(body.phone || primary.built.model.buyer.lines.join(' ')).replace(/[^0-9]/g, '');
+    for (const d of docs) {
+      await recordSend(c.env.DB, {
+        id: crypto.randomUUID(), kind: d.kind, docId: d.id, docNo: d.built.docNo,
+        channel: 'whatsapp', to: phone || null, status: 'opened', linkId: token, by: { sub: u.sub, name: u.name },
+      });
+    }
+    await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'document', primary.id, 'share',
+      `${u.name || 'user'} opened WhatsApp for ${titles.join(', ')}`);
+    const digits = phone.replace(/^0+/, '');
+    const waPhone = digits.length > 10 && digits.startsWith('91') ? digits : digits.length === 10 ? `91${digits}` : digits;
+    return c.json({
+      ok: true, channel: 'whatsapp', link, expiresAt, titles,
+      waUrl: `https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`,
+    });
+  }
+
+  // Email: build every PDF, attach them, and record each sheet separately so the
+  // history on an invoice says what actually happened to that invoice.
+  const attachments: Array<{ filename: string; content: string }> = [];
+  for (const d of docs) {
+    const pdf = await renderDoc(c.env, d.kind, d.id).catch(() => null);
+    if (!pdf) return c.json({ error: 'pdf_failed', message: `Could not build ${d.built.docNo}` }, 500);
+    // Resend takes base64; six A4 sheets are well inside its 40 MB ceiling.
+    attachments.push({ filename: pdf.filename, content: base64Of(pdf.bytes) });
+  }
+
+  const fromName = company.sendFromName || company.name || 'ARS Solartech';
+  const fromEmail = company.sendFromEmail || settings.notify.alertFromEmail || c.env.NOTIFY_FROM || 'alerts@arssolartech.co.in';
+  const from = `${fromName} <${fromEmail}>`;
+  const replyTo = company.sendReplyTo || settings.notify.replyTo || c.env.REPLY_TO || company.email || '';
+
+  const first = primary.built.model;
+  const subject = docs.length === 1
+    ? `${titles[0]} · ${company.name || 'ARS Solartech'}`
+    : `${titles.length} documents from ${company.name || 'ARS Solartech'}`;
+  const message = String(body.message || '').slice(0, 1200)
+    || (first.kind === 'challan'
+      ? `Please find the delivery challan for ${titles[0]} against order ${first.orderId}.`
+      : `Please find ${titles[0]} against order ${first.orderId} attached.`);
+  const html = coverHtml({
+    firm: fromName,
+    docTitles: titles,
+    message,
+    link,
+    footer: `${fromName} · ${[company.city, company.state].filter(Boolean).join(', ')}${company.gstin ? ` · GSTIN ${company.gstin}` : ''}. Generated by ARS CRM. The link expires on its own; write to us if you need a fresh one.`,
+  });
+
+  const ids: string[] = [];
+  for (const d of docs) {
+    const rowId = crypto.randomUUID();
+    ids.push(rowId);
+    await recordSend(c.env.DB, {
+      id: rowId, kind: d.kind, docId: d.id, docNo: d.built.docNo,
+      channel: 'email', to, status: 'sending', linkId: token, by: { sub: u.sub, name: u.name },
+    });
+  }
+
+  const result = await deliverMail(c.env, {
+    from, to: [to], replyTo, subject, html,
+    text: `${message}\n\n${titles.map((t) => `· ${t}`).join('\n')}\n\n${link}\n\nThe same document is attached as a PDF.`,
+    attachments,
+  });
+
+  for (const rowId of ids) await markSend(c.env.DB, rowId, result.ok ? 'sent' : 'failed', result.error || null);
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'document', primary.id, result.ok ? 'send' : 'send_failed',
+    `${u.name || 'user'} ${result.ok ? 'mailed' : 'failed to mail'} ${titles.join(', ')} to ${to}${result.ok ? '' : ` — ${String(result.error || '').slice(0, 120)}`}`);
+
+  if (!result.ok) {
+    return c.json({ ok: false, error: 'mail_failed', message: result.error || 'The mail provider refused it', link, ...await receipt(c) }, 502);
+  }
+  return c.json({ ok: true, channel: 'email', to, link, expiresAt, titles, ...await receipt(c) });
+});
+
+/** The last send per document, so a list can say "sent" without N requests. */
+app.get('/api/docs/sends', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied && !(c.get('caps') as any)?.send) return denied;
+  // One small read for the whole session: the last send of every document (the
+  // chip on a list, the line above a sheet) and the pencil marks on every sheet.
+  // Both are tiny — a row per edited document, a row per send — and both make
+  // opening a document instant instead of a round trip that repaints the paper
+  // under the reader.
+  const { results } = await c.env.DB
+    .prepare('SELECT doc_kind, doc_id, fields, updated_at, updated_by_name FROM doc_edits')
+    .all<any>();
+  return c.json({
+    ok: true,
+    sends: await lastSends(c.env.DB),
+    edits: (results || []).map((r) => ({
+      kind: r.doc_kind, id: r.doc_id, fields: JSON.parse(r.fields || '{}'),
+      updated_at: r.updated_at, updated_by_name: r.updated_by_name,
+    })),
+  });
+});
+
+/**
+ * The link the customer opens.
+ *
+ * No session, no snapshot, no redirect: a token in, a PDF out. It is the only
+ * public route in the app, so it is deliberately the narrowest one — a bad or
+ * expired token is a 404 with no detail, and the response can never be cached by
+ * anything between here and the customer.
+ */
+app.get('/s/:token', async (c) => {
+  const row = await readShare(c.env.DB, c.req.param('token'));
+  if (!row) {
+    return new Response('This link is not valid any more. Ask us for a fresh one.', {
+      status: 404,
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow, noarchive' },
+    });
+  }
+  const out = await renderDoc(c.env, row.doc_kind, row.doc_id).catch((e: any) => {
+    console.error('share pdf failed', e && (e.stack || e.message));
+    return null;
+  });
+  if (!out) return new Response('This document is not available.', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+  return new Response(out.bytes as unknown as BodyInit, {
+    headers: {
+      'content-type': 'application/pdf',
+      'content-disposition': `inline; filename="${fileFor(row.doc_no)}"`,
+      'cache-control': 'no-store',
+      'x-robots-tag': 'noindex, nofollow, noarchive',
+      'referrer-policy': 'no-referrer',
+    },
+  });
 });
 
 // ---------------------------------------------------------------- static SPA

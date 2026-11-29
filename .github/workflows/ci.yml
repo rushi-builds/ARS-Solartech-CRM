@@ -48,6 +48,12 @@ jobs:
       # an unpriced order that must travel as a challan rather than a ₹0 invoice.
       - name: Smoke-test the money on an invoice
         run: npm run smoke:money
+      # The document leaves the building here: an edit saved on a sheet, a real
+      # PDF built by the Worker, a link that opens with no session, the mail the
+      # provider actually receives with that PDF attached, and a viewer who is
+      # refused all of it.
+      - name: Smoke-test sending a document
+        run: npm run smoke:docs
       # Every dialog needs an exit a mouse can reach. The palette had three
       # (Esc, Cmd-K, backdrop) and all three were invisible.
       - name: Smoke-test every dialog can be closed with a pointer
@@ -142,7 +148,7 @@ jobs:
       - name: An old database repairs itself
         run: npm run smoke:schema
 
-      - name: The eight departments, and what the old names still do
+      - name: The nine departments, and what the old names still do
         run: npm run smoke:depts
 
       - name: A permission change reaches a hidden tab

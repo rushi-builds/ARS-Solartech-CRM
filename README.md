@@ -290,11 +290,72 @@ CRM** and the minute, not the name of whoever pressed Print, and the signatures
 at the end are for the firm and its checker. Who changed what is in the audit
 log, not on the paper.
 
-**Download PDF** is the browser's own print-to-PDF: the sheet is already laid out
-for A4, so choosing *Save as PDF* in the dialog gives the file exactly as drawn,
-logo included. Nothing is fetched to build a report — it is drawn from the
-snapshot the screen is showing, which is why it opens instantly and is true at the
-moment it is printed.
+On a register, **Download PDF** is the browser's own print-to-PDF: the sheet is
+already laid out for A4, so choosing *Save as PDF* in the dialog gives the file
+exactly as drawn, logo included. Nothing is fetched to build it — it is drawn from
+the snapshot the screen is showing, which is why it opens instantly and is true at
+the moment it is printed.
+
+## Sending a document (the file the customer opens)
+
+An invoice, a delivery challan and an order file each have a **Send** button, and
+that file is not a print of the screen: the Worker builds it with `pdf-lib` —
+A4, Roboto embedded and subset, logo drawn once, pages around 80 KB — so the same
+bytes travel whether you download them or mail them. Registers stay on the print
+path because a browser prints them perfectly well; the three documents a customer
+argues about are drawn on the server so that the copy in the customer's inbox is
+the copy on your screen.
+
+**Edit before it leaves.** Every line of an invoice can be typed over without
+touching the register: party block, item description, HSN/SAC, transport, LR,
+e-way bill, bank block, terms, declaration, note, footer. Click the line on the
+sheet (or **Edit** in the corner) and a drawer opens with every field, labelled,
+with the source of anything that writes through. Two kinds of field behave
+differently and say so:
+
+| Typed in the drawer | What it changes |
+| --- | --- |
+| A line of the document | Only that document, stored in `doc_edits` |
+| Quantity, rate, GST % | The register as well — the lorry's `qty`, the order's `rate`/`gst` — because the paper and the screen must not disagree |
+
+A save that carries only numbers leaves the typed lines alone, and a save that
+carries only lines never touches the register. A GSTIN typed into a document is
+checked for shape exactly as the customer master checks one; a value that is not
+a GSTIN is dropped rather than printed.
+
+**What the mail carries.** The PDF as an attachment, a short cover in the app's
+own voice with the same link, and the link itself — `/s/<token>` — which opens
+the same PDF with no account at all. The token is 24 bytes from `crypto`, written
+in base36 and cut to thirty-two characters — about 165 bits, short enough to
+survive a WhatsApp message unbroken — and only its SHA-256 is stored, with an
+expiry, so the database never holds a working key and a leaked row opens nothing. `GET` on a bad or expired token is a plain 404 with no
+detail. Every response carries `cache-control: no-store` and
+`x-robots-tag: noindex`.
+
+**WhatsApp costs nothing.** There is no Cloud API, no template, no per-message
+fee: **Send → WhatsApp** hands the finished PDF's link to `wa.me` with the message
+already written, and WhatsApp opens in the sender's own app. The app records the
+hand-off (`opened`) and the number it went to. For two to four documents a day
+that is the honest route; a paid API buys delivery receipts nobody asked for.
+
+**Who may send.** A ninth department, **Accounts**, exists for exactly this, and
+the new **Send documents** power sits beside the others in the access matrix
+(Settings → Access). Holding it allows editing a document's lines, minting a
+link and sending; changing a *quantity* still needs Dispatch and changing a
+*rate* still needs Orders, so the pencil cannot be used to rewrite the register
+from the post room. A viewer is refused the PDF, the edit and the send with 403.
+
+**Settings → Documents** now holds the three things that make a document
+complete beyond the letterhead: the **Bank & terms** card (bank, account, IFSC,
+branch, UPI, terms, declaration) and the **Sending** card (sender name, sender
+address, reply-to). Everything is optional and a blank field prints nothing. The
+sender address has to be on a domain verified with the mail provider — Resend
+will refuse the message otherwise, and the app records that send as `failed` with
+the provider's reason instead of pretending it went.
+
+Sends are rate-limited to ten an hour per workspace (`429 rate_limited`) and a
+single mail may carry at most six documents. Nothing here needs a paid Workers
+plan: pdf-lib runs in the free tier, and there is no headless browser anywhere.
 
 ## Money: one price, and every document derived from it
 

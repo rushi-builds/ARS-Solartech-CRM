@@ -1,0 +1,644 @@
+/**
+ * The paper the customer receives, drawn as a real PDF.
+ *
+ * The screen and the PDF come from the same facts — quantity, the order's rate,
+ * the order's GST percent, the customer's state — so the two can never disagree
+ * about a rupee. What differs is the medium: a browser print is whatever the
+ * user's dialog does with CSS, while a PDF attached to a mail has to be a file
+ * this Worker produced, byte for byte, with no browser in the loop. That is what
+ * this module is for.
+ *
+ * Everything is laid out in points on A4 (595.28 × 841.89) with 36pt margins, so
+ * it also prints correctly at 100% on a desk printer. Text is drawn with Roboto,
+ * embedded as a subset: the rupee sign is part of the document, not an image of
+ * one, and a customer can select and copy the amount they are being asked to pay.
+ *
+ * The fonts are shipped in public/fonts and read through the assets binding at
+ * request time (cached in memory afterwards), which keeps the Worker bundle free
+ * of half a megabyte of binary that changes once a year.
+ */
+import { PDFDocument, PDFFont, PDFImage, PDFPage, rgb } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
+import { amountInWords, inr, num, splitTax } from './money';
+
+export const A4 = { w: 595.28, h: 841.89 };
+const M = 36;
+
+const INK = rgb(0.09, 0.11, 0.14);
+const GREY = rgb(0.42, 0.45, 0.5);
+const LIGHT = rgb(0.62, 0.65, 0.7);
+const LINE = rgb(0.85, 0.87, 0.9);
+const SOFT = rgb(0.965, 0.972, 0.98);
+const ACCENT = rgb(0.96, 0.65, 0.14);
+const WHITE = rgb(1, 1, 1);
+
+export type FontBytes = { regular: Uint8Array; medium: Uint8Array; bold: Uint8Array };
+
+export type Party = { name: string; lines: string[] };
+
+export type InvoiceModel = {
+  kind: 'invoice' | 'challan';
+  /** What the sheet calls itself: TAX INVOICE, PROFORMA INVOICE, DELIVERY CHALLAN. */
+  title: string;
+  docNo: string;
+  date: string;
+  orderId: string;
+  batch: string;
+  firm: Party & { gstin: string };
+  buyer: Party & { gstin: string };
+  ship: Party | null;
+  placeOfSupply: string;
+  item: { name: string; note: string; hsn: string; unit: string };
+  qty: number;
+  priced: boolean;
+  rate: number | null;
+  gst: number | null;
+  basic: number | null;
+  tax: number | null;
+  total: number | null;
+  split: 'intra' | 'inter' | 'single';
+  refs: Array<[string, string]>;
+  bank: Array<[string, string]>;
+  terms: string;
+  declaration: string;
+  notes: string;
+  signatory: string;
+  stamp: string;
+};
+
+export type OrderModel = {
+  kind: 'order';
+  title: string;
+  docNo: string;
+  date: string;
+  orderId: string;
+  firm: Party & { gstin: string };
+  buyer: Party & { gstin: string };
+  particulars: Array<[string, string]>;
+  stages: Array<[string, string, string, string, string]>;
+  lorries: Array<[string, string, string, string, string, string]>;
+  notes: string;
+  terms: string;
+  stamp: string;
+};
+
+export type AnyModel = InvoiceModel | OrderModel;
+
+type Ctx = {
+  doc: PDFDocument;
+  font: PDFFont;
+  medium: PDFFont;
+  bold: PDFFont;
+  page: PDFPage;
+  y: number;
+  pageNo: number;
+};
+
+/* ── small drawing helpers ─────────────────────────────────── */
+
+function widthOf(font: PDFFont, size: number, text: string): number {
+  try {
+    return font.widthOfTextAtSize(text, size);
+  } catch {
+    // A character the subset font has no glyph for: measure the replacement so
+    // one odd punctuation mark cannot take a whole invoice down.
+    return font.widthOfTextAtSize(String(text).replace(/[^\x20-\x7E₹]/g, '?'), size);
+  }
+}
+
+/**
+ * Wrap to a pixel width, breaking on spaces, and hard-breaking a single word
+ * that is wider than the column (an unbroken GSTIN does happen).
+ */
+function wrap(font: PDFFont, size: number, text: string, maxWidth: number): string[] {
+  const out: string[] = [];
+  for (const para of String(text || '').split('\n')) {
+    const words = para.split(/\s+/).filter(Boolean);
+    if (!words.length) { out.push(''); continue; }
+    let line = '';
+    for (const word of words) {
+      const next = line ? `${line} ${word}` : word;
+      if (widthOf(font, size, next) <= maxWidth) { line = next; continue; }
+      if (line) out.push(line);
+      line = '';
+      if (widthOf(font, size, word) <= maxWidth) { line = word; continue; }
+      // Hard break.
+      let chunk = '';
+      for (const ch of word) {
+        if (widthOf(font, size, chunk + ch) > maxWidth) { out.push(chunk); chunk = ch; }
+        else chunk += ch;
+      }
+      line = chunk;
+    }
+    if (line) out.push(line);
+  }
+  return out.length ? out : [''];
+}
+
+function newPage(ctx: Ctx): void {
+  ctx.page = ctx.doc.addPage([A4.w, A4.h]);
+  ctx.pageNo += 1;
+  ctx.y = A4.h - M;
+}
+
+/** Room for `need` points, else a new page. Returns false when it broke. */
+function ensure(ctx: Ctx, need: number, footer: (page: PDFPage, n: number) => void): boolean {
+  if (ctx.y - need >= M + 26) return false;
+  footer(ctx.page, ctx.pageNo);
+  newPage(ctx);
+  return true;
+}
+
+function textAt(
+  ctx: Ctx, s: string, x: number, y: number,
+  opts: { size?: number; bold?: boolean; medium?: boolean; color?: ReturnType<typeof rgb>; align?: 'left' | 'right' | 'center'; width?: number; font?: PDFFont } = {},
+): void {
+  const size = opts.size ?? 8;
+  const font = opts.font || (opts.bold ? ctx.bold : opts.medium ? ctx.medium : ctx.font);
+  const str = String(s ?? '');
+  if (!str) return;
+  let xx = x;
+  if (opts.align === 'right') xx = x + (opts.width || 0) - widthOf(font, size, str);
+  else if (opts.align === 'center') xx = x + ((opts.width || 0) - widthOf(font, size, str)) / 2;
+  try {
+    ctx.page.drawText(str, { x: xx, y, size, font, color: opts.color || INK });
+  } catch {
+    /* a glyph the font cannot draw is skipped rather than fatal */
+  }
+}
+
+function rule(ctx: Ctx, y: number, weight = 0.6, color = LINE, from = M, to = A4.w - M): void {
+  ctx.page.drawLine({ start: { x: from, y }, end: { x: to, y }, thickness: weight, color });
+}
+
+function fillBox(ctx: Ctx, x: number, y: number, w: number, h: number, color = SOFT, stroke = LINE): void {
+  ctx.page.drawRectangle({ x, y, width: w, height: h, color, borderColor: stroke, borderWidth: 0.6 });
+}
+
+/* ── the masthead, shared by every document ────────────────── */
+
+function masthead(
+  ctx: Ctx,
+  model: InvoiceModel | OrderModel,
+  opts: { right: Array<[string, string]>; logo?: PDFImage },
+): void {
+  const top = A4.h - M;
+  let leftY = top;
+  let nameX = M;
+
+  // The mark sits on paper without its black background: public/ars-logo-print.png
+  // is the same drawing with the backdrop taken out, because an invoice is white.
+  if (opts.logo) {
+    const img = opts.logo;
+    const h = 30;
+    const w = (img.width / img.height) * h;
+    ctx.page.drawImage(img, { x: M, y: top - h, width: w, height: h });
+    nameX = M + w + 12;
+    leftY = top - 6;
+  }
+
+  textAt(ctx, model.firm.name, nameX, leftY - 8, { size: 14, bold: true });
+  leftY -= 19;
+
+  // The firm block: only what Settings actually holds. A line nobody filled in
+  // prints nothing at all rather than the word "undefined".
+  const colW = 320;
+  for (const line of model.firm.lines) {
+    for (const part of wrap(ctx.font, 7.6, line, colW)) {
+      textAt(ctx, part, nameX, leftY - 8, { size: 7.6, color: GREY });
+      leftY -= 9.4;
+    }
+  }
+  if (model.firm.gstin) {
+    textAt(ctx, `GSTIN ${model.firm.gstin}`, nameX, leftY - 8, { size: 7.8, medium: true, color: INK });
+    leftY -= 10;
+  }
+
+  // Right side: what the document is, its number, and the facts a buyer quotes
+  // on the phone when chasing it.
+  const rx = A4.w - M - 200;
+  let ry = top - 10;
+  textAt(ctx, model.title, rx, ry, { size: 12.5, bold: true, align: 'right', width: 200 });
+  ry -= 15;
+  textAt(ctx, model.docNo, rx, ry, { size: 9.5, medium: true, align: 'right', width: 200, color: GREY });
+  ry -= 14;
+  for (const [k, v] of opts.right) {
+    textAt(ctx, k, rx, ry, { size: 7.4, color: LIGHT });
+    textAt(ctx, v, rx, ry, { size: 8, align: 'right', width: 200 });
+    ry -= 11;
+  }
+
+  const ruleY = Math.min(leftY - 8, ry - 2);
+  rule(ctx, ruleY + 4, 1.6, ACCENT);
+  rule(ctx, ruleY + 2.2, 0.6, LINE);
+  ctx.y = ruleY - 12;
+}
+
+function partyBox(ctx: Ctx, x: number, yTop: number, w: number, label: string, party: Party & { gstin?: string }, h?: number): number {
+  const pad = 7;
+  const inner = w - pad * 2;
+  const lines: string[] = [];
+  for (const l of party.lines) lines.push(...wrap(ctx.font, 7.8, l, inner));
+  const gst = party.gstin ? (party.gstin.startsWith('GSTIN') ? party.gstin : `GSTIN ${party.gstin}`) : '';
+  const used = 12 + 13 + lines.length * 9.6 + (gst ? 10 : 0) + pad;
+  const height = h || used;
+  fillBox(ctx, x, yTop - height, w, height, WHITE, LINE);
+  textAt(ctx, label.toUpperCase(), x + pad, yTop - 11, { size: 6.8, bold: true, color: LIGHT });
+  textAt(ctx, party.name || '—', x + pad, yTop - 23, { size: 9.6, bold: true });
+  let yy = yTop - 34;
+  for (const l of lines) { textAt(ctx, l, x + pad, yy, { size: 7.8, color: GREY }); yy -= 9.6; }
+  if (gst) textAt(ctx, gst, x + pad, yy + 0.6, { size: 7.8, medium: true, color: INK });
+  return height;
+}
+
+/* ── tables ────────────────────────────────────────────────── */
+
+type Col = { label: string; w: number; align?: 'left' | 'right'; bold?: boolean };
+
+function tableHead(ctx: Ctx, cols: Col[], x0: number): void {
+  const h = 17;
+  ctx.page.drawRectangle({ x: x0, y: ctx.y - h, width: A4.w - 2 * M, height: h, color: SOFT });
+  let x = x0;
+  for (const c of cols) {
+    textAt(ctx, c.label.toUpperCase(), c.align === 'right' ? x : x + 5, ctx.y - 11.6,
+      { size: 6.9, bold: true, color: GREY, align: c.align, width: c.w - 10 });
+    x += c.w;
+  }
+  ctx.y -= h;
+  rule(ctx, ctx.y, 0.6, LINE);
+}
+
+function tableRow(
+  ctx: Ctx,
+  cols: Col[],
+  cells: Array<{ text: string; sub?: string }>,
+  x0: number,
+  footer: (page: PDFPage, n: number) => void,
+): void {
+  const pad = 5;
+  const widths = cols.map((c, i) => wrap(ctx.font, 8, cells[i].text || '', c.w - pad * 2).length);
+  const subLines = cells.map((c, i) => (c.sub ? wrap(ctx.font, 7.2, c.sub, cols[i].w - pad * 2) : []));
+  const lines = Math.max(1, ...widths);
+  const subCount = Math.max(0, ...subLines.map((s) => s.length));
+  const h = pad * 2 + lines * 10.4 + subCount * 9.2;
+
+  if (ensure(ctx, h + 30, footer)) tableHead(ctx, cols, x0);
+
+  let x = x0;
+  cells.forEach((cell, i) => {
+    const c = cols[i];
+    const left = c.align === 'right' ? x : x + pad;
+    const boxW = c.w - pad * 2;
+    if (c.align === 'right') {
+      textAt(ctx, cell.text, x + pad, ctx.y - 13, { size: 8, align: 'right', width: boxW, bold: c.bold });
+    } else {
+      const ls = wrap(ctx.font, 8, cell.text, boxW);
+      ls.forEach((line, n) => textAt(ctx, line, left, ctx.y - 13 - n * 10.4, { size: 8, bold: c.bold }));
+    }
+    if (cell.sub) {
+      subLines[i].forEach((line, n) => textAt(ctx, line, x + pad, ctx.y - 13 - lines * 10.4 - n * 9.2, { size: 7.2, color: GREY }));
+    }
+    x += c.w;
+  });
+  ctx.y -= h;
+  rule(ctx, ctx.y, 0.4, LINE);
+}
+
+/* ── the invoice / challan ─────────────────────────────────── */
+
+export async function renderPdf(
+  model: AnyModel,
+  opts: { fonts: FontBytes; logo?: Uint8Array; footer: string },
+): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit as any);
+  doc.setTitle(`${model.title} ${model.docNo}`);
+  doc.setAuthor(model.firm.name);
+  doc.setSubject(model.kind === 'order' ? `Order file ${model.orderId}` : `${model.title} against order ${model.orderId}`);
+  doc.setCreator('ARS CRM');
+  doc.setProducer('ARS CRM');
+
+  const ctx: Ctx = {
+    doc,
+    font: await doc.embedFont(opts.fonts.regular, { subset: true }),
+    medium: await doc.embedFont(opts.fonts.medium, { subset: true }),
+    bold: await doc.embedFont(opts.fonts.bold, { subset: true }),
+    page: null as unknown as PDFPage,
+    y: 0,
+    pageNo: 0,
+  };
+  ctx.page = doc.addPage([A4.w, A4.h]);
+  ctx.pageNo = 1;
+  ctx.y = A4.h - M;
+
+  const footer = (page: PDFPage, n: number) => {
+    page.drawLine({ start: { x: M, y: M + 16 }, end: { x: A4.w - M, y: M + 16 }, thickness: 0.5, color: LINE });
+    const stamp = opts.footer;
+    try {
+      page.drawText(stamp, { x: M, y: M + 6, size: 6.8, font: ctx.font, color: LIGHT });
+      const right = `Page ${n}`;
+      page.drawText(right, { x: A4.w - M - ctx.font.widthOfTextAtSize(right, 6.8), y: M + 6, size: 6.8, font: ctx.font, color: LIGHT });
+    } catch { /* decorative only */ }
+  };
+
+  // The logo is embedded once and handed to the drawing as an image: pdf-lib's
+  // embed is asynchronous, and a `drawImage` given a promise fails with a message
+  // about NaN rather than about the await somebody forgot.
+  let brand: PDFImage | undefined;
+  if (opts.logo && opts.logo.length) {
+    try { brand = await doc.embedPng(opts.logo); } catch { brand = undefined; }
+  }
+
+  if (model.kind === 'order') drawOrder(ctx, model, brand);
+  else drawInvoice(ctx, model, brand);
+
+  footer(ctx.page, ctx.pageNo);
+  return doc.save();
+}
+
+function drawInvoice(ctx: Ctx, m: InvoiceModel, logo?: PDFImage): void {
+  masthead(ctx, m, {
+    logo,
+    right: [
+      ['Date', m.date],
+      ['Order', m.orderId],
+      ...(m.batch ? [['Batch', m.batch] as [string, string]] : []),
+      ...(m.placeOfSupply ? [['Place of supply', m.placeOfSupply] as [string, string]] : []),
+    ],
+  });
+
+  // Parties: buyer on the left; consignee on the right when it is somebody
+  // else, otherwise the order facts, so the space carries information rather
+  // than a second copy of the same address.
+  const top = ctx.y;
+  const half = (A4.w - 2 * M - 12) / 2;
+  // One address means one box across the page: a second box repeating the place
+  // of supply the masthead already states is paper spent on nothing.
+  const leftH = m.ship
+    ? partyBox(ctx, M, top, half, 'Bill to', m.buyer)
+    : partyBox(ctx, M, top, A4.w - 2 * M, 'Bill to', m.buyer);
+  const rightH = m.ship ? partyBox(ctx, M + half + 12, top, half, 'Ship to', m.ship) : 0;
+  ctx.y = top - Math.max(leftH, rightH) - 14;
+
+  // Item table.
+  const cols: Col[] = m.priced
+    ? [
+      { label: '#', w: 22 },
+      { label: 'Description of supply', w: 205 },
+      { label: 'HSN / SAC', w: 52 },
+      { label: 'Qty (MT)', w: 50, align: 'right' },
+      { label: 'Rate', w: 62, align: 'right' },
+      { label: 'GST', w: 36, align: 'right' },
+      { label: 'Amount', w: 96, align: 'right' },
+    ]
+    : [
+      { label: '#', w: 22 },
+      { label: 'Description of supply', w: 235 },
+      { label: 'HSN / SAC', w: 52 },
+      { label: 'Qty (MT)', w: 50, align: 'right' },
+      { label: 'Dispatched on', w: 80, align: 'right' },
+      { label: 'Vehicle', w: 84, align: 'right' },
+    ];
+  // Column widths were chosen for a 523pt content box; spread any slack into
+  // the description so the table always reaches the right margin.
+  const fixed = cols.reduce((s, c) => s + c.w, 0);
+  cols[1].w += A4.w - 2 * M - fixed;
+
+  const vehicle = m.refs.find(([k]) => /vehicle/i.test(k));
+  tableHead(ctx, cols, M);
+  tableRow(ctx, cols, m.priced
+    ? [
+      { text: '1' },
+      { text: m.item.name, sub: m.item.note },
+      { text: m.item.hsn || '—' },
+      { text: num(m.qty, 2) },
+      { text: inr(m.rate) },
+      { text: m.gst === null ? 'not set' : `${m.gst}%` },
+      { text: inr(m.basic) },
+    ]
+    : [
+      { text: '1' },
+      { text: m.item.name, sub: m.item.note },
+      { text: m.item.hsn || '—' },
+      { text: num(m.qty, 2) },
+      { text: m.date },
+      { text: vehicle ? vehicle[1] : '—' },
+    ], M, () => {});
+  ctx.y -= 12;
+
+  // Totals, right-aligned under the amount column: the way every Indian invoice
+  // has read since paper.
+  const boxW = 232;
+  const bx = A4.w - M - boxW;
+  if (m.priced) {
+    const line = (label: string, value: string, strong = false) => {
+      textAt(ctx, label, bx, ctx.y - 12, { size: strong ? 9 : 8.2, bold: strong, color: strong ? INK : GREY });
+      textAt(ctx, value, bx, ctx.y - 12, { size: strong ? 9.4 : 8.4, bold: strong, align: 'right', width: boxW });
+      ctx.y -= strong ? 18 : 13;
+    };
+    rule(ctx, ctx.y + 4, 0.4, LINE, bx, A4.w - M);
+    ctx.y -= 8;
+    line('Taxable value', inr(m.basic));
+    if (m.tax === null) {
+      line('GST', 'percent not set on the order');
+    } else if (m.split === 'intra') {
+      const { cgst, sgst } = splitTax(m.tax);
+      const half = m.gst === null ? 0 : m.gst / 2;
+      line(`CGST @ ${num(half, 2).replace(/\.00$/, '')}%`, inr(cgst));
+      line(`SGST @ ${num(half, 2).replace(/\.00$/, '')}%`, inr(sgst));
+    } else if (m.split === 'inter') {
+      line(`IGST @ ${m.gst}%`, inr(m.tax));
+    } else {
+      line(`GST @ ${m.gst}%`, inr(m.tax));
+    }
+    rule(ctx, ctx.y + 6, 0.6, LINE, bx, A4.w - M);
+    ctx.y -= 4;
+    line('Invoice total', inr(m.total), true);
+  } else {
+    // A challan has no value to total: say why, in the space where the totals
+    // would be, rather than leaving a hole the reader has to interpret.
+    fillBox(ctx, M, ctx.y - 34, A4.w - 2 * M, 34, SOFT, LINE);
+    textAt(ctx, 'This load travels without a value: no rate is recorded on the order, so this sheet is a',
+      M + 8, ctx.y - 14, { size: 8, color: GREY });
+    textAt(ctx, `delivery challan. Add the rate on order ${m.orderId} to raise a tax invoice against it.`,
+      M + 8, ctx.y - 25, { size: 8, color: GREY });
+    ctx.y -= 46;
+  }
+
+  if (m.priced && m.total !== null) {
+    textAt(ctx, 'Amount in words', M, ctx.y - 2, { size: 7.2, color: LIGHT });
+    const words = wrap(ctx.font, 8, amountInWords(m.total), A4.w - 2 * M - 150);
+    words.slice(0, 2).forEach((w, i) => {
+      textAt(ctx, i === 0 ? w : w, M, ctx.y - 13 - i * 10, { size: 8.4, medium: true });
+    });
+    ctx.y -= 13 + Math.min(2, words.length) * 10 + 8;
+  }
+
+  // References: transport and the numbers a transporter quotes.
+  if (m.refs.length) {
+    const rows = Math.ceil(m.refs.length / 2);
+    const cellH = 15;
+    const boxH = rows * cellH + 22;
+    if (ensure(ctx, boxH + 10, () => {})) { /* new page already has room */ }
+    fillBox(ctx, M, ctx.y - boxH, A4.w - 2 * M, boxH, WHITE, LINE);
+    textAt(ctx, 'TRANSPORT & REFERENCES', M + 8, ctx.y - 12, { size: 6.8, bold: true, color: LIGHT });
+    const colW = (A4.w - 2 * M) / 2;
+    m.refs.forEach(([k, v], i) => {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const x = M + 8 + col * (colW - 4);
+      const y = ctx.y - 27 - row * cellH;
+      textAt(ctx, k, x, y, { size: 7.4, color: GREY });
+      textAt(ctx, v || '—', x + 82, y, { size: 7.8 });
+    });
+    ctx.y -= boxH + 12;
+  }
+
+  // Bank, terms and the declaration — the three blocks an accounts department
+  // puts under every invoice. They print only when somebody filled them in.
+  const hasBank = m.bank.length > 0;
+  if (hasBank || m.terms) {
+    const w = hasBank && m.terms ? (A4.w - 2 * M - 12) / 2 : A4.w - 2 * M;
+    const termLines = m.terms ? wrap(ctx.font, 7.4, m.terms, w - 16) : [];
+    const bankLines = m.bank.length;
+    const h = Math.max(bankLines * 10 + 22, termLines.length * 9.4 + 22);
+    ensure(ctx, h + 10, () => {});
+    if (hasBank) {
+      fillBox(ctx, M, ctx.y - h, w, h, WHITE, LINE);
+      textAt(ctx, 'BANK DETAILS', M + 8, ctx.y - 12, { size: 6.8, bold: true, color: LIGHT });
+      m.bank.forEach(([k, v], i) => {
+        textAt(ctx, k, M + 8, ctx.y - 25 - i * 10, { size: 7.4, color: GREY });
+        textAt(ctx, v, M + 78, ctx.y - 25 - i * 10, { size: 7.8, medium: true });
+      });
+    }
+    if (m.terms) {
+      const tx = hasBank ? M + w + 12 : M;
+      fillBox(ctx, tx, ctx.y - h, w, h, WHITE, LINE);
+      textAt(ctx, 'TERMS & CONDITIONS', tx + 8, ctx.y - 12, { size: 6.8, bold: true, color: LIGHT });
+      termLines.slice(0, 6).forEach((l, i) => textAt(ctx, l, tx + 8, ctx.y - 25 - i * 9.4, { size: 7.4, color: GREY }));
+    }
+    ctx.y -= h + 10;
+  }
+
+  if (m.declaration) {
+    const lines = wrap(ctx.font, 7.2, m.declaration, A4.w - 2 * M - 16);
+    const h = lines.length * 9 + 14;
+    ensure(ctx, h + 10, () => {});
+    textAt(ctx, 'DECLARATION', M, ctx.y - 8, { size: 6.8, bold: true, color: LIGHT });
+    lines.slice(0, 3).forEach((l, i) => textAt(ctx, l, M, ctx.y - 19 - i * 9, { size: 7.2, color: GREY }));
+    ctx.y -= h;
+  }
+
+  if (m.notes) {
+    const lines = wrap(ctx.font, 7.6, m.notes, A4.w - 2 * M - 16);
+    const h = lines.length * 9.4 + 14;
+    ensure(ctx, h + 10, () => {});
+    textAt(ctx, 'NOTES', M, ctx.y - 8, { size: 6.8, bold: true, color: LIGHT });
+    lines.slice(0, 4).forEach((l, i) => textAt(ctx, l, M, ctx.y - 19 - i * 9.4, { size: 7.6 }));
+    ctx.y -= h;
+  }
+
+  // Signatures sit at the foot of the page whatever else is on it, so the two
+  // boxes always line up with each other.
+  const sigH = 62;
+  const sigY = Math.max(Math.min(ctx.y - sigH, M + 128), M + 30);
+  const sigW = (A4.w - 2 * M - 12) / 2;
+  textAt(ctx, 'Customer acknowledgement', M, sigY + 40, { size: 7.4, color: GREY });
+  textAt(ctx, 'Name, signature & date', M, sigY + 4, { size: 7.2, color: LIGHT });
+  rule(ctx, sigY + 18, 0.5, LINE, M, M + sigW);
+  const rx = M + sigW + 12;
+  textAt(ctx, `For ${m.firm.name}`, rx, sigY + 40, { size: 8.4, bold: true });
+  textAt(ctx, m.signatory || 'Authorised signatory', rx, sigY + 4, { size: 7.4, color: GREY });
+  rule(ctx, sigY + 18, 0.5, LINE, rx, rx + sigW);
+  textAt(ctx, 'This is a computer generated document.', M, sigY - 8, { size: 6.6, color: LIGHT });
+}
+
+function drawOrder(ctx: Ctx, m: OrderModel, logo?: PDFImage): void {
+  masthead(ctx, m, {
+    logo,
+    right: [['As on', m.date], ['Order', m.orderId]],
+  });
+
+  const top = ctx.y;
+  const half = (A4.w - 2 * M - 12) / 2;
+  const leftH = partyBox(ctx, M, top, half, 'Customer', m.buyer);
+  const rightH = partyBox(ctx, M + half + 12, top, half, 'Issued by', { name: m.firm.name, lines: m.firm.lines, gstin: m.firm.gstin });
+  ctx.y = top - Math.max(leftH, rightH) - 14;
+
+  // Particulars: four label/value pairs across, wrapping down. A 4-column grid
+  // of 12 facts is the densest honest shape for one screenful of context.
+  const cols = 4;
+  const cellW = (A4.w - 2 * M) / cols;
+  const rows = Math.ceil(m.particulars.length / cols);
+  const gridH = rows * 26 + 16;
+  ensure(ctx, gridH + 10, () => {});
+  fillBox(ctx, M, ctx.y - gridH, A4.w - 2 * M, gridH, WHITE, LINE);
+  textAt(ctx, 'PARTICULARS', M + 8, ctx.y - 12, { size: 6.8, bold: true, color: LIGHT });
+  m.particulars.forEach(([k, v], i) => {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const x = M + 8 + col * cellW;
+    const y = ctx.y - 30 - row * 26;
+    textAt(ctx, k.toUpperCase(), x, y, { size: 6.4, color: LIGHT });
+    textAt(ctx, v || '—', x, y - 10, { size: 8.4, medium: true });
+  });
+  ctx.y -= gridH + 14;
+
+  // Stages.
+  const stageCols: Col[] = [
+    { label: 'Stage', w: 170 },
+    { label: 'Department', w: 110 },
+    { label: 'Planned', w: 90, align: 'right' },
+    { label: 'Actual', w: 90, align: 'right' },
+    { label: 'Against plan', w: 0, align: 'right' },
+  ];
+  stageCols[4].w = A4.w - 2 * M - stageCols.reduce((s, c, i) => s + (i === 4 ? 0 : c.w), 0);
+  ensure(ctx, 60, () => {});
+  textAt(ctx, 'STAGES', M, ctx.y - 8, { size: 6.8, bold: true, color: LIGHT });
+  ctx.y -= 14;
+  tableHead(ctx, stageCols, M);
+  for (const row of m.stages) {
+    tableRow(ctx, stageCols, row.map((text) => ({ text })), M, () => {});
+  }
+  ctx.y -= 14;
+
+  if (m.lorries.length) {
+    const colsL: Col[] = [
+      { label: 'Dispatch', w: 88 },
+      { label: 'Date', w: 76, align: 'right' },
+      { label: 'Qty (MT)', w: 58, align: 'right' },
+      { label: 'Vehicle', w: 104 },
+      { label: 'Invoice', w: 100 },
+      { label: 'Transporter', w: 0 },
+    ];
+    colsL[5].w = A4.w - 2 * M - colsL.reduce((s, c, i) => s + (i === 5 ? 0 : c.w), 0);
+    ensure(ctx, 60, () => {});
+    textAt(ctx, 'LORRIES', M, ctx.y - 8, { size: 6.8, bold: true, color: LIGHT });
+    ctx.y -= 14;
+    tableHead(ctx, colsL, M);
+    for (const row of m.lorries) tableRow(ctx, colsL, row.map((text) => ({ text })), M, () => {});
+    ctx.y -= 14;
+  }
+
+  if (m.notes) {
+    const lines = wrap(ctx.font, 7.8, m.notes, A4.w - 2 * M);
+    ensure(ctx, lines.length * 10 + 20, () => {});
+    textAt(ctx, 'NOTES', M, ctx.y - 8, { size: 6.8, bold: true, color: LIGHT });
+    lines.slice(0, 6).forEach((l, i) => textAt(ctx, l, M, ctx.y - 19 - i * 10, { size: 7.8 }));
+    ctx.y -= lines.length * 10 + 18;
+  }
+
+  const sigY = Math.max(Math.min(ctx.y - 60, M + 128), M + 30);
+  const sigW = (A4.w - 2 * M - 24) / 3;
+  const labels: Array<[string, string]> = [
+    [`For ${m.firm.name}`, 'Authorised signatory'],
+    ['Checked by', 'Name & date'],
+    ['Customer acknowledgement', 'Name & date'],
+  ];
+  labels.forEach(([a, b], i) => {
+    const x = M + i * (sigW + 12);
+    textAt(ctx, a, x, sigY + 40, { size: 8.2, bold: true });
+    textAt(ctx, b, x, sigY + 4, { size: 7.2, color: LIGHT });
+    rule(ctx, sigY + 18, 0.5, LINE, x, x + sigW);
+  });
+}

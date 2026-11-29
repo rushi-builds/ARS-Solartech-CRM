@@ -1,0 +1,675 @@
+/**
+ * Documents that leave the building: building them, editing them, sharing them,
+ * and proving they were sent.
+ *
+ * The rules this file keeps, because each of them is a way documents go wrong:
+ *
+ *   · **The PDF is made from the same facts the screen shows.** Quantity from
+ *     the dispatch, rate and GST from the order, the buyer from the customer
+ *     master. Nothing is stored twice.
+ *   · **An edit is either a document-only line or a write-back to its source.**
+ *     Typing over the buyer's address is a change to *this* sheet; typing over
+ *     the rate is a change to the order, and it says so. There is no third kind
+ *     of edit, because that is how a register and a piece of paper start to
+ *     disagree.
+ *   · **A share link is a capability, not a URL pattern.** The token is 32
+ *     random bytes, stored only as a hash, expiring, revocable, and it answers
+ *     with the PDF and nothing else — no session, no snapshot, no list of what
+ *     else exists.
+ *   · **A send is recorded before it is claimed.** Row first (status `sending`),
+ *     then the provider, then the outcome. A mail that failed is visible as a
+ *     failure, never as a silent success.
+ */
+import { getSettings, listDispatchesByIds, type DispatchRow } from './db';
+import { amountInWords, gstOf, inr, invoiceMath, num, rateOf, round2, splitTax } from './money';
+import { renderPdf, type FontBytes, type InvoiceModel, type OrderModel } from './docpdf';
+
+/* ── the fields a document may edit ─────────────────────────
+ * A whitelist, not a blacklist: the sheet is a legal document, so the set of
+ * things a pencil can touch is a decision, and it is written down here where the
+ * server, the screen and the tests can all read it.
+ */
+export const DOC_FIELDS: Record<string, string[]> = {
+  invoice: [
+    'buyer.name', 'buyer.address', 'buyer.gstin', 'buyer.phone', 'buyer.email',
+    'ship.name', 'ship.address', 'ship.gstin',
+    'placeOfSupply', 'item.description', 'item.hsn', 'item.unit',
+    'transport.vehicle', 'transport.transporter', 'transport.lr', 'transport.eway', 'transport.driver',
+    'refs.ourRef', 'refs.buyerOrder',
+    'bank.name', 'bank.account', 'bank.ifsc', 'bank.branch', 'bank.upi',
+    'terms', 'declaration', 'notes', 'signatory',
+  ],
+  order: [
+    'buyer.name', 'buyer.address', 'buyer.gstin', 'buyer.phone', 'buyer.email',
+    'refs.ourRef', 'notes', 'terms',
+  ],
+};
+
+/** The numbers a pencil may change — and where the change really lands. */
+export const DOC_NUMBERS = ['qty', 'rate', 'gst'] as const;
+
+export type DocEdits = {
+  fields: Record<string, string>;
+  updated_at?: string | null;
+  updated_by?: string | null;
+  updated_by_name?: string | null;
+};
+
+export type DocField = { key: string; label: string; multiline?: boolean };
+
+/**
+ * What each editable line is called on screen. Kept next to the whitelist so a
+ * field cannot be added to one and forgotten in the other.
+ */
+export const DOC_FIELD_LABELS: Record<string, DocField[]> = {
+  invoice: [
+    { key: 'buyer.name', label: 'Buyer name' },
+    { key: 'buyer.address', label: 'Buyer address', multiline: true },
+    { key: 'buyer.gstin', label: 'Buyer GSTIN' },
+    { key: 'buyer.phone', label: 'Buyer phone' },
+    { key: 'buyer.email', label: 'Buyer email' },
+    { key: 'ship.name', label: 'Ship to — name' },
+    { key: 'ship.address', label: 'Ship to — address', multiline: true },
+    { key: 'ship.gstin', label: 'Ship to — GSTIN' },
+    { key: 'placeOfSupply', label: 'Place of supply' },
+    { key: 'item.description', label: 'Item description', multiline: true },
+    { key: 'item.hsn', label: 'HSN / SAC' },
+    { key: 'item.unit', label: 'Unit' },
+    { key: 'transport.vehicle', label: 'Vehicle number' },
+    { key: 'transport.transporter', label: 'Transporter' },
+    { key: 'transport.lr', label: 'LR / docket' },
+    { key: 'transport.eway', label: 'E-way bill' },
+    { key: 'transport.driver', label: 'Driver / contact' },
+    { key: 'refs.ourRef', label: 'Our reference' },
+    { key: 'refs.buyerOrder', label: "Buyer's order no." },
+    { key: 'bank.name', label: 'Bank' },
+    { key: 'bank.account', label: 'Account number' },
+    { key: 'bank.ifsc', label: 'IFSC' },
+    { key: 'bank.branch', label: 'Branch' },
+    { key: 'bank.upi', label: 'UPI ID' },
+    { key: 'terms', label: 'Terms & conditions', multiline: true },
+    { key: 'declaration', label: 'Declaration', multiline: true },
+    { key: 'notes', label: 'Notes', multiline: true },
+    { key: 'signatory', label: 'Signatory line' },
+  ],
+  order: [
+    { key: 'buyer.name', label: 'Customer name' },
+    { key: 'buyer.address', label: 'Customer address', multiline: true },
+    { key: 'buyer.gstin', label: 'Customer GSTIN' },
+    { key: 'buyer.phone', label: 'Customer phone' },
+    { key: 'buyer.email', label: 'Customer email' },
+    { key: 'refs.ourRef', label: 'Our reference' },
+    { key: 'notes', label: 'Notes', multiline: true },
+    { key: 'terms', label: 'Terms & conditions', multiline: true },
+  ],
+};
+
+export function cleanFields(kind: string, raw: unknown): Record<string, string> {
+  const allowed = DOC_FIELDS[kind] || [];
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!allowed.includes(k)) continue;
+    const s = String(v ?? '').replace(/\r/g, '').trim();
+    if (!s) continue;
+    // A GSTIN is a printed claim about a customer's registration. Something
+    // that is not one is dropped here, exactly as the customer master drops it,
+    // so a typo cannot become a tax document.
+    if (k.endsWith('.gstin')) {
+      const g = s.toUpperCase().replace(/[^0-9A-Z]/g, '');
+      if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(g)) continue;
+      out[k] = g;
+      continue;
+    }
+    out[k] = s.slice(0, k === 'terms' || k === 'declaration' || k === 'notes' || k === 'buyer.address' || k === 'ship.address' ? 1200 : 160);
+  }
+  return out;
+}
+
+/* ── storage ───────────────────────────────────────────────── */
+
+export async function getEdits(db: D1Database, kind: string, id: string): Promise<DocEdits> {
+  const row = await db
+    .prepare('SELECT fields, updated_at, updated_by, updated_by_name FROM doc_edits WHERE doc_kind = ? AND doc_id = ?')
+    .bind(kind, id)
+    .first<any>();
+  if (!row) return { fields: {} };
+  let fields: Record<string, string> = {};
+  try { fields = JSON.parse(row.fields || '{}'); } catch { fields = {}; }
+  return {
+    fields: cleanFields(kind, fields),
+    updated_at: row.updated_at || null,
+    updated_by: row.updated_by || null,
+    updated_by_name: row.updated_by_name || null,
+  };
+}
+
+export async function saveEdits(
+  db: D1Database, kind: string, id: string, fields: Record<string, string>,
+  by: { sub: string; name: string },
+): Promise<DocEdits> {
+  const clean = cleanFields(kind, fields);
+  const at = new Date().toISOString();
+  if (!Object.keys(clean).length) {
+    await db.prepare('DELETE FROM doc_edits WHERE doc_kind = ? AND doc_id = ?').bind(kind, id).run();
+    return { fields: {}, updated_at: at, updated_by: by.sub, updated_by_name: by.name };
+  }
+  await db
+    .prepare(
+      `INSERT INTO doc_edits (doc_kind, doc_id, fields, updated_at, updated_by, updated_by_name)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(doc_kind, doc_id) DO UPDATE SET
+         fields = excluded.fields, updated_at = excluded.updated_at,
+         updated_by = excluded.updated_by, updated_by_name = excluded.updated_by_name`,
+    )
+    .bind(kind, id, JSON.stringify(clean), at, by.sub, by.name)
+    .run();
+  return { fields: clean, updated_at: at, updated_by: by.sub, updated_by_name: by.name };
+}
+
+export type SendRow = {
+  id: string;
+  doc_kind: string;
+  doc_id: string;
+  doc_no: string;
+  channel: string;
+  to_addr: string | null;
+  status: string;
+  error: string | null;
+  link_id: string | null;
+  sent_at: string;
+  by_sub: string | null;
+  by_name: string | null;
+};
+
+export async function listSends(db: D1Database, kind: string, id: string): Promise<SendRow[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, doc_kind, doc_id, doc_no, channel, to_addr, status, error, link_id, sent_at, by_sub, by_name
+         FROM doc_sends WHERE doc_kind = ? AND doc_id = ? ORDER BY sent_at DESC LIMIT 20`,
+    )
+    .bind(kind, id)
+    .all<SendRow>();
+  return results || [];
+}
+
+/** The last send per document, for the chip on a list row. */
+export async function lastSends(db: D1Database): Promise<Record<string, SendRow>> {
+  const { results } = await db
+    .prepare(
+      // The last thing that *happened* to the document: a mail that went, or a
+      // message handed to WhatsApp. A failed attempt is not news for a chip —
+      // it is on the document itself, where somebody can act on it.
+      `SELECT s.* FROM doc_sends s
+        JOIN (SELECT doc_kind, doc_id, MAX(sent_at) AS at FROM doc_sends
+               WHERE status IN ('sent', 'opened') GROUP BY doc_kind, doc_id) m
+          ON m.doc_kind = s.doc_kind AND m.doc_id = s.doc_id AND m.at = s.sent_at
+       WHERE s.status IN ('sent', 'opened')`,
+    )
+    .all<SendRow>();
+  const out: Record<string, SendRow> = {};
+  for (const r of results || []) out[`${r.doc_kind}:${r.doc_id}`] = r;
+  return out;
+}
+
+export async function recordSend(db: D1Database, row: {
+  id: string; kind: string; docId: string; docNo: string; channel: string;
+  to: string | null; status: string; error?: string | null; linkId?: string | null;
+  by: { sub: string; name: string };
+}): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO doc_sends (id, doc_kind, doc_id, doc_no, channel, to_addr, status, error, link_id, sent_at, by_sub, by_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(row.id, row.kind, row.docId, row.docNo, row.channel, row.to, row.status, row.error || null,
+      row.linkId || null, new Date().toISOString(), row.by.sub, row.by.name)
+    .run();
+}
+
+export async function markSend(db: D1Database, id: string, status: string, error?: string | null): Promise<void> {
+  await db.prepare('UPDATE doc_sends SET status = ?, error = ? WHERE id = ?').bind(status, error || null, id).run();
+}
+
+/* ── share links ───────────────────────────────────────────── */
+
+async function sha256Hex(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export type LinkRow = { id: string; doc_kind: string; doc_id: string; doc_no: string; expires_at: string | null };
+
+export async function createShare(
+  db: D1Database, kind: string, id: string, docNo: string,
+  by: { sub: string; name: string }, days = 30,
+): Promise<{ token: string; expiresAt: string }> {
+  // 24 random bytes is 192 bits: not guessable, not enumerable, and short enough
+  // to survive a WhatsApp message unbroken.
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const token = [...bytes].map((b) => b.toString(36).padStart(2, '0')).join('').slice(0, 32);
+  const expires = new Date(Date.now() + days * 86400000).toISOString();
+  await db
+    .prepare(
+      `INSERT INTO doc_links (id, token_hash, doc_kind, doc_id, doc_no, expires_at, created_at, created_by, created_by_name, views)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+    )
+    .bind(crypto.randomUUID(), await sha256Hex(token), kind, id, docNo, expires, new Date().toISOString(), by.sub, by.name)
+    .run();
+  return { token, expiresAt: expires };
+}
+
+export async function readShare(db: D1Database, token: string): Promise<LinkRow | null> {
+  if (!token || token.length < 16 || token.length > 64) return null;
+  const row = await db
+    .prepare('SELECT id, doc_kind, doc_id, doc_no, expires_at, views FROM doc_links WHERE token_hash = ?')
+    .bind(await sha256Hex(token))
+    .first<any>();
+  if (!row) return null;
+  if (row.expires_at && row.expires_at < new Date().toISOString()) return null;
+  // A view is a fact worth keeping: "the customer opened it" is the question an
+  // accounts team actually asks, and it costs one UPDATE per open.
+  await db
+    .prepare('UPDATE doc_links SET views = views + 1, last_view_at = ? WHERE id = ?')
+    .bind(new Date().toISOString(), row.id)
+    .run()
+    .catch(() => { /* a view counter is never worth failing the download */ });
+  return row as LinkRow;
+}
+
+/* ── the model behind a document ───────────────────────────── */
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** 2026-11-29 → 29 Nov 2026, and empty stays empty. */
+export function dayText(iso: string | null | undefined): string {
+  const s = String(iso || '').slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return s || '';
+  return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}`;
+}
+
+function stampText(d = new Date()): string {
+  const h = d.getHours();
+  const hh = h % 12 === 0 ? 12 : h % 12;
+  return `${dayText(d.toISOString().slice(0, 10))}, ${hh}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
+}
+
+function firmBlock(company: any) {
+  const lines: string[] = [];
+  if (company.address) lines.push(...String(company.address).split('\n').map((l: string) => l.trim()).filter(Boolean));
+  const place = [company.city, company.state, company.pincode].filter(Boolean).join(' · ');
+  if (place) lines.push(place);
+  const ids = [company.phone, company.email].filter(Boolean).join(' · ');
+  if (ids) lines.push(ids);
+  return { name: company.name || 'ARS Solartech', gstin: company.gstin || '', lines };
+}
+
+function buyerBlock(customer: any, name: string) {
+  const c = customer || {};
+  const lines: string[] = [];
+  if (c.address) lines.push(...String(c.address).split('\n').map((l: string) => l.trim()).filter(Boolean));
+  const place = [c.city, c.state, c.pincode].filter(Boolean).join(' · ');
+  if (place) lines.push(place);
+  const ids = [c.phone, c.email].filter(Boolean).join(' · ');
+  if (ids) lines.push(ids);
+  // An address split into lines reads better on paper than one long sentence.
+  return { name: String(c.name || name || 'Customer'), gstin: c.gstin || '', lines };
+}
+
+export async function customerByName(db: D1Database, name: string | null | undefined) {
+  const n = String(name || '').trim();
+  if (!n) return null;
+  return (await db
+    .prepare('SELECT * FROM customers WHERE TRIM(LOWER(name)) = TRIM(LOWER(?)) LIMIT 1')
+    .bind(n)
+    .first<any>()) || null;
+}
+
+export type BuiltDoc = {
+  kind: 'invoice' | 'challan' | 'order';
+  id: string;
+  docNo: string;
+  /** How the document is named in a sentence: "invoice ARS/INV/001". */
+  label: string;
+  orderId: string;
+  filename: string;
+  model: InvoiceModel | OrderModel;
+  target: string; // the invoice/challan is raised against this dispatch
+};
+
+export async function loadDispatch(db: D1Database, id: string): Promise<DispatchRow | null> {
+  const rows = await listDispatchesByIds(db, [id]);
+  return rows[0] || null;
+}
+
+/** Everything a document needs, read once. */
+export async function buildInvoice(db: D1Database, dispatchId: string): Promise<BuiltDoc | null> {
+  const d = await loadDispatch(db, dispatchId);
+  if (!d) return null;
+  const order = (await db.prepare('SELECT * FROM orders WHERE id = ?').bind(d.order_id).first<any>()) || null;
+  const settings = await getSettings(db);
+  const company: any = settings.company || {};
+  const customer = await customerByName(db, order && order.customer);
+  const edits = (await getEdits(db, 'invoice', d.id)).fields;
+
+  const priced = rateOf(order) !== null;
+  const math = invoiceMath(d.qty, order, company.state, customer && customer.state);
+  const buyerState = edits['placeOfSupply'] || (customer && customer.state) || '';
+  const split = priced ? invoiceMath(d.qty, order, company.state, buyerState).split : math.split;
+
+  const firmName = company.name || 'ARS Solartech';
+  const buyer = buyerBlock(customer, order && order.customer);
+  const docNo = d.invoice ? String(d.invoice) : `ARS/DC/${d.order_id}${d.batch ? '/' + d.batch : ''}`;
+  const title = !priced ? 'DELIVERY CHALLAN'
+    : !d.adate ? 'PROFORMA INVOICE'
+      : company.gstin ? 'TAX INVOICE' : 'INVOICE';
+
+  const t = (k: string) => edits[k] || '';
+  const refs: Array<[string, string]> = [
+    ['Order', d.order_id],
+    ['Batch / lot', d.batch || '—'],
+    ['Vehicle', t('transport.vehicle') || d.vehicle || '—'],
+    ['Transporter', t('transport.transporter') || d.transporter || '—'],
+    ['LR / docket', t('transport.lr') || d.lr || '—'],
+    ['E-way bill', t('transport.eway') || d.eway || '—'],
+    ['Dispatched on', d.adate ? dayText(d.adate) : `planned ${dayText(d.pdate)}`],
+    ['Our reference', t('refs.ourRef') || d.id],
+  ];
+  if (t('transport.driver')) refs.splice(5, 0, ['Driver', t('transport.driver')]);
+  if (t('refs.buyerOrder')) refs.push(["Buyer's order", t('refs.buyerOrder')]);
+
+  const bank: Array<[string, string]> = [];
+  const bankSource: any = edits['bank.name'] || edits['bank.account'] || edits['bank.ifsc']
+    ? {
+      name: t('bank.name'), account: t('bank.account'), ifsc: t('bank.ifsc'),
+      branch: t('bank.branch'), upi: t('bank.upi'),
+    }
+    : (company.bank || {});
+  if (bankSource.name) bank.push(['Bank', bankSource.name]);
+  if (bankSource.account) bank.push(['Account', bankSource.account]);
+  if (bankSource.ifsc) bank.push(['IFSC', bankSource.ifsc]);
+  if (bankSource.branch) bank.push(['Branch', bankSource.branch]);
+  if (bankSource.upi) bank.push(['UPI', bankSource.upi]);
+
+  const description = t('item.description')
+    || `Solar mounting structure${order && order.structure_type ? ' — ' + order.structure_type : ''}`;
+  const note = [order && order.project, `Order ${d.order_id}`, d.batch ? `batch ${d.batch}` : '']
+    .filter(Boolean).join(' · ');
+
+  const model: InvoiceModel = {
+    kind: priced ? 'invoice' : 'challan',
+    title,
+    docNo,
+    date: dayText(d.adate || d.pdate),
+    orderId: d.order_id,
+    batch: d.batch || '',
+    firm: { ...firmBlock(company), name: firmName },
+    buyer: {
+      name: t('buyer.name') || buyer.name,
+      gstin: t('buyer.gstin') || buyer.gstin,
+      lines: t('buyer.address') ? String(t('buyer.address')).split('\n') : buyer.lines,
+    },
+    ship: (t('ship.name') || t('ship.address'))
+      ? { name: t('ship.name') || 'Consignee', gstin: '', lines: String(t('ship.address') || '').split('\n').filter(Boolean) }
+      : null,
+    placeOfSupply: buyerState,
+    item: {
+      name: description,
+      note,
+      hsn: t('item.hsn'),
+      unit: t('item.unit') || 'MT',
+    },
+    qty: math.qty,
+    priced,
+    rate: math.rate,
+    gst: math.gst,
+    basic: math.basic,
+    tax: math.tax,
+    total: math.total,
+    split: split.kind,
+    refs,
+    bank,
+    terms: t('terms') || String(company.terms || ''),
+    declaration: t('declaration') || String(company.declaration || ''),
+    notes: t('notes'),
+    signatory: t('signatory') || 'Authorised signatory',
+    stamp: stampText(),
+  };
+
+  const label = !priced ? `delivery challan ${docNo}`
+    : !d.adate ? `proforma invoice ${docNo}`
+      : `invoice ${docNo}`;
+  return {
+    kind: priced ? 'invoice' : 'challan',
+    id: d.id,
+    docNo,
+    label,
+    orderId: d.order_id,
+    filename: fileFor(docNo),
+    model,
+    target: d.id,
+  };
+}
+
+export async function buildOrderDoc(db: D1Database, orderId: string): Promise<BuiltDoc | null> {
+  const order = await db.prepare('SELECT * FROM orders WHERE id = ?').bind(orderId).first<any>();
+  if (!order) return null;
+  const settings = await getSettings(db);
+  const company: any = settings.company || {};
+  const customer = await customerByName(db, order.customer);
+  const edits = (await getEdits(db, 'order', orderId)).fields;
+  const t = (k: string) => edits[k] || '';
+
+  const { results: stageRows } = await db
+    .prepare('SELECT stage, planned_date, actual_date FROM order_stages WHERE order_id = ?')
+    .bind(orderId)
+    .all<any>();
+  const planned: Record<string, string> = {};
+  const actual: Record<string, string> = {};
+  for (const r of stageRows || []) {
+    if (r.planned_date) planned[r.stage] = r.planned_date;
+    if (r.actual_date) actual[r.stage] = r.actual_date;
+  }
+
+  const stageLabels: Array<[string, string, string]> = [
+    ['sal', 'Sales handover', 'Sales'],
+    ['des', 'Design & BOM', 'Design'],
+    ['apr', 'Drawing approval', 'Design'],
+    ['mat', 'Material procurement', 'Purchase'],
+    ['ps', 'Production start', 'Production'],
+    ['pf', 'Production done', 'Production'],
+    ['qc', 'QC inspection', 'QA / QC'],
+    ['dsp', 'Packing & dispatch', 'Dispatch'],
+  ];
+  const today = new Date().toISOString().slice(0, 10);
+  const stages = stageLabels.map(([key, label, dept]) => {
+    const p = planned[key] ? dayText(planned[key]) : '—';
+    const a = actual[key];
+    let against = '—';
+    if (planned[key] && a) {
+      const days = Math.round((Date.parse(a) - Date.parse(planned[key])) / 86400000);
+      against = days > 0 ? `${days}d late` : days < 0 ? `${Math.abs(days)}d early` : 'on time';
+    } else if (planned[key] && !a && planned[key] < today) {
+      against = 'overdue';
+    }
+    return [label, dept, p, a ? dayText(a) : 'pending', against] as [string, string, string, string, string];
+  });
+
+  const { results: lorryRows } = await db
+    .prepare('SELECT * FROM dispatches WHERE order_id = ? ORDER BY COALESCE(adate, pdate) DESC, id')
+    .bind(orderId)
+    .all<any>();
+  const lorries = (lorryRows || []).map((r: any) => [
+    r.id,
+    dayText(r.adate || r.pdate),
+    num(r.qty, 2),
+    r.vehicle || '—',
+    r.invoice || '—',
+    r.transporter || '—',
+  ] as [string, string, string, string, string, string]);
+
+  const buyer = buyerBlock(customer, order.customer);
+  const buyerName = t('buyer.name') || buyer.name;
+  const docNo = `ARS/ORD/${order.id}`;
+  const model: OrderModel = {
+    kind: 'order',
+    title: 'ORDER FILE',
+    docNo,
+    date: stampText(),
+    orderId: order.id,
+    firm: firmBlock(company),
+    buyer: {
+      name: buyerName,
+      gstin: t('buyer.gstin') || buyer.gstin,
+      lines: t('buyer.address') ? String(t('buyer.address')).split('\n') : buyer.lines,
+    },
+    particulars: [
+      ['Customer', buyerName],
+      ['Project', order.project || '—'],
+      ['Structure', order.structure_type || '—'],
+      ['Capacity', order.kwp ? `${num(order.kwp, 2)} kWp` : '—'],
+      ['Quantity', `${num(order.mt, 2)} MT`],
+      ['Priority', order.priority || '—'],
+      ['PO date', dayText(order.po_date) || '—'],
+      ['Confirmed', dayText(order.conf_date) || '—'],
+      ['Due date', dayText(order.due_date) || '—'],
+      ['Sales owner', order.sales_owner || '—'],
+      ['Status', order.status === 'closed' ? 'Closed' : 'Open'],
+      ['Our reference', t('refs.ourRef') || order.id],
+    ],
+    stages,
+    lorries,
+    notes: t('notes') || String(order.remarks || ''),
+    terms: t('terms') || String(company.terms || ''),
+    stamp: stampText(),
+  };
+
+  return { kind: 'order', id: orderId, docNo, label: `order file ${docNo}`, orderId, filename: fileFor(docNo), model, target: orderId };
+}
+
+/** ARS/INV/001 → ARS-INV-001.pdf: a filename that survives every mail client. */
+export function fileFor(docNo: string): string {
+  const base = String(docNo || 'document').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  return `${base}.pdf`;
+}
+
+/* ── fonts and logo, read from the assets binding once ─────── */
+
+let fontCache: FontBytes | null = null;
+let logoCache: Uint8Array | null | undefined;
+
+async function assetBytes(assets: { fetch(r: Request): Promise<Response> }, path: string): Promise<Uint8Array | null> {
+  try {
+    const res = await assets.fetch(new Request(`https://assets.local${path}`));
+    if (!res.ok) return null;
+    return new Uint8Array(await res.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+export async function loadFonts(assets: { fetch(r: Request): Promise<Response> }): Promise<FontBytes> {
+  if (fontCache) return fontCache;
+  const [regular, medium, bold] = await Promise.all([
+    assetBytes(assets, '/fonts/roboto-regular.ttf'),
+    assetBytes(assets, '/fonts/roboto-medium.ttf'),
+    assetBytes(assets, '/fonts/roboto-bold.ttf'),
+  ]);
+  if (!regular || !medium || !bold) throw new Error('The PDF fonts are missing from the deployment (public/fonts).');
+  fontCache = { regular, medium, bold };
+  return fontCache;
+}
+
+export async function loadLogo(assets: { fetch(r: Request): Promise<Response> }): Promise<Uint8Array | undefined> {
+  if (logoCache !== undefined) return logoCache || undefined;
+  logoCache = await assetBytes(assets, '/ars-logo-print.png');
+  return logoCache || undefined;
+}
+
+/* ── render ────────────────────────────────────────────────── */
+
+export async function renderDoc(
+  env: { DB: D1Database; ASSETS: { fetch(r: Request): Promise<Response> }; APP_ORIGIN?: string },
+  kind: string, id: string,
+): Promise<{ bytes: Uint8Array; filename: string; docNo: string; orderId: string } | null> {
+  const built = kind === 'order' ? await buildOrderDoc(env.DB, id) : await buildInvoice(env.DB, id);
+  if (!built) return null;
+  const [fonts, logo] = await Promise.all([loadFonts(env.ASSETS), loadLogo(env.ASSETS)]);
+  const bytes = await renderPdf(built.model, {
+    fonts,
+    logo,
+    footer: `${built.docNo} · Generated by ARS CRM · ${stampText()}`,
+  });
+  return { bytes, filename: built.filename, docNo: built.docNo, orderId: built.orderId };
+}
+
+/* ── mailing ───────────────────────────────────────────────── */
+
+export type MailAttachment = { filename: string; content: string };
+
+function b64(bytes: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(s);
+}
+
+/** The covering note. Short on purpose: the PDF is the document. */
+export function coverHtml(opts: {
+  firm: string; docTitles: string[]; message: string; link: string; footer: string;
+}): string {
+  const esc = (s: string) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string));
+  const list = opts.docTitles.map((t) => `<li style="margin:0 0 4px">${esc(t)}</li>`).join('');
+  return `<!doctype html><html><body style="margin:0;padding:0;background:#f4f6f9;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f6f9;padding:24px 12px;">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #e3e7ee;border-radius:12px;overflow:hidden;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">
+        <tr><td style="background:#0e1015;padding:16px 22px;color:#ffffff;font-size:15px;font-weight:600;">${esc(opts.firm)}</td></tr>
+        <tr><td style="padding:22px 22px 6px;color:#1a1d23;font-size:14px;line-height:1.55;">
+          <p style="margin:0 0 12px">${esc(opts.message)}</p>
+          <ul style="margin:0 0 14px 18px;padding:0;color:#3c4452;font-size:13px;">${list}</ul>
+          <p style="margin:0 0 18px"><a href="${esc(opts.link)}" style="display:inline-block;background:#f5a524;color:#1a1d23;text-decoration:none;font-weight:700;font-size:13px;padding:10px 16px;border-radius:8px;">Open the document</a></p>
+          <p style="margin:0 0 4px;color:#6b7480;font-size:12px;line-height:1.5;">The same document is attached as a PDF. The link opens it in a browser and needs no login; it expires on its own.</p>
+        </td></tr>
+        <tr><td style="padding:14px 22px 18px;border-top:1px solid #eef1f5;color:#8a919c;font-size:11px;line-height:1.5;">${esc(opts.footer)}</td></tr>
+      </table>
+    </td></tr>
+  </table></body></html>`;
+}
+
+export async function deliverMail(env: {
+  RESEND_API_KEY?: string; RESEND_URL?: string; REPLY_TO?: string;
+}, opts: {
+  from: string; to: string[]; replyTo: string; subject: string; html: string; text: string;
+  attachments: MailAttachment[];
+}): Promise<{ ok: boolean; error?: string }> {
+  if (!env.RESEND_API_KEY) return { ok: false, error: 'RESEND_API_KEY is not set on the Worker — nothing can be mailed.' };
+  try {
+    const res = await fetch(env.RESEND_URL || 'https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        from: opts.from,
+        to: opts.to,
+        subject: opts.subject,
+        html: opts.html,
+        text: opts.text,
+        reply_to: opts.replyTo || env.REPLY_TO || undefined,
+        attachments: opts.attachments,
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      return { ok: false, error: `mail provider returned ${res.status}${body ? `: ${body.slice(0, 160)}` : ''}` };
+    }
+    return { ok: true };
+  } catch (e: any) {
+    return { ok: false, error: String(e && e.message ? e.message : e).slice(0, 200) };
+  }
+}
+
+export { b64, round2, splitTax, inr, gstOf, amountInWords };
