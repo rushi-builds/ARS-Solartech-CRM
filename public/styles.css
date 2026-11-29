@@ -1819,26 +1819,47 @@ th.pick input, td.pick input { cursor: pointer; }
    split in two, and the halves disagreed about the list's scroll height and the
    body's colour. */
 .note-compose {
+  position: relative;
   display: grid; gap: 0; margin-bottom: 8px;
-  border: 1px solid var(--line-2, var(--line)); border-radius: 11px;
-  background: var(--surface-2);
+  border: 1px solid var(--line-2, var(--line)); border-radius: 12px;
+  background: var(--panel);
   transition: border-color .15s ease, box-shadow .15s ease;
 }
 .note-compose:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .note-compose textarea {
-  width: 100%; min-height: 46px; max-height: 160px; resize: vertical;
-  padding: 11px 13px 4px; border: 0; border-radius: 11px 11px 0 0;
+  width: 100%; min-height: 44px; max-height: 160px; resize: vertical;
+  padding: 11px 13px 2px; border: 0; border-radius: 12px 12px 0 0;
   font-size: 13px; line-height: 1.5; background: transparent;
   color: var(--text); font: inherit; font-size: 13px;
 }
 .note-compose textarea:focus { outline: none; }
 .note-compose textarea::placeholder { color: var(--text-3); }
 
-/* The one row under the box: an optional verdict on the left, the button that
-   commits on the right. The three verdicts only appear when the word is
-   clicked — a composer with four controls in it reads as a form. */
-.note-tools { display: flex; align-items: center; gap: 6px; padding: 0 10px 9px 11px; flex-wrap: wrap; }
-.note-tools .btn { margin-left: auto; height: 28px; padding: 0 13px; font-size: 12px; }
+/* The one row under the box: quiet tools on the left, the commit on the right.
+   The three verdicts only appear when the word is clicked - a composer with
+   four controls in it reads as a form. */
+.note-tools { display: flex; align-items: center; gap: 4px; padding: 4px 10px 9px 9px; flex-wrap: wrap; }
+.note-tools .btn { margin-left: auto; }
+.note-tool {
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px;
+  border: 0; border-radius: 7px; background: none; color: var(--text-3);
+  font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer;
+  transition: background .13s ease, color .13s ease;
+}
+.note-tool:hover { background: var(--hover); color: var(--text); }
+.note-tool svg { width: 15px; height: 15px; }
+.note-at { font-size: 14px; font-weight: 700; padding: 0 9px; }
+.note-at svg { width: 16px; height: 16px; }
+.note-send {
+  height: 30px; padding: 0 13px; border-radius: 8px; font-size: 12px; font-weight: 650;
+  background: #111d30; border-color: #111d30; color: #fff; box-shadow: none;
+}
+.note-send:hover { background: #1a2b44; border-color: #1a2b44; filter: none; }
+.note-send svg { width: 14px; height: 14px; }
+.note-pill {
+  min-width: 24px; height: 22px; border-radius: 999px;
+  background: #fbf1cc; border-color: #f0dfa4; color: #8a6714;
+}
 .note-verdict {
   border: 0; background: none; cursor: pointer; padding: 3px 6px; border-radius: 6px;
   font: inherit; font-size: 11px; font-weight: 600; color: var(--text-3);
@@ -1865,35 +1886,39 @@ th.pick input, td.pick input { cursor: pointer; }
 .v-chip.v-fail.is-on { color: var(--bad-ink); border-color: var(--bad-ink); background: var(--bad-soft); }
 .v-chip.v-review.is-on { color: var(--amber-ink, #8a5a00); border-color: var(--amber-ink, #8a5a00); background: rgba(255, 176, 32, .12); }
 
-/* "1 entry" — said once, quietly, between the box and the list. */
-.note-count { margin: 0 0 6px; font-size: 11px; color: var(--text-3); }
+/* "1 entry" - said once, quietly, between the box and the list. */
+.note-count { margin: 2px 0 8px; font-size: 11px; color: var(--text-3); }
 .note-count:empty { display: none; }
 
-/* One surface for the whole thread, a hairline between rows. Eight notes used to
-   mean eight boxes with eight borders — all that chrome said nothing. */
-.note-list {
-  max-height: 340px; overflow-y: auto;
-  border: 1px solid var(--line); border-radius: 11px; background: var(--surface-2);
-}
+/* One card per entry, the way a conversation reads: a face, who and when, the
+   department, then the line. The card carries the border; the list is only a
+   gap between cards. */
+.note-list { display: grid; gap: 8px; max-height: 340px; overflow-y: auto; padding-right: 2px; }
 .note-row {
-  position: relative; display: flex; align-items: flex-start; gap: 9px;
-  padding: 9px 11px 9px 14px;
+  position: relative; display: flex; align-items: flex-start; gap: 10px;
+  padding: 11px 12px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: var(--shadow-sm);
 }
-.note-row + .note-row { border-top: 1px solid var(--line); }
-.note-row:hover { background: var(--bg-raise, rgba(255, 255, 255, .02)); }
-/* Every entry carries a hairline on its left edge; a verdict colours it, so a
-   failure is findable by scanning the side of the thread rather than reading
-   every line. */
-.note-row::before {
-  content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px;
-  border-radius: 2px; background: var(--line-2, var(--line));
+.note-row:hover { border-color: var(--line-2, var(--line)); }
+.note-ava {
+  flex: none; width: 30px; height: 30px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: hsl(var(--h, 220) 65% 92%);
+  color: hsl(var(--h, 220) 52% 34%);
+  font-size: 10.5px; font-weight: 700; letter-spacing: .02em;
 }
 .note-row.has-verdict .v-badge { border: 0; }
 .note-body { flex: 1; min-width: 0; }
-.note-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; margin-bottom: 2px; }
-.note-head b { font-size: 12px; font-weight: 650; color: var(--text); }
-.note-head span { font-size: 11px; color: var(--text-3); }
+.note-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 3px; }
+.note-head b { font-size: 12.5px; font-weight: 650; color: var(--text); }
+.note-head span { font-size: 11.5px; color: var(--text-3); }
 .note-head .note-sep { color: var(--text-3); }
+.note-dept {
+  font-size: 10px; font-weight: 600; letter-spacing: .04em;
+  color: var(--text-2); background: var(--surface-2);
+  border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px;
+} 
 .v-badge {
   font-size: 9.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
   border-radius: 5px; padding: 1px 6px; border: 1px solid transparent;
@@ -1901,17 +1926,37 @@ th.pick input, td.pick input { cursor: pointer; }
 .v-badge.v-pass { color: var(--ok-ink); background: rgba(31, 138, 76, .12); }
 .v-badge.v-fail { color: var(--bad-ink); background: var(--bad-soft); }
 .v-badge.v-review { color: var(--amber-ink, #8a5a00); background: rgba(255, 176, 32, .12); }
-.note-row:has(.v-pass)::before { background: var(--ok-ink); }
-.note-row:has(.v-fail)::before { background: var(--bad-ink); }
-.note-row:has(.v-review)::before { background: var(--amber-ink, #8a5a00); }
 .note-head .note-kind {
   font-size: 9px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase;
   color: var(--accent); background: var(--accent-soft); border-radius: 5px; padding: 1px 5px;
 }
 .note-body p {
-  margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--text);
+  margin: 0; font-size: 13px; line-height: 1.55; color: var(--text);
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
+/* The @ list, in the flow between the box and its toolbar so it can never be
+   clipped by the card and never covers the line being typed. */
+.note-mentions {
+  margin: 2px 8px 6px; padding: 4px;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: var(--panel); box-shadow: var(--shadow-md, var(--shadow-sm));
+  max-height: 210px; overflow-y: auto;
+}
+.note-mention {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  padding: 6px 8px; border: 0; border-radius: 8px; background: none;
+  font: inherit; text-align: left; cursor: pointer; color: var(--text);
+}
+.note-mention:hover, .note-mention.is-on { background: var(--surface-2); }
+.note-mention-ava {
+  flex: none; width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent-ink, var(--text));
+  font-size: 9.5px; font-weight: 700;
+}
+.note-mention-txt { display: grid; gap: 1px; min-width: 0; }
+.note-mention-txt b { font-size: 12px; font-weight: 650; }
+.note-mention-txt small { font-size: 10.5px; color: var(--text-3); }
 .note-x {
   flex: none; width: 22px; height: 22px; border: 0; border-radius: 6px;
   background: none; color: var(--text-3); font-size: 15px; line-height: 1;

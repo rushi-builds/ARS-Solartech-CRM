@@ -819,6 +819,8 @@ const ICONS = {
   download: '<path d="M12 3v12"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M4 20h16"/>',
   building: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2"/><path d="M10 21v-3h4v3"/>',
   tag: '<path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9z"/><circle cx="8" cy="8" r="1.4"/>',
+  paperclip: '<path d="M20.5 11.6l-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/>',
+  at: '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>',
   note: '<path d="M20 4H8L4 8v12h16z"/><path d="M8 4v4H4"/><path d="M9 13h7M9 17h5"/>',
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
   // A paper plane. Used by the mail card; without it the badge rendered as an
@@ -3170,16 +3172,19 @@ function openDrawer(id, silent) {
       <button class="btn ghost small" data-act="tag-order" data-id="${esc(o.id)}">${icon('tag')}<span>Tag</span></button>
     </div>
 
-    <div class="card tight" style="margin-bottom:14px">
+    <div class="card tight note-card" style="margin-bottom:14px">
       <div class="drawer-sec-head">
-        <div class="lead"><span class="head-ico grey">${icon('note')}</span>
+        <div class="lead"><span class="head-ico grey note-head-ico">${icon('note')}</span>
           <div><p class="h-eyebrow">Conversation</p><h3>Notes &amp; updates</h3></div></div>
-        <span class="count-pill" data-notes-count="${esc(o.id)}">${S.notes.orderId === o.id && S.notes.rows ? S.notes.rows.length || '' : ''}</span>
+        <span class="count-pill note-pill" data-notes-count="${esc(o.id)}">${S.notes.orderId === o.id && S.notes.rows ? S.notes.rows.length || '' : ''}</span>
       </div>
       <div class="note-compose">
         <textarea data-note-input="${esc(o.id)}" rows="2"
-          placeholder="Add a public note — a call, a delay reason, or an update for the team…"></textarea>
+          placeholder="Add a public note - a call, a delay reason, or an update for the team..."></textarea>
         <div class="note-tools">
+          <button type="button" class="note-tool" data-act="tag-order" data-id="${esc(o.id)}" title="Tag this order">${icon('tag')}<span>Tag</span></button>
+          <button type="button" class="note-tool" data-act="note-attach" data-id="${esc(o.id)}" title="Attach a file to this order">${icon('paperclip')}</button>
+          <button type="button" class="note-tool note-at" data-act="note-at" data-id="${esc(o.id)}" title="Mention a team member">${icon('at')}</button>
           <button type="button" class="note-verdict${draftVerdict ? ' v-' + draftVerdict : ' is-empty'}"
             data-act="note-verdict-menu" aria-expanded="${draftVerdict ? 'true' : 'false'}"
             title="Mark this entry Pass, Fail or Under review">
@@ -3193,7 +3198,7 @@ function openDrawer(id, silent) {
                 ${VERDICT_LABEL[v]}
               </button>`).join('')}
           </span>
-          <button class="btn primary small" data-act="add-note" data-id="${esc(o.id)}">Add entry</button>
+          <button class="btn note-send" data-act="add-note" data-id="${esc(o.id)}">${icon('send')}<span>Add entry</span></button>
         </div>
       </div>
       <p class="note-count" data-notes-caption="${esc(o.id)}">${S.notes.orderId === o.id && S.notes.rows
@@ -3334,7 +3339,7 @@ const VERDICT_LABEL = { pass: 'Pass', fail: 'Fail', review: 'Under review' };
 function notesHtml(orderId) {
   if (S.notes.orderId !== orderId) {
     if (!S.notes.loading) loadNotes(orderId);
-    return '<div class="empty" style="padding:16px">Loading notes…</div>';
+    return '<div class="empty" style="padding:16px">Loading notes...</div>';
   }
   const rows = S.notes.rows || [];
   if (!rows.length) {
@@ -3343,21 +3348,32 @@ function notesHtml(orderId) {
       <div>Nothing yet. The first entry starts the record.</div>
     </div>`;
   }
-  // A flat ledger rather than a stack of cards: a card per line gave eight
-  // notes eight borders, which is the "filler" look this replaced. One quieter
-  // surface, a rule between entries, and the verdict — when there is one — is
-  // the loudest thing in the row, because that is what somebody came to read.
-  // One line of who and when, then what was said. No face per entry: the name
-  // is already there, and a row of identical initials is decoration.
+  // Each entry is its own small card, the way a conversation reads: a face, who
+  // said it and when, the department they belong to, then the line itself. The
+  // old flat ledger saved a border per row and cost the thread its people.
+  const hueOf = (s) => {
+    let h = 0;
+    for (const ch of String(s || '?')) h = (h * 31 + ch.charCodeAt(0)) % 360;
+    return h;
+  };
+  const deptOf = (n) => {
+    const bySub = (S.d.users || []).find((u) => String(u.sub) === String(n.author_sub || ''));
+    if (bySub) return bySub.dept || '';
+    const byName = (S.d.users || []).find((u) => String(u.name || '') === String(n.author_name || ''));
+    return byName ? (byName.dept || '') : '';
+  };
   return `<div class="note-list">${rows.map((n) => {
     const v = n.verdict && VERDICT_LABEL[n.verdict] ? n.verdict : null;
+    const dept = deptOf(n);
     return `
     <div class="note-row${v ? ' has-verdict' : ''}" title="${esc(String(n.created_at).slice(0, 16).replace('T', ' '))}">
+      <span class="note-ava" style="--h:${hueOf(n.author_name)}">${esc(initials(n.author_name || '?', ''))}</span>
       <div class="note-body">
         <div class="note-head">
           <b>${esc(n.author_name || 'Someone')}</b>
           <span class="note-sep">·</span>
           <span>${esc(relTime(n.created_at))}</span>
+          ${dept ? `<span class="note-dept">${esc(dept)}</span>` : ''}
           ${v ? `<span class="v-badge v-${v}">${VERDICT_LABEL[v]}</span>` : ''}
           ${n.kind === 'update' ? '<span class="note-kind">update</span>' : ''}
         </div>
@@ -3366,6 +3382,69 @@ function notesHtml(orderId) {
       ${cap('delete') ? `<button class="note-x" data-act="del-note" data-id="${esc(n.order_id)}" data-note="${esc(n.id)}" title="Delete this note" aria-label="Delete note">×</button>` : ''}
     </div>`;
   }).join('')}</div>`;
+}
+
+/**
+ * The @ token under the caret. Typing "@" starts one; a name narrows it.
+ * Returns null when the caret is not inside a mention, so a normal note is
+ * never interrupted by a list of names.
+ */
+function noteMentionAt(box) {
+  const caret = box.selectionStart ?? box.value.length;
+  const before = box.value.slice(0, caret);
+  const m = before.match(/(^|\s)@([\p{L}\p{N}._-]*)$/u);
+  if (!m) return null;
+  return { start: before.length - m[2].length - 1, end: caret, query: m[2] };
+}
+
+/** The small list of people offered for the current @ token. */
+function paintNoteMentions(box) {
+  const compose = box.closest('.note-compose');
+  if (!compose) return;
+  const found = noteMentionAt(box);
+  let menu = compose.querySelector('.note-mentions');
+  if (!found) { if (menu) menu.remove(); return; }
+  const q = found.query.toLowerCase();
+  const people = (S.d.users || [])
+    .filter((u) => u.active !== 0)
+    .filter((u) => {
+      if (!q) return true;
+      return String(u.name || u.email || '').toLowerCase().includes(q);
+    })
+    .slice(0, 8);
+  if (!people.length) { if (menu) menu.remove(); return; }
+  if (!menu) {
+    menu = document.createElement('div');
+    menu.className = 'note-mentions';
+    const tools = compose.querySelector('.note-tools');
+    compose.insertBefore(menu, tools || null);
+  }
+  menu.dataset.start = String(found.start);
+  menu.dataset.end = String(found.end);
+  menu.innerHTML = people.map((u) => `
+    <button type="button" class="note-mention" data-act="note-mention" data-name="${esc(u.name || u.email || '')}">
+      <span class="note-mention-ava">${esc(initials(u.name || u.email || '?', u.email || ''))}</span>
+      <span class="note-mention-txt"><b>${esc(u.name || u.email || '')}</b><small>${esc(u.dept || '')}</small></span>
+    </button>`).join('');
+  menu.querySelector('.note-mention')?.classList.add('is-on');
+}
+
+/** Replace the @ token with the chosen name, and leave the caret after it. */
+function insertNoteMention(el) {
+  const menu = el.closest('.note-mentions');
+  const compose = el.closest('.note-compose');
+  const box = compose && compose.querySelector('[data-note-input]');
+  if (!menu || !box) return;
+  const start = Number(menu.dataset.start);
+  const end = Number(menu.dataset.end);
+  const name = el.dataset.name || '';
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return;
+  const v = box.value;
+  box.value = v.slice(0, start) + '@' + name + ' ' + v.slice(end);
+  const pos = start + name.length + 2;
+  menu.remove();
+  box.focus();
+  box.setSelectionRange(pos, pos);
 }
 
 /**
@@ -8176,6 +8255,21 @@ const ACTIONS = {
       toast(`${res.added} customer(s) added from the order book`, 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
+  'note-at': (el) => {
+    const id = el.dataset.id;
+    const box = document.querySelector(`[data-note-input="${id}"]`);
+    if (!box) return;
+    box.focus();
+    const pos = box.selectionStart ?? box.value.length;
+    box.value = box.value.slice(0, pos) + '@' + box.value.slice(pos);
+    box.setSelectionRange(pos + 1, pos + 1);
+    paintNoteMentions(box);
+  },
+  'note-attach': (el) => {
+    const input = document.querySelector(`[data-file-input="${el.dataset.id}"]`);
+    if (input) input.click();
+  },
+  'note-mention': (el) => insertNoteMention(el),
   'add-note': async (el) => {
     const id = el.dataset.id;
     const box = document.querySelector(`[data-note-input="${id}"]`);
@@ -8193,7 +8287,7 @@ const ACTIONS = {
       const host = document.querySelector(`[data-notes="${id}"]`);
       if (host) host.innerHTML = notesHtml(id);
       paintNoteCount(id);
-      toast(verdict ? `Entry added — ${VERDICT_LABEL[verdict]}` : 'Entry added', verdict === 'fail' ? 'warn' : 'ok');
+      toast(verdict ? `Entry added - ${VERDICT_LABEL[verdict]}` : 'Entry added', verdict === 'fail' ? 'warn' : 'ok');
     } catch (e) { toast(e.message, 'err'); }
     el.disabled = false;
   },
@@ -9345,6 +9439,35 @@ document.addEventListener('input', (ev) => {
   clearTimeout(auditTimer);
   auditTimer = setTimeout(() => { loadActivity(); }, 280);
 });
+
+// "@" in a note opens the team list. It follows the caret, so deleting the
+// name closes it and a new @ elsewhere opens it again.
+document.addEventListener('input', (ev) => {
+  const box = ev.target.closest && ev.target.closest('[data-note-input]');
+  if (box) paintNoteMentions(box);
+});
+document.addEventListener('keydown', (ev) => {
+  const box = ev.target.closest && ev.target.closest('[data-note-input]');
+  if (!box) return;
+  const menu = box.closest('.note-compose')?.querySelector('.note-mentions');
+  if (!menu) return;
+  const items = [...menu.querySelectorAll('[data-act="note-mention"]')];
+  if (!items.length) return;
+  let i = items.findIndex((b) => b.classList.contains('is-on'));
+  if (i < 0) i = 0;
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+    ev.preventDefault();
+    i = (i + (ev.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items.forEach((b, j) => b.classList.toggle('is-on', j === i));
+  } else if (ev.key === 'Enter' || ev.key === 'Tab') {
+    ev.preventDefault();
+    insertNoteMention(items[i]);
+  } else if (ev.key === 'Escape') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    menu.remove();
+  }
+}, true);
 document.addEventListener('change', async (ev) => {
   if (ev.target.dataset && ev.target.dataset.fileInput) {
     const input = ev.target;

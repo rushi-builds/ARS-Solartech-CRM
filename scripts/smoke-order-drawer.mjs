@@ -40,7 +40,8 @@ const render = (opts = {}) => window.eval(`(() => {
     meta: { stages: [{ key: 'des', no: 1, label: 'Design & BOM', dept: 'Design', actual: 'Design done' },
                      { key: 'pro', no: 2, label: 'Procurement', dept: 'Procurement', actual: 'PO released' }] },
     settings: { dur: { des: 3, pro: 7, prd: 4 } },
-    users: [{ sub: 'u1', name: 'Ravi Sharma', role: 'owner' }],
+    users: [{ sub: 'u1', name: 'Ravi Sharma', role: 'owner', dept: 'Sales', active: 1 },
+            { sub: 'u2', name: 'Amol Sonar', role: 'staff', dept: 'Design', active: 1 }],
     dispatches: ${opts.dispatches ? `[{ id: 'd1', order_id: 'A-1', batch: 'B-1', qty: 12.5, adate: '2026-11-19', invoice: 'INV-77', vehicle: 'MH12AB1234', transporter: 'VRL', eway: '3311 2210 4488', lr: 'LR-9', qc_ref: '' }]` : '[]'},
     orders: [{ id: 'A-1', customer: 'Bosch', project: 'Roof 120 kWp', mt: 25, tags: ['LateProductionTag'],
       a: ${opts.lateDone ? "{ pf: '2026-11-12' }" : '{}'}, asg: {}, verif: {}, remarks: '',
@@ -157,7 +158,8 @@ console.log('\nthe notes read as a ledger, and a finding is not buried in it');
   ok(rows.length === 2, 'one row per entry', String(rows.length));
   ok(rows.every((c) => c.querySelector('.note-head b') && c.querySelector('.note-head span')),
     'each with a name and a time on one line');
-  ok(!box.querySelector('.note-ava'), 'and no initials circle to repeat the name that is right there');
+  ok(rows.every((c) => c.querySelector('.note-ava')), 'and a face so the thread reads as people, not a log');
+  ok(rows.every((c) => c.querySelector('.note-dept')), 'with the department beside the name');
   ok(/Customer asked for Friday\./.test(rows[0].textContent), 'and the entry itself');
   ok(!!box.querySelector('.note-head .note-kind'), 'a stage event is marked as an update, not dressed as a note');
   ok(!!box.querySelector('.note-x'), 'an admin can remove one');
@@ -165,9 +167,9 @@ console.log('\nthe notes read as a ledger, and a finding is not buried in it');
   const badge = box.querySelector('.note-row .v-badge');
   ok(!!badge && /^Pass$/.test(badge.textContent.trim()), 'a verdict shows as a badge, not as a sentence', badge && badge.textContent.trim());
   ok(badge.classList.contains('v-pass') && box.querySelector('.note-row.has-verdict'),
-    'and the row it belongs to is marked, so the edge can carry the colour');
+    'and the row it belongs to is marked');
   ok(box.querySelectorAll('.note-list').length === 1,
-    'the thread is one surface with rules between rows, not a card per line');
+    'the thread is one list, a card per entry, not a table');
 
   // Every verdict the API accepts has a badge that renders it.
   const all = window.eval(`(() => {
@@ -244,6 +246,44 @@ console.log('\nthe verdict is one click away, and it travels with the entry');
     drawer.querySelector('.note-count').textContent.trim());
 }
 
+console.log('\n@ in a note finds the team, not one guessed name');
+{
+  window.eval(`S.open = null; const h = document.querySelector('#drawer'); h.__html = null; h.innerHTML = '';`);
+  render({ notes: true });
+  const drawer = window.document.querySelector('#drawer');
+  window.eval(`S.d.users = [
+    { sub: 'u1', name: 'Ravi Sharma', dept: 'Sales', role: 'owner', active: 1 },
+    { sub: 'u2', name: 'Amol Sonar', dept: 'Design', role: 'staff', active: 1 },
+    { sub: 'u3', name: 'Rahul Patil', dept: 'Production', role: 'staff', active: 1 },
+  ];`);
+  const box = drawer.querySelector('[data-note-input="A-1"]');
+  const type = (v) => {
+    box.value = v;
+    box.setSelectionRange(v.length, v.length);
+    box.dispatchEvent(new window.Event('input', { bubbles: true }));
+  };
+
+  type('@Ra');
+  const menu = drawer.querySelector('.note-compose .note-mentions');
+  ok(!!menu, 'typing @ and a letter opens the team list');
+  const names = [...menu.querySelectorAll('.note-mention')].map((b) => b.dataset.name);
+  ok(names.length === 2 && names.includes('Ravi Sharma') && names.includes('Rahul Patil'),
+    'and every matching name is offered, not one guessed pick', names.join(' | '));
+  ok(!names.includes('Amol Sonar'), 'a name that does not match stays out of the way');
+
+  const first = menu.querySelector('.note-mention');
+  first.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  ok(box.value === '@' + first.dataset.name + ' ',
+    'choosing one writes @Name and leaves the caret after it', box.value);
+  ok(!drawer.querySelector('.note-mentions'), 'and closes the list');
+
+  type('Hi @');
+  ok(!!drawer.querySelector('.note-mentions'), 'a bare @ offers the whole team');
+  box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  ok(!drawer.querySelector('.note-mentions'), 'Escape closes the list');
+  ok(window.eval('S.open') === 'A-1', 'and does not close the drawer around it');
+}
+
 console.log('\ndispatches read as lorries, not a spreadsheet');
 {
   const box = window.document.createElement('div');
@@ -275,17 +315,21 @@ console.log('\nthe tag is honest — marking production done removes it');
 
 console.log('\nand it is styled');
 for (const sel of ['.drawer-sec-head', '.count-pill', '.note-compose', '.note-row', '.note-count',
-  '.note-verdict', '.note-chips', '.v-chip', '.v-badge', '.file-ring',
+  '.note-verdict', '.note-chips', '.v-chip', '.v-badge', '.file-ring', '.note-ava', '.note-dept',
+  '.note-tool', '.note-send', '.note-pill', '.note-mentions', '.note-mention',
   '.disp-row', '.disp-paper', '.drawer-foot', '.empty-ico', '.late-production-tag']) {
   ok(css.includes(sel), sel + ' has a rule');
 }
 ok((css.match(/^\.tag \{/gm) || []).length === 1, 'tags are defined once, not three times');
 ok(/\.note-x \{/.test(css) && /\.note-row:hover \.note-x/.test(css), 'the delete × only appears when you mean it');
-ok(!/\.note-card \{/.test(css), 'and the card-per-line this replaced is gone, not left behind');
-ok(/\.note-row \+ \.note-row \{ border-top/.test(css), 'rows are separated by one rule');
+ok(/\.note-row \{[\s\S]*?border-radius: 12px/.test(css), 'each entry is its own rounded card');
+ok(!/\.note-row \+ \.note-row \{ border-top/.test(css),
+  'and the hairline-only thread is gone, not half left behind');
 ok(/\.note-tools\.chips-open \.note-chips \{ display: inline-flex/.test(css),
   'the verdict chips are folded until asked for');
 ok(/\.note-compose:focus-within/.test(css), 'and the whole box lights up when you type in it, not a bare input');
+ok(/\.note-send \{[\s\S]*?background: #111d30/.test(css), 'the commit button is the one dark thing in the box');
+ok(/\.note-mentions \{[\s\S]*?max-height/.test(css), 'the @ list scrolls inside the card instead of clipping');
 
 console.log('\nthe verdict is stored, not just drawn');
 {
