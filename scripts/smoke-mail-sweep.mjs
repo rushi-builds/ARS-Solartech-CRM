@@ -104,7 +104,9 @@ try {
   const JSONH = { 'content-type': 'application/json' };
   const post = (path, body, ck = cookie) => api(path, { method: 'POST', headers: JSONH, body: JSON.stringify(body) }, ck);
   const addUser = async (name, role, dept, email) => (await post('/api/users', {
-    name, role, dept, email, password: 'Passw0rd!aa',
+    // Making somebody an admin is a promotion: the server wants the actor's own
+    // password in `confirm`.
+    name, role, dept, email, password: 'Passw0rd!aa', confirm: 'OwnerPass123!',
   })).json?.user;
 
   const admin = await addUser('Rita Sharma', 'admin', 'Management', 'rita@arssolartech.com');

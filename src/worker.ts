@@ -903,6 +903,35 @@ function guard(c: any, action: Action) {
   return null;
 }
 
+/**
+ * Your own password, for the one change that hands out the keys.
+ *
+ * Granting Admin or Owner, or marking somebody a department super admin, is the
+ * only edit in this app that can create a second person able to undo it. It asks
+ * the person doing it to prove they are still themselves — here, on the server,
+ * because the prompt in the browser used to be the whole control: a constant
+ * inside a file every browser downloads, checked nowhere a request could not
+ * skip. The old gate even shipped its default password in the source.
+ *
+ * Taking a power away is not asked: a demotion lowers risk, and demanding a
+ * password for it would only train people to type without reading.
+ */
+async function confirmPromotion(c: any, typed: unknown, what: string) {
+  const me: User = c.get('user');
+  const value = String(typed ?? '');
+  if (!value) {
+    return c.json(
+      { error: 'password_required', message: `Type your password to make someone ${what}.` },
+      400,
+    );
+  }
+  const mine = await findUserByEmail(c.env.DB, me.email || '');
+  if (!mine || !(await verifyPassword(value, mine.pass_hash))) {
+    return c.json({ error: 'bad_password', message: 'That password is not right.' }, 403);
+  }
+  return null;
+}
+
 const nowISO = (): string => new Date().toISOString();
 
 const str = (v: unknown, max = 500): string | null => {
@@ -2352,6 +2381,14 @@ app.post('/api/users', async (c) => {
   if (deptAdmin && !dept) {
     return c.json({ error: 'dept_required', message: 'Pick a department before making someone its super admin' }, 400);
   }
+  // An account created with the keys in its hand is the same promotion as one
+  // moved into them later, so it is asked the same question.
+  const grantsKeys = role === 'owner' || role === 'admin' || isDeptSuperAdmin({ dept, dept_admin: deptAdmin ? 1 : 0 });
+  if (grantsKeys) {
+    const deniedPw = await confirmPromotion(c, body.confirm,
+      role === 'owner' ? 'the Owner' : role === 'admin' ? 'an Admin' : 'a department super admin');
+    if (deniedPw) return deniedPw;
+  }
   const me: User = c.get('user');
   const user = await createUser(c.env.DB, {
     sub: crypto.randomUUID(),
@@ -2447,6 +2484,21 @@ app.patch('/api/users/:sub', async (c) => {
 
   if (target.sub === me.sub && active === 0) {
     return c.json({ error: 'self_disable', message: 'You cannot disable your own account' }, 400);
+  }
+
+  // Promotion, and only promotion, needs the actor's own password.
+  const nextRole = role === undefined ? target.role : role;
+  const promoted = role !== undefined && role !== target.role && (nextRole === 'owner' || nextRole === 'admin');
+  const nextDept = dept === undefined ? target.dept : dept;
+  const nextDeptAdmin = deptAdmin === undefined ? !!target.dept_admin : deptAdmin === 1;
+  const becomesSuper = !isDeptSuperAdmin(target)
+    && isDeptSuperAdmin({ dept: nextDept, dept_admin: nextDeptAdmin ? 1 : 0 });
+  if (promoted || becomesSuper) {
+    const deniedPw = await confirmPromotion(c, body.confirm,
+      promoted
+        ? (nextRole === 'owner' ? 'the Owner' : 'an Admin')
+        : 'a department super admin');
+    if (deniedPw) return deniedPw;
   }
 
   // Validate the password *before* writing anything: a rejected password used

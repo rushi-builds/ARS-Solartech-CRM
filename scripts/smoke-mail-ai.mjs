@@ -203,7 +203,7 @@ try {
   const JSONH = { 'content-type': 'application/json' };
   const post = (p, b, ck = cookie) => api(p, { method: 'POST', headers: JSONH, body: JSON.stringify(b) }, ck);
   const addUser = async (name, email, dept = 'Design', role = 'editor') => (await post('/api/users', {
-    name, role, dept, email, password: 'Passw0rd!aa',
+    name, role, dept, email, password: 'Passw0rd!aa', confirm: 'OwnerPass123!',
   })).json?.user;
 
   const boot = await api('/api/bootstrap', {}, cookie);

@@ -6995,16 +6995,27 @@ function paletteRun(i) {
 }
 
 let pendingPasswordResolve = null;
-// Console helpers (F12): change the role-gate password any time.
-//   setRoleGuardPassword('newpass')   -> change it
-//   getRoleGuardPassword()           -> show the current one
-window.setRoleGuardPassword = (pw) => {
-  const v = String(pw || '').trim();
-  if (!v) { console.warn('Password cannot be empty'); return; }
-  try { localStorage.setItem('ars-role-pw', v); console.log('Role-gate password updated'); }
-  catch (e) { console.error('Could not save:', e); }
-};
-window.getRoleGuardPassword = () => (localStorage.getItem('ars-role-pw') || 'Rushi@2004');
+
+/**
+ * The password that is checked before a key changes hands.
+ *
+ * Granting Owner or Admin, or marking somebody a department super admin, asks
+ * the person doing it for **their own** password. It is sent as `confirm` and
+ * verified on the server (see `confirmPromotion` in the Worker) — the check
+ * cannot live in this file, because this file is served to every browser. The
+ * old gate was exactly that: a constant inside the app, compared in the page,
+ * with its default password written in the source.
+ *
+ * Cancel resolves to null, so the caller can put the control back where it was.
+ */
+async function askPromotionPassword(what) {
+  const pw = await askPassword(
+    'Confirm with password',
+    `Making somebody ${what} needs your own password. It is checked on the server, not in this page.`,
+  );
+  if (pw === null || pw === '') return { cancelled: true };
+  return { confirm: pw };
+}
 function askPassword(title, sub) {
   return new Promise((resolve) => {
     pendingPasswordResolve = resolve;
@@ -7309,7 +7320,7 @@ function addUserModal() {
     <label class="field" data-custom-for="dept" hidden><span>Custom department name</span>
       <input name="dept_custom" autocomplete="off" placeholder="e.g. Super Admin" />
     </label>
-    <p class="sub-line wide" style="margin:0">Department <strong>Super Admin</strong> (preset or custom) opens advanced Settings, including <strong>Access control</strong>. Planning, alerts and teams stay available to other settings users.</p>
+    <p class="sub-line wide" style="margin:0">Department <strong>Super Admin</strong> (preset or custom) opens advanced Settings, including <strong>Access control</strong>. Planning, alerts and teams stay available to other settings users. Creating an Admin, an Owner or a department super admin asks for <strong>your own password</strong>.</p>
     <label class="check wide"><input type="checkbox" name="dept_admin" value="1" /> Also mark as department super admin (optional)</label>
     ${field('Temporary password *', 'password', '', 'password', 'required minlength="8"')}
   </div>
@@ -7326,7 +7337,18 @@ function addUserModal() {
       const role = data.role === '__custom__' ? String(data.role_custom || '').trim() : data.role;
       const dept = data.dept === '__custom__' ? String(data.dept_custom || '').trim() : data.dept;
       if (!role) throw new Error('Type a role name');
-      const res = await apiWithDelta('/api/users', 'POST', { ...data, role, dept });
+      // An account created with the keys in its hand is the same promotion as one
+      // moved into them later, and the server asks the actor for their password
+      // either way.
+      const grantsKeys = role === 'admin' || role === 'owner'
+        || isDeptSuper({ dept, dept_admin: data.dept_admin === '1' || data.dept_admin === true ? 1 : 0 });
+      let confirmPw = null;
+      if (grantsKeys) {
+        const asked = await askPromotionPassword(role === 'owner' ? 'the Owner' : role === 'admin' ? 'an Admin' : 'a department super admin');
+        if (asked.cancelled) return;
+        confirmPw = asked.confirm;
+      }
+      const res = await apiWithDelta('/api/users', 'POST', { ...data, role, dept, ...(confirmPw ? { confirm: confirmPw } : {}) });
       patchUserLocal(res.user);
       apply(res);
       closeModal();
@@ -10063,8 +10085,15 @@ const ACTIONS = {
   },
   'toggle-dept-admin': async (el) => {
     const on = el.dataset.active === '1';
+    let confirmPw = null;
+    if (!on) {
+      const asked = await askPromotionPassword('a department super admin');
+      if (asked.cancelled) return;
+      confirmPw = asked.confirm;
+    }
     try {
-      const res = await apiWithDelta('/api/users/' + encodeURIComponent(el.dataset.id), 'PATCH', { dept_admin: on ? 0 : 1 });
+      const res = await apiWithDelta('/api/users/' + encodeURIComponent(el.dataset.id), 'PATCH',
+        { dept_admin: on ? 0 : 1, ...(confirmPw ? { confirm: confirmPw } : {}) });
       apply(res); render();
       toast(on ? 'Department super admin removed' : 'Department super admin set — advanced Settings is now open for them', 'ok');
     } catch (e) { toast(e.message, 'err'); }
@@ -10975,30 +11004,21 @@ document.addEventListener('change', async (ev) => {
     }
     const newRole = roleSel.value;
     const current = roleSel.dataset.current || 'viewer';
-    const needsPw = (newRole === 'owner' || newRole === 'admin') && newRole !== current;
-    if (needsPw) {
-      const expected = (window.localStorage && window.localStorage.getItem('ars-role-pw')) || 'Rushi@2004';
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        const pw = await askPassword(
-          'Confirm with password',
-          `Granting the ${newRole === 'owner' ? 'Owner' : 'Admin'} role. Attempt ${attempt} of 3.`,
-        );
-        if (pw === null) { roleSel.value = current; return; }
-        if (pw === expected) {
-          try {
-            const res = await apiWithDelta('/api/users/' + encodeURIComponent(roleSel.dataset.userRole), 'PATCH', { role: newRole });
-            patchUserLocal(res.user); apply(res); render(); toast('Role updated', 'ok'); return;
-          } catch (e) { toast(e.message, 'err'); apply(await api('/api/bootstrap')); render(); roleSel.value = current; return; }
-        }
-        if (attempt === 3) { toast('Wrong password', 'err'); roleSel.value = current; }
-        else toast('Wrong password, try again', 'err');
-      }
-      return;
+    // Only a grant asks. A demotion lowers what somebody can do, and asking a
+    // password for it would teach people to type one without reading.
+    let confirmPw = null;
+    if ((newRole === 'owner' || newRole === 'admin') && newRole !== current) {
+      const asked = await askPromotionPassword(newRole === 'owner' ? 'the Owner' : 'an Admin');
+      if (asked.cancelled) { roleSel.value = current; return; }
+      confirmPw = asked.confirm;
     }
     try {
-      const res = await apiWithDelta('/api/users/' + encodeURIComponent(roleSel.dataset.userRole), 'PATCH', { role: newRole });
+      const res = await apiWithDelta('/api/users/' + encodeURIComponent(roleSel.dataset.userRole), 'PATCH',
+        { role: newRole, ...(confirmPw ? { confirm: confirmPw } : {}) });
       patchUserLocal(res.user); apply(res); render(); toast('Role updated', 'ok');
-    } catch (e) { toast(e.message, 'err'); apply(await api('/api/bootstrap')); render(); }
+    } catch (e) {
+      toast(e.message, 'err'); apply(await api('/api/bootstrap')); render(); roleSel.value = current;
+    }
     return;
   }
   const deptSel = ev.target.closest('[data-user-dept]');
@@ -11010,8 +11030,20 @@ document.addEventListener('change', async (ev) => {
       customDeptModal(deptSel.dataset.userDept, u.name || u.email || '', current);
       return;
     }
+    // Naming a department "Super Admin" opens the advanced Settings for that
+    // account, so it is the same grant as the tick beside it — and the server
+    // asks the same question for both.
+    const chosen = deptSel.value || '';
+    const person = (S.d.users || []).find((x) => x.sub === deptSel.dataset.userDept) || {};
+    let deptPw = null;
+    if (!isDeptSuper(person) && isDeptSuper({ ...person, dept: chosen })) {
+      const asked = await askPromotionPassword('a department super admin');
+      if (asked.cancelled) { deptSel.value = deptSel.dataset.current || ''; return; }
+      deptPw = asked.confirm;
+    }
     try {
-      const res = await apiWithDelta('/api/users/' + encodeURIComponent(deptSel.dataset.userDept), 'PATCH', { dept: deptSel.value || null });
+      const res = await apiWithDelta('/api/users/' + encodeURIComponent(deptSel.dataset.userDept), 'PATCH',
+        { dept: chosen || null, ...(deptPw ? { confirm: deptPw } : {}) });
       patchUserLocal(res.user); apply(res); render(); toast('Department updated', 'ok');
     } catch (e) { toast(e.message, 'err'); apply(await api('/api/bootstrap')); render(); }
   }

@@ -140,7 +140,7 @@ ok(lb.capabilities.order === true, 'and its save keeps the tick Sales editors al
 
 console.log('\na department super admin still cannot move what they do not own');
 const dsa = await fetch(`${BASE}/api/users`, { method: 'POST', headers: { ...H, cookie: oc },
-  body: JSON.stringify({ name: 'Plan Admin', email: 'plan@ars.test', password: 'EditorPass123!', role: 'editor', dept: 'Production Planning', dept_admin: true }) });
+  body: JSON.stringify({ name: 'Plan Admin', email: 'plan@ars.test', password: 'EditorPass123!', role: 'editor', dept: 'Production Planning', dept_admin: true, confirm: 'OwnerPass123!' }) });
 ok(dsa.status === 200, 'a department super admin exists');
 const pc = await login('plan@ars.test');
 const pBoot = await bootOf(pc);
