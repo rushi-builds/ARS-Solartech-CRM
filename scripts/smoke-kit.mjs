@@ -144,8 +144,8 @@ console.log('\nfour people sign it');
   const boxes = [...root.querySelectorAll('.kit-sign > div')];
   ok(boxes.length === 4, 'four signature boxes', String(boxes.length));
   const labels = boxes.map((b) => b.querySelector('span').textContent.trim());
-  ok(/Prepared by/.test(labels[0]) && /QC cleared/.test(labels[1]) && /Loaded by/.test(labels[2]) && /Received by/.test(labels[3]),
-    'prepared, QC, loaded, received', labels.join(' | '));
+  ok(/Despatched by/.test(labels[0]) && /QC cleared/.test(labels[1]) && /Loaded by/.test(labels[2]) && /Received by/.test(labels[3]),
+    'despatched, QC, loaded, received', labels.join(' | '));
   ok(/customer, stamp/.test(boxes[3].textContent), 'the last one is for the customer, with a stamp');
 }
 

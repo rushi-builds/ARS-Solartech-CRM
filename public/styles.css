@@ -2997,8 +2997,11 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 .rep-bar .hint { flex: 1; }
 
 .rep-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 22px; padding-bottom: 14px; }
-.rep-brand { flex: none; }
+.rep-brand { flex: none; max-width: 58%; }
 .rep-logo { display: block; height: 44px; width: auto; }
+/* The firm's own address, GSTIN and contact: what a logo cannot say. */
+.rep-firm { margin-top: 7px; display: grid; gap: 1px; }
+.rep-firm span { font-size: 8.6px; line-height: 1.45; color: #5b6472; letter-spacing: .005em; }
 .rep-title { text-align: right; }
 .rep-title h1 { margin: 0; font-size: 21px; font-weight: 800; letter-spacing: -.3px; }
 .rep-title p { margin: 3px 0 0; font-size: 11px; color: #5b6472; max-width: 260px; }
@@ -3013,6 +3016,7 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 .rep-sec + .rep-sec { border-top: 1px solid #e7e9ee; }
 .rep-sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; margin-bottom: 8px; }
 .rep-sec-head h2 { margin: 0; font-size: 9.5px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: #4b5563; }
+.rep-sec-no { display: inline-block; min-width: 17px; color: #14161a; font-weight: 800; letter-spacing: .06em; }
 .rep-sec-head span { font-size: 10px; color: #7a8290; }
 .rep-sub { margin: 16px 0 6px; font-size: 9px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: #4b5563; }
 
@@ -3068,6 +3072,44 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 .rep-note { margin: 0; font-size: 10.5px; color: #6b7280; font-style: italic; }
 
 .rep-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 22px; padding-top: 8px; border-top: 1px solid #d7dbe2; font-size: 9px; color: #7a8290; }
+.rep-foot-doc { font-family: var(--mono); font-size: 8.5px; letter-spacing: .02em; color: #4b5563; }
+
+/* ── the cover of a pack ──────────────────────────────────────
+ * A full report is not a screen with a header; it is a document with a front.
+ */
+.rep-cover { padding-bottom: 18px; }
+.rep-cover-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+.rep-cover-tag {
+  font-size: 8px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase;
+  color: #7a8290; border: 1px solid #d7dbe2; border-radius: 3px; padding: 3px 7px;
+}
+.rep-cover h1 { margin: 26px 0 0; font-size: 34px; font-weight: 800; letter-spacing: -.9px; line-height: 1.08; color: #14161a; }
+.rep-cover-sub { margin: 8px 0 0; font-size: 12px; line-height: 1.55; color: #4b5563; max-width: 400px; }
+.rep-cover-band {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 0;
+  margin: 22px 0 0; border-top: 2px solid #14161a; border-bottom: 1px solid #d7dbe2;
+}
+.rep-cover-band div { padding: 12px 14px 12px 0; }
+.rep-cover-band div + div { padding-left: 14px; border-left: 1px solid #e7e9ee; }
+.rep-cover-band b { display: block; font-size: 21px; font-weight: 800; letter-spacing: -.5px; line-height: 1.15; color: #14161a; }
+.rep-cover-band span { display: block; margin-top: 1px; font-size: 8.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: #6b7280; }
+.rep-cover-band small { display: block; margin-top: 3px; font-size: 9px; color: #7a8290; }
+.rep-cover-toc { margin-top: 24px; }
+.rep-cover-toc h2 { margin: 0 0 6px; font-size: 8.5px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: #4b5563; }
+.rep-cover-toc ol { margin: 0; padding: 0; list-style: none; }
+.rep-cover-toc li {
+  display: flex; align-items: baseline; gap: 10px; padding: 6px 0;
+  border-bottom: 1px dotted #dfe2e8; font-size: 10.5px; color: #14161a;
+}
+.toc-no { font-family: var(--mono); font-size: 9px; color: #6b7280; min-width: 18px; }
+.toc-name { font-weight: 650; }
+.toc-note { margin-left: auto; font-size: 9.5px; color: #7a8290; }
+.rep-cover-foot {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 10px 26px;
+  margin-top: 26px; padding-top: 12px; border-top: 1px solid #d7dbe2;
+}
+.rep-cover-foot span { display: block; font-size: 8px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: #7a8290; }
+.rep-cover-foot b { display: block; margin-top: 2px; font-size: 10px; font-weight: 600; color: #14161a; }
 
 /* The hub: five documents, one per sheet of paper. */
 .rep-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; padding: 14px 16px 4px; }
@@ -3095,6 +3137,10 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
   .rep-logo { height: 38px; }
   .rep-grid, .rep-grid.three { grid-template-columns: 1fr; }
   .rep-stats { grid-template-columns: 1fr 1fr; }
+  .rep-cover h1 { font-size: 26px; }
+  .rep-cover-band { grid-template-columns: 1fr 1fr; }
+  .rep-cover-band div:nth-child(odd) { border-left: none; padding-left: 0; }
+  .rep-cover-foot { grid-template-columns: 1fr; }
   .rep-table { table-layout: auto; }
   .rep-table td, .rep-table th { padding: 5px 4px; }
   .rep-foot { flex-direction: column; align-items: flex-start; gap: 2px; }
@@ -3110,8 +3156,14 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
     max-width: none; width: auto; padding: 0; border-radius: 0;
     box-shadow: none; font-size: 10.5px;
   }
-  /* One section, one page — the sheet is read one question at a time. */
+  /* One section, one page — the sheet is read one question at a time, and the
+   * cover is a page of its own. */
   .rep-sec + .rep-sec { border-top: none; break-before: page; page-break-before: always; }
+  /* One break, not two: an engine that honours both would print a blank page
+   * between the cover and section 01. */
+  .rep-cover + .rep-sec { break-before: page; page-break-before: always; }
+  .rep-cover h1 { font-size: 30px; }
+  .rep-cover-band, .rep-cover-toc, .rep-cover-foot { break-inside: avoid; }
   .rep-head, .rep-meta, .rep-sec-head, .rep-stats, .rep-stat, .rep-pair, .rep-remarks, .rep-foot { break-inside: avoid; }
   .rep-table tr { break-inside: avoid; }
   .rep-table thead { display: table-header-group; }
@@ -3175,4 +3227,11 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 @media print {
   .inv-parties, .inv-items, .inv-totals, .inv-refs, .inv-sign, .inv-note { break-inside: avoid; }
   .inv-box, .inv-note.loud { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+
+/* The running line at the top of each section page of a pack. */
+.rep-run {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  margin-bottom: 12px; padding-bottom: 6px; border-bottom: 1px solid #eceef2;
+  font-size: 7.6px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #9aa1ad;
 }
