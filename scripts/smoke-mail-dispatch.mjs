@@ -135,5 +135,28 @@ ok(/getAttribute\('data-mail-person'\)\) \{\s*refreshMailPeopleCount\(\);/.test(
 ok(/refreshMailPeopleCount\(\);\s*if \(touched\)/.test(appJs),
   'and "All on / All off" recounts too');
 
+// The three event kinds and the assistant switch have to be on the card, wired
+// to the same save path as every other switch. A setting that only exists in the
+// Worker is a setting nobody can turn off.
+console.log('\nevent mail and the assistant are switches on the same card');
+for (const key of ['adminInstant', 'salesMail', 'turnMail']) {
+  ok(appJs.includes(`data-notify="${key}"`), `${key} has a switch`);
+}
+ok(appJs.includes('data-notify="aiWording"'), 'the assistant wording switch is on the card too');
+ok(/const MAIL_TOGGLES = \[[^\]]*'adminInstant'[^\]]*'salesMail'[^\]]*'turnMail'[^\]]*'aiWording'/s.test(appJs),
+  'and all four save themselves on click, like every other switch');
+ok(/adminInstant: chk\('adminInstant', true\)/.test(appJs) && /aiWording: chk\('aiWording', true\)/.test(appJs),
+  'a card opened before this build does not save them off by omission');
+ok(appJs.includes('data-act="notice-suggest"') && /'notice-suggest': async/.test(appJs),
+  'the notices drawer can ask for suggestions, and the button is wired');
+ok(/function openNoticeIdeas\(ideas\)/.test(appJs) && /data-act="notice-idea"/.test(appJs),
+  'the suggestions are a choice, not a save');
+ok(appJs.includes('data-act="mail-events-run"') && /'mail-events-run': async/.test(appJs),
+  'and an operator can run the event sweep by hand');
+ok(appJs.includes('data-act="mail-broadcast"') && /'mail-broadcast': async/.test(appJs),
+  'the admin can write to the team from the same card');
+ok(/data-bc-dept/.test(appJs) && /data-bc-message/.test(appJs), 'with an audience and a message box');
+ok(/Send to everyone\?|Send to \$\{dept\}\?/.test(appJs), 'and a confirmation that says who will get it');
+
 console.log(fail.length ? `\n${fail.length} check(s) failed` : '\nall checks passed');
 process.exit(fail.length ? 1 : 0);

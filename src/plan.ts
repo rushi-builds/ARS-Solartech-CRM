@@ -143,6 +143,26 @@ export type NotifySettings = {
   notices: MailNotice[];
   /** The app's own occasional line (Fridays), for workspaces that want one. */
   noticeAuto: boolean;
+
+  // ── event mail: the facts that cannot wait for tomorrow ─────────────
+  /**
+   * A security or user incident, mailed to the owner and the admin the moment
+   * it happens: an account created, a role or password changed, an account
+   * removed, repeated wrong passwords, someone asking for access. Never to the
+   * person who did it, and never blocked by the daily ceiling — a limit on
+   * volume must not be able to silence a warning.
+   */
+  adminInstant: boolean;
+  /** A new order, to whoever owns it in Sales. Batched, twice a day at most. */
+  salesMail: boolean;
+  /** "This step is yours now", to the one person it landed on. */
+  turnMail: boolean;
+  /**
+   * The assistant may reword a line — the subject, the opening line, a notice.
+   * It never supplies a fact; every number still comes from the database. Off
+   * means exactly the same mail, written plainly.
+   */
+  aiWording: boolean;
   fromName: string;     // sender name, e.g. 'ARS Solartech'
   fromEmail: string;    // briefing sender; must be on a verified domain
   // Alerts go out as a different name so they are recognisable in a list. Same
@@ -263,6 +283,13 @@ export const DEFAULT_SETTINGS: Settings = {
     adminReportAt: '',
     notices: [],
     noticeAuto: false,
+    // Event mail is on by default for the same reason the admin report is: it
+    // only ever fires for something that actually happened, and a workspace that
+    // never switches mail on never receives any of it.
+    adminInstant: true,
+    salesMail: true,
+    turnMail: true,
+    aiWording: true,
     // Both are on the sending domain. `noreply` on the briefing is deliberate:
     // it carries the daily summary and has Reply-To, so a reply still reaches a
     // human - the name only tells the reader they are not expected to answer it.
@@ -510,24 +537,65 @@ export function adminReportIsDue(
  * One at most, chosen by the day the admin picked. Custom lines win over the
  * app's own; the auto line is only for a workspace that asked for it, and only
  * on a Friday — so a "have a good weekend" cannot arrive on a Tuesday.
+ *
+ * `recent` is what has already been carried lately (the caller reads it from
+ * `notice_used`). A line that went out in the last month is not chosen again
+ * while there is another one to choose — the same joke every Monday is the way
+ * a light line becomes a reason to filter the sender. When every line has been
+ * used, the whole set comes back rather than nothing: silence is worse than a
+ * repeat after a month.
  */
-export function noticeFor(settings: Settings, weekday: number, date: string): string {
+export function noticeFor(settings: Settings, weekday: number, date: string, recent: string[] = []): string {
+  const used = new Set((recent || []).map(noticeSignature));
   const list = (settings.notify.notices || []).filter((n) => n.on && n.text && n.days.includes(weekday));
   if (list.length) {
     // Stable within the day: the same tick cannot pick a different line on a
     // retry, and two people never get different lines on the same morning.
     const seed = [...date].reduce((a, c) => a + c.charCodeAt(0), 0);
-    return list[seed % list.length].text;
+    const fresh = list.filter((n) => !used.has(noticeSignature(n.text)));
+    const pool = fresh.length ? fresh : list;
+    return pool[seed % pool.length].text;
   }
   if (!settings.notify.noticeAuto || weekday !== 5) return '';
-  const lines = [
-    'It is Friday. Finish the week with a clear desk — Monday reads what you leave behind.',
-    'Friday reminder: an order that ends with a photograph today saves an argument next week.',
-    'Almost the weekend. One honest update to the customer today is worth three follow-ups on Monday.',
-    'Friday is a good day to write down the one thing that slowed you down this week.',
-  ];
+  const fresh = AUTO_NOTICES.filter((line) => !used.has(noticeSignature(line)));
+  const pool = fresh.length ? fresh : AUTO_NOTICES;
   const seed = [...date].reduce((a, c) => a + c.charCodeAt(0), 0);
-  return lines[seed % lines.length];
+  return pool[seed % pool.length];
+}
+
+/**
+ * The lines the app offers on a Friday when the workspace asks for one.
+ *
+ * Written as work advice rather than motivation, because a plant reads a quote
+ * as decoration and a concrete habit as something to do. Sunday is never in
+ * reach: the check is in the caller, on the weekday, not on the wording.
+ */
+export const AUTO_NOTICES = [
+  'It is Friday. Finish the week with a clear desk — Monday reads what you leave behind.',
+  'Friday reminder: an order that ends with a photograph today saves an argument next week.',
+  'Almost the weekend. One honest update to the customer today is worth three follow-ups on Monday.',
+  'Friday is a good day to write down the one thing that slowed you down this week.',
+  'A dispatch signed off today is a Monday nobody has to apologise for.',
+  'Before you leave: the next person needs a date, not a status.',
+  'Two minutes of notes on a Friday saves a phone call on Monday.',
+  'If a customer is waiting on an answer, send the answer you have — not silence.',
+  'Check your own steps before the weekend. Somebody else is waiting on one of them.',
+  'Clear the small things today. Monday is for the big ones.',
+];
+
+/**
+ * How a line is compared when deciding whether it has been used.
+ *
+ * Wording, spacing and case are what change between two copies of the same
+ * idea; the comparison has to survive all three or "no repeats" holds only in
+ * the exact bytes.
+ */
+export function noticeSignature(text: string): string {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function addDays(s: string, n: number): string {

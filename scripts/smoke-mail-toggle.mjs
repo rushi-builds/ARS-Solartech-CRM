@@ -168,7 +168,9 @@ for (const key of ['digest', 'urgent']) {
   // Turning the last kind off means nothing will ever be sent — the master has
   // to admit that rather than glowing over an empty section. The admin report is
   // a kind too: as long as it is lit, mail really is still going out.
-  for (const k of ['digest', 'urgent', 'digestOnlyWithWork', 'adminReport']) {
+  // Every kind on the card. The three event kinds joined the list, so the loop
+  // has to switch them off too — otherwise "the last kind off" is not the last.
+  for (const k of ['digest', 'urgent', 'digestOnlyWithWork', 'adminReport', 'adminInstant', 'salesMail', 'turnMail']) {
     const el = d.querySelector(`[data-notify="${k}"]`);
     el.checked = false;
     el.dispatchEvent(new window.Event('change', { bubbles: true }));

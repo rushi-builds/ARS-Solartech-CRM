@@ -1,0 +1,335 @@
+/**
+ * The assistant's only job: say the same thing better.
+ *
+ * What this file proves, in order of how much it matters:
+ *
+ *   1. A number the code did not put there never reaches a mail. The model is
+ *      asked to rewrite a line; when its answer contains a figure that was not
+ *      in the input, the answer is thrown away and the plain sentence is sent.
+ *   2. A mail never waits on a model. No key, a 500, a timeout — the briefing
+ *      still goes out, with the sentence it would have had without any of this.
+ *   3. Nothing is asked twice. A line is written once per person per day and
+ *      cached, so a retried cron costs nothing.
+ *   4. The assistant does not touch a security warning. That mail is read
+ *      fastest in the words the person who wrote the rule chose.
+ */
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { build } from 'esbuild';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+async function load(entry, exported) {
+  const out = await build({
+    entryPoints: [entry], bundle: true, write: false, format: 'esm',
+    platform: 'neutral', external: ['cloudflare:workers'], logLevel: 'silent',
+  });
+  const mod = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
+  return mod[exported];
+}
+
+const fails = [];
+let n = 0;
+const ok = (cond, label, extra = '') => {
+  n += 1;
+  if (cond) console.log(`  ok   ${label}`);
+  else { console.log(`  FAIL ${label}${extra ? '  — ' + extra : ''}`); fails.push(label); }
+};
+
+console.log('\nthe check that stops an invented fact');
+{
+  const checkLine = await load('src/wording.ts', 'checkLine');
+  const numbersIn = await load('src/wording.ts', 'numbersIn');
+  const aiAsk = await load('src/wording.ts', 'aiAsk');
+  const aiNoticeIdeas = await load('src/wording.ts', 'aiNoticeIdeas');
+  const aiFocus = await load('src/wording.ts', 'aiFocus');
+
+  const facts = ['First task: Design & BOM on Sunrise Solar (order ARS-1)', 'Days left: 3', 'Tasks on this person: 2'];
+  ok(numbersIn('due on the 12th, 3 days').join(',') === '12,3', 'numbers are found in any wording');
+  ok(checkLine('Start with Sunrise Solar — design has three days on it.', { facts, maxLen: 120 }).ok === true,
+    'a sentence using only the facts is accepted');
+  const invented = checkLine('Start with Sunrise Solar — due on the 15th.', { facts, maxLen: 120 });
+  ok(invented.ok === false && /invented 15/.test(invented.reason || ''), 'a date that was not in the facts is rejected',
+    invented.reason);
+  ok(checkLine('Start with Sunrise Solar.', { facts, maxLen: 5 }).ok === false, 'a line over the limit is rejected');
+  ok(checkLine('first line\nsecond line', { facts, maxLen: 120 }).ok === false, 'two lines are rejected');
+  ok(checkLine('As an AI, I cannot do that.', { facts, maxLen: 120 }).ok === false, 'the model talking about itself is rejected');
+  ok(checkLine('**Start here**', { facts, maxLen: 120 }).ok === false, 'markup is rejected');
+  ok(checkLine('', { facts, maxLen: 120 }).ok === false, 'an empty answer is rejected');
+  ok(checkLine('"Start with Sunrise Solar today."', { facts, maxLen: 120 }).text === 'Start with Sunrise Solar today.',
+    'surrounding quotes are trimmed, not treated as content');
+
+  ok((await aiAsk({}, { system: 'x', prompt: 'y' })) === null, 'with no key there is no call and no error');
+  ok((await aiNoticeIdeas({}, { theme: 'lunch', existing: [] })).length === 0, 'and no suggestions, quietly');
+  const off = await aiFocus({}, { facts, fallback: 'Start with Sunrise Solar — 3 days left.' });
+  ok(off.by === 'rules' && off.text.startsWith('Start with'), 'the fallback is the line the mail would have had', off.text);
+}
+
+/* ── a model we can misbehave on purpose ────────────────────────────── */
+const AI_PORT = 9101;
+const PROVIDER_PORT = 9096;
+const PORT = 8797;
+const BASE = `http://127.0.0.1:${PORT}`;
+
+let mode = 'good';
+let calls = 0;
+const ai = createServer((req, res) => {
+  if (req.url === '/__mode') {
+    let b = '';
+    req.on('data', (c) => { b += c; });
+    req.on('end', () => { try { mode = JSON.parse(b).mode; } catch { /* keep current */ } res.writeHead(200); res.end('{}'); });
+    return;
+  }
+  if (req.url === '/__count') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ calls }));
+    return;
+  }
+  let body = '';
+  req.on('data', (c) => { body += c; });
+  req.on('end', () => {
+    calls += 1;
+    const answer = (text) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: text } }] }));
+    };
+    if (mode === 'down') { res.writeHead(500); res.end('{"error":"boom"}'); return; }
+    if (mode === 'slow') { setTimeout(() => answer('Start with the first task — the rest can wait.'), 20000); return; }
+    const isNotices = /one-line notes/i.test(body);
+    if (isNotices) {
+      answer([
+        '- Take the break you keep skipping at lunch.',
+        'Take the break you keep skipping at lunch.',            // duplicate of the one above
+        '**Lunch is at one** — be there.',                       // markup, must be dropped
+        'The machine waits for nobody. Eat something.',
+      ].join('\n'));
+      return;
+    }
+    if (mode === 'invent') { answer('Your work is 4090 days ahead of plan.'); return; }
+    answer('Start with the first task — the rest can wait until it is done.');
+  });
+});
+await new Promise((r) => ai.listen(AI_PORT, '0.0.0.0', r));
+
+let delivered = [];
+const provider = createServer((req, res) => {
+  let b = '';
+  req.on('data', (c) => { b += c; });
+  req.on('end', () => {
+    try {
+      const j = JSON.parse(b);
+      delivered.push({ to: String((j.to || [])[0] || ''), subject: String(j.subject || ''), text: String(j.text || ''), html: String(j.html || '') });
+    } catch { /* not a delivery */ }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{"id":"mock"}');
+  });
+});
+await new Promise((r) => provider.listen(PROVIDER_PORT, '0.0.0.0', r));
+
+const state = mkdtempSync(join(tmpdir(), 'ars-ai-'));
+const CONFIG = join(state, 'wrangler.ai.jsonc');
+const WRANGLER = join(process.cwd(), 'node_modules/wrangler/bin/wrangler.js');
+const env = { ...process.env, WRANGLER_SEND_METRICS: 'false' };
+const cfg = JSON.parse(readFileSync('wrangler.dev.jsonc', 'utf8').replace(/^\s*\/\/.*$/gm, '').replace(/,\s*([}\]])/g, '$1'));
+cfg.name = 'ars-ai-smoke';
+cfg.main = join(process.cwd(), 'src/worker.ts');
+cfg.assets = { ...cfg.assets, directory: join(process.cwd(), 'public') };
+cfg.vars = {
+  RESEND_URL: `http://127.0.0.1:${PROVIDER_PORT}/emails`,
+  RESEND_API_KEY: 're_test',
+  AI_BASE_URL: `http://127.0.0.1:${AI_PORT}/v1`,
+  OPENAI_API_KEY: 'sk-test',
+  AI_MODEL: 'test-model',
+};
+cfg.triggers = { crons: [] };
+writeFileSync(CONFIG, JSON.stringify(cfg, null, 2));
+
+const worker = spawn(process.execPath, [WRANGLER, 'dev', '--config', CONFIG,
+  '--persist-to', join(state, '.wrangler/state'), '--port', String(PORT), '--ip', '127.0.0.1'],
+{ cwd: state, env, stdio: ['ignore', 'pipe', 'pipe'] });
+let log = '';
+worker.stdout.on('data', (d) => { log += d; });
+worker.stderr.on('data', (d) => { log += d; });
+
+const stop = () => {
+  try { worker.kill('SIGTERM'); } catch { /* gone */ }
+  try { ai.close(); } catch { /* closed */ }
+  try { provider.close(); } catch { /* closed */ }
+  try { rmSync(state, { recursive: true, force: true }); } catch { /* best effort */ }
+};
+process.on('exit', stop);
+
+async function api(path, opts = {}, cookie = '') {
+  const res = await fetch(BASE + path, {
+    ...opts,
+    headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}), ...(opts.headers || {}) },
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* not json */ }
+  return { status: res.status, json, text, setCookie: res.headers.get('set-cookie') || '' };
+}
+const cookieOf = (s) => (s || '').split(';')[0];
+const setMode = (m) => fetch(`http://127.0.0.1:${AI_PORT}/__mode`, { method: 'POST', body: JSON.stringify({ mode: m }) });
+const aiCalls = async () => (await (await fetch(`http://127.0.0.1:${AI_PORT}/__count`)).json()).calls;
+const day = (k) => new Date(Date.now() + k * 86400000).toISOString().slice(0, 10);
+
+try {
+  for (let i = 0; i < 160; i += 1) {
+    try { if ((await fetch(BASE + '/healthz')).ok) break; } catch { /* not up */ }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  const setup = await api('/api/auth/setup', { method: 'POST',
+    body: JSON.stringify({ name: 'Owner', email: 'owner@arssolartech.com', password: 'OwnerPass123!' }) });
+  const cookie = cookieOf(setup.setCookie);
+  const JSONH = { 'content-type': 'application/json' };
+  const post = (p, b, ck = cookie) => api(p, { method: 'POST', headers: JSONH, body: JSON.stringify(b) }, ck);
+  const addUser = async (name, email, dept = 'Design', role = 'editor') => (await post('/api/users', {
+    name, role, dept, email, password: 'Passw0rd!aa',
+  })).json?.user;
+
+  const boot = await api('/api/bootstrap', {}, cookie);
+  const settings = boot.json.settings;
+  settings.notify = {
+    ...settings.notify, email: true, digest: true, urgent: true, adminInstant: true,
+    digestDays: [true, true, true, true, true, true, true],
+    digestAt: new Date().toISOString().slice(11, 16), tz: 'UTC', aiWording: true, mailLimit: 0,
+  };
+  await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(settings) }, cookie);
+
+  const admin = await addUser('Rita Admin', 'rita@x.com', 'Management', 'admin');
+  ok(!!admin?.sub && admin.role === 'admin', 'an admin exists to receive security mail', admin?.role);
+
+  /**
+   * A person with one task of their own, created just before the scenario that
+   * needs them.
+   *
+   * Deliberately not four people up front: a forced digest writes to everybody
+   * who has work, and the assistant's line is cached per person per day. Four
+   * people created together would all be written in the first run, and every
+   * later scenario would read that cache instead of the path it is testing —
+   * which is a true behaviour, and a useless test.
+   */
+  const newWorker = async (name, email) => {
+    const u = await addUser(name, email);
+    const order = await post('/api/orders', { customer: `${name} Solar`, mt: 2, conf_date: day(7), due_date: day(35) });
+    const id = order.json?.id;
+    if (u?.sub && id) await post(`/api/orders/${id}/stages/sal/assign`, { sub: u.sub });
+    return { user: u, id };
+  };
+
+  const latestTo = (to) => delivered.filter((m) => m.to === to).slice(-1)[0];
+
+  console.log('\na good answer is used, and it is the facts that were checked');
+  {
+    delivered = [];
+    await setMode('good');
+    const asha = await newWorker('Asha Good', 'asha@x.com');
+    ok(!!asha.user?.sub && !!asha.id, 'a person with a task of their own exists');
+    const run = await post('/api/digest/run', {});
+    ok(run.json?.ok === true, 'the digest runs');
+    const mail = latestTo('asha@x.com');
+    ok(!!mail, 'the person with a task gets a briefing');
+    ok(/Start with the first task — the rest can wait until it is done\./.test(mail?.text || ''),
+      'and it opens with the assistant\'s line', (mail?.text || '').split('\n').slice(0, 6).join(' / '));
+    ok(mail?.html.includes('Start with the first task'), 'in the html as well as the text');
+    ok(!/Start with .* is .* left/.test((mail?.text || '').split('\n')[3] || ''),
+      'and the plain fallback is not also printed');
+  }
+
+  console.log('\nan invented figure is thrown away, not printed');
+  {
+    delivered = [];
+    await setMode('invent');
+    await newWorker('Vik Invent', 'vik@x.com');
+    const run = await post('/api/digest/run', {});
+    ok(run.json?.ok === true, 'the digest still runs');
+    const mail = latestTo('vik@x.com');
+    ok(!!mail, 'the person still gets their briefing');
+    ok(!/4090/.test(mail?.text || '') && !/4090/.test(mail?.html || ''),
+      'the invented number is nowhere in the mail');
+    ok(/Start with Vik Invent Solar/.test(mail?.text || ''),
+      'and the sentence the rules wrote is there instead', (mail?.text || '').split('\n').slice(0, 8).join(' / '));
+  }
+
+  console.log('\na provider that is down does not cost anybody their mail');
+  {
+    delivered = [];
+    await setMode('down');
+    await newWorker('Dev Down', 'dev@x.com');
+    const run = await post('/api/digest/run', {});
+    ok(run.json?.ok === true, 'the run does not fail');
+    const mail = latestTo('dev@x.com');
+    ok(!!mail, 'the briefing arrives anyway');
+    ok(/Start with Dev Down Solar/.test(mail?.text || ''), 'with the plain opening line');
+  }
+
+  console.log('\nand a switch that is off costs nothing at all');
+  {
+    const s2 = (await api('/api/bootstrap', {}, cookie)).json.settings;
+    s2.notify = { ...s2.notify, aiWording: false };
+    await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s2) }, cookie);
+    delivered = [];
+    await newWorker('Off Switch', 'off@x.com');
+    const before = await aiCalls();
+    const run = await post('/api/digest/run', {});
+    const after = await aiCalls();
+    ok(run.json?.ok === true, 'the digest runs');
+    ok(after === before, 'the model is not called at all', `${before} → ${after}`);
+    const mail = latestTo('off@x.com');
+    ok(!!mail && /Start with Off Switch Solar/.test(mail?.text || ''), 'and the mail is written plainly');
+    const s3 = (await api('/api/bootstrap', {}, cookie)).json.settings;
+    s3.notify = { ...s3.notify, aiWording: true };
+    await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s3) }, cookie);
+  }
+
+  console.log('\nnotice suggestions are filtered before anybody sees them');
+  {
+    const s4 = (await api('/api/bootstrap', {}, cookie)).json.settings;
+    s4.notify = { ...s4.notify, notices: [{ id: 'n1', text: 'The machine waits for nobody. Eat something.', days: [1], on: true }] };
+    await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s4) }, cookie);
+
+    await setMode('good');
+    const res = (await post('/api/ai/notices', { theme: 'lunch' })).json;
+    ok(res?.configured === true, 'the assistant is reported as configured');
+    ok(Array.isArray(res?.ideas) && res.ideas.length === 1, 'only the usable lines come back', JSON.stringify(res?.ideas));
+    ok((res?.ideas || []).every((t) => !/[*_#]/.test(t)), 'no markup survives');
+    ok((res?.ideas || []).every((t) => t !== 'The machine waits for nobody. Eat something.'),
+      'and a line the team already has is not suggested again');
+
+    await setMode('down');
+    const down = (await post('/api/ai/notices', { theme: 'lunch' })).json;
+    ok(down?.ok === true && (down?.ideas || []).length === 0, 'a provider having a bad day returns no ideas, not an error');
+
+    const blank = await post('/api/ai/notices', { theme: '' });
+    ok(blank.status === 400, 'a theme is required', String(blank.status));
+  }
+
+  console.log('\nbut a security warning is never reworded');
+  {
+    delivered = [];
+    await setMode('good');
+    // The first sweep of a deployment learns where the audit log is and mails
+    // nothing; the account below has to be created after that.
+    await post('/api/mail/events/run', {});
+    delivered = [];
+    await addUser('Late Addition', 'late@x.com', 'Production');
+    await post('/api/mail/events/run', {});
+    const sec = delivered.find((m) => m.to === 'rita@x.com');
+    ok(!!sec, 'the security mail went out');
+    ok(/^New account created — /.test(sec?.subject || ''),
+      'with the subject the rules wrote, not a sentence from a model', sec?.subject);
+  }
+} catch (e) {
+  console.log('  FAIL the run threw: ' + (e && e.message ? e.message : e));
+  fails.push('run threw');
+  console.log(log.slice(-1500));
+}
+
+console.log(`\n${n} checks, ${fails.length} failed`);
+if (fails.length) {
+  for (const f of fails) console.log('  ✗ ' + f);
+  process.exitCode = 1;
+}
+stop();

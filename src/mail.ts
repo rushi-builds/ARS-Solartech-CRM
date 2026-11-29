@@ -49,6 +49,13 @@ export type DigestPayload = {
    * worth sending and the check would mean nothing.
    */
   hasWork: boolean;
+  /**
+   * What the opening line would say without the assistant, and the facts it is
+   * allowed to be built from. Handed out rather than consumed so the caller can
+   * ask for a reworded version, check it, and rebuild — and so a test can prove
+   * the fallback is a complete sentence rather than a fragment.
+   */
+  focus?: { fallback: string; facts: string[] };
 };
 
 const URGENT_LABEL: Record<string, string> = {
@@ -127,7 +134,18 @@ export function buildDigest(
    * hears nothing at all for weeks, and nobody discovers their address is wrong.
    * The wording says so, so it does not read like the "nothing on you" mail.
    */
-  opts: { first?: boolean; notice?: string } = {},
+  opts: {
+    first?: boolean;
+    notice?: string;
+    /**
+     * One line under the greeting: what to start with, and why.
+     *
+     * Written by the caller (rules, or the assistant rewording the rules) and
+     * handed in already finished. Never supplied by this function, because a
+     * mail builder that invents advice is a mail builder that invents facts.
+     */
+    focus?: string;
+  } = {},
 ): DigestPayload | null {
   if (!user.email) return null;
 
@@ -310,6 +328,7 @@ export function buildDigest(
             : 'Nothing is assigned to you right now.'}
         ${live.length} order${live.length === 1 ? '' : 's'} live across the plant.
       </p>
+      ${opts.focus ? `<p style="margin:10px 0 0;font-size:13px;line-height:1.6;color:#111827;border-left:3px solid #c9d2dd;padding-left:10px">${esc(opts.focus)}</p>` : ''}
     </td></tr>
     <tr><td style="padding:6px 12px 22px">
       <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
@@ -343,6 +362,7 @@ export function buildDigest(
     `${today} · ${deptLabel}`,
     ...(opts.notice ? ['', opts.notice] : []),
     ...(opts.first && !mine.length ? ['This is your first briefing — you will get one every working morning.'] : []),
+    ...(opts.focus ? ['', opts.focus] : []),
     '',
     'ON YOU',
     mine.length
@@ -368,6 +388,28 @@ export function buildDigest(
   // so "no work" would be a lie - they are simply the one person who sees the
   // whole plant. For them the signal is the company: any live order at all.
   const seesBoard = companyBoard || !!dept;
+
+  /**
+   * The line the mail opens with, without any assistance: the first thing on
+   * their list, said plainly. It is a complete sentence on purpose — it is what
+   * goes out when the assistant is off, slow, or says something that does not
+   * match the facts, which is most of the time.
+   */
+  const first = mine[0];
+  const focusFacts = first
+    ? {
+        fallback: `Start with ${first.customer} — ${first.step.toLowerCase()} is ${daysLine(first.days).toLowerCase()}${late > 1 ? `, and ${late - 1} more are late` : ''}.`,
+        facts: [
+          `First task: ${first.step} on ${first.customer} (order ${first.orderId})`,
+          `Days left: ${first.days === null ? 'no planned date' : first.days}`,
+          `Task is ${daysLine(first.days)}`,
+          `Tasks on this person: ${mine.length}`,
+          `Late tasks on this person: ${late}`,
+          `Due today: ${dueToday}`,
+          `Live orders across the plant: ${live.length}`,
+        ],
+      }
+    : undefined;
   const hasWork = mine.length > 0 || (seesBoard ? deptRows.length > 0 : live.length > 0);
 
   return {
@@ -378,6 +420,7 @@ export function buildDigest(
     text,
     hasWork,
     summary: { mine: mine.length, late, dueToday, deptRows: deptRows.length, orders: live.length },
+    focus: focusFacts,
   };
 }
 
@@ -427,6 +470,100 @@ export function buildUrgentMail(
     // An alert exists because there is something to act on, by definition.
     hasWork: true,
     summary: { mine: 1, late: 0, dueToday: 0, deptRows: 0, orders: 0 },
+  };
+}
+
+// ---------------------------------------------------------------- event mail
+/**
+ * The short mails for something that just happened: a security fact, a new
+ * order, a step that became somebody's turn.
+ *
+ * One renderer, because they are the same shape — a title, a handful of lines,
+ * and one sentence about what to do — and three copies of that shape drift and
+ * then look like three different products. What changes between them is the
+ * words, and those are decided in `events.ts` and passed in.
+ *
+ * Deliberately small. An event mail that grows a table is a briefing, and the
+ * briefing already exists; this one is read in five seconds on a phone.
+ */
+export type EventItem = { head: string; sub?: string };
+
+export type EventMailInput = {
+  /** `message` is the admin writing to the team from Settings. */
+  kind: 'security' | 'sales' | 'turn' | 'message';
+  /** The word in the corner: "Security", "New order", "Your turn". */
+  label: string;
+  subject: string;
+  title: string;
+  items: EventItem[];
+  /** One closing line: what the reader is expected to do, if anything. */
+  note?: string;
+  /** Shown under the note, in smaller type — where the mail came from. */
+  foot?: string;
+};
+
+const EVENT_TONE: Record<EventMailInput['kind'], { ink: string; edge: string }> = {
+  security: { ink: '#7f1d1d', edge: '#f1d5d5' },
+  sales: { ink: '#14532d', edge: '#d5e8da' },
+  turn: { ink: '#1e3a8a', edge: '#d6deef' },
+  message: { ink: '#374151', edge: '#e8ebef' },
+};
+
+export function buildEventMail(
+  user: User,
+  settings: Settings,
+  input: EventMailInput,
+): DigestPayload | null {
+  if (!user.email) return null;
+  const tone = EVENT_TONE[input.kind];
+  const brand = esc(settings.notify.fromName || 'ARS Solartech');
+  const name = (user.name || user.email || 'there').split(/[\s@]/)[0];
+  const items = (input.items || []).filter((i) => i && i.head).slice(0, 12);
+  const note = input.note ? String(input.note) : '';
+  const foot = input.foot ? String(input.foot) : '';
+
+  const itemHtml = items.map((i) => `
+      <tr><td style="padding:0 0 10px">
+        <div style="font-size:13.5px;line-height:1.45;color:#111827;font-weight:600">${esc(i.head)}</div>
+        ${i.sub ? `<div style="font-size:12.5px;line-height:1.5;color:#6b7280;margin-top:2px">${esc(i.sub)}</div>` : ''}
+      </td></tr>`).join('');
+
+  const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e3e6ea;border-radius:10px">
+    <tr><td style="padding:14px 22px;border-bottom:1px solid #eef0f3">
+      <span style="font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#6b7280;font-weight:700">${brand}</span>
+      <span style="font-size:12px;color:${tone.ink};background:${tone.edge};border-radius:4px;padding:1px 7px;margin-left:8px;font-weight:600">${esc(input.label)}</span>
+    </td></tr>
+    <tr><td style="padding:18px 22px 6px">
+      <h1 style="margin:0 0 12px;font-size:17px;line-height:1.35;color:#111827">${esc(input.title)}</h1>
+      <table role="presentation" cellpadding="0" cellspacing="0" width="100%">${itemHtml}</table>
+    </td></tr>
+    ${note ? `<tr><td style="padding:2px 22px 16px">
+      <p style="margin:0;font-size:13px;line-height:1.6;color:#4b5563">${esc(note)}</p>
+    </td></tr>` : ''}
+    <tr><td style="padding:12px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
+      <span style="font-size:12px;color:#6b7280">${esc(name)}, this is in the CRM.${foot ? ' ' + esc(foot) : ''}</span>
+    </td></tr>
+  </table>
+  </body></html>`;
+
+  const text = [
+    input.title,
+    '',
+    ...items.map((i) => (i.sub ? `${i.head} — ${i.sub}` : i.head)),
+    ...(note ? ['', note] : []),
+    '',
+    `${name}, this is in the CRM.${foot ? ' ' + foot : ''}`,
+  ].join('\n');
+
+  return {
+    to: user.email,
+    name: user.name || user.email,
+    subject: input.subject.slice(0, 160),
+    html,
+    text,
+    hasWork: true,
+    summary: { mine: items.length, late: 0, dueToday: 0, deptRows: 0, orders: items.length },
   };
 }
 

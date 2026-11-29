@@ -271,6 +271,75 @@ makes it printable. Cloudflare's plan usage and billing are not readable from
 inside the Worker, so the report says so and points at the dashboard rather than
 inventing a number.
 
+### Event mail: the facts that cannot wait for tomorrow
+
+The briefing answers *what is on me today*. Some things need an answer sooner,
+and they are decided by rules in `src/events.ts` — not by a model, and not by
+whoever happens to be typing:
+
+| Fact | Who hears | When | How often |
+| --- | --- | --- | --- |
+| An account created, a role or password changed, an account removed, access control changed, repeated wrong passwords | owner and admin | at once | once per fact per day |
+| An access request, a refused sign-in, a session signed out | owner and admin | hourly round-up | at most one an hour |
+| A new order | the order's sales owner, else the head of Sales, else Sales (up to three people) | within the half hour | two a day, five orders in one sitting are one mail |
+| A step becoming somebody's turn | that one person | within five minutes | three a day, and only while it still has days left |
+
+Four rules make that table true, and each one exists because its opposite is how
+this normally goes wrong:
+
+- **One fact, one mail.** Every send claims a row keyed by the fact in
+  `mail_log`, so a five-minute cron, an overlapping cron and a manual run cannot
+  post the same thing twice. A failed send stays claimable; a claim is permanent.
+- **A ceiling can never silence a warning.** The daily mail limit holds ordinary
+  event mail back and is bypassed entirely by a security warning.
+- **Nothing historical.** The first sweep after a deployment records where the
+  audit log had got to and mails nothing. A switch turned off moves the same
+  cursor, so switching it back on starts from now rather than releasing a
+  backlog.
+- **The person who did it is not mailed their own action.** An admin who creates
+  an account does not get a mail telling them they created it; the other admins
+  do. That is what keeps the warning meaningful instead of turning it into a
+  receipt.
+
+The audit log the app already keeps is the source: no second outbox to drift out
+of step. Security mail goes out as the **admin** sender; new orders and
+hand-offs use the **alerts** sender.
+
+### Message everyone
+
+**Settings → Mail & alerts → Message everyone** is the admin writing to the team:
+one subject, one message, all of it or one department, from the **admin**
+address. The confirmation names the audience and how many people are in it before
+anything leaves.
+
+Three properties, because this is the one control that can put a mail in every
+inbox at once: a person who switched mail off does not get it; with the system
+paused it refuses rather than reporting a send that never happened; and the claim
+key is a hash of sender, audience, subject, message and day — so pressing Send
+twice, or a retrying browser, produces one envelope per person, not two. Every
+send is recorded in Activity with the audience and the outcome.
+
+### The assistant's one job: say it better
+
+**Settings → Mail & alerts → Notices & light lines → Assistant wording** is on by
+default and costs nothing when it is off. Where it is used:
+
+- the opening line of the briefing — *start with this, and why*;
+- suggestions for a notice line, from a theme the admin types (the admin picks;
+  the model never saves anything).
+
+What it may **not** do is supply a fact. Every number, date and name in a mail is
+put there by the code that read it from the database; the model is handed an
+already-true line and asked for a better-sounding version of the same line. Its
+answer is then checked (`src/wording.ts`): one line, within the length, no markup,
+no assistant throat-clearing, and **no number that was not in the input**. An
+answer that fails is thrown away and the plain sentence is sent.
+
+It also fails soft by design: no key, a 500, a timeout — the mail goes out with
+the sentence the rules wrote. Lines are cached per person per day (`ai_cache`), so
+a retried cron pays nothing twice. Security mail is never reworded: a warning is
+read fastest in the words the person who wrote the rule chose.
+
 **Notices** are lines the admin writes once in **Settings → Mail & alerts →
 Notices & light lines**: a reminder, a thank-you, a Friday note. Each has its own
 weekdays and an on/off switch, and at most one rides at the foot of the briefing on

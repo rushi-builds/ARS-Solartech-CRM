@@ -332,7 +332,13 @@ console.log('\nthe way in, and the price on the order');
 
 console.log('\nthe schema grew a price, and a place to keep it');
 {
-  ok(/export const SCHEMA_VERSION = 18;/.test(schema), 'schema 18');
+  // The version is a counter, not a name: it is bumped by every change to the
+  // schema, so this pins "at least the shape the money columns arrived in"
+  // rather than the exact number, which would fail on the next unrelated table.
+  {
+    const m = /export const SCHEMA_VERSION = (\d+);/.exec(schema);
+    ok(!!m && Number(m[1]) >= 18, 'schema 18 or later', m ? m[1] : 'not found');
+  }
   ok(/ALTER TABLE orders ADD COLUMN rate REAL/.test(schema) && /ALTER TABLE orders ADD COLUMN gst REAL/.test(schema),
     'a live database gains the two money columns on its own');
   ok(/rate\s+REAL/.test(schemaSql) && /gst\s+REAL/.test(schemaSql), 'and schema.sql describes the same table');
