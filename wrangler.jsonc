@@ -46,10 +46,11 @@
       "database_id": "c1b5cb12-e071-4918-bbcf-9441803a46b2"
     }
   ],
-  // Hourly. The sweep and the daily briefing both decide for themselves whether
-  // this hour is their hour, in the workspace's own timezone — a fixed daily
-  // cron cannot be 09:00 for every customer. Every step is idempotent per day,
-  // so extra ticks cost a few reads and never a duplicate email.
-  "triggers": { "crons": ["0 * * * *"] },
+  // Every five minutes, not hourly. The briefing sends at a minute the workspace
+  // chooses, and an hourly grid on UTC lands on :30 in India — which is why a
+  // 09:00 setting used to arrive at 09:30. The same tick carries the urgent
+  // alert sweep, so a stage that goes late is mailed within minutes. Every step
+  // is idempotent per day, so extra ticks cost a few reads, never a duplicate.
+  "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true }
 }

@@ -1,8 +1,8 @@
 /**
- * A full day of hourly cron ticks, run back to back.
+ * A full day of cron ticks, run back to back.
  *
- * The cron moved from once a day (03:30) to 24 times a day so each workspace can
- * pick its own hour. That change multiplies everything the tick touches by 24,
+ * The cron moved from once a day (03:30) to a five-minute tick so each workspace
+ * can pick its own minute. That change multiplies everything the tick touches,
  * and the only honest question is: does the workspace's inbox grow with it?
  *
  * This runs the tick 24 times and counts what reaches the provider each time.
@@ -103,14 +103,16 @@ try {
 
   const boot = await api('/api/bootstrap', {}, cookie);
   const settings = boot.json.settings;
-  // 00:00 local so every tick in the day is "due" — the harshest possible case
-  // for double sending, and the one the cron change actually affects.
+  // The send minute is set to *now*, so every one of the 24 ticks below falls
+  // inside the due window — the harshest possible case for double sending, and
+  // the one a five-minute cron actually creates (the window used to be "any hour
+  // at or after the target", which made every tick of the day a candidate).
   // Every weekday as well: 24 ticks is a day in the life of the *rules*, and
   // the product's own default keeps Sunday quiet. Without this the file fails
   // every Sunday, which is how it announced itself.
   settings.notify = { ...settings.notify, email: true, urgent: true, digest: true,
     digestDays: [true, true, true, true, true, true, true],
-    digestAt: '00:00', tz: 'UTC', fromName: 'ARS Solartech',
+    digestAt: new Date().toISOString().slice(11, 16), tz: 'UTC', fromName: 'ARS Solartech',
     fromEmail: 'alerts@arssolartech.in', replyTo: '', leadership: ['owner', 'admin', 'manager'] };
   await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(settings) }, cookie);
 

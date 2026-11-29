@@ -85,8 +85,10 @@ export type NotifySettings = {
   // and a one-line position for every live order. Deliberately a digest and not
   // a stream — a person who gets eight mails a day stops reading all of them.
   digest: boolean;
-  // "09:00" in the timezone below. The cron runs hourly and each workspace
-  // sends at its own hour, so this works for any timezone without a redeploy.
+  // "09:00" in the timezone below — the exact minute, not just the hour. The
+  // cron ticks every five minutes and each workspace sends when its own clock
+  // reaches its own minute, so 09:00 means 09:00 in Kolkata rather than the next
+  // time the hourly grid happened to land (:30, which is what it used to be).
   digestAt: string;
   tz: string;           // IANA name, e.g. 'Asia/Kolkata'
   // Urgent mail is everything a digest is not: sent the moment something becomes
@@ -416,13 +418,24 @@ export function zonedNow(tz: string, now: Date = new Date()): { date: string; ho
 }
 
 /** True when a workspace's local clock has reached its configured send hour. */
-export function digestIsDue(settings: Settings, now: Date = new Date()): { due: boolean; date: string; hour: number } {
-  const { date, hour } = zonedNow(settings.notify.tz, now);
-  const want = Number(String(settings.notify.digestAt || '09:00').slice(0, 2));
-  const target = Number.isFinite(want) ? Math.min(23, Math.max(0, want)) : 9;
-  // `>=` rather than `==` so a cron that was skipped once still sends later in
-  // the day instead of silently losing that day's briefing.
-  return { due: hour >= target, date, hour };
+export function digestIsDue(
+  settings: Settings,
+  now: Date = new Date(),
+): { due: boolean; date: string; hour: number; minute: number } {
+  const { date, hour, minute } = zonedNow(settings.notify.tz, now);
+  // Matched, not split: "09:00" and "9:00" are the same morning, and a stored
+  // value that is not a time at all must fall back to 09:00 rather than to
+  // midnight — Number('') is 0, which is exactly how a cleared field would send
+  // the whole plant's mail at 00:00.
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(settings.notify.digestAt || '').trim());
+  const targetH = m ? Math.min(23, Math.max(0, Number(m[1]))) : 9;
+  const targetM = m ? Math.min(59, Math.max(0, Number(m[2]))) : 0;
+  const nowM = hour * 60 + minute;
+  const at = targetH * 60 + targetM;
+  // A thirty-minute window rather than a single tick: one missed cron must not
+  // cost somebody their whole day's briefing, and the per-person log in
+  // mail_log already guarantees the mail itself goes out once.
+  return { due: nowM >= at && nowM < at + 30, date, hour, minute };
 }
 
 export function addDays(s: string, n: number): string {
