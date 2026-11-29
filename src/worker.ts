@@ -2218,14 +2218,19 @@ app.put('/api/settings', async (c) => {
   // The firm's own details are edited on one card only; every other save posts
   // the rest of Settings without them and must not blank the invoice header.
   if (!body || body.company === undefined) s.company = before.company;
-  // Access control belongs to the Super Admin department. Everyone else keeps
-  // the rest of Settings but cannot change the matrix, even through the API.
-  // The owner is never limited by a department label. Before this, a first-run
-  // workspace (whose owner has no department) could not save Access control at
-  // all: the screen said "Only the Super Admin department can change Access
-  // control", the tick stayed as it was, and after a reload it looked as if the
-  // change had undone itself.
-  if (!isDeptSuperAdmin(u) && u.role !== 'owner') {
+  // Who may edit the matrix, and the rule the Settings screen draws from.
+  //
+  // The owner always may. So may the Super Admin department — the old rule, kept
+  // because a department is how this app says "this person runs the workspace".
+  // But the *role* has to count too: an account with the Users power can already
+  // create a person and set that person's role, which is more than the matrix
+  // does, so refusing it the matrix was a limit that protected nothing and only
+  // produced the worst kind of screen — a tick that saves, shows, and changes
+  // nothing for the people it was meant for. Anyone who may hand out access may
+  // say what that access is.
+  const mayEditMatrix = isDeptSuperAdmin(u) || u.role === 'owner'
+    || can(u, 'users', before.access, before.accessPeople, before.accessDept);
+  if (!mayEditMatrix) {
     s.access = before.access;
     s.accessPeople = before.accessPeople;
     s.accessDept = before.accessDept || {};

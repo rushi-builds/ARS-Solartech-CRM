@@ -168,6 +168,9 @@ jobs:
       - name: Unticking New order stops editors
         run: npm run smoke:access-matrix
 
+      - name: The screen, the server and the mail agree
+        run: npm run smoke:coherence
+
       - name: A reload asks the server
         run: npm run smoke:reload-fresh
 
