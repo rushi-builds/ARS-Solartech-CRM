@@ -88,6 +88,26 @@ Every check happens in the Worker. The UI only greys out what the server would
 refuse anyway. The first account created becomes the owner; every other account
 starts with the role and department the owner picks on **Users & roles**.
 
+The table above is only the starting point: **Settings → Access control** is the
+authority, and it can be edited per role, per department and per person. A person's
+own list beats their department, the department beats their role, and the owner is
+never limited. Two rules keep that screen honest:
+
+- **a tick the server reads.** Every built-in action is checked by the endpoint
+  that does the work, so unticking "New order" for Editor stops an editor raising
+  an order — not just the button. A row with no endpoint behind it would be a
+  switch that saves, shows, and changes nothing.
+- **the same rule on both sides.** The screen and the server answer "may this
+  account edit the matrix?" identically: the owner, the Super Admin department, or
+  anyone who may hand out access (the Users power). An account that can already
+  create people and set their roles is not protected by being refused the matrix —
+  it only produced a Save that looked applied and was dropped.
+
+`npm run smoke:coherence` is the test of that promise: for six accounts covering
+every role, it compares what each account's capabilities say with the status the
+same call returns, flips a personal permission and re-reads it without a fresh
+sign-in, and checks that a change reaches a tab that is not looking at it.
+
 ## Local development
 
 ```bash
