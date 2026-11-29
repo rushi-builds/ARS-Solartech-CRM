@@ -44,6 +44,12 @@ jobs:
       # a document number, one section per page, and totals that add up.
       - name: Smoke-test the reports
         run: npm run smoke:reports
+      # When the briefing lands, and what it says to somebody the app has no
+      # department for: a 09:00 setting must arrive at 09:00 in Kolkata (the
+      # hourly UTC grid put it at 09:30), and a user with no department must get
+      # the plant rather than an empty table under an empty heading.
+      - name: Smoke-test the briefing's minute and its blank department
+        run: npm run smoke:mail-time
       # Money on paper: rounding, the amount in words, the CGST/SGST split, and
       # an unpriced order that must travel as a challan rather than a ₹0 invoice.
       - name: Smoke-test the money on an invoice

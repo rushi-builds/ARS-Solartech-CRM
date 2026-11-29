@@ -5567,12 +5567,17 @@ export default {
   },
 
   /**
-   * The hourly tick.
+   * The five-minute tick.
    *
-   * It runs every hour rather than once a day for one reason: the workspace
-   * chooses its own timezone and send hour, and a fixed cron cannot be correct
-   * for every timezone. Each workspace therefore sends when its own local clock
-   * reaches its own hour, and the cron stays the same everywhere.
+   * It runs often rather than once a day for two reasons. The workspace chooses
+   * its own timezone and its own minute, and a fixed cron cannot be correct for
+   * every timezone — an hourly grid on UTC lands on :30 in India, so a 09:00
+   * setting used to arrive at 09:30. Five minutes puts every whole minute in
+   * reach. And urgent alerts are checked on the same tick, so a stage that goes
+   * late is mailed within minutes instead of up to an hour later.
+   *
+   * The cost is bounded: the sweep is a query or two per run and the briefing is
+   * written once per person per day, logged in mail_log.
    *
    * Everything here is idempotent for the day: alerts are keyed per person per
    * order per day, and the briefing is logged in mail_log before it is sent.
@@ -5583,16 +5588,16 @@ export default {
         try {
           await ensureSchemaOnce(env.DB);
           const settings = await getSettings(env.DB);
-          const { due, date, hour } = digestIsDue(settings);
+          const { due, date, hour, minute } = digestIsDue(settings);
 
           const sweep = await runAlertSweep(env, env.DB);
           console.log('alert sweep', JSON.stringify({ cron: event.cron, ...sweep, alerts: undefined }));
 
           if (due && settings.notify.digest) {
             const digest = await runDigest(env, env.DB);
-            console.log('digest', JSON.stringify({ cron: event.cron, date, hour, ...digest, results: undefined }));
+            console.log('digest', JSON.stringify({ cron: event.cron, date, hour, minute, ...digest, results: undefined }));
           } else {
-            console.log('digest skipped', JSON.stringify({ cron: event.cron, date, hour, due, enabled: settings.notify.digest }));
+            console.log('digest skipped', JSON.stringify({ cron: event.cron, date, hour, minute, due, enabled: settings.notify.digest }));
           }
         } catch (e) {
           console.error('scheduled run failed', (e as Error)?.stack || e);

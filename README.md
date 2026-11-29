@@ -208,9 +208,17 @@ the bucket instead, with the same proxy route in front.
 
 ## Alerts, email and WhatsApp
 
-Chase-ups are automatic. A cron trigger runs the sweep every morning at 09:00 IST
-(`30 3 * * *` UTC, set in `wrangler.jsonc`), and the same sweep can be run by hand
-from **Settings → Alert settings → Run daily sweep now**. For each live order it
+Chase-ups are automatic. A cron trigger ticks every five minutes
+(`*/5 * * * *` in `wrangler.jsonc`) and each tick runs the sweep, so a step that
+goes late is mailed within minutes rather than at the next hour. The same sweep
+can be run by hand from **Settings → Alert settings → Run daily sweep now**.
+
+The tick is also what sends the daily briefing, and it reads the workspace's own
+clock: **Settings → Email → Dispatch time** is the minute it arrives, in the
+timezone beside it. The window is half an hour (`09:00`–`09:29`), so one missed
+tick does not cost a person their briefing, and `mail_log` guarantees the mail
+itself goes out once. A blank or unreadable time is treated as 09:00, never as
+midnight. For each live order it
 looks at the step the order is sitting on and raises:
 
 | Situation | Alert | Who gets it |

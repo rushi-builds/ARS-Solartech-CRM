@@ -171,8 +171,16 @@ export function buildDigest(
    * entirely on the default setting.
    */
   const isPlanner = /planning/i.test(dept);
-  /** Their department owns no stage, so show every department instead. */
-  const companyBoard = seesWholeCompany || isPlanner || (!!dept && !deptOnBoard);
+  /**
+   * Their department owns no stage, so show every department instead.
+   *
+   * A person with **no** department at all is in the same position: `!deptKey`
+   * covers the user row that was created before departments existed (or whose
+   * department was cleared). Without it their mail said "· your department" with
+   * nothing after the dot and "Nothing open in ." — an empty heading over an
+   * empty table, every morning, forever.
+   */
+  const companyBoard = seesWholeCompany || isPlanner || !deptKey || (!!dept && !deptOnBoard);
 
   const live = enriched.filter((o) => o.status === 'open' && o.live.rag !== 'CLOSED');
   const mine: DigestWork[] = [];
@@ -237,7 +245,7 @@ export function buildDigest(
   const deptHint = seesWholeCompany
     ? 'whole company'
     : companyBoard
-      ? 'no stage of its own — the whole plant'
+      ? (dept ? 'no stage of its own — the whole plant' : 'no department set — the whole plant')
       : 'your department';
 
   // ── HTML ──────────────────────────────────────────────────────────────

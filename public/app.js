@@ -4617,7 +4617,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
             <span class="input-affix">
               <span class="affix-l">${icon('clock')}</span>
               <input type="time" data-notify="digestAt" value="${esc(timeValue)}" ${dis} />
-              <span class="affix-r">IST</span>
+              <span class="affix-r">${esc(tzShort(nfy.tz))}</span>
             </span>
           </label>
 
@@ -8939,6 +8939,16 @@ function openDocFile(kind, id) {
   document.body.appendChild(a);
   a.click();
   a.remove();
+}
+
+/** "Asia/Kolkata" → "IST", "UTC" → "UTC". A label that lies about the zone is
+ * worse than no label: the cron reads the zone, not the label. */
+function tzShort(tz) {
+  const zone = String(tz || 'Asia/Kolkata');
+  if (/kolkata|calcutta/i.test(zone)) return 'IST';
+  if (/^UTC$/i.test(zone)) return 'UTC';
+  const city = zone.split('/').pop() || zone;
+  return city.replace(/_/g, ' ');
 }
 
 function docPreview(key, value) {
