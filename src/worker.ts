@@ -4807,7 +4807,11 @@ app.post('/api/ai/chat', async (c) => {
     // half a minute — the two minutes this used to take came from a 45-second
     // attempt, a pause, and a second 45-second attempt after a question that had
     // already been answered badly once.
-    const order = quick ? [instant, primary, fallback] : [primary, fallback];
+    // A model name that appears twice is one model: on a provider whose only fast
+    // model is also its fallback (which is what this deployment runs), the old
+    // list asked the same endpoint the same question twice before giving up. The
+    // person paid for that in seconds and learned nothing.
+    const order = [...new Set(quick ? [instant, primary, fallback] : [primary, fallback])];
     let res: Response | null = null;
     let used = order[0];
     for (const model of order) {

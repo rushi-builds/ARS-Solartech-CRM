@@ -410,8 +410,17 @@ Three rules make the wait short whatever is configured:
 - **A refused key is not retried.** A 401 is the same 401 on every model; asking
   twice only doubles the wait. The answer says which secret to check.
 
-`reasoning_effort: low` is sent only to the models that understand it — the
-others reject the field outright — and never to the instant model.
+`reasoning_effort: low` is sent only to the models that understand it; the others
+reject the field outright. On a provider whose fast model is a `gpt-oss` one, the
+greeting gets `low` too — which is exactly what makes it fast.
+
+Two more rules, both learned from a deployed provider rather than from a doc:
+**a model the account does not serve is not a fast model**, so `AI_MODEL_FAST`
+must name something the provider actually lists (a greeting on a missing model
+fails, and the failover to the primary is the slow path you were trying to
+avoid); and **a name that appears twice is one model** — when the fast model and
+the fallback are the same, the second attempt is skipped instead of asking the
+same endpoint the same question again.
 
 ### Channels
 

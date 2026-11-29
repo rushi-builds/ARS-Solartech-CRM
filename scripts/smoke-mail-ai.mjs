@@ -152,7 +152,10 @@ cfg.vars = {
   OPENAI_API_KEY: 'sk-test',
   AI_MODEL: 'test-model',
   AI_MODEL_FAST: 'test-fast',
-  AI_FALLBACK_MODEL: 'test-backup',
+  // Deliberately the same as the fast model: that is what this deployment runs
+  // (Groq's cheap model is also its fallback), and the greeting must not pay for
+  // the same question twice.
+  AI_FALLBACK_MODEL: 'test-fast',
 };
 cfg.triggers = { crons: [] };
 writeFileSync(CONFIG, JSON.stringify(cfg, null, 2));
@@ -364,6 +367,12 @@ try {
     const down = await post('/api/ai/chat', { message: 'which orders are late this week and by how many days?' });
     ok(down.status === 502, 'a provider that is down is an error, not a two-minute hang', String(down.status));
     ok((await aiCalls()) === 2, 'it tries the deep model, then the backup, and stops', String(await aiCalls()));
+
+    await aiReset();
+    const downGreeting = await post('/api/ai/chat', { message: 'hi' });
+    ok(downGreeting.status === 502, 'a greeting also fails fast, not slowly', String(downGreeting.status));
+    ok((await aiCalls()) === 2, 'and never asks the same model twice when it is also the fallback',
+      String(await aiCalls()));
 
     await setMode('unauthorised');
     await aiReset();
