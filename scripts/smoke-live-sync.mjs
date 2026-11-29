@@ -5,7 +5,7 @@
  * every write forever.
  *
  * This exists because the counter shipped once with the table created in the
- * same batch as its triggers — a state where any failure leaves 48 triggers
+ * same batch as its triggers — a state where any failure leaves 51 triggers
  * pointing at a missing table and the app cannot recover.
  *
  * It runs on Windows, macOS and Linux. That is why it never calls `npx` (a shell
@@ -181,8 +181,10 @@ try {
   else bad('/api/revision answers 401, not 500, before sign-in', `HTTP ${anonPoll.status}`);
 
   const triggers = firstRow(`SELECT COUNT(*) n FROM sqlite_master WHERE type='trigger' AND name LIKE 'rev_%'`)?.n;
-  if (triggers === 48) ok('48 triggers created', '(16 tables x 3)');
-  else bad('48 triggers created', `got ${triggers}, expected 48`);
+  // Three triggers per synced table. The document tables joined the list, so the
+  // count moves with the schema; what matters is that every table has its three.
+  if (triggers === 51) ok('51 triggers created', '(17 tables x 3)');
+  else bad('51 triggers created', `got ${triggers}, expected 51`);
 
   const settings = await call('POST', '/api/auth/setup', { email: 'owner@test.local', password: 'TestPass123!', name: 'Test' });
   if (settings.status === 200) ok('owner account created');

@@ -148,7 +148,7 @@ jobs:
       - name: An old database repairs itself
         run: npm run smoke:schema
 
-      - name: The eight departments, and what the old names still do
+      - name: The nine departments, and what the old names still do
         run: npm run smoke:depts
 
       - name: A permission change reaches a hidden tab
