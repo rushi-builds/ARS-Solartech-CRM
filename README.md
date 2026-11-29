@@ -248,7 +248,7 @@ addresses** holds the table, one row per purpose:
 | --- | --- | --- |
 | **Morning briefing** | everyone with an address, and something to read | their own work, their board, every live order in one line |
 | **Stage alerts** | the person on the step; owners/managers if nobody is | one mail when a step slips or is due, never a stream |
-| **Admin report** | owner and admin only | the system: sign-ins, access requests, refused mail, late and unassigned steps, records that cannot print |
+| **Admin report** | the admin | the system: sign-ins, access requests, refused mail, late and unassigned steps, records that cannot print |
 | **Accounts mail** | the customer | invoices, challans and the order file, sent with the PDF attached |
 
 Each row has its own **From** and **Reply-to**. Nothing is hardcoded: the two
@@ -264,10 +264,18 @@ Until it is verified the provider refuses the message; the refusal is recorded
 with its reason and shows up in the admin report.
 
 **The admin report** is one mail a day, at the briefing's minute unless its own is
-set, on the same days as the briefing. It exists because four kinds of trouble had
-no way of reaching anybody: a mail the provider refused, an access request nobody
-answered, a step with no name against it, and a record missing the field that
-makes it printable. Cloudflare's plan usage and billing are not readable from
+set, on the same days as the briefing, addressed to **the admin and not the
+owner**. They are two jobs held by two people: the owner carries the company —
+orders, customers, money — and the admin carries the workspace — accounts, access,
+mail. A report about sign-ins and refused mail is the second job's mail. Putting
+it in the owner's inbox every morning is how the owner learns to filter the mailbox
+that also carries his order alerts, and a filtered alert is a missed order. If a
+workspace has **no separate admin account**, the owner is the fallback: he is then
+the only person who runs anything, and silence would be worse than the wrong desk.
+
+It exists because four kinds of trouble had no way of reaching anybody: a mail the
+provider refused, an access request nobody answered, a step with no name against
+it, and a record missing the field that makes it printable. Cloudflare's plan usage and billing are not readable from
 inside the Worker, so the report says so and points at the dashboard rather than
 inventing a number.
 
@@ -279,8 +287,8 @@ whoever happens to be typing:
 
 | Fact | Who hears | When | How often |
 | --- | --- | --- | --- |
-| An account created, a role or password changed, an account removed, access control changed, repeated wrong passwords | owner and admin | at once | once per fact per day |
-| An access request, a refused sign-in, a session signed out | owner and admin | hourly round-up | at most one an hour |
+| An account created, a role or password changed, an account removed, access control changed, repeated wrong passwords | the admin | at once | once per fact per day |
+| An access request, a refused sign-in, a session signed out | the admin | hourly round-up | at most one an hour |
 | A new order | the order's sales owner, else the head of Sales, else Sales (up to three people) | within the half hour | two a day, five orders in one sitting are one mail |
 | A step becoming somebody's turn | that one person | within five minutes | three a day, and only while it still has days left |
 
@@ -300,6 +308,11 @@ this normally goes wrong:
   an account does not get a mail telling them they created it; the other admins
   do. That is what keeps the warning meaningful instead of turning it into a
   receipt.
+- **The owner is not in this stream.** `systemRecipients` in `src/events.ts`
+  answers "who runs the system" with the admin, and falls back to the owner only
+  when there is no admin account at all. The owner's mail stays what he asked
+  for: orders, customers, money. High facts still bypass a person's mute list —
+  "somebody is guessing your password" is not the mail you opt out of.
 
 The audit log the app already keeps is the source: no second outbox to drift out
 of step. Security mail goes out as the **admin** sender; new orders and
@@ -346,6 +359,39 @@ weekdays and an on/off switch, and at most one rides at the foot of the briefing
 a chosen day — never a separate envelope for one sentence. The app's own line is
 optional and only ever appears on a Friday, and only when nobody wrote one for that
 day.
+
+### The chat box: fast first, accurate always
+
+The floating assistant is a different job from the mail wording, and a different
+path. It reads the CRM snapshot and answers questions like *which orders are late
+this week*. What it must never do is make somebody wait two minutes for "hi".
+
+Speed is a matter of four lines of configuration, not of the key:
+
+| Var | What it is | Example |
+| --- | --- | --- |
+| `AI_BASE_URL` | any OpenAI-compatible endpoint | `https://api.groq.com/openai/v1` |
+| `AI_MODEL` | the model a real question goes to | `openai/gpt-oss-120b` |
+| `AI_MODEL_FAST` | the model a greeting goes to | `llama-3.1-8b-instant` |
+| `AI_FALLBACK_MODEL` | tried only when those fail | `openai/gpt-oss-20b` |
+
+Plus `OPENAI_API_KEY` (or `wrangler secret put OPENAI_API_KEY`). In local
+development they belong in `.dev.vars`, which is gitignored and never committed.
+
+Three rules make the wait short whatever is configured:
+
+- **A greeting never meets a reasoning model.** "hi", "thanks", a four-word
+  question — these go to `AI_MODEL_FAST`, with a 160-token answer cap and a 3000
+  character slice of the snapshot instead of 15 000, and a short system prompt
+  instead of the one that teaches the JSON action contract.
+- **Every attempt has its own deadline.** 12 seconds for a greeting, 20 for a
+  question, so the worst case is under half a minute instead of two 45-second
+  attempts with a pause between them.
+- **A refused key is not retried.** A 401 is the same 401 on every model; asking
+  twice only doubles the wait. The answer says which secret to check.
+
+`reasoning_effort: low` is sent only to the models that understand it — the
+others reject the field outright — and never to the instant model.
 
 ### Channels
 

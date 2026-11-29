@@ -74,6 +74,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 
 let mode = 'good';
 let calls = 0;
+let models = [];
 const ai = createServer((req, res) => {
   if (req.url === '/__mode') {
     let b = '';
@@ -83,18 +84,27 @@ const ai = createServer((req, res) => {
   }
   if (req.url === '/__count') {
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ calls }));
+    res.end(JSON.stringify({ calls, models }));
+    return;
+  }
+  if (req.url === '/__reset') {
+    calls = 0; models = [];
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{}');
     return;
   }
   let body = '';
   req.on('data', (c) => { body += c; });
   req.on('end', () => {
     calls += 1;
+    try { models.push(JSON.parse(body).model); } catch { /* not json */ }
     const answer = (text) => {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ choices: [{ message: { content: text } }] }));
     };
     if (mode === 'down') { res.writeHead(500); res.end('{"error":"boom"}'); return; }
+    // A key the host does not accept: the same refusal whatever model is asked.
+    if (mode === 'unauthorised') { res.writeHead(401); res.end('{"error":"invalid api key"}'); return; }
     if (mode === 'slow') { setTimeout(() => answer('Start with the first task — the rest can wait.'), 20000); return; }
     const isNotices = /one-line notes/i.test(body);
     if (isNotices) {
@@ -141,6 +151,8 @@ cfg.vars = {
   AI_BASE_URL: `http://127.0.0.1:${AI_PORT}/v1`,
   OPENAI_API_KEY: 'sk-test',
   AI_MODEL: 'test-model',
+  AI_MODEL_FAST: 'test-fast',
+  AI_FALLBACK_MODEL: 'test-backup',
 };
 cfg.triggers = { crons: [] };
 writeFileSync(CONFIG, JSON.stringify(cfg, null, 2));
@@ -173,6 +185,8 @@ async function api(path, opts = {}, cookie = '') {
 const cookieOf = (s) => (s || '').split(';')[0];
 const setMode = (m) => fetch(`http://127.0.0.1:${AI_PORT}/__mode`, { method: 'POST', body: JSON.stringify({ mode: m }) });
 const aiCalls = async () => (await (await fetch(`http://127.0.0.1:${AI_PORT}/__count`)).json()).calls;
+const aiModels = async () => (await (await fetch(`http://127.0.0.1:${AI_PORT}/__count`)).json()).models;
+const aiReset = () => fetch(`http://127.0.0.1:${AI_PORT}/__reset`, { method: 'POST' });
 const day = (k) => new Date(Date.now() + k * 86400000).toISOString().slice(0, 10);
 
 try {
@@ -320,6 +334,44 @@ try {
     ok(!!sec, 'the security mail went out');
     ok(/^New account created — /.test(sec?.subject || ''),
       'with the subject the rules wrote, not a sentence from a model', sec?.subject);
+  }
+
+  /**
+   * The chat box, which is where the two-minute wait was.
+   *
+   * A greeting is answered by the instant model and by nothing else; a real
+   * question starts on the deep model; a refused key is not retried on three
+   * models in a row, because the person would wait three times as long for the
+   * same sentence.
+   */
+  console.log('\nthe chat box answers fast, and says so when it cannot');
+  {
+    await setMode('good');
+    await aiReset();
+    const hi = await post('/api/ai/chat', { message: 'hi' });
+    ok(hi.status === 200 && !!hi.json?.reply, 'a greeting is answered', String(hi.status));
+    ok((await aiCalls()) === 1, 'in one call, not a model-by-model search', String(await aiCalls()));
+    ok((await aiModels())[0] === 'test-fast', 'by the instant model', (await aiModels()).join(','));
+
+    await aiReset();
+    const real = await post('/api/ai/chat', { message: 'which orders are late this week and by how many days?' });
+    ok(real.status === 200, 'a real question is answered too', String(real.status));
+    ok((await aiModels())[0] === 'test-model', 'starting on the deep model', (await aiModels()).join(','));
+    ok((await aiCalls()) === 1, 'and one call is enough when the provider is healthy');
+
+    await setMode('down');
+    await aiReset();
+    const down = await post('/api/ai/chat', { message: 'which orders are late this week and by how many days?' });
+    ok(down.status === 502, 'a provider that is down is an error, not a two-minute hang', String(down.status));
+    ok((await aiCalls()) === 2, 'it tries the deep model, then the backup, and stops', String(await aiCalls()));
+
+    await setMode('unauthorised');
+    await aiReset();
+    const refused = await post('/api/ai/chat', { message: 'which orders are late this week and by how many days?' });
+    ok(refused.status === 502, 'a refused key fails fast', String(refused.status) + ' ' + refused.text.slice(0, 200));
+    ok((await aiCalls()) === 1, 'without asking the other models for the same refusal', String(await aiCalls()));
+    ok(/key/i.test(refused.json?.message || ''), 'and the message names the thing to fix', refused.json?.message);
+    await setMode('good');
   }
 } catch (e) {
   console.log('  FAIL the run threw: ' + (e && e.message ? e.message : e));

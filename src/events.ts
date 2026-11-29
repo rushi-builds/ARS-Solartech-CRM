@@ -17,7 +17,7 @@
  *   · **security** — an account created, a role changed, a password changed, an
  *     account removed, repeated wrong passwords, a sign-in refused by access
  *     control, someone asking for access. Goes to the people who run the system
- *     (owner and admin), never to the person who did it.
+ *     (the admin, not the owner), never to the person who did it.
  *   · **sales** — a new order. Goes to the sales owner of that order, else to
  *     Sales. Batched, because five orders entered in a row are one fact.
  *   · **turn** — a step became somebody's to do. Goes to that one person and
@@ -270,25 +270,47 @@ export function isSelfAction(actorSub: string | null | undefined, recipientSub: 
 }
 
 /**
- * The facts a person who runs the system is allowed to hear about.
+ * Who runs the system, and therefore who hears about it.
  *
- * Owner and admin only. A manager is deliberately not included: they run work,
- * not the system, and an account creation is not theirs to see. The mute list is
- * honoured even here except for `high` facts — a person can ask for less mail,
- * but "somebody is guessing my password" is not the mail they are opting out of.
+ * **The admin, not the owner.** They are two different jobs held by two
+ * different people: the owner carries the company — orders, customers, money —
+ * and the admin carries the workspace itself, the accounts and the mail. A
+ * password being guessed or a role being changed is the admin's work, and
+ * putting it in the owner's inbox every week is how the owner learns to filter
+ * the mail that also carries his order alerts.
+ *
+ * The owner is a fallback, not a recipient: if a workspace has no separate admin
+ * account at all, the person who runs everything is the owner, and silence would
+ * be worse than the wrong address. Once an admin exists, the owner hears nothing
+ * from this stream.
+ *
+ * Two exceptions, both deliberate:
+ *   · a **high** fact ignores the mute list — a person may ask for less mail, but
+ *     "somebody is guessing your password" is not the mail they are opting out of;
+ *   · the person who did the thing is never mailed about it — an admin who created
+ *     an account does not need an email telling them so, and the other admins do.
  */
+export function systemRecipients(
+  users: { sub: string; email?: string | null; role: string; active?: boolean }[],
+  opts: { severity?: 'high' | 'normal'; actorSub?: string | null; muted?: string[] } = {},
+): { sub: string; email: string }[] {
+  const mute = new Set((opts.muted || []).map(String));
+  const live = (users || []).filter((u) => u.active !== false && u.email && String(u.email).includes('@'));
+  const role = (u: { role: string }) => String(u.role || '').toLowerCase();
+  const admins = live.filter((u) => role(u) === 'admin');
+  const pool = admins.length ? admins : live.filter((u) => role(u) === 'owner');
+  return pool
+    .filter((u) => !isSelfAction(opts.actorSub, u.sub))
+    .filter((u) => opts.severity === 'high' || !mute.has(String(u.sub)))
+    .map((u) => ({ sub: String(u.sub), email: String(u.email) }));
+}
+
+/** Kept as the name the security stream reads, so the call site says what it is. */
 export function securityRecipients(
   users: { sub: string; email?: string | null; role: string; active?: boolean }[],
   muted: string[],
   severity: 'high' | 'normal',
   actorSub?: string | null,
 ): { sub: string; email: string }[] {
-  const mute = new Set((muted || []).map(String));
-  return (users || [])
-    .filter((u) => u.active !== false)
-    .filter((u) => ['owner', 'admin'].includes(String(u.role)))
-    .filter((u) => u.email && String(u.email).includes('@'))
-    .filter((u) => !isSelfAction(actorSub, u.sub))
-    .filter((u) => severity === 'high' || !mute.has(String(u.sub)))
-    .map((u) => ({ sub: String(u.sub), email: String(u.email) }));
+  return systemRecipients(users, { severity, actorSub, muted });
 }

@@ -194,6 +194,23 @@ try {
     ok(run.security === 1, 'the sweep counted one security mail', String(run.security));
   }
 
+  console.log('\nand when the admin acts, the owner is still not told');
+  {
+    const login = await post('/api/auth/login', { email: 'rita@arssolartech.com', password: 'Passw0rd!aa' }, '');
+    const adminCookie = cookieOf(login.setCookie);
+    ok(!!adminCookie, 'the admin can sign in');
+    delivered = [];
+    const made = await api('/api/users', { method: 'POST', headers: JSONH, body: JSON.stringify({
+      name: 'By Admin', role: 'editor', dept: 'Store', email: 'byadmin@arssolartech.com', password: 'Passw0rd!aa',
+    }) }, adminCookie);
+    ok(made.status === 200, 'and create an account', String(made.status));
+    await post('/api/mail/events/run', {});
+    ok(!delivered.some((m) => m.to === 'owner@arssolartech.com'),
+      'the owner hears nothing about it', delivered.map((m) => m.to).join(','));
+    ok(!delivered.some((m) => m.to === 'rita@arssolartech.com'),
+      'and the admin who did it is not mailed their own action either');
+  }
+
   console.log('\na switch that is off stays off — and switching it back on releases nothing');
   {
     const s2 = (await api('/api/bootstrap', {}, cookie)).json.settings;

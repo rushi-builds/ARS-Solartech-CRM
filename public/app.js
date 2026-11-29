@@ -4700,7 +4700,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
   const routeRows = [
     routeRow('briefing', 'Morning briefing', 'to everyone, every working morning'),
     routeRow('alert', 'Stage alerts', 'when a step is late or due today'),
-    routeRow('admin', 'Admin report', 'the system mail, to owner and admin only'),
+    routeRow('admin', 'Admin report', 'the system mail, to the admin — not the owner'),
     routeRow('accounts', 'Accounts mail', 'invoices and challans sent to a customer'),
   ].join('');
 
@@ -4816,7 +4816,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
               <b>Admin Report</b>
-              <p>Sign-ins, access requests, refused mail, late steps and gaps — to owner and admin only.</p>
+              <p>Sign-ins, access requests, refused mail, late steps and gaps — to the admin, not the owner.</p>
             </div>
             <span class="pill-time${mailOn && nfy.adminReport ? '' : ' is-off'}">${esc(adminAt)}</span>
           </div>
@@ -4841,7 +4841,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
               <b>Security &amp; user incidents</b>
-              <p>An account created, a role or password changed, repeated wrong passwords — to owner and admin, the moment it happens.</p>
+              <p>An account created, a role or password changed, repeated wrong passwords — to the admin, the moment it happens. Never the owner.</p>
             </div>
             <span class="pill-time${mailOn && nfy.adminInstant !== false ? '' : ' is-off'}">Instant</span>
           </div>
@@ -7459,7 +7459,10 @@ async function sendAi(text) {
   const input = $('#aiInput');
   if (input) input.value = '';
   try {
-    const res = await apiWithDelta('/api/ai/chat', 'POST', { message: msg, history: AI.log.slice(-9, -1) }, { timeout: 50000 });
+    // The Worker caps itself at two short attempts, so the client's deadline only
+    // has to be longer than the worst case — not long enough to sit on a spinner
+    // for two minutes if the network itself stalls.
+    const res = await apiWithDelta('/api/ai/chat', 'POST', { message: msg, history: AI.log.slice(-9, -1) }, { timeout: 45000 });
     AI.log.push({ role: 'assistant', content: res.reply || 'No answer returned.' });
   } catch (e) {
     AI.log.push({ role: 'assistant', content: e.message || 'The assistant is unavailable.', error: true });
