@@ -332,7 +332,7 @@ console.log('\nthe way in, and the price on the order');
 
 console.log('\nthe schema grew a price, and a place to keep it');
 {
-  ok(/export const SCHEMA_VERSION = 17;/.test(schema), 'schema 17');
+  ok(/export const SCHEMA_VERSION = 18;/.test(schema), 'schema 18');
   ok(/ALTER TABLE orders ADD COLUMN rate REAL/.test(schema) && /ALTER TABLE orders ADD COLUMN gst REAL/.test(schema),
     'a live database gains the two money columns on its own');
   ok(/rate\s+REAL/.test(schemaSql) && /gst\s+REAL/.test(schemaSql), 'and schema.sql describes the same table');

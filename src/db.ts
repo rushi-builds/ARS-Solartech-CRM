@@ -91,6 +91,7 @@ const DEPT_ACTIONS: Record<string, string[]> = {
 
 export type Action =
   | 'order' | 'ovr' | 'settings' | 'users' | 'delete' | 'approve'
+  | 'send'
   | 'sal' | 'des' | 'apr' | 'mat' | 'ps' | 'pf' | 'qc' | 'dsp' | 'disp';
 
 /** The department whose members open the advanced backend Settings. */
@@ -207,7 +208,7 @@ export function capabilities(
   custom?: string[],
   deptAccess?: Record<string, string[]>,
 ): Record<string, boolean> {
-  const all: string[] = ['order', 'ovr', 'settings', 'users', 'delete', 'approve', 'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'];
+  const all: string[] = ['order', 'ovr', 'settings', 'users', 'delete', 'approve', 'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp', 'send'];
   const out: Record<string, boolean> = {};
   for (const a of all) out[a] = can(u, a, access, people, deptAccess);
   // Access controls an admin invented behave like the built-in ones: the answer

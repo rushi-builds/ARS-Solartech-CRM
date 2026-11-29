@@ -59,7 +59,7 @@ if (!up) { console.log(log.slice(-500)); process.exit(1); }
 
 const H = { origin: BASE, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' };
 const cookieOf = (r) => (r.headers.get('set-cookie') || '').split(';')[0];
-const EIGHT = ['Sales', 'Design', 'Purchase', 'Store', 'Production', 'QA / QC', 'Dispatch', 'Management'];
+const EIGHT = ['Sales', 'Design', 'Purchase', 'Store', 'Production', 'QA / QC', 'Dispatch', 'Accounts', 'Management'];
 
 const oc = cookieOf(await fetch(`${BASE}/api/auth/setup`, { method: 'POST', headers: H,
   body: JSON.stringify({ name: 'Owner', email: 'owner@ars.test', password: 'OwnerPass123!' }) }));
@@ -67,7 +67,7 @@ const boot = await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: oc
 
 console.log('the list the app offers');
 const offered = boot.meta.depts || [];
-ok(JSON.stringify(offered.slice(0, 8)) === JSON.stringify(EIGHT), 'the eight, in the plant\'s order', offered.join(' · '));
+ok(JSON.stringify(offered.slice(0, 9)) === JSON.stringify(EIGHT), 'the eight, in the plant\'s order', offered.join(' · '));
 for (const gone of ['Super Admin', 'Production Planning', 'Stores', 'QA/QC', 'Inventory']) {
   ok(!offered.includes(gone), `${gone} is not offered`, '');
 }
@@ -208,7 +208,7 @@ if (roleSel) {
 }
 if (deptSel) {
   const opts = [...deptSel.options].map((o) => o.value).filter((v) => v && v !== '__custom__');
-  ok(JSON.stringify(opts.slice(0, 8)) === JSON.stringify(EIGHT), 'the form offers the eight', opts.join(' · '));
+  ok(JSON.stringify(opts.slice(0, 9)) === JSON.stringify(EIGHT), 'the form offers the nine', opts.join(' · '));
   ok([...deptSel.options].some((o) => o.value === '__custom__'), 'with + Custom department… offered');
   ok([...deptSel.options][[...deptSel.options].length - 1].value === '__custom__', 'as the very last option');
   ok(!opts.includes('Super Admin'), 'and not Super Admin');

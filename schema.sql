@@ -210,3 +210,51 @@ CREATE TABLE IF NOT EXISTS user_likes (
 );
 
 CREATE INDEX IF NOT EXISTS idx_user_likes_to ON user_likes(to_sub);
+
+-- ── documents that leave the building ───────────────────────────────
+-- The pencil marks on a printed document: one row per sheet, a JSON object of
+-- the lines somebody typed over.
+CREATE TABLE IF NOT EXISTS doc_edits (
+  doc_kind        TEXT NOT NULL,
+  doc_id          TEXT NOT NULL,
+  fields          TEXT NOT NULL DEFAULT '{}',
+  updated_at      TEXT,
+  updated_by      TEXT,
+  updated_by_name TEXT,
+  PRIMARY KEY (doc_kind, doc_id)
+);
+
+-- Every send, successful or not, with the provider's reason when it failed.
+CREATE TABLE IF NOT EXISTS doc_sends (
+  id         TEXT PRIMARY KEY,
+  doc_kind   TEXT NOT NULL,
+  doc_id     TEXT NOT NULL,
+  doc_no     TEXT NOT NULL,
+  channel    TEXT NOT NULL,
+  to_addr    TEXT,
+  status     TEXT NOT NULL,
+  error      TEXT,
+  link_id    TEXT,
+  sent_at    TEXT NOT NULL,
+  by_sub     TEXT,
+  by_name    TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_doc_sends_doc ON doc_sends(doc_kind, doc_id, sent_at DESC);
+
+-- A share link is a capability: only the hash of the token is stored.
+CREATE TABLE IF NOT EXISTS doc_links (
+  id              TEXT PRIMARY KEY,
+  token_hash      TEXT NOT NULL UNIQUE,
+  doc_kind        TEXT NOT NULL,
+  doc_id          TEXT NOT NULL,
+  doc_no          TEXT NOT NULL,
+  expires_at      TEXT,
+  created_at      TEXT NOT NULL,
+  created_by      TEXT,
+  created_by_name TEXT,
+  views           INTEGER NOT NULL DEFAULT 0,
+  last_view_at    TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_doc_links_doc ON doc_links(doc_kind, doc_id);

@@ -4829,7 +4829,7 @@ function toggleDept(dept, on) {
 const ACCESS_BASE = [
   ['order', 'New order'], ['sal', 'Sales handover'], ['des', 'Design'], ['apr', 'Drawing'],
   ['mat', 'Material'], ['ps', 'Prod start'], ['pf', 'Prod done'], ['qc', 'QC'],
-  ['dsp', 'Dispatch ready'], ['disp', 'Dispatch log'], ['ovr', 'Overrides'], ['users', 'Users'],
+  ['dsp', 'Dispatch ready'], ['disp', 'Dispatch log'], ['send', 'Send documents'], ['ovr', 'Overrides'], ['users', 'Users'],
   ['settings', 'Settings'], ['approve', 'Final approval'], ['delete', 'Delete'],
 ];
 const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
@@ -6200,6 +6200,7 @@ const IN_STATES = ['Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chh
 
 function documentsPanel(canEdit) {
   const c = (S.d.settings && S.d.settings.company) || {};
+  const mailsReady = !!((S.d.meta && S.d.meta.channels) || {}).email;
   const ro = canEdit ? '' : 'disabled';
   const states = IN_STATES.includes(c.state) || !c.state ? IN_STATES : [c.state, ...IN_STATES];
   return `<div class="split">
@@ -6237,6 +6238,46 @@ function documentsPanel(canEdit) {
           charges IGST; when they match, it splits the same amount into CGST and SGST. If either state is
           missing, the invoice prints one GST line instead of guessing a place of supply.
         </p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="lead"><span class="head-ico grey">${icon('building')}</span>
+            <div><p class="h-eyebrow">Bank &amp; terms</p><h3>What every invoice carries below the items</h3></div></div>
+          <span class="hint">printed when filled</span>
+        </div>
+        <div class="form-grid">
+          ${field('Bank', 'co_bank_name', (c.bank || {}).name, 'text', ro)}
+          ${field('Account number', 'co_bank_account', (c.bank || {}).account, 'text', ro)}
+          ${field('IFSC', 'co_bank_ifsc', (c.bank || {}).ifsc, 'text', `maxlength="11" spellcheck="false" ${ro}`)}
+          ${field('Branch', 'co_bank_branch', (c.bank || {}).branch, 'text', ro)}
+          ${field('UPI ID', 'co_bank_upi', (c.bank || {}).upi, 'text', `spellcheck="false" ${ro}`)}
+        </div>
+        <label class="field" style="margin-top:10px"><span>Terms &amp; conditions</span>
+          <textarea name="co_terms" rows="3" ${ro} placeholder="One term per line">${esc(c.terms || '')}</textarea></label>
+        <label class="field" style="margin-top:10px"><span>Declaration</span>
+          <textarea name="co_declaration" rows="2" ${ro} placeholder="Printed above the signature on a tax invoice">${esc(c.declaration || '')}</textarea></label>
+        <div class="inline" style="margin-top:12px">
+          <button class="btn primary small" data-act="save-company" ${canEdit ? '' : 'disabled'}>Save bank &amp; terms</button>
+          <span class="hint">A single document can override any of these lines without changing the standing ones.</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="lead"><span class="head-ico grey">${icon('send')}</span>
+            <div><p class="h-eyebrow">Sending</p><h3>How customer mail appears</h3></div></div>
+          <span class="hint">${mailsReady ? 'mail is configured' : 'no mail key on the server yet'}</span>
+        </div>
+        <div class="form-grid">
+          ${field('Sender name', 'co_from_name', c.sendFromName, 'text', `placeholder="${esc(c.name || 'ARS Solartech')}" ${ro}`)}
+          ${field('Sender address', 'co_from_email', c.sendFromEmail, 'email', `placeholder="accounts@yourdomain" ${ro}`)}
+          ${field('Reply-to', 'co_reply_to', c.sendReplyTo, 'email', `placeholder="where a reply should land" ${ro}`)}
+        </div>
+        <div class="inline" style="margin-top:12px">
+          <button class="btn primary small" data-act="save-company" ${canEdit ? '' : 'disabled'}>Save sending</button>
+          <span class="hint">The sending address must be on a domain verified with the mail provider; until it is, mail is sent from the alerts address.</span>
+        </div>
       </div>
     </div>
   </div>`;
@@ -8020,18 +8061,27 @@ function repFoot(meta) {
 }
 
 function repFrame(meta, sections, tail, opts = {}) {
-  return `<div class="rep">
+  return `<div class="rep${opts.editing ? ' editing' : ''}">
     <div class="rep-bar no-print">
       <a class="btn ghost small" href="#/reports">← All reports</a>
-      <span class="hint">A4 · ${esc('choose “Save as PDF” in the print dialog to keep a copy')}</span>
-      <button class="btn primary small" data-act="report-print">${icon('download')}<span>Download PDF</span></button>
+      <span class="hint">${opts.pdf
+        ? esc('A4 · this is the same file the customer is mailed, edits and all')
+        : esc('choose “Save as PDF” in the print dialog to keep a copy')}</span>
+      <span class="rep-bar-actions">
+        ${opts.bar || ''}
+        ${opts.pdf
+          ? `<button class="btn primary small" data-act="doc-download" data-kind="${esc(opts.pdf.kind)}" data-id="${esc(opts.pdf.id)}">${icon('download')}<span>Download PDF</span></button>`
+          : `<button class="btn primary small" data-act="report-print">${icon('download')}<span>Download PDF</span></button>`}
+      </span>
     </div>
+    ${opts.sent || ''}
     <div class="rep-sheet">
       ${opts.cover || repHead(meta, meta.docNo, meta.plain)}
       ${sections.join('')}
       ${tail || ''}
       ${repFoot(meta)}
     </div>
+    ${opts.side || ''}
   </div>`;
 }
 
@@ -8054,11 +8104,14 @@ function viewReportOrder(id) {
       <div style="margin-top:12px"><a class="btn ghost small" href="#/reports">Back to reports</a></div>
     </div>`;
   }
+  loadDocs();
+  const editing = docEditing('order', o.id);
   const meta = {
     title: `Order ${o.id}`,
     sub: `${o.customer || 'Customer'} · ${o.project || 'order file'}`,
     code: 'ORD',
     docNo: `ARS/ORD/${o.id}`,
+    bar: docBar('order', o.id),
     meta: [
       ['As on', esc(repDate(S.d && S.d.today))],
       ['Order', esc(o.id)],
@@ -8155,7 +8208,13 @@ function viewReportOrder(id) {
     repSec('Dispatches', `${mine.length} load${mine.length === 1 ? '' : 's'} · ${n1(sent)} MT sent`, dispTable),
     repSec('Inspection', 'the shop floor check before loading', qcBody),
   ];
-  return repFrame(meta, sections, repSign());
+  return repFrame(meta, sections, repSign(), {
+    bar: meta.bar,
+    sent: docSentLine('order', o.id),
+    editing,
+    pdf: { kind: 'order', id: o.id },
+    side: editing ? docDrawer('order', o.id, []) : '',
+  });
 }
 
 const REP_SECTIONS = [
@@ -8219,6 +8278,10 @@ function repSingleHtml(kind) {
 
 /** The reports page: what can be printed, and what is on each one. */
 function viewReports() {
+  // Warm the document cache from here: the hub is one click away from every
+  // sheet, so by the time one opens its pencil marks and its last send are
+  // already in hand and the paper never repaints after it is drawn.
+  loadDocs();
   const orders = S.d.orders || [];
   const disp = S.d.dispatches || [];
   const invoices = disp.filter((d) => d.invoice).length;
@@ -8451,11 +8514,13 @@ function viewReportInvoice(id) {
   const firm = (S.d.settings && S.d.settings.company) || {};
   const inv = invoiceOf(d, o);
   const priced = inv.basic !== null;
+  const kind = priced ? 'invoice' : 'challan';
 
   // The buyer's address and GSTIN live in the customer master, which is not in
   // the snapshot. One small request, cached for the session; a viewer without
   // the order power simply gets the name and no split, which is still true.
   if (S.customers.rows === null && !S.customers.loading && cap('order')) loadCustomers();
+  loadDocs();
   const master = customerOf(o);
   const loading = S.customers.rows === null && S.customers.loading;
 
@@ -8467,19 +8532,16 @@ function viewReportInvoice(id) {
     : !d.adate ? 'Proforma invoice'
       : firm.gstin ? 'Tax invoice' : 'Invoice';
   const docNo = d.invoice ? String(d.invoice) : `ARS/DC/${d.order_id}${d.batch ? '/' + d.batch : ''}`;
+  const editing = docEditing(kind, d.id);
   const meta = {
     title,
     sub: priced
       ? `${d.batch ? 'Batch ' + d.batch + ' · ' : ''}${n1(d.qty)} MT against order ${d.order_id}`
       : `${d.batch ? 'Batch ' + d.batch + ' · ' : ''}${n1(d.qty)} MT against order ${d.order_id} — goods move, no value is invoiced`,
     code: 'INV',
-    // An invoice is known by its number; a challan by the order and batch it
-    // moved. Either way the sheet has something to quote on the phone.
     docNo,
-    // Both parties print in full a few lines down, so the masthead carries no
-    // address of its own — and the strip answers what an invoice is asked:
-    // dated when, against which order, produced by what.
     plain: true,
+    bar: docBar(kind, d.id),
     meta: [
       ['Date', esc(repDate(d.adate || d.pdate))],
       ['Order', esc(d.order_id)],
@@ -8487,39 +8549,56 @@ function viewReportInvoice(id) {
     ],
   };
 
+  /* Every printed line is resolved once: an edit for this sheet, else what the
+     register and the customer master say. Blank edits simply fall through. */
+  const name = docField(kind, d.id, 'buyer.name', (o && o.customer) || 'Customer');
+  const addrEdit = docField(kind, d.id, 'buyer.address', '');
+  const gstin = docField(kind, d.id, 'buyer.gstin', (master && master.gstin) || '');
+  const contact = docField(kind, d.id, 'buyer.phone', '') || docField(kind, d.id, 'buyer.email', '')
+    || (master ? [master.phone, master.email].filter(Boolean).join(' · ') : '');
+  const masterAddr = master
+    ? [master.address ? String(master.address).replace(/\n/g, ', ') : '',
+      [master.city, master.state, master.pincode].filter(Boolean).join(' · ')].filter(Boolean).join('\n')
+    : '';
+  const addrText = addrEdit || masterAddr;
+
+  const buyerBox = `<div class="inv-box">
+    <h3>${docVal('buyer.name', esc(name))}</h3>
+    ${loading && !addrText ? '<span class="rep-none-cell">loading the customer master…</span>'
+      : docBlock('buyer.address', addrText ? esc(addrText) : '<span class="rep-none-cell">address not recorded</span>')}
+    <span>${docVal('buyer.gstin', gstin ? `GSTIN ${esc(gstin)}` : '<span class="rep-none-cell">GSTIN not recorded</span>')}</span>
+    ${contact ? `<span>${docVal('buyer.phone', esc(contact))}</span>` : ''}
+  </div>`;
+
   const firmLines = [
     firm.address ? firm.address.split('\n').join(', ') : '',
     [firm.city, firm.state, firm.pincode].filter(Boolean).join(' · '),
     firm.gstin ? `GSTIN ${firm.gstin}` : 'GSTIN not recorded',
     [firm.phone, firm.email].filter(Boolean).join(' · '),
   ];
-  const buyerLines = loading
-    ? ['loading the customer master…']
-    : [
-      master && master.address ? String(master.address).replace(/\n/g, ', ') : '',
-      master ? [master.city, master.state, master.pincode].filter(Boolean).join(' · ') : '',
-      master && master.gstin ? `GSTIN ${master.gstin}` : 'GSTIN not recorded in the customer master',
-      master ? [master.phone, master.email].filter(Boolean).join(' · ') : '',
-    ];
-
   const parties = `<div class="inv-parties">
     ${invAddress(firm.name || 'ARS Solartech', firmLines)}
-    ${invAddress((o && o.customer) || 'Customer', buyerLines)}
+    ${buyerBox}
   </div>`;
 
+  const description = docField(kind, d.id, 'item.description',
+    `Solar mounting structure${o && o.structure_type ? ' — ' + o.structure_type : ''}`);
+  const hsn = docField(kind, d.id, 'item.hsn', '');
+  const unit = docField(kind, d.id, 'item.unit', 'MT');
   const item = `<table class="rep-table inv-items">
     <colgroup>${priced
       ? '<col style="width:46%"><col style="width:10%"><col style="width:12%"><col style="width:16%"><col style="width:16%">'
       : '<col style="width:52%"><col style="width:12%"><col style="width:18%"><col style="width:18%">'}</colgroup>
-    <thead><tr><th>Description</th><th class="num">Qty (MT)</th>${priced ? '<th class="num">Rate</th><th class="num">Taxable value</th>' : '<th class="num">Dispatched</th>'}<th class="num">${priced ? 'GST' : 'Vehicle'}</th></tr></thead>
+    <thead><tr><th>Description</th><th>HSN / SAC</th><th class="num">Qty (${esc(unit)})</th>${priced ? '<th class="num">Rate</th><th class="num">Taxable value</th>' : '<th class="num">Dispatched</th>'}<th class="num">${priced ? 'GST' : 'Vehicle'}</th></tr></thead>
     <tbody><tr>
-      <td><b>Solar mounting structure${o && o.structure_type ? ' — ' + esc(o.structure_type) : ''}</b>
+      <td>${docVal('item.description', `<b>${esc(description)}</b>`)}
         <small>${o && o.project ? esc(o.project) + ' · ' : ''}Order ${esc(d.order_id)}${d.batch ? ' · batch ' + esc(d.batch) : ''}</small></td>
-      <td class="num">${n1(d.qty)}</td>
-      ${priced ? `<td class="num">${inr(inv.rate)}</td>
+      <td>${docVal('item.hsn', hsn ? esc(hsn) : '<span class="rep-none-cell">—</span>')}</td>
+      <td class="num">${docNum('qty', n1(d.qty))}</td>
+      ${priced ? `<td class="num">${docNum('rate', inr(inv.rate))}</td>
         <td class="num">${inr(inv.basic)}</td>
-        <td class="num">${inv.gst === null ? 'not set' : inv.gst + '%'}</td>` : `<td class="num">${esc(fmt(d.adate || d.pdate))}</td>
-        <td class="num">${esc(d.vehicle || '—')}</td>`}
+        <td class="num">${docNum('gst', inv.gst === null ? 'not set' : inv.gst + '%')}</td>` : `<td class="num">${esc(fmt(d.adate || d.pdate))}</td>
+        <td class="num">${docVal('transport.vehicle', esc(docField(kind, d.id, 'transport.vehicle', d.vehicle || '—')))}</td>`}
     </tr></tbody>
   </table>`;
 
@@ -8549,24 +8628,509 @@ function viewReportInvoice(id) {
   </div>` : `<p class="inv-note loud">This order has no rate recorded, so this load has no invoice value.
     Add the rate on order ${esc(d.order_id)} to raise an invoice against it — until then this sheet travels as a delivery challan.</p>`;
 
+  const refLine = (label, key, value) => `<div class="inv-line">
+    <span>${esc(label)}</span><b>${docVal(key, value)}</b></div>`;
   const refs = `<div class="inv-refs">
     ${invLine('Order', esc(d.order_id))}
     ${invLine('Batch / lot', esc(d.batch || '—'))}
     ${invLine('Dispatched', esc(d.adate ? fmt(d.adate) : 'not yet — planned ' + fmt(d.pdate)))}
-    ${invLine('Vehicle', esc(d.vehicle || '—'))}
-    ${invLine('Transporter', esc(d.transporter || '—'))}
-    ${invLine('E-way bill', d.eway ? esc(d.eway) : '<span class="rep-none-cell">not recorded</span>')}
-    ${invLine('LR / docket', d.lr ? esc(d.lr) : '<span class="rep-none-cell">not recorded</span>')}
+    ${refLine('Vehicle', 'transport.vehicle', esc(docField(kind, d.id, 'transport.vehicle', d.vehicle || '—')))}
+    ${refLine('Transporter', 'transport.transporter', esc(docField(kind, d.id, 'transport.transporter', d.transporter || '—')))}
+    ${refLine('LR / docket', 'transport.lr', esc(docField(kind, d.id, 'transport.lr', d.lr || '')) || '<span class="rep-none-cell">not recorded</span>')}
+    ${refLine('E-way bill', 'transport.eway', esc(docField(kind, d.id, 'transport.eway', d.eway || '')) || '<span class="rep-none-cell">not recorded</span>')}
+    ${refLine('Our reference', 'refs.ourRef', esc(docField(kind, d.id, 'refs.ourRef', d.id)))}
+    ${refLine("Buyer's order", 'refs.buyerOrder', esc(docField(kind, d.id, 'refs.buyerOrder', '')) || '<span class="rep-none-cell">not recorded</span>')}
     ${invLine('Invoice number', d.invoice ? esc(d.invoice) : '<span class="rep-none-cell">not recorded</span>')}
   </div>`;
 
+  // Bank and terms: this sheet's own lines, else the office's standing ones.
+  const bank = (() => {
+    const edited = {
+      name: docField(kind, d.id, 'bank.name', ''), account: docField(kind, d.id, 'bank.account', ''),
+      ifsc: docField(kind, d.id, 'bank.ifsc', ''), branch: docField(kind, d.id, 'bank.branch', ''),
+      upi: docField(kind, d.id, 'bank.upi', ''),
+    };
+    const standing = firm.bank || {};
+    const pick = (k) => edited[k] || standing[k] || '';
+    const rows = [['Bank', 'bank.name'], ['Account', 'bank.account'], ['IFSC', 'bank.ifsc'], ['Branch', 'bank.branch'], ['UPI', 'bank.upi']]
+      .map(([label, key]) => [label, key, pick(key.split('.')[1])])
+      .filter(([, , v]) => v);
+    if (!rows.length) return '';
+    return `<div class="inv-block">
+      <h4>Bank details</h4>
+      ${rows.map(([label, key, v]) => `<div class="inv-line"><span>${esc(label)}</span><b>${docVal(key, esc(v))}</b></div>`).join('')}
+    </div>`;
+  })();
+  const termsText = docField(kind, d.id, 'terms', String(firm.terms || ''));
+  const declaration = docField(kind, d.id, 'declaration', String(firm.declaration || ''));
+  const notes = docField(kind, d.id, 'notes', '');
+  const signatory = docField(kind, d.id, 'signatory', 'Authorised signatory');
+
+  const footBlocks = `<div class="inv-foot-blocks">
+    ${bank}
+    ${termsText ? `<div class="inv-block"><h4>Terms &amp; conditions</h4>
+      <p class="inv-terms doc-val" data-doc-val="terms" data-act="doc-focus" data-key="terms">${esc(termsText).replace(/\n/g, '<br />')}</p></div>` : ''}
+    ${declaration ? `<div class="inv-block wide"><h4>Declaration</h4>
+      <p class="inv-terms doc-val" data-doc-val="declaration" data-act="doc-focus" data-key="declaration">${esc(declaration).replace(/\n/g, '<br />')}</p></div>` : ''}
+    ${notes ? `<div class="inv-block wide"><h4>Notes</h4>
+      <p class="inv-terms doc-val" data-doc-val="notes" data-act="doc-focus" data-key="notes">${esc(notes).replace(/\n/g, '<br />')}</p></div>` : ''}
+  </div>`;
+
   const signed = `<div class="inv-sign">
-    <div class="rep-sign-box"><span>For ${esc(firm.name || 'ARS Solartech')}</span><b>Authorised signatory</b></div>
+    <div class="rep-sign-box"><span>For ${esc(firm.name || 'ARS Solartech')}</span><b>${docVal('signatory', esc(signatory))}</b></div>
     <div class="rep-sign-box"><span>Received by</span><b>Buyer / transporter</b></div>
   </div>`;
 
-  return repFrame(meta, [parties + item + totals + refs + signed]);
+  const numbers = [
+    {
+      key: 'qty', label: `Quantity (${unit})`, value: d.qty, step: '0.001',
+      hint: cap('disp') ? `Writes to dispatch ${d.id} — the dispatch register follows.` : 'The Dispatch power is needed to change a lorry’s quantity.',
+      readonly: !cap('disp'),
+    },
+    {
+      key: 'rate', label: 'Rate (₹ per MT)', value: orderRate(o),
+      hint: cap('order') ? `Writes to order ${d.order_id} — every invoice follows.` : 'The order power is needed to change a rate.',
+      readonly: !cap('order'),
+    },
+    {
+      key: 'gst', label: 'GST %', value: orderGst(o),
+      hint: 'Writes to the order, and every document that mentions tax.',
+      readonly: !cap('order'),
+    },
+  ];
+
+  return repFrame(meta, [parties + item + totals + refs + footBlocks + signed], '',
+    {
+      bar: meta.bar,
+      sent: docSentLine(kind, d.id),
+      editing,
+      pdf: { kind, id: d.id },
+      side: editing ? docDrawer(kind, d.id, numbers) : '',
+    });
 }
+
+/* ── documents: the pencil and the envelope ───────────────────
+ * Two things happen to a sheet after it is drawn, and both are about the same
+ * question: is what the customer receives the thing this office stands behind?
+ *
+ * **The pencil.** Every line that is the document's own — the buyer block as it
+ * prints here, the item description, the transport references, the bank and
+ * terms — can be typed over, and the change belongs to that one sheet. A number
+ * is different: quantity is the lorry's, rate and GST are the order's, so
+ * changing one changes the register too and the panel says so before it happens.
+ * A document with no edits prints exactly what the register says.
+ *
+ * **The envelope.** The PDF is built by the Worker, from the same facts, and
+ * mailed with a covering note and a link that needs no login. WhatsApp opens the
+ * person's own app rather than pretending to send: what is recorded is the
+ * hand-off, which is what actually happened.
+ *
+ * The edits and the last send are read once for the whole session (one small
+ * request) so opening a document never waits for a round trip, and every save
+ * updates the local copy from the response — no refetch, no flicker.
+ */
+
+const DOC_UI_FIELDS = {
+  invoice: [
+    ['Party', [
+      ['buyer.name', 'Buyer name'],
+      ['buyer.address', 'Buyer address', true],
+      ['buyer.gstin', 'Buyer GSTIN'],
+      ['buyer.phone', 'Buyer phone'],
+      ['buyer.email', 'Buyer email'],
+      ['ship.name', 'Ship to — name'],
+      ['ship.address', 'Ship to — address', true],
+      ['ship.gstin', 'Ship to — GSTIN'],
+      ['placeOfSupply', 'Place of supply'],
+    ]],
+    ['Item', [
+      ['item.description', 'Description', true],
+      ['item.hsn', 'HSN / SAC'],
+      ['item.unit', 'Unit'],
+    ]],
+    ['Transport & references', [
+      ['transport.vehicle', 'Vehicle number'],
+      ['transport.transporter', 'Transporter'],
+      ['transport.lr', 'LR / docket'],
+      ['transport.eway', 'E-way bill'],
+      ['transport.driver', 'Driver / contact'],
+      ['refs.ourRef', 'Our reference'],
+      ['refs.buyerOrder', "Buyer's order no."],
+    ]],
+    ['Bank', [
+      ['bank.name', 'Bank'],
+      ['bank.account', 'Account number'],
+      ['bank.ifsc', 'IFSC'],
+      ['bank.branch', 'Branch'],
+      ['bank.upi', 'UPI ID'],
+    ]],
+    ['Footer', [
+      ['terms', 'Terms & conditions', true],
+      ['declaration', 'Declaration', true],
+      ['notes', 'Notes', true],
+      ['signatory', 'Signatory line'],
+    ]],
+  ],
+  order: [
+    ['Customer', [
+      ['buyer.name', 'Customer name'],
+      ['buyer.address', 'Customer address', true],
+      ['buyer.gstin', 'Customer GSTIN'],
+      ['buyer.phone', 'Customer phone'],
+      ['buyer.email', 'Customer email'],
+      ['refs.ourRef', 'Our reference'],
+    ]],
+    ['Footer', [
+      ['notes', 'Notes', true],
+      ['terms', 'Terms & conditions', true],
+    ]],
+  ],
+};
+
+/* Which store a URL kind reads from: a challan and an invoice are one sheet. */
+function docStore(kind) { return kind === 'order' ? 'order' : 'invoice'; }
+
+function docs() {
+  if (!S.docs) S.docs = { edits: {}, sends: {}, loaded: false, loading: false };
+  return S.docs;
+}
+
+/** One read for the session. Called when a report screen first draws. */
+function loadDocs(force) {
+  const c = docs();
+  if (c.loading || (c.loaded && !force)) return;
+  c.loading = true;
+  api('/api/docs/sends').then((res) => {
+    c.edits = {};
+    for (const row of res.edits || []) c.edits[`${row.kind}:${row.id}`] = row;
+    c.sends = res.sends || {};
+    c.loaded = true;
+    c.loading = false;
+    if (S.view === 'report') render();
+  }).catch(() => { c.loading = false; });
+}
+
+function docFieldsOf(kind, id) {
+  const row = docs().edits[`${docStore(kind)}:${id}`];
+  return (row && row.fields) || {};
+}
+
+function docField(kind, id, key, fallback) {
+  const v = docFieldsOf(kind, id)[key];
+  return v === undefined || v === null || v === '' ? fallback : v;
+}
+
+function docLastSend(kind, id) {
+  return docs().sends[`${docStore(kind)}:${id}`] || null;
+}
+
+function docEditing(kind, id) {
+  return !!(S.docEdit && S.docEdit.kind === kind && S.docEdit.id === id);
+}
+
+/** The document the URL is pointing at, if it is one that can be edited or sent. */
+function currentDoc() {
+  const r = S.report;
+  if (!r) return null;
+  if (r.kind === 'order' && r.id) return { kind: 'order', id: r.id };
+  if ((r.kind === 'invoice' || r.kind === 'challan') && r.id) return { kind: r.kind, id: r.id };
+  return null;
+}
+
+/** A line the pencil may reach. Always wrapped, so the sheet is the same DOM in
+ *  both modes and entering edit mode does not rebuild it (which would jump). */
+function docVal(key, html) {
+  return `<span class="doc-val" data-doc-val="${esc(key)}" data-act="doc-focus" data-key="${esc(key)}" title="Click to edit this line">${html}</span>`;
+}
+
+/** A block (an address, a terms paragraph) rather than a fragment of a line. */
+function docBlock(key, html) {
+  return `<div class="doc-val doc-block" data-doc-val="${esc(key)}" data-act="doc-focus" data-key="${esc(key)}" title="Click to edit this">${html}</div>`;
+}
+
+/** A figure whose real home is the register; the pencil there says where. */
+function docNum(key, html) {
+  return `<span class="doc-val doc-num" data-act="doc-focus" data-key="num:${esc(key)}" title="Click to change this — it writes to the register">${html}</span>`;
+}
+
+function stampShort(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const h = d.getHours();
+  const hh = h % 12 === 0 ? 12 : h % 12;
+  return `${repDate(iso)} ${hh}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
+}
+
+/** Whether this document has been sent, and to whom — one line, above the sheet. */
+function docSentLine(kind, id) {
+  const s = docLastSend(kind, id);
+  if (!s) {
+    return `<div class="rep-sent no-print"><span class="dot grey"></span>
+      <span>Not sent yet.</span>
+      ${cap('send') ? '<span class="hint">Send mails the PDF with a link the customer can open.</span>' : ''}</div>`;
+  }
+  const how = s.channel === 'whatsapp' ? 'Handed to WhatsApp' : 'Mailed';
+  return `<div class="rep-sent no-print"><span class="dot green"></span>
+    <span><b>${esc(how)}</b> ${esc(stampShort(s.sent_at))}${s.to_addr ? ` · ${esc(s.to_addr)}` : ''}</span>
+    <span class="hint">${s.channel === 'whatsapp' ? 'the message opened in the sender’s own WhatsApp' : 'with the PDF attached and a link in the body'}</span></div>`;
+}
+
+/** The buttons a document carries, when this account may send. */
+function docBar(kind, id) {
+  if (!cap('send') || docEditing(kind, id)) return '';
+  return `<button class="btn ghost small" data-act="doc-edit">${icon('pencil')}<span>Edit</span></button>
+    <button class="btn ghost small" data-act="doc-send">${icon('send')}<span>Send</span></button>`;
+}
+
+/**
+ * The drawer that holds every line the pencil can reach.
+ *
+ * It is a drawer rather than a set of contenteditable spots for one reason: the
+ * fields have labels, hints and a source ("this writes to the order"), and a
+ * sheet has none of that space. Clicking a line on the sheet focuses the field
+ * here, so the two point at each other without either being rebuilt.
+ */
+function docDrawer(kind, id, numbers) {
+  const groups = DOC_UI_FIELDS[docStore(kind)] || [];
+  const fields = docFieldsOf(kind, id);
+  const field = (key, label, multiline) => {
+    const v = fields[key] || '';
+    const ph = v ? '' : 'placeholder="prints what the register says"';
+    return multiline
+      ? `<label class="doc-field"><span>${esc(label)}</span><textarea data-doc-field="${esc(key)}" rows="2" ${ph}>${esc(v)}</textarea></label>`
+      : `<label class="doc-field"><span>${esc(label)}</span><input data-doc-field="${esc(key)}" value="${esc(v)}" ${ph} /></label>`;
+  };
+  const numFieldRow = (n) => `<label class="doc-field">
+      <span>${esc(n.label)}</span>
+      <input data-doc-num="${esc(n.key)}" type="number" step="${n.step || '0.01'}" min="0" value="${n.value === null || n.value === undefined ? '' : n.value}" ${n.readonly ? 'readonly' : ''} />
+      <small>${esc(n.hint)}</small>
+    </label>`;
+  return `<aside class="doc-drawer no-print" aria-label="Edit this document">
+    <div class="doc-drawer-head">
+      <div><p class="h-eyebrow">Edit</p><h3>Lines on this document</h3></div>
+      <button class="icon-btn" data-act="doc-edit-cancel" aria-label="Close the editor">✕</button>
+    </div>
+    <p class="doc-drawer-note">Anything typed here prints on this sheet only. A blank field falls back to
+      what the register says, so an empty box is never an empty line.</p>
+    <div class="doc-drawer-body">
+      ${numbers && numbers.length ? `<div class="doc-group">
+        <h4>Numbers <span class="hint">these are the register's</span></h4>
+        ${numbers.map(numFieldRow).join('')}
+      </div>` : ''}
+      ${groups.map(([title, rows]) => `<div class="doc-group">
+        <h4>${esc(title)}</h4>
+        ${rows.map(([key, label, multi]) => field(key, label, !!multi)).join('')}
+      </div>`).join('')}
+    </div>
+    <div class="doc-drawer-foot">
+      <button class="btn ghost" data-act="doc-edit-cancel">Cancel</button>
+      <button class="btn primary" data-act="doc-edit-save">Save changes</button>
+    </div>
+  </aside>`;
+}
+
+/** Keep the sheet in step while somebody types: the same text, no re-render. */
+/** Save the server's PDF — the one the customer is mailed, edits included. */
+function openDocFile(kind, id) {
+  const a = document.createElement('a');
+  a.href = `/api/docs/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/pdf?download=1`;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+function docPreview(key, value) {
+  $$('[data-doc-val]').forEach((el) => {
+    if (el.dataset.docVal !== key) return;
+    el.textContent = value || '';
+    el.classList.toggle('doc-val-empty', !value);
+  });
+}
+
+function docCollect() {
+  const fields = {};
+  $$('[data-doc-field]').forEach((el) => { fields[el.dataset.docField] = String(el.value || '').trim(); });
+  const numbers = {};
+  $$('[data-doc-num]').forEach((el) => {
+    const raw = String(el.value || '').trim();
+    if (raw !== '') numbers[el.dataset.docNum] = Number(raw);
+  });
+  return { fields, numbers };
+}
+
+/**
+ * Who this document goes to, and what can go with it.
+ *
+ * A customer's own details are the default, because the sheet was drawn for
+ * them; everything is editable, because the accounts person on the phone knows
+ * the right address and this screen does not.
+ */
+function docRecipients(kind, id) {
+  const d = kind === 'order' ? null : (S.d.dispatches || []).find((x) => x.id === id);
+  const o = kind === 'order'
+    ? (S.d.orders || []).find((x) => x.id === id)
+    : (S.d.orders || []).find((x) => x.id === (d && d.order_id));
+  const master = customerOf(o);
+  const email = docField(kind, id, 'buyer.email', (master && master.email) || '');
+  const phone = docField(kind, id, 'buyer.phone', (master && master.phone) || '');
+  return { order: o, dispatch: d, name: (master && master.name) || (o && o.customer) || '', email, phone };
+}
+
+/** Every sheet an order owns: its lorries' papers, and its own file. */
+function docChoicesForOrder(orderId) {
+  const out = [];
+  for (const d of (S.d.dispatches || []).filter((x) => x.order_id === orderId)) {
+    const o = (S.d.orders || []).find((x) => x.id === orderId);
+    const priced = !!o && orderRate(o) !== null;
+    out.push({
+      kind: priced ? 'invoice' : 'challan',
+      id: d.id,
+      label: `${priced ? 'Invoice' : 'Challan'} ${d.invoice || d.id} · ${n1(d.qty)} MT${d.vehicle ? ` · ${d.vehicle}` : ''}`,
+    });
+  }
+  out.push({ kind: 'order', id: orderId, label: `Order file ${orderId}` });
+  return out;
+}
+
+function docSendModal(kind, id) {
+  const who = docRecipients(kind, id);
+  const orderId = kind === 'order' ? id : (who.dispatch && who.dispatch.order_id) || '';
+  const order = (S.d.orders || []).find((x) => x.id === orderId);
+  const priced = !!order && orderRate(order) !== null;
+  const first = (S.d.dispatches || []).find((x) => x.id === id);
+  const docNo = kind === 'order' ? `ARS/ORD/${orderId}`
+    : (first && first.invoice ? String(first.invoice) : `ARS/DC/${orderId}${first && first.batch ? '/' + first.batch : ''}`);
+  const docLabel = kind === 'order' ? `the order file ${docNo}`
+    : `${priced ? 'invoice' : 'delivery challan'} ${docNo}`;
+  const choices = docChoicesForOrder(orderId);
+  const money = first && priced ? invoiceOf(first, order) : null;
+  const defaultMsg = priced && money && money.total !== null
+    ? `Please find ${docLabel} attached — ${n1(first.qty)} MT against order ${orderId}, ${inr(money.total)} including GST. The payment terms are on the sheet; write to us if anything needs correcting.`
+    : `Please find ${docLabel} attached, against order ${orderId}. The lorry papers travel with the load.`;
+
+  const body = `<div class="doc-send">
+    <label class="field"><span>What to send</span>
+      <select name="what">
+        <option value="self">This document</option>
+        <option value="order">Everything on order ${esc(orderId)} (${choices.length} sheets)</option>
+        <option value="custom">Choose documents…</option>
+      </select></label>
+    <div class="doc-custom" hidden>
+      ${choices.map((c, i) => `<label class="doc-pick"><input type="checkbox" name="pick" value="${esc(c.kind)}:${esc(c.id)}" ${i === 0 ? 'checked' : ''} />
+        <span>${esc(c.label)}</span></label>`).join('')}
+    </div>
+    <div class="doc-channel" role="radiogroup" aria-label="How to send">
+      <button type="button" class="doc-chan on" data-chan="email">${icon('send')}<span>Email</span></button>
+      <button type="button" class="doc-chan" data-chan="whatsapp">${icon('phone')}<span>WhatsApp</span></button>
+    </div>
+    <label class="field doc-to-mail"><span>To</span>
+      <input name="to" type="email" value="${esc(who.email)}" placeholder="accounts@customer.co.in" /></label>
+    <label class="field doc-to-wa" hidden><span>WhatsApp number</span>
+      <input name="phone" value="${esc(who.phone)}" placeholder="98220 11223" /></label>
+    <label class="field"><span>Message</span>
+      <textarea name="message" rows="4">${esc(defaultMsg)}</textarea></label>
+    <p class="hint doc-send-note">The PDF is generated from this document as it stands, edited lines included, and a
+      link in the body opens it without a login. Sending is recorded against the ${esc(kind === 'order' ? 'order file' : 'invoice')}.</p>
+    <div class="doc-send-actions">
+      <button type="button" class="btn ghost small" data-act="doc-link-copy">${icon('link')}<span>Copy link only</span></button>
+      <span class="hint" data-doc-send-status></span>
+    </div>
+  </div>`;
+
+  modal({
+    title: 'Send this document',
+    sub: who.name ? `${who.name}${who.email ? ` · ${who.email}` : ''}` : 'Pick who receives it',
+    body,
+    submit: 'Send',
+    wide: true,
+    closeX: true,
+    async onSubmit(data) {
+      const status = $('[data-doc-send-status]');
+      const channel = S.docChannel === 'whatsapp' ? 'whatsapp' : 'email';
+      let list = [{ kind, id }];
+      const what = String(data.what || 'self');
+      if (what === 'order') list = choices.map((c) => ({ kind: c.kind, id: c.id }));
+      if (what === 'custom') {
+        list = $$('[name="pick"]:checked').map((el) => {
+          const [k, i] = String(el.value).split(':');
+          return { kind: k, id: i };
+        });
+      }
+      if (!list.length) throw new Error('Pick at least one document');
+      if (status) status.textContent = 'Sending…';
+      const res = await apiWithDelta(`/api/docs/${kind}/${id}/send`, 'POST', {
+        channel,
+        to: channel === 'email' ? data.to : '',
+        phone: channel === 'whatsapp' ? data.phone : '',
+        message: data.message,
+        docs: list,
+      });
+      apply(res);
+      loadDocs(true);
+      if (S.docSendsLocal) S.docSendsLocal = null;
+      closeModal();
+      if (channel === 'whatsapp' && res.waUrl) {
+        window.open(res.waUrl, '_blank', 'noopener');
+        toast('WhatsApp opened with the message and link — press send there', 'ok');
+      } else {
+        toast(`Sent to ${res.to}${list.length > 1 ? ` · ${list.length} sheets` : ''}`, 'ok');
+      }
+      render();
+    },
+  });
+
+  // Two pieces of wiring that exist only inside this dialog: the channel switch
+  // (which swaps the address field) and the document picker.
+  const host = $('#modal');
+  const chanBtns = $$('[data-chan]', host);
+  chanBtns.forEach((b) => b.addEventListener('click', () => {
+    S.docChannel = b.dataset.chan;
+    chanBtns.forEach((x) => x.classList.toggle('on', x === b));
+    const mail = $('.doc-to-mail', host);
+    const wa = $('.doc-to-wa', host);
+    if (mail) mail.hidden = S.docChannel !== 'email';
+    if (wa) wa.hidden = S.docChannel !== 'whatsapp';
+  }));
+  const what = $('[name="what"]', host);
+  const custom = $('.doc-custom', host);
+  if (what && custom) {
+    what.addEventListener('change', () => {
+      custom.hidden = what.value !== 'custom';
+    });
+  }
+}
+
+/** Copy, with a fallback for browsers that refuse the modern API outside a secure context. */
+async function copyToClipboard(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* fall through */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+// While somebody types in the drawer, the sheet follows on the same keystroke.
+// One delegated listener, so re-rendering the drawer never stacks handlers.
+document.addEventListener('input', (ev) => {
+  const el = ev.target;
+  if (el && el.dataset && el.dataset.docField) docPreview(el.dataset.docField, el.value);
+});
 
 /* ── CSV export ────────────────────────────────────────────── */
 function downloadCsv(name, text) {
@@ -8724,6 +9288,91 @@ const ACTIONS = {
   // A report is already laid out for paper; "download" is the browser's own
   // print-to-PDF, which keeps the logo and the type exactly as drawn.
   'report-print': () => window.print(),
+  // The sheet on screen and the file the customer opens are drawn by two
+  // renderers, so the download on a document is the server's own PDF rather than
+  // the browser's print of the screen: one artefact, the one that was mailed.
+  'doc-download': (el) => {
+    const kind = el.dataset.kind;
+    const id = el.dataset.id;
+    if (!kind || !id) return;
+    openDocFile(kind, id);
+  },
+
+  /* ── documents: the pencil and the envelope ───────────────── */
+  'doc-edit': () => {
+    const doc = currentDoc();
+    if (!doc) return;
+    S.docEdit = doc;
+    render();
+  },
+  'doc-edit-cancel': () => {
+    S.docEdit = null;
+    render();
+  },
+  'doc-edit-save': async (el) => {
+    const doc = S.docEdit || currentDoc();
+    if (!doc) return;
+    const { fields, numbers } = docCollect();
+    el.disabled = true;
+    try {
+      const res = await apiWithDelta(`/api/docs/${doc.kind}/${doc.id}/edits`, 'PUT', { fields, numbers });
+      apply(res);
+      docs().edits[`${docStore(doc.kind)}:${doc.id}`] = {
+        kind: docStore(doc.kind), id: doc.id, fields: res.fields || {},
+        updated_at: res.updated_at || null, updated_by_name: res.updated_by_name || null,
+      };
+      S.docEdit = null;
+      render();
+      const moved = numbers && Object.keys(numbers).length > 0;
+      toast(moved ? 'Saved — the register moved with the document' : 'Saved on this document', 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+    } finally {
+      el.disabled = false;
+    }
+  },
+  'doc-send': () => {
+    const doc = currentDoc();
+    if (doc) docSendModal(doc.kind, doc.id);
+  },
+  /** Clicking a line opens the editor on that line — the "click any part" half. */
+  'doc-focus': (el) => {
+    const doc = currentDoc();
+    if (!doc) return;
+    const key = el.dataset.key || '';
+    const sel = key.startsWith('num:')
+      ? `[data-doc-num="${key.slice(4)}"]`
+      : `[data-doc-field="${key}"]`;
+    const focusIt = () => {
+      const input = $(sel);
+      if (!input) return;
+      input.focus({ preventScroll: true });
+      input.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      input.classList.add('doc-hit');
+      setTimeout(() => input.classList.remove('doc-hit'), 900);
+    };
+    if (!docEditing(doc.kind, doc.id)) {
+      S.docEdit = doc;
+      render();
+      requestAnimationFrame(focusIt);
+      return;
+    }
+    focusIt();
+  },
+  'doc-link-copy': async () => {
+    const doc = currentDoc();
+    if (!doc) return;
+    const status = $('[data-doc-send-status]');
+    try {
+      const res = await api(`/api/docs/${doc.kind}/${doc.id}/link`, 'POST', {});
+      const copied = await copyToClipboard(res.url);
+      if (status) status.textContent = copied ? `Link copied · expires ${repDate(res.expiresAt)}` : res.url;
+      else toast(copied ? 'Link copied' : res.url, 'ok');
+    } catch (e) {
+      if (status) status.textContent = e.message;
+      else toast(e.message, 'err');
+    }
+  },
   'save-view': () => saveViewModal(),
   'apply-view': (el) => applyView(el.dataset.view),
   'del-view': (el) => deleteView(el.dataset.view),
@@ -9129,6 +9778,18 @@ const ACTIONS = {
       pincode: val('co_pincode'),
       phone: val('co_phone'),
       email: val('co_email'),
+      bank: {
+        name: val('co_bank_name'),
+        account: val('co_bank_account'),
+        ifsc: val('co_bank_ifsc').toUpperCase(),
+        branch: val('co_bank_branch'),
+        upi: val('co_bank_upi'),
+      },
+      terms: val('co_terms'),
+      declaration: val('co_declaration'),
+      sendFromName: val('co_from_name'),
+      sendFromEmail: val('co_from_email'),
+      sendReplyTo: val('co_reply_to'),
     };
     if (!company.name) return toast('The firm needs a name — it is printed at the top of every sheet', 'err');
     // Refused here, in words, before it can reach a document: the server would

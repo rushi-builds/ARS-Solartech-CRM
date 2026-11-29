@@ -6,6 +6,11 @@
 export const ACCESS_ACTIONS = [
   'order', 'ovr', 'settings', 'users', 'delete', 'approve',
   'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp',
+  // Sending a document out of the building: a mail to a customer, a share link,
+  // a WhatsApp hand-off. It is deliberately its own tick rather than part of
+  // `disp`: recording that a lorry left and telling the customer about it are
+  // two different things to trust somebody with.
+  'send',
 ] as const;
 export type AccessAction = (typeof ACCESS_ACTIONS)[number];
 export type AccessMap = Record<string, string[]>;
@@ -145,6 +150,22 @@ export type CompanySettings = {
   pincode: string;
   phone: string;
   email: string;
+  /**
+   * The blocks an invoice carries under the line items.
+   *
+   * They live here because they are the same on every sheet until the office
+   * changes them: a bank account does not change per lorry, and a terms line
+   * typed per invoice is a terms line that will differ between two copies of the
+   * same supply. A single document can still override any of them (doc_edits);
+   * this is what it starts from.
+   */
+  bank?: { name: string; account: string; ifsc: string; branch: string; upi: string };
+  terms?: string;
+  declaration?: string;
+  /** Who customer mail appears to come from, and where a reply lands. */
+  sendFromName?: string;
+  sendFromEmail?: string;
+  sendReplyTo?: string;
 };
 
 export type Settings = {
@@ -209,6 +230,12 @@ export const DEFAULT_SETTINGS: Settings = {
     name: 'ARS Solartech',
     gstin: '',
     address: '',
+    bank: { name: '', account: '', ifsc: '', branch: '', upi: '' },
+    terms: '',
+    declaration: '',
+    sendFromName: '',
+    sendFromEmail: '',
+    sendReplyTo: '',
     city: '',
     state: '',
     pincode: '',
@@ -262,6 +289,7 @@ export const DEPTS = [
   'Production',
   'QA / QC',
   'Dispatch',
+  'Accounts',
   'Management',
 ] as const;
 
@@ -282,6 +310,14 @@ export const DEPT_ALIAS: Record<string, string> = {
   'Planning': 'Production',
   'Stores': 'Store',
   'Store Keepers': 'Store',
+  // Accounts arrived with document sending. The spellings an office actually
+  // types fold onto it, so "Account" and "Finance" do not become a second
+  // department with its own empty access list.
+  'Account': 'Accounts',
+  'Accountant': 'Accounts',
+  'Accounts & Finance': 'Accounts',
+  'Finance': 'Accounts',
+  'Billing': 'Accounts',
   'QA/QC': 'QA / QC',
   'QA-QC': 'QA / QC',
   'QA QC': 'QA / QC',
