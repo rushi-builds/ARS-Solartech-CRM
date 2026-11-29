@@ -55,8 +55,10 @@ ok(/alertFromEmail: 'alerts@arssolartech\.co\.in'/.test(readFileSync('src/plan.t
   'alerts default to the alerts mailbox');
 ok(/DEFAULT_REPLY_TO = 'enquiry\.arssolartech@gmail\.com'/.test(worker),
   'there is a reply address even if nothing is configured');
-ok(/return addr\(settings\.notify\.replyTo\) \|\| addr\(env\.REPLY_TO\) \|\| DEFAULT_REPLY_TO/.test(worker),
-  'and Settings beats the secret beats the default');
+// The reply path is per stream now: the row's own Reply-to, then the one in
+// Settings, then the Worker secret, then the built-in address.
+ok(/addr\(route\.replyTo\) \|\| addr\(settings\.notify\.replyTo\) \|\| addr\(env\.REPLY_TO\) \|\| DEFAULT_REPLY_TO/.test(worker),
+  'and the stream beats Settings beats the secret beats the default');
 ok(/reply_to: replyTo,/.test(worker), 'every send carries it');
 
 console.log('\nthe limits are real');
@@ -85,24 +87,33 @@ for (const [sel, label] of [
   ['.day-pill', 'day pills'],
   ['.switch-track', 'toggle switch'],
   ['.mail-foot', 'footer bar'],
-  ['.mail-addr-note', 'sending addresses'],
+  ['.mail-route', 'the address table'],
 ]) {
   ok(css.includes(sel), label);
 }
 
-// The addresses are fixed configuration. They used to take three panels — more
-// room than the switches this card exists for — and now they are one small line
-// at the end where a caption belongs.
+// The addresses are configuration, not something to read every morning: they
+// live in a collapsed drawer of their own, one row per purpose, so the card is
+// still four switches and a schedule on the surface. There is exactly one place
+// to type each address — the drawer, not a second panel above it.
 ok(!/\.addr-grid \{/.test(css) && !/class="addr-grid"/.test(appJs),
-  'the address panel is gone, not hidden');
-ok(!/\.addr \{|\n\.addr-k \{|\n\.addr-v \{/.test(css), 'and so is its CSS');
+  'the old address panel is gone, not hidden');
 {
-  const tail = appJs.slice(appJs.indexOf('</details>'), appJs.indexOf('data-act="mail-logs"'));
-  ok(/class="mail-addr-note"/.test(tail),
-    'the addresses are the last thing before the footer');
-  ok(/noreply@|fromAddr/.test(tail) && /replyAddr/.test(tail), 'still naming all three');
+  const routesBlock = appJs.slice(appJs.indexOf('class="mail-routes"'), appJs.indexOf('data-act="mail-logs"'));
+  ok(/class="mail-routes"/.test(routesBlock), 'the addresses are one table in their own drawer');
+  // One row is rendered by one function, and every stream goes through it, so a
+  // stream cannot exist without both fields.
+  ok(/data-route="\$\{esc\(key\)\}\.from"/.test(appJs) && /data-route="\$\{esc\(key\)\}\.replyTo"/.test(appJs),
+    'each row renders its own From and Reply-to');
+  for (const stream of ['briefing', 'alert', 'admin', 'accounts']) {
+    ok(appJs.includes(`routeRow('${stream}'`), `${stream} is one of the four streams`);
+  }
+  ok((appJs.match(/class="mail-routes"/g) || []).length === 1, 'exactly one table, not one per stream');
 }
-ok((css.match(/\.mail-addr-note \{/g) || []).length === 1, 'one rule for it, not two');
+ok((appJs.match(/class="mail-addr-note"/g) || []).length === 0, 'the old one-line footnote is gone');
+// Two rules, one of them the narrow-screen layout: a row is a grid, and a phone
+// gets two columns instead of three.
+ok((css.match(/^\.mail-route \{/gm) || []).length === 1, 'one rule for a row, not two');
 // The switch must be a real checkbox: a div that looks like a toggle cannot be
 // reached with a keyboard and is not announced by a screen reader.
 ok(/\.switch input \{ position: absolute; opacity: 0/.test(css) && /input:checked \+ \.switch-track/.test(css),

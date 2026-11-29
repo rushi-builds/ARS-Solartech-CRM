@@ -239,6 +239,45 @@ read" / "Clear read" / "Clear all" only ever touch your own rows. An admin can s
 the whole outbox for troubleshooting, but another person's message is never
 counted as unread for them.
 
+### Four streams, four senders
+
+Mail is not one thing from one address. **Settings → Mail & alerts → Sending
+addresses** holds the table, one row per purpose:
+
+| Stream | Sent to | What it is |
+| --- | --- | --- |
+| **Morning briefing** | everyone with an address, and something to read | their own work, their board, every live order in one line |
+| **Stage alerts** | the person on the step; owners/managers if nobody is | one mail when a step slips or is due, never a stream |
+| **Admin report** | owner and admin only | the system: sign-ins, access requests, refused mail, late and unassigned steps, records that cannot print |
+| **Accounts mail** | the customer | invoices, challans and the order file, sent with the PDF attached |
+
+Each row has its own **From** and **Reply-to**. Nothing is hardcoded: the two
+addresses this used to send from were string literals inside the cron, so Settings
+showed a sender that nothing read and a third address could not exist at all. A
+value that is not an address is refused by the server and falls back to the
+default, because a sender nobody can parse is a mail that never leaves.
+
+Every address must be on a domain verified with the mail provider. That is a DNS
+task at whoever hosts the domain — Resend needs the records in place, not the
+nameservers moved, so a second domain can be used without touching Cloudflare.
+Until it is verified the provider refuses the message; the refusal is recorded
+with its reason and shows up in the admin report.
+
+**The admin report** is one mail a day, at the briefing's minute unless its own is
+set, on the same days as the briefing. It exists because four kinds of trouble had
+no way of reaching anybody: a mail the provider refused, an access request nobody
+answered, a step with no name against it, and a record missing the field that
+makes it printable. Cloudflare's plan usage and billing are not readable from
+inside the Worker, so the report says so and points at the dashboard rather than
+inventing a number.
+
+**Notices** are lines the admin writes once in **Settings → Mail & alerts →
+Notices & light lines**: a reminder, a thank-you, a Friday note. Each has its own
+weekdays and an on/off switch, and at most one rides at the foot of the briefing on
+a chosen day — never a separate envelope for one sentence. The app's own line is
+optional and only ever appears on a Friday, and only when nobody wrote one for that
+day.
+
 ### Channels
 
 The bell always works with no configuration. Email and WhatsApp are additive; a

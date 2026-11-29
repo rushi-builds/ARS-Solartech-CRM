@@ -166,8 +166,9 @@ for (const key of ['digest', 'urgent']) {
   ok(/Active/.test(pill()), 'and the pill says active', pill());
 
   // Turning the last kind off means nothing will ever be sent — the master has
-  // to admit that rather than glowing over an empty section.
-  for (const k of ['digest', 'urgent', 'digestOnlyWithWork']) {
+  // to admit that rather than glowing over an empty section. The admin report is
+  // a kind too: as long as it is lit, mail really is still going out.
+  for (const k of ['digest', 'urgent', 'digestOnlyWithWork', 'adminReport']) {
     const el = d.querySelector(`[data-notify="${k}"]`);
     el.checked = false;
     el.dispatchEvent(new window.Event('change', { bubbles: true }));

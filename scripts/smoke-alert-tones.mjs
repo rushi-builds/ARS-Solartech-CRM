@@ -34,7 +34,10 @@ const ok = (cond, label, detail) => {
 // Every kind the bell can show. `overdue` and `due_today` are built from a
 // condition rather than a literal, so they are named here as well.
 const kinds = [...worker.matchAll(/kind:\s*'([a-z_]+)'/g)].map((m) => m[1]);
-const unique = [...new Set([...kinds, 'overdue', 'due_today'])].filter((k) => !['mail', 'mail-on', 'digest', 'digest_quiet', 'alert', 'reset', 'file_approved', 'file_rejected'].includes(k));
+// Everything that is a *mail* kind rather than a bell kind is excluded: the bell
+// never draws those, so they need no tone. `admin` and `accounts` joined the mail
+// routing table and would otherwise be scraped as new alert kinds.
+const unique = [...new Set([...kinds, 'overdue', 'due_today'])].filter((k) => !['mail', 'mail-on', 'digest', 'digest_quiet', 'alert', 'reset', 'admin', 'accounts', 'file_approved', 'file_rejected'].includes(k));
 
 console.log('\nevery kind of alert has a tone of its own');
 ok(unique.length >= 4, 'the bell shows more than one kind', unique.join(', '));
