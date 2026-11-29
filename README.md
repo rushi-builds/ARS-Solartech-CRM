@@ -108,6 +108,27 @@ every role, it compares what each account's capabilities say with the status the
 same call returns, flips a personal permission and re-reads it without a fresh
 sign-in, and checks that a change reaches a tab that is not looking at it.
 
+### Handing out the keys asks for a password
+
+Granting **Owner** or **Admin**, or making somebody a **department super admin**
+(the tick, or a department named Super Admin), asks the person doing it for **their
+own password**. The Worker verifies it (`confirmPromotion`); a promotion without it
+is a `400`, a wrong password is a `403`, and the account is not changed either way.
+The same question is asked when an account is *created* with those keys already in
+its hand.
+
+Three things about that check are deliberate:
+
+- **it is on the server.** The prompt used to be the entire control, living in
+  `public/app.js` — a file every browser downloads — with its default password
+  written in the source. Anyone could read it, or skip the prompt.
+- **only a grant asks.** Demoting an admin, disabling an account or moving somebody
+  between departments needs no password: removing a power lowers risk, and asking
+  for a password to do it only teaches people to type one without reading.
+- **the owner's account is still protected separately.** The last active Owner
+  cannot be demoted, the designated root admin always stays Owner, and an Admin
+  cannot demote themselves.
+
 ## Local development
 
 ```bash

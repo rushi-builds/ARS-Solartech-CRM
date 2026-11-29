@@ -108,7 +108,9 @@ try {
     ['Design Editor', 'design@ars.test', 'editor', 'Design'],
   ]) {
     await api('/api/users', {
-      method: 'POST', body: JSON.stringify({ name, email, password: 'Passw0rd!aa', role, dept }),
+      // `confirm` is the owner's own password: creating an admin (or a super
+      // admin) is a promotion, and the server asks for it every time.
+      method: 'POST', body: JSON.stringify({ name, email, password: 'Passw0rd!aa', role, dept, confirm: 'OwnerPass123!' }),
     }, owner);
   }
 

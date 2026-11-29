@@ -88,6 +88,8 @@ try {
 
   const mkUser = async (name, email, role, dept) => (await post('/api/users', {
     name, role, dept, email, password: 'Passw0rd!aa',
+    // The owner's own password, because an admin is a promotion.
+    confirm: 'OwnerPass123!',
   })).json?.user;
 
   const people = {
@@ -241,6 +243,73 @@ try {
       sales_owner: 'Sam Sales' });
     const stillOff = (await post('/api/mail/events/run', {})).json;
     ok(stillOff?.sales === 0, 'and a brand-new order does not sneak past it', String(stillOff?.sales));
+  }
+
+  console.log('\nhanding out the keys asks for a password — and the server is the one asking');
+  {
+    const ownerPw = 'OwnerPass123!';
+    const before = (await api('/api/users', {}, owner)).status;
+
+    // No password: the promotion does not happen, and the account is not made.
+    const noPw = await post('/api/users', { name: 'No Pass', email: 'nopass@ars.test',
+      password: 'Passw0rd!aa', role: 'admin', dept: 'Management' });
+    ok(noPw.status === 400 && noPw.json?.error === 'password_required',
+      'creating an Admin without a password is refused', `${noPw.status} ${noPw.json?.error}`);
+    const notMade = (await api('/api/bootstrap', {}, owner)).json.users
+      .some((u) => u.email === 'nopass@ars.test');
+    ok(notMade === false, 'and no account was left behind by the refusal');
+
+    const wrong = await post('/api/users', { name: 'Wrong Pass', email: 'wrongpass@ars.test',
+      password: 'Passw0rd!aa', role: 'admin', dept: 'Management', confirm: 'not-my-password' });
+    ok(wrong.status === 403 && wrong.json?.error === 'bad_password',
+      'a wrong password is refused', `${wrong.status} ${wrong.json?.error}`);
+
+    // An editor is not a promotion: no password, no friction.
+    const plain = await post('/api/users', { name: 'Plain Editor', email: 'plain@ars.test',
+      password: 'Passw0rd!aa', role: 'editor', dept: 'Design' });
+    ok(plain.status === 200, 'an ordinary editor needs no password', String(plain.status));
+    const plainSub = plain.json?.user?.sub;
+
+    // Moving somebody into the keys later is the same question.
+    const promoteNoPw = await patch(`/api/users/${people.design.sub}`, { role: 'admin' }, owner);
+    ok(promoteNoPw.status === 400, 'promoting an editor to Admin without a password is refused',
+      String(promoteNoPw.status));
+    const promoted = await patch(`/api/users/${people.design.sub}`, { role: 'admin', confirm: ownerPw }, owner);
+    ok(promoted.status === 200 && promoted.json?.user?.role === 'admin',
+      'with the owner\'s own password it goes through', String(promoted.status));
+
+    // A demotion asks nothing: taking a power away is not the risk.
+    const demote = await patch(`/api/users/${people.design.sub}`, { role: 'editor' }, owner);
+    ok(demote.status === 200 && demote.json?.user?.role === 'editor',
+      'demoting them again needs no password', String(demote.status));
+
+    // The super-admin tick is a grant too, and so is the department name.
+    const tickNoPw = await patch(`/api/users/${plainSub}`, { dept_admin: 1 }, owner);
+    ok(tickNoPw.status === 400, 'the department super admin tick asks for a password', String(tickNoPw.status));
+    const ticked = await patch(`/api/users/${plainSub}`, { dept_admin: 1, confirm: ownerPw }, owner);
+    ok(ticked.status === 200 && !!ticked.json?.user?.dept_admin, 'and takes it once the password is right',
+      String(ticked.status));
+    // A department named Super Admin opens the same page, so naming it is a
+    // grant as well — for somebody who was not one already.
+    const d2 = await post('/api/users', { name: 'Dept Only', email: 'deptonly@ars.test',
+      password: 'Passw0rd!aa', role: 'editor', dept: 'Design' });
+    const d2sub = d2.json?.user?.sub;
+    const deptNoPw = await patch(`/api/users/${d2sub}`, { dept: 'Super Admin' }, owner);
+    ok(deptNoPw.status === 400, 'naming a department Super Admin asks for a password too',
+      String(deptNoPw.status));
+    const deptPw = await patch(`/api/users/${d2sub}`, { dept: 'Super Admin', confirm: ownerPw }, owner);
+    ok(deptPw.status === 200, 'and takes it with the password', String(deptPw.status));
+    // ...but a department change on somebody who is already a super admin is not
+    // a new grant, so it does not ask again.
+    const again = await patch(`/api/users/${plainSub}`, { dept: 'Production' }, owner);
+    ok(again.status === 200, 'an ordinary department change still needs no password', String(again.status));
+
+    // What the browser no longer does: keep a password in a file everyone gets.
+    const app = readFileSync('public/app.js', 'utf8');
+    ok(!/ars-role-pw|Rushi@2004|getRoleGuardPassword/.test(app),
+      'the old password-in-the-page gate is gone from the app');
+    ok(/askPromotionPassword/.test(app) && /confirm: confirmPw/.test(app),
+      'and the role change sends the password to the server instead');
   }
 
   console.log('\nsettings: every field that is typed is the field that comes back');
