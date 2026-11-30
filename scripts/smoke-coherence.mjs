@@ -154,6 +154,47 @@ try {
     ok(wrong.length === 0, `${name} — seven actions, one answer`, wrong.join('; '));
   }
 
+  console.log('\na read-only account reads — notes and tags are writes');
+  {
+    // The three routes that carry a note or a tag had no check at all, so a
+    // Viewer's browser could write into a live order even though the buttons
+    // that would do it were hidden. "Viewer" is the role that promises the
+    // person claims no work, so the server has to hold that line itself.
+    const viewer = jar.viewer;
+    const canRead = await api(`/api/orders/${orderId}/notes`, {}, viewer);
+    ok(canRead.status === 200 && Array.isArray(canRead.json?.notes),
+      'a viewer can still read the conversation on an order', String(canRead.status));
+
+    const wroteNote = await post(`/api/orders/${orderId}/notes`, { body: 'Viewer was here' }, viewer);
+    ok(wroteNote.status === 403, 'but the server refuses their note, not just the missing button',
+      `${wroteNote.status} ${wroteNote.text.slice(0, 90)}`);
+
+    const wroteTag = await put(`/api/orders/${orderId}/tags`, { tags: ['rush'] }, viewer);
+    ok(wroteTag.status === 403, 'and their tag', `${wroteTag.status} ${wroteTag.text.slice(0, 90)}`);
+
+    const salesTag = await put(`/api/orders/${orderId}/tags`, { tags: ['rush'] }, jar.sales);
+    ok(salesTag.status === 200 && (salesTag.json?.tags || []).includes('rush'),
+      'a Sales editor tags the order they work',
+      `${salesTag.status} ${JSON.stringify(salesTag.json?.tags)}`);
+
+    // The QC inspector holds `qc` and not `order` — order entry is Sales' — and
+    // recording the verdict is their whole job. So the rule is "works here at
+    // all", not "may raise an order".
+    const qcNote = await post(`/api/orders/${orderId}/notes`,
+      { body: 'Joint welded, gauge reading 42', verdict: 'pass' }, jar.qc);
+    ok(qcNote.status === 200 && !!qcNote.json?.id, 'the QC inspector records a verdict without order entry',
+      `${qcNote.status} ${qcNote.text.slice(0, 90)}`);
+
+    const noteId = qcNote.json?.id;
+    const salesDel = await api(`/api/orders/${orderId}/notes/${noteId}`,
+      { method: 'DELETE', headers: JSONH, body: '{}' }, jar.sales);
+    ok(salesDel.status === 403, "somebody else's entry stays theirs: only the author or an admin removes it",
+      String(salesDel.status));
+    const adminDel = await api(`/api/orders/${orderId}/notes/${noteId}`,
+      { method: 'DELETE', headers: JSONH, body: '{}' }, jar.admin);
+    ok(adminDel.status === 200, 'and an admin can', `${adminDel.status} ${adminDel.text.slice(0, 90)}`);
+  }
+
   console.log('\nthe same person on the next request, not after a reload');
   {
     const before = await capsOf(jar.sales);
