@@ -3180,7 +3180,11 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 .rep-block-head .sub-line { margin-top: 2px; max-width: 66ch; }
 .rep-block-head input { flex: 1 1 240px; max-width: 340px; height: 34px; }
 
-.rep-docs { display: grid; gap: 6px; }
+.rep-docs { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
+/* A card that cannot be produced yet: same shape, says so, does not pretend to
+   be clickable. */
+.rep-doc.off { opacity: .62; cursor: default; }
+button.rep-doc { width: 100%; font: inherit; color: var(--text); text-align: left; cursor: pointer; }
 .rep-doc {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center; gap: 12px; padding: 10px 12px; border-radius: 9px;
@@ -3241,24 +3245,27 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 
 /* The picked order and what can be taken out of it. One strip, three real
    actions and the invoice numbers that exist - no menu of maybes. */
-.rep-sel {
-  margin: 0 0 10px; padding: 11px 12px; border-radius: 10px;
-  border: 1px solid var(--accent-line); background: var(--panel);
-  display: grid; gap: 9px;
+/* What is on the book, before anybody asks for a sheet: the page opens on four
+   figures rather than on a search box. */
+.rep-stats { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 14px; }
+.rep-stat {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
+  column-gap: 10px; row-gap: 1px; padding: 10px 12px;
+  border: 1px solid var(--line-2); border-radius: 11px; background: var(--surface-2);
 }
-.rep-sel-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.rep-sel-who > div { min-width: 0; }
-.rep-sel-who b { display: block; font-size: 13px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rep-sel-who small { display: block; font-size: 11.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rep-sel-acts { display: flex; flex-wrap: wrap; gap: 6px; }
-.rep-sel-docs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.rep-sel-label { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .09em; color: var(--text-3); margin-right: 2px; }
-.rep-chip {
-  display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px;
-  border: 1px solid var(--line); background: var(--surface-2); color: var(--text);
-  font-family: var(--mono); font-size: 11px; text-decoration: none;
+.rep-stat-ico {
+  grid-row: span 2; width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent-text);
 }
-.rep-chip:hover { border-color: var(--accent-line); }
+.rep-stat-ico svg { width: 14px; height: 14px; }
+.rep-stat b { font-size: 18px; font-weight: 680; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.rep-stat-k { font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--text-3); font-weight: 650; }
+
+/* One order's documents: a page of cards, each saying what it produces. */
+.rep-docs-page { display: grid; gap: 14px; }
+.rep-docs-top { display: flex; align-items: center; gap: 8px; }
+.rep-docs-pills { justify-content: flex-end; flex-wrap: wrap; }
+
 .rep-tab-n {
   margin-left: 2px; padding: 0 6px; border-radius: 999px;
   background: var(--surface-3); color: var(--text-2); font-size: 10.5px; font-weight: 700;
@@ -3307,7 +3314,7 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
   @page { size: A4; margin: 13mm 12mm 12mm; }
   body[data-view="report"], body[data-view="reports"] { background: #fff !important; }
   body[data-view="report"] .view, body[data-view="reports"] .view { padding: 0 !important; max-width: none !important; }
-  .rep-bar, .rep-hub, .rep-block, .rep-hint-line, .toasts { display: none !important; }
+  .rep-bar, .rep-hub, .rep-docs-page, .rep-block, .rep-hint-line, .toasts { display: none !important; }
   .rep { gap: 0; }
   .rep-sheet {
     max-width: none; width: auto; padding: 0; border-radius: 0;

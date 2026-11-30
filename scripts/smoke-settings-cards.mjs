@@ -194,8 +194,8 @@ for (const [key, button] of [['addresses', 'save-routes'], ['broadcast', 'mail-b
   ok(/class="rep-doc" href="#\/report\//.test(app), 'each register is a row that opens its sheet');
   ok(/\.rep-doc \{[^}]*grid-template-columns: auto minmax\(0, 1fr\) auto auto/.test(css),
     'laid out as icon, title, count, arrow - in that order');
-  ok(/data-act="rep-select"/.test(app) && /\.rep-sel \{/.test(css),
-    'and picking an order opens the strip that says what can be taken out of it');
+  ok(/data-act="rep-open"/.test(app) && /\.rep-docs-page \{/.test(css),
+    'and picking an order opens its page of document cards');
   ok(!/\.rep-tile\b/.test(css) && !/rep-tile/.test(app), 'and the old tile grid is not left behind');
 }
 

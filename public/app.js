@@ -883,9 +883,6 @@ const S = {
   // Which half of the reports page is open: the orders ("orders") or the
   // registers that cover the whole book ("book").
   repTab: 'orders',
-  // The order picked in that list. Picking one is what turns the page into the
-  // question it is really asking: what do you want out of this order?
-  repSel: null,
   // #/statement/<customerId> when a statement of account is open.
   statement: null,
   // The audit trail is fetched on demand because it is searchable/paged, and
@@ -3384,7 +3381,7 @@ function openDrawer(id, silent) {
 
     <div class="drawer-foot">
       <a class="btn" href="#/report/order/${encodeURIComponent(o.id)}"
-        title="Everything about this order on one A4 sheet">${icon('file')}<span>Report</span></a>
+        title="This order's report, invoice and dispatch note - pick what you need">${icon('file')}<span>Report</span></a>
       ${cap('order') ? `<button class="btn primary" data-act="edit-order" data-id="${esc(o.id)}">${icon('pencil')}<span>Edit order</span></button>` : ''}
       ${cap('delete') ? `<button class="btn danger" data-act="delete-order" data-id="${esc(o.id)}">Delete order</button>` : ''}
     </div>
@@ -6980,7 +6977,7 @@ document.addEventListener('input', (ev) => {
 document.addEventListener('change', (ev) => {
   const pick = ev.target && ev.target.closest ? ev.target.closest('[data-report-order]') : null;
   if (!pick) return;
-  location.hash = '#/report/order/' + encodeURIComponent(pick.value);
+  location.hash = '#/report/order/' + encodeURIComponent(pick.value) + '/sheet';
 });
 
 document.addEventListener('change', (ev) => {
@@ -8798,6 +8795,11 @@ function viewReportOrder(id) {
   return repFrame(meta, sections, repSign(), {
     bar: meta.bar,
     mid: repOrderSwitch(o.id),
+    back: {
+      href: `#/report/order/${encodeURIComponent(o.id)}`,
+      label: 'Documents',
+      title: 'Everything that can be taken out of this order',
+    },
     sent: docSentLine('order', o.id),
     editing,
     pdf: { kind: 'order', id: o.id },
@@ -8897,8 +8899,8 @@ function repPickRows() {
   if (!hit.length) {
     return `<p class="sub-line" style="margin:0;padding:4px 2px">Nothing matches “${esc(S.repPick)}”.</p>`;
   }
-  return hit.map((o) => `<button type="button" class="rep-pick-row${o.id === S.repSel ? ' on' : ''}"
-      data-act="rep-select" data-id="${esc(o.id)}" aria-pressed="${o.id === S.repSel ? 'true' : 'false'}">
+  return hit.map((o) => `<button type="button" class="rep-pick-row"
+      data-act="rep-open" data-id="${esc(o.id)}">
       <span class="rp-id">${esc(o.id)}</span>
       <span class="rp-main"><b>${esc(o.customer || '-')}</b><small>${esc(o.project || 'order file')}</small></span>
       <span class="rp-stage">${esc((o.live && o.live.stage) || '-')}</span>
@@ -8908,46 +8910,146 @@ function repPickRows() {
 }
 
 /**
- * The picked order, and the three things that can be taken out of it.
+ * One order, and every document that can be taken out of it, as cards.
  *
- * Full report is the A4 file; Download PDF is the same sheet as a file to send;
- * History is the audit trail narrowed to this order's number. An invoice is a
- * document about one lorry, so those are offered per invoice number rather than
- * as one button that would have to invent which lorry was meant.
+ * The sheet answers "show me the order". This page answers the question before
+ * it - which document do you actually want? - because in an office "the report"
+ * is four different things: the whole file on A4, the same file as a PDF to
+ * mail, the invoice against one lorry, the dispatch note that goes in the cab.
+ * So they are four cards, each saying what it is and what it is for, and the
+ * ones that cannot exist yet say why instead of hiding.
  */
-function repSelection() {
-  const o = (S.d.orders || []).find((x) => x.id === S.repSel);
-  if (!o) return '';
-  const priced = cap('order') || cap('send');
-  const lorries = (S.d.dispatches || []).filter((d) => d.order_id === o.id && d.invoice)
+function viewReportOrderDocs(id) {
+  const o = (S.d.orders || []).find((x) => x.id === id);
+  if (!o) {
+    return `<div class="empty" style="padding:60px 12px">
+      That order is not on this workspace any more.
+      <div style="margin-top:12px"><a class="btn ghost small" href="#/reports">Back to reports</a></div>
+    </div>`;
+  }
+  const disp = (S.d.dispatches || []).filter((d) => d.order_id === o.id)
     .sort((a, b) => String(a.adate || a.pdate || '').localeCompare(String(b.adate || b.pdate || '')));
-  const history = canSeeActivity()
-    ? `<button class="btn ghost small" data-act="rep-history" data-id="${esc(o.id)}"
-         title="Every change made on this order, from the audit trail">${icon('clock')}<span>History</span></button>`
+  const priced = cap('order') || cap('send');
+  const sent = disp.reduce((sum, d) => sum + (Number(d.qty) || 0), 0);
+  const qc = o.qc || null;
+
+  // One card, everywhere on this page: icon, what it is, what it is for, and the
+  // format it comes back in. A card that cannot be produced says so in place.
+  const card = (opt) => {
+    const inner = `<span class="rep-doc-ico">${icon(opt.icon || 'file')}</span>
+      <span class="rep-doc-main"><b>${esc(opt.title)}</b><span>${esc(opt.sub)}</span></span>
+      <span class="rep-doc-count">${esc(opt.badge || '')}</span>
+      <span class="rep-go" aria-hidden="true">${icon('chevron')}</span>`;
+    return opt.href
+      ? `<a class="rep-doc" href="${esc(opt.href)}"${opt.attrs || ''}>${inner}</a>`
+      : `<div class="rep-doc off">${inner}</div>`;
+  };
+
+  const lorryCards = disp.map((d) => card({
+    title: d.invoice ? `Invoice ${d.invoice}` : 'Challan (no number yet)',
+    sub: `${d.batch ? 'Load ' + d.batch + ' - ' : ''}${n1(d.qty)} MT${d.adate ? ' - left ' + fmt(d.adate) : ' - not left yet'}`,
+    badge: 'A4',
+    icon: 'file',
+    href: `#/report/invoice/${encodeURIComponent(d.id)}`,
+    attrs: ` title="The invoice for this lorry load"`,
+  })).concat(disp.map((d) => card({
+    title: `Dispatch note${d.batch ? ' - ' + d.batch : ''}`,
+    sub: `Packing list and signatures for the driver${d.vehicle ? ' - ' + d.vehicle : ''}`,
+    badge: 'Print',
+    icon: 'box',
+    href: `#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(d.id)}`,
+    attrs: ` title="Gives the lorry its paperwork"`,
+  })));
+
+  const historyCard = canSeeActivity()
+    ? `<button type="button" class="rep-doc" data-act="rep-history" data-id="${esc(o.id)}"
+         title="Every change made on this order, from the audit trail">
+        <span class="rep-doc-ico">${icon('clock')}</span>
+        <span class="rep-doc-main"><b>History</b>
+          <span>Every stage move, note and document sent on this order</span></span>
+        <span class="rep-doc-count">Audit</span>
+        <span class="rep-go" aria-hidden="true">${icon('chevron')}</span>
+      </button>`
     : '';
-  return `<div class="rep-sel" data-rep-sel>
-    <div class="rep-sel-who">
-      <span class="rp-id">${esc(o.id)}</span>
-      <div><b>${esc(o.customer || '-')}</b>
-        <small>${esc(o.project || 'order file')} · ${esc((o.live && o.live.stage) || '-')}</small></div>
+
+  const pill = (text, cls) => `<span class="count-pill${cls ? ' ' + cls : ''}">${esc(text)}</span>`;
+
+  return `<div class="rep-docs-page">
+    <div class="rep-docs-top no-print">
+      <a class="rep-back" href="#/reports" title="Every report in one place">
+        ${icon('chevron')}<span>Reports</span></a>
     </div>
-    <div class="rep-sel-acts">
-      <a class="btn small" href="#/report/order/${encodeURIComponent(o.id)}"
-        title="The whole order on one A4 sheet - stages, lorries, invoices, inspection">${icon('file')}<span>Full report</span></a>
-      ${priced ? `<a class="btn ghost small" href="/api/docs/order/${encodeURIComponent(o.id)}/pdf?download=1" download
-        title="The same sheet as a PDF, ready to send">${icon('download')}<span>Download PDF</span></a>` : ''}
-      ${history}
+
+    <div class="card tight">
+      <div class="card-head">
+        <div class="lead">
+          <span class="head-ico">${icon('file')}</span>
+          <div>
+            <p class="h-eyebrow">Order file</p>
+            <h3>${esc(o.id)}</h3>
+            <p class="sub-line">${esc(o.customer || 'Customer')} - ${esc(o.project || 'order file')}</p>
+          </div>
+        </div>
+        <div class="inline rep-docs-pills">
+          ${pill((o.live && o.live.stage) || 'stage not set')}
+          ${pill(`${n1(o.mt)} MT`)}
+          ${pill(`due ${fmt(o.due_date)}`)}
+          ${qc && qc.n ? pill(`inspection ${qc.fails ? qc.fails + ' failed' : 'clear'}`) : ''}
+        </div>
+      </div>
+      <div class="rep-docs">
+        ${card({
+    title: 'Full report',
+    sub: 'The whole order on one A4 sheet - particulars, value, stages, lorries, inspection',
+    badge: 'A4',
+    icon: 'file',
+    href: `#/report/order/${encodeURIComponent(o.id)}/sheet`,
+    attrs: ` title="Open the sheet - print it or save it as PDF"`,
+  })}
+        ${priced ? card({
+    title: 'Download PDF',
+    sub: 'The same sheet as a file, ready to mail to the customer',
+    badge: 'PDF',
+    icon: 'download',
+    href: `/api/docs/order/${encodeURIComponent(o.id)}/pdf?download=1`,
+    attrs: ' download',
+  }) : ''}
+      </div>
     </div>
-    ${lorries.length ? `<div class="rep-sel-docs">
-      <span class="rep-sel-label">Invoices</span>
-      ${lorries.map((d) => `<a class="rep-chip" href="#/report/invoice/${encodeURIComponent(d.id)}"
-        title="Invoice against ${esc(d.batch || d.id)}">${esc(d.invoice)}</a>`).join('')}
-    </div>` : `<div class="rep-sel-docs"><span class="rep-sel-label">Invoices</span>
-      <span class="sub-line">No lorry has gone out on this order yet.</span></div>`}
+
+    <div class="card tight">
+      <div class="card-head">
+        <div class="lead">
+          <span class="head-ico grey">${icon('truck')}</span>
+          <div><p class="h-eyebrow">Logistics</p><h3>Lorry documents</h3></div>
+        </div>
+        <span class="hint">${disp.length
+    ? `${disp.length} load${disp.length === 1 ? '' : 's'} - ${n1(sent)} MT gone`
+    : 'nothing has left yet'}</span>
+      </div>
+      ${lorryCards.length ? `<div class="rep-docs">${lorryCards.join('')}</div>`
+    : `<div class="empty" style="padding:18px 12px">
+          <span class="empty-ico">${icon('truck')}</span>
+          <div>No lorry has gone out on this order, so there is no invoice or dispatch note to print yet.</div>
+        </div>`}
+    </div>
+
+    ${historyCard ? `<div class="card tight">
+      <div class="card-head">
+        <div class="lead">
+          <span class="head-ico grey">${icon('clock')}</span>
+          <div><p class="h-eyebrow">Paper trail</p><h3>History</h3></div>
+        </div>
+      </div>
+      <div class="rep-docs">${historyCard}</div>
+    </div>` : ''}
   </div>`;
 }
 
-/** One project, from the sheet itself: the bar of an order report can switch. */
+/**
+ * The sheet's own project switcher: the bar of an order report can change which
+ * order it is showing without going back to the list first.
+ */
 function repOrderSwitch(currentId) {
   const orders = (S.d.orders || []).slice()
     .sort((a, b) => String(a.id).localeCompare(String(b.id)));
@@ -8968,16 +9070,20 @@ function viewReports() {
   const disp = S.d.dispatches || [];
   const invoices = disp.filter((d) => d.invoice).length;
   const sheets = orders.filter((o) => o.qc && o.qc.n).length;
+  // "1 lorry loads" is the kind of thing that makes a page feel machine-written,
+  // so every count on the page is said in words.
+  const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
   const count = {
-    full: `${orders.length} orders · ${disp.length} loads · ${invoices} invoices`,
-    orders: `${orders.length} order${orders.length === 1 ? '' : 's'}`,
-    dispatch: `${disp.length} lorry load${disp.length === 1 ? '' : 's'}`,
-    invoices: `${invoices} invoice${invoices === 1 ? '' : 's'}`,
-    qc: `${sheets} sheet${sheets === 1 ? '' : 's'} filled`,
+    full: many(orders.length, 'order', 'orders'),
+    orders: `${orders.length} on the book`,
+    dispatch: many(disp.length, 'load', 'loads'),
+    invoices: `${invoices} numbered`,
+    qc: `${sheets} filled in`,
   };
   /**
-   * A document row, not a tile: five boxes of equal weight made the page look
-   * like a menu when it is really two questions - one order, or the whole book.
+   * A register, as a card: what it is, what it holds, how much of it there is.
+   * The five used to be five thin rows, which read as a menu; a card says what
+   * you get before you click it.
    */
   const doc = (kind) => {
     const meta = REPORTS[kind];
@@ -8992,11 +9098,15 @@ function viewReports() {
     </a>`;
   };
 
-  // Two tabs, because the page has two answers and showing both at once is what
-  // made it heavy: a wall of registers with a second list of the same orders
-  // underneath it.
+  // What is on the book, before anybody asks for a sheet: four figures, as
+  // cards, so the page opens with something to read rather than a search box.
+  const stat = (n, label, ico) => `<div class="rep-stat">
+    <span class="rep-stat-ico">${icon(ico)}</span>
+    <b>${esc(String(n))}</b>
+    <span class="rep-stat-k">${esc(label)}</span>
+  </div>`;
+
   const tab = S.repTab === 'book' ? 'book' : 'orders';
-  const picked = tab === 'orders' ? repSelection() : '';
 
   return `<div class="rep-hub">
     <div class="card tight">
@@ -9006,6 +9116,13 @@ function viewReports() {
           <div><p class="h-eyebrow">Documents</p><h3>Reports</h3></div>
         </div>
         <span class="hint">One report, one A4 sheet - each section starts on its own page</span>
+      </div>
+
+      <div class="rep-stats">
+        ${stat(orders.length, orders.length === 1 ? 'order on the book' : 'orders on the book', 'box')}
+        ${stat(disp.length, disp.length === 1 ? 'lorry load' : 'lorry loads', 'truck')}
+        ${stat(invoices, invoices === 1 ? 'invoice raised' : 'invoices raised', 'file')}
+        ${stat(sheets, sheets === 1 ? 'inspection filled' : 'inspections filled', 'check')}
       </div>
 
       <div class="set-tabs no-print" role="tablist" aria-label="Reports">
@@ -9026,7 +9143,6 @@ function viewReports() {
           <input data-rep-search value="${esc(S.repPick || '')}" autocomplete="off"
                  placeholder="Search a project, a customer or an order number" aria-label="Find a project" />
         </div>
-        ${picked}
         <div class="rep-pick-list" id="repPickList">${repPickRows()}</div>
       </section>` : `<section class="rep-block">
         <div class="rep-block-head">
@@ -9046,7 +9162,9 @@ function viewReports() {
 
 function viewReport() {
   const r = S.report || {};
-  if (r.kind === 'order') return viewReportOrder(r.id);
+  if (r.kind === 'order') {
+    return r.part === 'sheet' ? viewReportOrder(r.id) : viewReportOrderDocs(r.id);
+  }
   // An invoice is a document about one lorry load, not a register.
   if (r.kind === 'invoice') return viewReportInvoice(r.id);
   return repSingleHtml(r.kind || 'full');
@@ -10026,12 +10144,11 @@ const ACTIONS = {
     S.repTab = tab;
     render();
   },
-  'rep-select': (el) => {
+  // A row is a door, not a tick: it opens that order's documents, where the
+  // choice of what to produce actually lives.
+  'rep-open': (el) => {
     const id = el.dataset.id || '';
-    S.repSel = S.repSel === id ? null : id;
-    render();
-    const again = document.querySelector('.rep-sel');
-    if (again && again.scrollIntoView) again.scrollIntoView({ block: 'nearest' });
+    if (id) location.hash = '#/report/order/' + encodeURIComponent(id);
   },
   // History is the audit trail, narrowed to this order's own number: every stage
   // move, every note, every document sent, in one list.
@@ -11718,8 +11835,15 @@ function routeFromHash() {
     ? { orderId: decodeURIComponent(segs[1] || ''), dispatchId: decodeURIComponent(segs[2] || '') }
     : null;
   // #/report/<kind>, and #/report/order/<id> for one order's own file.
+  // #/report/order/<id> is the list of documents for one order, and
+  // #/report/order/<id>/sheet is the A4 sheet itself. The page and the paper are
+  // two addresses because they answer two questions.
   S.report = h === 'report'
-    ? { kind: decodeURIComponent(segs[1] || 'full'), id: decodeURIComponent(segs[2] || '') }
+    ? {
+      kind: decodeURIComponent(segs[1] || 'full'),
+      id: decodeURIComponent(segs[2] || ''),
+      part: decodeURIComponent(segs[3] || ''),
+    }
     : null;
   // #/statement/<customerId> - one customer's statement of account.
   S.statement = h === 'statement' ? { id: decodeURIComponent(segs[1] || '') } : null;
