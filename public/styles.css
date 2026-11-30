@@ -3353,6 +3353,13 @@ button.rep-doc { width: 100%; font: inherit; color: var(--text); text-align: lef
 .rep-act:hover { border-color: var(--accent-line); background: var(--panel); }
 .rep-act:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 .rep-act.on { border-color: var(--accent-line); background: var(--accent-soft); box-shadow: var(--shadow-sm); }
+/* Ready reads green at a glance: this document is finished and can be taken.
+   Waiting stays quiet, so the eye goes to the ones that are done. */
+.rep-act.ready { border-color: rgba(31, 138, 91, .3); background: rgba(31, 138, 91, .07); }
+.rep-act.ready .ra-ico { background: rgba(31, 138, 91, .14); color: #1f8a5b; }
+.rep-act.ready:hover { border-color: rgba(31, 138, 91, .55); }
+.rep-act.ready.on { border-color: var(--accent-line); background: var(--accent-soft); }
+.rep-act.ready.on .ra-ico { background: rgba(255, 255, 255, .55); color: var(--accent-text); }
 .rep-act.off { opacity: .7; }
 .ra-ico { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center;
   background: var(--surface-3); color: var(--text-2); flex: none; }
@@ -3366,8 +3373,15 @@ button.rep-doc { width: 100%; font: inherit; color: var(--text); text-align: lef
   background: var(--surface-3); color: var(--text-3); border: 1px solid var(--line-2);
 }
 .rep-act.on .ra-badge { background: rgba(255, 255, 255, .6); color: var(--accent-text); border-color: var(--accent-line); }
-.ra-go { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 650; color: var(--text-3); white-space: nowrap; }
+.ra-go { display: grid; justify-items: end; gap: 3px; font-size: 11.5px; font-weight: 650; color: var(--text-3); white-space: nowrap; }
+.ra-go-line { display: inline-flex; align-items: center; gap: 4px; }
 .ra-go svg { width: 12px; height: 12px; transform: rotate(-90deg); }
+/* Short and under the word: is this one ready to be taken, or is it waiting
+   for the fact it is made of? */
+.ra-ready, .ra-wait { display: inline-flex; align-items: center; gap: 3px; font-size: 9.5px; font-weight: 650; }
+.ra-ready { color: #1f8a5b; }
+.ra-ready svg { width: 10px; height: 10px; }
+.ra-wait { color: var(--text-3); font-weight: 550; }
 .rep-act:hover .ra-go, .rep-act.on .ra-go { color: var(--accent-text); }
 .ra-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: -1px 0 1px 43px; }
 .rep-chip {
@@ -3384,9 +3398,19 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .prev-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .prev-head h3 { font-size: 14px; font-weight: 650; }
 .prev-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.prev-state {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px;
+  font-size: 10px; font-weight: 650; border: 1px solid transparent;
+}
+.prev-state svg { width: 11px; height: 11px; }
+.prev-state.ok { color: #1f8a5b; background: rgba(31, 138, 91, .1); border-color: rgba(31, 138, 91, .25); }
+.prev-state.wait { color: var(--text-3); background: var(--surface-3); border-color: var(--line-2); }
+.btn[disabled] { opacity: .45; cursor: not-allowed; }
+/* The document, whole: the pane grows and the page scrolls. A box with its own
+   scrollbar inside a page that also scrolls made the reader scroll twice to see
+   one sheet. */
 .prev-body {
-  background: var(--surface-3); border-radius: 10px; padding: 12px;
-  max-height: min(64vh, 680px); overflow: auto;
+  background: var(--surface-3); border-radius: 10px; padding: 12px; overflow: hidden;
 }
 .prev-body .rep-sheet, .prev-body .kit-sheet {
   zoom: .74; box-shadow: 0 10px 30px -18px rgba(0, 0, 0, .45), 0 0 0 1px rgba(0, 0, 0, .05);

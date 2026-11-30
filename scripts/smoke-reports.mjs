@@ -206,7 +206,7 @@ console.log("\none order: choosing a document draws it, it does not download it"
       on: [...el.querySelectorAll('.rep-act.on .ra-main b')].map((b) => b.textContent.replace(/\s+/g, ' ').trim()),
     };
   };
-  const page = show('full').el;
+  let page = show('full').el;
 
   // The list of documents, in the order an office asks for them.
   const acts = [...page.querySelectorAll('.rep-act')];
@@ -248,13 +248,63 @@ console.log("\none order: choosing a document draws it, it does not download it"
   ok(qc.title === 'Inspection certificate' && qc.sheet && /section 05/i.test(flat(qc.el)),
     'the inspection is drawn where it actually lives - section 05 of the sheet', qc.title);
 
+  // Ready and waiting: a document made of facts that do not exist yet can be
+  // previewed as a draft, but the card says so and the Download is not offered.
+  const readyRows = [...page.querySelectorAll('.rep-act.ready')];
+  ok(readyRows.length > 0, 'a document that can be taken is lit green', String(readyRows.length));
+  ok(readyRows.every((a) => /Ready for download/.test(a.textContent)),
+    'and says so under the word Preview, in two words');
+  const waitingRows = [...page.querySelectorAll('.rep-act.wait')];
+  ok(waitingRows.some((a) => /Waiting for (dispatch|QC|booking|production)/.test(a.textContent)),
+    'one that is not finished says what it is waiting for',
+    waitingRows.map((a) => a.textContent.replace(/\s+/g, ' ').trim()).join(' | ').slice(0, 140));
+
+  // An order with the sheet still open cannot be downloaded - the pane says why
+  // and the button refuses, instead of handing over a draft as if it were final.
+  window.eval(fixture({ orders: [{ ...orders[0], a: { sal: '2026-11-02', des: '2026-11-08' } }, orders[1]] }));
+  window.eval("S.repDoc = { doc: 'full', lorry: '' };");
+  window.eval("S.report = { kind: 'order', id: 'ARS-2627-001', part: '' };");
+  const draft = box(window.eval('viewReport()'));
+  const draftDl = draft.querySelector('.prev-acts .btn.primary');
+  ok(draft.querySelector('.rep-act.on').classList.contains('wait'),
+    'an unfinished order shows the sheet row as waiting, not ready');
+  const draftNote = draft.querySelector('.rep-act.on .ra-wait').textContent.trim();
+  ok(/Waiting for (dispatch|production|QC|booking)/.test(draftNote),
+    'naming the step it is stuck on', draftNote);
+  ok(draftDl.disabled && /Draft only/.test(draftDl.getAttribute('title') || ''),
+    'and the Download is disabled, with the reason on it', draftDl.getAttribute('title'));
+  ok(flat(draft.querySelector('.prev-state')) === draftNote,
+    'the pane says the same words where the button is, not only in a tooltip',
+    flat(draft.querySelector('.prev-state')) + ' vs ' + draftNote);
+  window.eval(fixture());
+  window.eval("S.repDoc = { doc: 'full', lorry: '' };");
+
+  // A finished order: every row lit, and the pane says ready.
+  window.eval(fixture({ orders: [{ ...orders[0], a: { sal: '2026-11-02', des: '2026-11-08', pf: '2026-11-12', qc: '2026-11-19', dsp: '2026-11-19' } }, orders[1]] }));
+  window.eval("S.report = { kind: 'order', id: 'ARS-2627-001', part: '' };");
+  const whole = box(window.eval('viewReport()'));
+  const wholeDl = whole.querySelector('.prev-acts .btn.primary');
+  ok(!wholeDl.disabled, 'a finished order can be downloaded', wholeDl.getAttribute('title'));
+  ok(/Ready for download/.test(flat(whole.querySelector('.prev-state'))), 'and the pane says ready, at the button');
+  window.eval(fixture());
+  window.eval("S.repDoc = { doc: 'full', lorry: '' };");
+  window.eval("S.report = { kind: 'order', id: 'ARS-2627-001', part: '' };");
+  const page2 = box(window.eval('viewReport()'));
+
   // The pane's bar acts on what is drawn.
   ok(full.acts.includes('Download') && full.acts.includes('Print') && full.acts.includes('Edit'),
     'download, print and edit sit on the pane', full.acts.join(' | '));
-  ok(!!page.querySelector('[data-act="doc-edit"]'), 'the pencil is there without hunting for it');
-  ok(/Click any line to edit it/.test(flat(page)), 'and the foot says the printed lines are editable');
-  ok(!!page.querySelector('a[href="#/report/order/ARS-2627-001/sheet"]'),
+  ok(!!page2.querySelector('[data-act="doc-edit"]'), 'the pencil is there without hunting for it');
+  ok(!!page2.querySelector('[data-act="doc-edit"]') && !page2.querySelector('[data-act="doc-edit-save"]'),
+    'and Save appears only once you are editing, not before');
+  ok(/Click any line to edit it/.test(flat(page2)), 'and the foot says the printed lines are editable');
+  ok(!!page2.querySelector('a[href="#/report/order/ARS-2627-001/sheet"]'),
     'Print opens the sheet on its own page, where print and PDF live');
+  // The preview is the document entire: no scrollbar inside a page that scrolls.
+  ok(!/\.prev-body \{[^}]*max-height/.test(css) && !/\.prev-body \{[^}]*overflow: auto/.test(css),
+    'the sheet is drawn end to end, not in a box with its own scrollbar');
+  ok(/\.rep-act\.ready \{ border-color: rgba\(31, 138, 91/.test(css),
+    'and a ready document is tinted light green, so the finished ones read at a glance');
 
   // The order's own header: which order, what stage, how far along.
   ok(!!page.querySelector('.rep-switch'), 'the pane can switch to another order without going back');
@@ -351,6 +401,9 @@ console.log("\nthe pencil on the preview edits the sheet, and the edit saves");
   ok(!!doc.querySelector('.doc-drawer'), 'clicking it opens the editor on the same page, not a new screen');
   const fields = [...doc.querySelectorAll('[data-doc-field]')];
   ok(fields.length > 0, 'with a field for every line the pencil may reach', String(fields.length));
+  ok(!!doc.querySelector('.prev-acts [data-act="doc-edit-save"]') &&
+    !!doc.querySelector('.prev-acts [data-act="doc-edit-cancel"]'),
+    'and Edit turns into Save and Cancel on the pane itself, beside Download');
   fields[0].value = 'Edited by the desk';
   fields[0].dispatchEvent(new w.Event('input', { bubbles: true }));
   const save = doc.querySelector('[data-act="doc-edit-save"]');

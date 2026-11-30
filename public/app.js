@@ -8897,7 +8897,14 @@ function repSingleHtml(kind) {
  * how far it has come; four checkpoints say both, and they are read off the
  * dates that are already on the order rather than stored a second time.
  */
-const REP_STEPS = [['Booked', 'sal'], ['Production', 'pro'], ['QC', 'qc'], ['Dispatched', 'dsp']];
+// [what the eye reads, the key the dates are stored under, what it is waiting
+// for when it has not happened yet]
+const REP_STEPS = [
+  ['Booked', 'sal', 'booking'],
+  ['Production', 'pro', 'production'],
+  ['QC', 'qc', 'QC'],
+  ['Dispatched', 'dsp', 'dispatch'],
+];
 
 function repStepDone(o, key) {
   const a = o.a || {};
@@ -8983,6 +8990,35 @@ function repHtmlOf(html, sel) {
   return el ? el.outerHTML : '';
 }
 
+/**
+ * Is this document finished enough to be downloaded?
+ *
+ * A document is made of facts - a lorry that has left, an invoice number, an
+ * inspection that was filled in - and until those exist the sheet is a draft.
+ * The draft can still be previewed (that is how you see what is missing), but
+ * the Download is only offered when the document is real, and says in two words
+ * what it is waiting for when it is not.
+ */
+function repDocState(o, doc, lorry) {
+  const ready = { ready: true, note: 'Ready for download' };
+  if (doc === 'invoice') {
+    if (!lorry) return { ready: false, note: 'No lorry yet' };
+    return lorry.invoice ? ready : { ready: false, note: 'Invoice number pending' };
+  }
+  if (doc === 'lorry') {
+    if (!lorry) return { ready: false, note: 'No lorry yet' };
+    return lorry.adate ? ready : { ready: false, note: 'Not dispatched yet' };
+  }
+  if (doc === 'qc') {
+    return o.qc && o.qc.n ? ready : { ready: false, note: 'Inspection pending' };
+  }
+  // The sheet is the whole order, so it is complete when the order is: every
+  // checkpoint walked. Before that it prints as a draft, and the first thing
+  // still missing names itself.
+  const waiting = REP_STEPS.find(([, key]) => !repStepDone(o, key));
+  return waiting ? { ready: false, note: `Waiting for ${waiting[2]}` } : ready;
+}
+
 /** The order's own sheet, small, for the preview beside the list. */
 function repSheetPreview(id) {
   return repHtmlOf(viewReportOrder(id), '.rep-sheet');
@@ -9039,7 +9075,7 @@ function viewReportOrderDocs(id) {
   const act = (opt) => {
     const tag = opt.href ? 'a' : 'button';
     const attrs = opt.href ? `href="${esc(opt.href)}"` : `type="button" ${opt.act || ''}`;
-    return `<${tag} class="rep-act${opt.on ? ' on' : ''}${opt.off ? ' off' : ''}" ${attrs}
+    return `<${tag} class="rep-act${opt.on ? ' on' : ''}${opt.off ? ' off' : ''}${opt.ready ? ' ready' : ' wait'}" ${attrs}
       ${opt.off ? 'aria-disabled="true"' : ''} ${opt.title ? `title="${esc(opt.title)}"` : ''}
       ${opt.on ? 'aria-current="true"' : ''}>
       <span class="ra-ico">${icon(opt.icon)}</span>
@@ -9047,11 +9083,21 @@ function viewReportOrderDocs(id) {
         <b>${esc(opt.head)}<span class="ra-badge">${esc(opt.badge)}</span></b>
         <small>${esc(opt.sub)}</small>
       </span>
-      <span class="ra-go">${esc(opt.go)}${icon('chevron')}</span>
+      <span class="ra-go">
+        <span class="ra-go-line">${esc(opt.go)}${icon('chevron')}</span>
+        ${opt.ready
+        ? `<span class="ra-ready">${icon('check')}Ready for download</span>`
+        : opt.note ? `<span class="ra-wait">${esc(opt.note)}</span>` : ''}
+      </span>
     </${tag}>`;
   };
 
   const pick = (kind, lorryId) => `data-act="rep-pick-doc" data-doc="${kind}" data-lorry="${esc(lorryId || '')}"`;
+  const fullState = repDocState(o, 'full');
+  const pdfState = repDocState(o, 'pdf');
+  const invState = repDocState(o, 'invoice', lorry);
+  const lorryState = repDocState(o, 'lorry', lorry);
+  const qcState = repDocState(o, 'qc');
   const pickTitle = 'Draws it in the pane on the right - nothing downloads until you press Download';
 
   // The lorry chips only matter when there is more than one load: each invoice
@@ -9082,18 +9128,23 @@ function viewReportOrderDocs(id) {
       ? 'The lorry note the driver carries - the same paper that goes in the cab.'
       : doc === 'pdf'
         ? 'The same sheet as a file - Download writes the PDF.'
-        : 'Scaled to fit - the sheet itself is A4. Click any line to edit it.';
+        : 'The whole sheet, end to end - the paper itself is A4. Click any line to edit it.';
 
   // The pane's own bar: download, print, share, edit - about the document that
   // is actually drawn, never about a different one.
+  const state = repDocState(o, doc, lorry);
+  const dlAttr = state.ready ? '' : 'disabled aria-disabled="true"';
+  const dlTitle = state.ready
+    ? 'Download this document as a PDF'
+    : `Draft only - ${state.note.toLowerCase()}. Preview it, but there is nothing final to download yet.`;
   const dl = doc === 'invoice'
-    ? `<button type="button" class="btn primary small" data-act="rep-doc-pdf" data-kind="invoice" data-id="${esc(lorry.id)}"
-         title="Download this invoice as a PDF">${icon('download')}<span>Download</span></button>`
+    ? `<button type="button" class="btn primary small" ${dlAttr} data-act="rep-doc-pdf" data-kind="invoice" data-id="${esc(lorry.id)}"
+         title="${esc(dlTitle)}">${icon('download')}<span>Download</span></button>`
     : doc === 'lorry'
       ? `<a class="btn primary small" href="#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(lorry.id)}"
            title="Open the lorry note to print it">${icon('file')}<span>Open to print</span></a>`
-      : priced ? `<button type="button" class="btn primary small" data-act="rep-pdf" data-id="${esc(o.id)}"
-           title="Download the sheet as a PDF">${icon('download')}<span>Download</span></button>`
+      : priced ? `<button type="button" class="btn primary small" ${dlAttr} data-act="rep-pdf" data-id="${esc(o.id)}"
+           title="${esc(dlTitle)}">${icon('download')}<span>Download</span></button>`
         : '';
   const printBtn = doc === 'lorry' ? '' : doc === 'invoice'
     ? `<a class="btn ghost small" href="#/report/invoice/${encodeURIComponent(lorry.id)}"
@@ -9124,16 +9175,19 @@ function viewReportOrderDocs(id) {
     on: doc === 'full', icon: 'file', head: 'Generate Full Report', badge: 'A4 Print',
     sub: 'Complete order dossier on one sheet - particulars, value, stages, lorries and inspection.',
     go: doc === 'full' ? 'Active Preview' : 'Preview', act: pick('full'), title: pickTitle,
+    ready: fullState.ready, note: fullState.note,
   })}
           ${priced ? act({
     on: doc === 'pdf', icon: 'download', head: 'Download Customer PDF', badge: 'PDF File',
     sub: 'Client-ready PDF with the ARS lockup - the same sheet, ready to mail.',
     go: doc === 'pdf' ? 'Active Preview' : 'Preview', act: pick('pdf'), title: pickTitle,
+    ready: pdfState.ready, note: pdfState.note,
   }) : ''}
           ${lorry ? act({
     on: doc === 'invoice', icon: 'file', head: 'Generate Invoice', badge: 'Billing',
     sub: `GST tax invoice for one lorry load, worked out from the rate on the order.${lorry.invoice ? '' : ' This load has no number yet, so it prints as a challan.'}`,
     go: doc === 'invoice' ? 'Active Preview' : 'Preview', act: pick('invoice', lorry.id), title: pickTitle,
+    ready: invState.ready, note: invState.note,
   }) : act({
     icon: 'file', head: 'Generate Invoice', badge: 'Billing',
     sub: 'An invoice is about one lorry load, and no lorry has gone out on this order yet.',
@@ -9143,6 +9197,7 @@ function viewReportOrderDocs(id) {
     on: doc === 'lorry', icon: 'truck', head: 'Dispatch and Lorry Note', badge: lorries,
     sub: 'Delivery challan, vehicle number slip and gate pass for the driver.',
     go: doc === 'lorry' ? 'Active Preview' : 'Preview', act: pick('lorry', lorry.id), title: pickTitle,
+    ready: lorryState.ready, note: lorryState.note,
   }) : act({
     icon: 'truck', head: 'Dispatch and Lorry Note', badge: '0 Lorry',
     sub: 'Delivery challan, vehicle number slip and gate pass - made when a lorry is loaded.',
@@ -9155,6 +9210,7 @@ function viewReportOrderDocs(id) {
       ? `${qc.n} lines checked${qc.fails ? `, ${qc.fails} failed` : ', nothing failed'} - drawn with the sheet.`
       : 'Pre-dispatch quality check report and dimensions - filled in on the order.',
     go: doc === 'qc' ? 'Active Preview' : 'Preview', act: pick('qc'), title: pickTitle,
+    ready: qcState.ready, note: qcState.note,
   })}
           ${canSeeActivity() ? act({
     icon: 'clock', head: 'Paper Trail and History', badge: 'Audit Log',
@@ -9172,13 +9228,20 @@ function viewReportOrderDocs(id) {
             <h3>${esc(title)}</h3>
           </div>
           <div class="prev-acts">
+            ${state.ready
+        ? `<span class="prev-state ok">${icon('check')}Ready for download</span>`
+        : `<span class="prev-state wait">${esc(state.note)}</span>`}
             ${dl}
+            ${canEdit && doc !== 'lorry' ? (editing
+        ? `<button type="button" class="btn primary small" data-act="doc-edit-save"
+              title="Save this edit to the document itself">${icon('check')}<span>Save</span></button>
+           <button type="button" class="btn ghost small" data-act="doc-edit-cancel"
+              title="Leave it as it was">${icon('chevron')}<span>Cancel</span></button>`
+        : `<button type="button" class="btn ghost small" data-act="doc-edit"
+              title="Edit any line on this document">${icon('pencil')}<span>Edit</span></button>`) : ''}
             ${printBtn}
             ${canEdit && doc !== 'lorry' ? `<button type="button" class="btn ghost small" data-act="doc-send"
               title="Mail this document to somebody">${icon('send')}<span>Share</span></button>` : ''}
-            ${canEdit && doc !== 'lorry' ? `<button type="button" class="btn ghost small${editing ? ' on' : ''}"
-              data-act="${editing ? 'doc-edit-cancel' : 'doc-edit'}"
-              title="${editing ? 'Close the editor' : 'Edit any line on this document'}">${icon('pencil')}<span>${editing ? 'Editing' : 'Edit'}</span></button>` : ''}
           </div>
         </div>
         <div class="prev-body${doc === 'lorry' ? ' kit' : ''}" id="repPreview">${body}</div>
