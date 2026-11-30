@@ -103,7 +103,7 @@ console.log('\nthe reports page: five documents, one per sheet');
 {
   window.eval(fixture());
   const hub = box(window.eval('viewReports()'));
-  const tiles = [...hub.querySelectorAll('.rep-tile')];
+  const tiles = [...hub.querySelectorAll('.rep-doc')];
   ok(tiles.length === 5, 'five documents on offer', String(tiles.length));
   const names = tiles.map((t) => t.querySelector('b').textContent);
   ok(['Full report', 'Order register', 'Dispatch register', 'Invoice register', 'Inspection register']
@@ -112,17 +112,18 @@ console.log('\nthe reports page: five documents, one per sheet');
   ok(/2 orders/.test(flat(hub)) && /2 lorry loads/.test(flat(hub)), 'with how much is on each',
     flat(hub).slice(0, 120));
   ok(!/Download PDF/.test(flat(hub)), 'the hub does not offer to print — the document does');
-  // Five tiles in a three-column grid, the full report taking two: two rows,
-  // full. Four narrow columns left the fifth alone on a row of its own, which
-  // reads as a mistake.
-  const hero = hub.querySelectorAll('.rep-tile.is-hero');
-  ok(hero.length === 1 && /Full report/.test(hero[0].textContent || ''),
-    'the full report is the wide tile, and there is exactly one');
-  ok(tiles.every((t) => !!t.querySelector('.rep-count') && !!t.querySelector('.rep-go')),
-    'every tile carries its count and its arrow in the same place');
+  // Two lists, not five boxes: the whole book, and one project. A row scans in
+  // one pass, and the counts line up in one column instead of five.
+  const blocks = [...hub.querySelectorAll('.rep-block')];
+  ok(blocks.length === 2, 'the page is two blocks — the book, and one project', String(blocks.length));
+  ok(tiles.every((t) => !!t.querySelector('.rep-doc-count') && !!t.querySelector('.rep-go')),
+    'every document row carries its count and its arrow in the same place');
+  ok(tiles[0].querySelector('b').textContent === 'Full report',
+    'the full book still comes first, as the whole pack');
+  ok(!/\.rep-tile/.test(readFileSync('public/styles.css', 'utf8')), 'the old tile grid is gone, not left behind');
 
   // The other question: one project's own file, without hunting through Orders.
-  const pick = hub.querySelector('.rep-pick');
+  const pick = hub.querySelector('.rep-block.no-print');
   ok(!!pick, 'the hub has a project picker, not just the registers');
   ok(!!hub.querySelector('[data-rep-search]'), 'with a box to find one by name or number');
   const rows = [...hub.querySelectorAll('.rep-pick-row')];
@@ -155,6 +156,16 @@ console.log('\none project\'s sheet can switch to another without going back');
   ok(swap.value === 'ARS-2627-002', 'with the one being read already chosen', swap.value);
   ok(sheet.querySelector('.rep-switch') && /\.rep-switch/.test(readFileSync('public/styles.css', 'utf8')),
     'and it is styled, and marked no-print so it never lands on the paper');
+  const back = sheet.querySelector('.rep-back');
+  ok(!!back && back.getAttribute('href') === '#/reports', 'the bar has a Back that goes to the reports page');
+  ok(/\bBack\b/.test(back.textContent || ''), 'and it says Back in words, not an arrow alone');
+  const css = readFileSync('public/styles.css', 'utf8');
+  const bar = sheet.querySelector('.rep-bar');
+  ok(!!bar.querySelector('.rep-back') && !!bar.querySelector('.rep-bar-mid') && !!bar.querySelector('.rep-bar-actions'),
+    "the bar is three groups: back, the sheet's own control, the action");
+  ok(!/\.rep-bar \.hint \{/.test(css), 'the paragraph that used to wrap across the bar is gone');
+  ok(/\.rep-switch select \{ flex: 1 1 auto; min-width: 0;/.test(css),
+    'and the project select is allowed to fill its space instead of clipping a name');
 }
 
 console.log('\nevery sheet: the lockup, a number, and a minute');
@@ -324,7 +335,7 @@ console.log('\nthe links in, and the shape of the paper');
   ok(/@page \{ size: A4/.test(css), 'the paper is A4');
   ok(/\.rep-sec \+ \.rep-sec \{[^}]*break-before: page/.test(css), 'each section starts a new page');
   ok(/\.rep-table thead \{ display: table-header-group; \}/.test(css), 'a table that runs over keeps its header');
-  ok(/\.rep-bar, \.rep-tiles[^{]*\{ display: none !important/.test(css), 'the screen chrome is not printed');
+  ok(/\.rep-bar, \.rep-hub[^{]*\{ display: none !important/.test(css), 'the screen chrome is not printed');
   ok(/\.rep-table td \{[\s\S]{0,260}color: #14161a/.test(css), 'ink is stated, not inherited from the dark theme');
   ok(/body\[data-view="report"\]/.test(css), 'the report page drops its app padding when printed');
 }
