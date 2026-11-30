@@ -19,7 +19,7 @@ const ok = (cond, label, extra = '') => {
 
 const localHtml = await (await import('node:fs/promises')).readFile('dist/public/index.html', 'utf8').catch(() => null);
 if (!localHtml) {
-  console.log('  FAIL dist/public/index.html missing — run `npm run build` first');
+  console.log('  FAIL dist/public/index.html missing - run `npm run build` first');
   process.exit(1);
 }
 const want = (name) => {
@@ -66,8 +66,8 @@ for (const name of ['app.js', 'styles.css']) {
  *
  * The fingerprints prove the assets match; this says which commit they were
  * built from, and whether the tree had uncommitted edits. Without it, "I
- * deployed but nothing changed" has two identical-looking causes — an old tab
- * and an old build — and no way to tell them apart from the outside.
+ * deployed but nothing changed" has two identical-looking causes - an old tab
+ * and an old build - and no way to tell them apart from the outside.
  */
 let localVersion = null;
 try {
@@ -90,7 +90,7 @@ if (!versionRes || !versionRes.ok) {
      * app.js and styles.css are byte-identical, the deploy *is* current in every
      * way a user can see. A commit that touches only docs, tests or the README
      * leaves them identical, and failing on that would send somebody hunting a
-     * problem that does not exist — exactly the kind of false alarm that teaches
+     * problem that does not exist - exactly the kind of false alarm that teaches
      * people to ignore a red check. A different commit with *different* assets is
      * still a failure. */
     const sameAssets = live.app === localVersion.app && live.css === localVersion.css;
@@ -98,7 +98,7 @@ if (!versionRes || !versionRes.ok) {
       ok(true, 'and it came from this commit', live.sha);
     } else if (sameAssets) {
       ok(true, 'and it came from a different commit that changed no asset',
-        `live ${live.sha} vs local ${localVersion.sha} — same app.js and styles.css`);
+        `live ${live.sha} vs local ${localVersion.sha} - same app.js and styles.css`);
     } else {
       ok(false, 'and it came from this commit',
         `live ${live.sha}${live.dirty ? ' (dirty tree)' : ''} vs local ${localVersion.sha}`);
@@ -107,7 +107,7 @@ if (!versionRes || !versionRes.ok) {
       ok(false, 'the live build was made from a tree with uncommitted changes',
         'commit or stash them, then deploy again');
     }
-    console.log(`  live build: ${live.sha} on ${live.branch} — ${live.subject || 'no subject'} (built ${live.built})`);
+    console.log(`  live build: ${live.sha} on ${live.branch} - ${live.subject || 'no subject'} (built ${live.built})`);
   }
 }
 
@@ -124,5 +124,5 @@ if (assetRes) {
   ok(true, 'cache-control observed', cc || 'none');
 }
 
-console.log(fail.length ? `\n${fail.length} check(s) failed — the deploy on ${base} is not this build` : '\nthe deploy is live and current');
+console.log(fail.length ? `\n${fail.length} check(s) failed - the deploy on ${base} is not this build` : '\nthe deploy is live and current');
 process.exit(fail.length ? 1 : 0);

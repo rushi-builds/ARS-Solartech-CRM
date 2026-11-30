@@ -95,7 +95,7 @@ for (const [sel, label] of [
 // The addresses are configuration, not something to read every morning: they
 // live in a collapsed drawer of their own, one row per purpose, so the card is
 // still four switches and a schedule on the surface. There is exactly one place
-// to type each address — the drawer, not a second panel above it.
+// to type each address - the drawer, not a second panel above it.
 ok(!/\.addr-grid \{/.test(css) && !/class="addr-grid"/.test(appJs),
   'the old address panel is gone, not hidden');
 {

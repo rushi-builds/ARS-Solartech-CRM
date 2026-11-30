@@ -2,7 +2,7 @@
  * Config values that are one character away from dangerous.
  *
  * This file exists because of a real near miss: a Cloudflare account id was
- * hand-typed into an instruction as `e01fba682066aaeeabe41fc5a148466` — 31
+ * hand-typed into an instruction as `e01fba682066aaeeabe41fc5a148466` - 31
  * characters, one short, and a different string from the real one in every
  * comparison. A 31-character id is not a typo you notice; it looks exactly like
  * a 32-character id until something fails, and a deletion is not the place to

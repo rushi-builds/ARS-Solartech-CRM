@@ -6,7 +6,7 @@
  *   1. A number the code did not put there never reaches a mail. The model is
  *      asked to rewrite a line; when its answer contains a figure that was not
  *      in the input, the answer is thrown away and the plain sentence is sent.
- *   2. A mail never waits on a model. No key, a 500, a timeout — the briefing
+ *   2. A mail never waits on a model. No key, a 500, a timeout - the briefing
  *      still goes out, with the sentence it would have had without any of this.
  *   3. Nothing is asked twice. A line is written once per person per day and
  *      cached, so a retried cron costs nothing.
@@ -34,7 +34,7 @@ let n = 0;
 const ok = (cond, label, extra = '') => {
   n += 1;
   if (cond) console.log(`  ok   ${label}`);
-  else { console.log(`  FAIL ${label}${extra ? '  — ' + extra : ''}`); fails.push(label); }
+  else { console.log(`  FAIL ${label}${extra ? '  - ' + extra : ''}`); fails.push(label); }
 };
 
 console.log('\nthe check that stops an invented fact');
@@ -47,9 +47,9 @@ console.log('\nthe check that stops an invented fact');
 
   const facts = ['First task: Design & BOM on Sunrise Solar (order ARS-1)', 'Days left: 3', 'Tasks on this person: 2'];
   ok(numbersIn('due on the 12th, 3 days').join(',') === '12,3', 'numbers are found in any wording');
-  ok(checkLine('Start with Sunrise Solar — design has three days on it.', { facts, maxLen: 120 }).ok === true,
+  ok(checkLine('Start with Sunrise Solar - design has three days on it.', { facts, maxLen: 120 }).ok === true,
     'a sentence using only the facts is accepted');
-  const invented = checkLine('Start with Sunrise Solar — due on the 15th.', { facts, maxLen: 120 });
+  const invented = checkLine('Start with Sunrise Solar - due on the 15th.', { facts, maxLen: 120 });
   ok(invented.ok === false && /invented 15/.test(invented.reason || ''), 'a date that was not in the facts is rejected',
     invented.reason);
   ok(checkLine('Start with Sunrise Solar.', { facts, maxLen: 5 }).ok === false, 'a line over the limit is rejected');
@@ -62,7 +62,7 @@ console.log('\nthe check that stops an invented fact');
 
   ok((await aiAsk({}, { system: 'x', prompt: 'y' })) === null, 'with no key there is no call and no error');
   ok((await aiNoticeIdeas({}, { theme: 'lunch', existing: [] })).length === 0, 'and no suggestions, quietly');
-  const off = await aiFocus({}, { facts, fallback: 'Start with Sunrise Solar — 3 days left.' });
+  const off = await aiFocus({}, { facts, fallback: 'Start with Sunrise Solar - 3 days left.' });
   ok(off.by === 'rules' && off.text.startsWith('Start with'), 'the fallback is the line the mail would have had', off.text);
 }
 
@@ -105,19 +105,19 @@ const ai = createServer((req, res) => {
     if (mode === 'down') { res.writeHead(500); res.end('{"error":"boom"}'); return; }
     // A key the host does not accept: the same refusal whatever model is asked.
     if (mode === 'unauthorised') { res.writeHead(401); res.end('{"error":"invalid api key"}'); return; }
-    if (mode === 'slow') { setTimeout(() => answer('Start with the first task — the rest can wait.'), 20000); return; }
+    if (mode === 'slow') { setTimeout(() => answer('Start with the first task - the rest can wait.'), 20000); return; }
     const isNotices = /one-line notes/i.test(body);
     if (isNotices) {
       answer([
         '- Take the break you keep skipping at lunch.',
         'Take the break you keep skipping at lunch.',            // duplicate of the one above
-        '**Lunch is at one** — be there.',                       // markup, must be dropped
+        '**Lunch is at one** - be there.',                       // markup, must be dropped
         'The machine waits for nobody. Eat something.',
       ].join('\n'));
       return;
     }
     if (mode === 'invent') { answer('Your work is 4090 days ahead of plan.'); return; }
-    answer('Start with the first task — the rest can wait until it is done.');
+    answer('Start with the first task - the rest can wait until it is done.');
   });
 });
 await new Promise((r) => ai.listen(AI_PORT, '0.0.0.0', r));
@@ -225,7 +225,7 @@ try {
    * Deliberately not four people up front: a forced digest writes to everybody
    * who has work, and the assistant's line is cached per person per day. Four
    * people created together would all be written in the first run, and every
-   * later scenario would read that cache instead of the path it is testing —
+   * later scenario would read that cache instead of the path it is testing -
    * which is a true behaviour, and a useless test.
    */
   const newWorker = async (name, email) => {
@@ -248,7 +248,7 @@ try {
     ok(run.json?.ok === true, 'the digest runs');
     const mail = latestTo('asha@x.com');
     ok(!!mail, 'the person with a task gets a briefing');
-    ok(/Start with the first task — the rest can wait until it is done\./.test(mail?.text || ''),
+    ok(/Start with the first task - the rest can wait until it is done\./.test(mail?.text || ''),
       'and it opens with the assistant\'s line', (mail?.text || '').split('\n').slice(0, 6).join(' / '));
     ok(mail?.html.includes('Start with the first task'), 'in the html as well as the text');
     ok(!/Start with .* is .* left/.test((mail?.text || '').split('\n')[3] || ''),
@@ -335,7 +335,7 @@ try {
     await post('/api/mail/events/run', {});
     const sec = delivered.find((m) => m.to === 'rita@x.com');
     ok(!!sec, 'the security mail went out');
-    ok(/^New account created — /.test(sec?.subject || ''),
+    ok(/^New account created - /.test(sec?.subject || ''),
       'with the subject the rules wrote, not a sentence from a model', sec?.subject);
   }
 

@@ -69,7 +69,7 @@ export const DDL: string[] = [
   // Which shape this database is in. Bumped by hand whenever DDL/ALTERS grows.
   // The one row the whole live-sync path reads. `n` is the change counter,
   // `schema_version` says which shape this database is in, and `events_seq` is
-  // the newest audit id — carried here so a poll is a single row rather than
+  // the newest audit id - carried here so a poll is a single row rather than
   // three queries that each read one.
   `CREATE TABLE IF NOT EXISTS revision (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -118,7 +118,7 @@ export const ALTERS: string[] = [
   `ALTER TABLE users ADD COLUMN mail_off_note TEXT`,
   `ALTER TABLE users ADD COLUMN mail_off_at TEXT`,
   // A face, as a small data URL (never more than ~45 KB of image), and the
-  // moment it last changed — which is the cache key the browser gets. The
+  // moment it last changed - which is the cache key the browser gets. The
   // picture itself is deliberately not in the snapshot: a workspace with 40
   // people would put half a megabyte of photographs into every page load for
   // avatars most of those pages never draw.
@@ -181,19 +181,19 @@ export const ALTERS: string[] = [
   `ALTER TABLE attachments ADD COLUMN details_at TEXT`,
   // The text the browser read out of the PDF, kept with the report. Without it,
   // "fix & re-check" had nothing to read the second time and judged the file on
-  // its weight and grade alone — three checks instead of twelve, ending in "the
+  // its weight and grade alone - three checks instead of twelve, ending in "the
   // machine could not read this file" for a drawing it had read perfectly well
   // a minute earlier. Keeping the text makes a re-check the same scan, not a
   // smaller one.
   `ALTER TABLE attachments ADD COLUMN check_pages TEXT`,
   // Where a file actually lives when it is not in D1. `drive_file_id` is the
   // whole pointer: the archive owns the bytes, and the row keeps the name, the
-  // size, the mime type and this id — a few hundred bytes instead of megabytes.
+  // size, the mime type and this id - a few hundred bytes instead of megabytes.
   // `drive_folder` is what the bridge filed it under (`Orders/ARS-2627-001`), so
   // a person can find the same drawing in Drive without asking the CRM.
   `ALTER TABLE attachments ADD COLUMN drive_file_id TEXT`,
   `ALTER TABLE attachments ADD COLUMN drive_folder TEXT`,
-  // The QC inspection. One row per line per order, replaced as it is filled in —
+  // The QC inspection. One row per line per order, replaced as it is filled in -
   // there is no revision history because a rejected part is re-made and the line
   // simply goes back to pass, with the audit trail holding the fact that it
   // moved. Kept out of REVISION_TABLES on purpose: the event written beside it
@@ -206,14 +206,14 @@ export const ALTERS: string[] = [
     PRIMARY KEY (order_id, item)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_qc_checks_order ON qc_checks(order_id)`,
-  // A check of the shop's own. The twelve fixed lines stay fixed — they are what
-  // makes two inspections comparable — but a particular lot sometimes has
+  // A check of the shop's own. The twelve fixed lines stay fixed - they are what
+  // makes two inspections comparable - but a particular lot sometimes has
   // something else worth signing off ("site welding at column C4"). A custom
   // line is a row with a label and a key of its own, so it lives in the same
   // table and is read by the same code.
   `ALTER TABLE qc_checks ADD COLUMN label TEXT`,
   // Price is recorded on the order and nowhere else. A lorry's invoice value is
-  // its quantity against this rate, computed when the document is drawn — one
+  // its quantity against this rate, computed when the document is drawn - one
   // number to change means one number to change, and no stored total can drift
   // away from the rows it is supposed to add up. Both nullable: an order that
   // has not been priced is a real state, and printing ₹0.00 for it would be a
@@ -224,7 +224,7 @@ export const ALTERS: string[] = [
   // boxes to fill is a form, and a form gets filled in with dashes. What a shop
   // actually needs is the one sentence the inspector would say out loud.
   `ALTER TABLE orders ADD COLUMN qc_note TEXT`,
-  // A person's own link — a portfolio, a shop page, a folder of drawings. Label
+  // A person's own link - a portfolio, a shop page, a folder of drawings. Label
   // and URL, because "https://…" on a card tells nobody what is on the other
   // side of it.
   `ALTER TABLE users ADD COLUMN custom_label TEXT`,
@@ -297,7 +297,7 @@ export const ALTERS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_attachments_customer ON attachments(customer_id, created_at DESC)`,
   // The stop-gap, not the home. Files belong in the archive (`drive_file_id`) or
   // in a bucket; this table exists for the case where the archive cannot be
-  // reached and somebody still has a drawing to attach — a file that can be
+  // reached and somebody still has a drawing to attach - a file that can be
   // downloaded beats a polite error. Pieces stay empty whenever the archive
   // answers, which is the normal path.
   `CREATE TABLE IF NOT EXISTS attachment_chunks (
@@ -323,7 +323,7 @@ export const ALTERS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_notif_reads_sub ON notification_reads(sub)`,
 
   // Alerts raised by the daily cron (overdue stages, work due today). One row
-  // per person per order per kind per day — the UNIQUE key is what stops the
+  // per person per order per kind per day - the UNIQUE key is what stops the
   // same chase-up being sent twice.
   `CREATE TABLE IF NOT EXISTS alerts (
     id TEXT PRIMARY KEY, sub TEXT NOT NULL, order_id TEXT, kind TEXT NOT NULL,
@@ -368,7 +368,7 @@ export const ALTERS: string[] = [
   // rows with distinct kinds; counting them is a scan. This is the cheap
   // counter the daily ceiling reads, and the ceiling is checked on every send.
   // One row per "I forgot my password" email. The code is stored the same way a
-  // password is — hashed — because a table full of plaintext codes is a table
+  // password is - hashed - because a table full of plaintext codes is a table
   // full of temporary passwords, and an operator reading the database should not
   // be able to sign in as anyone.
   `CREATE TABLE IF NOT EXISTS password_resets (
@@ -392,7 +392,7 @@ export const ALTERS: string[] = [
   // The audit log is already the record of everything that happens, so event
   // mail reads it rather than growing a second outbox that could drift from it.
   // The cursor is what stops a fresh deployment from mailing a week of history,
-  // and it is only advanced past events that were handled — a send that failed
+  // and it is only advanced past events that were handled - a send that failed
   // is retried on the next tick instead of being skipped.
   `CREATE TABLE IF NOT EXISTS mail_cursor (
     key TEXT PRIMARY KEY,
@@ -484,7 +484,7 @@ export const ALTERS: string[] = [
  * A `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` cannot fail,
  * whichever database it runs against, so they belong in one batch: 27 statements,
  * one round trip. An `ALTER TABLE ... ADD COLUMN` fails on every database that
- * already has the column, so those have to be decided one at a time — and the
+ * already has the column, so those have to be decided one at a time - and the
  * free plan allows **50 queries per Worker invocation**, which the first request
  * after a deploy cannot afford to spend on statements that only re-learn that a
  * table exists.
@@ -506,7 +506,7 @@ const ALTERS_COLUMN = ALTERS.filter((sql) => !ALTERS_CREATE.includes(sql));
 //
 //  1. The counter table is created before anything else in ensureSchema, on its
 //     own statement and before any trigger. A trigger whose UPDATE targets a
-//     missing table does not fail at creation — it fails on every later write to
+//     missing table does not fail at creation - it fails on every later write to
 //     the table it watches. D1 drops triggers with the table they are attached
 //     to, but nothing drops a trigger when the table it *targets* disappears, so
 //     a missing counter row breaks order creation, notes, audit logging and
@@ -531,7 +531,7 @@ const REVISION_TABLES = [
  * **Bump it whenever DDL or ALTERS gains a statement.** It exists because of a
  * bug that cost a day: the fast path used to answer "schema is fine" from two
  * tables alone, so a database created by an earlier release never got the
- * columns added since — `attachments` had no `status`, and every upload died
+ * columns added since - `attachments` had no `status`, and every upload died
  * with `table attachments has no column named status: SQLITE_ERROR`, on a
  * deployment where the code was perfectly correct.
  *
@@ -553,7 +553,7 @@ export function schemaIsCurrent(
   row: { schema_version?: number | null } | null | undefined,
 ): boolean {
   // Only the version. The old gate also demanded a non-zero counter, which a
-  // quiet database can legitimately have — and when it did, *every request* ran
+  // quiet database can legitimately have - and when it did, *every request* ran
   // the whole repair (30 CREATEs, 45 ALTERs, 45 triggers, each one scanning
   // sqlite_master) instead of returning from one row. That loop is exactly the
   // shape of a runaway rows-read bill.
@@ -570,7 +570,7 @@ export function schemaIsCurrent(
  * `events` now also writes `events_seq`. Without the drop, every existing
  * workspace would keep the old body forever, the audit head would stay at the
  * value the repair seeded once, and clients polling with that cursor would be
- * told "nothing has changed" until they reloaded — a sync stall with no error.
+ * told "nothing has changed" until they reloaded - a sync stall with no error.
  *
  * Dropping a trigger that does not exist is a no-op, so this is safe on a fresh
  * database too. It only ever runs on the repair path, which is once per deploy.
@@ -585,7 +585,7 @@ const POST_DDL_DROP: string[] = REVISION_TABLES.flatMap((table) =>
 const POST_DDL: string[] = REVISION_TABLES.flatMap((table) => [
   // An audit row also carries its own id into the counter row, so the newest
   // event id is known without asking the events table. NEW.id costs nothing to
-  // read — a subquery for MAX(id) here would cost a row on every single write.
+  // read - a subquery for MAX(id) here would cost a row on every single write.
   `CREATE TRIGGER IF NOT EXISTS rev_${table}_ins AFTER INSERT ON ${table} BEGIN
     UPDATE revision SET n = n + 1, updated_at = datetime('now')${table === 'events' ? ', events_seq = NEW.id' : ''} WHERE id = 1;
   END`,
@@ -624,8 +624,8 @@ const POST_DDL: string[] = REVISION_TABLES.flatMap((table) => [
  * leaving too few for the page that request was serving. The request failed with
  * a quota error nobody would connect to an `ALTER`.
  *
- * Reading the shape first turns the repair into a handful of queries — two on a
- * database that only needs the new columns — and makes the repair say what it is
+ * Reading the shape first turns the repair into a handful of queries - two on a
+ * database that only needs the new columns - and makes the repair say what it is
  * doing instead of relying on errors for control flow.
  *
  * If the pragma is unavailable the result is `null`, and the caller falls back to
@@ -661,13 +661,13 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
   // Three earlier versions of this function each cost more than the last, and
   // every one of them was a rows-read bill rather than a latency problem:
   //
-  //  · `SELECT COUNT(*) FROM sqlite_master WHERE ...` walked the whole schema —
-  //    every table, index and trigger, ~50 rows — on every request. At a poll
+  //  · `SELECT COUNT(*) FROM sqlite_master WHERE ...` walked the whole schema -
+  //    every table, index and trigger, ~50 rows - on every request. At a poll
   //    every seven seconds per open tab that was ~600,000 rows a day per tab.
   //  · Two separate single-row probes (`users`, `revision`) were better, but they
   //    still held a trap: the fast path also demanded `n > 0`, and a database
   //    whose counter was legitimately zero failed that test *every time*, so
-  //    every request ran the full repair — 30 CREATEs, 45 ALTERs, 45 triggers,
+  //    every request ran the full repair - 30 CREATEs, 45 ALTERs, 45 triggers,
   //    each scanning sqlite_master. That is a silent 5,000-row request, forever.
   //  · Adding the columns the fast path reads means an older database throws
   //    here on the first request after a deploy. That throw is the signal to
@@ -688,7 +688,7 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
   {
     // The counter table comes first, on its own, before any batch. Every one
     // of the triggers writes to it, so if it is ever missing then every write
-    // to every watched table fails — including the writes that would rebuild
+    // to every watched table fails - including the writes that would rebuild
     // the schema. Repairing it must not depend on a statement that can be
     // rolled back by that same failure.
     try {

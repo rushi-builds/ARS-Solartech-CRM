@@ -1,5 +1,5 @@
 /**
- * Sync is a nudge, not a poll — and this file keeps it that way.
+ * Sync is a nudge, not a poll - and this file keeps it that way.
  *
  * The whole point of the live channel is that a save reaches the other open
  * tabs in about one network round trip. Everything in the design exists to
@@ -19,8 +19,8 @@
  *
  * The live half measures the real thing against a real Worker and D1: a raw
  * WebSocket stands in for a second tab, a save is made, and the file records how
- * long the nudge and the delta each took. The bounds are generous on purpose —
- * this runs on shared CI machines — but they are far below the seven-second poll,
+ * long the nudge and the delta each took. The bounds are generous on purpose -
+ * this runs on shared CI machines - but they are far below the seven-second poll,
  * which is what makes the assertion mean something.
  */
 import { spawn } from 'node:child_process';
@@ -63,7 +63,7 @@ console.log('the write path spends nothing it does not have to');
 
   // A hidden tab costs nothing and therefore learns nothing. The moment it is
   // looked at again is the one moment it can be an hour behind, so that is the
-  // moment it pulls — not the next scheduled tick.
+  // moment it pulls - not the next scheduled tick.
   const vis = app.slice(app.indexOf("document.addEventListener('visibilitychange'"),
     app.indexOf("document.addEventListener('visibilitychange'") + 700);
   ok(/syncTick\(\)/.test(vis), 'coming back to a hidden tab pulls immediately');
@@ -176,7 +176,7 @@ try {
 
   console.log(`    save ${median(saveMs)}ms · other tab heard ${median(nudge)}ms after the write · delta ${median(delta)}ms`);
   ok(nudge.length === 5, 'every save woke the other tab', `${nudge.length}/5`);
-  ok(median(nudge) < 2000, 'the nudge arrives in well under the poll interval — this is push, not polling',
+  ok(median(nudge) < 2000, 'the nudge arrives in well under the poll interval - this is push, not polling',
     `${median(nudge)}ms vs ${7000}ms`);
   ok(median(nudge) <= median(saveMs) + 1000,
     'and it rides beside the response, not after it',

@@ -3,7 +3,7 @@
  * Unticking "New order" for Editor must actually stop editors.
  *
  * Reported from the floor: an admin opened Access control, unticked New order
- * for the Editor role, saved, refreshed — and the editor could still raise
+ * for the Editor role, saved, refreshed - and the editor could still raise
  * orders, with the box ticked again. Two separate faults stacked into that one
  * screen:
  *
@@ -11,7 +11,7 @@
  *      `order`, so the tick was decoration. Saving worked; nothing else did.
  *   2. PUT /api/settings refused the save outright with `matrix_locked` unless
  *      the caller's department was "Super Admin". The first-run owner has no
- *      department at all, so the ordinary case could not save the matrix — the
+ *      department at all, so the ordinary case could not save the matrix - the
  *      screen said "saved", the value never moved, and a reload showed the old
  *      tick.
  *

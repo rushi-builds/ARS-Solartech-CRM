@@ -4,7 +4,7 @@
  * The sheet is a record first: twelve fixed lines, one of three verdicts on
  * each, one note for the whole inspection, and photos that are files on the
  * order. The checks here are the ones that decide whether that record is honest
- * — that a verdict lands before the request does, that pressing the verdict
+ * - that a verdict lands before the request does, that pressing the verdict
  * already on clears the line instead of pretending to save, that a line held for
  * review is not read as cleared, and that somebody the server did not authorise
  * cannot tick anything at all.
@@ -33,7 +33,7 @@ window.document.body.appendChild(script);
 const fails = [];
 const ok = (cond, label, detail) => {
   if (cond) console.log('  PASS ' + label);
-  else { console.log('  FAIL ' + label + (detail ? ' — ' + detail : '')); fails.push(label); }
+  else { console.log('  FAIL ' + label + (detail ? ' - ' + detail : '')); fails.push(label); }
 };
 
 // A sheet that is half done, with one line failed and its reason written down.
@@ -48,7 +48,7 @@ const seed = (over = {}) => window.eval(`(() => {
     canCheck: true,
     loading: false,
     photos: [],
-    note: 'Leg length 4 mm against 6 mm on the drawing — re-cut the two rafter brackets.',
+    note: 'Leg length 4 mm against 6 mm on the drawing - re-cut the two rafter brackets.',
     items: [
       { item: 'mtc', result: 'pass', note: '', checked_name: 'Ravi' },
       { item: 'dim', result: 'pass', note: '', checked_name: 'Ravi' },
@@ -124,7 +124,7 @@ console.log('\nand pressing the verdict already on takes the line back');
   ok(puts[0].body.items.filter((i) => i.item === 'mtc').length === 0, 'and the sheet no longer carries it');
 }
 
-console.log('\none save at a time — an un-tick cannot come back a second later');
+console.log('\none save at a time - an un-tick cannot come back a second later');
 {
   seed();
   // A slow first save: the second click happens while it is in flight, which is
@@ -158,7 +158,7 @@ console.log('\none save at a time — an un-tick cannot come back a second later
   ok(!window.eval(`S.qc.items.some(i => i.item === 'edges')`), 'the sheet in memory agrees');
   const dom = window.document.querySelector('[data-qc-item="edges"]');
   ok(!dom.classList.contains('is-pass') && !dom.querySelector('.qc-btn.pass.on'),
-    'and the row is still un-ticked after both answers have landed — nothing snaps back', dom.className);
+    'and the row is still un-ticked after both answers have landed - nothing snaps back', dom.className);
 }
 
 console.log('\nevery line at once, from one row of three buttons');
@@ -233,7 +233,7 @@ console.log('\nsomebody without the QC power reads it and changes nothing');
   ok(!root.querySelector('[data-qc-photo]'), 'and no way to add a photo');
   const bar = root.querySelector('.qc-bar i');
   ok(bar && /width:\s*3[0-9]%/.test(bar.getAttribute('style') || ''),
-    'the progress is still shown — four of twelve', bar && bar.getAttribute('style'));
+    'the progress is still shown - four of twelve', bar && bar.getAttribute('style'));
   ok(/1 line failed/.test(root.textContent), 'and so is the failure, because it is a record');
 }
 
@@ -273,7 +273,7 @@ console.log('\nthe server keeps the sheet, and says who may tick it');
   ok(/'pending'/.test(worker) && /QC_RESULTS/.test(worker), 'a line can wait for a verdict without losing the line');
   ok(/WHERE result <> 'pending'/.test(readFileSync('src/db.ts', 'utf8')),
     'and a waiting line is not counted as a check somebody made');
-  ok(!/capture=/.test(app), 'no camera input anywhere in the app — the phone offers its own choice');
+  ok(!/capture=/.test(app), 'no camera input anywhere in the app - the phone offers its own choice');
 }
 
 console.log('\nand it is styled');

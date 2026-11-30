@@ -1,6 +1,6 @@
 /**
  * A drawing can be uploaded at the size it actually is, looked at without
- * downloading it, and re-checked after a rejection — every check, not the
+ * downloading it, and re-checked after a rejection - every check, not the
  * handful that survived the cancel.
  *
  * Three things went wrong in the field, and all three are proven here on a real
@@ -9,7 +9,7 @@
  *  1. **1 MB.** This app had no storage bucket bound, so every file went into a
  *     D1 row, and a row holds about 2 MB. A CAD export is 6-12 MB, so the upload
  *     was refused at 1 MB. Files above a row are now kept in pieces and streamed
- *     back out whole — 10 MB is the ceiling, and the error names it.
+ *     back out whole - 10 MB is the ceiling, and the error names it.
  *  2. **A re-check checked less.** The browser reads the PDF text at the first
  *     verify. A re-check after "fix & re-check" had no text to read, so the
  *     checker could only judge the weight and the grade: a drawing that had just
@@ -17,8 +17,8 @@
  *     read this file". The text is now kept with the report and reused, so the
  *     second check is the same check as the first.
  *  3. **Verify was called "Accept" and did nothing else.** Verifying a drawing
- *     *is* Drawing approval, so the stage now follows it — once, with the
- *     verifier's name on the stage row and in the audit trail — and the file
+ *     *is* Drawing approval, so the stage now follows it - once, with the
+ *     verifier's name on the stage row and in the audit trail - and the file
  *     list has a View that opens the file instead of downloading it.
  *
  * Throwaway database, its own port, and the server's process tree is stopped at
@@ -172,7 +172,7 @@ try {
   const again = await fetch(`${BASE}/api/attachments/${bigUp.first.id}/file`, { headers: { cookie } });
   check(/^attachment/.test(again.headers.get('content-disposition') || ''), 'Download still saves a copy');
 
-  // Deleting needs the person's own password — the archive rule from the next
+  // Deleting needs the person's own password - the archive rule from the next
   // test applies here too, and this file is local, so the row and pieces go.
   await call('DELETE', `/api/attachments/${bigUp.first.id}`, { password: 'TestPass123!' });
   const gone = await fetch(`${BASE}/api/attachments/${bigUp.first.id}/file`, { headers: { cookie } });
@@ -189,7 +189,7 @@ try {
     'a 6 MB file with no archive is refused at the local limit',
     `${localTooBig.status} ${String(localTooBig.json.message || '').slice(0, 60)}`);
 
-  console.log('one click to attach, one click to verify — there is no form in between');
+  console.log('one click to attach, one click to verify - there is no form in between');
   const fixture = new Uint8Array(readFileSync(join(ROOT, 'scripts', 'fixtures', 'drawing-2page.pdf')));
   const att = await upload('drawing.pdf', fixture, orderId);
   check(att.status === 200 && att.json.status === 'uploaded',

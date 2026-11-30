@@ -120,7 +120,7 @@ ok(allIcons.every((s) => s.innerHTML.trim().length > 0), 'no icon on the card is
 
 console.log('\nthe visibility block is gone, not hidden');
 // It answered "whose mail shows the whole company", which is not a decision
-// anybody makes twice — and it sat above the recipient list, so the card read
+// anybody makes twice - and it sat above the recipient list, so the card read
 // as two overlapping answers to "who gets mail". The setting still works; it
 // just has no switches.
 ok(!q('[data-act="mail-role"]'), 'no role chips are offered');

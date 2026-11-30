@@ -1,15 +1,15 @@
 /**
  * Sessions & devices answers "who is on the dashboard right now".
  *
- * It used to answer a smaller question — a table of devices with a name in one
- * column — and one tile that explained a constant ("Session life · 30 days ·
+ * It used to answer a smaller question - a table of devices with a name in one
+ * column - and one tile that explained a constant ("Session life · 30 days ·
  * idle sessions expire on their own"). The constant was not even a setting: the
  * number lives in auth.ts, so the tile told the owner something they could not
  * change and never needed to know.
  *
  * What an owner actually asks is who is in the workspace at this second, what
- * screen they are on, and what they changed last. That is presence — already
- * heartbeating on every open tab for the little avatar dots — so the panel is
+ * screen they are on, and what they changed last. That is presence - already
+ * heartbeating on every open tab for the little avatar dots - so the panel is
  * built from it, and the tile that replaced the constant counts it.
  *
  * The checks below run the real app.js against a fake socket and a fake API, so
@@ -140,7 +140,7 @@ console.log('\nwho is on, in the owner\'s language');
 console.log('\n0 ms: a presence frame repaints without a view render');
 {
   // The socket carries a new tab. Nothing else in the app changed, so a
-  // re-render here would be wasted work — and a re-render would also blow away
+  // re-render here would be wasted work - and a re-render would also blow away
   // a scroll position and any open row.
   state.presence = [];
   FakeSocket.last.deliver({
@@ -175,7 +175,7 @@ console.log('\nclicking a name opens the detail it promises');
   ok(/Screen right now\s*Orders/.test(text), 'with the screen they are on');
   ok(/ARS-2627-001 · Design/.test(text), 'the open order, with the stage in words');
   ok(/Safari on iPhone/.test(text), 'every device on that account');
-  ok(/last active around/.test(text), 'and when each was last used — "around", because that column is hourly');
+  ok(/last active around/.test(text), 'and when each was last used - "around", because that column is hourly');
   ok(/Ravi Kumar changed Design on ARS-2627-001/.test(text), 'and what they changed last, from the audit trail');
   ok(/Recent changes/.test(text), 'under a heading that says so');
   ok(/data-act="revoke-session"|Sign out/.test(m.innerHTML), 'with the one action an admin needs: sign that device out');

@@ -5,7 +5,7 @@
  * every write forever.
  *
  * This exists because the counter shipped once with the table created in the
- * same batch as its triggers — a state where any failure leaves 51 triggers
+ * same batch as its triggers - a state where any failure leaves 51 triggers
  * pointing at a missing table and the app cannot recover.
  *
  * It runs on Windows, macOS and Linux. That is why it never calls `npx` (a shell
@@ -53,7 +53,7 @@ function sql(command) {
   const text = String(r.stdout || '');
   // Wrangler prints warnings (sometimes coloured, sometimes containing their own
   // brackets like "[warn]") before the JSON on some platforms, so the payload is
-  // located by finding the last '[' that actually starts a parseable array —
+  // located by finding the last '[' that actually starts a parseable array -
   // not the first bracket in the output and not assuming a clean stdout.
   const tryParse = (from) => {
     const start = text.lastIndexOf('[', from);
@@ -174,7 +174,7 @@ try {
   if (health.status === 200) ok('cold start creates the schema');
   else bad('cold start creates the schema', `HTTP ${health.status}`);
 
-  // An anonymous poll must be refused as unauthenticated, never as a 500 — the
+  // An anonymous poll must be refused as unauthenticated, never as a 500 - the
   // old version touched the table before the schema existed and returned 500.
   const anonPoll = await call('GET', '/api/revision');
   if (anonPoll.status === 401) ok('/api/revision answers 401, not 500, before sign-in');
@@ -217,7 +217,7 @@ try {
   //
   // The endpoint is a whitelist: it takes a name and a phone number and nothing
   // else, because a `PATCH /api/me` that honoured `role` would be one typo away
-  // from a promotion. The audit row is asserted too — the Activity screen is the
+  // from a promotion. The audit row is asserted too - the Activity screen is the
   // answer to "who changed this", and a self-service edit that skipped it would
   // be the one change nobody could trace.
   {
@@ -281,8 +281,8 @@ try {
   // This used to assert a 500 here, because the schema was memoised in a
   // module-level promise: the first request in an isolate built it, and a table
   // dropped afterwards stayed dropped until the next cold start. That cache is
-  // gone — it was also the cause of the assistant's "promise was created by a
-  // request that has since ended" failure — so the very next request rebuilds
+  // gone - it was also the cause of the assistant's "promise was created by a
+  // request that has since ended" failure - so the very next request rebuilds
   // the counter table on its own.
   //
   // A damaged database that heals itself on the next request is strictly better
@@ -334,7 +334,7 @@ try {
      dead, every session gone.
 
      The code itself is minted here with the app's own hasher rather than read
-     out of the mail, because the server never stores it in a readable form —
+     out of the mail, because the server never stores it in a readable form -
      which is the point. Inserting a row is exactly what the endpoint does after
      a successful send; everything after that is the real route. */
   {
@@ -393,7 +393,7 @@ try {
 
   /* ── a person switching their own mail off ────────────────────────────────
      Two halves: the switch really silences them, and it is not silent to the
-     admins — an open request appears in Access control and their decision can
+     admins - an open request appears in Access control and their decision can
      put mail back on. */
   {
     const mine = await call('GET', '/api/me');
@@ -538,8 +538,8 @@ try {
 
   /* ── switched off by an admin, asked for back ─────────────────────────────
      There are two switches for one mailbox. An admin unticking somebody in
-     Settings used to be invisible on that person's own card — it said "on"
-     while nothing arrived — and there was no path back except a phone call.
+     Settings used to be invisible on that person's own card - it said "on"
+     while nothing arrived - and there was no path back except a phone call.
      Now their switch, turned on, files a request and the admin's answer takes
      them off the mute list. */
   {

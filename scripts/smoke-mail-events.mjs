@@ -3,7 +3,7 @@
  * often.
  *
  * These are the decisions, not the drawing. A wrong decision here is invisible
- * in a screenshot and expensive in an inbox — a manager learning about a
+ * in a screenshot and expensive in an inbox - a manager learning about a
  * password change, an admin reading the same warning forty times because a
  * script is guessing, or a "your turn" mail arriving for a step that was
  * already late and already had its own alert.
@@ -36,7 +36,7 @@ let n = 0;
 const ok = (cond, label, extra = '') => {
   n += 1;
   if (cond) console.log(`  ok   ${label}`);
-  else { console.log(`  FAIL ${label}${extra ? '  — ' + extra : ''}`); fails.push(label); }
+  else { console.log(`  FAIL ${label}${extra ? '  - ' + extra : ''}`); fails.push(label); }
 };
 const row = (entity, action, extra = {}) => ({
   id: 1, at: '2026-11-21T09:00:00Z', actor_sub: 'u-owner', actor_name: 'Owner',
@@ -62,7 +62,7 @@ console.log('\nand the things that are, are judged by how fast they matter');
   const guessed = securityFactOf(row('session', 'signin_fail', { detail: '3 wrong passwords for ravi@x.com' }));
   ok(guessed?.type === 'signin_failures' && guessed?.severity === 'high',
     'repeated wrong passwords are high', JSON.stringify(guessed));
-  const refused = securityFactOf(row('user', 'signin', { detail: 'Ravi was turned away — no Login access' }));
+  const refused = securityFactOf(row('user', 'signin', { detail: 'Ravi was turned away - no Login access' }));
   ok(refused?.type === 'signin_refused' && refused?.severity === 'normal', 'a refused sign-in is normal');
   ok(securityFactOf(row('access', 'request'))?.severity === 'normal', 'an access request is normal');
   ok(securityFactOf(row('access', 'approved'))?.type === 'access_decided', 'an access decision is a fact');
@@ -81,7 +81,7 @@ console.log('\nand the things that are, are judged by how fast they matter');
   ok(!/a1b2c3d4e5f6a7b8/.test(opaque?.about || ''), 'an opaque id is not printed at a person', opaque?.about);
 }
 
-console.log('\nthe admin hears about it — and the owner does not');
+console.log('\nthe admin hears about it - and the owner does not');
 {
   const people = [
     { sub: 'u1', email: 'owner@x.com', role: 'owner', active: true },
@@ -194,7 +194,7 @@ console.log('\nthe mail itself');
   const user = { sub: 'u2', email: 'admin@x.com', name: 'Rita Sharma', role: 'admin', dept: 'Management', active: true };
   const mail = buildEventMail(user, settings, {
     kind: 'security', label: 'Security',
-    subject: 'New account created — ravi@x.com',
+    subject: 'New account created - ravi@x.com',
     title: 'New account created',
     items: [{ head: 'ravi@x.com · by Owner', sub: 'Created with role Editor' }],
     note: 'This goes to the owner and the admin only.',

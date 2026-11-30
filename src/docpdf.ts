@@ -1,8 +1,8 @@
 /**
  * The paper the customer receives, drawn as a real PDF.
  *
- * The screen and the PDF come from the same facts — quantity, the order's rate,
- * the order's GST percent, the customer's state — so the two can never disagree
+ * The screen and the PDF come from the same facts - quantity, the order's rate,
+ * the order's GST percent, the customer's state - so the two can never disagree
  * about a rupee. What differs is the medium: a browser print is whatever the
  * user's dialog does with CSS, while a PDF attached to a mail has to be a file
  * this Worker produced, byte for byte, with no browser in the loop. That is what
@@ -280,7 +280,7 @@ function partyBox(ctx: Ctx, x: number, yTop: number, w: number, label: string, p
   const height = h || used;
   fillBox(ctx, x, yTop - height, w, height, WHITE, LINE);
   textAt(ctx, label.toUpperCase(), x + pad, yTop - 11, { size: 6.8, bold: true, color: LIGHT });
-  textAt(ctx, party.name || '—', x + pad, yTop - 23, { size: 9.6, bold: true });
+  textAt(ctx, party.name || '-', x + pad, yTop - 23, { size: 9.6, bold: true });
   let yy = yTop - 34;
   for (const l of lines) { textAt(ctx, l, x + pad, yy, { size: 7.8, color: GREY }); yy -= 9.6; }
   if (gst) textAt(ctx, gst, x + pad, yy + 0.6, { size: 7.8, medium: true, color: INK });
@@ -451,7 +451,7 @@ function drawInvoice(ctx: Ctx, m: InvoiceModel, logo?: PDFImage): void {
     ? [
       { text: '1' },
       { text: m.item.name, sub: m.item.note },
-      { text: m.item.hsn || '—' },
+      { text: m.item.hsn || '-' },
       { text: num(m.qty, 2) },
       { text: inr(m.rate) },
       { text: m.gst === null ? 'not set' : `${m.gst}%` },
@@ -460,10 +460,10 @@ function drawInvoice(ctx: Ctx, m: InvoiceModel, logo?: PDFImage): void {
     : [
       { text: '1' },
       { text: m.item.name, sub: m.item.note },
-      { text: m.item.hsn || '—' },
+      { text: m.item.hsn || '-' },
       { text: num(m.qty, 2) },
       { text: m.date },
-      { text: vehicle ? vehicle[1] : '—' },
+      { text: vehicle ? vehicle[1] : '-' },
     ], M, () => {});
   ctx.y -= 12;
 
@@ -530,12 +530,12 @@ function drawInvoice(ctx: Ctx, m: InvoiceModel, logo?: PDFImage): void {
       const x = M + 8 + col * (colW - 4);
       const y = ctx.y - 27 - row * cellH;
       textAt(ctx, k, x, y, { size: 7.4, color: GREY });
-      textAt(ctx, v || '—', x + 82, y, { size: 7.8 });
+      textAt(ctx, v || '-', x + 82, y, { size: 7.8 });
     });
     ctx.y -= boxH + 12;
   }
 
-  // Bank, terms and the declaration — the three blocks an accounts department
+  // Bank, terms and the declaration - the three blocks an accounts department
   // puts under every invoice. They print only when somebody filled them in.
   const hasBank = m.bank.length > 0;
   if (hasBank || m.terms) {
@@ -621,7 +621,7 @@ function drawOrder(ctx: Ctx, m: OrderModel, logo?: PDFImage): void {
     const x = M + 8 + col * cellW;
     const y = ctx.y - 30 - row * 26;
     textAt(ctx, k.toUpperCase(), x, y, { size: 6.4, color: LIGHT });
-    textAt(ctx, v || '—', x, y - 10, { size: 8.4, medium: true });
+    textAt(ctx, v || '-', x, y - 10, { size: 8.4, medium: true });
   });
   ctx.y -= gridH + 14;
 
@@ -691,8 +691,8 @@ function drawOrder(ctx: Ctx, m: OrderModel, logo?: PDFImage): void {
  *
  * The temptation on a statement is to print one row per order and call the
  * difference an outstanding amount. That is a report, not a statement: a
- * customer's accounts desk reconciles against *documents* — the invoice numbers
- * it already has — so the rows are invoices and the totals add up the same
+ * customer's accounts desk reconciles against *documents* - the invoice numbers
+ * it already has - so the rows are invoices and the totals add up the same
  * numbers it will.
  */
 function drawStatement(
@@ -752,7 +752,7 @@ function drawStatement(
       { text: num(r.qty, 2) },
       { text: r.rate === null ? 'not priced' : inr(r.rate) },
       { text: inr(r.basic) },
-      { text: r.total === null ? '—' : inr(r.tax) },
+      { text: r.total === null ? '-' : inr(r.tax) },
       { text: inr(r.total) },
     ], M, footer);
   }

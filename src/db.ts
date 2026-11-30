@@ -14,7 +14,7 @@ export type Role = 'owner' | 'admin' | 'manager' | 'editor' | 'viewer' | (string
  * The designated super admin, if the deployment sets one. A personal address
  * used to be compiled into this file, which meant anybody with the Users power
  * could reset that person's password and sign in as them. It is now a Worker
- * variable/secret (`ROOT_ADMIN_EMAIL`) and simply absent by default — the first
+ * variable/secret (`ROOT_ADMIN_EMAIL`) and simply absent by default - the first
  * owner account is already the owner and does not need a second back door.
  */
 export function rootAdminEmail(env?: { ROOT_ADMIN_EMAIL?: string }): string | null {
@@ -47,7 +47,7 @@ export type User = {
   mail_off?: number;
   mail_off_note?: string | null;
   mail_off_at?: string | null;
-  /** 'light' or 'dark' — the palette this person chose. Null means light. */
+  /** 'light' or 'dark' - the palette this person chose. Null means light. */
   theme?: string | null;
   /** When the photo last changed. Null means there is no photo. */
   photo_at?: string | null;
@@ -79,7 +79,7 @@ const DEPT_ACTIONS: Record<string, string[]> = {
   Design: ['des', 'apr'],
   // Production now covers the planning that used to be its own department: the
   // override it had (capacity, holidays, the plan) travels with the name, while
-  // the backend Settings stay with the department super admin flag — that power
+  // the backend Settings stay with the department super admin flag - that power
   // was never a department's to hand out.
   Production: ['ps', 'pf', 'ovr'],
   Purchase: ['mat'],
@@ -144,8 +144,8 @@ export function can(
   const mine = people && u.sub ? people[u.sub] : undefined;
   if (Array.isArray(mine)) return mine.includes(action);
   // Then the department's own rule, which is what the Access screen edits when
-  // "All" is selected. It is a real answer — an empty list means "nobody in this
-  // department" — so it must be checked by presence, not by truthiness.
+  // "All" is selected. It is a real answer - an empty list means "nobody in this
+  // department" - so it must be checked by presence, not by truthiness.
   const deptKey = departmentOf(u);
   if (deptKey && deptAccess) {
     for (const [name, list] of Object.entries(deptAccess)) {
@@ -157,7 +157,7 @@ export function can(
   if (preset) {
     // An Editor is scoped to its own department: Sales raises the orders and
     // works the hand-over, every other department works its own stage. Checked
-    // before the preset list because `order` is not in the Editor preset — the
+    // before the preset list because `order` is not in the Editor preset - the
     // department is what decides it. A department with no rule gets nothing: a
     // missing department must never widen access, which is what the old
     // fall-through to `true` did.
@@ -167,8 +167,8 @@ export function can(
       const mapped = DEPT_ACTIONS[dept];
       if (!mapped) return false;
       // Two answers, both required. The matrix says what an Editor may do and
-      // the department says where. Asking only the department — what this did
-      // before — meant unticking "New order" for Editor saved perfectly and
+      // the department says where. Asking only the department - what this did
+      // before - meant unticking "New order" for Editor saved perfectly and
       // changed nothing, which is exactly how a permission screen loses trust.
       if (!preset.includes(action)) return false;
       return mapped.includes(action) || sameDept(STAGE_DEPT[action], dept);
@@ -188,7 +188,7 @@ export function can(
 }
 
 /**
- * The activity log is the company's audit trail — every order that moved, every
+ * The activity log is the company's audit trail - every order that moved, every
  * password that was reset, who did it and when. It is read by the owner and the
  * admins, and by nobody else: a stage designer does not need the whole company's
  * history, and the snapshot must not ship it to their browser either.
@@ -406,7 +406,7 @@ export async function createSession(
 }
 
 export type SessionInfo = {
-  id: string;          // short public id (first 16 chars of the hash) — never the token
+  id: string;          // short public id (first 16 chars of the hash) - never the token
   token_hash: string;  // kept server-side only
   created_at: string;
   expires_at: string;
@@ -466,7 +466,7 @@ export async function revokeSession(db: D1Database, idOrHash: string, sub?: stri
   return Number((res as any)?.meta?.changes ?? 1);
 }
 
-/** Every session except the current one — "sign out everywhere else". */
+/** Every session except the current one - "sign out everywhere else". */
 export async function revokeOtherSessions(db: D1Database, sub: string, keepHash: string) {
   const res = await db
     .prepare('DELETE FROM sessions WHERE sub = ? AND token_hash != ?')
@@ -569,8 +569,8 @@ export async function updateUser(
  * D1 leaves `PRAGMA foreign_keys` off, so the cascade in the table definitions
  * is documentation rather than behaviour: each dependent row has to be removed
  * explicitly. History is kept where it is history (audit events, the name on a
- * finished stage, who uploaded a file); only rows that belong to the account —
- * sessions, likes, personal alerts and mail ledgers — go with it. Directory
+ * finished stage, who uploaded a file); only rows that belong to the account -
+ * sessions, likes, personal alerts and mail ledgers - go with it. Directory
  * contacts survive, with their `sub` cleared, so the plant still has a number
  * to call.
  */
@@ -815,7 +815,7 @@ export async function listStageRows(db: D1Database): Promise<StageRow[]> {
  *
  * A delta says "these order ids changed". Recomputing what those orders look
  * like used to mean reading the *whole* stage table, the whole dispatch log and
- * every tag — for a single edited order. With a hundred and fifty orders that is
+ * every tag - for a single edited order. With a hundred and fifty orders that is
  * roughly 1,200 stage rows read to answer a change to eight of them, and every
  * open tab paid it again on its next poll. These three helpers ask the database
  * for the ids that were named, which is what the indexes on `order_id` are for.
@@ -1203,9 +1203,9 @@ export type Attachment = {
   uploaded_name: string | null;
   created_at: string;
   /**
-   * 'verified' — the Worker read the bytes and they are what the name says.
-   * 'approved' — a person checked it and it is good.
-   * 'rejected' — a person checked it and it is not.
+   * 'verified' - the Worker read the bytes and they are what the name says.
+   * 'approved' - a person checked it and it is good.
+   * 'rejected' - a person checked it and it is not.
    */
   status: string;
   reviewed_by: string | null;
@@ -1213,10 +1213,10 @@ export type Attachment = {
   reviewed_at: string | null;
   review_note: string | null;
   /* The weight / grade / drawing-number / drawing-check columns still exist in
-     the table — a file already stored keeps its history — but no code writes or
+     the table - a file already stored keeps its history - but no code writes or
      reads them any more. The flow is one human decision per file, and a report
      nobody can act on is not worth shipping to the page. */
-  /** The archive's pointer when `storage` is `gdrive` — the bytes live there. */
+  /** The archive's pointer when `storage` is `gdrive` - the bytes live there. */
   drive_file_id?: string | null;
   /** The folder the bridge filed it under, e.g. `Orders/ARS-2627-001`. */
   drive_folder?: string | null;
@@ -1323,7 +1323,7 @@ export async function deleteAttachment(db: D1Database, id: string) {
  *
  * `seq` starts at 0 and the pieces are written in order. A piece is raw base64 of
  * at most CHUNK_BYTES, so it is a plain string column and a whole file is a plain
- * loop of inserts — no protocol, no manifest. What it is *not* is concatenable:
+ * loop of inserts - no protocol, no manifest. What it is *not* is concatenable:
  * base64 padding lives at the end of every piece, so the reader decodes each one
  * and appends the bytes. Concatenating the strings would produce a file that
  * looks right until the first seam.
@@ -1448,7 +1448,7 @@ export async function setOrderTags(db: D1Database, orderId: string, tags: string
   return clean;
 }
 
-/** Every tag in use, with how many orders carry it — for the filter bar. */
+/** Every tag in use, with how many orders carry it - for the filter bar. */
 export async function listAllTags(db: D1Database): Promise<{ tag: string; n: number }[]> {
   const { results } = await db
     .prepare('SELECT tag, COUNT(*) AS n FROM order_tags GROUP BY tag ORDER BY n DESC, tag')
@@ -1463,7 +1463,7 @@ export async function listAllTags(db: D1Database): Promise<{ tag: string; n: num
  * The lines are fixed: letting people define their own checklist sounds
  * generous and ends with four inspectors using four different words for "the
  * weld is fine". The standard is the same in every order, so a fail in Design
- * and a fail in Dispatch can be compared — and an inspector who wants to say
+ * and a fail in Dispatch can be compared - and an inspector who wants to say
  * more says it in the line's note, or in a photo.
  */
 export interface QcCheckRow {
@@ -1524,7 +1524,7 @@ export async function listQcChecks(db: D1Database, orderId: string): Promise<QcC
     .bind(orderId)
     .all<QcCheckRow>();
   // `na` was the old third verdict, meaning "does not apply to this lot". It is
-  // now "under review" — the same third state, but one that means something on a
+  // now "under review" - the same third state, but one that means something on a
   // printed sheet. Rows written before the rename are read as the new word
   // rather than being reported as unknown.
   return (results || []).map((r) => (r.result === 'na' ? { ...r, result: 'review' as QcCheckRow['result'] } : r));
@@ -1737,10 +1737,10 @@ export async function dismissAlert(db: D1Database, sub: string, id: string) {
   return Number((res as any)?.meta?.changes ?? 0);
 }
 
-/** "Clear all" — removes every read alert plus anything explicitly dismissed. */
+/** "Clear all" - removes every read alert plus anything explicitly dismissed. */
 /**
  * "Clear read" has to mean the whole bell, not half of it: this person's read
- * alerts go, and so do their read entries in the shared outbox — but never the
+ * alerts go, and so do their read entries in the shared outbox - but never the
  * outbox rows themselves, because another account may still be unread on them.
  */
 export async function clearReadOutbox(db: D1Database, sub: string, all: boolean): Promise<number> {
@@ -1776,7 +1776,7 @@ export async function readNotificationIds(db: D1Database, sub: string): Promise<
 export async function markNotificationsRead(db: D1Database, sub: string, ids: string[] | null) {
   const at = nowISO();
   if (!ids) {
-    // "mark everything in my bell as read" — every row addressed to me.
+    // "mark everything in my bell as read" - every row addressed to me.
     await db
       .prepare(
         `INSERT OR IGNORE INTO notification_reads (sub, notification_id, read_at)
@@ -1911,7 +1911,7 @@ export function workload(
       const a = acc[u.sub] || { open: 0, late: 0, done: 0 };
       return {
         sub: u.sub,
-        name: u.name || u.email || '—',
+        name: u.name || u.email || '-',
         email: u.email,
         dept: u.dept,
         role: u.role,

@@ -10,12 +10,12 @@
  *
  * It found the second hole on its first run: `POST /api/attachments` had no
  * permission check at all, so a read-only account could put a file on any order
- * or customer — and into the company's storage. The buttons were hidden; the
+ * or customer - and into the company's storage. The buttons were hidden; the
  * endpoint was open. That is the failure mode a permission screen cannot catch,
  * which is why the test is written against the server rather than the screen.
  *
  * The last group is the other half of the promise: the refusal must not spill
- * over into what a viewer legitimately does — reading, saving a private view,
+ * over into what a viewer legitimately does - reading, saving a private view,
  * liking a colleague, asking for more access.
  */
 import { spawn } from 'node:child_process';
@@ -174,7 +174,7 @@ try {
   ok(viewerUpload.status === 403, 'and a file upload is refused too, before a byte is stored',
     `${viewerUpload.status} ${viewerUpload.text.slice(0, 80)}`);
 
-  console.log('\nwhat a viewer still does — the refusal must not spill over');
+  console.log('\nwhat a viewer still does - the refusal must not spill over');
   const reader = [
     ['GET /api/bootstrap', 'GET', '/api/bootstrap', null],
     ['GET /api/orders/:id/notes', 'GET', `/api/orders/${oid}/notes`, null],
@@ -188,7 +188,7 @@ try {
 
   // The priced documents are the one deliberate exception: an invoice and an
   // order file carry the rate, so they sit behind `order`/`send` even though the
-  // order itself is readable. This is a decision, not an oversight — the check is
+  // order itself is readable. This is a decision, not an oversight - the check is
   // here so nobody "fixes" it by accident.
   const doc = await api(`/api/docs/order/${oid}`, {}, viewer);
   ok(doc.status === 403, 'while a priced document stays closed to a read-only account', String(doc.status));
@@ -208,7 +208,7 @@ try {
   const salesNote = await call('POST', `/api/orders/${oid}/notes`, { body: 'from Sales' }, sales);
   ok(salesNote.status === 200, 'and write on it', String(salesNote.status));
 } catch (e) {
-  console.log('  FAIL threw — ' + (e && (e.stack || e.message)));
+  console.log('  FAIL threw - ' + (e && (e.stack || e.message)));
   fails.push('threw');
   console.log(log.slice(-1200));
 }

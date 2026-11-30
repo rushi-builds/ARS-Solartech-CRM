@@ -7,7 +7,7 @@
  * read it out of the database. The model is handed a line that is already true
  * and asked for a better-sounding version of the same line; its answer is then
  * checked against the facts it was given. An answer with a number that was not
- * in the input is thrown away, not printed — because a mail that says "due
+ * in the input is thrown away, not printed - because a mail that says "due
  * Friday" when the order is due Thursday is worse than a mail that says it
  * plainly.
  *
@@ -38,7 +38,7 @@ export async function aiAsk(
   const base = String(env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const model = String(env.AI_MODEL || 'openai/gpt-oss-120b');
   // A mail is not allowed to wait: this deadline is the whole point of the
-  // module. Eight seconds, one attempt, no retry — a second try would double the
+  // module. Eight seconds, one attempt, no retry - a second try would double the
   // worst case for a line nobody needs.
   const ms = Math.max(1500, Math.min(15000, opts.timeoutMs ?? 8000));
   const ctl = new AbortController();
@@ -77,9 +77,9 @@ export function numbersIn(text: string): string[] {
 /**
  * The check every generated line must pass before anybody reads it.
  *
- *  · one line, no newlines and no markdown — this goes in a plain-text mail;
+ *  · one line, no newlines and no markdown - this goes in a plain-text mail;
  *  · within the length the subject or footer can hold;
- *  · **no number that was not in the facts** — the single rule that stops the
+ *  · **no number that was not in the facts** - the single rule that stops the
  *    assistant inventing a date, an amount or a count;
  *  · no assistant throat-clearing ("as an AI", "sure, here is"), which is the
  *    usual shape of a refusal or a runaway prompt.

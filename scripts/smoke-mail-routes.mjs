@@ -3,7 +3,7 @@
  *
  * Two things were wrong before this: the senders were string literals inside the
  * cron (so Settings showed an address that nothing read), and nothing at all
- * ever reached the people who run the workspace — a refused mail, a pending
+ * ever reached the people who run the workspace - a refused mail, a pending
  * access request, an unassigned step and a record that cannot print were all
  * invisible until somebody went looking.
  *
@@ -202,7 +202,7 @@ try {
     `${withLine}/${briefings.length}`);
 
   console.log('\na second tick in the same window sends no second copy');
-  // An overdue *alert* may follow the briefing — the sweep deliberately waits
+  // An overdue *alert* may follow the briefing - the sweep deliberately waits
   // for the briefing before it nudges, so those two are ordered, not duplicated.
   // What must never happen is a second briefing or a second system report.
   const second = await tick();

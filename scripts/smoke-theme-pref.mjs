@@ -1,7 +1,7 @@
 /**
  * The palette, on the account instead of in one browser.
  *
- * The app has always opened light and let a person pick dark — but the choice
+ * The app has always opened light and let a person pick dark - but the choice
  * lived in `localStorage`, so the same person on the plant's other laptop got
  * light again, and nobody could tell whether the switch had worked or the page
  * had simply been reloaded on another machine.
@@ -13,7 +13,7 @@
  *   · a stored dark account opens dark, with the moon on the button;
  *   · a stored light account opens light, with the sun;
  *   · the two-button control on the account card switches and saves;
- *   · the top-bar button switches and saves the same way — two controls, one
+ *   · the top-bar button switches and saves the same way - two controls, one
  *     stored value, so they cannot drift apart.
  */
 import { readFileSync } from 'node:fs';

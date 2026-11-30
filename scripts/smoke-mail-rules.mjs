@@ -6,7 +6,7 @@
  *     entirely, so a failed send could never be retried;
  *   · an overdue stage was mailed every single morning until it was done;
  *   · two cron runs that overlapped both saw "nothing sent yet" and both
- *     posted — three briefings became twenty-two.
+ *     posted - three briefings became twenty-two.
  *
  * Those are invisible in a code review and expensive in real life (the owner's
  * words: nothing spammy, not like a WhatsApp group). This runs the Worker on a
@@ -68,7 +68,7 @@ cfg.vars = {
   RESEND_URL: `http://127.0.0.1:${MOCK_PORT}/emails`,
   RESEND_API_KEY: 're_smoke',
   // Exactly what `wrangler secret put REPLY_TO` would give the Worker, and no
-  // Reply-To in Settings — the deployment OpenCode is about to create.
+  // Reply-To in Settings - the deployment OpenCode is about to create.
   REPLY_TO: 'rushi@arssolartech.com',
 };
 writeFileSync(CONFIG, JSON.stringify(cfg, null, 2));
@@ -76,7 +76,7 @@ writeFileSync(CONFIG, JSON.stringify(cfg, null, 2));
 // Run from the scratch folder so the dev server persists into the same
 // .wrangler/state the d1 commands use. Pointing both at one config but leaving
 // the dev server in the repo was enough to make "UPDATE ... SET failed" land in
-// a different database than the Worker was reading — the test then "proved" a
+// a different database than the Worker was reading - the test then "proved" a
 // retry bug that did not exist.
 const WRANGLER = join(process.cwd(), 'node_modules/wrangler/bin/wrangler.js');
 const worker = spawn(
@@ -130,7 +130,7 @@ const overnight = (d) => new Date(Date.now() + d * 86400000).toISOString().slice
 try {
   await waitUp();
 
-  /* seed: an owner, one designer, two orders — one late, one fine */
+  /* seed: an owner, one designer, two orders - one late, one fine */
   const setup = await api('/api/auth/setup', {
     method: 'POST',
     headers: JSONH,
@@ -142,7 +142,7 @@ try {
   const mkUser = (name, role, dept, email) => api('/api/users', {
     method: 'POST', headers: JSONH,
     body: JSON.stringify({ name, role, dept, email, password: 'Passw0rd!aa' }),
-  }, cookie).then((r) => r.json).then((j) => j.user); // {ok, user} — not the user itself
+  }, cookie).then((r) => r.json).then((j) => j.user); // {ok, user} - not the user itself
   const ravi = await mkUser('Ravi Deshmukh', 'editor', 'Design', 'ravi@arssolartech.com');
   await mkUser('Suresh Patil', 'editor', 'Production', 'suresh@arssolartech.com');
 
@@ -293,9 +293,9 @@ try {
   check(/Good morning/.test(preview.text), 'preview returns the real thing');
   const scoped = await api(`/api/digest/preview?sub=${ravi.sub}&format=text`, {}, cookie);
   // The department board prints its own heading, so the heading is the honest
-  // signal — a stray word elsewhere in the mail would fool a looser match.
-  const designBoard = /DESIGN\s+—\s+OPEN WORK/.test(scoped.text);
-  const prodBoard = /PRODUCTION\s+—\s+OPEN WORK/.test(scoped.text);
+  // signal - a stray word elsewhere in the mail would fool a looser match.
+  const designBoard = /DESIGN\s+-\s+OPEN WORK/.test(scoped.text);
+  const prodBoard = /PRODUCTION\s+-\s+OPEN WORK/.test(scoped.text);
   check(designBoard && !prodBoard, `a designer sees their own department only (design ${designBoard}, production ${prodBoard})\n${scoped.text.slice(0, 400)}`);
   const forbidden = await api(`/api/digest/preview?sub=${ravi.sub}&format=text`, {}, '');
   check(forbidden.status === 401 || forbidden.status === 403, 'preview of someone else needs the users power');

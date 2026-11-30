@@ -4,7 +4,7 @@
  *
  * "Export orders CSV" writes two tables out of thirty: it was a report, not a
  * backup, and a restore from it loses every note, stage date, invoice line and
- * customer record. So the test here is not "the route answers" — it is that the
+ * customer record. So the test here is not "the route answers" - it is that the
  * bytes that come back are a real archive, that they contain the order that was
  * just created, and that they contain nothing that would hurt if the file were
  * copied to a pen drive: no password hash, no photograph.
@@ -125,7 +125,7 @@ try {
   ok(['orders.csv', 'customers.csv', 'dispatches.csv', 'activity.csv', 'users.csv'].every((n) => names.includes(n)),
     'and a CSV for each of the five lists somebody opens in Excel', names.join(' | '));
   ok(names.every((n) => crc32(files[n].body) === files[n].crc),
-    'every entry passes its own checksum — the archive is not corrupt');
+    'every entry passes its own checksum - the archive is not corrupt');
 
   console.log('\nthe rows are really in it');
   const data = JSON.parse(files['data.json'].body.toString('utf8'));
@@ -142,7 +142,7 @@ try {
   console.log('\nand nothing in it would hurt if it were copied');
   const users = data.tables.users || [];
   ok(users.length >= 2 && users.every((u) => !('pass_hash' in u)),
-    'no password hash travels — a backup is a file that gets left in drawers');
+    'no password hash travels - a backup is a file that gets left in drawers');
   ok(users.every((u) => !('photo' in u)), 'and no profile photograph either');
   const raw = files['data.json'].body.toString('utf8');
   ok(!/pass_hash|pbkdf2|scrypt/i.test(raw), 'nor the word itself anywhere in the file');
@@ -165,7 +165,7 @@ try {
   ok(events.some((e) => e.action === 'backup'), 'Activity says who took the backup, and when',
     events.slice(0, 2).map((e) => e.action).join(','));
 } catch (e) {
-  console.log('  FAIL threw — ' + (e && (e.stack || e.message)));
+  console.log('  FAIL threw - ' + (e && (e.stack || e.message)));
   fails.push('threw');
   console.log(log.slice(-1200));
 }

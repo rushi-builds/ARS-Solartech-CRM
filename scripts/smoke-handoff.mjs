@@ -1,7 +1,7 @@
 /**
  * Ticking a step hands the order on, and the next department hears about it.
  *
- * The bell used to learn about a stage only once it was late — which is the
+ * The bell used to learn about a stage only once it was late - which is the
  * moment it is too late to act. A handoff is the opposite fact: "Design is
  * next" the minute Sales handover is ticked, so the person who owns that step
  * starts the day knowing. Four rules, proven against a real Worker and a real
@@ -11,7 +11,7 @@
  *  2. The person who ticked it does not alert themselves.
  *  3. A department whose step is not next hears nothing.
  *  4. Ticking the same step again does not stack a second alert on the same day,
- *     and the last step — with nothing after it — alerts nobody.
+ *     and the last step - with nothing after it - alerts nobody.
  *
  * Throwaway database, its own port, the server's process tree stopped at the end
  * (Windows included).
@@ -163,17 +163,17 @@ try {
   check(handoffs(await alertsFor('purchase')).length === 0, 'and Purchase, whose turn it is not, hears nothing');
 
   // The files on this order were handed to Design too, and `can_review` is what
-  // the Verify button reads. It used to answer "Sales" for every order — the
+  // the Verify button reads. It used to answer "Sales" for every order - the
   // query behind it did not select the column that ties a stage row to its order
-  // — so only an admin could ever verify a drawing.
-  console.log('the next department — and only it — may verify the drawing');
+  // - so only an admin could ever verify a drawing.
+  console.log('the next department - and only it - may verify the drawing');
   const up = await uploadAs('owner', 'layout.pdf', Buffer.from('%PDF-1.7\nhello\n'), orderId);
   check(up.status === 200, 'the owner attaches a drawing', `HTTP ${up.status}`);
   const mine = ((await api('design')('GET', `/api/attachments?order=${encodeURIComponent(orderId)}`)).json.attachments || [])[0] || {};
   check(mine.can_review === true, 'Design may verify the file its step owns');
   check(mine.checker === 'Design', 'and the row names Design as the team to look', String(mine.checker));
   const theirs = ((await api('purchase')('GET', `/api/attachments?order=${encodeURIComponent(orderId)}`)).json.attachments || [])[0] || {};
-  check(theirs.can_review === false, 'Purchase may not — it is not their step yet');
+  check(theirs.can_review === false, 'Purchase may not - it is not their step yet');
 
   // A file sent back is news for the person who sent it, with the reason.
   const back = await api('design')('POST', `/api/attachments/${encodeURIComponent(up.first.id)}/review`, {

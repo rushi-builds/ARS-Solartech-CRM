@@ -1,6 +1,6 @@
-# Go live — the brief to hand OpenCode
+# Go live - the brief to hand OpenCode
 
-> ### ⛔ `arssolartech.com` — do not touch, ever
+> ### ⛔ `arssolartech.com` - do not touch, ever
 >
 > Not its DNS records, not its nameservers, not its website, not its Microsoft
 > 365 mail records, and not any Cloudflare zone that carries it. It is live, it
@@ -8,7 +8,7 @@
 >
 > - never add, edit or delete a record in a `arssolartech.com` zone
 > - never change its nameservers, in either direction
-> - never delete or "clean up" a `arssolartech.com` zone — if a dashboard shows
+> - never delete or "clean up" a `arssolartech.com` zone - if a dashboard shows
 >   one, leave it alone and switch to the zone this page names
 >
 > Every record this page names belongs to a **different** domain. If you are not
@@ -16,8 +16,8 @@
 
 This page exists because `DEPLOY.md` is the runbook and `deploy-briefing.md`
 and `docs/opencode-handoff.md` are **historical** (both say so at the top). What
-was merged after those were written — the QC inspection sheet, the dispatch kit,
-and schema v15 — is not covered by any of them.
+was merged after those were written - the QC inspection sheet, the dispatch kit,
+and schema v15 - is not covered by any of them.
 
 Current state this brief assumes:
 
@@ -79,19 +79,19 @@ Then stop and report. Everything below is the detail behind those seven steps.
 
 **(a) `/healthz`** runs `ensureSchemaOnce` before answering, so a green healthz
 is also the proof that the v16 repair ran on the live database. `"db":"error"`
-means D1 is unreachable or the repair threw — read the message it returns, it is
+means D1 is unreachable or the repair threw - read the message it returns, it is
 the actual SQL error.
 
 **(b) `X-Robots-Tag`** is served by the Worker for every request
 (`run_worker_first: true`). If it is missing, the deploy you are looking at is
-not this code — the asset layer answered instead.
+not this code - the asset layer answered instead.
 
 **(c) `/live`** must refuse an anonymous socket. If it accepts one, the
 Durable Object binding did not deploy.
 
 **(d) `verify:deploy`** compares the live fingerprint in `index.html` with the
 one `npm run build` just wrote, and the commit in `/version.json` with this
-working tree. It fails loudly when a *stale build* was deployed — which is the
+working tree. It fails loudly when a *stale build* was deployed - which is the
 incident this check exists for. Pass the host explicitly; its default is the
 old domain.
 
@@ -99,7 +99,7 @@ old domain.
 Version 17 is the schema the invoice needs: the rate and GST percent live on the
 order, and every money figure on a document is computed from those two columns.
 If it is still 16, the first
-request that hits the live database will repair it — hit `/healthz` again and
+request that hits the live database will repair it - hit `/healthz` again and
 re-read the row. If it stays 15 after that, the repair is failing: stop and
 report the error rather than hand-running DDL against production.
 
@@ -128,11 +128,11 @@ says. Then, signed in, one human pass:
 3. The sheet's QC line reads the inspection: all-pass says *QC cleared*, a
    failure names the item and says *do not load*.
 
-## 4. Secrets — set them only if you hold the value
+## 4. Secrets - set them only if you hold the value
 
 | secret | what it is | without it |
 |---|---|---|
-| `OPENAI_API_KEY` | **holds the Groq key**, despite the name — the Worker speaks the OpenAI request shape and `AI_BASE_URL` points at Groq | AI dispatch card says not configured |
+| `OPENAI_API_KEY` | **holds the Groq key**, despite the name - the Worker speaks the OpenAI request shape and `AI_BASE_URL` points at Groq | AI dispatch card says not configured |
 | `RESEND_API_KEY` | mail delivery | briefings and password-reset codes are not sent; the in-app bell still works |
 | `NOTIFY_FROM` | `ARS Solartech <alerts@arssolartech.in>` | falls back to a default sender |
 | `REPLY_TO` | an inbox a human reads | replies go nowhere useful |
@@ -141,7 +141,7 @@ says. Then, signed in, one human pass:
 | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` | optional channel | not offered |
 
 ```bash
-npx wrangler secret put RESEND_API_KEY     # etc — one per line, prompt for value
+npx wrangler secret put RESEND_API_KEY     # etc - one per line, prompt for value
 npx wrangler secret list                   # names only, never values
 ```
 
@@ -167,10 +167,10 @@ Do not move it into a secret.
 | `Couldn't find a custom worker` / deploy does nothing | built from a dirty or wrong branch | `git status` clean, on `master`, then `npm run build` again |
 | live page looks old after a green deploy | a stale `dist/` was deployed | `npm run build` then deploy; confirm with `verify:deploy` |
 | `cannot find package 'esbuild'` | `npm ci` skipped | `npm ci` |
-| deploy asks about the `v1` migration | first Durable Object for this Worker | accept — `new_sqlite_classes` is the only kind the free plan allows |
+| deploy asks about the `v1` migration | first Durable Object for this Worker | accept - `new_sqlite_classes` is the only kind the free plan allows |
 | `/healthz` returns `"db":"error"` | schema repair failed on live D1 | paste the error; do **not** hand-run DDL on production |
 | mail does not arrive, log says queued | `RESEND_API_KEY` set but the channel is off in Settings | Settings → Email & AI Dispatch → switch on, then **Send now** |
-| the local dev server dies with `SQLITE_CANTOPEN` | local miniflare state, not production | `rm -rf .wrangler/state && npm run db:local` — never do this to remote |
+| the local dev server dies with `SQLITE_CANTOPEN` | local miniflare state, not production | `rm -rf .wrangler/state && npm run db:local` - never do this to remote |
 
 ## 7. What to send back
 

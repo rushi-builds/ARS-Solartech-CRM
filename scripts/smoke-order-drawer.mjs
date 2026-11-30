@@ -1,11 +1,11 @@
 /**
  * The order drawer, section by section.
  *
- * Every block in the drawer is the same shape now — a card with an icon, an
+ * Every block in the drawer is the same shape now - a card with an icon, an
  * eyebrow naming the kind of thing, a heading and a count where a count means
- * something — so the checks here are about that shape and about the words
+ * something - so the checks here are about that shape and about the words
  * inside it: the notes thread, the dispatch list and its way in, the three
- * two clean buttons at the bottom — and no planning card repeating what Settings
+ * two clean buttons at the bottom - and no planning card repeating what Settings
  * already says, and the one action at
  * the bottom that cannot be undone.
  */
@@ -29,7 +29,7 @@ window.document.body.appendChild(script);
 const fails = [];
 const ok = (cond, label, detail) => {
   if (cond) console.log('  PASS ' + label);
-  else { console.log('  FAIL ' + label + (detail ? ' — ' + detail : '')); fails.push(label); }
+  else { console.log('  FAIL ' + label + (detail ? ' - ' + detail : '')); fails.push(label); }
 };
 
 const render = (opts = {}) => window.eval(`(() => {
@@ -73,7 +73,7 @@ console.log('\nthe drawer is one shape, repeated');
   ok(!heads.includes('Overrides used'), 'and the planning card that repeated Settings is gone', heads.join(' | '));
   // One box, one button in its corner. A face per composer and four controls in
   // a row was a form, and a note is a line.
-  ok(!drawer.querySelector('.note-compose .avatar'), 'the box is just a box — no face to repeat the header');
+  ok(!drawer.querySelector('.note-compose .avatar'), 'the box is just a box - no face to repeat the header');
   ok(/Add a public note/.test(drawer.querySelector('.note-compose textarea').placeholder),
     'and it says what an entry is for');
   const post = drawer.querySelector('[data-act="add-note"]');
@@ -191,7 +191,7 @@ console.log('\nthe notes read as a ledger, and a finding is not buried in it');
   const labels = [...b.querySelectorAll('.v-badge')].map((x) => x.textContent.trim());
   ok(labels.join('|') === 'Pass|Fail|Under review', 'pass, fail and under review all read as words', labels.join('|'));
   ok(b.querySelectorAll('.note-row').length === 4 && b.querySelectorAll('.note-row.has-verdict').length === 3,
-    'a plain entry stays plain — no empty badge, no colour edge');
+    'a plain entry stays plain - no empty badge, no colour edge');
 }
 
 console.log('\nthe verdict is one click away, and it travels with the entry');
@@ -313,7 +313,7 @@ console.log('\ndispatches read as lorries, not a spreadsheet');
   ok(!box.querySelector('.table-wrap'), 'and no table to scroll sideways');
 }
 
-console.log('\nthe tag is honest — marking production done removes it');
+console.log('\nthe tag is honest - marking production done removes it');
 {
   const row = render({ lateDone: true }).row;
   ok(!/late-production-tag/.test(row), 'no tag once Production is marked done');
@@ -345,7 +345,7 @@ console.log('\nthe verdict is stored, not just drawn');
   const db = readFileSync('src/db.ts', 'utf8');
   const worker = readFileSync('src/worker.ts', 'utf8');
   ok(/ALTER TABLE order_notes ADD COLUMN verdict TEXT/.test(schema),
-    'a live database gains the column by itself — no hand-run DDL');
+    'a live database gains the column by itself - no hand-run DDL');
   ok(/INSERT INTO order_notes \([^)]*verdict\)/.test(db) && /note\.verdict \|\| null/.test(db),
     'the insert writes it');
   ok(/body\.verdict === 'pass' \|\| body\.verdict === 'fail' \|\| body\.verdict === 'review'/.test(worker),

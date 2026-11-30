@@ -1,7 +1,7 @@
 /**
  * Proves the sync loop cannot get stuck.
  *
- * The chip that used to show this was removed from the UI on purpose — sync is
+ * The chip that used to show this was removed from the UI on purpose - sync is
  * silent now, and a status light nobody should have to watch is noise. The loop
  * it reported on is unchanged, so these checks no longer read a label: they call
  * the app's own functions and inspect its own state, which is where the
@@ -11,7 +11,7 @@
  * permanent state the app cannot leave. `SYNC.inflight` was cleared only in a
  * `finally`, so any fetch that never settled left the chip reading "syncing"
  * for the rest of the page's life and made `syncTick` skip forever. No error,
- * no log, no way back except a reload — and the person looking at it had no
+ * no log, no way back except a reload - and the person looking at it had no
  * reason to reload, because the screen said it was working on it.
  *
  * The trap in testing this is writing a test that restates the app's expression
@@ -93,9 +93,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Builds a fresh page. `deltaBehaviour` chooses what /api/delta does:
- *   'hang'    — returns a promise that never settles (the bug's trigger)
- *   'ok'      — a normal empty delta
- *   'slow'    — resolves after `slowMs`, well past the stuck threshold
+ *   'hang'    - returns a promise that never settles (the bug's trigger)
+ *   'ok'      - a normal empty delta
+ *   'slow'    - resolves after `slowMs`, well past the stuck threshold
  */
 function buildPage({ deltaBehaviour = 'ok', slowMs = 0, socketMode = 'authority' } = {}) {
   const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously', pretendToBeVisual: true });
@@ -144,7 +144,7 @@ async function main() {
     for (const sel of removed) {
       ok(!q(sel), `${sel} is gone from the UI`);
     }
-    ok(q('#todayPill') && q('#todayPill').textContent !== '—',
+    ok(q('#todayPill') && q('#todayPill').textContent !== '-',
       'the date is still shown', q('#todayPill') ? `"${q('#todayPill').textContent}"` : 'missing');
     // The engine is the thing that must survive; assert it by name.
     ok(window.eval('typeof startSync === "function" && typeof syncTick === "function" && typeof syncPull === "function" && typeof syncRecover === "function"'),
@@ -241,7 +241,7 @@ async function main() {
     const poll = window.eval('SYNC.pollMs');
     // What this check is for: every request has a ceiling, the poll is the most
     // impatient because it is repeatable, and a write the person actually made
-    // gets the most room — aborting it invites a duplicate order. The exact
+    // gets the most room - aborting it invites a duplicate order. The exact
     // milliseconds are the app's business; pinning them here turned a deliberate
     // tuning change into a red build that hid everything after it.
     ok(Number(sync) > 0 && Number(sync) <= 15000, 'the sync read has a short ceiling', `${sync}ms`);

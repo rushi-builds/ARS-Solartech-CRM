@@ -7,12 +7,12 @@
  * local HTTP server that speaks the same JSON as the Apps Script), so the test
  * can see both sides:
  *
- *  1. An 8 MB drawing uploads, and the D1 table holds **zero file bytes** — the
+ *  1. An 8 MB drawing uploads, and the D1 table holds **zero file bytes** - the
  *     row is a few hundred bytes of metadata and a Drive file id.
  *  2. It comes back out byte for byte through `/api/attachments/:id/file`, which
  *     is the only way in: the archive copy is private and has no public link.
  *  3. Deleting it needs the person's own password. A wrong password changes
- *     nothing; a right one removes the row — and the bridge is **never asked to
+ *     nothing; a right one removes the row - and the bridge is **never asked to
  *     delete**, because Drive is the tamper-proof record.
  *  4. When the bridge refuses, a file inside the local stop-gap still uploads
  *     (and the row says it is local); a file past it is refused with a number,
@@ -129,7 +129,7 @@ function sql(command) {
   const r = spawnSync(NODE, [WRANGLER, 'd1', 'execute', 'ars-oms-local', '--local', '--config', CONFIG,
     '--persist-to', PERSIST, '--command', command, '--json'], { cwd: ROOT, encoding: 'utf8' });
   // Wrangler prints warnings before the payload and, on some versions, writes
-  // the JSON to stderr — so both streams are searched, from the end backwards,
+  // the JSON to stderr - so both streams are searched, from the end backwards,
   // for the last candidate that actually parses as an array of result sets.
   const text = String(r.stdout || '') + String(r.stderr || '');
   for (let at = text.lastIndexOf('['); at !== -1; at = text.lastIndexOf('[', at - 1)) {
@@ -185,7 +185,7 @@ let worker = null;
 try {
   await new Promise((r) => bridge.listen(BRIDGE_PORT, '0.0.0.0', r));
 
-  // The same config the app deploys with, plus the two secrets — locally they
+  // The same config the app deploys with, plus the two secrets - locally they
   // are vars, in production they are `wrangler secret put`.
   const cfg = JSON.parse(readFileSync(join(ROOT, 'wrangler.dev.jsonc'), 'utf8')
     .replace(/^\s*\/\/.*$/gm, '').replace(/,\s*([}\]])/g, '$1'));
@@ -244,7 +244,7 @@ try {
 
   const noLink = JSON.stringify([...files.entries()]).length > 0
     && ![...files.keys()].some((k) => /^https?:/.test(k));
-  check(noLink, 'the archive copy has no sharing link — only the id is kept');
+  check(noLink, 'the archive copy has no sharing link - only the id is kept');
 
   console.log('removing it needs the person’s password, and never deletes the archived file');
   const wrong = await call('DELETE', `/api/attachments/${up.first.id}`, { password: 'not-my-password' });

@@ -1,7 +1,7 @@
 /**
  * The live channel: one Durable Object per workspace, a WebSocket per open tab.
  *
- * Why a Durable Object at all — Cloudflare gives no way to push from a plain
+ * Why a Durable Object at all - Cloudflare gives no way to push from a plain
  * Worker. Requests only run when something calls them, so "tell every open tab
  * the moment X changes" needs something that stays addressable. A single DO
  * instance is exactly that, and a single instance is all this app needs: one
@@ -11,7 +11,7 @@
  * plain socket accrues duration billing for as long as the socket is open, which
  * for a workday-long tab is the whole workday. With hibernation the object is
  * evicted from memory while the sockets stay connected at the edge, so an idle
- * workspace costs nothing — no duration, and no requests either, because nothing
+ * workspace costs nothing - no duration, and no requests either, because nothing
  * polls. Everything needed to serve a connection after eviction is stored on the
  * socket itself with `serializeAttachment`, so the constructor does no work.
  *
@@ -23,7 +23,7 @@
  *   server → {t:'presence', here:[…]}          who is on which record
  *
  * Note what the change message does **not** carry: the data. It carries a
- * revision and an event id, and the tab fetches the delta it is missing — the
+ * revision and an event id, and the tab fetches the delta it is missing - the
  * same `/api/delta` the poll uses. Push tells you *when*; the HTTP path tells you
  * *what*. That keeps this file small, keeps the socket frames tiny, and means a
  * tab that missed a message (or was asleep) is repaired by the same code as one
@@ -78,7 +78,7 @@ function readAttachment(ws: WebSocket): Attachment | null {
 export class LiveDurableObject extends DurableObject<LiveEnv> {
   /**
    * Deliberately empty. After hibernation the runtime calls this, and anything
-   * expensive here would run on every wake — including on every single message.
+   * expensive here would run on every wake - including on every single message.
    * All state lives on the sockets.
    */
   constructor(ctx: DurableObjectState, env: LiveEnv) {
@@ -104,7 +104,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> {
       return new Response('expected a websocket upgrade', { status: 426 });
     }
 
-    // `/live?sub=…&name=…` — the Worker has already authenticated the cookie and
+    // `/live?sub=…&name=…` - the Worker has already authenticated the cookie and
     // told us who this is, so nothing here is trusted from the query string
     // except as a display label.
     const sub = url.searchParams.get('sub') || '';
@@ -127,7 +127,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> {
     this.broadcastPresence();
 
     // A 101 must carry the socket object, and the constructor rejects a bare 101
-    // because 101 is outside 200–599 unless `webSocket` is supplied. Worth a
+    // because 101 is outside 200-599 unless `webSocket` is supplied. Worth a
     // comment: the failure is a 500 with a message about status ranges, which
     // reads like a routing problem rather than a handshake one.
     return new Response(null, { status: 101, webSocket: client } as ResponseInit);
@@ -190,7 +190,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> {
   /**
    * Who is where, deduped per person.
    *
-   * Two tabs of the same account collapse to one entry — showing "Ravi, Ravi"
+   * Two tabs of the same account collapse to one entry - showing "Ravi, Ravi"
    * would be noise, and Ravi is one person looking at one thing.
    */
   private presence(): PresenceEntry[] {

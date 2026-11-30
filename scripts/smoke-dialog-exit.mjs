@@ -1,8 +1,8 @@
 /**
  * Proves every dialog has a visible way out that a pointer can reach.
  *
- * This exists because the command palette had three exits — Esc, ⌘K and a
- * backdrop click — and all three were invisible. A person using the mouse had
+ * This exists because the command palette had three exits - Esc, ⌘K and a
+ * backdrop click - and all three were invisible. A person using the mouse had
  * no button to press, and the footer's `esc` hint was an instruction to use a
  * keyboard they were not using. The first thing they tried was clicking the
  * corner, and there was nothing there.
@@ -124,7 +124,7 @@ async function main() {
   ok(modalHost.classList.contains('open'), 'clicking a field does not close it');
 
   // Keyboard: the dialog takes focus itself, and Tab cannot walk out of it into
-  // the page behind — the panel is a dialog, not a layer of sticky notes.
+  // the page behind - the panel is a dialog, not a layer of sticky notes.
   const field = form.querySelector('input[name="customer"]');
   ok(d.activeElement === field || d.activeElement === form.querySelector('button'),
     'the dialog puts focus on its first control', (d.activeElement && d.activeElement.tagName) || 'none');

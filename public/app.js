@@ -1,7 +1,7 @@
 'use strict';
 
 /* ══════════════════════════════════════════════════════════════════
-   ARS Solartech · Sales · Orders · Management — front end
+   ARS Solartech · Sales · Orders · Management - front end
    All authorisation is enforced by the Worker; this file only renders
    the capabilities the server hands it.
    ══════════════════════════════════════════════════════════════════ */
@@ -14,7 +14,7 @@ const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 function fmt(d) {
-  if (!d) return '—';
+  if (!d) return '-';
   const p = String(d).slice(0, 10).split('-');
   if (p.length !== 3) return esc(d);
   return `${p[2]} ${MON[+p[1] - 1]} ${p[0].slice(2)}`;
@@ -28,7 +28,7 @@ function daysBetween(a, b) {
  *
  * The plant's week is not Monday-to-Friday: Sunday is often a working day and a
  * festival is not, so the count uses the same off-days and holidays the plan
- * uses. Nothing is stored — a due date that is computed from a rule cannot go
+ * uses. Nothing is stored - a due date that is computed from a rule cannot go
  * stale when the rule changes.
  */
 function addWorkingDays(from, n) {
@@ -48,7 +48,7 @@ function addWorkingDays(from, n) {
 }
 function n1(v) {
   const x = Number(v);
-  if (!Number.isFinite(x)) return '—';
+  if (!Number.isFinite(x)) return '-';
   return String(Math.round(x * 10) / 10);
 }
 function initials(name, email) {
@@ -61,7 +61,7 @@ function initials(name, email) {
  * A face: the picture if there is one, initials if not.
  *
  * The two are the same element (`avatar`, `avatar lg`, `team-ava`, …) so every
- * layout that was written for one still works with the other — the difference is
+ * layout that was written for one still works with the other - the difference is
  * an <img> instead of a letter. The `?v=` is `photo_at`: the browser is told to
  * keep a photograph for a week, and this is the only thing that makes it come
  * back after a new one is uploaded.
@@ -146,7 +146,7 @@ function applyTheme(theme) {
  *
  * Fired by both the top-bar button and the switch on the account card, so the
  * two can never disagree about what is stored. It is a single column and the
- * answer is this person's own row — no delta pull, no repaint: the screen is
+ * answer is this person's own row - no delta pull, no repaint: the screen is
  * already the colour they asked for.
  */
 async function saveTheme(theme) {
@@ -218,7 +218,7 @@ function closePanels() {
    · polling pauses while the tab is hidden, while you type, while a modal is
      open, while a dropdown is open, and for a moment after your own change
      (the change already returned a fresh snapshot);
-   · if a refresh would interrupt something, it waits and retries — nothing
+   · if a refresh would interrupt something, it waits and retries - nothing
      you are looking at ever jumps.
    Cost at rest: one tiny request every 20s, and zero full snapshots. */
 const SYNC = {
@@ -243,8 +243,8 @@ const SYNC = {
 /**
  * A pull that has been in flight longer than this is treated as dead and
  * aborted, whatever its promise is doing. The fetch has its own 5s abort, so
- * this only fires when something below fetch misbehaves — a stalled body read,
- * a wrapped promise that never settles — and its job is to make "stuck" a state
+ * this only fires when something below fetch misbehaves - a stalled body read,
+ * a wrapped promise that never settles - and its job is to make "stuck" a state
  * the app can leave on its own rather than one only a reload fixes.
  */
 const SYNC_STUCK_MS = 6000;
@@ -253,8 +253,8 @@ const SYNC_STUCK_MS = 6000;
 /**
  * How long a socket may sit in handshake before the attempt is abandoned.
  *
- * A WebSocket that never completes its opening handshake — a proxy that does
- * not upgrade, a cold Durable Object that never answers — fires neither `open`
+ * A WebSocket that never completes its opening handshake - a proxy that does
+ * not upgrade, a cold Durable Object that never answers - fires neither `open`
  * nor `close`. `liveStart()` returns early while the state is `connecting`, so
  * one such handshake blocked every later attempt and the chip read "connecting"
  * for the life of the page. Same shape as the bug that made the sync chip say
@@ -303,7 +303,7 @@ function syncMark(revision, seq) {
  * Fetches the delta for the state this screen is in.
  *
  * Returns null when there is nothing to apply. A `note: 'full'` answer is
- * applied as a whole snapshot — that is the server saying the change cannot be
+ * applied as a whole snapshot - that is the server saying the change cannot be
  * described cheaply, and trusting it is what keeps the screen correct.
  */
 async function syncFetchDelta(signal) {
@@ -339,7 +339,7 @@ async function syncFetchDelta(signal) {
  * The sync UI is gone, so this file no longer reports freshness anywhere.
  *
  * What is gone: the dot, the divider, "just now", "syncing", "stale",
- * "reconnecting" — and every data-state the chip used to carry. A status light
+ * "reconnecting" - and every data-state the chip used to carry. A status light
  * on a channel that is working is noise, and on a channel that is not it is a
  * thing to worry about that the person cannot fix; both cost attention that
  * belongs on the orders.
@@ -350,7 +350,7 @@ async function syncFetchDelta(signal) {
  * that overran. All of it still runs; only the readout was removed. Deleting a
  * status label is not the same as deleting the sync.
  *
- * The one thing that genuinely needed a signal keeps one — a failed save still
+ * The one thing that genuinely needed a signal keeps one - a failed save still
  * raises a toast, because that is a request the person made and a write that
  * may not have landed. Background sync failures stay silent: the next tick
  * retries them, and there is no action a banner would let anyone take.
@@ -367,7 +367,7 @@ function paintToday() {
   if (!el || !S.d || !S.d.today) return;
   const label = fmt(S.d.today);
   if (el.textContent !== label) el.textContent = label;
-  el.title = 'Today — ' + label;
+  el.title = 'Today - ' + label;
 }
 
 async function syncPull() {
@@ -394,7 +394,7 @@ async function syncPull() {
       // Who may do what is not a screen detail: a tab in the background still has
       // to be right the moment it is looked at, and a permission that was taken
       // away must not sit in this tab until someone clicks it. So a payload that
-      // moves powers is applied even when repainting is otherwise forbidden —
+      // moves powers is applied even when repainting is otherwise forbidden -
       // including while the tab is hidden, where the repaint costs nothing.
       const movesPowers = !!(payload.expanded && (payload.expanded.capabilities || payload.expanded.settings));
       if (syncBusy() && !movesPowers) {
@@ -414,7 +414,7 @@ async function syncPull() {
     SYNC.pending = false;
   } catch (e) {
     if (e.status === 401) { clearCache(); stopSync(); showGate(); return; }
-    // A refresh that fails is not "offline" — the screen simply could not keep
+    // A refresh that fails is not "offline" - the screen simply could not keep
     // up. Say so, and retry on a slowing backoff rather than in a tight loop.
     SYNC.lastError = e.message || 'Could not refresh';
     SYNC.failures = (SYNC.failures || 0) + 1;
@@ -491,7 +491,7 @@ function stopSync() {
 
 /**
  * Repaints the chip on its own clock. Without this the label only changes when
- * something else happens to call syncPaint — so a screen that stopped syncing
+ * something else happens to call syncPaint - so a screen that stopped syncing
  * kept whatever word it had, forever. One timer, two seconds, no network.
  */
 function syncWatch() {
@@ -520,7 +520,7 @@ function startSync() {
  *
  * A deployed Worker never reloads the tabs that are already open: the code that
  * is running stays running until someone refreshes. That is why a deploy can
- * look like it did nothing — the server has the new file, the screen does not.
+ * look like it did nothing - the server has the new file, the screen does not.
  * `/version.json` is written by build.mjs and served every time, so a small
  * check every couple of minutes is enough to say so on screen.
  */
@@ -542,7 +542,7 @@ function watchBuild() {
   }, 120000);
 }
 
-/** A bar that stays until the page is reloaded — a toast would fade first. */
+/** A bar that stays until the page is reloaded - a toast would fade first. */
 function buildNudge(v) {
   if (document.querySelector('.build-nudge')) return;
   const el = document.createElement('div');
@@ -559,7 +559,7 @@ function buildNudge(v) {
  * With a live socket open the poll is only a safety net, so a minute is plenty.
  * Without it the poll *is* the channel, and 20s is what made a change look like
  * it needed a refresh: the other person's screen could sit a third of a minute
- * behind. Seven seconds is the compromise — a delta with nothing to report is
+ * behind. Seven seconds is the compromise - a delta with nothing to report is
  * one indexed read, and the tab only polls while it is actually being looked at.
  */
 const SYNC_BASE_MS = 7000;
@@ -578,7 +578,7 @@ function pollInterval(base) {
 }
 
 /**
- * The wait before the next poll — asked afresh every time.
+ * The wait before the next poll - asked afresh every time.
  *
  * It used to be computed once, on the success path of a pull that had something
  * to apply. A quiet workspace therefore never took the branch, kept the 7s it
@@ -598,13 +598,13 @@ function nextPollDelay() {
 /* ── live channel ───────────────────────────────────────────────
    A WebSocket from `/live` tells this tab *when* something changed. It never
    carries the data: it says "the workspace is now at revision N", and the tab
-   fetches whatever rows it is missing over `/api/delta` — the same call the poll
+   fetches whatever rows it is missing over `/api/delta` - the same call the poll
    makes. So a frame that is missed, or dropped during a laptop sleep, is
    repaired by the next poll, and there is exactly one code path that knows how
    to apply a change.
 
    The socket also carries presence: who is looking at which order. That is a
-   social cue, never a permission — the server sends a name and a record id and
+   social cue, never a permission - the server sends a name and a record id and
    nothing else about the person.
 
    Both are restartable: the tab reconnects with backoff, and while it is down
@@ -755,7 +755,7 @@ function paintPresence() {
     return `<span class="presence-dot" title="${esc(p.name || 'Someone')} is here${p.stage ? ' · ' + esc(p.stage) : ''}">${esc(initials)}</span>`;
   }).join('') + (here.length > 3 ? `<span class="presence-more">+${here.length - 3}</span>` : '');
   // The devices screen draws the same list in full. It is only on screen for an
-  // admin, and only for as long as they are looking at it — a repaint here is
+  // admin, and only for as long as they are looking at it - a repaint here is
   // one innerHTML write, not a view render.
   paintLiveNow();
 }
@@ -763,7 +763,7 @@ function paintPresence() {
 /* ── live timestamps ────────────────────────────────────────────
    Every relative time on screen ("just now", "9m ago") is a `<span data-rel>`
    holding the real ISO value. This ticker rewrites only those spans, so the
-   clock keeps moving without re-rendering a view — no layout work, no scroll
+   clock keeps moving without re-rendering a view - no layout work, no scroll
    jump, no lost focus. It runs every 20s, which is fine: the smallest unit
    shown is a minute, and the first minute is spelled "just now".
 
@@ -865,7 +865,7 @@ const S = {
   /**
    * Which settings drawers are open.
    *
-   * Settings is a page of `<details>` cards, and every save repaints the page —
+   * Settings is a page of `<details>` cards, and every save repaints the page -
    * so a drawer you had just used shut itself the moment it worked. A card that
    * collapses after "Add line" is indistinguishable from a button that does
    * nothing: the line is saved, the count changes, and the thing you were
@@ -911,7 +911,7 @@ const S = {
   photoDraft: undefined,
   // A theme the person just picked, until the server has written it. Without
   // this a repaint between the click and the answer would put the old palette
-  // back for a frame — a flash of the wrong colour on an otherwise instant
+  // back for a frame - a flash of the wrong colour on an otherwise instant
   // screen.
   themePending: null,
 };
@@ -930,7 +930,7 @@ const VIEWS = {
   customers: { title: 'Customers', sub: 'The customer master behind every order', icon: 'building' },
   analytics: { title: 'Analytics', sub: 'Throughput, department cycle times and delivery performance', icon: 'chart' },
   kit: { title: 'Dispatch kit', sub: 'The paperwork for one lorry load', icon: 'truck' },
-  reports: { title: 'Reports', sub: 'The documents that leave the building — print, or save as PDF', icon: 'file' },
+  reports: { title: 'Reports', sub: 'The documents that leave the building - print, or save as PDF', icon: 'file' },
   // The report itself is a document rather than a page: it carries which one,
   // and for an order file which order. Like the kit it is not in the nav.
   report: { title: 'Report', sub: 'An A4 document', icon: 'file' },
@@ -964,7 +964,7 @@ function renderSoon() {
 /**
  * Read the rows our own write moved, without holding the screen on it.
  *
- * This used to be awaited outright, and the delta call has a 15s ceiling — so
+ * This used to be awaited outright, and the delta call has a 15s ceiling - so
  * one slow read made a save look like it had hung, and the person refreshed the
  * page to find out whether it had worked. Now the write itself is the thing we
  * wait for: if the delta lands inside the budget the screen is already correct
@@ -980,8 +980,8 @@ async function refreshAfterWrite(budgetMs = 450) {
       // This is our own write, so the rows belong on the screen even if the
       // dialog that made them is still open: the data is applied straight away
       // and only the repaint waits for the dialog to close (the handler
-      // repaints the moment it does). The old rule — "never repaint under
-      // someone's hands" — is about background pulls arriving while a person is
+      // repaints the moment it does). The old rule - "never repaint under
+      // someone's hands" - is about background pulls arriving while a person is
       // typing, not about the answer to what they just pressed.
       applyDelta(delta);
       SYNC.applySeq = (SYNC.applySeq || 0) + 1;
@@ -1015,7 +1015,7 @@ async function apiWithDelta(path, method, body, opts = {}) {
 }
 
 /**
- * One signal from several, without depending on `AbortSignal.any` — which is
+ * One signal from several, without depending on `AbortSignal.any` - which is
  * missing on the older Safari builds this app still gets opened in.
  */
 function anySignal(signals) {
@@ -1032,8 +1032,8 @@ function anySignal(signals) {
 
 /**
  * Request timeouts. `fetch` has none of its own: a request whose connection
- * dies without a FIN — a sleeping laptop, a Wi-Fi change, a proxy that stops
- * answering — never resolves and never rejects. Every caller then waits
+ * dies without a FIN - a sleeping laptop, a Wi-Fi change, a proxy that stops
+ * answering - never resolves and never rejects. Every caller then waits
  * forever, and the sync loop treats itself as permanently in flight.
  *
  * The sync read is short because it is repeatable and runs every 20s. A save is
@@ -1063,7 +1063,7 @@ async function api(path, method = 'GET', body, opts = {}) {
     // that says what happened and whether retrying is safe.
     if (e && (e.name === 'AbortError' || ctl.signal.aborted)) {
       const err = new Error(write
-        ? 'Save timed out — check the connection, then try again'
+        ? 'Save timed out - check the connection, then try again'
         : 'Refresh timed out');
       err.status = 0;
       err.code = 'timeout';
@@ -1083,7 +1083,7 @@ async function api(path, method = 'GET', body, opts = {}) {
     // like a bug in their browser. Keep it on the error object for the console,
     // show a retryable sentence in the toast.
     if (/promise was created by a request|has since ended/i.test(String(msg))) {
-      msg = 'The server restarted mid-request — please try that again.';
+      msg = 'The server restarted mid-request - please try that again.';
     }
     const err = new Error(msg);
     err.status = res.status;
@@ -1097,7 +1097,7 @@ async function api(path, method = 'GET', body, opts = {}) {
 /**
  * The pop-up after an action: "Saved", or why it failed.
  *
- * A bare sentence in a corner is easy to miss — and a save that looked like it
+ * A bare sentence in a corner is easy to miss - and a save that looked like it
  * did nothing is exactly what sent people to the refresh button. So it carries a
  * mark, a word for what happened, and its own dismiss button; a failure stays put
  * for longer than a success, because that is the one worth reading.
@@ -1178,7 +1178,7 @@ function canWriteBook() {
 
 /**
  * The activity log answers "who did what" for the whole company, so it is the
- * owner's and the admins' screen — not a menu item for everyone. The Worker
+ * owner's and the admins' screen - not a menu item for everyone. The Worker
  * applies the same rule to the endpoint and to the snapshot; this only decides
  * what is drawn, so a hand-typed `#/activity` meets a redirect instead of an
  * empty table.
@@ -1234,7 +1234,7 @@ function apply(payload) {
 
    and the screen is patched in place. Server and client re-derive everything
    else from the same pure functions, so what is on screen still equals what a
-   refresh would show — `npm run smoke:delta` asserts exactly that.
+   refresh would show - `npm run smoke:delta` asserts exactly that.
 
    `activity` is the one key that is appended rather than replaced, because a
    delta only carries the new events. */
@@ -1329,7 +1329,7 @@ function orderSort(a, b) {
    keeps it (`commit`) or rolls it back (`rollback`) when the server replies.
 
    The snapshot is captured before the change, so a rollback restores exactly
-   what was there — not an approximation of it. */
+   what was there - not an approximation of it. */
 
 /** Text fields a modal can set on an order, so a patch can be previewed. */
 const ORDER_FIELDS = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date', 'conf_date',
@@ -1373,8 +1373,8 @@ function optimistic(mutator) {
 /**
  * Marks a stage done (or reopened) on the in-memory order.
  *
- * Only the step itself is faked: its date and who did it. The derived values —
- * RAG colour, the schedule, the dashboard counters — are recomputed by the very
+ * Only the step itself is faked: its date and who did it. The derived values -
+ * RAG colour, the schedule, the dashboard counters - are recomputed by the very
  * same functions the server runs, on the delta that follows. So the row moves
  * instantly and then settles on the truth, which is the whole idea.
  */
@@ -1431,7 +1431,7 @@ function saveCache() {
       rev: SYNC.token || undefined,
       // The event cursor is what makes a delta possible. Without it a restored
       // page can only ask for a full snapshot, which is the cost this whole
-      // feature exists to avoid — and it looked like a cache hit.
+      // feature exists to avoid - and it looked like a cache hit.
       seq: SYNC.seq === null || SYNC.seq === undefined ? undefined : Number(SYNC.seq),
     }));
   } catch { /* storage full or blocked - not fatal */ }
@@ -1496,7 +1496,7 @@ async function loadApp(opts = {}) {
  * Two steps on purpose: the code is mailed, so the first dialog can promise
  * nothing more than "it is on its way if that address is on the workspace", and
  * the second is where the code and the new password are typed. Nothing here
- * reveals whether an address exists — the server answers the same way either way.
+ * reveals whether an address exists - the server answers the same way either way.
  */
 function forgotPasswordFlow(email = '') {
   modal({
@@ -1513,7 +1513,7 @@ function forgotPasswordFlow(email = '') {
       const res = await api('/api/auth/forgot', 'POST', { email: addr });
       closeModal();
       if (res && res.mail === 'off') {
-        toast('This workspace cannot send mail — ask an admin to reset your password', 'warn', 'No mail');
+        toast('This workspace cannot send mail - ask an admin to reset your password', 'warn', 'No mail');
         return;
       }
       toast('If that address is on the workspace, a code is on its way', 'ok', 'Check your inbox');
@@ -1553,7 +1553,7 @@ function resetPasswordFlow(email) {
         if (emailField) emailField.value = email;
         if (pwFieldEl) { pwFieldEl.value = ''; pwFieldEl.focus(); }
       }
-      toast('Password changed — sign in with the new one', 'ok', 'Done');
+      toast('Password changed - sign in with the new one', 'ok', 'Done');
     },
   });
 }
@@ -1581,7 +1581,7 @@ function wireAuthForms() {
     });
   }
 
-  // "Forgot your password?" — the sign-in screen is the only place this can be
+  // "Forgot your password?" - the sign-in screen is the only place this can be
   // reached, because by definition nobody is signed in.
   const forgot = $('#forgotLink');
   if (forgot) forgot.addEventListener('click', () => forgotPasswordFlow());
@@ -1643,7 +1643,7 @@ function render() {
   const canUsers = cap('users') || cap('settings');
   $('#menuUsers').hidden = !canUsers;
   // The two "Activity log" links live in index.html (the account menu and the
-  // notifications footer), so they are hidden here rather than deleted — an id
+  // notifications footer), so they are hidden here rather than deleted - an id
   // on each would be two more ids to keep in step with the markup.
   const audit = canSeeActivity();
   $$('a[href="#/activity"]').forEach((a) => { a.hidden = !audit; });
@@ -1686,7 +1686,7 @@ function render() {
   // The view used to be torn down and rebuilt with a staggered "rise" animation
   // on every call, and render() is called by the poll, by every optimistic
   // write and by every mutation. So the whole screen faded up and shifted under
-  // the pointer roughly every 20 seconds — the jumping the page was doing.
+  // the pointer roughly every 20 seconds - the jumping the page was doing.
   //
   // The transition now belongs to navigation only: the hash that the person
   // actually clicked. A background refresh repaints without moving.
@@ -1706,8 +1706,8 @@ function render() {
   // (~20s idle), on every optimistic write and on every mutation, so on an idle
   // tab this was rebuilding the whole screen every 20 seconds for nothing.
   //
-  // Navigating is a deliberate move, so it writes clean. Everything else — the
-  // poll, an optimistic write, a mutation — patches: only elements whose markup
+  // Navigating is a deliberate move, so it writes clean. Everything else - the
+  // poll, an optimistic write, a mutation - patches: only elements whose markup
   // actually differs are swapped, and whatever has focus is left alone.
   if (changedView) {
     viewEl.innerHTML = html;
@@ -1729,15 +1729,15 @@ function render() {
 }
 
 /**
- * What colour an alert is — a claim about urgency, so it follows what the alert
+ * What colour an alert is - a claim about urgency, so it follows what the alert
  * asks of you rather than when it was written.
  *
  * Already broken is red. Work that has to be redone is red too: a file sent back
  * is not news, it is a job. Work that has just become yours, or is due today, is
  * amber. Everything else is information.
  *
- * Handoffs and sent-back files used to fall through to blue — the colour of
- * "nothing to do here" — so the two kinds of alert that most need a person read
+ * Handoffs and sent-back files used to fall through to blue - the colour of
+ * "nothing to do here" - so the two kinds of alert that most need a person read
  * like a newsletter.
  */
 const ALERT_TONE = { overdue: 'red', file_sent_back: 'red', due_today: 'amber', handoff: 'amber' };
@@ -1805,7 +1805,7 @@ function renderNotifs() {
     parts.push(awaiting.map((o) => `<div class="notif-item green static">
       <span class="n-dot"></span>
       <span><span class="n-title">${esc(o.customer || o.id)}</span>
-      <span class="n-sub">Every department is done — sign off to close</span>
+      <span class="n-sub">Every department is done - sign off to close</span>
       <span class="req-actions">
         <button class="btn primary small" data-act="approve-order" data-id="${esc(o.id)}">Approve</button>
         <button class="btn ghost small" data-act="open-order" data-id="${esc(o.id)}">Open</button>
@@ -1939,7 +1939,7 @@ function accessDefaultLabel(role) {
   return String(role || 'viewer').toLowerCase();
 }
 
-/* In a role *picker* the role keeps its own name too — Owner is a real role,
+/* In a role *picker* the role keeps its own name too - Owner is a real role,
  * and the dropdown has to agree with the chip. */
 function roleOptionLabel(role) {
   return roleLabel(role);
@@ -1969,7 +1969,7 @@ function ragBadge(rag) {
  *
  * The paperwork that leaves with a lorry: what is in it, what the numbers are,
  * where it is going and who signed for it at each step. It is a document, so it
- * is drawn as one — white sheet, black type, four signature boxes — and it
+ * is drawn as one - white sheet, black type, four signature boxes - and it
  * prints to A4 from the browser rather than being assembled as a PDF on the
  * server: no dependency, no second copy of the same layout to keep in step, and
  * the person can still print it from the plant's laptop with no internet.
@@ -1991,7 +1991,7 @@ function viewKit() {
   // The sheet can be cleared either way round: an inspector can tick the QC
   // stage, or fill the inspection sheet and leave the stage alone. What matters
   // on the lorry's paperwork is whether anybody actually looked, so the sheet's
-  // own verdict counts — a red "QC not cleared" over twelve passing lines would
+  // own verdict counts - a red "QC not cleared" over twelve passing lines would
   // teach people to ignore the red line.
   const qs = o.qc || null;
   const sheetClear = !!(qs && qs.n > 0 && qs.fails === 0);
@@ -2003,11 +2003,11 @@ function viewKit() {
   };
   const failedNames = qs && qs.fails ? qs.failed.map(qcLabel) : [];
   const qcVerdict = qs && qs.fails
-    ? `<p class="kit-qc bad"><b>QC found ${qs.fails} failed line${qs.fails === 1 ? '' : 's'}</b> —
+    ? `<p class="kit-qc bad"><b>QC found ${qs.fails} failed line${qs.fails === 1 ? '' : 's'}</b> -
         ${esc(failedNames.join(', ') || 'see the inspection sheet')}. Do not load this batch until ${qs.fails === 1 ? 'it is' : 'they are'} cleared.
         <small>${esc(String(qs.by || 'Inspector'))}, ${fmt(String(qs.at).slice(0, 10))} · ${qs.n} line${qs.n === 1 ? '' : 's'} checked</small></p>`
     : qcDone
-      ? `<p class="kit-qc ok"><b>QC cleared</b> — ${qs ? `${qs.n} line${qs.n === 1 ? '' : 's'} checked, no failures` : 'stage signed off on this order'}.${qcAt ? ` <small>${qs && qs.by ? esc(qs.by) + ', ' : ''}${fmt(String(qcAt).slice(0, 10))}</small>` : ''}</p>`
+      ? `<p class="kit-qc ok"><b>QC cleared</b> - ${qs ? `${qs.n} line${qs.n === 1 ? '' : 's'} checked, no failures` : 'stage signed off on this order'}.${qcAt ? ` <small>${qs && qs.by ? esc(qs.by) + ', ' : ''}${fmt(String(qcAt).slice(0, 10))}</small>` : ''}</p>`
       : `<p class="kit-qc bad"><b>QC has not been cleared on this order.</b> Do not load until the inspection is signed off.</p>`;
   const line = (label, value) =>
     `<div class="kit-line"><span>${esc(label)}</span><b>${value}</b></div>`;
@@ -2053,15 +2053,15 @@ function viewKit() {
       <section class="kit-two">
         <div>
           <h2>Deliver to</h2>
-          ${line('Customer', esc(o.customer || '—'))}
-          ${line('Project / site', esc(o.project || '—'))}
-          ${line('Structure', esc(o.structure_type || '—'))}
+          ${line('Customer', esc(o.customer || '-'))}
+          ${line('Project / site', esc(o.project || '-'))}
+          ${line('Structure', esc(o.structure_type || '-'))}
           ${line('Customer due', fmt(o.due_date))}
         </div>
         <div>
           <h2>Consignment</h2>
-          ${line('Vehicle', esc(d.vehicle || '—'))}
-          ${line('Transporter', esc(d.transporter || '—'))}
+          ${line('Vehicle', esc(d.vehicle || '-'))}
+          ${line('Transporter', esc(d.transporter || '-'))}
           ${line('Planned', fmt(d.pdate))}
           ${line('Actual', fmt(d.adate))}
         </div>
@@ -2101,7 +2101,7 @@ function viewKit() {
 
 /* ── dashboard ─────────────────────────────────────────────── */
 /**
- * "kaun kya karega, kitne din mein" — one line per live order: the step it is
+ * "kaun kya karega, kitne din mein" - one line per live order: the step it is
  * stuck on, whose desk it is on, and how long is left. Sorted with the most
  * overdue first, because that is the order people actually work in.
  */
@@ -2117,7 +2117,7 @@ function todayBoard() {
       const asg = (o.asg || {})[meta?.key] || {};
       const d = o.live.daysLeft;
       // "Mine" is two things: the step whose name is on me, and the step that
-      // belongs to my department — which is what a person means by "my work".
+      // belongs to my department - which is what a person means by "my work".
       const isMine = (asg.name && same(asg.name, me.name)) || (meta && same(meta.dept, me.dept));
       return { o, stageKey: meta?.key, who: asg.name || '', d, isMine: !!isMine };
     })
@@ -2139,7 +2139,7 @@ function todayBoard() {
           <div><p class="h-eyebrow">Today</p><h3>Who does what next</h3></div></div>
         ${scopeSwitch}
       </div>
-      <div class="empty">Nothing of yours is next — the ${everyone.length} live step${everyone.length === 1 ? '' : 's'} below belong${everyone.length === 1 ? 's' : ''} to other departments.
+      <div class="empty">Nothing of yours is next - the ${everyone.length} live step${everyone.length === 1 ? '' : 's'} below belong${everyone.length === 1 ? 's' : ''} to other departments.
         <button type="button" class="btn ghost small" data-act="today-scope" data-scope="all" style="margin-top:10px">Show everyone</button></div>
     </div>`;
   }
@@ -2161,7 +2161,7 @@ function todayBoard() {
         const lab = meta.key === 'sal' ? 'Order handed over' : meta.actual;
         return `<button class="today-row" type="button" data-act="open-order" data-id="${esc(o.id)}">
           <span class="t-when ${d < 0 ? 'late' : d === 0 ? 'today' : ''}">${
-            d === null || d === undefined ? '—' : d < 0 ? `${Math.abs(d)}d late` : d === 0 ? 'today' : `${d}d left`}</span>
+            d === null || d === undefined ? '-' : d < 0 ? `${Math.abs(d)}d late` : d === 0 ? 'today' : `${d}d left`}</span>
           <span class="t-main">
             <span class="t-title">${esc(o.customer || o.id)} <span class="mono t-id">${esc(o.id)}</span></span>
             <span class="t-sub">${esc(lab)} · ${esc(meta.dept)}${who ? ' · ' + esc(who) : ' · unassigned'}</span>
@@ -2181,7 +2181,7 @@ function viewDashboard() {
   const stages = d.dashboard.byStage;
   const attention = d.dashboard.attention;
 
-  const top = stages.reduce((a, b) => (b.count > a.count ? b : a), stages[0] || { count: 0, stage: '—' });
+  const top = stages.reduce((a, b) => (b.count > a.count ? b : a), stages[0] || { count: 0, stage: '-' });
   const peak = Math.max(1, ...stages.map((s) => s.count));
   const heroStats = [
     ['Open orders', String(k.active)],
@@ -2194,7 +2194,7 @@ function viewDashboard() {
     <div class="hero-copy">
       <p class="h-eyebrow">Operations control tower</p>
       <h2 class="h-title">${greeting()}</h2>
-      <p class="h-sub">${k.active} live order${k.active === 1 ? '' : 's'} · bottleneck at <strong>${esc(top.stage || '—')}</strong> · ${n1(k.balanceMt)} MT still to dispatch</p>
+      <p class="h-sub">${k.active} live order${k.active === 1 ? '' : 's'} · bottleneck at <strong>${esc(top.stage || '-')}</strong> · ${n1(k.balanceMt)} MT still to dispatch</p>
     </div>
     <div class="h-stats">
       ${heroStats.map(([l, v]) => `<div class="h-stat"><span>${esc(l)}</span><strong>${esc(v)}</strong></div>`).join('')}
@@ -2216,7 +2216,7 @@ function viewDashboard() {
           <span class="head-ico grey">${icon('chart')}</span>
           <div><p class="h-eyebrow">Flow</p><h3>Pipeline by department</h3></div>
         </div>
-        <span class="hint">${k.active} active · bottleneck: ${esc(top.stage || '—')}</span>
+        <span class="hint">${k.active} active · bottleneck: ${esc(top.stage || '-')}</span>
       </div>
       <div class="flow">
         ${stages.map((s) => {
@@ -2310,7 +2310,7 @@ function actionLabel(a) {
 function capTile(w) {
   const pct = clampPct(w.utilisation * 100);
   const cls = w.status === 'OVERLOADED' ? 'over' : w.status === 'HIGH' ? 'warn' : '';
-  return `<div class="week-tile ${cls}" title="${fmt(w.start)} – ${fmt(w.end)} · ${pct}% utilised">
+  return `<div class="week-tile ${cls}" title="${fmt(w.start)} - ${fmt(w.end)} · ${pct}% utilised">
     <span class="wk">${fmt(w.start).replace(/ \d{2}$/, '')}</span>
     <b>${pct}%</b>
     <div class="wt-bar"><i style="width:${pct}%"></i></div>
@@ -2368,7 +2368,7 @@ function viewOrders() {
     </div>` : ''}
     <span style="flex:1"></span>
     <button class="btn ghost small" data-act="save-view" title="Save these filters">Save view</button>
-    <a class="btn ghost small" href="#/report/orders" title="A4 register of every order — print or save as PDF">Report</a>
+    <a class="btn ghost small" href="#/report/orders" title="A4 register of every order - print or save as PDF">Report</a>
     <button class="btn ghost small" data-act="import">Import</button>
     <button class="btn ghost small" data-act="export">Export</button>
     <button class="btn primary small" data-act="new-order" ${cap('order') ? '' : 'disabled'}>+ New order</button>
@@ -2411,7 +2411,7 @@ function opt(value, label, current) {
 function bufferCell(o) {
   if (o.live.rag === 'CLOSED') return '<span class="badge green">Closed</span>';
   const b = o.live.bufferDays;
-  if (b === null) return '<span class="sub-line">—</span>';
+  if (b === null) return '<span class="sub-line">-</span>';
   if (b < 0) return `<span class="badge red">${b}d</span>`;
   if (b < (S.d.settings.tight || 3)) return `<span class="badge amber">${b}d</span>`;
   return `<span class="badge green">${b}d</span>`;
@@ -2427,11 +2427,11 @@ function stageDots(o) {
 }
 
 /**
- * "kitne din bache" — the one number everyone asks for. Positive counts down,
+ * "kitne din bache" - the one number everyone asks for. Positive counts down,
  * zero is today, negative is already late, and a closed order says nothing.
  */
 /**
- * "kon order liya" — the person who took the order, which is a Sales fact and
+ * "kon order liya" - the person who took the order, which is a Sales fact and
  * not the same thing as whoever happens to be holding the next stage.
  */
 function salesOwnerCell(o) {
@@ -2450,7 +2450,7 @@ function daysLeftChip(o) {
 }
 
 /**
- * "Production late" — the one tag the CRM works out for itself.
+ * "Production late" - the one tag the CRM works out for itself.
  *
  * A stage that has not happened by the day it was planned to finish is not a
  * colour on a dashboard; it is the thing the shop asks about on the phone. So
@@ -2464,9 +2464,9 @@ function daysLeftChip(o) {
  *
  * Invoice, e-way bill and LR were already saved and then never shown: the
  * drawer printed the invoice inside a sentence and dropped the other two, so
- * "what is the e-way number?" meant opening the entry again — or the CSV.
+ * "what is the e-way number?" meant opening the entry again - or the CSV.
  * Each one is a chip, and a chip only exists when there is a number in it,
- * because "E-way —" on every row is noise, not information.
+ * because "E-way -" on every row is noise, not information.
  */
 function dispPapers(x) {
   const chips = [
@@ -2495,7 +2495,7 @@ function lateProductionTag(o, size) {
   const late = lateProduction(o);
   if (!late) return '';
   const what = late.days === 1 ? '1 day' : `${late.days} days`;
-  return `<span class="late-production-tag${size ? ' ' + size : ''}" title="Production was planned to finish ${esc(late.due)} — ${what} ago">`
+  return `<span class="late-production-tag${size ? ' ' + size : ''}" title="Production was planned to finish ${esc(late.due)} - ${what} ago">`
     + `<i></i>Production late<small>${late.days}d</small></span>`;
 }
 
@@ -2508,7 +2508,7 @@ function orderRow(o) {
     <td data-label="Order"><div class="cell-id"><span class="mono">${esc(o.id)}</span>${stageDots(o)}</div>
       ${(o.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
       ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</td>
-    <td data-label="Customer"><span class="cust">${esc(o.customer || '—')}</span>
+    <td data-label="Customer"><span class="cust">${esc(o.customer || '-')}</span>
       <small class="sub-line">${esc(o.project || '')}${o.sales_owner ? (o.project ? ' · ' : '') + 'taken by ' + esc(o.sales_owner) : ''}</small></td>
     <td class="num" data-label="MT">${n1(o.mt)}<small class="sub-line" style="text-align:right">${orderRate(o) === null ? 'MT' : inr(orderValue(o).basic)}</small></td>
     <td data-label="Confirmed">${fmt(o.conf_date)}</td>
@@ -2545,8 +2545,8 @@ const FILE_ICON = (name, mime) => {
  *
  * It used to have two: first a machine check that wanted the weight, the
  * material grade and a drawing number, then a human "verify" on top. The shop
- * never has those numbers at upload time — a PO, a site photo or a part drawing
- * simply does not carry them — so every file that was not a fully-titled
+ * never has those numbers at upload time - a PO, a site photo or a part drawing
+ * simply does not carry them - so every file that was not a fully-titled
  * drawing sat on an amber row forever, and the only way past it was to invent
  * a weight. The machine half is gone. What is left is the half that means
  * something: somebody from the team the order is waiting on looks at the file
@@ -2554,7 +2554,7 @@ const FILE_ICON = (name, mime) => {
  * and no form; verifying it is one click and no form. Nothing else.
  *
  * Rows written by the old flow (`verified`, `details_pending`, `check_failed`)
- * mean the same thing now — waiting for that person — so they are read as such
+ * mean the same thing now - waiting for that person - so they are read as such
  * instead of being stranded.
  */
 const FILE_AWAITING = ['uploaded', 'verified', 'details_pending', 'check_failed'];
@@ -2576,7 +2576,7 @@ function fileState(f) {
     return {
       tone: 'red',
       label: 'Sent back',
-      line: `${f.review_note || 'Not the right file'} — ${who}${on ? ' · ' + on : ''}`,
+      line: `${f.review_note || 'Not the right file'} - ${who}${on ? ' · ' + on : ''}`,
     };
   }
   // Waiting has a clock on it. Two working days is the plant's own rule, and it
@@ -2591,8 +2591,8 @@ function fileState(f) {
     tone: late ? 'red' : 'amber',
     label: late ? 'Verification overdue' : 'Awaiting verify',
     line: due
-      ? `${late ? `Was due ${fmt(due)}` : `Verify by ${fmt(due)}`} — ${watcher}`
-      : `Stored — ${watcher}`,
+      ? `${late ? `Was due ${fmt(due)}` : `Verify by ${fmt(due)}`} - ${watcher}`
+      : `Stored - ${watcher}`,
   };
 }
 
@@ -2606,11 +2606,11 @@ function attachmentsHtml(orderId) {
   // While the bytes are in flight the row is visible and orange, so nobody is
   // left wondering whether the click landed. Big files take a few seconds, and a
   // still screen reads as a stuck one: the row says where the file is going and
-  // counts the seconds it has been going there for — the real elapsed time, not
+  // counts the seconds it has been going there for - the real elapsed time, not
   // a guessed percentage.
   const waited = wait ? Math.max(0, Math.round((Date.now() - (wait.at || Date.now())) / 1000)) : 0;
   // One circle, one pass. The ring turns while the bytes are going up and the
-  // seconds run in the middle of it — a still row for eight seconds looks
+  // seconds run in the middle of it - a still row for eight seconds looks
   // broken, and a percentage would be a guess. Once the answer lands the ring is
   // gone and the row is in its final state.
   const pendingRow = wait
@@ -2624,7 +2624,7 @@ function attachmentsHtml(orderId) {
          </span>
          <div class="file-main">
            <b>${esc(wait.name)}</b>
-           <small>${S.files.archive === 'gdrive' ? 'Uploading to the private archive' : 'Uploading'} — then it is on the order.</small>
+           <small>${S.files.archive === 'gdrive' ? 'Uploading to the private archive' : 'Uploading'} - then it is on the order.</small>
          </div>
          <span class="badge amber">Uploading</span>
        </div>`
@@ -2632,7 +2632,7 @@ function attachmentsHtml(orderId) {
   if (!rows.length) {
     return (
       (pendingRow || '') +
-      '<div class="empty" style="padding:12px">No files yet. Attach the PO, a drawing or a site photo — nothing to fill in.</div>'
+      '<div class="empty" style="padding:12px">No files yet. Attach the PO, a drawing or a site photo - nothing to fill in.</div>'
     );
   }
   const list = rows.map((f) => {
@@ -2650,7 +2650,7 @@ function attachmentsHtml(orderId) {
       </div>
       <div class="file-acts">
         ${f.can_review
-          ? `<button class="btn primary small" data-act="file-ok" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="You looked at it — this is the right file">Verify</button>
+          ? `<button class="btn primary small" data-act="file-ok" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="You looked at it - this is the right file">Verify</button>
              <button class="btn ghost small" data-act="file-no" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="Send it back with a reason">Send back</button>`
           : ''}
         <a class="btn ghost small" href="/api/attachments/${esc(f.id)}/file?view=1" target="_blank" rel="noopener" title="Open the file in a new tab">View</a>
@@ -2731,7 +2731,7 @@ async function uploadFile(orderId, file, kind) {
 }
 
 /**
- * Attach one file — the whole flow, in one call.
+ * Attach one file - the whole flow, in one call.
  *
  * The row appears at once and counts the seconds the bytes have been uploading
  * for; when the Worker has stored them the row becomes a real file, and the
@@ -2743,7 +2743,7 @@ async function attachFile(orderId, file) {
   try {
     const body = await uploadFile(orderId, file);
     const next = body && body.checker;
-    toast(next ? `Attached — ${next} can verify it` : 'Attached — an Admin can verify it', 'ok', 'File attached');
+    toast(next ? `Attached - ${next} can verify it` : 'Attached - an Admin can verify it', 'ok', 'File attached');
     if (body && body.archiveNote) {
       toast('The file archive did not answer, so this file is kept locally for now', 'warn', 'Kept locally');
     }
@@ -2778,7 +2778,7 @@ const QC_ITEMS = [
  * The card itself.
  *
  * It is a record, so it is readable by everybody who can see the order, and it
- * only becomes editable for somebody the server says may tick QC — the same
+ * only becomes editable for somebody the server says may tick QC - the same
  * `can_check` the write route enforces, so the buttons a person sees are the
  * ones that will be honoured.
  */
@@ -2793,7 +2793,7 @@ const QC_ITEMS = [
 function qcLines(orderId) {
   const custom = (S.qc.items || [])
     // A line added before anybody judged it is stored with result 'pending', so
-    // it survives a reload — waiting for a verdict must not lose the line.
+    // it survives a reload - waiting for a verdict must not lose the line.
     .filter((r) => r.label)
     .map((r) => [r.item, r.label])
     .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
@@ -2830,10 +2830,10 @@ function qcVerdictHtml(orderId) {
   return fails
     ? `<div class="qc-verdict bad">${fails} line${fails === 1 ? '' : 's'} failed. Fix and re-check before the QC stage is cleared.</div>`
     : review
-      ? `<div class="qc-verdict review">${review} line${review === 1 ? '' : 's'} held for review — the batch does not leave until it is settled.</div>`
+      ? `<div class="qc-verdict review">${review} line${review === 1 ? '' : 's'} held for review - the batch does not leave until it is settled.</div>`
       : done
         ? `<div class="qc-verdict good">All ${total} lines clear. Clear the QC stage from the Stages card.</div>`
-        : `<div class="qc-verdict">${checked ? `${checked} of ${total} checked` : 'Not started'} — pass, fail or review each line. The stage stays open until QC is cleared.</div>`;
+        : `<div class="qc-verdict">${checked ? `${checked} of ${total} checked` : 'Not started'} - pass, fail or review each line. The stage stays open until QC is cleared.</div>`;
 }
 
 function qcHtml(orderId) {
@@ -2859,7 +2859,7 @@ function qcHtml(orderId) {
       `<button type="button" class="qc-btn ${v}${res === v ? ' on' : ''}" data-act="qc-set"
         data-id="${esc(orderId)}" data-item="${key}" data-result="${v}"
         aria-pressed="${res === v ? 'true' : 'false'}"
-        ${can ? '' : 'disabled'} title="${esc(text)} — ${esc(label)}">${esc(text)}</button>`).join('');
+        ${can ? '' : 'disabled'} title="${esc(text)} - ${esc(label)}">${esc(text)}</button>`).join('');
     return `<div class="qc-item${res ? ' is-' + res : ''}${custom ? ' is-custom' : ''}" data-qc-item="${key}">
       <b class="qc-label">${esc(label)}</b>
       <div class="qc-seg" role="group" aria-label="${esc(label)}">${btns}</div>
@@ -2874,14 +2874,14 @@ function qcHtml(orderId) {
          target="_blank" rel="noopener" title="${esc(f.filename)} · ${fmtBytes(f.size)}">
          <img src="/api/attachments/${esc(f.id)}/file?view=1" alt="${esc(f.filename)}" loading="lazy" />
          <span>${esc(String(f.filename).slice(0, 18))}</span></a>`).join('')}</div>`
-    : `<div class="qc-shots-empty">${can ? 'No photos yet — a picture of the joint, the bundle tag or the gauge reading is worth more than a sentence.' : 'No photos on this inspection.'}</div>`;
+    : `<div class="qc-shots-empty">${can ? 'No photos yet - a picture of the joint, the bundle tag or the gauge reading is worth more than a sentence.' : 'No photos on this inspection.'}</div>`;
 
   const verdict = qcVerdictHtml(orderId);
 
   const noteBox = can
     ? `<label class="qc-note-box"><span>Inspection note</span>
          <textarea data-qc-sheet-note maxlength="500" rows="2"
-           placeholder="One sentence for the shop — what you saw, and what has to happen next">${esc(sheetNote)}</textarea></label>`
+           placeholder="One sentence for the shop - what you saw, and what has to happen next">${esc(sheetNote)}</textarea></label>`
     : sheetNote
       ? `<p class="qc-sheet-note">${esc(sheetNote)}</p>`
       : '';
@@ -2905,7 +2905,7 @@ function qcHtml(orderId) {
   const addLine = can
     ? `<div class="qc-add">
          <input type="text" data-qc-new-label="${esc(orderId)}" maxlength="80"
-           placeholder="Add your own check — e.g. Site welding at column C4" aria-label="Name of the check to add" />
+           placeholder="Add your own check - e.g. Site welding at column C4" aria-label="Name of the check to add" />
          <button type="button" class="btn ghost small" data-act="qc-add-line" data-id="${esc(orderId)}">+ Add check</button>
        </div>`
     : '';
@@ -2984,7 +2984,7 @@ function qcPaintRow(item) {
   });
 }
 
-/** Paint every row from state — bulk verdicts and a fresh load. */
+/** Paint every row from state - bulk verdicts and a fresh load. */
 function qcPaintRows(orderId) {
   for (const [item] of qcLines(orderId)) qcPaintRow(item);
 }
@@ -3017,7 +3017,7 @@ function qcPaintSummary(orderId) {
  *
  * A QC sheet is a whole document: the write replaces every line. Two clicks a
  * second apart used to send two of those in parallel, and the answer to the
- * *first* one — which still had the line marked — could land last and repaint
+ * *first* one - which still had the line marked - could land last and repaint
  * the sheet with the verdict that had just been taken back. That is the "I
  * un-ticked it and a second later it came back" bug.
  *
@@ -3078,14 +3078,14 @@ async function qcWrite(orderId) {
  * Repaint a panel in place instead of replacing it.
  *
  * When a whole panel is re-rendered because one badge changed, replacing it
- * wholesale destroys every node inside it — the field being typed into, the
+ * wholesale destroys every node inside it - the field being typed into, the
  * `<select>` the person has open, the scroll position. So the fresh markup is
  * walked against the live tree and only the nodes that actually differ are
  * swapped. Everything unchanged keeps its identity, its focus and its state.
  *
  * The guard is deep rather than shallow because the interesting node is always
  * nested: the stage list lives six levels inside the drawer panel. Only when an
- * element itself is different — a different tag, or different attributes — is it
+ * element itself is different - a different tag, or different attributes - is it
  * replaced, and that is exactly when keeping it would be wrong.
  */
 function openingTag(el) {
@@ -3105,7 +3105,7 @@ function patchNode(node, next) {
   }
   // Whatever has focus is never replaced, whatever its markup says. The caret
   // position, the selection and the open dropdown live in the node, not in the
-  // string — and replacing it is what made typing in the order search feel
+  // string - and replacing it is what made typing in the order search feel
   // heavy: every keystroke re-rendered the whole table, threw the box away and
   // put focus back with a scroll into view.
   if (isControl(node) && node === node.ownerDocument.activeElement && node.tagName === next.tagName) {
@@ -3140,7 +3140,7 @@ function patchHtml(host, html) {
   const next = document.createElement('div');
   next.innerHTML = html;
   if (host.children.length !== next.children.length) {
-    // Nothing in common — a different order, or a different panel entirely.
+    // Nothing in common - a different order, or a different panel entirely.
     host.replaceChildren(...Array.from(next.childNodes).map((n) => document.importNode(n, true)));
     host.__html = html;
     return;
@@ -3179,7 +3179,7 @@ function openDrawer(id, silent) {
   const sameRecord = S.open === id;
   S.open = id;
   // A silent repaint of the record already on screen must not tear the panel
-  // down — that is what dropped the text being typed and reset the slide-in.
+  // down - that is what dropped the text being typed and reset the slide-in.
   // It still has to show new data, though: a colleague moving a stage must be
   // visible without touching anything. So the markup is regenerated and patched
   // in place, element by element; anything unchanged keeps its nodes.
@@ -3261,7 +3261,7 @@ function openDrawer(id, silent) {
       <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('file')}</span>
           <div><p class="h-eyebrow">Documents</p><h3>Files</h3>
-            <small class="sub-line">Drawings, PDFs, photos or sheets — attach and it is on the order; the next team verifies it</small></div></div>
+            <small class="sub-line">Drawings, PDFs, photos or sheets - attach and it is on the order; the next team verifies it</small></div></div>
         ${writable ? `<div class="inline">
         <label class="btn ghost small" style="cursor:pointer" title="Drawings, PDFs, photos, sheets or a zip">
           + Attach
@@ -3299,13 +3299,13 @@ function openDrawer(id, silent) {
       <div class="kv">
         <div><div class="k">Quantity</div><div class="v">${n1(o.mt)} MT</div></div>
         <div><div class="k">Capacity</div><div class="v">${n1(o.kwp)} kWp</div></div>
-        <div><div class="k">Structure</div><div class="v">${esc(o.structure_type || '—')}</div></div>
+        <div><div class="k">Structure</div><div class="v">${esc(o.structure_type || '-')}</div></div>
         <div><div class="k">PO date</div><div class="v">${fmt(o.po_date)}</div></div>
         <div><div class="k">Confirmed</div><div class="v">${fmt(o.conf_date)}</div></div>
         <div><div class="k">Customer due</div><div class="v">${fmt(o.due_date)}</div></div>
         <div><div class="k">Forecast dispatch</div><div class="v">${fmt(o.live.forecastDispatch)}</div></div>
         <div><div class="k">Dispatched</div><div class="v">${n1(o.live.dispatchedMt)} / ${n1(o.mt)} MT</div></div>
-        <div><div class="k">Priority</div><div class="v">${esc(o.priority || '—')}</div></div>
+        <div><div class="k">Priority</div><div class="v">${esc(o.priority || '-')}</div></div>
         ${(() => {
           const v = orderValue(o);
           return v.rate === null
@@ -3355,16 +3355,16 @@ function openDrawer(id, silent) {
       </div>
       ${disp.length ? `<div class="disp-list">${disp.map((x) => `
         <div class="disp-row">
-          <span class="disp-batch mono">${esc(x.batch || '—')}</span>
+          <span class="disp-batch mono">${esc(x.batch || '-')}</span>
           <span class="disp-main">
             <b>${n1(x.qty)} MT</b>
             <small>${x.adate ? fmt(x.adate) : 'not dispatched yet'}${x.vehicle ? ' · ' + esc(x.vehicle) : ''}${x.transporter ? ' · ' + esc(x.transporter) : ''}</small>
             ${dispPapers(x)}
           </span>
           <a class="btn ghost small kit-link" href="#/report/invoice/${encodeURIComponent(x.id)}"
-            title="${x.invoice ? 'Invoice ' + esc(x.invoice) : 'Invoice sheet — no number yet'}">${icon('file')}<span>${x.invoice ? 'Invoice' : 'Challan'}</span></a>
+            title="${x.invoice ? 'Invoice ' + esc(x.invoice) : 'Invoice sheet - no number yet'}">${icon('file')}<span>${x.invoice ? 'Invoice' : 'Challan'}</span></a>
           <a class="btn ghost small kit-link" href="#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(x.id)}"
-            title="Dispatch note, packing list and signatures — printable">${icon('box')}<span>Kit</span></a>
+            title="Dispatch note, packing list and signatures - printable">${icon('box')}<span>Kit</span></a>
           ${cap('delete') ? `<button class="icon-btn" data-act="del-dispatch" data-id="${esc(x.id)}" title="Delete this dispatch">×</button>` : ''}
         </div>`).join('')}</div>`
         : `<div class="empty" style="padding:22px 12px 18px">
@@ -3388,7 +3388,7 @@ function openDrawer(id, silent) {
   refreshBlocks(html);
   requestAnimationFrame(() => host.classList.add('open'));
   // The backdrop is replaced whenever anything above it changes, which takes
-  // its listener with it — rebind every time rather than once.
+  // its listener with it - rebind every time rather than once.
   $$('[data-drawer-close]', host).forEach((el) => {
     el.onclick = el.onclick || closeDrawer;
   });
@@ -3573,7 +3573,7 @@ function stageHeadHtml() {
 }
 
 /**
- * Who works this step — a picker drawn by us rather than a native <select>.
+ * Who works this step - a picker drawn by us rather than a native <select>.
  *
  * The native menu cannot be rounded, cannot show an avatar and drops a grey
  * system list over a dark panel, so the closed control and the list are both
@@ -3628,13 +3628,13 @@ function stageRowHtml(o, m, plan) {
   const canDo = !!allowed && (!asg.sub || mine || full);
   const current = !actual && o.live.stageNo === m.no;
   // Steps are numbered by where they sit in the pipeline, 1..8, so a number
-  // never repeats — the plan model gave two steps the same one.
+  // never repeats - the plan model gave two steps the same one.
   const seq = (S.d.meta.stages.findIndex((s) => s.key === m.key) + 1) || m.no;
 
-  const planCell = `<span class="date-chip">${icon('calendar')}<span class="date-txt">${esc(planned ? fmt(planned) : '—')}</span></span>`;
+  const planCell = `<span class="date-chip">${icon('calendar')}<span class="date-txt">${esc(planned ? fmt(planned) : '-')}</span></span>`;
   const doneCell = actual
     ? `<span class="date-chip ok">${icon('check')}<span class="date-txt">${esc(fmt(actual))}</span></span>`
-    : '<span class="date-none">—</span>';
+    : '<span class="date-none">-</span>';
 
   // On a finished step the name that matters is the one who signed it off; on an
   // open one it is the person it is sitting with.
@@ -3648,10 +3648,10 @@ function stageRowHtml(o, m, plan) {
   const actCell = actual
     ? allowed
       ? `<button type="button" class="stage-btn" data-act="stage-clear" data-id="${esc(o.id)}" data-stage="${m.key}">Undo</button>`
-      : '<span class="date-none">—</span>'
+      : '<span class="date-none">-</span>'
     : canDo
       ? `<button type="button" class="stage-btn ok" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}">${icon('check')}Mark done</button>`
-      : `<span class="date-none" title="${esc(asg.name ? asg.name + ' marks this one' : m.dept + ' team')}">—</span>`;
+      : `<span class="date-none" title="${esc(asg.name ? asg.name + ' marks this one' : m.dept + ' team')}">-</span>`;
 
   return `<div class="stage-row ${actual ? 'done' : ''} ${current ? 'current' : ''}">
     <div class="stage-cell">
@@ -3670,7 +3670,7 @@ function stageRowHtml(o, m, plan) {
 }
 
 /**
- * "kaunsa kaam kitne din mein" — how long this particular step has left.
+ * "kaunsa kaam kitne din mein" - how long this particular step has left.
  * Silent for a finished step, and silent when there is no planned date to
  * measure against, because a made-up number is worse than no number.
  */
@@ -3692,8 +3692,8 @@ function stageCountdown(o, key) {
  * How tall a picker's list may be without leaving the card it lives in.
  *
  * Nine departments under a button near the bottom of a card used to run straight
- * past the card's edge and off the screen, with the last row — "+ Custom
- * department…" — out of reach. The list now stops at the card, stops at the
+ * past the card's edge and off the screen, with the last row - "+ Custom
+ * department…" - out of reach. The list now stops at the card, stops at the
  * window if the card runs past it, and scrolls inside itself instead. A long list
  * of members is a scroll, never a menu hanging over the page.
  */
@@ -3770,7 +3770,7 @@ function viewDispatch() {
           <span><b>${n1(mt)}</b> MT</span>
           <span><b>${pending}</b> pending</span>
         </div>
-        <a class="btn ghost small" href="#/report/dispatch" title="A4 lorry register — print or save as PDF">Report</a>
+        <a class="btn ghost small" href="#/report/dispatch" title="A4 lorry register - print or save as PDF">Report</a>
         <button class="btn ghost small" data-act="export">Export CSV</button>
         <button class="btn ghost small" data-act="import-dispatches" ${cap('disp') ? '' : 'disabled'}
           title="Import invoices and lorry rows from a CSV">Import</button>
@@ -3789,19 +3789,19 @@ function viewDispatch() {
             return `<tr>
               <td><span class="mono">${esc(r.id)}</span>${r.batch ? `<small class="sub-line">${esc(r.batch)}</small>` : ''}</td>
               <td><span class="mono" style="color:var(--accent)">${esc(r.order_id)}</span></td>
-              <td>${esc(o ? o.customer : '—')}</td>
+              <td>${esc(o ? o.customer : '-')}</td>
               <td class="num">${n1(r.qty)}</td>
               <td>${fmt(r.pdate)}</td>
               <td>${r.adate ? fmt(r.adate) : '<span class="badge amber">pending</span>'}</td>
-              <td>${esc(r.vehicle || '—')}</td>
-              <td>${esc(r.transporter || '—')}</td>
+              <td>${esc(r.vehicle || '-')}</td>
+              <td>${esc(r.transporter || '-')}</td>
               <td>${r.invoice
                 ? `<a class="mono inv-link" href="#/report/invoice/${encodeURIComponent(r.id)}"
-                     title="Invoice for this lorry — print or save as PDF">${esc(r.invoice)}</a>`
+                     title="Invoice for this lorry - print or save as PDF">${esc(r.invoice)}</a>`
                 : `<a class="inv-link grey" href="#/report/invoice/${encodeURIComponent(r.id)}"
-                     title="No invoice number yet — open the sheet">challan</a>`}</td>
-              <td>${esc(r.eway || '—')}</td>
-              <td>${esc(r.lr || '—')}</td>
+                     title="No invoice number yet - open the sheet">challan</a>`}</td>
+              <td>${esc(r.eway || '-')}</td>
+              <td>${esc(r.lr || '-')}</td>
               <td class="num">${cap('delete') ? `<button class="icon-btn" data-act="del-dispatch" data-id="${esc(r.id)}" title="Delete">×</button>` : ''}</td>
             </tr>`;
           }).join('') : `<tr><td colspan="12" class="empty">No dispatch entries yet.</td></tr>`}
@@ -3844,7 +3844,7 @@ function viewCapacity() {
             const pct = clampPct(w.utilisation * 100);
             const cls = w.status === 'OVERLOADED' ? 'red' : w.status === 'HIGH' ? 'amber' : '';
             return `<tr>
-              <td>${fmt(w.start)} – ${fmt(w.end)}</td>
+              <td>${fmt(w.start)} - ${fmt(w.end)}</td>
               <td class="num">${w.workingDays}</td>
               <td class="num">${n1(w.capacityMt)}</td>
               <td class="num">${n1(w.loadMt)}</td>
@@ -3879,7 +3879,7 @@ function viewUsers() {
   const activeCount = users.filter((u) => u.active).length;
   // Two switches hold one mailbox: the person's own `mail_off` column and the
   // admin's list in the settings JSON. This page has to show both, because a
-  // single "mail off" badge could not say whose decision it was — and an admin
+  // single "mail off" badge could not say whose decision it was - and an admin
   // reading it had no way to act on the one they own.
   const notify = (S.d.settings && S.d.settings.notify) || {};
   const muteSet = new Set((notify.mailMute || []).map(String));
@@ -3901,7 +3901,7 @@ function viewUsers() {
     ${avatarOf(r.sub, r.name, r.email, 'team-ava')}
     <div class="req-main">
       <b>${esc(r.name || r.email || 'User')}</b>
-      <span>${esc(reqAsk(r))}${r.note ? ' — ' + esc(r.note) : ''}</span>
+      <span>${esc(reqAsk(r))}${r.note ? ' - ' + esc(r.note) : ''}</span>
       <em>${esc(String(r.created_at).slice(0, 16).replace('T', ' '))}</em>
     </div>
     ${withActions
@@ -3966,7 +3966,7 @@ function viewUsers() {
                 <span><span class="cust">${esc(r.name)}</span><small class="sub-line">${esc(roleLabel(r.role))}</small></span>
               </div>
             </td>
-            <td>${esc(r.dept || '—')}</td>
+            <td>${esc(r.dept || '-')}</td>
             <td class="num">${r.open}</td>
             <td class="num">${r.late ? `<span class="badge amber">${r.late}</span>` : '0'}</td>
             <td class="num">${r.done}</td>
@@ -4024,7 +4024,7 @@ function viewUsers() {
               </td>
               <td>
                 <select class="role-input" data-user-dept="${esc(u.sub)}" data-current="${esc(u.dept || '')}" ${canManage ? '' : 'disabled'}>
-                  <option value="">— none —</option>
+                  <option value="">- none -</option>
                   ${[...new Set([...depts, ...(u.dept ? [u.dept] : [])])].map((d) => opt(d, d, u.dept)).join('')}
                   <option value="__custom__">+ Custom department…</option>
                 </select>
@@ -4042,7 +4042,7 @@ function viewUsers() {
                        <button class="btn ghost small" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Change password</button>
                        <button class="btn small ${u.active ? 'ghost' : 'danger'}" data-act="toggle-user" data-id="${esc(u.sub)}" data-active="${u.active}">${u.active ? 'Disable' : 'Enable'}</button>
                      </div>`
-                  : '<span class="sub-line">—</span>'}
+                  : '<span class="sub-line">-</span>'}
               </td>
             </tr>`;
           }).join('')}
@@ -4084,7 +4084,7 @@ async function loadSessions() {
  * The socket already pushes this list on every connect, close and heartbeat, so
  * this call is the backstop rather than the source: a tab whose upgrade was
  * eaten by a proxy, a laptop that just woke, and the Refresh button all need an
- * answer that does not wait 30 seconds for a frame. Failure is not an error —
+ * answer that does not wait 30 seconds for a frame. Failure is not an error -
  * an empty list is honest, and the socket keeps working on its own.
  */
 async function loadPresence() {
@@ -4121,7 +4121,7 @@ function screenLabel(view) {
  *
  * The socket's own list wins over the fetched one when it is non-empty: it is
  * the newer of the two, because every heartbeat lands there. Two tabs of one
- * account collapse to one row — the server already dedupes them, and this does
+ * account collapse to one row - the server already dedupes them, and this does
  * it again so a reconnect frame cannot briefly show a person twice.
  */
 function liveNow() {
@@ -4154,7 +4154,7 @@ function liveNowRows() {
     const where = screenLabel(p.view);
     const open = p.orderId ? ` · ${esc(String(p.orderId))}` : '';
     const at = Number(p.at) || Date.now();
-    // When their session started, if the devices list is loaded — "live 2h 14m"
+    // When their session started, if the devices list is loaded - "live 2h 14m"
     // answers "since when", which the heartbeat time alone never does.
     const session = ((S.sessions && S.sessions.rows) || []).find((r) => String(r.sub) === String(p.sub));
     const since = session ? ` · live ${spanWord(session.minutes)}` : '';
@@ -4188,9 +4188,9 @@ function paintLiveNow() {
 }
 
 function relTime(iso) {
-  if (!iso) return '—';
+  if (!iso) return '-';
   const ms = Date.now() - Date.parse(iso);
-  if (!Number.isFinite(ms)) return '—';
+  if (!Number.isFinite(ms)) return '-';
   const m = Math.round(ms / 60000);
   if (m < 1) return 'just now';
   if (m < 60) return `${m}m ago`;
@@ -4267,8 +4267,8 @@ function viewSessions() {
                 <div><span class="cust">${esc(r.device)}</span>${r.current ? '<small class="sub-line" style="color:var(--green,#4ade80)">this device</small>' : ''}</div>
               </div>
             </td>
-            ${isAdmin ? `<td><span class="cust">${esc((r.user && (r.user.name || r.user.email)) || '—')}</span>${r.user ? `<small class="sub-line">${esc(r.user.email || '')}</small>` : ''}</td>` : ''}
-            <td class="mono" style="font-size:11.5px">${esc(r.ip || '—')}</td>
+            ${isAdmin ? `<td><span class="cust">${esc((r.user && (r.user.name || r.user.email)) || '-')}</span>${r.user ? `<small class="sub-line">${esc(r.user.email || '')}</small>` : ''}</td>` : ''}
+            <td class="mono" style="font-size:11.5px">${esc(r.ip || '-')}</td>
             <td>
               <span>${esc(stampLong(r.created_at))}</span>
               <small class="sub-line">live ${esc(spanWord(r.minutes))}${r.current ? ' · this tab' : ''}</small>
@@ -4285,7 +4285,7 @@ function viewSessions() {
     </div>
     <div style="padding:13px 18px;border-top:1px solid var(--line);background:var(--surface-2)">
       <p class="sub-line" style="margin:0">
-        If you see a device you do not recognise, sign it out and change your password — changing it signs out every other device automatically.
+        If you see a device you do not recognise, sign it out and change your password - changing it signs out every other device automatically.
       </p>
     </div>
   </div>`;
@@ -4297,7 +4297,7 @@ function viewSessions() {
  * what they changed last.
  *
  * A name in the list answers "who is here"; this answers "what are they doing"
- * — which is the question an owner actually has when two people are editing the
+ * - which is the question an owner actually has when two people are editing the
  * same order. The change log is read through /api/activity, the same endpoint
  * and the same permission as the Activity screen, so a person who may not read
  * the audit trail is told that instead of being shown a guess.
@@ -4317,13 +4317,13 @@ async function livePersonModal(sub) {
   }
 
   const row = (k, v, muted) => `<div class="prof-row"><span>${esc(k)}</span><b${muted ? ' class="muted"' : ''}>${v}</b></div>`;
-  const beat = online ? relTime(new Date(Number(online.at) || Date.now()).toISOString()) : '—';
+  const beat = online ? relTime(new Date(Number(online.at) || Date.now()).toISOString()) : '-';
   const devRows = devices.length
     ? devices.map((d) => `<div class="live-dev">
         <span class="dev-ico">${icon(/phone|android|ios/i.test(d.device) ? 'phone' : 'monitor')}</span>
         <span class="live-dev-main">
           <b>${esc(d.device)}</b>
-          <small>${esc(d.ip || '—')}${
+          <small>${esc(d.ip || '-')}${
             // touchSession only writes once an hour, so the honest wording is
             // "around": a minute-precise claim here would be a lie most of the
             // time.
@@ -4420,7 +4420,7 @@ function viewCustomers() {
 
   ${(C.missing || []).length ? `<div class="note" style="margin-top:14px">
     <strong>${C.missing.length} customer name${C.missing.length === 1 ? '' : 's'} from the order book are not in the master yet.</strong>
-    They are already on orders — adding them here just lets you keep contacts, GSTIN and history in one place.
+    They are already on orders - adding them here just lets you keep contacts, GSTIN and history in one place.
     <div style="flex:1"></div>
     <button class="btn primary small" data-act="customers-backfill">Add all ${C.missing.length} in one click</button>
   </div>` : ''}
@@ -4445,12 +4445,12 @@ function viewCustomers() {
         <tbody>
           ${rows.length ? rows.map((c) => `<tr class="${c.active ? '' : 'muted'}">
             <td><span class="cust">${esc(c.name)}</span>${c.active ? '' : '<small class="sub-line">inactive</small>'}</td>
-            <td>${esc(c.contact || '—')}${c.phone ? `<small class="sub-line">${esc(c.phone)}</small>` : ''}</td>
-            <td>${esc([c.city, c.state].filter(Boolean).join(', ') || '—')}</td>
-            <td class="mono" style="font-size:11.5px">${esc(c.gstin || '—')}</td>
+            <td>${esc(c.contact || '-')}${c.phone ? `<small class="sub-line">${esc(c.phone)}</small>` : ''}</td>
+            <td>${esc([c.city, c.state].filter(Boolean).join(', ') || '-')}</td>
+            <td class="mono" style="font-size:11.5px">${esc(c.gstin || '-')}</td>
             <td class="num">${c.orders || 0}${c.open_orders ? `<small class="sub-line">${c.open_orders} open</small>` : ''}</td>
             <td class="num">${n1(c.total_mt)}</td>
-            <td>${c.last_order_at ? fmt(String(c.last_order_at).slice(0, 10)) : '—'}</td>
+            <td>${c.last_order_at ? fmt(String(c.last_order_at).slice(0, 10)) : '-'}</td>
             <td class="num inline" style="justify-content:flex-end">
               ${cap('order') || cap('send') ? `<a class="btn ghost small" href="#/statement/${encodeURIComponent(c.id)}"
                 title="Every invoice against this customer, and what is still to invoice">Statement</a>` : ''}
@@ -4580,7 +4580,7 @@ async function loadAnalytics() {
   if (S.view === 'analytics') render();
 }
 
-/** A tiny inline bar chart — no chart library, no build weight. */
+/** A tiny inline bar chart - no chart library, no build weight. */
 function bars(rows, pick, opts = {}) {
   const max = Math.max(1, ...rows.map((r) => Number(pick.value(r)) || 0));
   const fmtv = opts.format || ((v) => n1(v));
@@ -4607,10 +4607,10 @@ function viewAnalytics() {
 
   return `
   <div class="grid cols-4">
-    ${kpiTile('On-time delivery', del.otif === null ? '—' : del.otif + '%', del.decided ? `${del.onTime} of ${del.decided} closed orders` : 'no closed orders yet', del.otif === null ? 'blue' : del.otif >= 90 ? 'green' : del.otif >= 75 ? 'amber' : 'red')}
-    ${kpiTile('Lead time', del.leadTime === null ? '—' : del.leadTime + ' d', 'confirmation to dispatch', 'accent')}
-    ${kpiTile('Book to ship', del.monthsOfBook === null ? '—' : del.monthsOfBook + ' mo', 'open MT at recent throughput', 'blue')}
-    ${kpiTile('Peak month', n1(peak.mt) + ' MT', peak.label || '—', 'dispatched in the window', 'green')}
+    ${kpiTile('On-time delivery', del.otif === null ? '-' : del.otif + '%', del.decided ? `${del.onTime} of ${del.decided} closed orders` : 'no closed orders yet', del.otif === null ? 'blue' : del.otif >= 90 ? 'green' : del.otif >= 75 ? 'amber' : 'red')}
+    ${kpiTile('Lead time', del.leadTime === null ? '-' : del.leadTime + ' d', 'confirmation to dispatch', 'accent')}
+    ${kpiTile('Book to ship', del.monthsOfBook === null ? '-' : del.monthsOfBook + ' mo', 'open MT at recent throughput', 'blue')}
+    ${kpiTile('Peak month', n1(peak.mt) + ' MT', peak.label || '-', 'dispatched in the window', 'green')}
   </div>
 
   <div class="split-2" style="margin-top:14px">
@@ -4661,18 +4661,18 @@ function viewAnalytics() {
               <td class="num">${c.samples}</td>
               <td class="num"><b>${c.avg} d</b></td>
               <td class="num">${c.worst} d</td>
-              <td class="num">${c.target ? c.target + ' d' : '—'}</td>
+              <td class="num">${c.target ? c.target + ' d' : '-'}</td>
               <td>${!c.target ? '<span class="badge grey">no plan</span>'
                 : over ? `<span class="badge amber">${Math.round((c.avg - c.target) * 10) / 10} d over</span>`
                 : '<span class="badge green">within plan</span>'}</td>
             </tr>`;
-          }).join('') : '<tr><td colspan="7" class="empty">Mark some stages done — the cycle times appear here.</td></tr>'}
+          }).join('') : '<tr><td colspan="7" class="empty">Mark some stages done - the cycle times appear here.</td></tr>'}
         </tbody>
       </table>
     </div>
     <div style="padding:13px 18px;border-top:1px solid var(--line);background:var(--surface-2)">
       <p class="sub-line" style="margin:0">
-        Average is the arithmetic mean of every completed order; the slowest is the worst single case — that is the one to look at when a customer complains.
+        Average is the arithmetic mean of every completed order; the slowest is the worst single case - that is the one to look at when a customer complains.
       </p>
     </div>
   </div>`;
@@ -4680,7 +4680,7 @@ function viewAnalytics() {
 
 /* ── settings ──────────────────────────────────────────────── */
 /**
- * "Email & AI Dispatch" — the card that answers one question: what mail will
+ * "Email & AI Dispatch" - the card that answers one question: what mail will
  * this workspace send, and who will receive it.
  *
  * Every control below is wired to something the Worker actually enforces, and
@@ -4717,7 +4717,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
   // Somebody who switched their own work email off is not a switch on this
   // card: the server refuses to put it back on from here, so a checkbox would
   // be a control that lies. They are named under the list instead, with the one
-  // fact that matters — the decision was theirs.
+  // fact that matters - the decision was theirs.
   const selfOff = (S.d.users || []).filter((u) => u.active && u.mail_off);
   const recipients = (S.d.users || [])
     .filter((u) => u.active && u.email && !u.mail_off)
@@ -4752,12 +4752,12 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
   const routeRows = [
     routeRow('briefing', 'Morning briefing', 'to everyone, every working morning'),
     routeRow('alert', 'Stage alerts', 'when a step is late or due today'),
-    routeRow('admin', 'Admin report', 'the system mail, to the admin — not the owner'),
+    routeRow('admin', 'Admin report', 'the system mail, to the admin - not the owner'),
     routeRow('accounts', 'Accounts mail', 'invoices and challans sent to a customer'),
   ].join('');
 
   // Notices: lines the admin writes once. They ride at the foot of the briefing
-  // on the days chosen, at most one a day — never a second envelope for one
+  // on the days chosen, at most one a day - never a second envelope for one
   // sentence.
   const notices = Array.isArray(nfy.notices) ? nfy.notices : [];
   const noticeRow = (n) => `<div class="mail-notice ${n.on ? '' : 'is-off'}">
@@ -4775,7 +4775,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
     </div>`;
   const noticeRows = notices.length
     ? notices.map(noticeRow).join('')
-    : `<p class="sub-line" style="margin:0 0 4px">Nothing saved yet. Type a line, tick the days it should ride on, then press <b>Add line</b> — it appears at the foot of that morning's briefing, never as a separate mail.</p>`;
+    : `<p class="sub-line" style="margin:0 0 4px">Nothing saved yet. Type a line, tick the days it should ride on, then press <b>Add line</b> - it appears at the foot of that morning's briefing, never as a separate mail.</p>`;
 
   return `
   <div class="card mail-card" style="margin-top:14px">
@@ -4868,7 +4868,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
               <b>Admin Report</b>
-              <p>Sign-ins, access requests, refused mail, late steps and gaps — to the admin, not the owner.</p>
+              <p>Sign-ins, access requests, refused mail, late steps and gaps - to the admin, not the owner.</p>
             </div>
             <span class="pill-time${mailOn && nfy.adminReport ? '' : ' is-off'}">${esc(adminAt)}</span>
           </div>
@@ -4878,7 +4878,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
               <b>Skip people who have nothing to read</b>
-              <p>Nothing of their own and nothing waiting in their department — no mail that morning.</p>
+              <p>Nothing of their own and nothing waiting in their department - no mail that morning.</p>
             </div>
             <span class="pill-time${mailOn ? '' : ' is-off'}">${mailOn && nfy.digestOnlyWithWork !== false ? 'Quiet' : 'Everyone'}</span>
           </label>
@@ -4893,7 +4893,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
               <b>Security &amp; user incidents</b>
-              <p>An account created, a role or password changed, repeated wrong passwords — to the admin, the moment it happens. Never the owner.</p>
+              <p>An account created, a role or password changed, repeated wrong passwords - to the admin, the moment it happens. Never the owner.</p>
             </div>
             <span class="pill-time${mailOn && nfy.adminInstant !== false ? '' : ' is-off'}">Instant</span>
           </div>
@@ -4929,7 +4929,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
         <div>
           <b>Who gets the morning briefing</b>
           <p class="sub-line" style="margin-top:3px">
-            Everyone with an address, by department. A new joiner is added automatically — switch off
+            Everyone with an address, by department. A new joiner is added automatically - switch off
             only the people who should <b>not</b> get mail.
           </p>
         </div>
@@ -4960,7 +4960,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
                 ${people.map((u) => {
                   const off = mute.has(String(u.sub));
                   return `
-                  <label class="mail-person ${off ? 'is-off' : ''}" title="${off ? 'Off — gets no mail at all' : 'On — gets the morning briefing'}">
+                  <label class="mail-person ${off ? 'is-off' : ''}" title="${off ? 'Off - gets no mail at all' : 'On - gets the morning briefing'}">
                     <span class="mail-person-name">
                       ${esc(u.name || u.email)}
                       <span class="mail-person-role">${esc(roleLabel(u.role))}</span>
@@ -4984,7 +4984,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
                <span class="badge amber">Off · they asked</span>
              </div>`).join('')}
              <p class="sub-line" style="margin-top:7px;font-size:11.5px">
-               They switched their own work email off${selfOff.length === 1 ? '' : ''} — only they can switch it back on, from their own card.
+               They switched their own work email off${selfOff.length === 1 ? '' : ''} - only they can switch it back on, from their own card.
              </p>
            </div>`
         : ''}
@@ -4998,7 +4998,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
             <b>Sending addresses</b>
             <p class="sub-line" style="margin-top:3px">
               Four kinds of mail, four senders. The domain of every address here must be verified
-              with the mail provider — Resend refuses the rest, and a refusal is reported here.
+              with the mail provider - Resend refuses the rest, and a refusal is reported here.
             </p>
           </div>
           <span class="pill-time">${esc((routes.briefing || {}).from || 'not set')}</span>
@@ -5019,7 +5019,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
             <b>Notices &amp; light lines</b>
             <p class="sub-line" style="margin-top:3px">
               Up to one line a day, at the foot of the briefing: a reminder, a thank-you, a Friday note.
-              Rides inside a mail people already open — never a separate envelope.
+              Rides inside a mail people already open - never a separate envelope.
             </p>
           </div>
           <span class="pill-status ${notices.some((n) => n.on) ? 'on' : 'off'}">
@@ -5160,7 +5160,7 @@ function toggleDept(dept, on) {
   // Keep the "on / off" look of each row in step with its checkbox, and the
   // badge/counters above in step with the rows.
   refreshMailPeopleCount();
-  if (touched) toast(`${dept}: ${on ? 'all on' : 'all off'} — press Save Settings to keep it`, 'ok');
+  if (touched) toast(`${dept}: ${on ? 'all on' : 'all off'} - press Save Settings to keep it`, 'ok');
 }
 
 /* ── access control, one person at a time ─────────────────────── */
@@ -5168,7 +5168,7 @@ function toggleDept(dept, on) {
 /**
  * The fifteen actions the app itself checks, in the order the floor reads them:
  * what comes in (New order), the stages in order, the paper, then the powers.
- * Delete is last on purpose — everything an admin invents is added under it.
+ * Delete is last on purpose - everything an admin invents is added under it.
  */
 const ACCESS_BASE = [
   ['order', 'New order'], ['sal', 'Sales handover'], ['des', 'Design'], ['apr', 'Drawing'],
@@ -5271,7 +5271,7 @@ function accessPeopleInDept(dept) {
   return (S.d.users || []).filter((p) => p.active !== 0 && String(foldDeptUi(p.dept)).toLowerCase() === want);
 }
 
-/** The role list a department's people follow, unioned — only as a preview. */
+/** The role list a department's people follow, unioned - only as a preview. */
 function accessRolePreview(dept) {
   const access = (S.d.settings && S.d.settings.access) || {};
   const out = new Set();
@@ -5287,7 +5287,7 @@ function accessRolePreview(dept) {
  *
  * A native select could not show "All (Everyone in this department)" without
  * clipping it, and its list was the one thing on this card that looked nothing
- * like the rest of the app — the browser's blue highlight over a page that is
+ * like the rest of the app - the browser's blue highlight over a page that is
  * otherwise ours.
  */
 function accessPickHtml(hook, act, current, options, opts = {}) {
@@ -5319,7 +5319,7 @@ function accessTicked(ui) {
   if (!ui.sub) {
     // "All" edits the department's own rule. With no rule yet, the screen shows
     // what those people can do today (their roles) so nothing looks empty that
-    // is not — saving is what turns the preview into a rule.
+    // is not - saving is what turns the preview into a rule.
     const rules = s.accessDept || {};
     const key = Object.keys(rules).find((d) => foldDeptUi(d).toLowerCase() === String(ui.dept).toLowerCase());
     if (key && Array.isArray(rules[key])) return rules[key].filter((k) => cat.includes(k));
@@ -5328,7 +5328,7 @@ function accessTicked(ui) {
   const own = (s.accessPeople || {})[ui.sub];
   if (Array.isArray(own)) return own.slice();
   const person = (S.d.users || []).find((p) => p.sub === ui.sub);
-  // No list of their own, so they follow their department's rule — take it off
+  // No list of their own, so they follow their department's rule - take it off
   // the screen the same way the server reads it, in the same order: own list,
   // then department, then role. Showing the role here was the lie that made
   // "untick New order for Design" look like it had not worked: the department
@@ -5375,19 +5375,19 @@ function accessCardHtml(canEdit, canPower) {
   const ownList = !!(person && Array.isArray(peopleAccess[person.sub]));
   const ruleKey = Object.keys(deptRules).find((d) => foldDeptUi(d).toLowerCase() === String(ui.dept).toLowerCase());
   const deptRule = ruleKey ? deptRules[ruleKey] : null;
-  // Owner is full by definition, and nobody may edit their own ticks — the one
+  // Owner is full by definition, and nobody may edit their own ticks - the one
   // account you can lock out of the access screen is your own.
   const locked = !canEdit || isMe || (!!person && person.role === 'owner');
   const roleLocked = !canPower && (!!person && (person.role === 'admin' || person.role === 'manager'));
   const customKeys = new Set(((s.accessCustom) || []).map((d) => d.key));
 
-  // Whatever is on screen stays in the list — including a department typed here a
+  // Whatever is on screen stays in the list - including a department typed here a
   // moment ago, which has no account and no rule of its own yet.
   const deptList = accessDepts();
   if (!deptList.some((d) => d.toLowerCase() === String(ui.dept).toLowerCase())) deptList.push(ui.dept);
   const deptOptions = deptList.map((d) => ({ value: d, label: d }));
   // Custom is the last thing in the list, the way it reads in every other
-  // picker here — not a button off to the side.
+  // picker here - not a button off to the side.
   if (canEdit) deptOptions.push({ value: '__custom__', label: '+ Custom department…' });
   const personOptions = [
     { value: '', label: 'All (Everyone in this department)' },
@@ -5400,7 +5400,7 @@ function accessCardHtml(canEdit, canPower) {
         <small class="sub-line">${esc(roleLabel(person.role))} · ${esc(foldDeptUi(person.dept) || 'no department')}${ownList ? ' · own list' : (deptRule ? ' · follows the department' : ' · follows the role')}</small></span></span>`
     : `<span class="access-who"><span class="team-ava">${esc(initials(ui.dept, ''))}</span>
         <span><b>All of ${esc(ui.dept)}</b>
-        <small class="sub-line">${people.length} active ${people.length === 1 ? 'person' : 'people'}${deptRule ? ' · department rule' : ' · no department rule yet — everyone here follows their role'}</small></span></span>`;
+        <small class="sub-line">${people.length} active ${people.length === 1 ? 'person' : 'people'}${deptRule ? ' · department rule' : ' · no department rule yet - everyone here follows their role'}</small></span></span>`;
 
   const ticks = cat.map(([key, label]) => {
     const on = body.includes(key);
@@ -5448,7 +5448,7 @@ function accessCardHtml(canEdit, canPower) {
  * Everything the mail card would save, read straight off its own controls.
  *
  * Both entry points use it: the Save button (which is there for the text fields
- * — sender address, reply-to, send time) and the four switches, which now save
+ * - sender address, reply-to, send time) and the four switches, which now save
  * themselves. A key whose control is not on screen keeps what is stored, because
  * "absent" must never mean "off": that is how a card that edits one thing wipes
  * another.
@@ -5515,8 +5515,8 @@ const MAIL_TOGGLES = [
  *
  * "System Paused" with "Daily Morning Briefing" still lit is the one state this
  * card must never show: an operator reads the lit switch, not the pill. So the
- * master write carries its dependents with it — off takes them all off, on puts
- * them back on — and the small switches still work individually while it is on,
+ * master write carries its dependents with it - off takes them all off, on puts
+ * them back on - and the small switches still work individually while it is on,
  * with one exception in the other direction: turning every kind off turns the
  * system off, because that is what it now is.
  */
@@ -5548,7 +5548,7 @@ function paintMailStatus(on) {
  *
  * Same argument as the master switches: it is a switch, it is three screens away
  * from the Save button, and it looked like it did nothing. The whole list travels
- * with the save — that is what makes "switch on while a colleague switches off"
+ * with the save - that is what makes "switch on while a colleague switches off"
  * order-independent instead of last-save-wins on one entry.
  */
 async function saveMailPerson(sub, on) {
@@ -5572,7 +5572,7 @@ function mailToggleMessage(key, on) {
   if (key === 'digestOnlyWithWork') {
     return on
       ? 'Only people with something to read get the briefing.'
-      : 'Everyone gets the briefing from now on — even with nothing to read.';
+      : 'Everyone gets the briefing from now on - even with nothing to read.';
   }
   if (key === 'email') {
     return on ? 'Mail is on: briefings and alerts will go out.' : 'Mail is off: no briefing and no alert will be sent.';
@@ -5589,7 +5589,7 @@ function mailToggleMessage(key, on) {
  * These four decide whether people get mail at all, and until now they only took
  * effect if the operator found the Save button in the far corner of the card:
  * clicking a switch changed a checkbox, showed nothing, and the next reload put
- * it back. It read as "the toggle is broken" — from the outside that is exactly
+ * it back. It read as "the toggle is broken" - from the outside that is exactly
  * what it was. The local copy is updated before the request, so a reload straight
  * after a click cannot show the old value even if the tab is closed mid-save.
  */
@@ -5611,7 +5611,7 @@ async function saveMailToggle(key, on) {
     paintMailStatus(on);
   } else {
     // A kind switched off while it is the last one on means nothing will ever
-    // be sent — say so by switching the master off too, rather than leaving a
+    // be sent - say so by switching the master off too, rather than leaving a
     // lit switch above an empty section.
     const anyOn = MAIL_CHILDREN.some((child) => !!notify[child]);
     if (notify.email !== anyOn) {
@@ -5629,8 +5629,8 @@ async function saveMailToggle(key, on) {
       cascade === null
         ? mailToggleMessage(key, on)
         : cascade
-          ? 'Mail is on — briefing, alerts and the quiet rule came back with it.'
-          : 'Mail is off — nothing is sent until this is switched back on.',
+          ? 'Mail is on - briefing, alerts and the quiet rule came back with it.'
+          : 'Mail is off - nothing is sent until this is switched back on.',
       quiet ? 'warn' : 'ok',
     );
   } catch (e) {
@@ -5719,17 +5719,17 @@ function mailTodayChip(sub) {
   const r = mailTodayFor(sub);
   if (!r) return '';
   if (r.status === 'sent') return `<span class="mail-sent ok" title="Sent to ${esc(r.to || '')}${r.sent_at ? ' at ' + esc(String(r.sent_at).slice(11, 16)) : ''}">✓ sent</span>`;
-  if (r.status === 'failed') return `<span class="mail-sent bad" title="${esc(r.error || 'The provider refused it')} — hover for the exact error">! failed</span>`;
+  if (r.status === 'failed') return `<span class="mail-sent bad" title="${esc(r.error || 'The provider refused it')} - hover for the exact error">! failed</span>`;
   if (r.status === 'sending') return '<span class="mail-sent" title="A send is in flight right now">… sending</span>';
-  if (r.status === 'quiet') return '<span class="mail-sent quiet" title="Nothing assigned to them and nothing waiting in their department — so no mail today. Turn off “Skip people who have nothing to read” above to mail everyone regardless.">· skipped</span>';
+  if (r.status === 'quiet') return '<span class="mail-sent quiet" title="Nothing assigned to them and nothing waiting in their department - so no mail today. Turn off “Skip people who have nothing to read” above to mail everyone regardless.">· skipped</span>';
   if (r.status === 'muted') return '<span class="mail-sent none" title="Switched off above: gets no mail at all, on any channel.">off</span>';
-  if (r.status === 'self') return '<span class="mail-sent none" title="They switched their own work email off from their settings, and an admin was told. Nothing to do unless you disagree — turn it back on from Access control.">off · their call</span>';
+  if (r.status === 'self') return '<span class="mail-sent none" title="They switched their own work email off from their settings, and an admin was told. Nothing to do unless you disagree - turn it back on from Access control.">off · their call</span>';
   if (r.status === 'pending') return '<span class="mail-sent" title="No mail yet today. The briefing has not run at their hour yet, or the run is still going.">… not sent yet</span>';
   return `<span class="mail-sent">${esc(r.status)}</span>`;
 }
 
 /* ── your own settings ────────────────────────────────────────
-   Everything else in Settings is somebody's job — planning days, the mail
+   Everything else in Settings is somebody's job - planning days, the mail
    server, the backup. This part is not: it is the account you signed in with,
    and it belongs to you whatever your role says. It used to be a grey
    "Signed in as" badge, which is why a person could not fix their own name and
@@ -5738,7 +5738,7 @@ function mailTodayChip(sub) {
 /* ── your own mail switch ──────────────────────────────────────
    The mailbox has two owners: the person who receives the mail, and the admin
    who pays for it. Until now only the second one had a switch, in Settings,
-   under a list of colleagues — which is why somebody who wanted to stop the 9am
+   under a list of colleagues - which is why somebody who wanted to stop the 9am
    briefing had to ask an admin to untick them. This one is theirs.
 
    It is not a silent switch. Turning it off files a request with an admin (it
@@ -5753,7 +5753,7 @@ function myMailState() {
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
   // Two silences, and the card has to tell them apart: the person switched
   // themselves off, or an admin unticked them in Settings. The second one used
-  // to be invisible here — the switch said "on" while nothing arrived.
+  // to be invisible here - the switch said "on" while nothing arrived.
   const muted = (S.d.settings && S.d.settings.notify && S.d.settings.notify.mailMute) || [];
   const adminMuted = muted.some((x) => String(x) === String(me.sub));
   return {
@@ -5779,16 +5779,16 @@ function myMailRow() {
         }</small>`
       : (m.last && m.last.status === 'denied' && m.last.kind === 'mail')
           || (m.last && m.last.status === 'approved' && m.last.kind === 'mail-on')
-        ? `<small class="me-mail-why">An admin switched it back on${m.last.decision_note ? ' — ' + esc(m.last.decision_note) : ''}</small>`
+        ? `<small class="me-mail-why">An admin switched it back on${m.last.decision_note ? ' - ' + esc(m.last.decision_note) : ''}</small>`
         : '';
   const title = m.off
     ? (m.adminMuted ? 'Ask an admin to switch it back on' : 'Turn email back on')
-    : 'Turn email off — an admin is told';
+    : 'Turn email off - an admin is told';
   return `
         <div class="me-mail">
           <div class="me-mail-txt">
             <b>Work email</b>
-            <small>The daily briefing, tasks assigned to you and slip alerts.${m.off ? ' Password-reset codes still arrive — those are security mail.' : ''}</small>
+            <small>The daily briefing, tasks assigned to you and slip alerts.${m.off ? ' Password-reset codes still arrive - those are security mail.' : ''}</small>
             ${tail}
           </div>
           <label class="switch small" title="${title}">
@@ -5803,7 +5803,7 @@ function myMailRow() {
  *
  * It used to sit on the account card, between the avatar and the buttons, where
  * it read as a profile field. It is not one: it is a delivery preference, and
- * delivery lives in Settings — beside the switches for everyone else.
+ * delivery lives in Settings - beside the switches for everyone else.
  */
 function mailPrefCard() {
   return `<div class="card tight"><div class="card-head">
@@ -5818,16 +5818,16 @@ function mailPrefCard() {
  * A switch that silently stops the 6am slip alert is a switch somebody flips by
  * accident on a Friday and blames on the system on Monday. The dialog says what
  * stops, what does not, and asks for the one line that saves the admin a phone
- * call — and it is the same request that shows up on the other side.
+ * call - and it is the same request that shows up on the other side.
  */
 function mailOffModal() {
   modal({
     title: 'Stop getting work email?',
     sub: 'An admin is told, so this is not silent. You can switch it back on here whenever you like.',
-    body: `<label class="field"><span>Why? (optional — the admin sees this)</span>
+    body: `<label class="field"><span>Why? (optional - the admin sees this)</span>
         <textarea name="note" rows="2" maxlength="300" placeholder="e.g. I work off the dashboard, the mailbox fills up"></textarea></label>
       <p class="sub-line">What stops: the daily briefing, tasks assigned to you, slip and escalation alerts.
-      What still arrives: a password-reset code if you ask for one — that is security mail, not work mail.
+      What still arrives: a password-reset code if you ask for one - that is security mail, not work mail.
       If you lose your password with mail off, ask an admin to reset it.</p>`,
     submit: 'Turn email off',
     async onSubmit(data) {
@@ -5845,7 +5845,7 @@ async function saveMyMail(on, note) {
   apply(res);
   saveCache();
   render();
-  if (!on) toast('Work email off — an admin has been told.', 'warn');
+  if (!on) toast('Work email off - an admin has been told.', 'warn');
   else if (wasAdminMuted) toast('Asked an admin to switch it back on.', 'ok');
   else toast('Work email is back on.', 'ok');
 }
@@ -5866,7 +5866,7 @@ function accountCard() {
         </div>
         <div class="me-facts">
           <div><span>Department</span><b>${esc(me.dept || 'not set')}</b></div>
-          <div><span>First signed in</span><b>${me.first_login_at ? esc(stampLong(me.first_login_at)) : '—'}</b></div>
+          <div><span>First signed in</span><b>${me.first_login_at ? esc(stampLong(me.first_login_at)) : '-'}</b></div>
         </div>
         <div class="me-actions">
           <button class="btn small" data-act="edit-profile">Edit profile</button>
@@ -5876,7 +5876,7 @@ function accountCard() {
         </div>
         <p class="sub-line" style="margin-top:12px">${full
           ? 'Full control · roles and departments are set from <a href="#/users">Users &amp; roles</a>.'
-          : 'Your role and department are an admin&rsquo;s call — ask for what you need, and it lands with them.'}</p>
+          : 'Your role and department are an admin&rsquo;s call - ask for what you need, and it lands with them.'}</p>
       </div>`;
 }
 
@@ -5960,7 +5960,7 @@ function sopCard(draft) {
  *
  * This is the page an Editor or a Viewer gets: their own account, what they may
  * ask for, and the SOP. No planning inputs they cannot move, no mail server, no
- * backup button — those used to appear disabled, which reads as "not allowed"
+ * backup button - those used to appear disabled, which reads as "not allowed"
  * on a screen they had no reason to be on.
  */
 function mySettingsPage() {
@@ -5978,8 +5978,8 @@ function mySettingsPage() {
 /**
  * The picture, shrunk in the browser.
  *
- * A phone photo is 3–8 MB; the account row is not the place for one. This crops
- * it square around the middle, draws it at 176×176 and encodes JPEG — about
+ * A phone photo is 3-8 MB; the account row is not the place for one. This crops
+ * it square around the middle, draws it at 176×176 and encodes JPEG - about
  * 12 KB, which is a tenth of what the server will accept. The crop is centred
  * because a face is usually in the middle of the frame, and no crop at all would
  * squash it.
@@ -5990,7 +5990,7 @@ function mySettingsPage() {
 function shrinkPhoto(file) {
   return new Promise((resolve, reject) => {
     if (!file || !/^image\//.test(String(file.type || ''))) {
-      reject(new Error('Pick a picture — JPG, PNG or WebP'));
+      reject(new Error('Pick a picture - JPG, PNG or WebP'));
       return;
     }
     if (file.size > 12_000_000) {
@@ -6007,7 +6007,7 @@ function shrinkPhoto(file) {
         canvas.width = size;
         canvas.height = size;
         const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('This browser cannot resize a picture — try another one');
+        if (!ctx) throw new Error('This browser cannot resize a picture - try another one');
         const side = Math.min(img.width || size, img.height || size);
         ctx.drawImage(
           img,
@@ -6032,7 +6032,7 @@ function shrinkPhoto(file) {
  * Settings → Edit profile is the card's pencil.
  *
  * It used to be a smaller form that only knew a name, a number and a photo,
- * while the card's pencil knew the links as well — two editors for one profile,
+ * while the card's pencil knew the links as well - two editors for one profile,
  * and whichever you opened decided which fields you could fix. There is one now.
  */
 function profileModal() {
@@ -6060,7 +6060,7 @@ function myPasswordModal() {
         <input name="confirm" type="password" autocomplete="new-password" required minlength="8" />
       </label>
     </div>
-    <p class="sub-line" style="margin-top:10px">A saved password cannot be read back — it is stored as a hash, not as text. If you have forgotten this one, ask an admin to reset it.</p>`,
+    <p class="sub-line" style="margin-top:10px">A saved password cannot be read back - it is stored as a hash, not as text. If you have forgotten this one, ask an admin to reset it.</p>`,
     submit: 'Change password',
     async onSubmit(data) {
       const next = String(data.next || '');
@@ -6079,7 +6079,7 @@ function myPasswordModal() {
  *
  * Timestamps are stored as UTC ISO strings. The card shows them in the
  * viewer's own clock, because "when did they last sign in" is a question about
- * a moment, not about a string — and a person reading it compares it with the
+ * a moment, not about a string - and a person reading it compares it with the
  * clock on their own wall.
  */
 function stampLong(v) {
@@ -6104,7 +6104,7 @@ function clockOf(v) {
   return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
 }
 
-/** "2h 14m" — how long something has been open. */
+/** "2h 14m" - how long something has been open. */
 function spanWord(mins) {
   const m = Math.max(0, Math.round(Number(mins) || 0));
   if (m < 1) return 'under a minute';
@@ -6115,7 +6115,7 @@ function spanWord(mins) {
 /**
  * Links to a person, built from what the card knows.
  *
- * A handle and a full link both work, for every network — not just Teams. The
+ * A handle and a full link both work, for every network - not just Teams. The
  * old version concatenated blindly, so pasting `https://instagram.com/amol` into
  * the field produced `instagram.com/https://instagram.com/amol`, which is a link
  * that only looks like one.
@@ -6129,7 +6129,7 @@ function personLinks(u) {
       title="WhatsApp ${esc(u.phone)}" aria-label="WhatsApp ${esc(u.name || '')}">${icon('whatsapp')}</a>`);
   }
   if (u.instagram) {
-    // `@handle`, `handle` or a full profile link — all three end up at the same
+    // `@handle`, `handle` or a full profile link - all three end up at the same
     // place, and the title says which one was stored so a wrong profile is easy
     // to spot.
     const raw = String(u.instagram).trim();
@@ -6166,7 +6166,7 @@ function personLinks(u) {
  *
  * The card has to answer "who is this, and how do I reach them?" without a
  * scroll: a dialog that runs past the bottom of the screen hides exactly the
- * thing people opened it for — the buttons. So the sign-in fact lives in the
+ * thing people opened it for - the buttons. So the sign-in fact lives in the
  * header rather than as another row, every fact is one strip of the same
  * height, and the actions are a single line under a hairline.
  *
@@ -6181,7 +6181,7 @@ function personCardModal(u) {
   const canEdit = canManage || isMe;
   // One labelled strip per fact, in the order the card was asked for: reach them
   // (email, number), place them (department, then the role inside it), and when
-  // they first signed in. A job title used to sit between department and role —
+  // they first signed in. A job title used to sit between department and role -
   // a third answer to "what do they do", usually blank, so it is gone.
   const row = (label, value, muted) =>
     `<div class="prof-row"><span>${esc(label)}</span><b${muted ? ' class="muted"' : ''}>${value}</b></div>`;
@@ -6193,12 +6193,12 @@ function personCardModal(u) {
     row('Role', roleCell, false),
     row('First sign-in', u.first_login_at ? esc(stampLong(u.first_login_at)) : 'never', !u.first_login_at),
   ];
-  // Department first, then role — the order the card reads in.
+  // Department first, then role - the order the card reads in.
   const meta = [u.dept, roleLabel(u.role), u.active ? '' : 'Disabled'].filter(Boolean).join(' · ');
   const lastSeen = u.last_login_at ? esc(stampLong(u.last_login_at)) : 'never';
   // The heart is a shape, not a paragraph: filled when it is on, an outline when
   // it is not, and the number beside it is the whole count. Nothing flies out of
-  // it — the click already answered, instantly, in the button itself.
+  // it - the click already answered, instantly, in the button itself.
   const heart = `<svg class="heart-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.1 20.6c-.3 0-.6-.1-.8-.3C7.9 17.4 2 13.3 2 8.6 2 5.5 4.4 3 7.4 3c1.9 0 3.6 1 4.7 2.6C13 4 14.7 3 16.6 3 19.6 3 22 5.5 22 8.6c0 4.7-5.9 8.8-9.3 11.7-.2.2-.5.3-.6.3z"/></svg>`;
   const body = `
     <div class="prof2">
@@ -6262,7 +6262,7 @@ async function wirePersonLikes(sub) {
     if (btn.dataset.dirty === '1') return;
     const n = Number(r.likes) || 0;
     // The number the click starts from. Without it a click has to wait for the
-    // server before it can show anything — which is the lag being fixed.
+    // server before it can show anything - which is the lag being fixed.
     btn.dataset.likes = String(n);
     setLikeCount(count, n);
     btn.classList.toggle('on', !!r.liked);
@@ -6274,7 +6274,7 @@ async function wirePersonLikes(sub) {
  * The one bit of motion a like gets: the heart itself, once.
  *
  * It used to throw seven ❤ characters out of the button. It looked like a phone
- * chat, not like a plant's CRM — and the animation was the thing standing
+ * chat, not like a plant's CRM - and the animation was the thing standing
  * between the click and the number. The class is removed by the animation's own
  * `animationend`, so a second click restarts it instead of stacking timers.
  */
@@ -6291,7 +6291,7 @@ function popHeart(el) {
  * They were removed because they stood between the click and the number, and
  * that is still the rule this follows: the like, the count and the heart's own
  * state all happen first, synchronously. These are six spans with a CSS
- * animation and no timers of their own — one frame later, and they are gone.
+ * animation and no timers of their own - one frame later, and they are gone.
  * Nothing here can delay the number; if the browser is busy, the hearts are the
  * thing that gets dropped, which is the right way round.
  */
@@ -6325,8 +6325,8 @@ function burstHearts(el) {
  * The form behind the pencil, and behind Settings → Edit profile.
  *
  * One dialog, two audiences: you editing yourself, or an admin editing somebody
- * else. Everything that is *about the person* lives here — face, name, number
- * and the three links — and everything that is about their *powers*
+ * else. Everything that is *about the person* lives here - face, name, number
+ * and the three links - and everything that is about their *powers*
  * (role, department, password) stays out, because those belong to Users & roles
  * and to the password check there.
  *
@@ -6349,7 +6349,7 @@ function editPersonModal(u) {
         <div class="photo-acts">
           <button type="button" class="btn small" data-act="pick-photo">${u.photo_at ? 'Change photo' : 'Add a photo'}</button>
           <button type="button" class="btn ghost small" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove</button>
-          <small class="sub-line">Square is best — it is shrunk to 176×176 in this browser.</small>
+          <small class="sub-line">Square is best - it is shrunk to 176×176 in this browser.</small>
         </div>
         <input type="file" id="photoInput" data-photo-input accept="image/png,image/jpeg,image/webp" hidden />
       </div>`
@@ -6377,13 +6377,13 @@ function editPersonModal(u) {
           <input name="linkedin" value="${esc(u.linkedin || '')}" maxlength="200" placeholder="in/handle or a profile link" /></label>
         <label class="field"><span>Microsoft Teams</span>
           <input name="teams" value="${esc(u.teams || '')}" maxlength="200" placeholder="Work email, handle, or chat link" /></label>
-        <label class="field"><span>Your own link — label</span>
+        <label class="field"><span>Your own link - label</span>
           <input name="custom_label" value="${esc(u.custom_label || '')}" maxlength="40" placeholder="Portfolio, drawing folder, shop page" /></label>
         <label class="field"><span>…and where it goes</span>
           <input name="custom_url" value="${esc(u.custom_url || '')}" maxlength="300" placeholder="arssolartech.in/portfolio" /></label>
       </div>
       <p class="sub-line" style="margin-top:10px">
-        A handle or a full link both work — the card builds the right link itself.
+        A handle or a full link both work - the card builds the right link itself.
         ${canManage && !isMe ? 'Role and department are set in <a href="#/users">Users &amp; roles</a>.' : 'Role and department are an admin&rsquo;s call.'}
       </p>`,
     submit: 'Save profile',
@@ -6419,13 +6419,13 @@ function editPersonModal(u) {
 
 /** A department contact: no login, but still somebody the plant calls. */
 /**
- * A department contact — somebody on the floor with no login of their own.
+ * A department contact - somebody on the floor with no login of their own.
  *
  * Same card as an account holder, deliberately: a person is a person whether or
  * not they have an account, and two different-looking cards for the same
  * question ("who is this and how do I reach them?") is the kind of inconsistency
  * that makes an app feel older than it is. What a contact does not get is the
- * things it cannot have — no heart to like, no sign-in times, no password, no
+ * things it cannot have - no heart to like, no sign-in times, no password, no
  * delete. Each one of those is absent because there is nothing behind it.
  */
 function departmentContactModal(p) {
@@ -6451,7 +6451,7 @@ function departmentContactModal(p) {
           <span class="prof2-ava">${avatarFor(who, 'avatar')}</span>
           <div class="prof2-id">
             <div class="prof2-meta">${esc([p.dept, 'Contact · no login'].filter(Boolean).join(' · '))}</div>
-            <div class="prof2-last"><i></i>No account — reached by phone or mail</div>
+            <div class="prof2-last"><i></i>No account - reached by phone or mail</div>
           </div>
         </div>
         ${links.length ? `<div class="prof-links">${links.join('')}</div>` : ''}
@@ -6464,19 +6464,19 @@ function departmentContactModal(p) {
 }
 
 /**
- * The team — as people you can open.
+ * The team - as people you can open.
  *
  * This card used to be one row per department with a stack of faces: it answered
  * "how many in Design?" and nothing else. The names were not there to read, and
- * a face could not be clicked. It is now one tile per person — name, role and
- * department, with an eye that opens their card — and the department counts sit
+ * a face could not be clicked. It is now one tile per person - name, role and
+ * department, with an eye that opens their card - and the department counts sit
  * underneath as chips, small enough to scan but not the point of the card.
  */
 /**
- * The team — grouped the way the plant is: one block per department.
+ * The team - grouped the way the plant is: one block per department.
  *
  * A single grid of everybody answered "who works here?" but not "who is in
- * Design?" — the question that actually gets asked, because that is the
+ * Design?" - the question that actually gets asked, because that is the
  * department you walk to with a drawing. So the tiles are grouped under their
  * department, with the count beside the name, and the departments that have
  * nobody are named once underneath instead of being drawn as empty boxes.
@@ -6522,7 +6522,7 @@ function teamSummaryCard(roster) {
     </button>`;
 
   // One list of everyone, then bucketed. `dept` is free text, so the comparison
-  // is case-insensitive: "Design" and "design" are one department — and a
+  // is case-insensitive: "Design" and "design" are one department - and a
   // department the settings list does not know about still gets its own block
   // rather than being swept into a bin nobody reads.
   const buckets = new Map();
@@ -6564,7 +6564,7 @@ function teamSummaryCard(roster) {
                 <span class="team-group-n">${g.tiles.length}</span>
               </div>
               <div class="people-grid">${g.tiles.join('')}</div>
-            </section>`).join('') || '<p class="sub-line" style="padding:4px 18px 10px">Nobody yet — add the first account in Users &amp; roles.</p>'}
+            </section>`).join('') || '<p class="sub-line" style="padding:4px 18px 10px">Nobody yet - add the first account in Users &amp; roles.</p>'}
         </div>
         ${empty.length ? `<p class="team-empty">No one yet: ${empty.map((d) => esc(d)).join(' · ')}</p>` : ''}
         <p class="sub-line" style="margin:12px 18px 16px">
@@ -6578,7 +6578,7 @@ function teamSummaryCard(roster) {
  * Settings → Documents: the letterhead.
  *
  * Everything here is printed on an invoice, so nothing here is guessed. The
- * GSTIN field says out loud what shape it expects — a mistyped one is refused
+ * GSTIN field says out loud what shape it expects - a mistyped one is refused
  * before it reaches a sheet, and the invoice keeps saying "not recorded" until a
  * real one is in place.
  */
@@ -6675,7 +6675,7 @@ function documentsPanel(canEdit) {
 }
 
 /**
- * "Mon–Sat", "Every day", "Sunday only" — the days as a sentence.
+ * "Mon-Sat", "Every day", "Sunday only" - the days as a sentence.
  *
  * Seven pills say which days at a glance; the words are for the question people
  * actually ask out loud ("is that every day?"), and they cost one line.
@@ -6685,8 +6685,8 @@ function noticeDaySummary(days) {
   const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   if (!set.length) return 'no day picked yet';
   if (set.length === 7) return 'every day';
-  if (set.join(',') === '1,2,3,4,5') return 'Mon–Fri';
-  if (set.join(',') === '1,2,3,4,5,6') return 'Mon–Sat';
+  if (set.join(',') === '1,2,3,4,5') return 'Mon-Fri';
+  if (set.join(',') === '1,2,3,4,5,6') return 'Mon-Sat';
   return set.map((d) => names[d]).join(', ');
 }
 
@@ -6694,7 +6694,7 @@ function viewSettings() {
   const s = S.d.settings;
   const canEdit = cap('settings');
   // Access control is the admin-only part of Settings: the Super Admin
-  // department, or any account that may hand out access in the first place —
+  // department, or any account that may hand out access in the first place -
   // the server applies the same rule, which is the only way the card can be
   // trusted. Planning, calendar, teams and alerts stay open to everyone with the
   // Settings power.
@@ -6717,7 +6717,7 @@ function viewSettings() {
 
   // Settings used to be one long page: planning numbers, the calendar, the team,
   // access control, mail, alerts and an outbox, all in one scroll. Most of that is
-  // read once a month, so it is three tabs — and the tab you were on is the tab you
+  // read once a month, so it is three tabs - and the tab you were on is the tab you
   // come back to, because the one you actually use should not need hunting.
   const tab = ['people', 'mail', 'documents'].includes(S.settingsTab) ? S.settingsTab : 'planning';
   const TABS = [
@@ -6788,7 +6788,7 @@ function viewSettings() {
           <button class="btn ghost small" data-act="export">Export orders CSV</button>
           <button class="btn ghost small" data-act="import" ${cap('order') ? '' : 'disabled'}>Import orders</button>
         </div>
-        <p class="sub-line" style="margin-top:10px">The backup is every table in the workspace as a zip — the order book, the notes, the invoices and who did what — with an Excel copy of each list. Passwords and photographs stay on the server. Export before a bulk import: imports always create new orders.</p>
+        <p class="sub-line" style="margin-top:10px">The backup is every table in the workspace as a zip - the order book, the notes, the invoices and who did what - with an Excel copy of each list. Passwords and photographs stay on the server. Export before a bulk import: imports always create new orders.</p>
       </div>` : ''}
   </div>
   ${canAccess ? '' : `<div class="note" style="margin-top:14px">
@@ -6836,7 +6836,7 @@ function viewSettings() {
           ${outbox.length ? outbox.slice(0, 12).map((n) => `<tr>
             <td class="mono">${esc(String(n.at).slice(0, 16).replace('T', ' '))}</td>
             <td>${esc(n.channel)}</td>
-            <td>${esc(n.target || '—')}</td>
+            <td>${esc(n.target || '-')}</td>
             <td>${esc(n.title || '')}<small class="sub-line">${esc(n.body || '')}</small></td>
             <td><span class="badge ${n.status === 'sent' ? 'green' : n.status === 'failed' ? 'red' : 'grey'}" title="${esc(n.error || '')}">${esc(n.status)}</span></td>
           </tr>`).join('') : '<tr><td colspan="5"><div class="empty">No outbox entries yet. Assign a stage or run an escalation.</div></td></tr>'}
@@ -6955,7 +6955,7 @@ function viewActivity() {
  * Remember a drawer's open state as it is used.
  *
  * `toggle` does not bubble, so it is caught on the way down. Nothing is saved to
- * the server: this is the shape of the page, not a setting — the next person who
+ * the server: this is the shape of the page, not a setting - the next person who
  * signs in on this browser starts with the drawers as the page defines them.
  */
 document.addEventListener('input', (ev) => {
@@ -7063,7 +7063,7 @@ function paletteRender() {
              ⌘K were all available and all invisible, so the only exit anyone
              found was pressing Esc on a keyboard they were not using. -->
         <button class="palette-x" type="button" data-act="palette-close"
-                aria-label="Close search" title="Close — Esc">
+                aria-label="Close search" title="Close - Esc">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M6 6l12 12M18 6L6 18"/>
@@ -7123,7 +7123,7 @@ let pendingPasswordResolve = null;
  *
  * Granting Owner or Admin, or marking somebody a department super admin, asks
  * the person doing it for **their own** password. It is sent as `confirm` and
- * verified on the server (see `confirmPromotion` in the Worker) — the check
+ * verified on the server (see `confirmPromotion` in the Worker) - the check
  * cannot live in this file, because this file is served to every browser. The
  * old gate was exactly that: a constant inside the app, compared in the page,
  * with its default password written in the source.
@@ -7150,7 +7150,7 @@ function modal(opts) {
   const host = $('#modal');
   host.classList.add('open');
   // data-modal-close on the backdrop: clicking outside a dialog is the first
-  // thing a pointer user tries, and it did nothing here — leaving Cancel as the
+  // thing a pointer user tries, and it did nothing here - leaving Cancel as the
   // only exit on a form that may be several fields long.
   host.innerHTML = `<div class="modal-backdrop" ${opts.backdropClose === false ? '' : 'data-modal-close'}>
     <form class="${['modal', opts.wide ? 'wide' : '', opts.centerTitle ? 'center-title' : '', opts.profile ? 'profile' : ''].filter(Boolean).join(' ')}" id="modalForm" autocomplete="off">
@@ -7169,7 +7169,7 @@ function modal(opts) {
   wirePwMeters(host);
   // Only a click on the backdrop itself closes. `$$('[data-modal-close]')` would
   // also bind the form's children, because a click inside the form bubbles to
-  // the backdrop — so Save, Cancel and every input would dismiss the dialog.
+  // the backdrop - so Save, Cancel and every input would dismiss the dialog.
   $$('[data-modal-close]', host).forEach((b) => {
     b.addEventListener('click', (ev) => {
       if (ev.target !== b) return;      // a click that landed inside the panel
@@ -7177,7 +7177,7 @@ function modal(opts) {
     });
   });
   // Keyboard: a dialog that opens with focus still on the page behind it is a
-  // dialog a keyboard user has to Tab *into* — and one that lets Tab walk back
+  // dialog a keyboard user has to Tab *into* - and one that lets Tab walk back
   // out into the page behind it is a trap in the other direction. So the first
   // real control takes focus, and Tab cycles inside the panel: the close button,
   // the fields, Cancel and Save, and back to the start.
@@ -7203,7 +7203,7 @@ function modal(opts) {
     const head = list[0];
     const tail = list[list.length - 1];
     // Shift-Tab on the first control wraps to the last, Tab on the last wraps to
-    // the first — the two ends where a browser would otherwise leave the panel.
+    // the first - the two ends where a browser would otherwise leave the panel.
     if (ev.shiftKey && (document.activeElement === head || !form.contains(document.activeElement))) {
       ev.preventDefault();
       tail.focus();
@@ -7309,7 +7309,7 @@ function orderModal(existing) {
     ${field('kWp', 'kwp', o.kwp, 'number', 'step="0.01" min="0"')}
     ${field('Quantity (MT) *', 'mt', o.mt, 'number', 'step="0.001" min="0"')}
     ${field('Rate ₹ per MT', 'rate', o.rate, 'number', 'step="0.01" min="0" placeholder="ex-works"')}
-    ${field('GST %', 'gst', o.gst, 'number', 'step="0.01" min="0" max="50" placeholder="0 – 50"')}
+    ${field('GST %', 'gst', o.gst, 'number', 'step="0.01" min="0" max="50" placeholder="0 - 50"')}
     ${selectField('Priority', 'priority', o.priority || 'Medium', [['High', 'High'], ['Medium', 'Medium'], ['Low', 'Low']])}
     ${field('PO date', 'po_date', o.po_date, 'date')}
     ${field('ERP confirmation date', 'conf_date', o.conf_date, 'date')}
@@ -7363,7 +7363,7 @@ function orderModal(existing) {
 function dispatchModal(orderId) {
   const open = S.d.orders.filter((o) => o.live.rag !== 'CLOSED' || o.status === 'open');
   const body = `<div class="form-grid">
-    ${selectField('Order *', 'order_id', orderId || '', open.map((o) => [o.id, `${o.id} — ${o.customer || ''} (${n1(o.mt)} MT)`]))}
+    ${selectField('Order *', 'order_id', orderId || '', open.map((o) => [o.id, `${o.id} - ${o.customer || ''} (${n1(o.mt)} MT)`]))}
     ${field('Batch / lot', 'batch', '')}
     ${field('Quantity MT *', 'qty', '', 'number', 'step="0.001" min="0"')}
     ${field('Planned date', 'pdate', S.d.today, 'date')}
@@ -7402,7 +7402,7 @@ function roleChoices(current) {
   if (current === 'owner') list.unshift('owner');
   for (const r of S.d.meta.customRoles || []) if (r !== 'owner' && !list.includes(r)) list.push(r);
   // An account that is already the owner does not put Owner back on the menu for
-  // everybody else — that is the whole point of leaving it out above.
+  // everybody else - that is the whole point of leaving it out above.
   for (const u of S.d.users || []) if (u.role && u.role !== 'owner' && !list.includes(u.role)) list.push(u.role);
   if (current && !list.includes(current)) list.push(current);
   return list;
@@ -7434,7 +7434,7 @@ function addUserModal() {
     </label>
     <label class="field"><span>Department</span>
       <select name="dept" data-pick="dept">
-        <option value="">— none —</option>
+        <option value="">- none -</option>
         ${deptChoices().map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
         <option value="__custom__">+ Custom department…</option>
       </select>
@@ -7495,10 +7495,10 @@ function customRoleModal(sub, name, current) {
       </datalist>
     </label>
   </div>
-  <p class="sub-line" style="margin-top:10px">Type any job title — it is saved exactly as written and shown across the app. Access is Editor-level inside the person's department.</p>`;
+  <p class="sub-line" style="margin-top:10px">Type any job title - it is saved exactly as written and shown across the app. Access is Editor-level inside the person's department.</p>`;
 
   modal({
-    title: `Custom role — ${name || 'user'}`,
+    title: `Custom role - ${name || 'user'}`,
     sub: 'Free text. Admin and Viewer keep their own rules.',
     body,
     submit: 'Apply role',
@@ -7521,10 +7521,10 @@ function customDeptModal(sub, name, current) {
       <input name="dept" value="${esc(current)}" autocomplete="off" placeholder="e.g. Fabrication" required />
     </label>
   </div>
-  <p class="sub-line" style="margin-top:10px">Type any department name — it is saved as written and appears in every department list. Name it <strong>Super Admin</strong> to open the advanced Settings page (Access control, planning, alerts and teams) for this account.</p>`;
+  <p class="sub-line" style="margin-top:10px">Type any department name - it is saved as written and appears in every department list. Name it <strong>Super Admin</strong> to open the advanced Settings page (Access control, planning, alerts and teams) for this account.</p>`;
 
   modal({
-    title: `Department — ${name || 'user'}`,
+    title: `Department - ${name || 'user'}`,
     sub: 'Free text. Pick a preset from the dropdown or type your own.',
     body,
     submit: 'Save department',
@@ -7550,7 +7550,7 @@ async function addAccessRole(name) {
   access[role] = [];
   const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, access });
   apply(res);
-  toast(`Custom role ${role} added — tick its access, then save`, 'ok');
+  toast(`Custom role ${role} added - tick its access, then save`, 'ok');
 }
 
 function accessRoleModal() {
@@ -7559,7 +7559,7 @@ function accessRoleModal() {
       <input name="role" autocomplete="off" placeholder="e.g. Store Keeper" required />
     </label>
   </div>
-  <p class="sub-line" style="margin-top:10px">Adds a row below Viewer in the matrix. Give it any ticks you want — it then applies to every account with that role.</p>`;
+  <p class="sub-line" style="margin-top:10px">Adds a row below Viewer in the matrix. Give it any ticks you want - it then applies to every account with that role.</p>`;
   modal({
     title: 'Add custom role to the matrix',
     sub: 'Type any job title and tick what it may do.',
@@ -7584,7 +7584,7 @@ function renderAi() {
     const person = String(me.name || me.email || 'there').trim();
     AI.log.push({
       role: 'assistant',
-      content: `Hi ${person} — welcome to ARS Solartech CRM. Ask me about any order, a delay, the approval queue or who is overloaded.`,
+      content: `Hi ${person} - welcome to ARS Solartech CRM. Ask me about any order, a delay, the approval queue or who is overloaded.`,
     });
   }
   const off = !(S.d && S.d.meta && S.d.meta.aiConfigured);
@@ -7605,7 +7605,7 @@ async function sendAi(text) {
   if (input) input.value = '';
   try {
     // The Worker caps itself at two short attempts, so the client's deadline only
-    // has to be longer than the worst case — not long enough to sit on a spinner
+    // has to be longer than the worst case - not long enough to sit on a spinner
     // for two minutes if the network itself stalls.
     const res = await apiWithDelta('/api/ai/chat', 'POST', { message: msg, history: AI.log.slice(-9, -1) }, { timeout: 45000 });
     AI.log.push({ role: 'assistant', content: res.reply || 'No answer returned.' });
@@ -7634,7 +7634,7 @@ function requestAccessModal() {
   const body = `<div class="form-grid">
     <label class="field"><span>Role you need</span>
       <select name="role" data-pick="role">
-        <option value="">— keep current —</option>
+        <option value="">- keep current -</option>
         ${ideas.map((r) => `<option value="${esc(roleLabel(r))}">${esc(roleLabel(r))}</option>`).join('')}
         <option value="__custom__">+ Custom role…</option>
       </select>
@@ -7644,7 +7644,7 @@ function requestAccessModal() {
     </label>
     <label class="field"><span>Department</span>
       <select name="dept" data-pick="dept">
-        <option value="">— keep current —</option>
+        <option value="">- keep current -</option>
         ${deptChoices(me.dept).map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
         <option value="__custom__">+ Custom department…</option>
       </select>
@@ -7683,7 +7683,7 @@ function resetPasswordModal(sub, name) {
   </div>
   <p class="sub-line" style="margin-top:10px">Type the new password for <strong>${esc(name)}</strong>. Use the eye to read it back before you save, so you can hand over exactly what you typed. Their other devices are signed out, so the change takes effect everywhere.</p>`;
   modal({
-    title: `Change password — ${name}`,
+    title: `Change password - ${name}`,
     sub: 'Pick a new password, view it with the eye, then save.',
     body,
     submit: 'Save password',
@@ -7693,7 +7693,7 @@ function resetPasswordModal(sub, name) {
       apply(res);
       closeModal();
       render();
-      toast('Password changed — their other devices are signed out', 'ok');
+      toast('Password changed - their other devices are signed out', 'ok');
     },
   });
 }
@@ -7755,7 +7755,7 @@ function tagModal(orderId) {
     <p class="sub-line">Up to 8 tags, 24 characters each. Tags are filterable and appear on the order row.</p>
     ${known.length ? `<div class="inline" style="margin-top:10px">${known.map((t) => `<button type="button" class="tag" data-tag-pick="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}`;
   modal({
-    title: `Tags — ${o.customer || o.id}`,
+    title: `Tags - ${o.customer || o.id}`,
     sub: 'A fast way to group orders that need the same attention.',
     body,
     submit: 'Save tags',
@@ -7791,7 +7791,7 @@ function importModal() {
 
   modal({
     title: 'Import orders',
-    sub: 'Creates new orders only — existing orders are never overwritten.',
+    sub: 'Creates new orders only - existing orders are never overwritten.',
     body,
     submit: 'Import',
     wide: true,
@@ -7938,7 +7938,7 @@ function parseOrderCsv(text) {
 /**
  * A dispatch row from the transporter's sheet.
  *
- * The office already keeps this file — an invoice per lorry, with the order it
+ * The office already keeps this file - an invoice per lorry, with the order it
  * belongs to. The aliases are the words that actually appear in those sheets,
  * not the names our columns happen to have.
  */
@@ -7991,7 +7991,7 @@ function parseDispatchCsv(text) {
 /**
  * Import invoices into the dispatch log.
  *
- * The rows that could not be saved are shown, one per line, with the reason —
+ * The rows that could not be saved are shown, one per line, with the reason -
  * "Order X is not in the order book" is the difference between a rejection and
  * a mystery. Nothing is guessed and nothing is overwritten.
  */
@@ -8008,7 +8008,7 @@ function dispatchImportModal() {
     <p class="sub-line" style="margin-top:10px">
       Needs an order id and a quantity; the invoice, dates, lorry and paperwork are optional and can be filled in later.
       Recognised columns: Order, Invoice, Qty / MT, Batch, Planned Date, Actual Date, Vehicle, Transporter, E-way, LR, Remarks.
-      Rows are added to the log — nothing already recorded is changed. Excel: save the sheet as CSV first.
+      Rows are added to the log - nothing already recorded is changed. Excel: save the sheet as CSV first.
     </p>`;
 
   modal({
@@ -8074,7 +8074,7 @@ function dispatchImportModal() {
  * A report is a document, not a screen.
  *
  * Everything above this line answers a question by drawing a dashboard. The
- * thing that leaves the building — to a customer, a transporter, the CA — is
+ * thing that leaves the building - to a customer, a transporter, the CA - is
  * paper: one heading, one table, one total, the logo in the corner. So a report
  * is built here from the snapshot the app already holds, laid out as an A4
  * sheet, and the browser turns it into a PDF (or a printer does the work).
@@ -8082,7 +8082,7 @@ function dispatchImportModal() {
  * Three rules keep the five documents from drifting apart:
  *   · every document has the same head (logo, title, document number, the four
  *     facts that say what it is) and the same foot;
- *   · every table is the same table — a repeated header, right-aligned numbers,
+ *   · every table is the same table - a repeated header, right-aligned numbers,
  *     and a total row that is always the last row;
  *   · nothing is fetched. The numbers on the paper are the numbers on the
  *     screen at the moment it is opened, which is what makes it instant and,
@@ -8128,14 +8128,14 @@ const REP_LONG_MON = ['January', 'February', 'March', 'April', 'May', 'June', 'J
 /** 2026-11-28 → "28 November 2026". A date on paper is written out in full. */
 function repDate(v) {
   const p = String(v || '').slice(0, 10).split('-');
-  if (p.length !== 3 || !p[0]) return '—';
+  if (p.length !== 3 || !p[0]) return '-';
   const day = +p[2];
   const mon = REP_LONG_MON[+p[1] - 1];
-  if (!day || !mon) return '—';
+  if (!day || !mon) return '-';
   return `${day} ${mon} ${p[0]}`;
 }
 
-/** The minute the paper was made — two copies printed an hour apart differ. */
+/** The minute the paper was made - two copies printed an hour apart differ. */
 function repStamp() {
   const d = new Date();
   const hh = d.getHours();
@@ -8145,10 +8145,10 @@ function repStamp() {
 }
 
 function repDocNo(code) {
-  return `ARS/RPT/${code}/${(S.d && S.d.today) || '—'}`;
+  return `ARS/RPT/${code}/${(S.d && S.d.today) || '-'}`;
 }
 
-/** A verdict as a word, coloured — never colour alone, so it survives a fax. */
+/** A verdict as a word, coloured - never colour alone, so it survives a fax. */
 function repTag(word, tone) {
   return `<span class="rep-tag ${tone || ''}">${esc(word)}</span>`;
 }
@@ -8162,11 +8162,11 @@ function repStatus(o) {
 }
 
 /* One table. Cells arrive already escaped (they carry a <small> or a tag), so
- * the builder does not escape them again — that would print the markup. */
+ * the builder does not escape them again - that would print the markup. */
 function repTable(cols, rows, foot, empty) {
   const head = `<thead><tr>${cols.map((c) => `<th class="${c.num ? 'num' : ''}">${esc(c.h)}</th>`).join('')}</tr></thead>`;
   const body = rows.length
-    ? rows.map((r) => `<tr>${r.map((cell, i) => `<td class="${cols[i] && cols[i].num ? 'num' : ''}">${cell === '' || cell === null || cell === undefined ? '—' : cell}</td>`).join('')}</tr>`).join('')
+    ? rows.map((r) => `<tr>${r.map((cell, i) => `<td class="${cols[i] && cols[i].num ? 'num' : ''}">${cell === '' || cell === null || cell === undefined ? '-' : cell}</td>`).join('')}</tr>`).join('')
     : `<tr><td class="rep-none" colspan="${cols.length}">${esc(empty || 'Nothing recorded yet.')}</td></tr>`;
   const tft = foot
     ? `<tfoot><tr>${foot.map((cell, i) => `<td class="${cols[i] && cols[i].num ? 'num' : ''}">${cell}</td>`).join('')}</tr></tfoot>`
@@ -8178,8 +8178,8 @@ function repTable(cols, rows, foot, empty) {
 }
 
 /**
- * Each section is a page of its own on the printed copy, and — in a document
- * made of several — carries its number, because a reader who is told "see
+ * Each section is a page of its own on the printed copy, and - in a document
+ * made of several - carries its number, because a reader who is told "see
  * section 3" should be able to find it. A single-register report has one
  * section and no number: numbering a thing that has one part is decoration.
  */
@@ -8204,7 +8204,7 @@ function repCover(meta, toc, figures) {
   const firm = repFirm();
   return `<section class="rep-cover">
     <div class="rep-cover-top">
-      <img class="rep-logo" src="/ars-logo-full.png" alt="ARS Solartech — All Renewable Solutions" />
+      <img class="rep-logo" src="/ars-logo-full.png" alt="ARS Solartech - All Renewable Solutions" />
       <span class="rep-cover-tag">Confidential · for internal circulation</span>
     </div>
     <h1>${esc(meta.title)}</h1>
@@ -8280,7 +8280,7 @@ function repSummarySec(no) {
   // reads first, because it says who is waiting.
   const byCust = new Map();
   for (const o of orders) {
-    const k = o.customer || '—';
+    const k = o.customer || '-';
     const r = byCust.get(k) || { orders: 0, mt: 0, sent: 0, late: 0 };
     r.orders += 1;
     r.mt += Number(o.mt) || 0;
@@ -8289,7 +8289,7 @@ function repSummarySec(no) {
   }
   for (const d of disp) {
     const o = orders.find((x) => x.id === d.order_id);
-    const r = byCust.get((o && o.customer) || '—');
+    const r = byCust.get((o && o.customer) || '-');
     if (r) r.sent += Number(d.qty) || 0;
   }
   const custRows = [...byCust.entries()]
@@ -8330,11 +8330,11 @@ function repOrdersSec(no) {
   ];
   const body = rows.map((o) => [
     `<b class="mono">${esc(o.id)}</b>`,
-    `<b>${esc(o.customer || '—')}</b>${o.project ? `<small>${esc(o.project)}</small>` : ''}`,
+    `<b>${esc(o.customer || '-')}</b>${o.project ? `<small>${esc(o.project)}</small>` : ''}`,
     n1(o.mt),
-    o.kwp ? n1(o.kwp) : '—',
+    o.kwp ? n1(o.kwp) : '-',
     esc(fmt(o.due_date)),
-    esc((o.live && o.live.stage) || '—'),
+    esc((o.live && o.live.stage) || '-'),
     `${Math.round(Number((o.live && o.live.progress) || 0))}%`,
     repStatus(o),
   ]);
@@ -8375,7 +8375,7 @@ function repDispatchSec(no) {
       d.adate
         ? esc(fmt(d.adate))
         : `${repTag('pending', 'amber')}${d.pdate ? `<small>planned ${esc(fmt(d.pdate))}</small>` : ''}`,
-      `${esc(d.vehicle || '—')}${d.transporter ? `<small>${esc(d.transporter)}</small>` : ''}`,
+      `${esc(d.vehicle || '-')}${d.transporter ? `<small>${esc(d.transporter)}</small>` : ''}`,
       papers || '<span class="rep-none-cell">no papers yet</span>',
     ];
   });
@@ -8406,8 +8406,8 @@ function repInvoicesSec(no) {
       n1(d.qty),
       esc(fmt(d.adate || d.pdate)),
       v.basic === null ? repTag('not priced', 'grey') : inr(v.basic),
-      v.tax === null ? '—' : inr(v.tax),
-      v.total === null ? '—' : inr(v.total),
+      v.tax === null ? '-' : inr(v.tax),
+      v.total === null ? '-' : inr(v.total),
     ];
   });
   const mt = rows.reduce((s, d) => s + (Number(d.qty) || 0), 0);
@@ -8418,9 +8418,9 @@ function repInvoicesSec(no) {
   const unpriced = rows.length - priced.length;
   const foot = [
     `<b>${rows.length} invoice${rows.length === 1 ? '' : 's'}</b>`, '', n1(mt), '',
-    priced.length ? inr(basic) : '—',
-    priced.length ? inr(tax) : '—',
-    priced.length ? inr(total) : '—',
+    priced.length ? inr(basic) : '-',
+    priced.length ? inr(tax) : '-',
+    priced.length ? inr(total) : '-',
   ];
   const note = `${rows.length} invoice${rows.length === 1 ? '' : 's'} · ${n1(mt)} MT`
     + (unpriced ? ` · ${unpriced} load${unpriced === 1 ? '' : 's'} on an unpriced order` : '');
@@ -8442,11 +8442,11 @@ function repQcSec(no) {
   ];
   const body = rows.map((o) => [
     `<b class="mono">${esc(o.id)}</b>`,
-    esc(o.customer || '—'),
+    esc(o.customer || '-'),
     String(o.qc.n),
     String(o.qc.fails || 0),
     o.qc.fails ? repTag(`${o.qc.fails} failed`, 'red') : repTag('cleared', 'green'),
-    esc(o.qc.by || '—'),
+    esc(o.qc.by || '-'),
     esc(fmt(o.qc.at)),
   ]);
   const checked = rows.reduce((s, o) => s + (Number(o.qc.n) || 0), 0);
@@ -8462,7 +8462,7 @@ function repQcSec(no) {
 /**
  * The firm, as it is printed.
  *
- * Name, address, GSTIN and contact come from Settings → Documents — the same
+ * Name, address, GSTIN and contact come from Settings → Documents - the same
  * block a tax invoice uses, so a register and an invoice cannot disagree about
  * who issued them. Blank fields simply do not appear; nothing is invented.
  */
@@ -8498,7 +8498,7 @@ function repHead(meta, stampNo, plain) {
   const firm = repFirm();
   return `<header class="rep-head">
     <div class="rep-brand">
-      <img class="rep-logo" src="/ars-logo-full.png" alt="ARS Solartech — All Renewable Solutions" />
+      <img class="rep-logo" src="/ars-logo-full.png" alt="ARS Solartech - All Renewable Solutions" />
       ${plain || !firm.lines.length ? '' : `<div class="rep-firm">${firm.lines
         .map((l) => `<span>${esc(l)}</span>`).join('')}</div>`}
     </div>
@@ -8520,7 +8520,7 @@ function repHead(meta, stampNo, plain) {
  * "Prepared by <person>" was wrong for a register: the sheet is produced by the
  * system from the register, not typed by whoever happened to press Print, and a
  * name there reads as an author who may not have seen it. So the foot names the
- * system, the minute, and the document number — the three facts an auditor
+ * system, the minute, and the document number - the three facts an auditor
  * actually uses. Who changed what lives in the audit log, not on the paper.
  */
 function repFoot(meta) {
@@ -8612,9 +8612,9 @@ function viewStatement(id) {
     docNo: (data && data.docNo) || 'STMT',
     meta: [
       ['As on', esc(repDate(S.d && S.d.today))],
-      ['Customer', esc((data && data.buyer && data.buyer.name) || (customer && customer.name) || '—')],
-      ['GSTIN', esc((data && data.buyer && data.buyer.gstin) || (customer && customer.gstin) || '—')],
-      ['Orders', String((data && data.summary && data.summary[0] && data.summary[0][1]) || '—').split('·')[0].trim()],
+      ['Customer', esc((data && data.buyer && data.buyer.name) || (customer && customer.name) || '-')],
+      ['GSTIN', esc((data && data.buyer && data.buyer.gstin) || (customer && customer.gstin) || '-')],
+      ['Orders', String((data && data.summary && data.summary[0] && data.summary[0][1]) || '-').split('·')[0].trim()],
     ],
   };
 
@@ -8644,7 +8644,7 @@ function viewStatement(id) {
             <td class="num">${n1(r.qty)}</td>
             <td class="num">${r.rate === null ? 'not priced' : esc(inr(r.rate))}</td>
             <td class="num">${esc(inr(r.basic))}</td>
-            <td class="num">${r.total === null ? '—' : esc(inr(r.tax))}</td>
+            <td class="num">${r.total === null ? '-' : esc(inr(r.tax))}</td>
             <td class="num"><b>${esc(inr(r.total))}</b></td>
           </tr>`).join('')
           : `<tr><td colspan="8" class="empty">No invoice has been raised against this customer yet.</td></tr>`}
@@ -8667,7 +8667,7 @@ function viewStatement(id) {
 }
 
 /* Lines to sign. An order file that leaves the building is a record of an
- * agreement, so it has somewhere for the names to go — written by hand, which is
+ * agreement, so it has somewhere for the names to go - written by hand, which is
  * what a signature is for. The issuer line says who the paper is from; the
  * person who printed it is not the point. */
 function repSign(labels) {
@@ -8700,17 +8700,17 @@ function viewReportOrder(id) {
   };
   const pair = (k, v) => `<div class="rep-pair"><i>${esc(k)}</i><b>${v}</b></div>`;
   const particulars = `<div class="rep-grid">
-    ${pair('Customer', esc(o.customer || '—'))}
-    ${pair('Project', esc(o.project || '—'))}
-    ${pair('Structure', esc(o.structure_type || '—'))}
-    ${pair('Capacity', o.kwp ? `${n1(o.kwp)} kWp` : '—')}
+    ${pair('Customer', esc(o.customer || '-'))}
+    ${pair('Project', esc(o.project || '-'))}
+    ${pair('Structure', esc(o.structure_type || '-'))}
+    ${pair('Capacity', o.kwp ? `${n1(o.kwp)} kWp` : '-')}
     ${pair('Quantity', `${n1(o.mt)} MT`)}
-    ${pair('Priority', esc(o.priority || '—'))}
+    ${pair('Priority', esc(o.priority || '-'))}
     ${pair('PO date', esc(fmt(o.po_date)))}
     ${pair('Confirmed', esc(fmt(o.conf_date)))}
     ${pair('Due date', esc(fmt(o.due_date)))}
-    ${pair('Sales owner', esc(o.sales_owner || '—'))}
-    ${pair('Stage now', esc((o.live && o.live.stage) || '—'))}
+    ${pair('Sales owner', esc(o.sales_owner || '-'))}
+    ${pair('Stage now', esc((o.live && o.live.stage) || '-'))}
     ${pair('Status', repStatus(o))}
   </div>
   ${o.remarks ? `<p class="rep-remarks"><b>Remarks</b> ${esc(o.remarks)}</p>` : ''}`;
@@ -8722,10 +8722,10 @@ function viewReportOrder(id) {
     const slip = planned && actual ? daysBetween(planned, actual) : null;
     return [
       esc(m.label || m.key),
-      esc(m.dept || '—'),
+      esc(m.dept || '-'),
       esc(fmt(planned)),
       actual ? esc(fmt(actual)) : repTag('pending', 'grey'),
-      slip === null ? '—' : slip > 0 ? repTag(`${slip}d late`, 'red') : slip < 0 ? `${Math.abs(slip)}d early` : 'on time',
+      slip === null ? '-' : slip > 0 ? repTag(`${slip}d late`, 'red') : slip < 0 ? `${Math.abs(slip)}d early` : 'on time',
     ];
   });
   const stageTable = repTable(
@@ -8740,10 +8740,10 @@ function viewReportOrder(id) {
     n1(d.qty),
     esc(fmt(d.pdate)),
     d.adate ? esc(fmt(d.adate)) : repTag('pending', 'amber'),
-    esc(d.vehicle || '—'),
-    esc(d.transporter || '—'),
+    esc(d.vehicle || '-'),
+    esc(d.transporter || '-'),
     [d.invoice ? `Inv ${esc(d.invoice)}` : '', d.eway ? `E-way ${esc(d.eway)}` : '', d.lr ? `LR ${esc(d.lr)}` : '']
-      .filter(Boolean).join(' · ') || '—',
+      .filter(Boolean).join(' · ') || '-',
   ]);
   const sent = mine.reduce((s, d) => s + (Number(d.qty) || 0), 0);
   const dispTable = repTable(
@@ -8759,7 +8759,7 @@ function viewReportOrder(id) {
         ${pair('Lines checked', String(q.n))}
         ${pair('Failed', String(q.fails || 0))}
         ${pair('Verdict', q.fails ? repTag(`${q.fails} failed`, 'red') : repTag('cleared', 'green'))}
-        ${pair('Checked by', esc(q.by || '—'))}
+        ${pair('Checked by', esc(q.by || '-'))}
         ${pair('On', esc(fmt(q.at)))}
         ${pair('Stage signed off', (o.a && o.a.qc) ? esc(fmt(o.a.qc)) : 'not signed off')}
       </div>`
@@ -8774,7 +8774,7 @@ function viewReportOrder(id) {
         ${pair('Quantity', `${n1(val.mt)} MT`)}
         ${pair('Order value', inr(val.basic))}
         ${pair('GST', val.gst === null ? 'not recorded' : `${val.gst}%`)}
-        ${pair('GST amount', val.tax === null ? '—' : inr(val.tax))}
+        ${pair('GST amount', val.tax === null ? '-' : inr(val.tax))}
         ${pair('Order total', inr(val.total))}
         ${pair('Invoiced on lorries', inr(val.sentValue))}
         ${pair('Balance to invoice', inr(val.balance))}
@@ -8875,7 +8875,7 @@ function repPickRows() {
   const q = String(S.repPick || '').trim().toLowerCase();
   const all = (S.d.orders || []).slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
   if (!all.length) {
-    return `<p class="sub-line" style="margin:0;padding:4px 2px">No orders yet — raise one from
+    return `<p class="sub-line" style="margin:0;padding:4px 2px">No orders yet - raise one from
       <a href="#/orders">Orders</a> and its file appears here.</p>`;
   }
   const hit = !q ? all : all.filter((o) => [o.id, o.customer, o.project, o.structure_type, o.sales_owner]
@@ -8885,13 +8885,13 @@ function repPickRows() {
   }
   const rows = hit.slice(0, REP_PICK_SHOWN).map((o) => `<a class="rep-pick-row" href="#/report/order/${encodeURIComponent(o.id)}">
       <span class="rp-id">${esc(o.id)}</span>
-      <span class="rp-main"><b>${esc(o.customer || '—')}</b><small>${esc(o.project || 'order file')}</small></span>
-      <span class="rp-stage">${esc((o.live && o.live.stage) || '—')}</span>
+      <span class="rp-main"><b>${esc(o.customer || '-')}</b><small>${esc(o.project || 'order file')}</small></span>
+      <span class="rp-stage">${esc((o.live && o.live.stage) || '-')}</span>
       <span class="rp-due">${esc(fmt(o.due_date))}</span>
       <span class="rep-go" aria-hidden="true">${icon('chevron')}</span>
     </a>`).join('');
   const more = hit.length > REP_PICK_SHOWN
-    ? `<p class="sub-line" style="margin:0;padding:8px 2px 0">${hit.length - REP_PICK_SHOWN} more — type a name or an order number to narrow it.</p>`
+    ? `<p class="sub-line" style="margin:0;padding:8px 2px 0">${hit.length - REP_PICK_SHOWN} more - type a name or an order number to narrow it.</p>`
     : '';
   return rows + more;
 }
@@ -8903,7 +8903,7 @@ function repOrderSwitch(currentId) {
   if (orders.length < 2) return '';
   return `<label class="rep-switch no-print"><span>Project</span>
     <select data-report-order aria-label="Open another project's report">
-      ${orders.map((o) => `<option value="${esc(o.id)}" ${o.id === currentId ? 'selected' : ''}>${esc(o.id)} — ${esc(o.customer || 'customer')}${o.project ? ' · ' + esc(o.project) : ''}</option>`).join('')}
+      ${orders.map((o) => `<option value="${esc(o.id)}" ${o.id === currentId ? 'selected' : ''}>${esc(o.id)} - ${esc(o.customer || 'customer')}${o.project ? ' · ' + esc(o.project) : ''}</option>`).join('')}
     </select></label>`;
 }
 
@@ -8951,14 +8951,14 @@ function viewReports() {
           <span class="head-ico">${icon('file')}</span>
           <div><p class="h-eyebrow">Documents</p><h3>Reports</h3></div>
         </div>
-        <span class="hint">One report, one A4 sheet — each section starts on its own page</span>
+        <span class="hint">One report, one A4 sheet - each section starts on its own page</span>
       </div>
 
       <section class="rep-block">
         <div class="rep-block-head">
           <div>
             <b>The whole book</b>
-            <p class="sub-line">Every register, everything on it — not a page of it.</p>
+            <p class="sub-line">Every register, everything on it - not a page of it.</p>
           </div>
         </div>
         <div class="rep-docs">${doc('full')}${doc('orders')}${doc('dispatch')}${doc('invoices')}${doc('qc')}</div>
@@ -8993,8 +8993,8 @@ function viewReport() {
 /* ── money ────────────────────────────────────────────────────
  * One price, on the order, and everything else derived from it.
  *
- * The temptation with money is to store totals — an invoice value here, an
- * order value there — and then to spend the rest of the product's life finding
+ * The temptation with money is to store totals - an invoice value here, an
+ * order value there - and then to spend the rest of the product's life finding
  * the places where two of them disagree. So nothing is stored but ₹/MT and the
  * GST percent on the order; a lorry's invoice is its quantity against that
  * rate, worked out when the sheet is drawn. Change the rate and every document
@@ -9010,9 +9010,9 @@ function round2(n) {
 function inr(v) {
   // Absent is a dash, not a zero: "not priced" and "₹0.00" are different
   // claims, and only one of them belongs on paper.
-  if (v === null || v === undefined || v === '') return '—';
+  if (v === null || v === undefined || v === '') return '-';
   const n = Number(v);
-  if (!Number.isFinite(n)) return '—';
+  if (!Number.isFinite(n)) return '-';
   const parts = Math.abs(n).toFixed(2).split('.');
   const digits = parts[0];
   const head = digits.length > 3 ? digits.slice(0, -3) : '';
@@ -9125,7 +9125,7 @@ function customerOf(o) {
  * Where the GST splits.
  *
  * Two states known and different: one IGST line. The same state: CGST and SGST
- * halves. A state missing on either side: no split is claimed at all — a single
+ * halves. A state missing on either side: no split is claimed at all - a single
  * GST line is honest, inventing a place of supply is not.
  */
 function gstSplit(o) {
@@ -9143,7 +9143,7 @@ function gstSplit(o) {
  * If the order carries a rate, the load has a value and the paper is an
  * invoice: quantity × rate, GST split by place of supply, the total in words.
  * If the order has not been priced, the same load still needs paper to travel
- * with, and the honest name for that is a delivery challan — quantities and
+ * with, and the honest name for that is a delivery challan - quantities and
  * transport details, no money columns at all. It never prints ₹0.00 for an
  * amount nobody has agreed to.
  */
@@ -9184,7 +9184,7 @@ function viewReportInvoice(id) {
 
   const split = priced ? gstSplit(o) : { kind: 'single' };
   // An invoice is raised when the goods go. A priced load still on the floor is
-  // a proforma — calling it a tax invoice before the lorry moves would be a
+  // a proforma - calling it a tax invoice before the lorry moves would be a
   // claim about a supply that has not happened.
   const title = !priced ? 'Delivery challan'
     : !d.adate ? 'Proforma invoice'
@@ -9195,7 +9195,7 @@ function viewReportInvoice(id) {
     title,
     sub: priced
       ? `${d.batch ? 'Batch ' + d.batch + ' · ' : ''}${n1(d.qty)} MT against order ${d.order_id}`
-      : `${d.batch ? 'Batch ' + d.batch + ' · ' : ''}${n1(d.qty)} MT against order ${d.order_id} — goods move, no value is invoiced`,
+      : `${d.batch ? 'Batch ' + d.batch + ' · ' : ''}${n1(d.qty)} MT against order ${d.order_id} - goods move, no value is invoiced`,
     code: 'INV',
     docNo,
     plain: true,
@@ -9240,7 +9240,7 @@ function viewReportInvoice(id) {
   </div>`;
 
   const description = docField(kind, d.id, 'item.description',
-    `Solar mounting structure${o && o.structure_type ? ' — ' + o.structure_type : ''}`);
+    `Solar mounting structure${o && o.structure_type ? ' - ' + o.structure_type : ''}`);
   const hsn = docField(kind, d.id, 'item.hsn', '');
   const unit = docField(kind, d.id, 'item.unit', 'MT');
   const item = `<table class="rep-table inv-items">
@@ -9251,12 +9251,12 @@ function viewReportInvoice(id) {
     <tbody><tr>
       <td>${docVal('item.description', `<b>${esc(description)}</b>`)}
         <small>${o && o.project ? esc(o.project) + ' · ' : ''}Order ${esc(d.order_id)}${d.batch ? ' · batch ' + esc(d.batch) : ''}</small></td>
-      <td>${docVal('item.hsn', hsn ? esc(hsn) : '<span class="rep-none-cell">—</span>')}</td>
+      <td>${docVal('item.hsn', hsn ? esc(hsn) : '<span class="rep-none-cell">-</span>')}</td>
       <td class="num">${docNum('qty', n1(d.qty))}</td>
       ${priced ? `<td class="num">${docNum('rate', inr(inv.rate))}</td>
         <td class="num">${inr(inv.basic)}</td>
         <td class="num">${docNum('gst', inv.gst === null ? 'not set' : inv.gst + '%')}</td>` : `<td class="num">${esc(fmt(d.adate || d.pdate))}</td>
-        <td class="num">${docVal('transport.vehicle', esc(docField(kind, d.id, 'transport.vehicle', d.vehicle || '—')))}</td>`}
+        <td class="num">${docVal('transport.vehicle', esc(docField(kind, d.id, 'transport.vehicle', d.vehicle || '-')))}</td>`}
     </tr></tbody>
   </table>`;
 
@@ -9273,7 +9273,7 @@ function viewReportInvoice(id) {
       rows.push(`<div class="inv-line"><span>IGST @ ${inv.gst}%</span><b>${inr(inv.tax)}</b></div>`);
     } else {
       rows.push(`<div class="inv-line"><span>GST @ ${inv.gst}%</span><b>${inr(inv.tax)}</b></div>`);
-      rows.push(`<div class="inv-note">Place of supply not recorded — ${esc(split.why)}, so the tax is shown as one line rather than split into CGST and SGST.</div>`);
+      rows.push(`<div class="inv-note">Place of supply not recorded - ${esc(split.why)}, so the tax is shown as one line rather than split into CGST and SGST.</div>`);
     }
     return rows.join('');
   })() : '';
@@ -9284,16 +9284,16 @@ function viewReportInvoice(id) {
     </div>
     <p class="inv-words"><i>Amount in words</i> <b>${esc(amountInWords(inv.total))}</b></p>
   </div>` : `<p class="inv-note loud">This order has no rate recorded, so this load has no invoice value.
-    Add the rate on order ${esc(d.order_id)} to raise an invoice against it — until then this sheet travels as a delivery challan.</p>`;
+    Add the rate on order ${esc(d.order_id)} to raise an invoice against it - until then this sheet travels as a delivery challan.</p>`;
 
   const refLine = (label, key, value) => `<div class="inv-line">
     <span>${esc(label)}</span><b>${docVal(key, value)}</b></div>`;
   const refs = `<div class="inv-refs">
     ${invLine('Order', esc(d.order_id))}
-    ${invLine('Batch / lot', esc(d.batch || '—'))}
-    ${invLine('Dispatched', esc(d.adate ? fmt(d.adate) : 'not yet — planned ' + fmt(d.pdate)))}
-    ${refLine('Vehicle', 'transport.vehicle', esc(docField(kind, d.id, 'transport.vehicle', d.vehicle || '—')))}
-    ${refLine('Transporter', 'transport.transporter', esc(docField(kind, d.id, 'transport.transporter', d.transporter || '—')))}
+    ${invLine('Batch / lot', esc(d.batch || '-'))}
+    ${invLine('Dispatched', esc(d.adate ? fmt(d.adate) : 'not yet - planned ' + fmt(d.pdate)))}
+    ${refLine('Vehicle', 'transport.vehicle', esc(docField(kind, d.id, 'transport.vehicle', d.vehicle || '-')))}
+    ${refLine('Transporter', 'transport.transporter', esc(docField(kind, d.id, 'transport.transporter', d.transporter || '-')))}
     ${refLine('LR / docket', 'transport.lr', esc(docField(kind, d.id, 'transport.lr', d.lr || '')) || '<span class="rep-none-cell">not recorded</span>')}
     ${refLine('E-way bill', 'transport.eway', esc(docField(kind, d.id, 'transport.eway', d.eway || '')) || '<span class="rep-none-cell">not recorded</span>')}
     ${refLine('Our reference', 'refs.ourRef', esc(docField(kind, d.id, 'refs.ourRef', d.id)))}
@@ -9342,12 +9342,12 @@ function viewReportInvoice(id) {
   const numbers = [
     {
       key: 'qty', label: `Quantity (${unit})`, value: d.qty, step: '0.001',
-      hint: cap('disp') ? `Writes to dispatch ${d.id} — the dispatch register follows.` : 'The Dispatch power is needed to change a lorry’s quantity.',
+      hint: cap('disp') ? `Writes to dispatch ${d.id} - the dispatch register follows.` : 'The Dispatch power is needed to change a lorry’s quantity.',
       readonly: !cap('disp'),
     },
     {
       key: 'rate', label: 'Rate (₹ per MT)', value: orderRate(o),
-      hint: cap('order') ? `Writes to order ${d.order_id} — every invoice follows.` : 'The order power is needed to change a rate.',
+      hint: cap('order') ? `Writes to order ${d.order_id} - every invoice follows.` : 'The order power is needed to change a rate.',
       readonly: !cap('order'),
     },
     {
@@ -9371,9 +9371,9 @@ function viewReportInvoice(id) {
  * Two things happen to a sheet after it is drawn, and both are about the same
  * question: is what the customer receives the thing this office stands behind?
  *
- * **The pencil.** Every line that is the document's own — the buyer block as it
+ * **The pencil.** Every line that is the document's own - the buyer block as it
  * prints here, the item description, the transport references, the bank and
- * terms — can be typed over, and the change belongs to that one sheet. A number
+ * terms - can be typed over, and the change belongs to that one sheet. A number
  * is different: quantity is the lorry's, rate and GST are the order's, so
  * changing one changes the register too and the panel says so before it happens.
  * A document with no edits prints exactly what the register says.
@@ -9385,7 +9385,7 @@ function viewReportInvoice(id) {
  *
  * The edits and the last send are read once for the whole session (one small
  * request) so opening a document never waits for a round trip, and every save
- * updates the local copy from the response — no refetch, no flicker.
+ * updates the local copy from the response - no refetch, no flicker.
  */
 
 const DOC_UI_FIELDS = {
@@ -9396,9 +9396,9 @@ const DOC_UI_FIELDS = {
       ['buyer.gstin', 'Buyer GSTIN'],
       ['buyer.phone', 'Buyer phone'],
       ['buyer.email', 'Buyer email'],
-      ['ship.name', 'Ship to — name'],
-      ['ship.address', 'Ship to — address', true],
-      ['ship.gstin', 'Ship to — GSTIN'],
+      ['ship.name', 'Ship to - name'],
+      ['ship.address', 'Ship to - address', true],
+      ['ship.gstin', 'Ship to - GSTIN'],
       ['placeOfSupply', 'Place of supply'],
     ]],
     ['Item', [
@@ -9508,7 +9508,7 @@ function docBlock(key, html) {
 
 /** A figure whose real home is the register; the pencil there says where. */
 function docNum(key, html) {
-  return `<span class="doc-val doc-num" data-act="doc-focus" data-key="num:${esc(key)}" title="Click to change this — it writes to the register">${html}</span>`;
+  return `<span class="doc-val doc-num" data-act="doc-focus" data-key="num:${esc(key)}" title="Click to change this - it writes to the register">${html}</span>`;
 }
 
 function stampShort(iso) {
@@ -9520,7 +9520,7 @@ function stampShort(iso) {
   return `${repDate(iso)} ${hh}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
 }
 
-/** Whether this document has been sent, and to whom — one line, above the sheet. */
+/** Whether this document has been sent, and to whom - one line, above the sheet. */
 function docSentLine(kind, id) {
   const s = docLastSend(kind, id);
   if (!s) {
@@ -9589,7 +9589,7 @@ function docDrawer(kind, id, numbers) {
 }
 
 /** Keep the sheet in step while somebody types: the same text, no re-render. */
-/** Save the server's PDF — the one the customer is mailed, edits included. */
+/** Save the server's PDF - the one the customer is mailed, edits included. */
 function openDocFile(kind, id) {
   const a = document.createElement('a');
   a.href = `/api/docs/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/pdf?download=1`;
@@ -9675,7 +9675,7 @@ function docSendModal(kind, id) {
   const choices = docChoicesForOrder(orderId);
   const money = first && priced ? invoiceOf(first, order) : null;
   const defaultMsg = priced && money && money.total !== null
-    ? `Please find ${docLabel} attached — ${n1(first.qty)} MT against order ${orderId}, ${inr(money.total)} including GST. The payment terms are on the sheet; write to us if anything needs correcting.`
+    ? `Please find ${docLabel} attached - ${n1(first.qty)} MT against order ${orderId}, ${inr(money.total)} including GST. The payment terms are on the sheet; write to us if anything needs correcting.`
     : `Please find ${docLabel} attached, against order ${orderId}. The lorry papers travel with the load.`;
 
   const body = `<div class="doc-send">
@@ -9741,7 +9741,7 @@ function docSendModal(kind, id) {
       closeModal();
       if (channel === 'whatsapp' && res.waUrl) {
         window.open(res.waUrl, '_blank', 'noopener');
-        toast('WhatsApp opened with the message and link — press send there', 'ok');
+        toast('WhatsApp opened with the message and link - press send there', 'ok');
       } else {
         toast(`Sent to ${res.to}${list.length > 1 ? ` · ${list.length} sheets` : ''}`, 'ok');
       }
@@ -9850,8 +9850,8 @@ function exportDispatches() {
    ══════════════════════════════════════════════════════════════ */
 const ACTIONS = {
   // The bell is the only thing these four move, so the bell is the only thing
-  // they repaint. They used to follow the delta with a full `/api/bootstrap` —
-  // every order, every dispatch, every setting — to change one boolean on one
+  // they repaint. They used to follow the delta with a full `/api/bootstrap` -
+  // every order, every dispatch, every setting - to change one boolean on one
   // alert. On a workspace with a year of orders that is the difference between
   // a click and a wait, and it was fetching rows nobody was looking at.
   'alerts-read-all': async () => {
@@ -9883,7 +9883,7 @@ const ACTIONS = {
   },
   'del-file': (el) => {
     // A × next to a drawing is too small a click for "this is gone". The row
-    // leaves the CRM only after the person proves it is them — and the archived
+    // leaves the CRM only after the person proves it is them - and the archived
     // copy stays in Drive either way, so a mistake here is recoverable.
     const id = el.dataset.id;
     const order = el.dataset.order;
@@ -9892,12 +9892,12 @@ const ACTIONS = {
     modal({
       title: 'Remove this file from the order',
       sub: keeps
-        ? 'The file stays in the Drive archive — only the CRM entry is removed. Enter your login password.'
+        ? 'The file stays in the Drive archive - only the CRM entry is removed. Enter your login password.'
         : 'This removes the CRM entry. Enter your login password to confirm.',
       submit: 'Remove file',
       body: `<label class="field"><span>Your password</span>
         <input type="password" name="password" autocomplete="current-password" required />
-        <small class="sub-line">${keeps ? 'The archived copy is never deleted — it is the record of what was received. Enter your login password to remove the CRM entry.' : 'Enter your login password. Only the person who uploaded it, or an admin, can remove it.'}</small>
+        <small class="sub-line">${keeps ? 'The archived copy is never deleted - it is the record of what was received. Enter your login password to remove the CRM entry.' : 'Enter your login password. Only the person who uploaded it, or an admin, can remove it.'}</small>
       </label>`,
       onSubmit: async (data) => {
         const res = await apiWithDelta('/api/attachments/' + encodeURIComponent(id), 'DELETE', { password: data.password });
@@ -9907,7 +9907,7 @@ const ACTIONS = {
         const host = document.querySelector(`[data-files="${order}"]`);
         if (host) host.innerHTML = attachmentsHtml(order);
         apply(res.snapshot);
-        toast(keeps ? 'Removed from the order — the file is still in the archive' : 'File removed', 'ok');
+        toast(keeps ? 'Removed from the order - the file is still in the archive' : 'File removed', 'ok');
       },
     });
   },
@@ -9921,8 +9921,8 @@ const ACTIONS = {
       // Verifying a drawing also finishes Drawing approval, so say so: a stage
       // that ticks itself silently is a stage nobody trusts.
       toast(res.stage === 'apr'
-        ? 'Verified — drawing approval marked done, the order moves on'
-        : 'Verified — the team can use this file', 'ok', 'Verified');
+        ? 'Verified - drawing approval marked done, the order moves on'
+        : 'Verified - the team can use this file', 'ok', 'Verified');
     } catch (e) {
       el.disabled = false;
       toast(e.message, 'err');
@@ -9946,7 +9946,7 @@ const ACTIONS = {
         closeModal();
         paintFiles(order, res.attachments || []);
         apply(res.snapshot);
-        toast('Sent back — it stays on the order with the reason', 'warn', 'Sent back');
+        toast('Sent back - it stays on the order with the reason', 'warn', 'Sent back');
       },
     });
   },
@@ -10022,7 +10022,7 @@ const ACTIONS = {
         const theme = String(data.theme || '').trim();
         if (!theme) throw new Error('Give a theme first');
         const res = await api('/api/ai/notices', 'POST', { theme });
-        if (!res.configured) throw new Error('The assistant is not switched on — add OPENAI_API_KEY to the Worker secrets.');
+        if (!res.configured) throw new Error('The assistant is not switched on - add OPENAI_API_KEY to the Worker secrets.');
         const ideas = res.ideas || [];
         if (!ideas.length) throw new Error('Nothing usable came back. Try a different theme.');
         openNoticeIdeas(ideas);
@@ -10034,7 +10034,7 @@ const ACTIONS = {
     const text = String(el.dataset.text || '').trim();
     if (!text) return;
     const list = (S.d.settings.notify.notices || []).slice();
-    if (list.length >= 12) { toast('Twelve lines is the limit — delete one first', 'warn'); return; }
+    if (list.length >= 12) { toast('Twelve lines is the limit - delete one first', 'warn'); return; }
     const days = [...new Set(S.noticeDays || [])].sort((a, b) => a - b);
     list.push({ id: 'n' + Math.random().toString(36).slice(2, 10), text: text.slice(0, 240),
       days: days.length ? days : [1, 2, 3, 4, 5, 6], on: true });
@@ -10053,7 +10053,7 @@ const ACTIONS = {
     if (res.sales) bits.push(`${res.sales} new order`);
     if (res.turn) bits.push(`${res.turn} hand-off`);
     let msg = bits.length ? `Sent ${bits.join(' · ')}` : 'Nothing new to send';
-    if (res.seeded && res.seeded.length) msg = 'Started from now — nothing historical is mailed';
+    if (res.seeded && res.seeded.length) msg = 'Started from now - nothing historical is mailed';
     if (res.capped) msg += ` · ${res.capped} held back by the limit`;
     toast(msg, bits.length ? 'ok' : '', 'Event mail');
   },
@@ -10062,8 +10062,8 @@ const ACTIONS = {
    * The days a line will ride on, picked before it is saved.
    *
    * The pills used to exist only on a saved row, so the first thing anybody did
-   * with a new line — choosing its days — had no control at all, and the line
-   * arrived on Mon–Sat whatever the person wanted. Picking a day costs no
+   * with a new line - choosing its days - had no control at all, and the line
+   * arrived on Mon-Sat whatever the person wanted. Picking a day costs no
    * request: it is the shape of what you are about to write.
    */
   'notice-day-pick': (el) => {
@@ -10083,9 +10083,9 @@ const ACTIONS = {
     const days = [...new Set(S.noticeDays || [])].sort((a, b) => a - b);
     if (!days.length) { toast('Pick at least one day for the line', 'warn'); return; }
     const list = (S.d.settings.notify.notices || []).slice();
-    if (list.length >= 12) { toast('Twelve lines is the limit — delete one first', 'warn'); return; }
+    if (list.length >= 12) { toast('Twelve lines is the limit - delete one first', 'warn'); return; }
     list.push({ id: 'n' + Math.random().toString(36).slice(2, 10), text: text.slice(0, 240), days, on: true });
-    await saveNotifyExtra({ notices: list }, `Line added — ${noticeDaySummary(days)}`);
+    await saveNotifyExtra({ notices: list }, `Line added - ${noticeDaySummary(days)}`);
   },
 
   'notice-del': async (el) => {
@@ -10143,7 +10143,7 @@ const ACTIONS = {
       S.docEdit = null;
       render();
       const moved = numbers && Object.keys(numbers).length > 0;
-      toast(moved ? 'Saved — the register moved with the document' : 'Saved on this document', 'ok');
+      toast(moved ? 'Saved - the register moved with the document' : 'Saved on this document', 'ok');
     } catch (e) {
       toast(e.message, 'err');
     } finally {
@@ -10154,7 +10154,7 @@ const ACTIONS = {
     const doc = currentDoc();
     if (doc) docSendModal(doc.kind, doc.id);
   },
-  /** Clicking a line opens the editor on that line — the "click any part" half. */
+  /** Clicking a line opens the editor on that line - the "click any part" half. */
   'doc-focus': (el) => {
     const doc = currentDoc();
     if (!doc) return;
@@ -10425,7 +10425,7 @@ const ACTIONS = {
       const res = await apiWithDelta('/api/users/' + encodeURIComponent(el.dataset.id), 'PATCH',
         { dept_admin: on ? 0 : 1, ...(confirmPw ? { confirm: confirmPw } : {}) });
       apply(res); render();
-      toast(on ? 'Department super admin removed' : 'Department super admin set — advanced Settings is now open for them', 'ok');
+      toast(on ? 'Department super admin removed' : 'Department super admin set - advanced Settings is now open for them', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
   'add-access-role': () => accessRoleModal(),
@@ -10454,7 +10454,7 @@ const ACTIONS = {
   'mail-dept-none': (el) => toggleDept(el.getAttribute('data-dept'), false),
 
   // The day pills and the limit dropdown are pure UI state until
-  // Save — nothing is written to the server by clicking them. That is
+  // Save - nothing is written to the server by clicking them. That is
   // deliberate: half-applied mail settings are worse than an unsaved form.
   'mail-day': (el) => {
     if (el.disabled) return;
@@ -10570,7 +10570,7 @@ const ACTIONS = {
       const skipped = res.quiet ? ` · ${res.quiet} skipped (nothing to read)` : '';
       const firsts = res.firsts ? ` · ${res.firsts} first-ever${res.firsts === 1 ? '' : 's'} sent anyway` : '';
       toast(res.failed
-        ? `Sent ${res.sent}, failed ${res.failed} — check the outbox`
+        ? `Sent ${res.sent}, failed ${res.failed} - check the outbox`
         : `Briefing sent to ${res.sent} ${res.sent === 1 ? 'person' : 'people'}${skipped}${firsts}`,
       res.failed ? 'err' : 'ok');
       render();
@@ -10590,7 +10590,7 @@ const ACTIONS = {
     try {
       const res = await apiWithDelta('/api/notifications/retry', 'POST', {});
       renderNotifs();
-      toast(res.sent ? `${res.sent} message(s) re-sent` : `Still failing (${res.still}) — check the channel keys`, res.sent ? 'ok' : 'err');
+      toast(res.sent ? `${res.sent} message(s) re-sent` : `Still failing (${res.still}) - check the channel keys`, res.sent ? 'ok' : 'err');
     } catch (e) { toast(e.message, 'err'); }
     el.disabled = false;
   },
@@ -10598,7 +10598,7 @@ const ACTIONS = {
     try {
       const res = await apiWithDelta('/api/notifications/test', 'POST');
       apply(res); render();
-      toast(res.channels ? `${res.channels} alert(s) queued to you` : 'No channel is enabled yet — turn one on and save first', res.channels ? 'ok' : 'err');
+      toast(res.channels ? `${res.channels} alert(s) queued to you` : 'No channel is enabled yet - turn one on and save first', res.channels ? 'ok' : 'err');
     } catch (e) { toast(e.message, 'err'); }
   },
   'run-escalations': async (el) => {
@@ -10638,12 +10638,12 @@ const ACTIONS = {
       sendFromEmail: val('co_from_email'),
       sendReplyTo: val('co_reply_to'),
     };
-    if (!company.name) return toast('The firm needs a name — it is printed at the top of every sheet', 'err');
+    if (!company.name) return toast('The firm needs a name - it is printed at the top of every sheet', 'err');
     // Refused here, in words, before it can reach a document: the server would
     // only blank it, and a field that quietly empties itself is worse than one
     // that says what it wants.
     if (company.gstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(company.gstin)) {
-      return toast('That GSTIN is not 15 characters in the GST shape (27ABCDE1234F1Z5) — nothing was saved', 'err');
+      return toast('That GSTIN is not 15 characters in the GST shape (27ABCDE1234F1Z5) - nothing was saved', 'err');
     }
     el.disabled = true;
     try {
@@ -10651,7 +10651,7 @@ const ACTIONS = {
       apply(res);
       render();
       const first = (res.warnings || [])[0];
-      toast(first || 'Letterhead saved — every document prints it from now on', first ? 'warn' : 'ok');
+      toast(first || 'Letterhead saved - every document prints it from now on', first ? 'warn' : 'ok');
     } catch (e) {
       toast(e.message, 'err');
       el.disabled = false;
@@ -10687,7 +10687,7 @@ const ACTIONS = {
     } catch (e) { toast(e.message, 'err'); }
   },
   // Save is about the one selection on screen: the role's defaults, or this
-  // person's own list. Nothing else is touched — a role you did not open keeps
+  // person's own list. Nothing else is touched - a role you did not open keeps
   // exactly the ticks it already had.
   'save-access': async () => {
     const s0 = S.d.settings || {};
@@ -10774,7 +10774,7 @@ const ACTIONS = {
     refreshAccessCard();
   },
 
-  // A department that has no account yet — the rule can exist before the people
+  // A department that has no account yet - the rule can exist before the people
   // do, which is how a new team is set up on purpose rather than by accident.
   'add-access-dept': () => {
     const body = `<div class="form-grid">
@@ -10798,11 +10798,11 @@ const ACTIONS = {
         S.accessUI.draft = null;
         closeModal();
         refreshAccessCard();
-        toast(`${name} selected — tick what it may do, then Save`, 'ok');
+        toast(`${name} selected - tick what it may do, then Save`, 'ok');
       },
     });
   },
-  // A new access control, added under the last one — "Login" is the example the
+  // A new access control, added under the last one - "Login" is the example the
   // operator gave. The slug is derived from what they type, so the tick the
   // server checks and the tick on screen can never drift apart.
   'add-access-key': async () => {
@@ -10830,7 +10830,7 @@ const ACTIONS = {
       const keys = accessTicked(ui).concat([key]);
       S.accessUI.draft = { sel: accessSelKey(ui), keys };
       refreshAccessCard();
-      toast(`"${label}" added — tick who may use it, then Save`, 'ok');
+      toast(`"${label}" added - tick who may use it, then Save`, 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
   'del-access-key': async (el) => {
@@ -10961,8 +10961,8 @@ const ACTIONS = {
     const u = (S.d.users || []).find((x) => String(x.sub) === String(el.dataset.sub));
     if (u) editPersonModal(u);
   },
-  // Ticking a QC line. The verdict lands on the screen first — an inspector with
-  // a part in one hand should never watch a spinner after tapping Pass — and the
+  // Ticking a QC line. The verdict lands on the screen first - an inspector with
+  // a part in one hand should never watch a spinner after tapping Pass - and the
   // whole sheet is written behind it, because the sheet is the document and a
   // line that saves on its own is a line somebody can lose.
   'qc-set': (el) => {
@@ -10974,7 +10974,7 @@ const ACTIONS = {
     const same = row && row.result === result;
     // Pressing the verdict that is already on is how a line is taken back: the
     // fix was made, the line starts again. A custom line goes back to waiting
-    // rather than off the sheet — the check is still this lot's.
+    // rather than off the sheet - the check is still this lot's.
     if (same && row && row.label) {
       S.qc.items = S.qc.items.map((r) => (r.item === item ? { ...r, result: 'pending' } : r));
     } else if (same) {
@@ -10997,7 +10997,7 @@ const ACTIONS = {
     const result = el.dataset.result;
     if (!orderId || !QC_RESULTS_UI.includes(result) || S.qc.orderId !== orderId) return;
     const byItem = new Map((S.qc.items || []).map((r) => [r.item, r]));
-    // Every line, in one click — the twelve fixed ones and any the shop added.
+    // Every line, in one click - the twelve fixed ones and any the shop added.
     S.qc.items = qcLines(orderId).map(([item]) => {
       const row = byItem.get(item);
       return { item, result, note: row ? row.note : '', label: row ? row.label : null };
@@ -11037,7 +11037,7 @@ const ACTIONS = {
     if (S.open) setTimeout(() => { try { openDrawer(S.open); } catch { /* the drawer can wait for a click */ } }, 0);
   },
   'like-person': (el) => {
-    // Instant, then honest. The heart fills and the count moves on the click —
+    // Instant, then honest. The heart fills and the count moves on the click -
     // waiting for a round trip before showing anything is what made a like feel
     // like a form submission. The request goes out right behind it; the answer
     // is the number of record, and a failure puts the heart back.
@@ -11231,7 +11231,7 @@ document.addEventListener('change', async (ev) => {
   }
 
   // A photo taken for the inspection. It uploads through the same pipeline as
-  // every other file — archive first, D1 as the stop-gap — and only then shows
+  // every other file - archive first, D1 as the stop-gap - and only then shows
   // up in the card, so a tick beside it always means a file that exists.
   const shot = ev.target.closest && ev.target.closest('[data-qc-photo]');
   if (shot) {
@@ -11361,7 +11361,7 @@ document.addEventListener('change', async (ev) => {
       return;
     }
     // Naming a department "Super Admin" opens the advanced Settings for that
-    // account, so it is the same grant as the tick beside it — and the server
+    // account, so it is the same grant as the tick beside it - and the server
     // asks the same question for both.
     const chosen = deptSel.value || '';
     const person = (S.d.users || []).find((x) => x.sub === deptSel.dataset.userDept) || {};
@@ -11423,7 +11423,7 @@ document.addEventListener('change', (ev) => {
  *
  * It used to read the saved settings, so the reference sat one Save behind the
  * form: type 4 into Material procurement and the column beside it still said 7.
- * A reference that lags the input is worse than no reference — people stop
+ * A reference that lags the input is worse than no reference - people stop
  * trusting it and go back to the spreadsheet.
  */
 document.addEventListener('input', (ev) => {
@@ -11444,7 +11444,7 @@ document.addEventListener('input', (ev) => {
 document.addEventListener('input', (ev) => {
   if (ev.target.id === 'q') {
     // The box itself survives render() now, so the caret, the selection and the
-    // scroll position are never touched — this used to rebuild the input and put
+    // scroll position are never touched - this used to rebuild the input and put
     // focus back, which scrolled the page under the person as they typed.
     S.q = ev.target.value;
     render();
@@ -11511,11 +11511,11 @@ document.addEventListener('change', async (ev) => {
     input.value = '';
     const limit = S.files.maxBytes || 1048576;
     if (file.size > limit) {
-      toast(`That file is ${fmtBytes(file.size)} — the limit is ${fmtBytes(limit)}`, 'err');
+      toast(`That file is ${fmtBytes(file.size)} - the limit is ${fmtBytes(limit)}`, 'err');
       return;
     }
     // One click, no form: the row shows the bytes going up, and the file is
-    // then a file — nothing to fill in afterwards.
+    // then a file - nothing to fill in afterwards.
     await attachFile(orderId, file);
     return;
   }
@@ -11574,14 +11574,14 @@ document.addEventListener('change', async (ev) => {
   }
 });
 
-// The status chip is not a reload button — but tapping it forces a sync, which
+// The status chip is not a reload button - but tapping it forces a sync, which
 // is what anyone instinctively tries. The chip is a readout and has no click of
 // its own; these two events are the real cure for every case a person used to
 // press it for.
 /**
  * The screen may have missed frames while the tab was asleep or the network was
  * gone. Reconnect the socket, drop any request that was left hanging by the
- * outage, and pull a fresh delta — in that order, so the pull is not answered
+ * outage, and pull a fresh delta - in that order, so the pull is not answered
  * over a connection that no longer exists.
  */
 function syncRecover(why) {
@@ -11610,7 +11610,7 @@ function syncRecover(why) {
 window.addEventListener('online', () => { syncRecover('online'); });
 
 // Back offline: say so at once instead of showing a timestamp that can no
-// longer advance. Nothing is lost — the next online event repaints from truth.
+// longer advance. Nothing is lost - the next online event repaints from truth.
 window.addEventListener('offline', () => { syncPaint(); });
 
 // Tab woken up. A browser freezes timers in a hidden tab, so the socket is
@@ -11631,7 +11631,7 @@ function routeFromHash() {
   S.report = h === 'report'
     ? { kind: decodeURIComponent(segs[1] || 'full'), id: decodeURIComponent(segs[2] || '') }
     : null;
-  // #/statement/<customerId> — one customer's statement of account.
+  // #/statement/<customerId> - one customer's statement of account.
   S.statement = h === 'statement' ? { id: decodeURIComponent(segs[1] || '') } : null;
   const want = VIEWS[h] ? h : 'dashboard';
   if (want === 'activity' && S.d && !canSeeActivity()) {
@@ -11653,7 +11653,7 @@ window.addEventListener('hashchange', () => {
 });
 
 document.addEventListener('keydown', (ev) => {
-  // ⌘K / Ctrl+K — the shortcut people already have in their fingers.
+  // ⌘K / Ctrl+K - the shortcut people already have in their fingers.
   if ((ev.metaKey || ev.ctrlKey) && String(ev.key).toLowerCase() === 'k') {
     ev.preventDefault();
     if (PALETTE.open) paletteClose(); else paletteOpen();
@@ -11721,8 +11721,8 @@ async function boot() {
   wireAi();
   const cached = readCache();
   if (cached && Date.now() - cached.at < CACHE_MAX_AGE) {
-    // Paint the last snapshot instantly — that is what keeps a reload looking
-    // immediate — and then ask the server anyway.
+    // Paint the last snapshot instantly - that is what keeps a reload looking
+    // immediate - and then ask the server anyway.
     //
     // It used to stop here while the snapshot was under five minutes old, so a
     // reload showed what the screen already knew and nothing else: an access

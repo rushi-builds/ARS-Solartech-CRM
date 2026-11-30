@@ -23,7 +23,7 @@ const wanted = { 'sign-in': 'ars-logo-full.png', sidebar: 'dashboard-brand.png' 
 for (const [name, image] of [['sign-in', gate], ['sidebar', sidebar]]) {
   if (!image) errors.push(`${name} logo element missing`);
   else if (image.getAttribute('src') !== wanted[name]) errors.push(`${name} does not use ${wanted[name]}`);
-  else if (image.getAttribute('alt') !== 'ARS Solartech — All Renewable Solutions') errors.push(`${name} logo alt text missing`);
+  else if (image.getAttribute('alt') !== 'ARS Solartech - All Renewable Solutions') errors.push(`${name} logo alt text missing`);
 }
 if (/class="(?:gate-lockup|brand-lockup)|\.logo-crop/.test(html + css)) errors.push('legacy cropped/reconstructed lockup still present');
 if (logoHeader !== '89504e470d0a1a0a') errors.push('full logo asset is not a PNG');
@@ -35,9 +35,9 @@ if (!/@media\s*\(max-width:\s*380px\)/.test(css)) errors.push('compact-phone log
 if (!/height:\s*78px/.test(css) || !/\.brand-mark\s*\{[^}]*max-height:\s*68px/s.test(css)) errors.push('desktop sidebar does not allocate enough space for full artwork');
 
 if (errors.length) {
-  console.error('FAIL — logo responsive smoke test:');
+  console.error('FAIL - logo responsive smoke test:');
   errors.forEach((error) => console.error('  • ' + error));
   process.exit(1);
 }
-console.log('ok — full original logo lockup is uncropped on sign-in and responsive sidebar');
+console.log('ok - full original logo lockup is uncropped on sign-in and responsive sidebar');
 process.exit(0);

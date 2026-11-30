@@ -2,13 +2,13 @@
  * Two admin screens, after the cleanup.
  *
  * Settings used to carry a "Department team" card that listed every person in
- * every department — a read-only second copy of the directory, with none of the
+ * every department - a read-only second copy of the directory, with none of the
  * controls. Somebody looking for "who is in Design?" found them there and then
  * had to go to Users & roles to change anything about them.
  *
- * Now Settings says how many people there are, grouped by department — a block
+ * Now Settings says how many people there are, grouped by department - a block
  * per department, with its count and its people, because "who is in Design?" is
- * the question people actually ask — and an empty department is named once
+ * the question people actually ask - and an empty department is named once
  * rather than drawn as an empty box. Users & roles opens with the
  * numbers (members, requests, departments, mail off) instead of making an admin
  * count rows. Backup & import moved behind the admin power, because "may edit
@@ -132,7 +132,7 @@ console.log('Settings: the team is a summary, not a second directory');
   const designGroup = groups.find((g) => /Design/.test((g.querySelector('.team-group-name') || {}).textContent || ''));
   ok(designGroup && [...designGroup.querySelectorAll('.person-tile')].some((t) => /Meera/.test(t.textContent)),
     'Design has its own block, with Meera in it');
-  ok(!doc.querySelector('.dept-chip'), 'the old chip row is gone — the blocks carry the counts');
+  ok(!doc.querySelector('.dept-chip'), 'the old chip row is gone - the blocks carry the counts');
   // Two columns is the requirement, not "however many fit". auto-fit gave three
   // at 1400px, which is not a department list. And with two columns side by side
   // there has to be a line saying where one ends.
@@ -168,7 +168,7 @@ console.log('Settings: the team is a summary, not a second directory');
   ok(!!doc.querySelector('[data-access-card]'), 'and Access control');
 
   // One screen, four tabs: the long scroll is split, and only one panel is on
-  // screen at a time — but nothing is unmounted, so a hidden panel's inputs
+  // screen at a time - but nothing is unmounted, so a hidden panel's inputs
   // still carry their values into the save. Documents joined the three when the
   // invoice needed a letterhead to print.
   const tabs = [...doc.querySelectorAll('.set-tab')];

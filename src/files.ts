@@ -1,14 +1,14 @@
 /**
  * What a file actually is, decided by the Worker, not by the browser.
  *
- * The upload used to trust `File.type` — a string the client chooses — and it
+ * The upload used to trust `File.type` - a string the client chooses - and it
  * accepted anything under the size limit. `File.type` is empty for a `.dwg` on
  * half the machines in a plant, and it is `application/pdf` for anything a
  * determined person renames. So the checks here read the first bytes and decide
  * from those, then compare that with the extension the person actually used.
  *
  * The rule the shop needs: a drawing, a PO, a photo, a sheet or an archive may
- * be attached. Nothing else — no executables, no scripts, no HTML, and no SVG
+ * be attached. Nothing else - no executables, no scripts, no HTML, and no SVG
  * (an SVG is a document that can carry a script, which is why browsers refuse to
  * run one from a download).
  */
@@ -109,7 +109,7 @@ export function inspectFile(bytes: Uint8Array, filename: string, limitBytes: num
 
   if (!bytes.length) return fail('That file is empty.');
   if (bytes.length > limitBytes) {
-    return fail(`That file is ${(bytes.length / 1048576).toFixed(1)} MB — the limit is ${Math.round(limitBytes / 1048576)} MB.`);
+    return fail(`That file is ${(bytes.length / 1048576).toFixed(1)} MB - the limit is ${Math.round(limitBytes / 1048576)} MB.`);
   }
   if (!ext) return fail('Give the file a name with an extension, so we can tell what it is.');
   if (BANNED_EXT.has(ext)) {
@@ -123,7 +123,7 @@ export function inspectFile(bytes: Uint8Array, filename: string, limitBytes: num
   if (head.trimStart().startsWith('<!doctype html') || head.trimStart().startsWith('<html')) {
     return fail('That is a web page, not a document.');
   }
-  if (/^\s*<svg[\s>]/.test(head)) return fail('SVG files are not accepted — save it as PNG or PDF.');
+  if (/^\s*<svg[\s>]/.test(head)) return fail('SVG files are not accepted - save it as PNG or PDF.');
 
   const wantedKind = EXT_KIND[ext];
   if (!wantedKind) {
@@ -140,14 +140,14 @@ export function inspectFile(bytes: Uint8Array, filename: string, limitBytes: num
   const textByExt = ['csv', 'txt', 'rtf'].includes(ext);
 
   if (cadText || textByExt) {
-    if (!textual) return fail(`That “.${ext}” file is not text — it may have been renamed.`, wantedKind);
+    if (!textual) return fail(`That “.${ext}” file is not text - it may have been renamed.`, wantedKind);
     const mime = ext === 'csv' ? 'text/csv' : ext === 'dxf' ? 'image/vnd.dxf' : 'text/plain';
     return { ok: true, mime, kind: wantedKind };
   }
 
   if (!rule) {
     // Every extension that can legitimately be plain text was answered above, so
-    // a name like `.pdf` holding prose is a rename — refuse it rather than store
+    // a name like `.pdf` holding prose is a rename - refuse it rather than store
     // something nobody can open later.
     return fail('That file’s contents do not match its name, so we cannot confirm what it is.');
   }

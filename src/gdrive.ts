@@ -3,13 +3,13 @@
  * account this shop owns.
  *
  * Why it exists: D1 is a database, not a file server. A drawing set is 2-10 MB,
- * a D1 row holds about 2 MB, and the workspace only gets 5 GB in total — so
+ * a D1 row holds about 2 MB, and the workspace only gets 5 GB in total - so
  * every megabyte of PDF parked in D1 is a megabyte not available to orders,
  * stages and the audit trail. The bytes live in Drive from now on; D1 keeps a
  * name, a size, a mime type and a Drive file id, which is a few hundred bytes.
  *
  * The bridge is an Apps Script Web App deployed "execute as me, anyone with the
- * link" — the link is public, the secret is the lock, so `GDRIVE_BRIDGE_SECRET`
+ * link" - the link is public, the secret is the lock, so `GDRIVE_BRIDGE_SECRET`
  * must be long and random, and it lives in the Worker's secrets, never in the
  * repository or in the page.
  *

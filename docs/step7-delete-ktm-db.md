@@ -1,4 +1,4 @@
-# Step 7 — delete the old D1 database, and nothing else
+# Step 7 - delete the old D1 database, and nothing else
 
 One database is being deleted. It is the CRM's copy in the **KTM** account. It is
 not the live one: the CRM now reads `c1b5cb12-e071-4918-bbcf-9441803a46b2` in the
@@ -32,7 +32,7 @@ curl -s -H "Authorization: Bearer $CF_TOKEN" \
   | python3 -c 'import json,sys; r=json.load(sys.stdin).get("result") or {}; print("name :", r.get("name")); print("uuid :", r.get("uuid")); print("bytes:", r.get("file_size")); print("rows :", r.get("num_tables"), "tables")'
 ```
 
-Expected — all four have to agree before you go on:
+Expected - all four have to agree before you go on:
 
 ```
 name : ars-solartech-crm
@@ -53,7 +53,7 @@ curl -s -X DELETE -H "Authorization: Bearer $CF_TOKEN" \
 
 `.result.uuid` in the response must be `c456aba5-1466-48a8-9554-303c600f41c8`.
 
-**3. Verify — and check that everything else survived.**
+**3. Verify - and check that everything else survived.**
 
 ```bash
 curl -s -H "Authorization: Bearer $CF_TOKEN" \
@@ -62,7 +62,7 @@ curl -s -H "Authorization: Bearer $CF_TOKEN" \
 ```
 
 `ars-solartech-crm` must be **gone**. Anything else that was there before must
-**still be there**, untouched — including `qs-studio-rushi` and
+**still be there**, untouched - including `qs-studio-rushi` and
 `quotation-studio-*` if they are listed.
 
 ## What this step does not do

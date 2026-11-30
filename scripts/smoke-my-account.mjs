@@ -5,13 +5,13 @@
  * reset it (the route was there; nothing called it), and a name could only be
  * changed by someone with the Users power. Settings itself was an admin page,
  * so an Editor who was given it saw the mail server, the backup button and the
- * planning inputs — disabled, but present.
+ * planning inputs - disabled, but present.
  *
  * Two screens are rendered here with the same code the browser runs:
  *
- *   · a Viewer — their own account, their requests, the SOP, and nothing they
+ *   · a Viewer - their own account, their requests, the SOP, and nothing they
  *     cannot move;
- *   · the Owner — the same account card, with the workspace cards still there.
+ *   · the Owner - the same account card, with the workspace cards still there.
  *
  * It also drives both dialogs and reads the requests that reach the Worker, so a
  * field that is drawn but never sent cannot pass by looking right.
@@ -109,7 +109,7 @@ console.log('a person with no workspace powers sees their own account');
   await wait(250);
 
   // #view, not body: the harness appends app.js as a <script> to the body, and
-  // body.textContent would then contain the whole source file — which made every
+  // body.textContent would then contain the whole source file - which made every
   // "this card is gone" assertion pass or fail for the wrong reason.
   const text = window.document.querySelector('#view').textContent;
   const toasts = () => (window.document.querySelector('#toasts') || {}).textContent || '';

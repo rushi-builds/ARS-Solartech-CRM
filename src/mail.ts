@@ -3,7 +3,7 @@
  * One email per person, every working morning, about their own work.
  *
  * The rule behind the shape of it: a person should be able to read the whole
- * thing in about twenty seconds and know exactly three things —
+ * thing in about twenty seconds and know exactly three things -
  *   1. what is on me, and how long I have left,
  *   2. what my department is sitting on, and who is late,
  *   3. where every live order stands, in one line each.
@@ -44,7 +44,7 @@ export type DigestPayload = {
   summary: { mine: number; late: number; dueToday: number; deptRows: number; orders: number };
   /**
    * Whether this person has anything of their own to read: a task assigned to
-   * them, or something sitting in their department. `orders` does not count —
+   * them, or something sitting in their department. `orders` does not count -
    * the all-orders table is in every mail, so it would make every mail look
    * worth sending and the check would mean nothing.
    */
@@ -52,7 +52,7 @@ export type DigestPayload = {
   /**
    * What the opening line would say without the assistant, and the facts it is
    * allowed to be built from. Handed out rather than consumed so the caller can
-   * ask for a reworded version, check it, and rebuild — and so a test can prove
+   * ask for a reworded version, check it, and rebuild - and so a test can prove
    * the fallback is a complete sentence rather than a fragment.
    */
   focus?: { fallback: string; facts: string[] };
@@ -119,7 +119,7 @@ const esc = (v: unknown) =>
  * Works out what one person needs to see, from data the sweep already has.
  *
  * "Mine" is the step the order is actually sitting on, if it is assigned to me.
- * A step I finished is not on my list — chasing finished work is how people
+ * A step I finished is not on my list - chasing finished work is how people
  * learn to ignore email.
  */
 export function buildDigest(
@@ -170,7 +170,7 @@ export function buildDigest(
    * in the picker and own no stage, so their rows could never be anything but
    * empty. The mail then said "Nothing open in Super Admin" every morning, and
    * on the default "skip people who have nothing to read" that person never
-   * received a single briefing — a new joiner added to Super Admin heard nothing
+   * received a single briefing - a new joiner added to Super Admin heard nothing
    * from the CRM at all, while everyone in Design or Production got theirs. For
    * them the useful board is the plant, exactly like leadership's.
    */
@@ -181,8 +181,8 @@ export function buildDigest(
   /**
    * The planner.
    *
-   * "Production Planning" is no longer a department on the dropdown — the plan is
-   * part of Production now — but the person doing it plans across the whole
+   * "Production Planning" is no longer a department on the dropdown - the plan is
+   * part of Production now - but the person doing it plans across the whole
    * plant, so their briefing keeps the company board. Without this, folding the
    * name would quietly take a planner's only reason to open the mail away: they
    * would see Production rows only, and a quiet morning would then skip them
@@ -195,7 +195,7 @@ export function buildDigest(
    * A person with **no** department at all is in the same position: `!deptKey`
    * covers the user row that was created before departments existed (or whose
    * department was cleared). Without it their mail said "· your department" with
-   * nothing after the dot and "Nothing open in ." — an empty heading over an
+   * nothing after the dot and "Nothing open in ." - an empty heading over an
    * empty table, every morning, forever.
    */
   const companyBoard = seesWholeCompany || isPlanner || !deptKey || (!!dept && !deptOnBoard);
@@ -220,7 +220,7 @@ export function buildDigest(
 
     // The department board: everything my department is holding, whoever has it.
     // Leadership sees every department, which is the point of leadership.
-    // Spelled either way — an old order keeps the department name it was raised
+    // Spelled either way - an old order keeps the department name it was raised
     // with, and "Sales / Coordination" is the same place as "Sales".
     const inMyDept = !!deptKey && sameDept(pending.dept, deptKey);
     if (companyBoard || inMyDept) {
@@ -228,7 +228,7 @@ export function buildDigest(
     }
   }
 
-  // Most urgent first — that is the order people actually work in.
+  // Most urgent first - that is the order people actually work in.
   const byUrgency = (a: { days: number | null }, b: { days: number | null }) =>
     (a.days ?? Number.MAX_SAFE_INTEGER) - (b.days ?? Number.MAX_SAFE_INTEGER);
   mine.sort(byUrgency);
@@ -238,7 +238,7 @@ export function buildDigest(
   const dueToday = mine.filter((m) => m.days === 0).length;
 
   // A subject that says what is inside, so the inbox is scannable without
-  // opening anything. No "IMPORTANT!!" — that trains people to filter you out.
+  // opening anything. No "IMPORTANT!!" - that trains people to filter you out.
   const bits: string[] = [];
   if (late) bits.push(`${late} late`);
   if (dueToday) bits.push(`${dueToday} due today`);
@@ -263,7 +263,7 @@ export function buildDigest(
   const deptHint = seesWholeCompany
     ? 'whole company'
     : companyBoard
-      ? (dept ? 'no stage of its own — the whole plant' : 'no department set — the whole plant')
+      ? (dept ? 'no stage of its own - the whole plant' : 'no department set - the whole plant')
       : 'your department';
 
   // ── HTML ──────────────────────────────────────────────────────────────
@@ -274,7 +274,7 @@ export function buildDigest(
     ? mine.map((m) => row([
         `<b>${esc(m.customer)}</b><br><span style="font-size:11px;color:#6b7280">${esc(m.orderId)}</span>`,
         `${esc(m.step)}<br><span style="font-size:11px;color:#6b7280">${esc(m.dept)}</span>`,
-        `<span style="font-size:11px;color:#6b7280">${esc(m.due || '—')}</span>`,
+        `<span style="font-size:11px;color:#6b7280">${esc(m.due || '-')}</span>`,
         `<b style="color:${daysTone(m.days)}">${esc(daysLine(m.days))}</b>`,
       ])).join('')
     : `<tr><td colspan="4" style="padding:14px 10px;border-top:1px solid #eef0f3;font-size:13px;color:#067647">Nothing is assigned to you right now.</td></tr>`;
@@ -324,7 +324,7 @@ export function buildDigest(
         ${mine.length
           ? `<b>${mine.length}</b> task${mine.length === 1 ? '' : 's'} on you${late ? ` · <b style="color:#b42318">${late} late</b>` : ''}${dueToday ? ` · <b style="color:#b54708">${dueToday} due today</b>` : ''}.`
           : opts.first
-            ? 'This is your first briefing — you will get one every working morning.'
+            ? 'This is your first briefing - you will get one every working morning.'
             : 'Nothing is assigned to you right now.'}
         ${live.length} order${live.length === 1 ? '' : 's'} live across the plant.
       </p>
@@ -349,7 +349,7 @@ export function buildDigest(
       </table>
     </td></tr>` : ''}
     <tr><td style="padding:14px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
-      <span style="font-size:12px;color:#6b7280">This is the daily briefing — one a day, at ${esc(settings.notify.digestAt || '09:00')} ${esc(settings.notify.tz || 'Asia/Kolkata')}. Open the CRM for the full order, comments and files.</span>
+      <span style="font-size:12px;color:#6b7280">This is the daily briefing - one a day, at ${esc(settings.notify.digestAt || '09:00')} ${esc(settings.notify.tz || 'Asia/Kolkata')}. Open the CRM for the full order, comments and files.</span>
     </td></tr>
   </table>
   </body></html>`;
@@ -361,7 +361,7 @@ export function buildDigest(
     `Good morning, ${name}`,
     `${today} · ${deptLabel}`,
     ...(opts.notice ? ['', opts.notice] : []),
-    ...(opts.first && !mine.length ? ['This is your first briefing — you will get one every working morning.'] : []),
+    ...(opts.first && !mine.length ? ['This is your first briefing - you will get one every working morning.'] : []),
     ...(opts.focus ? ['', opts.focus] : []),
     '',
     'ON YOU',
@@ -369,7 +369,7 @@ export function buildDigest(
       ? mine.map((m) => line(m.customer, m.step, daysLine(m.days))).join('\n')
       : '  Nothing is assigned to you right now.',
     '',
-    `${(companyBoard ? 'ALL DEPARTMENTS' : deptLabel.toUpperCase())} — OPEN WORK`,
+    `${(companyBoard ? 'ALL DEPARTMENTS' : deptLabel.toUpperCase())} - OPEN WORK`,
     deptRows.length
       ? deptRows.slice(0, 24).map((d) => line(d.customer, d.step, `${d.assignee || 'unassigned'} · ${daysLine(d.days)}`)).join('\n')
       : '  Nothing open.',
@@ -391,14 +391,14 @@ export function buildDigest(
 
   /**
    * The line the mail opens with, without any assistance: the first thing on
-   * their list, said plainly. It is a complete sentence on purpose — it is what
+   * their list, said plainly. It is a complete sentence on purpose - it is what
    * goes out when the assistant is off, slow, or says something that does not
    * match the facts, which is most of the time.
    */
   const first = mine[0];
   const focusFacts = first
     ? {
-        fallback: `Start with ${first.customer} — ${first.step.toLowerCase()} is ${daysLine(first.days).toLowerCase()}${late > 1 ? `, and ${late - 1} more are late` : ''}.`,
+        fallback: `Start with ${first.customer} - ${first.step.toLowerCase()} is ${daysLine(first.days).toLowerCase()}${late > 1 ? `, and ${late - 1} more are late` : ''}.`,
         facts: [
           `First task: ${first.step} on ${first.customer} (order ${first.orderId})`,
           `Days left: ${first.days === null ? 'no planned date' : first.days}`,
@@ -478,8 +478,8 @@ export function buildUrgentMail(
  * The short mails for something that just happened: a security fact, a new
  * order, a step that became somebody's turn.
  *
- * One renderer, because they are the same shape — a title, a handful of lines,
- * and one sentence about what to do — and three copies of that shape drift and
+ * One renderer, because they are the same shape - a title, a handful of lines,
+ * and one sentence about what to do - and three copies of that shape drift and
  * then look like three different products. What changes between them is the
  * words, and those are decided in `events.ts` and passed in.
  *
@@ -498,7 +498,7 @@ export type EventMailInput = {
   items: EventItem[];
   /** One closing line: what the reader is expected to do, if anything. */
   note?: string;
-  /** Shown under the note, in smaller type — where the mail came from. */
+  /** Shown under the note, in smaller type - where the mail came from. */
   foot?: string;
 };
 
@@ -550,7 +550,7 @@ export function buildEventMail(
   const text = [
     input.title,
     '',
-    ...items.map((i) => (i.sub ? `${i.head} — ${i.sub}` : i.head)),
+    ...items.map((i) => (i.sub ? `${i.head} - ${i.sub}` : i.head)),
     ...(note ? ['', note] : []),
     '',
     `${name}, this is in the CRM.${foot ? ' ' + foot : ''}`,
@@ -602,7 +602,7 @@ export type AdminPayload = { subject: string; html: string; text: string; decisi
 
 const shortDate = (at: string, tz: string): string => {
   const d = new Date(at);
-  if (Number.isNaN(d.getTime())) return at || '—';
+  if (Number.isNaN(d.getTime())) return at || '-';
   try {
     return new Intl.DateTimeFormat('en-GB', {
       timeZone: tz || 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true,
@@ -661,8 +661,8 @@ export function buildAdminReport(
 
   const mailRows = facts.mail.failures.length
     ? facts.mail.failures.slice(0, 6).map((f) => row([
-      `<b>${esc(f.to || '—')}</b>`,
-      `<span style="font-size:12px">${esc(f.subject || '—')}</span>`,
+      `<b>${esc(f.to || '-')}</b>`,
+      `<span style="font-size:12px">${esc(f.subject || '-')}</span>`,
       `<span style="font-size:12px;color:#b42318">${esc(f.error || 'refused')}</span>`,
     ])).join('')
     : quiet('Every mail was accepted by the provider.');
@@ -671,7 +671,7 @@ export function buildAdminReport(
     ? facts.risk.worst.map((w) => row([
       `<b>${esc(w.customer)}</b>`,
       esc(w.step),
-      `<b style="color:${(w.days ?? 0) < 0 ? '#b42318' : '#374151'}">${w.days === null ? '—' : w.days < 0 ? `${Math.abs(w.days)} days late` : `${w.days} days left`}</b>`,
+      `<b style="color:${(w.days ?? 0) < 0 ? '#b42318' : '#374151'}">${w.days === null ? '-' : w.days < 0 ? `${Math.abs(w.days)} days late` : `${w.days} days left`}</b>`,
     ])).join('')
     : quiet('Nothing late and nothing unassigned.');
 
@@ -734,14 +734,14 @@ export function buildAdminReport(
       </table>
     </td></tr>
     <tr><td style="padding:14px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
-      <span style="font-size:12px;color:#6b7280">One report a day, to the people who run the workspace. Cloudflare plan usage and billing live in the Cloudflare dashboard — this mail only reports what the app itself can see.</span>
+      <span style="font-size:12px;color:#6b7280">One report a day, to the people who run the workspace. Cloudflare plan usage and billing live in the Cloudflare dashboard - this mail only reports what the app itself can see.</span>
     </td></tr>
   </table>
   </body></html>`;
 
   const pad = (s: string, n: number) => (s.length >= n ? s.slice(0, n - 1) + '…' : s.padEnd(n));
   const text = [
-    `System report — ${today}`,
+    `System report - ${today}`,
     decisions ? `${decisions} thing(s) to look at.` : 'Nothing needs a decision.',
     '',
     'SIGN-INS',
@@ -752,11 +752,11 @@ export function buildAdminReport(
     '',
     'MAIL',
     `  ${facts.mail.sent} accepted, ${facts.mail.failed} refused`,
-    ...(facts.mail.failures.length ? facts.mail.failures.slice(0, 6).map((f) => `  ${pad(f.to || '—', 24)} ${f.error || 'refused'}`) : []),
+    ...(facts.mail.failures.length ? facts.mail.failures.slice(0, 6).map((f) => `  ${pad(f.to || '-', 24)} ${f.error || 'refused'}`) : []),
     '',
     'AT RISK',
     `  ${late} late, ${unassigned} unassigned`,
-    ...(facts.risk.worst.length ? facts.risk.worst.map((w) => `  ${pad(w.customer, 24)} ${pad(w.step, 20)} ${w.days === null ? '—' : w.days < 0 ? `${Math.abs(w.days)} days late` : `${w.days} days left`}`) : []),
+    ...(facts.risk.worst.length ? facts.risk.worst.map((w) => `  ${pad(w.customer, 24)} ${pad(w.step, 20)} ${w.days === null ? '-' : w.days < 0 ? `${Math.abs(w.days)} days late` : `${w.days} days left`}`) : []),
     '',
     'GAPS',
     ...(gaps.length ? gaps.map((g) => `  ${pad(g.label, 34)} ${g.n}`) : ['  none']),

@@ -104,7 +104,7 @@ try {
   const boot = await api('/api/bootstrap', {}, cookie);
   const settings = boot.json.settings;
   // The send minute is set to *now*, so every one of the 24 ticks below falls
-  // inside the due window — the harshest possible case for double sending, and
+  // inside the due window - the harshest possible case for double sending, and
   // the one a five-minute cron actually creates (the window used to be "any hour
   // at or after the target", which made every tick of the day a candidate).
   // Every weekday as well: 24 ticks is a day in the life of the *rules*, and
@@ -161,7 +161,7 @@ try {
     `one briefing each for the ${briefingRecipients.length} people with work (got ${digests})`);
   ok(overdue <= 3, `overdue mails stayed bounded, one per person (got ${overdue})`);
   // Two mails is the ceiling for anybody: the briefing and at most one alert.
-  // An owner or admin gets a third — the system report — which is the point of
+  // An owner or admin gets a third - the system report - which is the point of
   // it being a separate stream, so it is checked rather than tolerated.
   const admins = new Set(['owner@arssolartech.com']);
   ok(Object.entries(byPerson).every(([to, count]) => count <= (admins.has(to) ? 3 : 2)),
@@ -235,7 +235,7 @@ try {
   const silent = await runDay();
   ok(silent.length === 0, `a muted person with an overdue order of his own got nothing (${JSON.stringify(silent)})`);
   // The pair is the proof: the same person, the same day, the same overdue
-  // order — silent while muted, mailed the moment the mute comes off. A global
+  // order - silent while muted, mailed the moment the mute comes off. A global
   // outage could not produce that, and neither could a stale claim.
   ok(delivered.every((m) => m.to !== 'suresh@arssolartech.com'),
     `nobody else's mail went to him either (${delivered.length} mails to other people)`);

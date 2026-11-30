@@ -3,7 +3,7 @@
  *
  * The screen has its own copy of this arithmetic (public/app.js) because it must
  * redraw without a round trip. A PDF that leaves the building by mail cannot be
- * drawn by the browser, so the Worker has to be able to make the same claim — and
+ * drawn by the browser, so the Worker has to be able to make the same claim - and
  * the two must agree exactly, rupee for rupee. Everything here is deliberately
  * tiny and total: no database, no formatting that depends on locale, so it can be
  * tested on its own and compared with the sheet.
@@ -21,9 +21,9 @@ export function round2(n: unknown): number {
  * different claims, and only one of them belongs on an invoice.
  */
 export function inr(v: unknown): string {
-  if (v === null || v === undefined || v === '') return '—';
+  if (v === null || v === undefined || v === '') return '-';
   const n = Number(v);
-  if (!Number.isFinite(n)) return '—';
+  if (!Number.isFinite(n)) return '-';
   const parts = Math.abs(n).toFixed(2).split('.');
   const digits = parts[0];
   const head = digits.length > 3 ? digits.slice(0, -3) : '';
@@ -35,7 +35,7 @@ export function inr(v: unknown): string {
 /** A plain number with Indian grouping and no currency mark: 12,34,567.00 */
 export function num(v: unknown, places = 2): string {
   const n = Number(v);
-  if (!Number.isFinite(n)) return '—';
+  if (!Number.isFinite(n)) return '-';
   const parts = Math.abs(n).toFixed(places).split('.');
   const digits = parts[0];
   const head = digits.length > 3 ? digits.slice(0, -3) : '';
@@ -104,7 +104,7 @@ export function foldState(v: unknown): string {
  * Where the GST splits.
  *
  * Two states known and different: one IGST line. The same state: CGST and SGST
- * halves. A state missing on either side: no split is claimed at all — a single
+ * halves. A state missing on either side: no split is claimed at all - a single
  * GST line is honest, inventing a place of supply is not.
  */
 export function gstSplit(firmState: unknown, buyerState: unknown): TaxSplit {
@@ -127,7 +127,7 @@ export type InvoiceMath = {
 /**
  * What one lorry is worth: quantity × the order's rate, GST against the order's
  * percent, split by place of supply. Anything unpriced comes back null rather
- * than zero — a document must be able to say "not priced".
+ * than zero - a document must be able to say "not priced".
  */
 export function invoiceMath(qty: unknown, order: any, firmState: unknown, buyerState: unknown): InvoiceMath {
   const q = Number(qty) || 0;

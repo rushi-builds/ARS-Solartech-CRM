@@ -29,7 +29,7 @@ let n = 0;
 const ok = (cond, label, extra = '') => {
   n += 1;
   if (cond) console.log(`  ok   ${label}`);
-  else { console.log(`  FAIL ${label}${extra ? '  — ' + extra : ''}`); fails.push(label); }
+  else { console.log(`  FAIL ${label}${extra ? '  - ' + extra : ''}`); fails.push(label); }
 };
 
 const PORT = 8798;
@@ -124,8 +124,8 @@ try {
   /**
    * What the screen promises, next to what the server does.
    *
-   * Each probe is written to fail *after* the permission check — an empty body,
-   * a missing field — so a 403 means "the guard said no" and any other status
+   * Each probe is written to fail *after* the permission check - an empty body,
+   * a missing field - so a 403 means "the guard said no" and any other status
    * means "the guard said yes and the handler got as far as reading the body".
    * The settings probe sends the settings that are already stored, so a check
    * cannot quietly rewrite them.
@@ -141,7 +141,7 @@ try {
     ['sal', (ck) => post(`/api/orders/${orderId}/stages/sal`, { date: null }, ck)],
   ];
 
-  console.log('\nwhat the screen offers is what the server allows — for every role');
+  console.log('\nwhat the screen offers is what the server allows - for every role');
   for (const [name, ck] of Object.entries(jar)) {
     const caps = await capsOf(ck);
     const wrong = [];
@@ -151,10 +151,10 @@ try {
       const refused = res.status === 403;
       if (allowed === refused) wrong.push(`${action}: screen ${allowed ? 'yes' : 'no'} / server ${res.status}`);
     }
-    ok(wrong.length === 0, `${name} — seven actions, one answer`, wrong.join('; '));
+    ok(wrong.length === 0, `${name} - seven actions, one answer`, wrong.join('; '));
   }
 
-  console.log('\na read-only account reads — notes and tags are writes');
+  console.log('\na read-only account reads - notes and tags are writes');
   {
     // The three routes that carry a note or a tag had no check at all, so a
     // Viewer's browser could write into a live order even though the buttons
@@ -177,7 +177,7 @@ try {
       'a Sales editor tags the order they work',
       `${salesTag.status} ${JSON.stringify(salesTag.json?.tags)}`);
 
-    // The QC inspector holds `qc` and not `order` — order entry is Sales' — and
+    // The QC inspector holds `qc` and not `order` - order entry is Sales' - and
     // recording the verdict is their whole job. So the rule is "works here at
     // all", not "may raise an order".
     const qcNote = await post(`/api/orders/${orderId}/notes`,
@@ -247,7 +247,7 @@ try {
   console.log('\nediting who may do what: the screen rule and the server rule are the same rule');
   {
     // The Access control card is drawn for a department super admin, or for an
-    // account that may hand out access — and the server must accept the matrix
+    // account that may hand out access - and the server must accept the matrix
     // from exactly those accounts. One of these two used to be narrower than the
     // other, which is how a Save can look applied and be dropped.
     const app = readFileSync('public/app.js', 'utf8');
@@ -286,7 +286,7 @@ try {
     ok(stillOff?.sales === 0, 'and a brand-new order does not sneak past it', String(stillOff?.sales));
   }
 
-  console.log('\nhanding out the keys asks for a password — and the server is the one asking');
+  console.log('\nhanding out the keys asks for a password - and the server is the one asking');
   {
     const ownerPw = 'OwnerPass123!';
     const before = (await api('/api/users', {}, owner)).status;
@@ -331,7 +331,7 @@ try {
     ok(ticked.status === 200 && !!ticked.json?.user?.dept_admin, 'and takes it once the password is right',
       String(ticked.status));
     // A department named Super Admin opens the same page, so naming it is a
-    // grant as well — for somebody who was not one already.
+    // grant as well - for somebody who was not one already.
     const d2 = await post('/api/users', { name: 'Dept Only', email: 'deptonly@ars.test',
       password: 'Passw0rd!aa', role: 'editor', dept: 'Design' });
     const d2sub = d2.json?.user?.sub;
@@ -357,7 +357,7 @@ try {
   {
     // A settings screen can lie in a quieter way than a permission can: the save
     // returns 200, the form keeps what you typed, and the value is simply not in
-    // the row — so the next reader (an invoice, a mail, a planner) uses the old
+    // the row - so the next reader (an invoice, a mail, a planner) uses the old
     // one. This writes a distinctive value into every kind of field the cards
     // hold and reads them all back from a fresh bootstrap.
     const base = (await api('/api/bootstrap', {}, owner)).json.settings;

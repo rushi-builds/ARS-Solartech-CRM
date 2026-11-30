@@ -12,7 +12,7 @@
  *
  *   · **A reload is not a re-download.** The snapshot is painted from
  *     sessionStorage however old it is (up to a day) and the tab then asks "what
- *     changed?" — never the full snapshot first. The five-minute rule meant a
+ *     changed?" - never the full snapshot first. The five-minute rule meant a
  *     reload an hour later paid for every row to learn that two had moved.
  *   · **The wire carries only what the screen draws.** Two derived fields live in
  *     `live` for the server's own sentences (mail, the assistant) and the audit
@@ -114,7 +114,7 @@ try {
     'the two fields only the server’s own sentences use are not shipped', Object.keys(live).join(','));
   ok(!!live.stage && !!live.rag && !!live.plan, 'and everything the screen does read is still there');
   ok(Array.isArray(snap.activity) && snap.activity.length === 0,
-    'the audit trail is not in the payload — the Activity screen fetches its own',
+    'the audit trail is not in the payload - the Activity screen fetches its own',
     `activity: ${(snap.activity || []).length} rows`);
 
   console.log('\na poll that has nothing to report costs nothing');
@@ -139,7 +139,7 @@ try {
     const bootSrc = app.slice(app.indexOf('async function boot()'), app.indexOf('async function boot()') + 1600);
     ok(/paint|render\(\)/.test(bootSrc), 'boot paints from the cache it already holds');
     ok(/syncPull\(\)/.test(bootSrc) && !/CACHE_TTL/.test(app),
-      'then pulls a delta — and the five-minute rule that skipped it is gone',
+      'then pulls a delta - and the five-minute rule that skipped it is gone',
       (bootSrc.match(/CACHE_MAX_AGE[^\n]*/) || [''])[0]);
 
     const dom = new JSDOM(readFileSync('public/index.html', 'utf8'), {
@@ -185,7 +185,7 @@ try {
     window.close();
   }
 } catch (e) {
-  console.log('  FAIL threw — ' + (e && (e.stack || e.message)));
+  console.log('  FAIL threw - ' + (e && (e.stack || e.message)));
   fails.push('threw');
   console.log(log.slice(-1200));
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * What one poll costs the database — in rows, not in feelings.
+ * What one poll costs the database - in rows, not in feelings.
  *
  * Cloudflare sent the D1 daily-limit warning (80% of 5,000,000 rows read) three
  * times in a week. Nothing in the UI looked wrong, because every cause was a
@@ -8,15 +8,15 @@
  *
  *   1. `ensureSchema` proved the schema existed on *every* request by walking
  *      `sqlite_master`. Worse, its fast path also required `revision.n > 0`, so
- *      a workspace whose counter happened to be zero ran the whole repair — 30
- *      CREATEs, 45 ALTERs, 45 triggers — on every single request. Forever.
+ *      a workspace whose counter happened to be zero ran the whole repair - 30
+ *      CREATEs, 45 ALTERs, 45 triggers - on every single request. Forever.
  *
  *   2. A poll read the counter and the audit head as two more statements, then
  *      `/api/revision` read the counter again.
  *
  *   3. A save touched one order, and the client's next poll re-read *every*
  *      stage row, *every* dispatch row and *every* tag in the plant to describe
- *      it — 1,200 rows for a changed delivery date.
+ *      it - 1,200 rows for a changed delivery date.
  *
  * This file measures the first two directly: the statements and rows a quiet
  * poll actually costs, using the same code the Worker runs. The third is
@@ -100,7 +100,7 @@ console.log('the schema check costs one row and writes nothing');
   ok(row && Number(row.events_seq) === 91, 'the row is handed to the caller');
   const before = log.length;
   await ensureSchema(db);
-  ok(log.length === before + 1, 'it runs every request — a dropped table is still repaired at once');
+  ok(log.length === before + 1, 'it runs every request - a dropped table is still repaired at once');
 }
 
 /* ── 2. a quiet poll, end to end ────────────────────────────────────────── */

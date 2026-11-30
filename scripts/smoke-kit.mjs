@@ -1,5 +1,5 @@
 /**
- * The dispatch kit — the piece of paper that leaves with the lorry.
+ * The dispatch kit - the piece of paper that leaves with the lorry.
  *
  * It is the one screen in the app that is a document, so the checks are about
  * what a document has to be: the right numbers in the right places, the stages
@@ -27,7 +27,7 @@ window.document.body.appendChild(script);
 const fails = [];
 const ok = (cond, label, detail) => {
   if (cond) console.log('  PASS ' + label);
-  else { console.log('  FAIL ' + label + (detail ? ' — ' + detail : '')); fails.push(label); }
+  else { console.log('  FAIL ' + label + (detail ? ' - ' + detail : '')); fails.push(label); }
 };
 
 const order = {
@@ -93,7 +93,7 @@ console.log('\nblanks are blanks, not dashes that look like data');
   const rows = [...root.querySelectorAll('.kit-table tr')];
   const qc = rows.find((r) => /QC reference/.test(r.textContent));
   ok(qc && /not recorded/.test(qc.textContent), 'a number nobody filled in says so', qc && qc.textContent);
-  ok(qc && !/—/.test(qc.textContent), 'rather than an em dash pretending to be a value');
+  ok(qc && !/-/.test(qc.textContent), 'rather than an em dash pretending to be a value');
 }
 
 console.log('\nthe stage list is what happened, not what was planned');

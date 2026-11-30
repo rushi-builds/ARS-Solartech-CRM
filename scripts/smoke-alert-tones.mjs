@@ -2,7 +2,7 @@
  * The bell, and what its colours are claiming.
  *
  * An alert's dot is a claim about urgency. Handoffs and files sent back used to
- * fall through to blue — the colour of "nothing to do here" — which made the two
+ * fall through to blue - the colour of "nothing to do here" - which made the two
  * kinds of alert that most need a person look like a newsletter. This holds the
  * mapping, and holds it against the worker: every kind the server can raise has
  * to have a tone, so a new one cannot quietly arrive as blue.
@@ -28,7 +28,7 @@ window.document.body.appendChild(script);
 const fails = [];
 const ok = (cond, label, detail) => {
   if (cond) console.log('  PASS ' + label);
-  else { console.log('  FAIL ' + label + (detail ? ' — ' + detail : '')); fails.push(label); }
+  else { console.log('  FAIL ' + label + (detail ? ' - ' + detail : '')); fails.push(label); }
 };
 
 // Every kind the bell can show. `overdue` and `due_today` are built from a
@@ -39,7 +39,7 @@ const mailSource = readFileSync('src/mail.ts', 'utf8');
  * Every kind of *mail* the Worker can send, read out of its own type.
  *
  * The scrape below collects every `kind: '...'` literal in the Worker, which is
- * how a new bell kind gets caught — but mail is drawn by the mailbox, not by the
+ * how a new bell kind gets caught - but mail is drawn by the mailbox, not by the
  * bell, and a mail kind needs no colour. The list is parsed from `MailKind` and
  * from the event-mail input rather than written out here, because a hand-kept
  * list is exactly what made this file fail twice: the mail system grew and the
@@ -75,7 +75,7 @@ for (const k of unique) {
 
 console.log('\nand the tone says what the alert asks of you');
 ok(window.eval('alertTone("overdue")') === 'red', 'already broken is red');
-ok(window.eval('alertTone("file_sent_back")') === 'red', 'work sent back is red — it has to be redone');
+ok(window.eval('alertTone("file_sent_back")') === 'red', 'work sent back is red - it has to be redone');
 ok(window.eval('alertTone("handoff")') === 'amber', 'a stage that just became yours is amber, not blue');
 ok(window.eval('alertTone("due_today")') === 'amber', 'due today is amber');
 ok(window.eval('alertTone("something_new")') === 'blue', 'an unknown kind still gets a colour instead of nothing');

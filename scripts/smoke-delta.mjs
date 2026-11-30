@@ -3,12 +3,12 @@
  *
  * This is the test the whole feature rests on. Sending a partial payload is
  * only safe if the client can rebuild the exact state it would have got from
- * `/api/bootstrap` — so every check here applies a delta to a client-side copy
+ * `/api/bootstrap` - so every check here applies a delta to a client-side copy
  * of the snapshot, then compares that copy against a fresh full snapshot.
  *
  * The comparison is deliberately deep and unordered: order rows are compared as
  * a set keyed by id, because a delta returns rows in the order it fetched them
- * and the snapshot sorts for display. Everything a user can see is compared —
+ * and the snapshot sorts for display. Everything a user can see is compared -
  * including the derived values (RAG, schedule, dashboard counters, workload,
  * escalations) that are recomputed on the client from the raw rows.
  *

@@ -4,14 +4,14 @@
  * This is the test that has to pass for "realtime" to mean anything: it opens
  * two real WebSocket connections the way the app does, writes through the normal
  * HTTP endpoint from one of them, and requires that the *other* one is told
- * about it — and told in a frame that carries no data, only where to look.
+ * about it - and told in a frame that carries no data, only where to look.
  *
  * It also covers the two things that make this affordable rather than merely
  * working:
  *
  *   · the push frame is tiny (the change travels as a revision + cursor, and
  *     the tab fetches its own delta over the same `/api/delta` the poll uses);
- *   · presence is deduped per person and reports a name and a record id — a
+ *   · presence is deduped per person and reports a name and a record id - a
  *     social cue, never a permission.
  *
  * And the thing that makes it survivable: if the socket is there but silent, the
@@ -106,7 +106,7 @@ try {
   // Node's global WebSocket cannot set Cookie, so both sockets are opened by the
   // same authenticated identity here. Presence dedupe and fan-out are still
   // exercised: the frames must arrive, and two tabs of one person must collapse
-  // to one presence entry — which is the behaviour a real second tab produces.
+  // to one presence entry - which is the behaviour a real second tab produces.
   let a; let b;
   try {
     a = await open(cookieA, 'A');
@@ -134,14 +134,14 @@ try {
     ok(!('capabilities' in (entry || {})) && !('role' in (entry || {})),
       'presence carries no permission data');
 
-    // The write: A saves, and B must be told — without any data in the frame.
+    // The write: A saves, and B must be told - without any data in the frame.
     const before = b.frames.length;
     const orderId = (await fetch(BASE + '/api/bootstrap', { headers: HA }).then(j)).orders[0].id;
     await fetch(BASE + '/api/orders/' + encodeURIComponent(orderId), {
       method: 'PATCH', headers: HA, body: JSON.stringify({ remarks: 'live probe' }),
     });
     await wait(300);
-    // B's sync loop asks for its delta, exactly as the browser does — with the
+    // B's sync loop asks for its delta, exactly as the browser does - with the
     // cursor it actually holds. That call is what wakes the channel for everyone
     // else, so it has to be a real delta and not a full-snapshot request.
     const bSnap = await fetch(BASE + '/api/bootstrap', { headers: HA }).then(j);
@@ -155,13 +155,13 @@ try {
     ok(pushed.length > 0, 'a write pushes a frame to the other socket', `${pushed.length} frame(s)`);
     ok(!!pushed[0]?.rev, 'the frame says where the server is', `rev ${pushed[0]?.rev}`);
     ok(!('rows' in (pushed[0] || {})) && !('data' in (pushed[0] || {})),
-      'the frame carries no rows — the tab fetches its own delta');
+      'the frame carries no rows - the tab fetches its own delta');
     ok(JSON.stringify(pushed[0] || {}).length < 120, 'and it is small',
       `${JSON.stringify(pushed[0] || {}).length} B`);
 
     // A settings write is the case that fell through every earlier net: its
     // delta answers with a whole snapshot, so the delta route never nudged for
-    // it — only the write receipt can. When that nudge was queued on
+    // it - only the write receipt can. When that nudge was queued on
     // `waitUntil` it was dropped and the frame never left, which is exactly
     // "I changed the matrix and nobody else's screen moved".
     const beforeSettings = b.frames.length;
@@ -198,7 +198,7 @@ try {
     console.log('    debug:', JSON.stringify({ note: d.note, changes: d.changes, expanded: Object.keys(d.expanded || {}), status: d.error }));
   }
   ok(d.note === 'delta' && (d.expanded?.orders || []).length > 0,
-    'a silent socket costs latency, not correctness — the delta is still there',
+    'a silent socket costs latency, not correctness - the delta is still there',
     `${(d.expanded?.orders || []).length} row(s)`);
 } catch (e) {
   failed += 1;

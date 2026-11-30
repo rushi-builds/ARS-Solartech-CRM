@@ -1,6 +1,6 @@
 /**
  * The live-sync smoke test has to run on Windows as well as Linux, and the two
- * places it could silently break are process control and JSON parsing — neither
+ * places it could silently break are process control and JSON parsing - neither
  * of which fails loudly: a child that is never killed just holds a port, and a
  * parse that returns no rows looks like a missing trigger.
  *

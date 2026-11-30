@@ -5,8 +5,8 @@
  * customer's invoice:
  *   · an edit written on a sheet comes back on the sheet, and stays on that
  *     sheet alone;
- *   · a quantity or a rate typed on the paper really moves the register — the
- *     dispatch row and the order — instead of becoming a number only the paper
+ *   · a quantity or a rate typed on the paper really moves the register - the
+ *     dispatch row and the order - instead of becoming a number only the paper
  *     believes;
  *   · the PDF the Worker builds is a real PDF of the right size, carries the
  *     edited lines, and is what the mail provider actually receives as an

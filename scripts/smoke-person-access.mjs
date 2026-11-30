@@ -2,15 +2,15 @@
  * Per-person access: one account, its own list.
  *
  * The matrix used to speak only in roles, so "give Amit the order form but not
- * the design stage" was not expressible — and an Editor in Sales could not raise
+ * the design stage" was not expressible - and an Editor in Sales could not raise
  * an order at all, because `order` was missing from the Editor preset and the
  * department rule never got a say.
  *
  * This asserts both halves:
- *   1. the rule itself (src/db.ts `can`) — Sales staff raise orders, every other
+ *   1. the rule itself (src/db.ts `can`) - Sales staff raise orders, every other
  *      department works its own stage, a missing department grants nothing, and
  *      a personal list beats the role for that one account only;
- *   2. the screen — a row per active account, and Save sends `accessPeople` for
+ *   2. the screen - a row per active account, and Save sends `accessPeople` for
  *      exactly the people whose ticks differ from their role.
  */
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -154,7 +154,7 @@ const d = window.document;
 const fire = (el, type) => el.dispatchEvent(new window.Event(type, { bubbles: true }));
 const tickBoxes = () => [...d.querySelectorAll('[data-access-tick]')];
 const tickOf = (key) => tickBoxes().find((b) => b.getAttribute('data-access-tick') === key);
-// Both are the app's own picker now: click the button, then the option — the
+// Both are the app's own picker now: click the button, then the option - the
 // same two clicks a person makes.
 const pickOption = async (hook, value) => {
   const wrap = d.querySelector(hook);
@@ -179,7 +179,7 @@ const whoPick = d.querySelector('[data-access-person-pick]');
 ok(!!deptPick, 'the department picker is there');
 ok(!!whoPick, 'the members picker is there');
 ok(!!deptPick?.querySelector('.pick-btn') && !deptPick.querySelector('select'),
-  'drawn by the app, not a native select — the same picker as Who works this step');
+  'drawn by the app, not a native select - the same picker as Who works this step');
 deptPick.querySelector('[data-act="pick-open"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 await new Promise((r) => setTimeout(r, 30));
 const deptOptions = [...deptPick.querySelectorAll('.pick-opt')].map((o) => o.dataset.value);
@@ -223,7 +223,7 @@ ok(/Members/.test(d.querySelector('[data-access-card]')?.textContent || ''), 'th
 ok(tickBoxes().length >= 15, 'the actions are a list of ticks', `(${tickBoxes().length})`);
 ok(tickBoxes().some((b) => b.getAttribute('data-access-tick') === 'delete'), 'Delete is in the list');
 ok(!/changes apply live/.test(d.querySelector('[data-access-card]')?.textContent || ''),
-  'the instruction paragraph is gone — the two pickers say it themselves');
+  'the instruction paragraph is gone - the two pickers say it themselves');
 
 console.log('a department lists its own active people');
 await chooseDept('Design');
@@ -269,7 +269,7 @@ if (tickOf('order')) { tickOf('order').checked = false; fire(tickOf('order'), 'c
 await save();
 await chooseWho('u4');
 ok(tickOf('order')?.checked === false,
-  'what All took away is gone for the person too — they follow the department');
+  'what All took away is gone for the person too - they follow the department');
 ok(tickOf('mat')?.checked === true, 'and everything the department still allows is still ticked');
 await save();
 const unchanged = puts[puts.length - 1];

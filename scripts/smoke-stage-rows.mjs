@@ -2,7 +2,7 @@
  * Exercise the stage table with realistic plan data so markup regressions and
  * missing inline icons are caught before they reach production.
  *
- * The row is a small table now — header, then six cells on every row — so the
+ * The row is a small table now - header, then six cells on every row - so the
  * things worth guarding are the ones that make it a table and not a pile:
  * the header exists and names all six columns, every row carries all six cells,
  * the planned date is read-only, and the picker is ours (not a native select).
@@ -142,9 +142,9 @@ if (!/Undo/.test(undo?.textContent || '')) problems.push('undo control missing')
 else if (undo.dataset.act !== 'stage-clear') problems.push('undo does not clear the stage');
 
 if (problems.length) {
-  console.error('FAIL — stage row smoke test:');
+  console.error('FAIL - stage row smoke test:');
   problems.forEach((problem) => console.error('  • ' + problem));
   process.exit(1);
 }
-console.log('ok — stage table renders header, plan, done, picker and actions');
+console.log('ok - stage table renders header, plan, done, picker and actions');
 process.exit(0);

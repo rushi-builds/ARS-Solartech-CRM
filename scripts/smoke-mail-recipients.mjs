@@ -96,7 +96,7 @@ ok(priyaWide.summary.deptRows > priyaNarrow.summary.deptRows,
   'a listed role sees more rows', `${priyaNarrow.summary.deptRows} -> ${priyaWide.summary.deptRows}`);
 ok(priyaWide.to === priyaNarrow.to, 'and it is still the same single recipient');
 ok(priyaWide.html.includes('All departments'), 'the heading says what is inside');
-ok(!/Design — OPEN WORK/i.test(priyaWide.html), 'no longer mislabelled with one department');
+ok(!/Design - OPEN WORK/i.test(priyaWide.html), 'no longer mislabelled with one department');
 
 console.log('\nthe heading never lies about its contents');
 ok(/Design/i.test(dig(priya).html), 'a narrow mail names its own department');

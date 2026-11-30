@@ -1,12 +1,12 @@
-# ARS Solartech — Sales, Orders and Management CRM
+# ARS Solartech - Sales, Orders and Management CRM
 
 Full-stack order tracking for ARS Solartech: orders, department stage approvals,
 working-day forecasts, capacity loading, dispatch log, per-user roles and an
 audit trail. Runs on Cloudflare Workers with a D1 database and email + password
-accounts — no server to maintain.
+accounts - no server to maintain.
 
 ```
-public/            static SPA (index.html, styles.css, app.js)  – no build step
+public/            static SPA (index.html, styles.css, app.js)  - no build step
 src/worker.ts      Hono Worker: auth wrap + role-enforced JSON API
 src/db.ts          data access + capability checks
 src/plan.ts        planning engine (working days, status, capacity)
@@ -17,11 +17,11 @@ build.mjs          esbuild bundle + Sites deploy manifest
 
 ## Deployment
 
-> The live procedure for this installation is **`DEPLOY.md`** — one page, in
+> The live procedure for this installation is **`DEPLOY.md`** - one page, in
 > order. It is the only page that reflects the current state; the two older
 > runbooks (`deploy-briefing.md`, `docs/opencode-handoff.md`) are history.
 >
-> **`arssolartech.com` is never touched** — not its DNS, not its nameservers,
+> **`arssolartech.com` is never touched** - not its DNS, not its nameservers,
 > not its website, not its Microsoft 365 mail records, and not any Cloudflare
 > zone that carries it. It is live and it is not ours to change.
 
@@ -33,7 +33,7 @@ manual step.
 
 ## Accounts and sign-in
 
-Sign-in is email + password, handled entirely by this Worker — no third-party
+Sign-in is email + password, handled entirely by this Worker - no third-party
 identity provider, so it runs in any Cloudflare account.
 
 * Passwords: PBKDF2-SHA256, 100k iterations, per-user random salt.
@@ -48,11 +48,11 @@ identity provider, so it runs in any Cloudflare account.
 
 ## What the planner does
 
-0. Sales hand-over — the order is confirmed and belongs to Sales/Coordination. It is
+0. Sales hand-over - the order is confirmed and belongs to Sales/Coordination. It is
    due on the ERP confirmation date and blocks every step after it, so an order that
    nobody has picked up shows up as stage 0 for everyone instead of quietly sitting
    in Design.
-1. Design & BOM — *N* working days after the ERP confirmation date.
+1. Design & BOM - *N* working days after the ERP confirmation date.
 2. Drawing approval and material procurement run **in parallel** from the design date.
 3. Production starts the next working day after the later of the two.
 4. Production lasts `ROUNDUP(MT ÷ daily capacity)` working days, or an order override.
@@ -95,12 +95,12 @@ never limited. Two rules keep that screen honest:
 
 - **a tick the server reads.** Every built-in action is checked by the endpoint
   that does the work, so unticking "New order" for Editor stops an editor raising
-  an order — not just the button. A row with no endpoint behind it would be a
+  an order - not just the button. A row with no endpoint behind it would be a
   switch that saves, shows, and changes nothing.
 - **the same rule on both sides.** The screen and the server answer "may this
   account edit the matrix?" identically: the owner, the Super Admin department, or
   anyone who may hand out access (the Users power). An account that can already
-  create people and set their roles is not protected by being refused the matrix —
+  create people and set their roles is not protected by being refused the matrix -
   it only produced a Save that looked applied and was dropped.
 
 `npm run smoke:coherence` is the test of that promise: for six accounts covering
@@ -120,7 +120,7 @@ its hand.
 Three things about that check are deliberate:
 
 - **it is on the server.** The prompt used to be the entire control, living in
-  `public/app.js` — a file every browser downloads — with its default password
+  `public/app.js` - a file every browser downloads - with its default password
   written in the source. Anyone could read it, or skip the prompt.
 - **only a grant asks.** Demoting an admin, disabling an account or moving somebody
   between departments needs no password: removing a power lowers risk, and asking
@@ -150,7 +150,7 @@ npm run deploy                                # build + wrangler deploy
 ```
 
 The Worker URL is printed at the end (`https://<worker>.<subdomain>.workers.dev`).
-The D1 tables are created on the first request — nothing to run by hand.
+The D1 tables are created on the first request - nothing to run by hand.
 `APP_ORIGIN` is optional: when it is not set, the Worker derives the origin from
 the request (set it only if you serve the app from several hostnames).
 
@@ -160,15 +160,15 @@ Add custom domain.
 ### File attachments: the private Drive archive
 
 A drawing set is 2-10 MB, a D1 row holds about 2 MB, and the whole workspace
-gets 5 GB — so **file bytes never go into the database**. They go to a Google
+gets 5 GB - so **file bytes never go into the database**. They go to a Google
 Drive account this shop owns, behind a small Apps Script bridge; D1 keeps the
 name, the size, the mime type, a Drive file id and who uploaded it (a few
 hundred bytes).
 
 Storage is tried in this order:
 
-1. **An R2 bucket**, if one is bound — the fastest path, and the same ceiling.
-2. **The archive** (`GDRIVE_WEBHOOK_URL` + `GDRIVE_BRIDGE_SECRET` set) — the
+1. **An R2 bucket**, if one is bound - the fastest path, and the same ceiling.
+2. **The archive** (`GDRIVE_WEBHOOK_URL` + `GDRIVE_BRIDGE_SECRET` set) - the
    normal path on a Worker with no bucket, up to **10 MB per file**.
 3. **D1**, only when neither is available: files up to **5 MB**, in pieces, so a
    person with a drawing in hand is never turned away. The row says "kept
@@ -177,7 +177,7 @@ Storage is tried in this order:
 #### The bridge
 
 Create an Apps Script project in the storage account and deploy it as a Web App
-(*Execute as: me*, *Who has access: anyone with the link*). The link is public —
+(*Execute as: me*, *Who has access: anyone with the link*). The link is public -
 the secret is the lock, so use a long random value:
 
 ```javascript
@@ -217,7 +217,7 @@ function doPost(e) {
 }
 ```
 
-Then set the two secrets — never in the repository, never in the page:
+Then set the two secrets - never in the repository, never in the page:
 
 ```bash
 npx wrangler secret put GDRIVE_WEBHOOK_URL      # https://script.google.com/…/exec
@@ -233,9 +233,9 @@ it (`redirect: 'follow'`), which is why the bridge is called over plain JSON.
   a signed-in user. The Worker asks the bridge for the bytes and streams them
   back. There is no sharing link on the Drive file, so a forwarded URL opens
   nothing.
-* **Removing a file** needs the person's own password. It removes the row — the
+* **Removing a file** needs the person's own password. It removes the row - the
   file leaves the order, the list and the check, and the audit records who did
-  it — but it **never deletes the archived copy**. Drive is the tamper-proof
+  it - but it **never deletes the archived copy**. Drive is the tamper-proof
   record of what was actually received, and a mistaken delete is recoverable.
 
 Deployments with an R2 bucket keep working: bind it and the same upload goes to
@@ -256,7 +256,7 @@ can be run by hand from **Settings → Alert settings → Run daily sweep now**.
 
 The tick is also what sends the daily briefing, and it reads the workspace's own
 clock: **Settings → Email → Dispatch time** is the minute it arrives, in the
-timezone beside it. The window is half an hour (`09:00`–`09:29`), so one missed
+timezone beside it. The window is half an hour (`09:00`-`09:29`), so one missed
 tick does not cost a person their briefing, and `mail_log` guarantees the mail
 itself goes out once. A blank or unreadable time is treated as 09:00, never as
 midnight. For each live order it
@@ -272,7 +272,7 @@ The sales hand-over counts like any other step, so an order that has not been
 picked up by its confirmation date goes to Sales.
 
 Every alert is idempotent for the day (`UNIQUE(sub, order_id, kind, due_on)`), so
-running the sweep twice — or a retried cron — never doubles up. Unassigned work
+running the sweep twice - or a retried cron - never doubles up. Unassigned work
 falls back to a department super admin rather than going to nobody.
 
 **Notifications are per account.** The bell shows your own alerts, and "Mark all
@@ -299,15 +299,15 @@ value that is not an address is refused by the server and falls back to the
 default, because a sender nobody can parse is a mail that never leaves.
 
 Every address must be on a domain verified with the mail provider. That is a DNS
-task at whoever hosts the domain — Resend needs the records in place, not the
+task at whoever hosts the domain - Resend needs the records in place, not the
 nameservers moved, so a second domain can be used without touching Cloudflare.
 Until it is verified the provider refuses the message; the refusal is recorded
 with its reason and shows up in the admin report.
 
 **The admin report** is one mail a day, at the briefing's minute unless its own is
 set, on the same days as the briefing, addressed to **the admin and not the
-owner**. They are two jobs held by two people: the owner carries the company —
-orders, customers, money — and the admin carries the workspace — accounts, access,
+owner**. They are two jobs held by two people: the owner carries the company -
+orders, customers, money - and the admin carries the workspace - accounts, access,
 mail. A report about sign-ins and refused mail is the second job's mail. Putting
 it in the owner's inbox every morning is how the owner learns to filter the mailbox
 that also carries his order alerts, and a filtered alert is a missed order. If a
@@ -323,7 +323,7 @@ inventing a number.
 ### Event mail: the facts that cannot wait for tomorrow
 
 The briefing answers *what is on me today*. Some things need an answer sooner,
-and they are decided by rules in `src/events.ts` — not by a model, and not by
+and they are decided by rules in `src/events.ts` - not by a model, and not by
 whoever happens to be typing:
 
 | Fact | Who hears | When | How often |
@@ -352,7 +352,7 @@ this normally goes wrong:
 - **The owner is not in this stream.** `systemRecipients` in `src/events.ts`
   answers "who runs the system" with the admin, and falls back to the owner only
   when there is no admin account at all. The owner's mail stays what he asked
-  for: orders, customers, money. High facts still bypass a person's mute list —
+  for: orders, customers, money. High facts still bypass a person's mute list -
   "somebody is guessing your password" is not the mail you opt out of.
 
 The audit log the app already keeps is the source: no second outbox to drift out
@@ -369,7 +369,7 @@ anything leaves.
 Three properties, because this is the one control that can put a mail in every
 inbox at once: a person who switched mail off does not get it; with the system
 paused it refuses rather than reporting a send that never happened; and the claim
-key is a hash of sender, audience, subject, message and day — so pressing Send
+key is a hash of sender, audience, subject, message and day - so pressing Send
 twice, or a retrying browser, produces one envelope per person, not two. Every
 send is recorded in Activity with the audience and the outcome.
 
@@ -378,7 +378,7 @@ send is recorded in Activity with the audience and the outcome.
 **Settings → Mail & alerts → Notices & light lines → Assistant wording** is on by
 default and costs nothing when it is off. Where it is used:
 
-- the opening line of the briefing — *start with this, and why*;
+- the opening line of the briefing - *start with this, and why*;
 - suggestions for a notice line, from a theme the admin types (the admin picks;
   the model never saves anything).
 
@@ -389,7 +389,7 @@ answer is then checked (`src/wording.ts`): one line, within the length, no marku
 no assistant throat-clearing, and **no number that was not in the input**. An
 answer that fails is thrown away and the plain sentence is sent.
 
-It also fails soft by design: no key, a 500, a timeout — the mail goes out with
+It also fails soft by design: no key, a 500, a timeout - the mail goes out with
 the sentence the rules wrote. Lines are cached per person per day (`ai_cache`), so
 a retried cron pays nothing twice. Security mail is never reworded: a warning is
 read fastest in the words the person who wrote the rule chose.
@@ -397,7 +397,7 @@ read fastest in the words the person who wrote the rule chose.
 **Notices** are lines the admin writes once in **Settings → Mail & alerts →
 Notices & light lines**: a reminder, a thank-you, a Friday note. Each has its own
 weekdays and an on/off switch, and at most one rides at the foot of the briefing on
-a chosen day — never a separate envelope for one sentence. The app's own line is
+a chosen day - never a separate envelope for one sentence. The app's own line is
 optional and only ever appears on a Friday, and only when nobody wrote one for that
 day.
 
@@ -422,7 +422,7 @@ development they belong in `.dev.vars`, which is gitignored and never committed.
 Three rules make the wait short whatever is configured:
 
 - **A greeting never meets a reasoning model.** "hi", "thanks", a four-word
-  question — these go to `AI_MODEL_FAST`, with a 160-token answer cap and a 3000
+  question - these go to `AI_MODEL_FAST`, with a 160-token answer cap and a 3000
   character slice of the snapshot instead of 15 000, and a short system prompt
   instead of the one that teaches the JSON action contract.
 - **Every attempt has its own deadline.** 12 seconds for a greeting, 20 for a
@@ -433,13 +433,13 @@ Three rules make the wait short whatever is configured:
 
 `reasoning_effort: low` is sent only to the models that understand it; the others
 reject the field outright. On a provider whose fast model is a `gpt-oss` one, the
-greeting gets `low` too — which is exactly what makes it fast.
+greeting gets `low` too - which is exactly what makes it fast.
 
 Two more rules, both learned from a deployed provider rather than from a doc:
 **a model the account does not serve is not a fast model**, so `AI_MODEL_FAST`
 must name something the provider actually lists (a greeting on a missing model
 fails, and the failover to the primary is the slow path you were trying to
-avoid); and **a name that appears twice is one model** — when the fast model and
+avoid); and **a name that appears twice is one model** - when the fast model and
 the fallback are the same, the second attempt is skipped instead of asking the
 same endpoint the same question again.
 
@@ -463,7 +463,7 @@ WhatsApp note: the Cloud API only delivers free-form text inside the 24-hour
 customer-service window (or to numbers in a test list). For unsolicited daily
 chase-ups, register a **message template** with Meta and use it for the outbox; the
 sweep and the in-app bell do not depend on it. If you use a different gateway,
-point `WHATSAPP_URL` at it (and `RESEND_URL` at your own email API) — both are
+point `WHATSAPP_URL` at it (and `RESEND_URL` at your own email API) - both are
 plain HTTPS endpoints, which is also how the delivery path is tested locally.
 
 ## Importing orders
@@ -480,20 +480,20 @@ never overwrite existing ones.
 
 **Reports** in the sidebar holds five A4 documents: the full report, the order
 register, the dispatch register, the invoice register and the inspection
-register. An individual order has its own file — **Report** in the order drawer —
+register. An individual order has its own file - **Report** in the order drawer -
 with its particulars, every stage planned against actual, its lorries and its
 inspection, and three lines to sign.
 
 Each document carries the ARS lockup and, beside it, the firm's own address and
-GSTIN as saved in Settings → Documents — so the paper says who issued it without
+GSTIN as saved in Settings → Documents - so the paper says who issued it without
 anyone typing it twice. A document number (`ARS/RPT/ORD/2026-11-28`), the day it
 speaks for and the minute it was made are on it as well, so two copies can be
 told apart.
 
 The **full report** is a pack: a cover page with the four figures that decide
-whether anybody reads on, a numbered contents list, and sections 01–05, each
+whether anybody reads on, a numbered contents list, and sections 01-05, each
 starting on its own page under a running line of firm and document number. Single
-registers skip the cover — one page does not earn a title page. Every section
+registers skip the cover - one page does not earn a title page. Every section
 starts on its own page, table headers repeat across a page break, and numbers are
 right-aligned with a total row at the foot.
 
@@ -504,15 +504,15 @@ log, not on the paper.
 
 On a register, **Download PDF** is the browser's own print-to-PDF: the sheet is
 already laid out for A4, so choosing *Save as PDF* in the dialog gives the file
-exactly as drawn, logo included. Nothing is fetched to build it — it is drawn from
+exactly as drawn, logo included. Nothing is fetched to build it - it is drawn from
 the snapshot the screen is showing, which is why it opens instantly and is true at
 the moment it is printed.
 
 ## Sending a document (the file the customer opens)
 
 An invoice, a delivery challan and an order file each have a **Send** button, and
-that file is not a print of the screen: the Worker builds it with `pdf-lib` —
-A4, Roboto embedded and subset, logo drawn once, pages around 80 KB — so the same
+that file is not a print of the screen: the Worker builds it with `pdf-lib` -
+A4, Roboto embedded and subset, logo drawn once, pages around 80 KB - so the same
 bytes travel whether you download them or mail them. Registers stay on the print
 path because a browser prints them perfectly well; the three documents a customer
 argues about are drawn on the server so that the copy in the customer's inbox is
@@ -528,7 +528,7 @@ differently and say so:
 | Typed in the drawer | What it changes |
 | --- | --- |
 | A line of the document | Only that document, stored in `doc_edits` |
-| Quantity, rate, GST % | The register as well — the lorry's `qty`, the order's `rate`/`gst` — because the paper and the screen must not disagree |
+| Quantity, rate, GST % | The register as well - the lorry's `qty`, the order's `rate`/`gst` - because the paper and the screen must not disagree |
 
 A save that carries only numbers leaves the typed lines alone, and a save that
 carries only lines never touches the register. A GSTIN typed into a document is
@@ -536,10 +536,10 @@ checked for shape exactly as the customer master checks one; a value that is not
 a GSTIN is dropped rather than printed.
 
 **What the mail carries.** The PDF as an attachment, a short cover in the app's
-own voice with the same link, and the link itself — `/s/<token>` — which opens
+own voice with the same link, and the link itself - `/s/<token>` - which opens
 the same PDF with no account at all. The token is 24 bytes from `crypto`, written
-in base36 and cut to thirty-two characters — about 165 bits, short enough to
-survive a WhatsApp message unbroken — and only its SHA-256 is stored, with an
+in base36 and cut to thirty-two characters - about 165 bits, short enough to
+survive a WhatsApp message unbroken - and only its SHA-256 is stored, with an
 expiry, so the database never holds a working key and a leaked row opens nothing. `GET` on a bad or expired token is a plain 404 with no
 detail. Every response carries `cache-control: no-store` and
 `x-robots-tag: noindex`.
@@ -561,7 +561,7 @@ from the post room. A viewer is refused the PDF, the edit and the send with 403.
 complete beyond the letterhead: the **Bank & terms** card (bank, account, IFSC,
 branch, UPI, terms, declaration) and the **Sending** card (sender name, sender
 address, reply-to). Everything is optional and a blank field prints nothing. The
-sender address has to be on a domain verified with the mail provider — Resend
+sender address has to be on a domain verified with the mail provider - Resend
 will refuse the message otherwise, and the app records that send as `failed` with
 the provider's reason instead of pretending it went.
 
@@ -571,18 +571,18 @@ plan: pdf-lib runs in the free tier, and there is no headless browser anywhere.
 
 ## Money: one price, and every document derived from it
 
-The price is kept in exactly one place — **₹/MT** and a **GST %** on the order.
+The price is kept in exactly one place - **₹/MT** and a **GST %** on the order.
 An invoice value is a lorry's quantity against that rate, computed when the sheet
 is drawn, so re-pricing an order moves the invoice register, the order file and
 every lorry's invoice together. Nothing stores a total that could drift from the
 rows it is supposed to add up.
 
-- **Invoice / delivery challan** — open it from the invoice number on the dispatch
+- **Invoice / delivery challan** - open it from the invoice number on the dispatch
   log, or from the lorry's **Invoice** button in an order. A priced order gives a
   tax invoice (CGST + SGST for the same state, IGST across states, the amount in
   words); an order nobody has priced gives a **delivery challan** with quantities
   and transport details and no money columns at all.
-- **Letterhead** — Settings → **Documents** holds the firm's name, GSTIN, address
+- **Letterhead** - Settings → **Documents** holds the firm's name, GSTIN, address
   and state. Whatever is not filled in prints as "not recorded"; a GSTIN that is
   not the right shape is refused, never printed.
 - **Buyer details** come from the customer master (address, GSTIN, state). If

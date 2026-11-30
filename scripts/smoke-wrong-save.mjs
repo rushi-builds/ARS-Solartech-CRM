@@ -3,8 +3,8 @@
  *
  *  1. A double-click on "Create order" posted twice, and the server owns the id,
  *     so two orders really were created.
- *  2. The date picked on a stage row was thrown away by the next repaint — the
- *     row always wrote "today" into the field — so a step finished on Friday was
+ *  2. The date picked on a stage row was thrown away by the next repaint - the
+ *     row always wrote "today" into the field - so a step finished on Friday was
  *     saved as today a few seconds later.
  *  3. Clearing that field and pressing "Mark done" sent an empty date, which the
  *     API reads as *reopen this step*: the work was undone by the button that

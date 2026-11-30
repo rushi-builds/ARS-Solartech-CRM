@@ -1,6 +1,6 @@
 /* ══════════════════════════════════════════════════════════════
    ARS Solartech · Sales · Orders · Management
-   Design system v2 — "control tower"
+   Design system v2 - "control tower"
 
    Deep graphite surfaces, hairline structure, a warm solar accent
    and one display face for numbers and headings. Dark by default,
@@ -381,8 +381,8 @@ html[data-theme="light"] .brand { background: linear-gradient(135deg, rgba(255, 
 }
 
 /* Today's date. The only thing the top bar says about time.
-   Everything that used to live here — the dot, the divider, "just now",
-   "syncing", "stale", "reconnecting", the amber alert dot — is gone. Sync runs
+   Everything that used to live here - the dot, the divider, "just now",
+   "syncing", "stale", "reconnecting", the amber alert dot - is gone. Sync runs
    whether or not anyone watches it, and a light that is always green teaches
    people to look for the light instead of at the orders. */
 .sync-date {
@@ -393,7 +393,7 @@ html[data-theme="light"] .brand { background: linear-gradient(135deg, rgba(255, 
 }
 
 /* Who else is on this record: initials in a dot, Figma-style. Deliberately not
-   a button and not a popover — it is a glance, not a control. */
+   a button and not a popover - it is a glance, not a control. */
 .presence { display: inline-flex; align-items: center; gap: -4px; }
 .presence-dot {
   width: 22px; height: 22px; border-radius: 50%; flex: none;
@@ -445,7 +445,7 @@ html[data-theme="light"] .brand { background: linear-gradient(135deg, rgba(255, 
   min-width: 104px; padding: 11px 13px; border-radius: 13px;
   border: 1px solid var(--line-3); background: rgba(255, 255, 255, .035);
   /* No backdrop-filter here: these sit inside the dashboard hero, which is
-     itself a layer — a blur under animated content is pure compositing cost for
+     itself a layer - a blur under animated content is pure compositing cost for
      a tint nobody can measure. */
 }
 html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
@@ -517,7 +517,7 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 }
 .avatar.lg { width: 42px; height: 42px; border-radius: 13px; font-size: 13.5px; }
 /* A photograph in the same box as the initials it replaces. The wrapper keeps
-   the size and the radius, the img fills it — so a row that was written for a
+   the size and the radius, the img fills it - so a row that was written for a
    letter does not move when somebody uploads a face. */
 .avatar.ava-img, .team-ava.ava-img { overflow: hidden; padding: 0; border: 0; background: var(--surface-3); }
 .avatar.ava-img img, .team-ava.ava-img img {
@@ -525,7 +525,7 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 }
 .acct-head { display: flex; align-items: center; gap: 11px; padding: 15px; border-bottom: 1px solid var(--line); }
 
-/* Your account card — the one part of Settings that belongs to the person
+/* Your account card - the one part of Settings that belongs to the person
    looking at it, rather than to whoever runs the plant. */
 .me-card { padding: 0 0 15px; }
 .me-top { display: flex; align-items: center; gap: 13px; padding: 16px 18px 12px; }
@@ -576,7 +576,7 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 /* ── the team card on Settings: people, not counts ─────────────
    One tile per person, so a name can be read and a face can be clicked. The
    department counts below it answer "how many in Design?" without being the
-   only thing the card says — which is what the previous row-per-department
+   only thing the card says - which is what the previous row-per-department
    version did. */
 /* Grouped by department: the block header is the answer to "who is in Design?",
    and the tiles under it are the people. The padding belongs to the section so
@@ -1032,7 +1032,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 /* ── stage pipeline ──────────────────────────────────────── */
 /* A small table: one header, six columns, the same six widths on every row. The
    header is what makes the dates readable at a glance, and the fixed widths are
-   what keep the columns straight — an `auto` track would let every row size
+   what keep the columns straight - an `auto` track would let every row size
    itself and the column would come out ragged. */
 .stage-wrap { padding-bottom: 2px; }
 .stage-head, .stage-row {
@@ -1065,7 +1065,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   background: linear-gradient(90deg, var(--accent-soft), rgba(245, 165, 36, 0) 72%), var(--surface);
 }
 
-/* STAGE — the number, then what the step is called and what it stands for. */
+/* STAGE - the number, then what the step is called and what it stands for. */
 .stage-cell { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .stage-no {
   width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex: none;
@@ -1090,13 +1090,13 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-meta-txt { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stage-meta .cd { margin-left: 0; flex: none; }
 
-/* TEAM — one line, ellipsised. The full name is on the title. */
+/* TEAM - one line, ellipsised. The full name is on the title. */
 .stage-team {
   min-width: 0; font-size: 12px; color: var(--text-2);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
-/* PLANNED / DONE DATE — the same box in both columns, so the pair reads as a
+/* PLANNED / DONE DATE - the same box in both columns, so the pair reads as a
    before and after: quiet outline for the plan, green for what happened. */
 .date-chip {
   display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px;
@@ -1111,7 +1111,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-row.done .stage-plan .date-chip { background: var(--surface-2); color: var(--text-2); }
 .date-none { color: var(--text-3); font-size: 12px; }
 
-/* ASSIGNED TO — person, or the picker that picks the person. */
+/* ASSIGNED TO - person, or the picker that picks the person. */
 .stage-who { min-width: 0; display: flex; }
 .who-line { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--text-2); }
 .who-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1151,7 +1151,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .pick-opt.on { background: var(--accent-soft); color: var(--text); font-weight: 600; }
 .pick-empty { padding: 8px 10px; font-size: 12px; color: var(--text-3); }
 
-/* ACTION — one button, on the right edge, in both states. */
+/* ACTION - one button, on the right edge, in both states. */
 .stage-act { display: flex; justify-content: flex-end; min-width: 0; }
 .stage-btn {
   display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
@@ -1183,7 +1183,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 /* ── what happened to today's mail ───────────────────────────── */
 /* One small mark beside the address: sent, or failed with the provider's words
    on hover. Without it, "his mail did not come" is answerable only by reading
-   the code — and the answer is usually "it went, or it had nothing to say". */
+   the code - and the answer is usually "it went, or it had nothing to say". */
 .mail-person-mail .mail-sent {
   display: inline-block; margin-left: 7px; padding: 1px 6px; border-radius: 999px;
   font-size: 10.5px; font-weight: 700; letter-spacing: .02em; vertical-align: 1px;
@@ -1649,7 +1649,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .access-top .field { min-width: 210px; max-width: 260px; }
 /* Both pickers are the app's own .pick component, sized like the form fields
    beside them. "All (Everyone in this department)" is the one label that must not
-   be clipped — it is the sentence that explains the screen. */
+   be clipped - it is the sentence that explains the screen. */
 .access-top .field.wide { min-width: 268px; max-width: 340px; }
 .access-top .access-pick { width: 100%; }
 .access-top .access-pick .pick-btn {
@@ -2348,8 +2348,8 @@ kbd {
 .mail-person.is-off .mail-person-name { color: var(--text-3); }
 .mail-person.is-off .mail-person-role { opacity: .5; }
 
-/* Somebody who switched their own mail off is not a switch — the server says
-   no — so they get a line each under the roster, in the same rhythm. */
+/* Somebody who switched their own mail off is not a switch - the server says
+   no - so they get a line each under the roster, in the same rhythm. */
 .mail-selfoff {
   margin-top: 12px; padding: 10px 12px; border-radius: 11px;
   background: rgba(245, 165, 36, .06); border: 1px solid rgba(245, 165, 36, .18);
@@ -2527,7 +2527,7 @@ kbd {
   #view table.rows-as-cards td[data-label="Customer"] { grid-column: 1 / -1; font-size: 13.5px; font-weight: 600; }
   #view table.rows-as-cards td[data-label="Customer"]::before { content: none; }
   /* The tick stays, because picking two orders to re-plan is a phone-sized job
-     too — it just moves into the corner instead of taking a column. */
+     too - it just moves into the corner instead of taking a column. */
   #view table.rows-as-cards tr { position: relative; }
   #view table.rows-as-cards td.pick { position: absolute; top: 9px; left: 9px; width: auto; padding: 0; }
   #view table.rows-as-cards td[data-label="Order"] { padding-left: 24px; }
@@ -2614,8 +2614,8 @@ kbd {
 
 /* ── production late ─────────────────────────────────────────────────
    Derived, not typed: production that was planned to finish before today and
-   has not been marked done. It reads as a state — a dot, a word, the number of
-   days — and not like the tags somebody adds by hand, because those two things
+   has not been marked done. It reads as a state - a dot, a word, the number of
+   days - and not like the tags somebody adds by hand, because those two things
    mean different things and should not look alike. */
 .late-production-tag {
   display: inline-flex; align-items: center; gap: 5px;
@@ -2636,7 +2636,7 @@ kbd {
 /* ── QC inspection ───────────────────────────────────────────────────
    Twelve lines and a verdict on each. The verdict is a segmented control on the
    right of the line, because the question is always "pass, fail or not
-   applicable?" — and a select for three options is a menu where a tap would do.
+   applicable?" - and a select for three options is a menu where a tap would do.
    A failed line turns its own edge red and keeps its note open, so the reason is
    part of the failure and not something filed elsewhere. */
 .qc { display: grid; gap: 10px; }
@@ -2892,7 +2892,7 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 
 /* ── the account card, without the wall of chips ──────────────────
  * Facts in a row, then the buttons. Who you are, where you sit, when you first
- * signed in — that is the card. What you may do is a Settings screen.
+ * signed in - that is the card. What you may do is a Settings screen.
  */
 .me-facts {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2914,7 +2914,7 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 /* ── the hearts, once, on the way out ─────────────────────────────
  * Six spans, no timers, no layout: absolutely positioned around the button,
  * animated by CSS alone and removed on their own `animationend`. The click's
- * work — the state, the count — happens before any of this exists.
+ * work - the state, the count - happens before any of this exists.
  */
 .prof2-like { position: relative; }
 .heart-burst {
@@ -2968,7 +2968,7 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 .disp-row:hover { border-color: var(--line-2); background: var(--hover, var(--surface-3, var(--surface-2))); }
 
 /* Sending addresses, as a footnote. They are fixed configuration: worth saying
-   once, at the end, in the size of a caption — not worth three panels that push
+   once, at the end, in the size of a caption - not worth three panels that push
    the switches this card exists for below the fold. */
 .mail-addr-note {
   margin: 10px 20px 0;
@@ -2981,7 +2981,7 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 /* ── the ring on a file that is going up ──────────────────────────────
    A circle with the seconds in the middle, the way it was before the file row
    was rewritten. One pass and it settles: when the answer comes back the ring
-   is replaced by the row's final state — verified, sent back, or the date the
+   is replaced by the row's final state - verified, sent back, or the date the
    next team has to look at it by. Nothing loops, nothing re-scans. */
 .file-ring {
   flex: none; position: relative; width: 34px; height: 34px;
@@ -3119,8 +3119,8 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 .rep-remarks b { display: block; font-size: 8.5px; letter-spacing: .09em; text-transform: uppercase; color: #6b7280; margin-bottom: 2px; }
 .rep-note { margin: 0; font-size: 10.5px; color: #6b7280; font-style: italic; }
 
-/* The four figures on a statement of account — ordered, invoiced, still to
-   invoice — are the reason anyone opens that sheet, so they sit above the table
+/* The four figures on a statement of account - ordered, invoiced, still to
+   invoice - are the reason anyone opens that sheet, so they sit above the table
    rather than being hunted for in a footnote. */
 .rep-sum { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin: 0 0 12px;
   background: #e7e9ee; border: 1px solid #e7e9ee; border-radius: 6px; overflow: hidden; }
@@ -3171,7 +3171,7 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 .rep-cover-foot b { display: block; margin-top: 2px; font-size: 10px; font-weight: 600; color: #14161a; }
 
 /* The hub: two lists. Five equal tiles made the page look like a menu of five
-   things when it is really two questions — the whole book, or one project. As
+   things when it is really two questions - the whole book, or one project. As
    rows they scan in one pass and the counts line up in one column. */
 .rep-block { margin: 0 16px; padding: 14px 0 6px; border-top: 1px solid var(--line); }
 .rep-block:first-of-type { border-top: 0; padding-top: 8px; }
@@ -3283,7 +3283,7 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
     max-width: none; width: auto; padding: 0; border-radius: 0;
     box-shadow: none; font-size: 10.5px;
   }
-  /* One section, one page — the sheet is read one question at a time, and the
+  /* One section, one page - the sheet is read one question at a time, and the
    * cover is a page of its own. */
   .rep-sec + .rep-sec { border-top: none; break-before: page; page-break-before: always; }
   /* One break, not two: an engine that honours both would print a blank page
@@ -3486,7 +3486,7 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 .mail-notice .day-pill { min-width: 20px; padding: 2px 0; font-size: 10.5px; }
 
 /* A group heading inside the switch grid. Sits above its tiles, spans both
-   columns, and is quieter than them — it is a signpost, not a control. */
+   columns, and is quieter than them - it is a signpost, not a control. */
 .mail-feat-head {
   grid-column: 1 / -1;
   display: flex;
@@ -3505,7 +3505,7 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 .mail-feat-head span { font-size: 11.5px; color: var(--faint, #9aa1ab); }
 
 /* The lines the assistant offered. Buttons, not text, because choosing one is
-   the only thing this panel is for — and the words are the target. */
+   the only thing this panel is for - and the words are the target. */
 .bc-preview {
   margin: 12px 0 4px;
   padding: 12px 14px;

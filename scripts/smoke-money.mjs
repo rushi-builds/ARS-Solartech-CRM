@@ -2,8 +2,8 @@
  * Money on paper.
  *
  * There is exactly one price in this product: ₹/MT and a GST percent on the
- * order. Everything a customer reads — an invoice, an invoice register, an
- * order file — is computed from those two numbers at the moment the sheet is
+ * order. Everything a customer reads - an invoice, an invoice register, an
+ * order file - is computed from those two numbers at the moment the sheet is
  * drawn. So the checks here are arithmetic first: the grouping an Indian invoice
  * uses, the amount in words, the split into CGST and SGST (or IGST), and paise
  * that add up instead of drifting by a hundredth on every line.
@@ -38,7 +38,7 @@ window.document.body.appendChild(script);
 const fails = [];
 const ok = (cond, label, detail) => {
   if (cond) console.log('  PASS ' + label);
-  else { console.log('  FAIL ' + label + (detail ? ' — ' + detail : '')); fails.push(label); }
+  else { console.log('  FAIL ' + label + (detail ? ' - ' + detail : '')); fails.push(label); }
 };
 const box = (html) => { const el = window.document.createElement('div'); el.innerHTML = html; return el; };
 const flat = (el) => el.textContent.replace(/\s+/g, ' ').trim();
@@ -123,7 +123,7 @@ console.log('\nthe shape of a rupee figure');
     const got = window.eval(`inr(${v})`);
     ok(got === want, `${v} prints as ${want}`, got);
   }
-  ok(window.eval('inr(null)') === '—' && window.eval('inr(undefined)') === '—', 'nothing is not zero — it is a dash');
+  ok(window.eval('inr(null)') === '-' && window.eval('inr(undefined)') === '-', 'nothing is not zero - it is a dash');
 }
 
 console.log('\nthe amount in words, the way an invoice carries it');
@@ -149,12 +149,12 @@ console.log('\none price: quantity × rate, GST against that, total');
   const a = window.eval(`invoiceOf({ qty: 12 }, S.d.orders[0])`);
   ok(a.basic === 744000 && a.tax === 133920 && a.total === 877920, '12 MT at ₹62,000 with 18% is ₹8,77,920', JSON.stringify(a));
   const b = window.eval(`invoiceOf({ qty: 0.5 }, { rate: 100.05, gst: 18 })`);
-  ok(b.basic === 50.03 && b.total === 59.04, 'paise are rounded once, then used — not rounded twice', JSON.stringify(b));
+  ok(b.basic === 50.03 && b.total === 59.04, 'paise are rounded once, then used - not rounded twice', JSON.stringify(b));
   const none = window.eval(`invoiceOf({ qty: 5 }, { rate: null, gst: 18 })`);
   ok(none.basic === null && none.total === null, 'an unpriced order has no value, not a zero', JSON.stringify(none));
   const noGst = window.eval(`invoiceOf({ qty: 2 }, { rate: 1000, gst: null })`);
   ok(noGst.basic === 2000 && noGst.tax === null && noGst.total === 2000,
-    'without a GST percent the taxable value is the total — nothing is added that nobody recorded', JSON.stringify(noGst));
+    'without a GST percent the taxable value is the total - nothing is added that nobody recorded', JSON.stringify(noGst));
 }
 
 console.log('\nCGST and SGST add up to the tax, exactly');
@@ -183,7 +183,7 @@ console.log('\nwhere the GST splits');
     'and the same is true when the customer has no state');
 }
 
-console.log('\nthe invoice for one lorry — same state');
+console.log('\nthe invoice for one lorry - same state');
 {
   const d = invoice('DSP-1');
   const text = flat(d);
@@ -245,7 +245,7 @@ console.log('\nan order nobody has priced travels as a challan');
   ok(/no rate recorded/.test(text), 'the reason is on the sheet');
   ok(/ARS\/DC\/ARS-3\/B-3/.test((d.querySelector('.rep-no') || {}).textContent || ''),
     'a challan has its own reference to quote', (d.querySelector('.rep-no') || {}).textContent);
-  ok(/MH 14 EF 9012/.test(text), 'the vehicle is still there — the goods are moving');
+  ok(/MH 14 EF 9012/.test(text), 'the vehicle is still there - the goods are moving');
   ok(!/₹0\.00/.test(text), 'nothing on it pretends the load is worth zero');
 }
 
@@ -266,7 +266,7 @@ console.log('\nthe invoice register adds the invoices up');
   ok(rows.length === 2, 'only loads that have an invoice number', String(rows.length));
   const foot = flat(d.querySelector('.rep-table tfoot'));
   ok(/₹10,92,000\.00/.test(foot) && /₹1,96,560\.00/.test(foot) && /₹12,88,560\.00/.test(foot),
-    'taxable, GST and total, summed — 7,44,000 + 3,48,000 and so on', foot);
+    'taxable, GST and total, summed - 7,44,000 + 3,48,000 and so on', foot);
   ok(!/IGST|CGST/.test(flat(d)), 'the register does not pretend to know the split per row');
   const noInvoice = doc('invoices');
   ok(/No invoice numbers recorded/.test(flat(noInvoice)) === false, 'and it has the real rows, not the empty state');

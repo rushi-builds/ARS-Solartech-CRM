@@ -2,8 +2,8 @@
  * A save must not wait for the refresh.
  *
  * The bug: `apiWithDelta` awaited `/api/delta` outright, and that call has a 15s
- * ceiling. One slow read therefore made a save look like it had hung — no toast,
- * stale table — and people refreshed the page to find out whether it had worked.
+ * ceiling. One slow read therefore made a save look like it had hung - no toast,
+ * stale table - and people refreshed the page to find out whether it had worked.
  *
  * This boots the app with a delta that never answers in time and asserts:
  *   - the confirmation pop-up still appears, quickly;

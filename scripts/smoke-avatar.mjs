@@ -2,8 +2,8 @@
  * Faces: the picture when there is one, initials when there is not.
  *
  * The risky half of an avatar feature is not the upload, it is the four places
- * the same person is drawn — the top bar, the account card, the directory and a
- * request row — plus the cache key that decides whether a browser ever notices
+ * the same person is drawn - the top bar, the account card, the directory and a
+ * request row - plus the cache key that decides whether a browser ever notices
  * the picture changed. This drives the real app code and reads the request that
  * leaves the browser:
  *
@@ -11,7 +11,7 @@
  *   · a photo → an <img> with `?v=<photo_at>` in the account card and the top
  *     bar, so a new picture is a new URL and an old one stays cached;
  *   · choosing a file shrinks it in the browser and previews it, but nothing is
- *     sent until Save — Cancel must not upload the wrong photo;
+ *     sent until Save - Cancel must not upload the wrong photo;
  *   · Remove sends an explicit null, which is how the server is told to delete
  *     the bytes rather than keep them with the avatar hidden.
  */

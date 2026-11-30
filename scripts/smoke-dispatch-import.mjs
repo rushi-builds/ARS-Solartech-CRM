@@ -1,7 +1,7 @@
 /**
  * Importing the lorry sheet.
  *
- * The dispatch log is filled from paperwork that already exists — an invoice
+ * The dispatch log is filled from paperwork that already exists - an invoice
  * per lorry, in the transporter's sheet or the office's own. Typing fourteen
  * rows is how a log ends up a week behind, so the CSV the office keeps can be
  * handed over as it is.
@@ -32,7 +32,7 @@ window.document.body.appendChild(script);
 
 const fails = [];
 const ok = (cond, label, detail) => {
-  console.log(`  ${cond ? 'PASS' : 'FAIL'} ${label}${detail ? ' — ' + detail : ''}`);
+  console.log(`  ${cond ? 'PASS' : 'FAIL'} ${label}${detail ? ' - ' + detail : ''}`);
   if (!cond) fails.push(label);
 };
 

@@ -4,7 +4,7 @@
  *
  * The promises this file exists to keep:
  *
- *   · a deployment mails no history — the first sweep learns where the audit log
+ *   · a deployment mails no history - the first sweep learns where the audit log
  *     had got to and sends nothing;
  *   · a new account reaches the admin at once, and never the person who made it;
  *   · five orders entered in one sitting are one mail to Sales, not five;
@@ -88,7 +88,7 @@ let n = 0;
 const ok = (cond, label, extra = '') => {
   n += 1;
   if (cond) console.log(`  ok   ${label}`);
-  else { console.log(`  FAIL ${label}${extra ? '  — ' + extra : ''}`); fails.push(label); }
+  else { console.log(`  FAIL ${label}${extra ? '  - ' + extra : ''}`); fails.push(label); }
 };
 const day = (k) => new Date(Date.now() + k * 86400000).toISOString().slice(0, 10);
 
@@ -213,7 +213,7 @@ try {
       'and the admin who did it is not mailed their own action either');
   }
 
-  console.log('\na switch that is off stays off — and switching it back on releases nothing');
+  console.log('\na switch that is off stays off - and switching it back on releases nothing');
   {
     const s2 = (await api('/api/bootstrap', {}, cookie)).json.settings;
     s2.notify = { ...s2.notify, adminInstant: false };
@@ -232,7 +232,7 @@ try {
     const back = (await post('/api/mail/events/run', {})).json;
     // Turning it back on is itself an audit write (settings, then the switch),
     // so what matters is that no *account* fact from the quiet period is
-    // released — not that the mailbox is empty of anything at all.
+    // released - not that the mailbox is empty of anything at all.
     const backlog = delivered.filter((m) => /New account|Role changed|Password changed|Account removed/i.test(m.subject));
     ok(backlog.length === 0, 'switching it back on does not release the backlog', String(backlog.length));
     ok(back?.security === 0, 'and the sweep counts no security mail',
@@ -294,7 +294,7 @@ try {
       dept: 'Design', subject: 'Drawing review', message: 'All drawings need the new title block from today.',
     })).json;
     // Design holds three people with an address plus the muted one, so the
-    // department send reaches exactly those three — and nobody in Sales, the
+    // department send reaches exactly those three - and nobody in Sales, the
     // admin desk or the office.
     const designTo = delivered.map((m) => m.to).sort();
     ok(dept?.ok === true && dept.sent === 3, 'a department send reaches that department only', String(dept?.sent));

@@ -205,7 +205,7 @@ try {
     ok(/<\/html>/.test(html) === false, 'the view returns markup, not a whole page');
   }
 } catch (e) {
-  console.log('  FAIL threw — ' + (e && (e.stack || e.message)));
+  console.log('  FAIL threw - ' + (e && (e.stack || e.message)));
   fails.push('threw');
   console.log(log.slice(-1200));
 }

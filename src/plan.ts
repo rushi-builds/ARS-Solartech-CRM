@@ -18,7 +18,7 @@ export type AccessMap = Record<string, string[]>;
 /**
  * Per-person overrides, keyed by account sub. A key that is present replaces
  * the role's list for that one account; no key means "follow the role". An
- * empty list is a real value — it takes one person down to read-only without
+ * empty list is a real value - it takes one person down to read-only without
  * changing what the rest of their role may do.
  */
 export type PeopleAccess = Record<string, string[]>;
@@ -54,7 +54,7 @@ export const DEFAULT_ACCESS: AccessMap = {
  * Editor saved fine and changed nothing. From v2 the tick decides, together with
  * the department (both must agree). A stored list written under v1 therefore has
  * to gain the tick the role already had, or the upgrade itself would take order
- * entry away from every Sales editor — the opposite of a fix.
+ * entry away from every Sales editor - the opposite of a fix.
  */
 export const ACCESS_VERSION = 2;
 
@@ -97,9 +97,9 @@ export type NotifySettings = {
   // ── the daily briefing ──────────────────────────────────────────────
   // One email per person each morning: their own work, their department's board,
   // and a one-line position for every live order. Deliberately a digest and not
-  // a stream — a person who gets eight mails a day stops reading all of them.
+  // a stream - a person who gets eight mails a day stops reading all of them.
   digest: boolean;
-  // "09:00" in the timezone below — the exact minute, not just the hour. The
+  // "09:00" in the timezone below - the exact minute, not just the hour. The
   // cron ticks every five minutes and each workspace sends when its own clock
   // reaches its own minute, so 09:00 means 09:00 in Kolkata rather than the next
   // time the hourly grid happened to land (:30, which is what it used to be).
@@ -112,11 +112,11 @@ export type NotifySettings = {
   // Roles, not people: every Designer sees only Design's board unless their role
   // is listed here. (The key keeps its old name so saved settings stay valid.)
   // Settings no longer offers it: it was a second matrix to read before anyone
-  // had received a mail, and the default — owner, admin, manager — is what every
+  // had received a mail, and the default - owner, admin, manager - is what every
   // workspace kept. A stored list is still obeyed, so a workspace that tuned it
   // keeps its mail exactly as it was.
   leadership: string[];
-  // Sub ids of people who receive no mail at all — no briefing, no alerts.
+  // Sub ids of people who receive no mail at all - no briefing, no alerts.
   // A blocklist rather than an allowlist on purpose: a person added to the CRM
   // tomorrow must start hearing the briefing without anyone remembering to
   // switch them on. Muted is the exception, so it is what gets stored.
@@ -127,14 +127,14 @@ export type NotifySettings = {
    * Before this, the two senders were string literals inside the cron, so
    * Settings showed a sending address that nothing read: `noreply@` and
    * `alerts@` were permanent, and `info@` / `accounts@` / `admin@` could not
-   * exist at all. A stream is a purpose, not a mailbox — the address behind it
+   * exist at all. A stream is a purpose, not a mailbox - the address behind it
    * is the workspace's to choose, as long as the domain is verified with the
    * mail provider.
    */
   routes: MailRoutes;
   /**
    * The daily admin report: what happened in the system, to the people who run
-   * it. Separate from the briefing because it is not about anybody's work — it
+   * it. Separate from the briefing because it is not about anybody's work - it
    * is about logins, requests, mail health and the gaps in the data.
    */
   adminReport: boolean;
@@ -149,7 +149,7 @@ export type NotifySettings = {
    * A security or user incident, mailed to the owner and the admin the moment
    * it happens: an account created, a role or password changed, an account
    * removed, repeated wrong passwords, someone asking for access. Never to the
-   * person who did it, and never blocked by the daily ceiling — a limit on
+   * person who did it, and never blocked by the daily ceiling - a limit on
    * volume must not be able to silence a warning.
    */
   adminInstant: boolean;
@@ -158,7 +158,7 @@ export type NotifySettings = {
   /** "This step is yours now", to the one person it landed on. */
   turnMail: boolean;
   /**
-   * The assistant may reword a line — the subject, the opening line, a notice.
+   * The assistant may reword a line - the subject, the opening line, a notice.
    * It never supplies a fact; every number still comes from the database. Off
    * means exactly the same mail, written plainly.
    */
@@ -196,7 +196,7 @@ export type NotifySettings = {
  * Kept in Settings rather than hard-coded, because a tax invoice that prints a
  * guessed GSTIN, or an address nobody checked, is worse than one that prints
  * nothing there: the office fills this in once and every sheet is right from
- * then on. Empty stays empty — a blank GSTIN is drawn as "not recorded", never
+ * then on. Empty stays empty - a blank GSTIN is drawn as "not recorded", never
  * invented.
  */
 export type CompanySettings = {
@@ -305,8 +305,8 @@ export const DEFAULT_SETTINGS: Settings = {
     // so by default only people with something to read are written to.
     digestOnlyWithWork: true,
   },
-  // Only the name is known. Everything a tax invoice would need — GSTIN,
-  // address, state — starts empty and is filled in under Settings → Documents.
+  // Only the name is known. Everything a tax invoice would need - GSTIN,
+  // address, state - starts empty and is filled in under Settings → Documents.
   company: {
     name: 'ARS Solartech',
     gstin: '',
@@ -327,7 +327,7 @@ export const DEFAULT_SETTINGS: Settings = {
 
 // 'sal' is the hand-over from Sales: the order exists, the customer is
 // confirmed, and the rest of the plant can start. Everything else waits on it,
-// which is why it is numbered 0 — it is not one of the six plant departments.
+// which is why it is numbered 0 - it is not one of the six plant departments.
 export const STAGES = ['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp'] as const;
 export type StageKey = (typeof STAGES)[number];
 
@@ -354,7 +354,7 @@ export const NUMBERED_STAGES = [
 ];
 
 /**
- * The departments on the dropdown — eight, in the order the plant reads them.
+ * The departments on the dropdown - eight, in the order the plant reads them.
  *
  * Two names that used to be here are gone on purpose: "Super Admin" was never a
  * department, it was a permission (the per-account flag does that job), and
@@ -504,7 +504,7 @@ export function digestIsDue(
   const { date, hour, minute } = zonedNow(settings.notify.tz, now);
   // Matched, not split: "09:00" and "9:00" are the same morning, and a stored
   // value that is not a time at all must fall back to 09:00 rather than to
-  // midnight — Number('') is 0, which is exactly how a cleared field would send
+  // midnight - Number('') is 0, which is exactly how a cleared field would send
   // the whole plant's mail at 00:00.
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(settings.notify.digestAt || '').trim());
   const targetH = m ? Math.min(23, Math.max(0, Number(m[1]))) : 9;
@@ -536,11 +536,11 @@ export function adminReportIsDue(
  *
  * One at most, chosen by the day the admin picked. Custom lines win over the
  * app's own; the auto line is only for a workspace that asked for it, and only
- * on a Friday — so a "have a good weekend" cannot arrive on a Tuesday.
+ * on a Friday - so a "have a good weekend" cannot arrive on a Tuesday.
  *
  * `recent` is what has already been carried lately (the caller reads it from
  * `notice_used`). A line that went out in the last month is not chosen again
- * while there is another one to choose — the same joke every Monday is the way
+ * while there is another one to choose - the same joke every Monday is the way
  * a light line becomes a reason to filter the sender. When every line has been
  * used, the whole set comes back rather than nothing: silence is worse than a
  * repeat after a month.
@@ -571,14 +571,14 @@ export function noticeFor(settings: Settings, weekday: number, date: string, rec
  * reach: the check is in the caller, on the weekday, not on the wording.
  */
 export const AUTO_NOTICES = [
-  'It is Friday. Finish the week with a clear desk — Monday reads what you leave behind.',
+  'It is Friday. Finish the week with a clear desk - Monday reads what you leave behind.',
   'Friday reminder: an order that ends with a photograph today saves an argument next week.',
   'Almost the weekend. One honest update to the customer today is worth three follow-ups on Monday.',
   'Friday is a good day to write down the one thing that slowed you down this week.',
   'A dispatch signed off today is a Monday nobody has to apologise for.',
   'Before you leave: the next person needs a date, not a status.',
   'Two minutes of notes on a Friday saves a phone call on Monday.',
-  'If a customer is waiting on an answer, send the answer you have — not silence.',
+  'If a customer is waiting on an answer, send the answer you have - not silence.',
   'Check your own steps before the weekend. Somebody else is waiting on one of them.',
   'Clear the small things today. Monday is for the big ones.',
 ];

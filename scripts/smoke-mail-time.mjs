@@ -50,10 +50,10 @@ const at = (iso, digestAt = '09:00') => {
 };
 
 console.log('\na 09:00 setting sends at 09:00 in Kolkata, not at the next UTC tick');
-// 03:30 UTC is 09:00 IST — the exact minute somebody typed in Settings.
+// 03:30 UTC is 09:00 IST - the exact minute somebody typed in Settings.
 ok(at('2026-11-24T03:30:00Z').due === true, '09:00 is due', at('2026-11-24T03:30:00Z').label);
 ok(at('2026-11-24T03:29:00Z').due === false, '08:59 is not', at('2026-11-24T03:29:00Z').label);
-ok(at('2026-11-24T03:34:00Z').due === true, '09:04 still is — a cron may tick late');
+ok(at('2026-11-24T03:34:00Z').due === true, '09:04 still is - a cron may tick late');
 ok(at('2026-11-24T04:30:00Z').due === false, '10:30 is not (the old hourly grid)', at('2026-11-24T04:30:00Z').label);
 
 console.log('\nthe window is half an hour, so one missed tick is survivable');
@@ -67,7 +67,7 @@ ok(at('2026-11-24T03:35:00Z', '13:00').due === false, 'a 13:00 setting is quiet 
 ok(at('2026-11-24T07:30:00Z', '13:00').due === true, 'and speaks at 13:00');
 
 console.log('\na blank or broken setting means 09:00, never midnight');
-// Number('') is 0 — the old slice-based parse sent the whole plant mail at
+// Number('') is 0 - the old slice-based parse sent the whole plant mail at
 // 00:00 the moment somebody cleared the field.
 ok(at('2026-11-24T03:30:00Z', '').due === true, 'blank falls back to 09:00');
 ok(at('2026-11-23T18:30:00Z', '').due === false, 'so midnight is quiet', at('2026-11-23T18:30:00Z', '').label);
@@ -136,7 +136,7 @@ console.log('\nsomebody with no department is mailed the plant, not an empty tab
 ok(mail.html.includes('All departments'), 'the board is the whole plant');
 ok(!/Nothing open in \./.test(mail.html), 'no "Nothing open in ."');
 ok(!/· your department/.test(mail.html), 'and the header does not claim a department it does not have');
-ok(/no department set — the whole plant/.test(mail.html), 'it says why it is showing everything');
+ok(/no department set - the whole plant/.test(mail.html), 'it says why it is showing everything');
 ok(mail.summary.deptRows > 0, 'and the table has the order in it', String(mail.summary.deptRows));
 ok(mail.hasWork === true, 'so the mail is not skipped as empty');
 ok(!/Nothing on you/.test(mail.subject), 'the subject does not say "nothing on you" over rows', mail.subject);

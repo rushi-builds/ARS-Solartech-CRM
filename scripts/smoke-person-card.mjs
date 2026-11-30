@@ -3,8 +3,8 @@
  *
  * The team card used to be one row per department with a stack of faces: it
  * could say "Design: 2" and nothing else. A name was not readable, and a face
- * could not be clicked. Now every person is a tile that opens their card — the
- * contact details, the role, and when they last signed in — and an admin can
+ * could not be clicked. Now every person is a tile that opens their card - the
+ * contact details, the role, and when they last signed in - and an admin can
  * edit the profile from there.
  *
  * What this checks, in the order an operator meets it:
@@ -12,7 +12,7 @@
  *   2. clicking it opens the card with real values, not placeholders;
  *   3. the social buttons carry the right links, and only for what is filled in;
  *   4. "Edit profile" opens a form with the saved values in it, and saving sends
- *      exactly the fields the form owns — never a role or a password;
+ *      exactly the fields the form owns - never a role or a password;
  *   5. somebody without the Users power gets none of the editing;
  *   6. the two dates the card shows are written by sign-in, not guessed from
  *      whatever sessions happen to still be open.
@@ -195,7 +195,7 @@ console.log('\n"Edit profile" is the same values, editable');
   click(window, [...doc.querySelectorAll('.person-tile')].find((t) => /Amol/.test(t.textContent)));
   await wait(120);
   const form = doc.querySelector('#modalForm');
-  ok(!form.querySelector('button[type="submit"]'), 'the card itself has no save button — it is a read view');
+  ok(!form.querySelector('button[type="submit"]'), 'the card itself has no save button - it is a read view');
   const pencil = form.querySelector('[data-act="edit-person"]');
   ok(!!pencil, 'the pencil is the way into editing');
   click(window, pencil);
@@ -205,15 +205,15 @@ console.log('\n"Edit profile" is the same values, editable');
   // This is your own card, so the form is your own profile: it saves to
   // /api/me, the login email is read-only, and the photo picker is here.
   ok(val('email') === 'amol@ars.test', 'the email is filled in from the account', val('email'));
-  ok(!!edit.querySelector('[name="email"][disabled]'), 'and is read-only — it is the login');
+  ok(!!edit.querySelector('[name="email"][disabled]'), 'and is read-only - it is the login');
   ok(val('phone') === '+91 95187 35528', 'so is the phone number', val('phone'));
   ok(val('instagram') === 'amol_sonar', 'and the Instagram handle', val('instagram'));
   ok(val('linkedin') === 'amol-sonar', 'and LinkedIn', val('linkedin'));
-  ok(!edit.querySelector('[name="job_title"]'), 'no job-title field — it is not on the card either');
+  ok(!edit.querySelector('[name="job_title"]'), 'no job-title field - it is not on the card either');
   ok(!!edit.querySelector('[data-act="pick-photo"]') && !!edit.querySelector('#photoPreview'),
     'the picture is changed from the same dialog');
   ok(!edit.querySelector('[name="role"]') && !edit.querySelector('[name="password"]'),
-    'no role or password field — those live where the password check is');
+    'no role or password field - those live where the password check is');
 
   edit.querySelector('[name="phone"]').value = '+91 90000 22222';
   edit.querySelector('[name="instagram"]').value = '@amol.sonar';
@@ -257,7 +257,7 @@ console.log('\nsomebody without the Users power can look, not edit');
   await wait(150);
   await go(window, '#/settings');
   const doc = window.document;
-  // Somebody else's card is read-only for a person without the Users power — but
+  // Somebody else's card is read-only for a person without the Users power - but
   // everything on it is still readable, which is the point of a team card.
   const other = [...doc.querySelectorAll('.person-tile')].find((t) => /Amol/.test(t.textContent));
   ok(!!other, 'the team is still readable');
@@ -293,7 +293,7 @@ console.log('\nthe heart carries a small number, and none when nobody has liked 
   click(window, [...doc.querySelectorAll('.person-tile')].find((t) => /Ravi/.test(t.textContent)));
   await wait(200);
   const count = doc.querySelector('#modalForm [data-like-count]');
-  ok(!!count && count.hidden, 'a zero is not drawn — an empty heart already says it', count ? count.textContent : 'missing');
+  ok(!!count && count.hidden, 'a zero is not drawn - an empty heart already says it', count ? count.textContent : 'missing');
 }
 
 /* ── 5. a contact without a login still opens ──────────────────────────── */
@@ -367,7 +367,7 @@ console.log('\na like is one row per viewer, and a deleted member is named in th
 ok(/CREATE TABLE IF NOT EXISTS user_likes \(/.test(schemaSrc), 'user_likes is in the repair list');
 ok(/PRIMARY KEY \(from_sub, to_sub\)/.test(schemaSrc), 'so a second like from the same person cannot double-count');
 // "Bumped for it" means at least 9 (the version that introduced user_likes);
-// every later feature bumps it again — Teams links, attachment chunks — so
+// every later feature bumps it again - Teams links, attachment chunks - so
 // pinning the exact number made this fail on every unrelated change.
 const schemaVer = Number((/SCHEMA_VERSION = (\d+)/.exec(schemaSrc) || [])[1] || 0);
 ok(schemaVer >= 9, 'the schema version was bumped for it');

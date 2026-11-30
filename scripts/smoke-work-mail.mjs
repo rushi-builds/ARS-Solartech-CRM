@@ -1,5 +1,5 @@
 /**
- * Work email, person by person — in one place.
+ * Work email, person by person - in one place.
  *
  * This used to be a card of its own on Users & roles, duplicating the roster in
  * Settings → Email & AI Dispatch. Two lists of the same switches meant two
@@ -10,10 +10,10 @@
  * The two switches that hold one mailbox are still both shown, because that was
  * the point of the old card:
  *
- *   · the person's own `mail_off` column — their choice. It is not a checkbox
+ *   · the person's own `mail_off` column - their choice. It is not a checkbox
  *     here: the server refuses to override it (409 mail_self_off), so they are
  *     named under the roster instead of offered a switch that cannot work.
- *   · the admin's `mailMute` list in settings — a real switch, and the one being
+ *   · the admin's `mailMute` list in settings - a real switch, and the one being
  *     flipped in the second half of this file.
  *
  * And the count has to come from the same data the rest of the app draws, not

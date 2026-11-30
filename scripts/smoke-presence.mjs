@@ -2,7 +2,7 @@
  * Checks that presence publishes the record that is actually open.
  *
  * This exists because the feature shipped broken and **looked connected**. The
- * app read `S.open.id` and `S.open.stage`, but `S.open` is the order id itself —
+ * app read `S.open.id` and `S.open.stage`, but `S.open` is the order id itself -
  * a string. So every heartbeat carried `undefined` for both, no frame was ever
  * malformed, no error was logged, and the avatar list was permanently empty.
  *
@@ -92,7 +92,7 @@ try {
 
   /* ── nothing is open yet: a heartbeat must not invent an order ── */
   // Reach the heartbeat without waiting 30 seconds by closing and reopening the
-  // socket — `onopen` restarts the interval, and the timer is what we inspect.
+  // socket - `onopen` restarts the interval, and the timer is what we inspect.
   ok(sent.length === 0, 'no heartbeat is sent before the interval fires');
 
   /* ── open an order, then read what the app would publish ── */
@@ -109,7 +109,7 @@ try {
    * The assertion that would have caught the bug.
    *
    * The app builds its heartbeat from module state. Rather than wait 30 seconds
-   * for the interval, the same expression is evaluated here — and it must yield
+   * for the interval, the same expression is evaluated here - and it must yield
    * the real order id. Reading `.id` off a string produces `undefined`, which
    * `JSON.stringify` turns into `null`, so a frame that looks fine carries
    * nothing and the avatar list is silently empty.
@@ -138,7 +138,7 @@ try {
     'and never to the string "undefined"');
   // The devices screen lists *which screen* each open tab is on, so the same
   // heartbeat carries the view. It is a label the server echoes, never a
-  // permission — the DO does not read it for anything but display.
+  // permission - the DO does not read it for anything but display.
   const viewProbe = window.eval(`(function () {
     const built = presencePayload();
     return { view: built.view === undefined ? null : built.view };
@@ -146,7 +146,7 @@ try {
   ok(viewProbe.view === 'orders', 'and the screen the tab is on', JSON.stringify(viewProbe.view));
 
   /* ── a restored page keeps its cursor ── */
-  // Without this, a reload inside the cache window asked for a full snapshot —
+  // Without this, a reload inside the cache window asked for a full snapshot -
   // invisible, because the screen looked instantly correct anyway. The cache is
   // the app's own storage contract, so it is checked as one.
   const cacheOk = window.eval(`(function () {
@@ -168,7 +168,7 @@ try {
   /* ── the top bar shows the date and nothing about sync ──
      The dot, the divider and "just now" were removed on purpose: a status
      light is not a feature. What must still be true is that the engine behind
-     them is present — so this asserts the date renders and that the sync
+     them is present - so this asserts the date renders and that the sync
      machinery the status used to describe is still wired. */
   const ui = window.eval(`(function () {
     return {
@@ -185,7 +185,7 @@ try {
       pollMs: typeof SYNC !== 'undefined' ? SYNC.pollMs : 0,
     };
   })()`);
-  ok(ui.dateShown !== '' && ui.dateShown !== '—',
+  ok(ui.dateShown !== '' && ui.dateShown !== '-',
     'the top bar shows a real date', `"${ui.dateShown}"`);
   ok(!ui.hasChip && !ui.hasAgo && !ui.hasDot && !ui.hasLiveChip,
     'no sync status element is left in the top bar',

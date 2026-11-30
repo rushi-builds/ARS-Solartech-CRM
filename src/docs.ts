@@ -14,7 +14,7 @@
  *     disagree.
  *   · **A share link is a capability, not a URL pattern.** The token is 32
  *     random bytes, stored only as a hash, expiring, revocable, and it answers
- *     with the PDF and nothing else — no session, no snapshot, no list of what
+ *     with the PDF and nothing else - no session, no snapshot, no list of what
  *     else exists.
  *   · **A send is recorded before it is claimed.** Row first (status `sending`),
  *     then the provider, then the outcome. A mail that failed is visible as a
@@ -45,7 +45,7 @@ export const DOC_FIELDS: Record<string, string[]> = {
   ],
 };
 
-/** The numbers a pencil may change — and where the change really lands. */
+/** The numbers a pencil may change - and where the change really lands. */
 export const DOC_NUMBERS = ['qty', 'rate', 'gst'] as const;
 
 export type DocEdits = {
@@ -68,9 +68,9 @@ export const DOC_FIELD_LABELS: Record<string, DocField[]> = {
     { key: 'buyer.gstin', label: 'Buyer GSTIN' },
     { key: 'buyer.phone', label: 'Buyer phone' },
     { key: 'buyer.email', label: 'Buyer email' },
-    { key: 'ship.name', label: 'Ship to — name' },
-    { key: 'ship.address', label: 'Ship to — address', multiline: true },
-    { key: 'ship.gstin', label: 'Ship to — GSTIN' },
+    { key: 'ship.name', label: 'Ship to - name' },
+    { key: 'ship.address', label: 'Ship to - address', multiline: true },
+    { key: 'ship.gstin', label: 'Ship to - GSTIN' },
     { key: 'placeOfSupply', label: 'Place of supply' },
     { key: 'item.description', label: 'Item description', multiline: true },
     { key: 'item.hsn', label: 'HSN / SAC' },
@@ -198,7 +198,7 @@ export async function lastSends(db: D1Database): Promise<Record<string, SendRow>
   const { results } = await db
     .prepare(
       // The last thing that *happened* to the document: a mail that went, or a
-      // message handed to WhatsApp. A failed attempt is not news for a chip —
+      // message handed to WhatsApp. A failed attempt is not news for a chip -
       // it is on the document itself, where somebody can act on it.
       `SELECT s.* FROM doc_sends s
         JOIN (SELECT doc_kind, doc_id, MAX(sent_at) AS at FROM doc_sends
@@ -334,7 +334,7 @@ export async function customerByName(db: D1Database, name: string | null | undef
  * Orders carry the customer as a *name*, not an id, so the match is the same
  * trimmed, case-folded comparison the customer master already uses when it looks
  * for names from the order book. An invoice that carries no quantity or no price
- * still appears — a document that exists must be on the statement even if its
+ * still appears - a document that exists must be on the statement even if its
  * numbers are missing, otherwise the totals quietly disagree with the invoices.
  */
 export async function buildStatement(db: D1Database, customerId: string): Promise<BuiltStatement | null> {
@@ -366,7 +366,7 @@ export async function buildStatement(db: D1Database, customerId: string): Promis
     const order = byId[d.order_id] || {};
     const math = invoiceMath(d.qty, order, company.state, customer.state);
     return {
-      no: String(d.invoice || `— (${d.id})`),
+      no: String(d.invoice || `- (${d.id})`),
       date: dayText(d.adate || d.pdate),
       order: String(d.order_id || ''),
       project: String(order.project || ''),
@@ -379,7 +379,7 @@ export async function buildStatement(db: D1Database, customerId: string): Promis
   });
 
   // Ordered value is the whole order book for this name; invoiced is the lorries
-  // that have gone out. The difference is what is still to be raised — not an
+  // that have gone out. The difference is what is still to be raised - not an
   // outstanding balance, which would need a payment register this app does not
   // keep, and inventing one would be the worst kind of wrong number on paper.
   let ordered = 0;
@@ -404,8 +404,8 @@ export async function buildStatement(db: D1Database, customerId: string): Promis
     summary: [
       ['Orders', `${orders.length} · ${num(mt, 2)} MT`],
       ['Ordered value', orderedPriced ? inr(ordered) : 'not priced'],
-      ['Invoiced', rows.length ? inr(invoiced) : '—'],
-      ['Still to invoice', orderedPriced ? inr(round2(ordered - invoiced)) : '—'],
+      ['Invoiced', rows.length ? inr(invoiced) : '-'],
+      ['Still to invoice', orderedPriced ? inr(round2(ordered - invoiced)) : '-'],
     ],
     note: rows.length
       ? 'Values are before GST. Tax is shown as charged on each invoice.'
@@ -476,11 +476,11 @@ export async function buildInvoice(db: D1Database, dispatchId: string): Promise<
   const t = (k: string) => edits[k] || '';
   const refs: Array<[string, string]> = [
     ['Order', d.order_id],
-    ['Batch / lot', d.batch || '—'],
-    ['Vehicle', t('transport.vehicle') || d.vehicle || '—'],
-    ['Transporter', t('transport.transporter') || d.transporter || '—'],
-    ['LR / docket', t('transport.lr') || d.lr || '—'],
-    ['E-way bill', t('transport.eway') || d.eway || '—'],
+    ['Batch / lot', d.batch || '-'],
+    ['Vehicle', t('transport.vehicle') || d.vehicle || '-'],
+    ['Transporter', t('transport.transporter') || d.transporter || '-'],
+    ['LR / docket', t('transport.lr') || d.lr || '-'],
+    ['E-way bill', t('transport.eway') || d.eway || '-'],
     ['Dispatched on', d.adate ? dayText(d.adate) : `planned ${dayText(d.pdate)}`],
     ['Our reference', t('refs.ourRef') || d.id],
   ];
@@ -501,7 +501,7 @@ export async function buildInvoice(db: D1Database, dispatchId: string): Promise<
   if (bankSource.upi) bank.push(['UPI', bankSource.upi]);
 
   const description = t('item.description')
-    || `Solar mounting structure${order && order.structure_type ? ' — ' + order.structure_type : ''}`;
+    || `Solar mounting structure${order && order.structure_type ? ' - ' + order.structure_type : ''}`;
   const note = [order && order.project, `Order ${d.order_id}`, d.batch ? `batch ${d.batch}` : '']
     .filter(Boolean).join(' · ');
 
@@ -592,9 +592,9 @@ export async function buildOrderDoc(db: D1Database, orderId: string): Promise<Bu
   ];
   const today = new Date().toISOString().slice(0, 10);
   const stages = stageLabels.map(([key, label, dept]) => {
-    const p = planned[key] ? dayText(planned[key]) : '—';
+    const p = planned[key] ? dayText(planned[key]) : '-';
     const a = actual[key];
-    let against = '—';
+    let against = '-';
     if (planned[key] && a) {
       const days = Math.round((Date.parse(a) - Date.parse(planned[key])) / 86400000);
       against = days > 0 ? `${days}d late` : days < 0 ? `${Math.abs(days)}d early` : 'on time';
@@ -612,9 +612,9 @@ export async function buildOrderDoc(db: D1Database, orderId: string): Promise<Bu
     r.id,
     dayText(r.adate || r.pdate),
     num(r.qty, 2),
-    r.vehicle || '—',
-    r.invoice || '—',
-    r.transporter || '—',
+    r.vehicle || '-',
+    r.invoice || '-',
+    r.transporter || '-',
   ] as [string, string, string, string, string, string]);
 
   const buyer = buyerBlock(customer, order.customer);
@@ -634,15 +634,15 @@ export async function buildOrderDoc(db: D1Database, orderId: string): Promise<Bu
     },
     particulars: [
       ['Customer', buyerName],
-      ['Project', order.project || '—'],
-      ['Structure', order.structure_type || '—'],
-      ['Capacity', order.kwp ? `${num(order.kwp, 2)} kWp` : '—'],
+      ['Project', order.project || '-'],
+      ['Structure', order.structure_type || '-'],
+      ['Capacity', order.kwp ? `${num(order.kwp, 2)} kWp` : '-'],
       ['Quantity', `${num(order.mt, 2)} MT`],
-      ['Priority', order.priority || '—'],
-      ['PO date', dayText(order.po_date) || '—'],
-      ['Confirmed', dayText(order.conf_date) || '—'],
-      ['Due date', dayText(order.due_date) || '—'],
-      ['Sales owner', order.sales_owner || '—'],
+      ['Priority', order.priority || '-'],
+      ['PO date', dayText(order.po_date) || '-'],
+      ['Confirmed', dayText(order.conf_date) || '-'],
+      ['Due date', dayText(order.due_date) || '-'],
+      ['Sales owner', order.sales_owner || '-'],
       ['Status', order.status === 'closed' ? 'Closed' : 'Open'],
       ['Our reference', t('refs.ourRef') || order.id],
     ],
@@ -773,7 +773,7 @@ export async function deliverMail(env: {
   from: string; to: string[]; replyTo: string; subject: string; html: string; text: string;
   attachments: MailAttachment[];
 }): Promise<{ ok: boolean; error?: string }> {
-  if (!env.RESEND_API_KEY) return { ok: false, error: 'RESEND_API_KEY is not set on the Worker — nothing can be mailed.' };
+  if (!env.RESEND_API_KEY) return { ok: false, error: 'RESEND_API_KEY is not set on the Worker - nothing can be mailed.' };
   try {
     const res = await fetch(env.RESEND_URL || 'https://api.resend.com/emails', {
       method: 'POST',

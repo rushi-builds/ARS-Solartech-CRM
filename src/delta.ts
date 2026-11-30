@@ -1,5 +1,5 @@
 /**
- * Delta sync — send the rows that changed, not the workspace.
+ * Delta sync - send the rows that changed, not the workspace.
  *
  * Every mutation used to answer with a full snapshot: ~78 KB at 60 orders, so
  * every small edit cost the user 78 KB, and a 400-order book would have cost
@@ -13,16 +13,16 @@
  * It only contains keys for tables that actually changed, and only the affected
  * rows. `enrich`/`dashboard`/`workload`/`escalations` are pure functions of the
  * table rows, so the client re-runs exactly the same code over the same rows and
- * gets the same answer — including every derived number on the dashboard. That
+ * gets the same answer - including every derived number on the dashboard. That
  * equality is what makes a partial payload safe, and it is asserted by
  * `npm run smoke:delta`.
  *
  * Two things are deliberately *not* partial:
  *
- *  · `note: 'full'` — when the change list cannot describe the effect (a settings
+ *  · `note: 'full'` - when the change list cannot describe the effect (a settings
  *    write moves every derived value; a bulk import rewrites everything), the
  *    caller asks for the whole snapshot instead of guessing.
- *  · `sequenceless` callers — a client that cannot say where it is gets
+ *  · `sequenceless` callers - a client that cannot say where it is gets
  *    everything. Guessing there is how a screen ends up silently stale.
  */
 
@@ -40,7 +40,7 @@ export interface DeltaResult {
   /** Payload kind, so the client never has to guess. */
   note: 'delta' | 'full';
   revision: string;
-  /** Newest `events.id` after this payload — the client echoes it back. */
+  /** Newest `events.id` after this payload - the client echoes it back. */
   seq: number;
   today: string;
   /** Only present for `note: 'full'`. */
@@ -54,8 +54,8 @@ export interface DeltaResult {
 /**
  * What an event's `entity` means for the payload.
  *
- * `ids`   — fetch exactly these rows (scoped by `entity_id`).
- * `whole` — recompute this key wholesale. Used for tables with no meaningful
+ * `ids`   - fetch exactly these rows (scoped by `entity_id`).
+ * `whole` - recompute this key wholesale. Used for tables with no meaningful
  *           row identity (`settings` is one row) and for small lists where
  *           tracking per-client row ownership would cost more than re-sending.
  *
@@ -92,8 +92,8 @@ const ENTITY_SCOPE: Record<string, Scope[]> = {
    *
    * That is what these three were doing: an upload, an AI slip and a session
    * revoke each fell through to "the change list cannot describe this", so every
-   * open tab had to re-download the whole workspace — orders, stages,
-   * dispatches, tags, notifications — to learn that an attachment had a name.
+   * open tab had to re-download the whole workspace - orders, stages,
+   * dispatches, tags, notifications - to learn that an attachment had a name.
    * With the AI in use and the hourly sweep writing its own event, that pattern
    * is most of why the daily D1 row quota was being reached.
    *
@@ -129,7 +129,7 @@ export async function newestSeq(db: D1Database): Promise<number> {
  * One row, already read by this request.
  *
  * `revision` carries the change counter and the newest audit id, so a poll that
- * has already paid for that row must not read it again — and on a quiet screen
+ * has already paid for that row must not read it again - and on a quiet screen
  * that row is the *only* thing a poll reads.
  */
 export interface DeltaHead {

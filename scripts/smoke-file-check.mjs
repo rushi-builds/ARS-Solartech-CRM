@@ -5,7 +5,7 @@
  *     and not `File.type`, so a renamed program, a web page, an SVG, an empty
  *     file or a name that lies about its contents never reaches storage.
  *  2. The upload is orange while the bytes are being read and a plain file row
- *     once they are kept — no weight/grade form, no second check panel. The one
+ *     once they are kept - no weight/grade form, no second check panel. The one
  *     decision left is a person's: Verify (which finishes Drawing approval) or
  *     Send back with a reason. A refusal is a toast, and no row is added.
  *
@@ -196,7 +196,7 @@ ok(!/Fill weight & grade|Fix & re-check|Check failed|DRAWING NO\./.test(markup),
   'no weight / grade / report wording is left on any row');
 
 /* ── 2. one click: an upload, and then a file ──────────────────────────── */
-console.log('an upload is one click — a moving row while the bytes go, then a file');
+console.log('an upload is one click - a moving row while the bytes go, then a file');
 const host = d.createElement('div');
 host.setAttribute('data-files', 'KTM-1');
 d.body.appendChild(host);
@@ -247,19 +247,19 @@ ok(/badge amber/.test(host.innerHTML), 'that state is orange/amber');
 // and it settles into the file's final state when the answer lands.
 ok(/class="file-ring"/.test(host.innerHTML), 'a ring in place of the kind cell while it uploads');
 ok(/class="ring-track"/.test(host.innerHTML) && /class="ring-sweep"/.test(host.innerHTML),
-  'two circles — the track and the sweep that turns');
+  'two circles - the track and the sweep that turns');
 ok(/class="ring-t">\d+s</.test(host.innerHTML), 'with the real seconds in the middle',
   (/class="ring-t">([^<]*)</.exec(host.innerHTML) || [])[1]);
 ok(/Uploading/.test(host.innerHTML) && !/· \d+s/.test(host.innerHTML),
   'the seconds are in the ring, not repeated in the sentence beside it');
 ok(!d.querySelector('.check-panel'), 'there is no checking panel to sit through');
 ok(!d.querySelector('#modal.open'), 'and no second box opens over the order');
-ok(!/%/.test(host.innerHTML), 'no invented percentage — the clock is the real one');
+ok(!/%/.test(host.innerHTML), 'no invented percentage - the clock is the real one');
 
 release();
 await sleep(400);
 ok(!/file-row pending/.test(host.innerHTML) && !/file-ring/.test(host.innerHTML),
-  'the pending row and its ring go away when the answer arrives — one scan, then the verdict');
+  'the pending row and its ring go away when the answer arrives - one scan, then the verdict');
 ok(/Awaiting verify|Verification overdue/.test(host.innerHTML) && /Purchase has to look at it/.test(host.innerHTML),
   'and the file is on the order, waiting for the next team');
 ok(/Verify by \d{2} \w{3} \d{2}|Was due \d{2} \w{3} \d{2}/.test(host.innerHTML),

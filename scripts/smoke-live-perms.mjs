@@ -7,7 +7,7 @@
  *   · `syncBusy()` includes `document.hidden`, so a delta that arrived while the
  *     tab was in the background was stashed and not applied. A tab you come back
  *     to could still show "+ New order" for a permission that had been taken
- *     away an hour earlier — and the screens that matter (access, users) would
+ *     away an hour earlier - and the screens that matter (access, users) would
  *     look untouched until something else repainted.
  *   · a delta held in `S.d.__pending` was only ever flushed by the next poll
  *     tick, so a tab that had just come back online could sit on a change it had

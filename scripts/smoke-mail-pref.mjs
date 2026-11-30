@@ -1,8 +1,8 @@
 /**
  * Work email: one switch that belongs to the person, and an admin who is told.
  *
- * The mailbox has two owners. Until now only the admin had a switch — a list of
- * colleagues in Settings — so somebody who wanted the 9am briefing to stop had
+ * The mailbox has two owners. Until now only the admin had a switch - a list of
+ * colleagues in Settings - so somebody who wanted the 9am briefing to stop had
  * to ask somebody else to untick them. This is the other half: a switch on the
  * account card, a reason, and a request that lands in Access control.
  *
@@ -56,7 +56,7 @@ const ok = (cond, label, extra = '') => {
 /**
  * Boots public/app.js against a fixture. `/api/me` answers with the row it
  * would have written, mapping the request's camelCase switch onto the column
- * the card reads — otherwise a test of "the card says off" would pass on a
+ * the card reads - otherwise a test of "the card says off" would pass on a
  * fixture and fail in production.
  */
 async function buildPage(bootstrap) {
@@ -200,7 +200,7 @@ console.log('\nswitched off by an admin: the card tells the truth, and offers a 
   await go(window, '#/settings');
   const doc = window.document;
   const row = doc.querySelector('.me-mail');
-  ok(!doc.querySelector('[data-mail-self]').checked, 'the switch shows off — an admin did it, not them');
+  ok(!doc.querySelector('[data-mail-self]').checked, 'the switch shows off - an admin did it, not them');
   ok(/Switched off by an admin/.test((row || {}).textContent || ''), 'and says who', (row || {}).textContent);
   ok(/switch it on to ask for it back/.test((row || {}).textContent || ''), 'with what pressing it does');
 

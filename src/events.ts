@@ -8,19 +8,19 @@
  * a stream of notifications that repeats itself.
  *
  * Every rule below is a decision, not a rendering: it says nothing about how a
- * mail looks. That is deliberate — the decisions are the part that can be wrong
+ * mail looks. That is deliberate - the decisions are the part that can be wrong
  * in a way nobody notices, so they live here as plain functions a test can
  * pin, and `mail.ts` only draws what they decided.
  *
  * Three streams come out of it:
  *
- *   · **security** — an account created, a role changed, a password changed, an
+ *   · **security** - an account created, a role changed, a password changed, an
  *     account removed, repeated wrong passwords, a sign-in refused by access
  *     control, someone asking for access. Goes to the people who run the system
  *     (the admin, not the owner), never to the person who did it.
- *   · **sales** — a new order. Goes to the sales owner of that order, else to
+ *   · **sales** - a new order. Goes to the sales owner of that order, else to
  *     Sales. Batched, because five orders entered in a row are one fact.
- *   · **turn** — a step became somebody's to do. Goes to that one person and
+ *   · **turn** - a step became somebody's to do. Goes to that one person and
  *     to nobody else, because a department-wide copy is not their turn.
  *
  * The volume rules are the promise: nothing here repeats, and no rule can
@@ -109,7 +109,7 @@ const SECURITY_SEVERITY: Record<SecurityFactType, 'high' | 'normal'> = {
 /**
  * The audit vocabulary, mapped to the facts above.
  *
- * Returns null for everything that is ordinary work — an order edited, a stage
+ * Returns null for everything that is ordinary work - an order edited, a stage
  * marked done, a photograph uploaded. Those are somebody's job, not an
  * incident, and mailing the admin about them is the "faltu mail" this whole
  * system exists to avoid.
@@ -176,7 +176,7 @@ function auditAbout(row: AuditRow): string {
  * warning that it is happening, not forty that it is still happening.
  */
 export function securityMailKey(sub: string, day: string, fact: SecurityFact, bucket = ''): string {
-  // Keyed by what happened and to whom — not by the audit row. A password being
+  // Keyed by what happened and to whom - not by the audit row. A password being
   // guessed produces a fresh row every few minutes; the admin needs one warning
   // that it is happening, not one per attempt.
   const fingerprint = `${fact.type}:${fact.about}${bucket ? ':' + bucket : ''}`;
@@ -198,7 +198,7 @@ export function securityRoundupKey(sub: string, day: string, hour: number): stri
  * version of it is the briefing, which already lists every live order.
  *
  * Recipients, in the order they are tried: the order's own sales owner; if
- * nobody is named, the head of Sales; if there is no head, Sales as a whole —
+ * nobody is named, the head of Sales; if there is no head, Sales as a whole -
  * but never more than the first few, because "the whole department" is how one
  * new order becomes nine envelopes.
  */
@@ -231,7 +231,7 @@ export function turnMailKey(sub: string, day: string, orderId: string, stageKey:
 /**
  * Only a step with time left is worth announcing.
  *
- * A step that is already late, or due today, has its own alert — with its own
+ * A step that is already late, or due today, has its own alert - with its own
  * wording, its own audience and its own weekly reminder. Mailing "your turn" as
  * well would be two envelopes about one fact on the same morning.
  */
@@ -248,7 +248,7 @@ export function bucketKey(at: string, minutes: number): string {
   return new Date(Math.floor(d.getTime() / ms) * ms).toISOString().slice(0, 16);
 }
 
-/** A short, stable hash — enough to key a claim, not a security boundary. */
+/** A short, stable hash - enough to key a claim, not a security boundary. */
 export function shortHash(s: string): string {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) {
@@ -263,7 +263,7 @@ export function shortHash(s: string): string {
  *
  * Never: an admin who just created an account does not need an email telling
  * them they created it. The other admins still do, which is the point of the
- * rule — it keeps the warning meaningful instead of making it a receipt.
+ * rule - it keeps the warning meaningful instead of making it a receipt.
  */
 export function isSelfAction(actorSub: string | null | undefined, recipientSub: string): boolean {
   return !!actorSub && String(actorSub) === String(recipientSub);
@@ -273,7 +273,7 @@ export function isSelfAction(actorSub: string | null | undefined, recipientSub: 
  * Who runs the system, and therefore who hears about it.
  *
  * **The admin, not the owner.** They are two different jobs held by two
- * different people: the owner carries the company — orders, customers, money —
+ * different people: the owner carries the company - orders, customers, money -
  * and the admin carries the workspace itself, the accounts and the mail. A
  * password being guessed or a role being changed is the admin's work, and
  * putting it in the owner's inbox every week is how the owner learns to filter
@@ -285,9 +285,9 @@ export function isSelfAction(actorSub: string | null | undefined, recipientSub: 
  * from this stream.
  *
  * Two exceptions, both deliberate:
- *   · a **high** fact ignores the mute list — a person may ask for less mail, but
+ *   · a **high** fact ignores the mute list - a person may ask for less mail, but
  *     "somebody is guessing your password" is not the mail they are opting out of;
- *   · the person who did the thing is never mailed about it — an admin who created
+ *   · the person who did the thing is never mailed about it - an admin who created
  *     an account does not need an email telling them so, and the other admins do.
  */
 export function systemRecipients(

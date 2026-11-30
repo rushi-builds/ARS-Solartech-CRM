@@ -11,10 +11,10 @@
  *   · It is a ZIP with no compression. A store-only archive needs no deflate
  *     call, no library and no CPU budget, and a JSON file compresses to nothing
  *     once the browser or the disk sees it anyway. The format is written out by
- *     hand below — forty lines of headers that cannot drift with a dependency.
+ *     hand below - forty lines of headers that cannot drift with a dependency.
  *   · Password hashes and photographs do not travel. A backup is a file that
  *     gets mailed, copied to a pen drive and left in a drawer; a hash in one is
- *     an offline cracking target forever, and no restore needs it — a restored
+ *     an offline cracking target forever, and no restore needs it - a restored
  *     account is given a new password by the admin.
  */
 

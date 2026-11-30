@@ -7,7 +7,7 @@
  * stage, so their department board was empty by construction: the mail said
  * "Nothing open in Super Admin" every morning, and on the default "skip people
  * who have nothing to read" it was then never sent at all. Everyone in Design or
- * Production got theirs, which is exactly how it was reported — "purane sabko ja
+ * Production got theirs, which is exactly how it was reported - "purane sabko ja
  * raha hai, naye ko nahi".
  *
  * So: a department with no stage of its own gets the plant board instead, and a
@@ -120,7 +120,7 @@ ok(/app\.get\('\/api\/mail\/today'/.test(worker), 'the worker exposes today\'s m
 }
 ok(/status = 'muted'/.test(worker), 'and who an admin switched off');
 const app = readFileSync('public/app.js', 'utf8');
-ok(/function mailTodayChip\(/.test(app), 'the settings card marks each person sent / failed / —');
+ok(/function mailTodayChip\(/.test(app), 'the settings card marks each person sent / failed / -');
 ok(/loadMailToday\(\)/.test(app), 'and loads it without blocking the render');
 ok(/mailTodayChip\(u\.sub\)/.test(app), 'the mark is next to the address');
 ok(/\.mail-sent\.ok/.test(readFileSync('public/styles.css', 'utf8')), 'with a style that reads at a glance');

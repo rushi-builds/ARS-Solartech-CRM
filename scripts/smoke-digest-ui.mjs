@@ -2,7 +2,7 @@
  * Renders the real Settings screen with a signed-in owner and checks that the
  * briefing card is actually there and wired to the right fields.
  *
- * The point is not to test HTML strings — it is to catch the case where a card
+ * The point is not to test HTML strings - it is to catch the case where a card
  * is added to the template but the Save handler never reads it (or reads a
  * field name that does not exist), which looks perfect in a screenshot and does
  * nothing when clicked.
@@ -32,7 +32,7 @@ const settings = {
 };
 
 // Shape matters: the app reads `me` (not `user`), `today`, and
-// `meta.depts` — a fixture that disagrees renders the page half-built.
+// `meta.depts` - a fixture that disagrees renders the page half-built.
 const bootstrap = {
   me: { sub: 'u1', name: 'Rushi', role: 'owner', dept: 'Admin', email: 'owner@arssolartech.com', active: true },
   today: '2026-11-22',
@@ -48,7 +48,7 @@ const bootstrap = {
   deptPeople: [],
   // The UI gates every edit behind capabilities, not the role name. An empty
   // map silently disables each control, which is exactly what a read-only
-  // viewer should see — so the test must grant them to act like an owner.
+  // viewer should see - so the test must grant them to act like an owner.
   capabilities: {
     order: true, sal: true, des: true, apr: true, mat: true, ps: true, pf: true,
     qc: true, dsp: true, disp: true, ovr: true,
@@ -97,7 +97,7 @@ ok(!!q('[data-notify="digestAt"]'), 'send-time input exists');
 ok(q('[data-notify="digestAt"]')?.value === '09:00', 'send time shows the saved 09:00');
 ok(!!q('[data-notify="mailLimit"]'), 'daily mail limit exists');
 ok(!!q('[data-notify="digestDays"]') || !!q('[data-act="mail-day"]'), 'active dispatch days exist');
-ok(!q('[data-act="mail-role"]'), 'the visibility chips are gone — nobody has to read that matrix');
+ok(!q('[data-act="mail-role"]'), 'the visibility chips are gone - nobody has to read that matrix');
 ok(q('[data-act="mail-day"][data-digest-day="0"]')?.classList.contains('off'),
   'Sunday is off by default', q('[data-act="mail-day"][data-digest-day="0"]')?.className);
 ok(!!q('[data-act="mail-preview"]'), 'preview button exists');

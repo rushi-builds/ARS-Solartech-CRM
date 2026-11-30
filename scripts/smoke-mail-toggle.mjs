@@ -5,8 +5,8 @@
  * "Skip people who have nothing to read" is the switch that decides whether a
  * person with nothing assigned hears from the CRM at all. It looked like it did
  * nothing: clicking it changed a checkbox, showed no message, and the next reload
- * put it back. It was not broken in the Worker — a PUT with
- * `digestOnlyWithWork: false` has always saved — it was never *sent*: only the
+ * put it back. It was not broken in the Worker - a PUT with
+ * `digestOnlyWithWork: false` has always saved - it was never *sent*: only the
  * small Save button in the corner of the card sent anything, and a switch with no
  * feedback is indistinguishable from a switch that does not work.
  *
@@ -109,7 +109,7 @@ ok(/Only people with something to read/.test(d.body.textContent || ''), 'and say
 
 // The other switches behave the same way; a switch that only some of them save
 // is the same bug for whoever clicks the exception. The three under the master
-// are tried while it is on — that is the only time they are theirs to switch.
+// are tried while it is on - that is the only time they are theirs to switch.
 for (const key of ['digest', 'urgent']) {
   const el = d.querySelector(`[data-notify="${key}"]`);
   if (!el) { ok(false, `${key} switch exists`); continue; }
@@ -129,8 +129,8 @@ for (const key of ['digest', 'urgent']) {
  *
  * "System Paused" sitting above three lit switches is a lie an operator reads at
  * a glance, and the old card told it. One click on the master must carry the
- * three kinds with it in a single save — four separate writes could land
- * half-applied — and the switches on screen must agree with the pill. */
+ * three kinds with it in a single save - four separate writes could land
+ * half-applied - and the switches on screen must agree with the pill. */
 {
   const master = () => d.querySelector('[data-notify="email"]');
   const kids = () => ['digest', 'urgent', 'digestOnlyWithWork']
@@ -165,11 +165,11 @@ for (const key of ['digest', 'urgent']) {
     kids().map((el) => el && el.checked).join(','));
   ok(/Active/.test(pill()), 'and the pill says active', pill());
 
-  // Turning the last kind off means nothing will ever be sent — the master has
+  // Turning the last kind off means nothing will ever be sent - the master has
   // to admit that rather than glowing over an empty section. The admin report is
   // a kind too: as long as it is lit, mail really is still going out.
   // Every kind on the card. The three event kinds joined the list, so the loop
-  // has to switch them off too — otherwise "the last kind off" is not the last.
+  // has to switch them off too - otherwise "the last kind off" is not the last.
   for (const k of ['digest', 'urgent', 'digestOnlyWithWork', 'adminReport', 'adminInstant', 'salesMail', 'turnMail']) {
     const el = d.querySelector(`[data-notify="${k}"]`);
     el.checked = false;

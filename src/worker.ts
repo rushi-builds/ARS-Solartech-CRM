@@ -338,7 +338,7 @@ app.use('*', async (c, next) => {
   }
   // A WebSocket handshake must keep the socket attached to its 101. Rebuilding
   // that Response drops the `webSocket` property, and the constructor then
-  // rejects status 101 — which surfaces as a 500 about status ranges, three
+  // rejects status 101 - which surfaces as a 500 about status ranges, three
   // layers away from the actual cause. Pass upgrades through untouched.
   if (c.res.status === 101) return;
   c.res = new Response(c.res.body, { status: c.res.status, statusText: c.res.statusText, headers: h });
@@ -485,7 +485,7 @@ app.post('/api/auth/login', async (c) => {
     // A wrong password is usually somebody mistyping, and mailing the admin
     // about every typo is how a warning becomes noise. Three in five minutes on
     // an account that exists is a different thing, and the blocked case is
-    // different again — those two are written to the audit log, where the event
+    // different again - those two are written to the audit log, where the event
     // sweep picks them up and mails the admin once a day about it.
     const n = loginFailCount('email:' + email);
     if (row && (n === 3 || n === LOGIN_MAX_FAILS)) {
@@ -524,7 +524,7 @@ app.post('/api/auth/login', async (c) => {
   const gate = await getSettings(c.env.DB);
   if (!loginAllowed(user, gate.access, gate.accessPeople, gate.accessCustom)) {
     await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'user', user.sub, 'signin',
-      `${user.name || email} was turned away — no Login access`);
+      `${user.name || email} was turned away - no Login access`);
     return c.json(
       {
         error: 'login_access',
@@ -582,7 +582,7 @@ app.post('/api/auth/logout', async (c) => {
  *
  * `/api/auth/forgot` is deliberately indifferent: it says the same thing whether
  * or not the address exists. What it will admit is a fact about the workspace
- * rather than about a person — whether email is configured at all — because
+ * rather than about a person - whether email is configured at all - because
  * otherwise the screen has no way to tell somebody to ring an admin instead.
  */
 const RESET_TTL_MS = 10 * 60 * 1000;
@@ -598,7 +598,7 @@ const RESET_ASKS = new Map<string, number[]>();
  * 60,000 characters is roughly 44 KB of image: a 176-pixel square JPEG lands at
  * a tenth of that, so this is the cap for "somebody bypassed the browser-side
  * resize", not for a good photo. D1 rows max out at 1 MB, and forty people at
- * this ceiling would be a third of it — a number no avatar should reach.
+ * this ceiling would be a third of it - a number no avatar should reach.
  */
 const PHOTO_MAX_CHARS = 60_000;
 
@@ -683,7 +683,7 @@ Your code: ${code}
 
 It expires in 10 minutes and can be used once. Enter it on the sign-in screen with a new password.
 
-If this was not you, ignore this mail — your password has not changed, and nobody can use the code without this inbox.`;
+If this was not you, ignore this mail - your password has not changed, and nobody can use the code without this inbox.`;
 
   const sent = await sendMail(
     c.env,
@@ -715,7 +715,7 @@ app.post('/api/auth/reset', async (c) => {
 
   const db = c.env.DB;
   const user = await findUserByEmail(db, email);
-  // One answer for every way a code can be wrong — unknown address, expired,
+  // One answer for every way a code can be wrong - unknown address, expired,
   // already used, six digits of nonsense. Telling them apart would turn this
   // endpoint into a way to ask which addresses exist.
   const wrong = () => c.json({ error: 'bad_code', message: 'That code is not valid any more. Ask for a new one.' }, 400);
@@ -759,7 +759,7 @@ app.post('/api/auth/reset', async (c) => {
  * returns a JSON body cannot also hand back a 101, and the upgrade response
  * must be a bare 101 with the socket attached. So this route authenticates the
  * cookie itself, exactly as the guard does, and hands the identity to the
- * Durable Object — which never reads a cookie and never trusts the query string
+ * Durable Object - which never reads a cookie and never trusts the query string
  * for anything but a display name.
  */
 app.get('/live', async (c) => {
@@ -787,7 +787,7 @@ app.get('/live', async (c) => {
  * `ctx.waitUntil` is what keeps this free: the response goes back to the user
  * immediately and the fan-out happens alongside it, so a slow or sleeping
  * Durable Object never adds a millisecond to a save. Failure is swallowed on
- * purpose — the poll is still there, and losing a nudge is not losing data.
+ * purpose - the poll is still there, and losing a nudge is not losing data.
  */
 function nudgeLive(env: Env, ctx: ExecutionContext | undefined, revision: string): Promise<void> {
   if (!env.LIVE) return Promise.resolve();
@@ -811,7 +811,7 @@ function nudgeLive(env: Env, ctx: ExecutionContext | undefined, revision: string
   // `waitUntil` keeps the response ahead of the fan-out, so a sleeping Durable
   // Object never adds latency to a save. Where no context exists the promise
   // must be *returned* and awaited: a floating promise is cancelled the moment
-  // the request finishes, and the nudge silently never arrives — which is
+  // the request finishes, and the nudge silently never arrives - which is
   // exactly how this failed the first time.
   if (ctx && typeof ctx.waitUntil === 'function') { ctx.waitUntil(send()); return Promise.resolve(); }
   return send();
@@ -829,7 +829,7 @@ app.use('/api/*', async (c, next) => {
   const token = readSessionToken(c.req.raw);
   // Hashed once, not three times. The same token is checked against the
   // session, stored on the context for the routes that revoke things, and
-  // written against "last active" — and this middleware runs on every single
+  // written against "last active" - and this middleware runs on every single
   // request the app makes, including the seven-second poll. Three SHA-256s of
   // one string is small, but it is pure loss on the path of every save.
   const tokenHash = token ? await sha256(token) : '';
@@ -908,7 +908,7 @@ function guard(c: any, action: Action) {
  * A read-only account reads. It does not write into the order book.
  *
  * A note or a tag is somebody's work being claimed on a live job, and "Viewer"
- * is exactly the role that promises the person claims none — that is what the
+ * is exactly the role that promises the person claims none - that is what the
  * role is for, and what an admin picks when they want a colleague to see the
  * book without touching it. The three routes that add those (notes, note
  * delete, tags) had no check at all, so a viewer's browser could post to them
@@ -931,7 +931,7 @@ function guardWrite(c: any) {
  *
  * Granting Admin or Owner, or marking somebody a department super admin, is the
  * only edit in this app that can create a second person able to undo it. It asks
- * the person doing it to prove they are still themselves — here, on the server,
+ * the person doing it to prove they are still themselves - here, on the server,
  * because the prompt in the browser used to be the whole control: a constant
  * inside a file every browser downloads, checked nowhere a request could not
  * skip. The old gate even shipped its default password in the source.
@@ -981,7 +981,7 @@ function deptChoicesFor(users: User[]): string[] {
 /**
  * A social handle, reduced to the bare name.
  *
- * An admin will paste whichever form their phone gave them — `@ars_solartech`,
+ * An admin will paste whichever form their phone gave them - `@ars_solartech`,
  * `instagram.com/ars_solartech/` or the full URL with tracking junk on the end.
  * All three mean the same account, so all three are stored the same way and the
  * card can build one link.
@@ -1146,7 +1146,7 @@ function escalations(orders: EnrichedOrder[], settings: Settings, today: string)
  * failed row, never thrown, so the in-app notification is never lost.
  */
 /**
- * The HTML version of an alert. Plain, dark-on-light, and readable in Outlook —
+ * The HTML version of an alert. Plain, dark-on-light, and readable in Outlook -
  * a chaser that arrives looking like a real message gets read; a wall of divs
  * with a logo does not.
  */
@@ -1175,7 +1175,7 @@ function emailHtml(title: string, body: string): string {
  * A bare `fetch` has no ceiling: if the provider accepts the connection and then
  * says nothing, whatever is awaiting it never finishes, and a `setTimeout`-based
  * race would leave a live timer (and an open socket) behind after the request
- * that created it ended — the exact shape the runtime reports as "a promise was
+ * that created it ended - the exact shape the runtime reports as "a promise was
  * created by a request that has since ended". `AbortSignal.timeout` is enforced
  * by the runtime, so when the deadline passes the request is aborted there and
  * then; nothing is left over to settle in a later request.
@@ -1264,7 +1264,7 @@ function mailSilent(settings: Settings, u: User): boolean {
  *
  * There are two ways to silence somebody and both had a switch: an admin can
  * untick them in Settings, and the person can switch themselves off. Only the
- * second one had a way back that did not involve asking a human — which is why
+ * second one had a way back that did not involve asking a human - which is why
  * this exists: when a person asks for their mail back, the answer may be in the
  * settings JSON and not on their account row.
  *
@@ -1287,7 +1287,7 @@ async function unmuteInSettings(db: D1Database, sub: string, by: string): Promis
  * The other direction, from the same place: an admin switching a person's mail
  * off in the directory instead of hunting for the row in Settings.
  *
- * It writes the same list `unmuteInSettings` reads — the admin's mute list in
+ * It writes the same list `unmuteInSettings` reads - the admin's mute list in
  * the settings JSON, not the person's own `mail_off` column. Those are two
  * decisions with two owners, and the directory has to respect that split the
  * same way the rest of the app does.
@@ -1351,9 +1351,9 @@ async function notifyUser(
 /**
  * Change token for the live-sync poll. One row is read from `revision`, which
  * database triggers bump on every write. That keeps a poll at a single row no
- * matter how many orders, stages or audit events the database holds — the old
+ * matter how many orders, stages or audit events the database holds - the old
  * version COUNT(*)ed eleven tables and its cost grew with the data. Anything a
- * per-row read would notice — a stage turning overdue at midnight — is handled
+ * per-row read would notice - a stage turning overdue at midnight - is handled
  * by the client re-checking the date it already has.
  */
 async function revisionToken(db: D1Database): Promise<string> {
@@ -1364,8 +1364,8 @@ async function revisionToken(db: D1Database): Promise<string> {
 /**
  * An order as the screen needs it.
  *
- * Two fields inside `live` exist for the server's own sentences — the mail that
- * says "due 14 Nov", the assistant's context — and no screen reads them. At a
+ * Two fields inside `live` exist for the server's own sentences - the mail that
+ * says "due 14 Nov", the assistant's context - and no screen reads them. At a
  * thousand orders that is tens of kilobytes of JSON the browser parses and
  * throws away, so they are dropped on the way out rather than in the enricher,
  * where the mail still needs them.
@@ -1406,7 +1406,7 @@ async function snapshot(c: any) {
   const myReads = await readNotificationIds(db, user.sub);
   // `seq` travels with the snapshot so the first poll after a load is a delta.
   // Without it the client had no cursor, asked without one, and was handed the
-  // whole workspace a second time — one extra full read per page load, for
+  // whole workspace a second time - one extra full read per page load, for
   // every tab, forever.
   const known = c.get('revRow') as RevisionRow | undefined;
   const revision = known ? String(known.n ?? 0) : await revisionToken(db);
@@ -1425,7 +1425,7 @@ async function snapshot(c: any) {
     users,
     // The audit trail is fetched by the Activity screen, which owns its own
     // search and pages backwards. It used to ride along with every snapshot at
-    // 120 rows — ~28 KB parsed on every load, for a list no screen drew from it.
+    // 120 rows - ~28 KB parsed on every load, for a list no screen drew from it.
     // Who may read it at all is still decided here, by the route that serves it.
     activity: [],
     dashboard: dash,
@@ -1469,7 +1469,7 @@ app.get('/api/bootstrap', async (c) => c.json(await snapshot(c)));
  * `private, no-store`, which is right for a snapshot and wrong for a 12 KB
  * picture that is drawn in six places: it would be re-downloaded on every
  * repaint. Here the answer is `immutable` for a week, keyed by `photo_at`, and
- * a new upload is a new key — so a face changes exactly once.
+ * a new upload is a new key - so a face changes exactly once.
  *
  * The check is the same session the API uses; a photograph of a colleague is
  * for people signed in to this workspace, not for the open internet.
@@ -1712,7 +1712,7 @@ app.post('/api/dispatches', async (c) => {
 /**
  * Import a lorry sheet.
  *
- * The dispatch log is filled from paperwork that already exists — a row per
+ * The dispatch log is filled from paperwork that already exists - a row per
  * invoice in the transporter's sheet, or in the shop's own. Typing fourteen
  * rows by hand is how a log ends up a week behind, so the same CSV that the
  * office keeps can be handed over as is: an order id, a quantity and an
@@ -1851,7 +1851,7 @@ function notifyWarnings(raw: any): string[] {
 }
 
 /**
- * Access controls an admin invented — "Login", "Store entry", anything.
+ * Access controls an admin invented - "Login", "Store entry", anything.
  *
  * The key is a slug of the label so the same name always lands on the same tick;
  * the label is what is drawn. Nothing else accepts an arbitrary string, so this
@@ -1884,8 +1884,8 @@ function sanitizeAccessCustom(raw: any): { key: string; label: string }[] {
  *
  * A GSTIN is 15 characters in a fixed shape: two digits of state code, the PAN,
  * a serial and a checksum letter. A value that does not fit is not stored as
- * typed — an invoice with a made-up GSTIN is a document somebody can be fined
- * over — it is emptied and the person is told, so the field goes back to being
+ * typed - an invoice with a made-up GSTIN is a document somebody can be fined
+ * over - it is emptied and the person is told, so the field goes back to being
  * honestly blank instead of confidently wrong.
  */
 const GSTIN_SHAPE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/;
@@ -2273,7 +2273,7 @@ app.put('/api/settings', async (c) => {
   // all. Treating "absent" as "empty" would wipe every personal list on an
   // unrelated save, so only an explicit value replaces what is stored.
   // Absent keys keep what is stored. An older tab, or a card that only edits the
-  // plan, does not send these at all — treating "absent" as "empty" would wipe
+  // plan, does not send these at all - treating "absent" as "empty" would wipe
   // every personal list, or every custom role, on an unrelated save.
   if (!body || body.access === undefined) s.access = before.access;
   if (!body || body.accessPeople === undefined) s.accessPeople = before.accessPeople;
@@ -2288,12 +2288,12 @@ app.put('/api/settings', async (c) => {
   if (!body || body.company === undefined) s.company = before.company;
   // Who may edit the matrix, and the rule the Settings screen draws from.
   //
-  // The owner always may. So may the Super Admin department — the old rule, kept
+  // The owner always may. So may the Super Admin department - the old rule, kept
   // because a department is how this app says "this person runs the workspace".
   // But the *role* has to count too: an account with the Users power can already
   // create a person and set that person's role, which is more than the matrix
   // does, so refusing it the matrix was a limit that protected nothing and only
-  // produced the worst kind of screen — a tick that saves, shows, and changes
+  // produced the worst kind of screen - a tick that saves, shows, and changes
   // nothing for the people it was meant for. Anyone who may hand out access may
   // say what that access is.
   const mayEditMatrix = isDeptSuperAdmin(u) || u.role === 'owner'
@@ -2303,7 +2303,7 @@ app.put('/api/settings', async (c) => {
     s.accessPeople = before.accessPeople;
     s.accessDept = before.accessDept || {};
     s.accessCustom = before.accessCustom || [];
-    // Say so, instead of saving the plan and quietly dropping the matrix — that
+    // Say so, instead of saving the plan and quietly dropping the matrix - that
     // silent drop is what made the form look like it had worked.
     //
     // A key the caller did not send is "unchanged", not "empty": the planning
@@ -2340,7 +2340,7 @@ app.put('/api/settings', async (c) => {
     `Design ${s.dur.des}d, approval ${s.dur.apr}d, procurement ${s.dur.pro}d, capacity ${s.cap} MT/day`);
   // Who may do what is not a planning number. A change to the permission matrix
   // gets its own audit row, because it is the one settings save that can hand
-  // somebody the power to delete an order — and it is what the security mail
+  // somebody the power to delete an order - and it is what the security mail
   // reads. Only an actual change is written, so the ordinary weekly tweak of a
   // lead time stays one row.
   const matrixMoved = ['access', 'accessPeople', 'accessDept', 'accessCustom']
@@ -2352,7 +2352,7 @@ app.put('/api/settings', async (c) => {
 
   /* The planning numbers are not a row: they are the arithmetic every order is
    * read through. Saving them changes each order's planned dates, its RAG and
-   * its countdown, and the dashboard on top of that — but the delta could only
+   * its countdown, and the dashboard on top of that - but the delta could only
    * name the settings row, so every open tab kept the old dates beside a new
    * setting until somebody reloaded.
    *
@@ -2498,7 +2498,7 @@ app.patch('/api/users/:sub', async (c) => {
   const customUrlRaw = body.custom_url === undefined ? undefined : str(body.custom_url, 300);
   const customUrl = customUrlRaw === undefined ? undefined : customUrlValue(customUrlRaw);
   if (customUrlRaw && !customUrl) {
-    return c.json({ error: 'bad_url', message: 'That is not a link — paste a full address, like arssolartech.in' }, 400);
+    return c.json({ error: 'bad_url', message: 'That is not a link - paste a full address, like arssolartech.in' }, 400);
   }
 
   // The designated super admin keeps full control of the workspace for good.
@@ -2585,7 +2585,7 @@ app.patch('/api/users/:sub', async (c) => {
 });
 
 /**
- * One mailbox, two switches — and this is the admin's.
+ * One mailbox, two switches - and this is the admin's.
  *
  * The directory used to show a "mail off" badge and nothing else: an admin
  * could see that somebody was off but not tell whose decision it was, and could
@@ -2611,7 +2611,7 @@ app.post('/api/users/:sub/mail', async (c) => {
     return c.json(
       {
         error: 'mail_self_off',
-        message: 'They switched their own work email off. Only they can switch it back on — or approve the request they send.',
+        message: 'They switched their own work email off. Only they can switch it back on - or approve the request they send.',
       },
       409,
     );
@@ -2749,7 +2749,7 @@ app.post('/api/access-requests', async (c) => {
     note,
   });
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'access', me.sub, 'request',
-    `${me.name || me.email || 'user'} requested ${askRole || 'access'}${askDept ? ' · ' + askDept : ''}${note ? ' — ' + note : ''}`);
+    `${me.name || me.email || 'user'} requested ${askRole || 'access'}${askDept ? ' · ' + askDept : ''}${note ? ' - ' + note : ''}`);
   return c.json({ ok: true, ...await receipt(c) });
 });
 
@@ -2786,8 +2786,8 @@ app.post('/api/access-requests/:id/decision', async (c) => {
     await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'access', req.sub,
       approve ? 'mail-kept' : 'mail-resumed',
       approve
-        ? `${who}: mail stays off — ${me.name || me.email || 'an admin'} agreed${note ? ' — ' + note : ''}`
-        : `${who}: mail switched back on by ${me.name || me.email || 'an admin'}${note ? ' — ' + note : ''}`);
+        ? `${who}: mail stays off - ${me.name || me.email || 'an admin'} agreed${note ? ' - ' + note : ''}`
+        : `${who}: mail switched back on by ${me.name || me.email || 'an admin'}${note ? ' - ' + note : ''}`);
     return c.json({ ok: true, ...await receipt(c) });
   }
 
@@ -2806,8 +2806,8 @@ app.post('/api/access-requests/:id/decision', async (c) => {
     await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'access', req.sub,
       approve ? 'mail-resumed' : 'mail-kept',
       approve
-        ? `${who}: work email switched back on by ${by}${note ? ' — ' + note : ''}`
-        : `${who} asked for work email back — ${by} kept it off${note ? ' — ' + note : ''}`);
+        ? `${who}: work email switched back on by ${by}${note ? ' - ' + note : ''}`
+        : `${who} asked for work email back - ${by} kept it off${note ? ' - ' + note : ''}`);
     return c.json({ ok: true, ...await receipt(c) });
   }
 
@@ -2823,7 +2823,7 @@ app.post('/api/access-requests/:id/decision', async (c) => {
   await decideAccessRequest(c.env.DB, id, approve ? 'approved' : 'denied', me.sub, note);
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'access', req.sub,
     approve ? 'approved' : 'denied',
-    `${who}: request ${approve ? 'approved' : 'denied'}${req.ask_role ? ' · role ' + req.ask_role : ''}${req.ask_dept ? ' · ' + req.ask_dept : ''}${note ? ' — ' + note : ''}`);
+    `${who}: request ${approve ? 'approved' : 'denied'}${req.ask_role ? ' · role ' + req.ask_role : ''}${req.ask_dept ? ' · ' + req.ask_dept : ''}${note ? ' - ' + note : ''}`);
   return c.json({ ok: true, ...await receipt(c) });
 });
 
@@ -2855,7 +2855,7 @@ app.post('/api/auth/password', async (c) => {
  *
  * Deliberately tiny: a name and a phone number. Role, department, the active
  * flag and the password stay behind the Users power, because those are things an
- * admin hands out — this is the difference between "ask an admin to fix my name"
+ * admin hands out - this is the difference between "ask an admin to fix my name"
  * and "it is my name".
  *
  * The body is a whitelist, not a filter. A `PATCH` that carried `role: 'owner'`
@@ -2872,8 +2872,8 @@ app.patch('/api/me', async (c) => {
   }
   if (body.phone !== undefined) cols.push(['phone', str(body.phone, 30)]);
   // The rest of a person's own profile. These are about them, not about their
-  // powers — role, department and access are an admin's call and stay on
-  // /api/users — so the card's pencil can edit the same fields an admin can,
+  // powers - role, department and access are an admin's call and stay on
+  // /api/users - so the card's pencil can edit the same fields an admin can,
   // without handing anybody a way to promote themselves.
   for (const [key, max] of [['job_title', 60], ['instagram', 120], ['linkedin', 200], ['teams', 200]] as [string, number][]) {
     if (body[key] !== undefined) cols.push([key, str(body[key], max)]);
@@ -2886,12 +2886,12 @@ app.patch('/api/me', async (c) => {
     const raw = str(body.custom_url, 300);
     const url = customUrlValue(raw);
     if (raw && !url) {
-      return c.json({ error: 'bad_url', message: 'That is not a link — paste a full address, like arssolartech.in' }, 400);
+      return c.json({ error: 'bad_url', message: 'That is not a link - paste a full address, like arssolartech.in' }, 400);
     }
     cols.push(['custom_url', url]);
   }
   // Their palette. Two values only: this app opens light by default and the
-  // person can choose dark — following the operating system was tried and
+  // person can choose dark - following the operating system was tried and
   // removed, because a dark-mode laptop opening a plant's CRM dark is a
   // surprise, not a preference.
   if (body.theme !== undefined) {
@@ -2912,7 +2912,7 @@ app.patch('/api/me', async (c) => {
     photoGiven = true;
     const raw = typeof body.photo === 'string' ? body.photo.trim() : '';
     if (raw && !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(raw)) {
-      return c.json({ error: 'bad_photo', message: 'That is not a picture the CRM can show — use a JPG, PNG or WebP' }, 400);
+      return c.json({ error: 'bad_photo', message: 'That is not a picture the CRM can show - use a JPG, PNG or WebP' }, 400);
     }
     if (raw.length > PHOTO_MAX_CHARS) {
       return c.json({ error: 'photo_too_big', message: 'That photo is too large. A picture up to 40 KB is plenty for an avatar.' }, 400);
@@ -2921,7 +2921,7 @@ app.patch('/api/me', async (c) => {
   }
 
   // Their own mail switch. It is not a profile column, so it is handled before
-  // the update below and answers even when nothing else changed — a person
+  // the update below and answers even when nothing else changed - a person
   // turning mail off is not sending an empty form.
   let mailGiven = false;
   let mailChanged: boolean | null = null;
@@ -2941,7 +2941,7 @@ app.patch('/api/me', async (c) => {
     if (off) {
       // Not silent: a request lands in Access control, which is where an admin
       // already looks when somebody wants something from them, and the admins
-      // get the ordinary notification on top of it. One open ask at a time —
+      // get the ordinary notification on top of it. One open ask at a time -
       // pressing the switch twice is a person, not two requests.
       const pending = await db
         .prepare("SELECT id FROM access_requests WHERE sub = ? AND kind = 'mail' AND status = 'pending'")
@@ -2960,9 +2960,9 @@ app.patch('/api/me', async (c) => {
         });
         await logEvent(db, { sub: me.sub, name: me.name }, 'access', me.sub, 'mail-off',
           flipped
-            ? `${who} switched email notifications off${note ? ' — ' + note : ''}`
-            : `${who} asked again to keep email notifications off${note ? ' — ' + note : ''}`);
-        // The request above is the part that cannot go missing — it sits in
+            ? `${who} switched email notifications off${note ? ' - ' + note : ''}`
+            : `${who} asked again to keep email notifications off${note ? ' - ' + note : ''}`);
+        // The request above is the part that cannot go missing - it sits in
         // Access control until somebody acts. This is the courtesy on top: a
         // notification to the people who can decide, capped so that a
         // workspace with twenty admins does not turn one switch into twenty
@@ -2992,7 +2992,7 @@ app.patch('/api/me', async (c) => {
           `${who} switched email notifications back on${Number((withdrawn as any)?.meta?.changes ?? 0) ? ' (their open ask was withdrawn)' : ''}`);
       }
       // An admin may have switched them off in Settings. Their own switch then
-      // says "on" while nothing arrives — the worst kind of quiet. Asking for it
+      // says "on" while nothing arrives - the worst kind of quiet. Asking for it
       // back is a request, not a preference change, because the answer is not
       // theirs to write.
       const settingsNow = await getSettings(db);
@@ -3014,7 +3014,7 @@ app.patch('/api/me', async (c) => {
             kind: 'mail-on',
           });
           await logEvent(db, { sub: me.sub, name: me.name }, 'access', me.sub, 'mail-ask-on',
-            `${who} asked for work email to be switched back on${note ? ' — ' + note : ''}`);
+            `${who} asked for work email to be switched back on${note ? ' - ' + note : ''}`);
           const admins = (await listUsers(db))
             .filter((u) => u.active && (u.role === 'owner' || u.role === 'admin') && u.sub !== me.sub)
             .slice(0, 5);
@@ -3029,7 +3029,7 @@ app.patch('/api/me', async (c) => {
   }
 
   // Written after the columns so one request that changes a name and a face is
-  // still one row update each — and an audit line that mentions both.
+  // still one row update each - and an audit line that mentions both.
   if (photoGiven) await setPhoto(c.env.DB, me.sub, photoSet);
 
   if (!cols.length) {
@@ -3154,7 +3154,7 @@ const URGENT_REMIND_DAYS = 7;
  *
  * mail_log is keyed by day, which is right for the digest. An overdue stage is
  * one fact across many days, so this looks back over the reminder window and
- * only counts rows that actually left the building — a failed send must always
+ * only counts rows that actually left the building - a failed send must always
  * be retryable on the next hourly run.
  */
 async function urgentAlreadySent(
@@ -3210,7 +3210,7 @@ async function mailAlreadySent(db: D1Database, sub: string, day: string, kind: s
  * Checking first and writing afterwards lost a race that real cron overlaps and
  * double-clicks produce: four parallel runs each saw "not sent yet" and all four
  * posted, which turned three briefings into twenty-two on a local run. The
- * primary key on (sub, day, kind) makes this INSERT the lock — exactly one
+ * primary key on (sub, day, kind) makes this INSERT the lock - exactly one
  * caller can create the row, and everyone else is told to stand down.
  *
  * A row already marked failed is claimable again, because a failed send is not
@@ -3623,7 +3623,7 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
         }
       }
       // The line is printed either way. The fallback is not a degraded mode, it
-      // is the sentence the rules wrote — so switching the assistant off changes
+      // is the sentence the rules wrote - so switching the assistant off changes
       // the wording of one line and nothing else about the mail.
       payload = buildDigest(u, enriched, settings, users, today, {
         first: isFirst, notice, focus: text || payload.focus.fallback,
@@ -3725,7 +3725,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
       ? `${late ? 'Overdue' : 'Due today'}: ${o.customer || o.id}`
       : `Due today: ${o.customer || o.id}`;
     const body = late
-      ? `${label} is ${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'} overdue (was due ${o.live.stageDue || '—'}). ${o.id} · ${o.live.dept}`
+      ? `${label} is ${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'} overdue (was due ${o.live.stageDue || '-'}). ${o.id} · ${o.live.dept}`
       : `${label} is due today. ${o.id} · ${o.live.dept}${o.asg?.[stageKey]?.name ? ' · ' + o.asg[stageKey]!.name : ''}`;
 
     // Who hears about it: the person it is assigned to, else the department's
@@ -3786,7 +3786,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
   // always there; email/WhatsApp are additive and never block the sweep.
   // Notifications are queued and then sent. In a request we hand the work to
   // waitUntil; in a cron there is no request to end, so we hold the promises
-  // and await them — otherwise "delivered" would count messages that never
+  // and await them - otherwise "delivered" would count messages that never
   // left the building.
   let delivered = 0;
   if (!opts.dryRun) {
@@ -3868,7 +3868,7 @@ async function sendEventMail(
   day: string,
 ): Promise<'sent' | 'failed' | 'claimed' | 'ceiling'> {
   if (!user.email || user.email !== payload.to) return 'failed';
-  // The ceiling is a promise about envelopes arriving, so it is read here too —
+  // The ceiling is a promise about envelopes arriving, so it is read here too -
   // except for security, which is checked by its own caller.
   if (kind !== 'security' && settings.notify.mailLimit > 0) {
     const used = await mailCountToday(env.DB, user.sub, day);
@@ -3903,7 +3903,7 @@ type EventSweepResult = {
  *
  * `force` is the manual "run it now" button in Settings: it ignores the email
  * master switch so an operator can test the plumbing, but it still honours the
- * claim rules and the caps — a test button that posts four copies of the same
+ * claim rules and the caps - a test button that posts four copies of the same
  * alert would be worse than no test button.
  */
 async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean } = {}): Promise<EventSweepResult> {
@@ -3926,7 +3926,7 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
    *
    * A stream that is switched off still moves its cursor to here. Without that,
    * two weeks of quiet would be mailed the moment somebody turned the switch
-   * back on — the one behaviour that makes an operator leave a switch off for
+   * back on - the one behaviour that makes an operator leave a switch off for
    * good. "Off" has to mean "from now on", never "from where I left off".
    */
   const topRow = await db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM events').first<{ id: number }>();
@@ -3969,7 +3969,7 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
           const user = bySub.get(r.sub);
           if (!user) continue;
           // A busy day can produce a dozen real warnings. The first four go out
-          // one by one — they are the ones that matter — and the rest are
+          // one by one - they are the ones that matter - and the rest are
           // collected into an hourly round-up so the mailbox stays readable.
           const highToday = fact.severity === 'high'
             ? await mailCountByPrefix(db, r.sub, today, 'evt:sec:')
@@ -3980,7 +3980,7 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
               label: 'Security',
               // Never reworded by the assistant: a warning is read fastest in the
               // words the person who wrote the rule chose.
-              subject: `${fact.label} — ${fact.about}`,
+              subject: `${fact.label} - ${fact.about}`,
               title: fact.label,
               // The audit line first: it is the one that names the account, the
               // role, or what was changed. `about` says who did it.
@@ -4021,7 +4021,7 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
       }
       // Only advance past what was handled. A provider outage leaves the cursor
       // where it was, so the next tick retries the warning instead of swallowing
-      // it — the failed claim is already re-claimable.
+      // it - the failed claim is already re-claimable.
       if (out.failed === failedBefore) await setCursor(db, 'security', lastOk);
     }
   }
@@ -4079,10 +4079,10 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
             : `${slot.orders.length} new orders`,
           title: one ? `${one.customer || 'New order'} is in` : `${slot.orders.length} new orders came in`,
           items: slot.orders.slice(0, 8).map((o) => ({
-            head: `${o.customer || o.id}${o.project ? ' — ' + o.project : ''}`,
+            head: `${o.customer || o.id}${o.project ? ' - ' + o.project : ''}`,
             sub: salesOrderLine(o),
           })),
-          note: 'Hand the order over when the confirmation is in — the plant plans from that date, not from the PO.',
+          note: 'Hand the order over when the confirmation is in - the plant plans from that date, not from the PO.',
           foot: 'It is on your Orders screen.',
         });
         if (!payload) continue;
@@ -4149,7 +4149,7 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
             subject: `${meta?.label || o.live.stage}: ${o.customer || o.id}`,
             title: `${meta?.label || o.live.stage} is yours`,
             items: [{
-              head: `${o.customer || o.id}${o.project ? ' — ' + o.project : ''}`,
+              head: `${o.customer || o.id}${o.project ? ' - ' + o.project : ''}`,
               sub: `${o.id} · ${days} day${days === 1 ? '' : 's'} left${late ? ` · due ${late}` : ''}`,
             }],
             note: 'The next step cannot start until this one is done. The briefing will keep it in front of you.',
@@ -4189,7 +4189,7 @@ function salesOrderLine(o: any): string {
  *
  * The passwords never travel (a hash in a file somebody mails is a permanent
  * offline target, and a restore gives accounts a new password anyway), and
- * neither do the uploaded photographs and drawings — those are bytes measured in
+ * neither do the uploaded photographs and drawings - those are bytes measured in
  * megabytes each, they already live in the Drive folder, and the manifest below
  * names every one of them so nothing is invisible.
  */
@@ -4201,7 +4201,7 @@ const BACKUP_TABLES = [
   'doc_links', 'user_likes', 'notification_reads',
 ];
 // Columns that must not leave the server, per table. `photo` is a data URL the
-// profile card draws — a megabyte of base64 that no restore needs.
+// profile card draws - a megabyte of base64 that no restore needs.
 const BACKUP_HIDDEN: Record<string, string[]> = {
   users: ['pass_hash', 'photo'],
   notifications: ['html'],
@@ -4242,7 +4242,7 @@ app.get('/api/backup', async (c) => {
   }, null, 2);
 
   const readme = [
-    `ARS Solartech CRM backup — ${stamp}`,
+    `ARS Solartech CRM backup - ${stamp}`,
     `Taken by ${u.name || u.email || u.sub}`,
     '',
     'data.json holds every row of every table, keyed by table name.',
@@ -4251,7 +4251,7 @@ app.get('/api/backup', async (c) => {
     '',
     'Not included, deliberately:',
     '  · passwords (accounts are given a new one when restored)',
-    '  · uploaded drawings, PDFs and photographs — the attachment list in',
+    '  · uploaded drawings, PDFs and photographs - the attachment list in',
     '    data.json names each file, its order and its customer; the bytes are in',
     '    the Drive folder or in the app itself',
     '',
@@ -4288,7 +4288,7 @@ app.get('/api/backup', async (c) => {
 /**
  * Who hears that an order arrived.
  *
- * The order's own sales owner first — one person who knows the customer. If
+ * The order's own sales owner first - one person who knows the customer. If
  * nobody owns it, the head of Sales; if there is no head, Sales itself, capped:
  * nine envelopes for one order is how the ninth person stops reading.
  */
@@ -4324,12 +4324,12 @@ function salesRecipients(order: any, users: User[], excludeSub?: string | null):
  * a person writing to the team is not a scheduled job, and the two must not share
  * a claim or a counter. Three properties matter more than the feature:
  *
- *   · **not a repeat machine** — the claim key is a hash of the sender, the
+ *   · **not a repeat machine** - the claim key is a hash of the sender, the
  *     subject, the message and the day, so pressing Send twice, or the browser
  *     retrying, produces one envelope per person, not two;
- *   · **not a way around a mute** — somebody who switched mail off does not get
+ *   · **not a way around a mute** - somebody who switched mail off does not get
  *     it, because "off" has to mean off everywhere;
- *   · **not silent when mail is paused** — with the master switch off this refuses
+ *   · **not silent when mail is paused** - with the master switch off this refuses
  *     and says so, rather than reporting a send that never left.
  */
 app.post('/api/mail/broadcast', async (c) => {
@@ -4340,7 +4340,7 @@ app.post('/api/mail/broadcast', async (c) => {
   const subject = String(str(body?.subject, 120) || '').trim().slice(0, 110) || 'A message from the office';
   const message = String(body?.message ?? '').replace(/\r/g, '').trim().slice(0, 1500);
   if (message.length < 5) {
-    return c.json({ error: 'bad_request', message: 'Write the message first — a subject alone is not a message.' }, 400);
+    return c.json({ error: 'bad_request', message: 'Write the message first - a subject alone is not a message.' }, 400);
   }
   const dept = String(str(body?.dept, 60) || '').trim();
   const settings = await getSettings(c.env.DB);
@@ -4383,7 +4383,7 @@ app.post('/api/mail/broadcast', async (c) => {
     if (r.status === 'sent') out.sent += 1; else out.failed += 1;
   }
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'notify', null, 'broadcast',
-    `Message to ${dept || 'everyone'}: ${subject.slice(0, 60)} — ${out.sent} sent, ${out.failed} failed`);
+    `Message to ${dept || 'everyone'}: ${subject.slice(0, 60)} - ${out.sent} sent, ${out.failed} failed`);
   return c.json({ ok: true, ...out, ...await receipt(c) });
 });
 
@@ -4393,7 +4393,7 @@ app.post('/api/mail/events/run', async (c) => {
   const me: User = c.get('user');
   const result = await runEventSweep(c.env, c.env.DB, { force: true });
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'notify', null, 'event_sweep',
-    `${result.security} security, ${result.sales} new-order, ${result.turn} hand-off mail(s) — ${result.failed} failed`);
+    `${result.security} security, ${result.sales} new-order, ${result.turn} hand-off mail(s) - ${result.failed} failed`);
   return c.json({ ok: true, ...result, ...await receipt(c) });
 });
 
@@ -4452,14 +4452,14 @@ app.post('/api/escalations/run', async (c) => {
 // Light poll target for the live-sync client (see revisionToken above).
 /**
  * Delta sync. A client sends the revision it is known to match plus the newest
- * activity id it has seen, and gets back only what moved — or a full snapshot
+ * activity id it has seen, and gets back only what moved - or a full snapshot
  * when the change cannot be described cheaply (`note: 'full'`). Clients that
  * omit `seq` get a full snapshot, so this is safe to call from anything.
  */
 /**
  * The receipt a mutation returns instead of the workspace.
  *
- * Mutations used to answer with a full snapshot — 78 KB at 60 orders — which
+ * Mutations used to answer with a full snapshot - 78 KB at 60 orders - which
  * made every edit cost more than the edit itself. The client now gets the new
  * revision plus the delta that describes the write, and merges it locally.
  */
@@ -4470,7 +4470,7 @@ async function receipt(c: any) {
   // not be up to a poll interval behind.
   //
   // Awaited, not `waitUntil`: a task queued there to wake a Durable Object is
-  // dropped before it runs in more than one runtime — the frame simply never
+  // dropped before it runs in more than one runtime - the frame simply never
   // leaves and this reads as "live sync does not work". Bounded to a quarter of
   // a second, so a sick object can only ever cost a save that much.
   let ctx: ExecutionContext | undefined;
@@ -4516,7 +4516,7 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     const heads = headsFrom(await deptRoster(db));
     // Only the rows belonging to the orders in this payload. `enrich` is a pure
     // function of (orders, their stages, their dispatches), so a change to one
-    // order needs nothing from the other hundred and forty-nine — and reading
+    // order needs nothing from the other hundred and forty-nine - and reading
     // them was the single most expensive thing a save did.
     const enriched = enrich(
       (results || []).map(scrubOrderDates),
@@ -4534,7 +4534,7 @@ async function expandDelta(c: any, changes: Record<string, any>) {
   if (changes.tags) out.tags = await listAllTags(db);
   if (changes.settings) {
     out.settings = settings;
-    // The matrix just moved, so the caller's own powers moved with it — without
+    // The matrix just moved, so the caller's own powers moved with it - without
     // this, an admin who ticked a box kept the old buttons until a reload.
     out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept);
   }
@@ -4565,7 +4565,7 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     out.alerts = myAlerts.map((a) => ({ ...a, unread: !a.read_at }));
     out.unreadAlerts = myAlerts.filter((a) => !a.read_at).length + outbox.filter((n) => n.sub === user.sub && !myReads.has(n.id)).length;
   }
-  // Only the activity rows this client has not seen — and only for the people
+  // Only the activity rows this client has not seen - and only for the people
   // allowed to read them, so the live sync cannot become a side door into the
   // audit trail the snapshot withholds.
   if (Array.isArray(changes.eventIds) && changes.eventIds.length && canSeeActivity(user)) {
@@ -4631,7 +4631,7 @@ app.get('/api/delta', async (c) => {
   const deletedUsers = delta.changes?.deletedUsers;
 
   // If a *different* client is asking, this call is itself the proof that a
-  // change is waiting for the others — nudge them rather than waiting for their
+  // change is waiting for the others - nudge them rather than waiting for their
   // next poll. Doing it here means every write path is covered by construction:
   // a mutation, a cron job and a second browser all end up in this route.
   if ((delta.note === 'delta' && expanded && Object.keys(expanded).length) || deleted?.length) {
@@ -4736,7 +4736,7 @@ app.post('/api/mail/test', async (c) => {
  *
  * "His mail did not come" is answered from data rather than from the code: this
  * says, for each account, whether today's mail was sent, is still going, or
- * failed and with which provider error — and says nothing at all for a person
+ * failed and with which provider error - and says nothing at all for a person
  * who was skipped because there was nothing to read.
  */
 app.get('/api/mail/today', async (c) => {
@@ -4850,7 +4850,7 @@ app.get('/api/digest/preview', async (c) => {
 
 /**
  * Try the failed sends again. Used after filling in a missing key or fixing a
- * phone number — the alert itself was never lost, only the delivery was.
+ * phone number - the alert itself was never lost, only the delivery was.
  */
 app.post('/api/notifications/retry', async (c) => {
   const denied = guard(c, 'settings');
@@ -4997,7 +4997,7 @@ app.post('/api/ai/chat', async (c) => {
   try {
     // A greeting is answered by the instant model, a real question by the primary.
     // Every attempt has a hard deadline of its own, so the worst case is about
-    // half a minute — the two minutes this used to take came from a 45-second
+    // half a minute - the two minutes this used to take came from a 45-second
     // attempt, a pause, and a second 45-second attempt after a question that had
     // already been answered badly once.
     // A model name that appears twice is one model: on a provider whose only fast
@@ -5049,7 +5049,7 @@ app.post('/api/ai/chat', async (c) => {
  * A few notice lines to choose from, from a theme the admin types.
  *
  * Suggestions only: this endpoint saves nothing. The picked line goes through
- * the ordinary notices save, which is validated like any other — so the model
+ * the ordinary notices save, which is validated like any other - so the model
  * can propose, but it cannot write to the team's mail on its own.
  */
 app.post('/api/ai/notices', async (c) => {
@@ -5060,7 +5060,7 @@ app.post('/api/ai/notices', async (c) => {
   // a 500 where the person deserves a sentence telling them what to type.
   const theme = String(str(body?.theme, 80) || '').trim();
   if (!theme) {
-    return c.json({ error: 'bad_request', message: 'Give a theme first — for example "lunch", "Diwali" or "safety".' }, 400);
+    return c.json({ error: 'bad_request', message: 'Give a theme first - for example "lunch", "Diwali" or "safety".' }, 400);
   }
   const settings = await getSettings(c.env.DB);
   const configured = aiReady(c.env);
@@ -5228,13 +5228,13 @@ app.post('/api/ai/act', async (c) => {
     const why = (err as Error)?.message || 'Action failed';
     await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'ai', null, 'act_failed', `${act}: ${why}`);
     // Every action throws "You cannot …" when the account lacks the power. That
-    // is a refusal, and a refusal is a 403 — a 400 sends whoever is debugging
+    // is a refusal, and a refusal is a 403 - a 400 sends whoever is debugging
     // looking for a malformed request that was never malformed.
     const refused = /^You cannot/i.test(why);
     return c.json({ ok: false, error: why }, refused ? 403 : 400);
   }
 
-  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'ai', null, 'act', `${act} ${desc ? '— ' + desc : ''}`);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'ai', null, 'act', `${act} ${desc ? '- ' + desc : ''}`);
   return c.json({ ok: true, ...(result.id ? { id: result.id } : {}), snapshot: await snapshot(c) });
 });
 // ---------------------------------------------------------------- sessions
@@ -5295,11 +5295,11 @@ app.post('/api/sessions/revoke-others', async (c) => {
  * Who has a tab open right now.
  *
  * The socket already broadcasts this to every tab, so this endpoint is not how
- * the panel normally updates — it is the answer for a screen that is open when
+ * the panel normally updates - it is the answer for a screen that is open when
  * the socket is not (a laptop that just woke, a proxy eating upgrades) and for
  * the Refresh button, which must not have to wait for a heartbeat to say
  * something true. A Durable Object that is asleep costs one wake; if it cannot
- * be reached, an empty list is honest — the sockets on every tab still are.
+ * be reached, an empty list is honest - the sockets on every tab still are.
  */
 app.get('/api/presence', async (c) => {
   if (!c.env.LIVE) return c.json({ here: [], live: false });
@@ -5316,7 +5316,7 @@ app.get('/api/presence', async (c) => {
 });
 
 // ---------------------------------------------------------------- activity
-/** A `YYYY-MM-DD` query value, or nothing — a half-typed date must not filter. */
+/** A `YYYY-MM-DD` query value, or nothing - a half-typed date must not filter. */
 function dayOrUndefined(v: string | undefined): string | undefined {
   const d = String(v || '').trim();
   return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : undefined;
@@ -5329,7 +5329,7 @@ app.get('/api/activity', async (c) => {
   }
   const limit = Math.min(500, Math.max(1, Number(c.req.query('limit')) || 200));
   // The audit trail is the first place anyone looks after a mistake, so it can
-  // be narrowed to one entity, one person, or a phrase — and paged backwards.
+  // be narrowed to one entity, one person, or a phrase - and paged backwards.
   const events = await listEvents(c.env.DB, {
     limit,
     entity: c.req.query('entity') || undefined,
@@ -5380,7 +5380,7 @@ app.get('/api/notifications', async (c) => {
   return c.json({
     alerts: alerts.map((a) => ({ ...a, unread: !a.read_at })),
     // An admin can see the whole outbox, but a message addressed to someone else
-    // is not "unread for me" — otherwise the bell would never go quiet.
+    // is not "unread for me" - otherwise the bell would never go quiet.
     outbox: outbox.map((n) => ({ ...n, unread: n.sub === me.sub && !readIds.has(n.id), mine: n.sub === me.sub })),
     unread: alerts.filter((a) => !a.read_at).length + outbox.filter((n) => n.sub === me.sub && !readIds.has(n.id)).length,
   });
@@ -5413,7 +5413,7 @@ app.delete('/api/notifications/:id', async (c) => {
   const removed = await dismissAlert(c.env.DB, me.sub, c.req.param('id'));
   // A receipt, like every other write: without it the browser has no revision to
   // fetch a delta against, so the only way to see the alert gone was to pull the
-  // entire workspace again — all the orders, all the dispatches — to drop a row.
+  // entire workspace again - all the orders, all the dispatches - to drop a row.
   return c.json({ ok: true, removed, ...await receipt(c) });
 });
 
@@ -5426,7 +5426,7 @@ const MAX_FILE = 10 * 1024 * 1024;
 // still accepted into D1 (in pieces when it needs them) rather than turned away;
 // past it the upload is refused, because D1 is a database and not a file server.
 const D1_FALLBACK_MAX = 5 * 1024 * 1024;
-// A row can hold about 2 MB, so anything past this is stored in pieces — see
+// A row can hold about 2 MB, so anything past this is stored in pieces - see
 // `attachment_chunks`. This is the threshold, not the ceiling: the ceiling is
 // MAX_FILE either way.
 const D1_FILE_LIMIT = 1024 * 1024;
@@ -5458,7 +5458,7 @@ async function nextDeptForOrder(db: D1Database, orderId: string): Promise<string
   if (!order) return null;
   const settings = await getSettings(db);
   // `order_id` is not decoration: enrich() keys every actual date by it, so a
-  // query without it produces an order that looks like nothing has been done —
+  // query without it produces an order that looks like nothing has been done -
   // every file then points at department one, whoever the order really waits on.
   const stageRows = await db.prepare('SELECT order_id, stage, actual_date, planned_date FROM order_stages WHERE order_id = ?').bind(orderId).all<any>();
   const enriched = enrich([scrubOrderDates(order)], stageRows.results as any[], [], settings, {}, todayISO())[0];
@@ -5472,7 +5472,7 @@ async function nextDeptForOrder(db: D1Database, orderId: string): Promise<string
  * `verified`, `details_pending` and `check_failed` are what the old two-step flow
  * wrote. Nothing writes them any more, but a workspace already full of files
  * still holds them, and every one of those files is simply waiting for the same
- * person — so they are read as that, not left on a badge nobody can clear.
+ * person - so they are read as that, not left on a badge nobody can clear.
  */
 const AWAITING_VERIFY = new Set(['uploaded', 'verified', 'details_pending', 'check_failed', 'rejected']);
 
@@ -5483,7 +5483,7 @@ const AWAITING_VERIFY = new Set(['uploaded', 'verified', 'details_pending', 'che
  * opposite fact, and the more useful one: the moment a step is ticked, the next
  * department can start, and the person it lands on should not have to find that
  * out by opening the dashboard. The alert goes to the person the next step is
- * assigned to, or else to that department — never to the person who just
+ * assigned to, or else to that department - never to the person who just
  * ticked it, and never to nobody.
  *
  * Deliberately quiet: one alert per person per order per step per day (the
@@ -5515,7 +5515,7 @@ async function handoffAlert(db: D1Database, orderId: string, by: User) {
       kind: 'handoff',
       stage: next.key,
       title: `${next.dept} is next: ${next.actual}`,
-      body: `${order.customer || orderId} · ${orderId} — ${who} finished the step before, so this one is live now.`,
+      body: `${order.customer || orderId} · ${orderId} - ${who} finished the step before, so this one is live now.`,
     });
   }
 }
@@ -5525,7 +5525,7 @@ async function handoffAlert(db: D1Database, orderId: string, by: User) {
  *
  * The rule lives on the server so the button and the endpoint can never
  * disagree: an Admin always may, and a member of the department the order is
- * waiting on may — nobody else gets a button that answers 403.
+ * waiting on may - nobody else gets a button that answers 403.
  */
 async function withReviewRights(db: D1Database, rows: any[], u: User, caps: Record<string, boolean>) {
   const seen = new Map<string, string | null>();
@@ -5555,11 +5555,11 @@ async function withReviewRights(db: D1Database, rows: any[], u: User, caps: Reco
  *
  * A drawing that a human has looked at and verified *is* the approval. Making
  * somebody then walk to the stage list and tick the same thing again is how a
- * step gets ticked a week late, or not at all — so verifying it here ticks it
+ * step gets ticked a week late, or not at all - so verifying it here ticks it
  * there, with the verifier's name on the row (`done_sub`/`done_name`) and in the
  * audit trail.
  *
- * Deliberately narrow. Only a drawing (PDF or CAD — not a PO, a photo or a
+ * Deliberately narrow. Only a drawing (PDF or CAD - not a PO, a photo or a
  * sheet) does this, only on an order, only on approve, and only when the stage
  * is not ticked already: a second drawing on the same order cannot re-approve
  * something that is already approved, and a file can never move a stage
@@ -5580,7 +5580,7 @@ async function tickDrawingApproval(db: D1Database, row: Attachment, u: User): Pr
   const today = todayISO();
   await setStage(db, row.order_id, 'apr', today, plan ? plan.apr : null, u.sub, u.name || u.email || '');
   await logEvent(db, { sub: u.sub, name: u.name }, 'order', row.order_id, 'stage_done',
-    `Drawing approval — ${today} · verified by ${u.name || u.email || 'a team member'}`);
+    `Drawing approval - ${today} · verified by ${u.name || u.email || 'a team member'}`);
   return 'apr';
 }
 
@@ -5655,8 +5655,8 @@ app.post('/api/attachments', async (c) => {
   const kind = String(form.get('kind') || '').slice(0, 24) || seen.kind;
 
   // Where the bytes go, in order of preference: a bound bucket, the private
-  // archive, then D1. The archive is the intended home — that is what keeps a
-  // 10 MB drawing from eating the workspace's 5 GB of database — and D1 is the
+  // archive, then D1. The archive is the intended home - that is what keeps a
+  // 10 MB drawing from eating the workspace's 5 GB of database - and D1 is the
   // stop-gap for the day the bridge is down, so a person with a drawing in hand
   // is not told to come back later.
   const folder = orderId ? `Orders/${orderId}` : `Customers/${customerId}`;
@@ -5687,7 +5687,7 @@ app.post('/api/attachments', async (c) => {
         {
           error: 'archive_unavailable',
           message: `The file archive is not answering (${sent.message}). This file is `
-            + `${(bytes.length / 1048576).toFixed(1)} MB — up to ${Math.round(D1_FALLBACK_MAX / 1048576)} MB can be kept locally, so try again in a minute.`,
+            + `${(bytes.length / 1048576).toFixed(1)} MB - up to ${Math.round(D1_FALLBACK_MAX / 1048576)} MB can be kept locally, so try again in a minute.`,
         },
         503,
       );
@@ -5708,7 +5708,7 @@ app.post('/api/attachments', async (c) => {
     }
     if (bytes.length > D1_FILE_LIMIT) {
       // Bigger than a row, but within what the stop-gap promises: pieces. The
-      // metadata row is written first so the id exists, then each piece — and if
+      // metadata row is written first so the id exists, then each piece - and if
       // a piece fails the row goes with it, because a file that cannot be
       // downloaded is worse than a refused upload.
       storage = 'd1-chunks';
@@ -5738,7 +5738,7 @@ app.post('/api/attachments', async (c) => {
       return c.json(
         {
           error: 'storage_failed',
-          message: 'That file could not be stored in the database — try a smaller file, or bind a storage bucket.',
+          message: 'That file could not be stored in the database - try a smaller file, or bind a storage bucket.',
         },
         507,
       );
@@ -5746,7 +5746,7 @@ app.post('/api/attachments', async (c) => {
   }
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'attachment', orderId || customerId, 'upload',
     `${filename} attached${orderId ? ' to ' + orderId : ''}`
-    + (storage === 'gdrive' ? ` — archived in Drive (${folder})` : ` — kept ${storage === 'd1' ? 'in the database' : 'locally'}${archiveNote ? ' (archive unavailable)' : ''}`));
+    + (storage === 'gdrive' ? ` - archived in Drive (${folder})` : ` - kept ${storage === 'd1' ? 'in the database' : 'locally'}${archiveNote ? ' (archive unavailable)' : ''}`));
   const rows = await listAttachments(c.env.DB, orderId ? { orderId } : { customerId });
   return c.json({
     ok: true,
@@ -5769,7 +5769,7 @@ app.get('/api/attachments/:id/file', async (c) => {
   const headers = new Headers();
   headers.set('Content-Type', row.mime || 'application/octet-stream');
   // `?view=1` opens it in the browser instead of saving it. A drawing is
-  // something people look at first and download second — and an inline PDF
+  // something people look at first and download second - and an inline PDF
   // prints correctly from the tab it opens in, which is how the shop actually
   // reads one.
   const inline = c.req.query('view') === '1';
@@ -5786,7 +5786,7 @@ app.get('/api/attachments/:id/file', async (c) => {
       return c.json(
         {
           error: 'archive_unavailable',
-          message: `The file archive is not answering (${got.message}). Try again in a moment — the file is safe.`,
+          message: `The file archive is not answering (${got.message}). Try again in a moment - the file is safe.`,
         },
         502,
       );
@@ -5862,17 +5862,17 @@ app.post('/api/attachments/:id/review', async (c) => {
     verdict === 'approved' ? 'file_approved' : 'file_rejected',
     verdict === 'approved'
       ? `${row.filename} verified by ${who}`
-      : `${row.filename} sent back by ${who}${note ? ' — ' + note : ''}`);
+      : `${row.filename} sent back by ${who}${note ? ' - ' + note : ''}`);
   // A file that was sent back has to reach the person who sent it. The reason
   // used to live only on the row in the order drawer, so the uploader found out
-  // by going back to look — or did not, and waited.
+  // by going back to look - or did not, and waited.
   if (verdict === 'rejected' && row.uploaded_by && row.uploaded_by !== u.sub) {
     await raiseAlert(c.env.DB, {
       sub: row.uploaded_by,
       orderId: row.order_id,
       kind: 'file_sent_back',
       title: `Sent back: ${row.filename}`,
-      body: `${who} sent it back${note ? ' — ' + note : ''}. Upload the right file on ${row.order_id || 'the order'}.`,
+      body: `${who} sent it back${note ? ' - ' + note : ''}. Upload the right file on ${row.order_id || 'the order'}.`,
     }).catch(() => {});
   }
   // Verifying a drawing is the approval; the stage follows it, once.
@@ -5897,7 +5897,7 @@ app.post('/api/attachments/:id/review', async (c) => {
  * shared machine. So the delete carries the person's own password, the same one
  * they sign in with.
  *
- * What it removes is the row — the file disappears from the order, the list and
+ * What it removes is the row - the file disappears from the order, the list and
  * the drawing check, and the audit keeps the name of who did it. What it must
  * never remove is the archived copy: Drive is the tamper-proof record of what
  * was actually received, and a file that a mistake deleted from the CRM is still
@@ -5928,7 +5928,7 @@ app.delete('/api/attachments/:id', async (c) => {
   await deleteAttachment(c.env.DB, row.id);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'attachment', row.order_id || row.customer_id, 'delete',
     `${row.filename} removed by ${u.name || u.email || 'a team member'}`
-    + (row.drive_file_id ? ` — kept in the Drive archive (${row.drive_file_id})` : row.storage === 'gdrive' ? ' — kept in the Drive archive' : ''));
+    + (row.drive_file_id ? ` - kept in the Drive archive (${row.drive_file_id})` : row.storage === 'gdrive' ? ' - kept in the Drive archive' : ''));
   const left = await listAttachments(c.env.DB, row.order_id ? { orderId: row.order_id } : { customerId: row.customer_id || '' });
   return c.json({
     ok: true,
@@ -6106,7 +6106,7 @@ app.delete('/api/orders/:id/notes/:noteId', async (c) => {
 /* ---------------------------------------------------------------- QC inspection
  *
  * Twelve fixed lines, one verdict each, on the order itself. The point is not to
- * replace the drawing check or the QC stage tick — it is that "QC done" used to
+ * replace the drawing check or the QC stage tick - it is that "QC done" used to
  * mean one click and nothing you could look at afterwards. A rejected part is
  * re-made and the line goes back to pass; the audit trail keeps the fact that it
  * moved, which is the whole history anybody needs.
@@ -6155,7 +6155,7 @@ app.put('/api/orders/:id/qc', async (c) => {
     if (!key || !/^[a-z0-9_]{1,40}$/i.test(key)) continue;
     if (!QC_RESULTS.includes(result)) continue;
     // A line the shop added itself carries its own words. They are kept as
-    // text and only as text — the key is still short and machine-safe, so a
+    // text and only as text - the key is still short and machine-safe, so a
     // sentence typed into the label can never become a stored item name.
     const label = str(it && it.label, 80);
     // The old third verdict, written down once so the column never holds two
@@ -6264,11 +6264,11 @@ app.post('/api/orders/bulk', async (c) => {
  * The sheet that leaves the building: edited, downloaded, linked, mailed.
  *
  * Four routes, each with the one power it needs:
- *   · reading the pencil marks and the send history — anyone who can see the
+ *   · reading the pencil marks and the send history - anyone who can see the
  *     document at all (`order`), because a list with a "sent" chip is useless if
  *     only the sender can see it;
- *   · writing them, and taking the file out — `send`;
- *   · changing a quantity or a rate from the paper — the writer's own power, so
+ *   · writing them, and taking the file out - `send`;
+ *   · changing a quantity or a rate from the paper - the writer's own power, so
  *     a person who may not book a dispatch cannot move its tonnage either.
  */
 const DOC_KIND_OK = new Set(['invoice', 'challan', 'order']);
@@ -6276,7 +6276,7 @@ const DOC_KIND_OK = new Set(['invoice', 'challan', 'order']);
 const docStoreKind = (kind: string) => (kind === 'order' ? 'order' : 'invoice');
 
 function docIdOf(kind: string, paramId: string): string {
-  // `challan` is the same record as `invoice` — the difference is whether the
+  // `challan` is the same record as `invoice` - the difference is whether the
   // order carries a rate, which is decided when the sheet is drawn, not by the
   // URL. Normalising here keeps a link that said "challan" working after the
   // rate is entered.
@@ -6346,14 +6346,14 @@ app.put('/api/docs/:kind/:id/edits', async (c) => {
 
   const touched: string[] = [];
   if (numbers.qty !== undefined) {
-    if (!caps.disp) return c.json({ error: 'forbidden', message: 'You cannot change a lorry\'s quantity — that is the dispatch power' }, 403);
+    if (!caps.disp) return c.json({ error: 'forbidden', message: 'You cannot change a lorry\'s quantity - that is the dispatch power' }, 403);
     if (!dispatch) return c.json({ error: 'bad_number', message: 'This document has no lorry to weigh' }, 400);
     await c.env.DB.prepare('UPDATE dispatches SET qty = ?, updated_at = ? WHERE id = ?')
       .bind(numbers.qty, nowISO(), dispatch.id).run();
     touched.push(`qty ${numbers.qty} MT`);
   }
   if (numbers.rate !== undefined || numbers.gst !== undefined) {
-    if (!caps.order) return c.json({ error: 'forbidden', message: 'You cannot change the rate — that is the order power' }, 403);
+    if (!caps.order) return c.json({ error: 'forbidden', message: 'You cannot change the rate - that is the order power' }, 403);
     if (!order) return c.json({ error: 'bad_number' }, 400);
     const rate = numbers.rate !== undefined ? numbers.rate : order.rate;
     const gst = numbers.gst !== undefined ? numbers.gst : order.gst;
@@ -6409,7 +6409,7 @@ app.get('/api/docs/:kind/:id/pdf', async (c) => {
  * The statement's own numbers, before they are drawn.
  *
  * The sheet on screen and the PDF a customer is mailed are the same model, built
- * once on the server — the money module already made that promise for invoices,
+ * once on the server - the money module already made that promise for invoices,
  * and a statement is the one document where a rupee of drift between the screen
  * and the paper would be argued about on the phone.
  */
@@ -6482,7 +6482,7 @@ app.post('/api/docs/:kind/:id/send', async (c) => {
   const body = await jsonBody(c).catch(() => ({} as Record<string, any>));
   const channel = body.channel === 'whatsapp' ? 'whatsapp' : 'email';
 
-  // One request may carry up to six sheets — an order's whole paper trail, or a
+  // One request may carry up to six sheets - an order's whole paper trail, or a
   // pack. More than that is a mail nobody opens, and a provider rejection.
   const asked: Array<{ kind: string; id: string }> = Array.isArray(body.docs) && body.docs.length
     ? body.docs.slice(0, 6).map((d: any) => ({ kind: String(d.kind || kind), id: String(d.id || id) }))
@@ -6521,7 +6521,7 @@ app.post('/api/docs/:kind/:id/send', async (c) => {
     // template. What this records is the hand-off, honestly named, plus the text
     // the person is about to send.
     const message = String(body.message || '').slice(0, 900)
-      || `Hello, ${primary.built.model.buyer.name}. Please find ${titles.join(' and ')} from ${company.name || 'ARS Solartech'} — ${link}`;
+      || `Hello, ${primary.built.model.buyer.name}. Please find ${titles.join(' and ')} from ${company.name || 'ARS Solartech'} - ${link}`;
     const phone = String(body.phone || primary.built.model.buyer.lines.join(' ')).replace(/[^0-9]/g, '');
     for (const d of docs) {
       await recordSend(c.env.DB, {
@@ -6592,7 +6592,7 @@ app.post('/api/docs/:kind/:id/send', async (c) => {
 
   for (const rowId of ids) await markSend(c.env.DB, rowId, result.ok ? 'sent' : 'failed', result.error || null);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'document', primary.id, result.ok ? 'send' : 'send_failed',
-    `${u.name || 'user'} ${result.ok ? 'mailed' : 'failed to mail'} ${titles.join(', ')} to ${to}${result.ok ? '' : ` — ${String(result.error || '').slice(0, 120)}`}`);
+    `${u.name || 'user'} ${result.ok ? 'mailed' : 'failed to mail'} ${titles.join(', ')} to ${to}${result.ok ? '' : ` - ${String(result.error || '').slice(0, 120)}`}`);
 
   if (!result.ok) {
     return c.json({ ok: false, error: 'mail_failed', message: result.error || 'The mail provider refused it', link, ...await receipt(c) }, 502);
@@ -6606,7 +6606,7 @@ app.get('/api/docs/sends', async (c) => {
   if (denied && !(c.get('caps') as any)?.send) return denied;
   // One small read for the whole session: the last send of every document (the
   // chip on a list, the line above a sheet) and the pencil marks on every sheet.
-  // Both are tiny — a row per edited document, a row per send — and both make
+  // Both are tiny - a row per edited document, a row per send - and both make
   // opening a document instant instead of a round trip that repaints the paper
   // under the reader.
   const { results } = await c.env.DB
@@ -6626,7 +6626,7 @@ app.get('/api/docs/sends', async (c) => {
  * The link the customer opens.
  *
  * No session, no snapshot, no redirect: a token in, a PDF out. It is the only
- * public route in the app, so it is deliberately the narrowest one — a bad or
+ * public route in the app, so it is deliberately the narrowest one - a bad or
  * expired token is a 404 with no detail, and the response can never be cached by
  * anything between here and the customer.
  */
@@ -6776,7 +6776,7 @@ async function runAdminReport(env: Env, db: D1Database, opts: { force?: boolean 
 
   const payload = buildAdminReport(settings, facts, today);
   // The admin runs the workspace; the owner runs the company. This is a report
-  // about the workspace — logins, refused mail, gaps in the data — so it goes to
+  // about the workspace - logins, refused mail, gaps in the data - so it goes to
   // the admin. The owner is a fallback only when there is no separate admin
   // account, because silence in that case would be worse than the wrong desk.
   const adminIds = systemRecipients(users, { muted: settings.notify.mailMute || [] });
@@ -6812,7 +6812,7 @@ export default {
    *
    * It runs often rather than once a day for two reasons. The workspace chooses
    * its own timezone and its own minute, and a fixed cron cannot be correct for
-   * every timezone — an hourly grid on UTC lands on :30 in India, so a 09:00
+   * every timezone - an hourly grid on UTC lands on :30 in India, so a 09:00
    * setting used to arrive at 09:30. Five minutes puts every whole minute in
    * reach. And urgent alerts are checked on the same tick, so a stage that goes
    * late is mailed within minutes instead of up to an hour later.

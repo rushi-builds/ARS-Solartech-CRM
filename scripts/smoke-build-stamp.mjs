@@ -3,7 +3,7 @@
  *
  * That sentence has two causes that look identical from the outside: the tab is
  * still running the old file, or the deploy did not carry the new one. So the
- * build now names itself — a fingerprint in the HTML, a /version.json with the
+ * build now names itself - a fingerprint in the HTML, a /version.json with the
  * commit behind it, and the fingerprint on screen in Settings and on the sign-in
  * footer. This guards that the three agree, because a build that misreports
  * itself is worse than no build id at all.
@@ -48,7 +48,7 @@ function boot(markup) {
   window.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: 'unauthorized' }) });
   // The app opens its live socket on boot. Left real, this reached for
   // wss://crm.test and the outcome depended on how fast the runner's DNS gave
-  // up — a check about build stamps that failed for a reason with nothing to do
+  // up - a check about build stamps that failed for a reason with nothing to do
   // with stamps. There is no server here to talk to.
   window.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} };
   window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
@@ -70,7 +70,7 @@ const stamp = window.document.querySelector('[data-build-stamp]')?.textContent |
 ok(stamp.includes(version.sha), 'the sign-in footer is filled in', stamp);
 
 // A deploy that changed no asset keeps the same fingerprint. Without this
-// fallback the badge would go blank in an older build — and a build that cannot
+// fallback the badge would go blank in an older build - and a build that cannot
 // say what it is, is the state this whole file exists to prevent.
 console.log('a page without the commit stamp still names itself');
 const legacy = boot(html.replace(/<body[^>]*>/, '<body>'));

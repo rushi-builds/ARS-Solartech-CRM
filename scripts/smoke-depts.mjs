@@ -3,7 +3,7 @@
  * Eight departments, and they mean something.
  *
  * The dropdown used to offer ten names, three of which were not departments at
- * all — "Super Admin" is a permission, "Production Planning" is the planning half
+ * all - "Super Admin" is a permission, "Production Planning" is the planning half
  * of Production, and "Stores" was Purchase with a different spelling. Renaming
  * them is only safe if the old spellings keep working, because accounts and
  * orders already carry them; that is what `foldDept` is for.
@@ -106,7 +106,7 @@ ok(plannerCaps.ps === true && plannerCaps.pf === true, 'Production Planning is P
 // Overrides come from the role, not the department: the old planning map listed
 // `ovr`, but an Editor never got it from there (the stage branch is the only one
 // that consults the department map). Renaming must not invent a power, so this
-// stays false — and a custom role in Production still inherits the map.
+// stays false - and a custom role in Production still inherits the map.
 ok(plannerCaps.ovr === false, 'and no power it never actually had');
 
 console.log('\na department typed on the form lands on the current name');
@@ -140,7 +140,7 @@ await putSettings({ access: untick, accessVersion: 2 });
 const reload1 = (await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: oc } })).json()).settings;
 ok(!(reload1.access.editor || []).includes('order'), 'a reload reads back the unticked matrix, not the default');
 ok(reload1.accessVersion === 2, 'and the stored matrix stays on the current rules', String(reload1.accessVersion));
-// A save carrying the current version keeps the untick — that is the reload case
+// A save carrying the current version keeps the untick - that is the reload case
 // above. A save from an *older* tab (no version) is upgraded instead, because its
 // matrix was written before the tick governed order: revoking on that evidence
 // would take order entry away from every Sales editor at once. The trade-off is

@@ -4,13 +4,13 @@
  *
  * Settings is a page of `<details>` drawers and every save repaints the page, so
  * the drawer you were using closed under your hand. The line was saved, the
- * count went up, and the thing in front of you vanished — which is
+ * count went up, and the thing in front of you vanished - which is
  * indistinguishable from a button that does nothing. That is how it was
  * reported: "clickable nahi hai".
  *
  * The second half is the day picker. The pills existed only on a row that had
  * already been saved, so choosing the days of a *new* line had no control at
- * all: every line arrived on Mon–Sat and was edited afterwards. The pills are
+ * all: every line arrived on Mon-Sat and was edited afterwards. The pills are
  * now part of writing the line, and they cost no request.
  *
  * Both are checked here by clicking, not by looking for strings: a test that
@@ -113,7 +113,7 @@ console.log('\nthe notices card: a line, its days, and a card that stays open');
   ok(picks.length === 7, 'seven day pills sit beside the box, before anything is saved',
     String(picks.length));
   ok(picks.filter((p) => p.classList.contains('on')).length === 6,
-    'Mon–Sat on, Sunday off, which is what a new line used to get without asking');
+    'Mon-Sat on, Sunday off, which is what a new line used to get without asking');
 
   // Typed first, then a day: the sentence must survive the repaint the day
   // costs, and it must still be there when the line is added.
@@ -140,7 +140,7 @@ console.log('\nthe notices card: a line, its days, and a card that stays open');
   ok(JSON.stringify(made?.days) === '[0,1,2,3,4,5,6]',
     'on the days that were picked, not the default', JSON.stringify(made?.days));
   ok(drawer('notices')?.open === true,
-    'and the drawer is STILL OPEN — the bug this file exists for');
+    'and the drawer is STILL OPEN - the bug this file exists for');
   const row = d.querySelector('.mail-notice');
   ok(!!row && /Team lunch on Friday/.test(row.textContent || ''), 'the saved line is on the card');
   ok([...row.querySelectorAll('.day-pill.on')].length === 7, 'with all seven days lit on it');
@@ -190,7 +190,7 @@ for (const [key, button] of [['addresses', 'save-routes'], ['broadcast', 'mail-b
   const css = readFileSync('public/styles.css', 'utf8');
   ok(/class="rep-doc" href="#\/report\//.test(app), 'each document is a row that opens its sheet');
   ok(/\.rep-doc \{[^}]*grid-template-columns: auto minmax\(0, 1fr\) auto auto/.test(css),
-    'laid out as icon, title, count, arrow — in that order');
+    'laid out as icon, title, count, arrow - in that order');
   ok(/\.rep-block \{/.test(css) && /class="rep-block/.test(app),
     'inside a block that names what the list is for');
   ok(!/\.rep-tile\b/.test(css) && !/rep-tile/.test(app), 'and the old tile grid is not left behind');

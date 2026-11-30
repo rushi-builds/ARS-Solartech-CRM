@@ -1,5 +1,5 @@
 /**
- * A database from an older release repairs itself — and a current one costs one row.
+ * A database from an older release repairs itself - and a current one costs one row.
  *
  * Two real failures live here.
  *
@@ -16,7 +16,7 @@
  *
  * 2. The same fast path also demanded `revision.n > 0`. A database whose counter
  *    was legitimately zero failed that test on *every* request, so every request
- *    ran the whole repair — 30 CREATEs, 45 ALTERs, 45 triggers, each scanning
+ *    ran the whole repair - 30 CREATEs, 45 ALTERs, 45 triggers, each scanning
  *    sqlite_master. That is a silent five-thousand-row request, forever, and the
  *    shape of a runaway rows-read bill.
  *
@@ -24,7 +24,7 @@
  * version and the newest audit id, and the repair writes the version only after
  * the statements have actually run.
  *
- * The fake here is deliberately dumb — it records what it was asked to run. That
+ * The fake here is deliberately dumb - it records what it was asked to run. That
  * is exactly what these assertions are about: which statements reach the
  * database, which do not, and how many rows the caller has to pay for.
  */
@@ -47,7 +47,7 @@ const { ensureSchema, schemaIsCurrent, SCHEMA_VERSION, ALTERS, DDL } = mod;
  * A D1 stand-in.
  *
  * `version === null` means the counter row has neither `schema_version` nor
- * `events_seq` — which is every workspace deployed before this change, and the
+ * `events_seq` - which is every workspace deployed before this change, and the
  * exact state that used to be indistinguishable from "up to date". Reading those
  * columns throws, which is how the repair path is entered.
  */
@@ -111,7 +111,7 @@ function fakeD1(opts = {}) {
 
 /**
  * Every table and column this release expects, read from the statements that
- * create them — so a column added tomorrow cannot make this test lie.
+ * create them - so a column added tomorrow cannot make this test lie.
  *
  * `ALTERS` holds the tables added after the first release, not only `ALTER`
  * statements, which is why both lists are parsed.
@@ -162,7 +162,7 @@ console.log('the gate itself');
 ok(schemaIsCurrent(null) === false, 'no row is not "up to date"');
 ok(schemaIsCurrent({ schema_version: SCHEMA_VERSION }) === true, 'the current version is up to date');
 ok(schemaIsCurrent({ schema_version: SCHEMA_VERSION - 1 }) === false,
-  'one version behind is not up to date — this is the bug');
+  'one version behind is not up to date - this is the bug');
 ok(schemaIsCurrent({ schema_version: null }) === false, 'a missing version is not up to date');
 ok(schemaIsCurrent({ n: 0, events_seq: 0, schema_version: SCHEMA_VERSION }) === true,
   'a quiet database (counter zero) is up to date, not rebuilt on every request');

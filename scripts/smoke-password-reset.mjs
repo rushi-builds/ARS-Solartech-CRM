@@ -1,5 +1,5 @@
 /**
- * "Forgot your password?" — the whole route out of the sign-in screen.
+ * "Forgot your password?" - the whole route out of the sign-in screen.
  *
  * There was no way back into an account without an admin: the message under the
  * form said "ask them to reset it", and that was the entire policy. This drives

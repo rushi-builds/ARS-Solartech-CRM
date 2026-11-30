@@ -2,7 +2,7 @@
  * Proves the screen does not move under the person's hands during a refresh.
  *
  * This exists because render() is called by the poll, by every optimistic write
- * and by every mutation — roughly every 20 seconds on an idle tab. Each call
+ * and by every mutation - roughly every 20 seconds on an idle tab. Each call
  * tore down #view and re-added the `.enter` class, which replays a staggered
  * `rise` animation on the top four children: the whole screen shifted up 9px,
  * faded in, and the content moved after the pointer had already decided where
@@ -13,8 +13,8 @@
  * render, so a refresh deleted the node holding the cursor, dropped the text
  * being typed, and reset the slide-in transform.
  *
- * Both are now tied to a deliberate change — navigating, or opening a different
- * order — instead of to a data refresh. These checks dispatch the real calls and
+ * Both are now tied to a deliberate change - navigating, or opening a different
+ * order - instead of to a data refresh. These checks dispatch the real calls and
  * watch the real DOM.
  */
 import { readFileSync } from 'node:fs';
@@ -81,10 +81,10 @@ async function main() {
   console.log('background refresh does not move the screen');
   const view = d.querySelector('#view');
   // A marker node: if #view is rebuilt, this node disappears. That is the exact
-  // symptom — the screen you were looking at is replaced under you.
+  // symptom - the screen you were looking at is replaced under you.
   view.classList.remove('enter');           // start from the settled state
 
-  // A node the view's own markup will never contain — appended AFTER the
+  // A node the view's own markup will never contain - appended AFTER the
   // baseline is captured. If render() writes innerHTML unconditionally, this
   // disappears; if it recognises the markup as unchanged, it survives. That is
   // the difference between "nothing happened" and "the screen was replaced with

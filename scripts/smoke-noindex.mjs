@@ -27,7 +27,7 @@ const CONFIG = join(state, 'wrangler.index.jsonc');
 const WRANGLER = join(process.cwd(), 'node_modules/wrangler/bin/wrangler.js');
 const env = { ...process.env, WRANGLER_SEND_METRICS: 'false' };
 
-// Production config, verbatim — comments stripped the way wrangler does.
+// Production config, verbatim - comments stripped the way wrangler does.
 function readCfg(file) {
   const raw = readFileSync(file, 'utf8')
     .replace(/^\s*\/\/.*$/gm, '')

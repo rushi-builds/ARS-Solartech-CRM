@@ -5,7 +5,7 @@
  * `boot()` used to render the sessionStorage snapshot and stop for five minutes.
  * Pressing reload therefore showed exactly what the tab already knew: a
  * permission taken away a minute ago still worked, a tick an admin had just
- * changed still looked untouched — "save hua, phir bhi wapas aa gaya".
+ * changed still looked untouched - "save hua, phir bhi wapas aa gaya".
  *
  * The cache still paints first, so a reload looks instant; what changed is that
  * a delta always follows it. This test seeds a *fresh* cache (zero seconds old)
