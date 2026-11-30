@@ -189,6 +189,7 @@ import {
   type User,
 } from './db';
 import { inspectFile } from './files';
+import { csvOf, zipStore } from './backup';
 import {
   DOC_FIELD_LABELS, DOC_NUMBERS, buildInvoice, buildOrderDoc, coverHtml, createShare,
   deliverMail, fileFor, getEdits, lastSends, listSends, markSend, readShare, recordSend,
@@ -4166,6 +4167,108 @@ function salesOrderLine(o: any): string {
   return bits.filter(Boolean).join(' · ');
 }
 
+// ---------------------------------------------------------------- backup
+/**
+ * Every table, as one file, for the person responsible for the workspace.
+ *
+ * The passwords never travel (a hash in a file somebody mails is a permanent
+ * offline target, and a restore gives accounts a new password anyway), and
+ * neither do the uploaded photographs and drawings — those are bytes measured in
+ * megabytes each, they already live in the Drive folder, and the manifest below
+ * names every one of them so nothing is invisible.
+ */
+const BACKUP_TABLES = [
+  'users', 'settings', 'stakeholders', 'customers', 'orders', 'order_stages',
+  'dispatches', 'dept_people', 'access_requests', 'events', 'qc_checks',
+  'notifications', 'order_notes', 'order_tags', 'attachments', 'saved_views',
+  'alerts', 'mail_log', 'dispatch_logs', 'notice_used', 'doc_edits', 'doc_sends',
+  'doc_links', 'user_likes', 'notification_reads',
+];
+// Columns that must not leave the server, per table. `photo` is a data URL the
+// profile card draws — a megabyte of base64 that no restore needs.
+const BACKUP_HIDDEN: Record<string, string[]> = {
+  users: ['pass_hash', 'photo'],
+  notifications: ['html'],
+};
+
+app.get('/api/backup', async (c) => {
+  const u: User = c.get('user');
+  // The same people who may read the activity log: a backup is the whole
+  // workspace, including who did what, so it belongs to the owner and admins.
+  if (!canSeeActivity(u)) {
+    return c.json({ error: 'forbidden', message: 'A backup is the whole workspace: only the owner and admins can take one.' }, 403);
+  }
+  const db = c.env.DB;
+  const data: Record<string, Array<Record<string, unknown>>> = {};
+  for (const table of BACKUP_TABLES) {
+    let res: any;
+    try {
+      res = await db.prepare(`SELECT * FROM ${table}`).all();
+    } catch {
+      // A workspace from before a table existed is a real thing; a missing table
+      // must not cost the whole backup. It is reported in the README instead.
+      continue;
+    }
+    const hidden = BACKUP_HIDDEN[table] || [];
+    data[table] = ((res.results || []) as Array<Record<string, unknown>>).map((row) => {
+      const copy: Record<string, unknown> = { ...row };
+      for (const k of hidden) delete copy[k];
+      return copy;
+    });
+  }
+
+  const stamp = todayISO();
+  const json = JSON.stringify({
+    app: 'ARS Solartech CRM',
+    taken_at: nowISO(),
+    taken_by: { sub: u.sub, name: u.name, email: u.email },
+    tables: data,
+  }, null, 2);
+
+  const readme = [
+    `ARS Solartech CRM backup — ${stamp}`,
+    `Taken by ${u.name || u.email || u.sub}`,
+    '',
+    'data.json holds every row of every table, keyed by table name.',
+    'orders.csv, customers.csv, dispatches.csv, activity.csv and users.csv are the',
+    'same rows in a form Excel and Sheets open directly.',
+    '',
+    'Not included, deliberately:',
+    '  · passwords (accounts are given a new one when restored)',
+    '  · uploaded drawings, PDFs and photographs — the attachment list in',
+    '    data.json names each file, its order and its customer; the bytes are in',
+    '    the Drive folder or in the app itself',
+    '',
+    'Counts:',
+    ...BACKUP_TABLES.filter((t) => data[t]).map((t) => `  ${t}: ${data[t].length}`),
+  ].join('\r\n');
+
+  const enc = new TextEncoder();
+  const text = (s2: string) => enc.encode(s2);
+  const files: Array<{ name: string; body: Uint8Array }> = [
+    { name: 'README.txt', body: text(readme) },
+    { name: 'data.json', body: text(json) },
+  ];
+  for (const table of ['orders', 'customers', 'dispatches', 'events', 'users']) {
+    if (!data[table]) continue;
+    const name = table === 'events' ? 'activity.csv' : `${table}.csv`;
+    files.push({ name, body: text(csvOf(data[table])) });
+  }
+
+  await logEvent(db, { sub: u.sub, name: u.name }, 'workspace', null, 'backup',
+    `${u.name || 'user'} downloaded a full backup (${Object.values(data).reduce((n, r) => n + r.length, 0)} rows)`);
+
+  const zip = zipStore(files);
+  return new Response(zip as unknown as BodyInit, {
+    headers: {
+      'content-type': 'application/zip',
+      'content-disposition': `attachment; filename="ars-backup-${stamp}.zip"`,
+      'cache-control': 'private, no-store',
+      'x-robots-tag': 'noindex, nofollow, noarchive',
+    },
+  });
+});
+
 /**
  * Who hears that an order arrived.
  *
@@ -5106,8 +5209,13 @@ app.post('/api/ai/act', async (c) => {
   try {
     result = await run();
   } catch (err) {
-    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'ai', null, 'act_failed', `${act}: ${(err as Error)?.message || err}`);
-    return c.json({ ok: false, error: (err as Error)?.message || 'Action failed' }, 400);
+    const why = (err as Error)?.message || 'Action failed';
+    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'ai', null, 'act_failed', `${act}: ${why}`);
+    // Every action throws "You cannot …" when the account lacks the power. That
+    // is a refusal, and a refusal is a 403 — a 400 sends whoever is debugging
+    // looking for a malformed request that was never malformed.
+    const refused = /^You cannot/i.test(why);
+    return c.json({ ok: false, error: why }, refused ? 403 : 400);
   }
 
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'ai', null, 'act', `${act} ${desc ? '— ' + desc : ''}`);
@@ -5483,6 +5591,13 @@ app.get('/api/attachments', async (c) => {
  * because JSON/base64 would inflate every PDF by a third.
  */
 app.post('/api/attachments', async (c) => {
+  // Attaching a drawing, a PO or a photo is writing into the order book (and
+  // into the company's storage). It was open to every signed-in account, so a
+  // read-only Viewer could put a file on any order or customer; the buttons
+  // were merely hidden. QC photos and design drawings are both uploads, so the
+  // rule is the same one notes and tags use.
+  const denied = guardWrite(c);
+  if (denied) return denied;
   const u: User = c.get('user');
   const caps = c.get('caps') as Record<string, boolean>;
   const form = await c.req.formData().catch(() => null);

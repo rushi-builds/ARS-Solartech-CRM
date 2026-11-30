@@ -3251,13 +3251,13 @@ function openDrawer(id, silent) {
         <div class="lead"><span class="head-ico grey">${icon('file')}</span>
           <div><p class="h-eyebrow">Documents</p><h3>Files</h3>
             <small class="sub-line">Drawings, PDFs, photos or sheets — attach and it is on the order; the next team verifies it</small></div></div>
-        <div class="inline">
+        ${writable ? `<div class="inline">
         <label class="btn ghost small" style="cursor:pointer" title="Drawings, PDFs, photos, sheets or a zip">
           + Attach
           <input type="file" data-file-input="${esc(o.id)}" hidden
             accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.heic,.dwg,.dxf,.stp,.step,.igs,.iges,.xlsx,.xls,.csv,.ods,.docx,.doc,.odt,.txt,.rtf,.zip,.rar,.7z" />
         </label>
-        </div>
+        </div>` : ''}
       </div>
       <div data-files="${esc(o.id)}">${attachmentsHtml(o.id)}</div>
     </div>
@@ -6771,10 +6771,11 @@ function viewSettings() {
       ${canPower ? `<div class="card">
         <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('box')}</span><div><p class="h-eyebrow">Data</p><h3>Backup &amp; import</h3></div></div><span class="badge grey">admin only</span></div>
         <div class="inline">
-          <button class="btn small" data-act="export">Export orders CSV</button>
+          <a class="btn small" href="/api/backup" download>Download full backup</a>
+          <button class="btn ghost small" data-act="export">Export orders CSV</button>
           <button class="btn ghost small" data-act="import" ${cap('order') ? '' : 'disabled'}>Import orders</button>
         </div>
-        <p class="sub-line" style="margin-top:10px">Export before a bulk import — imports always create new orders. Both write across the whole workspace, so they belong to an admin rather than to whoever may edit the plan.</p>
+        <p class="sub-line" style="margin-top:10px">The backup is every table in the workspace as a zip — the order book, the notes, the invoices and who did what — with an Excel copy of each list. Passwords and photographs stay on the server. Export before a bulk import: imports always create new orders.</p>
       </div>` : ''}
   </div>
   ${canAccess ? '' : `<div class="note" style="margin-top:14px">
