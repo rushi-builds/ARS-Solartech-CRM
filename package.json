@@ -73,6 +73,8 @@
     "smoke:coherence": "node scripts/smoke-coherence.mjs",
     "smoke:backup": "node scripts/smoke-backup.mjs",
     "smoke:viewer-writes": "node scripts/smoke-viewer-writes.mjs",
+    "smoke:statement": "node scripts/smoke-statement.mjs",
+    "smoke:weight": "node scripts/smoke-weight.mjs",
     "smoke:settings-cards": "node scripts/smoke-settings-cards.mjs"
   },
   "dependencies": {
