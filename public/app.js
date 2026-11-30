@@ -8494,15 +8494,17 @@ function repFoot(meta) {
 function repFrame(meta, sections, tail, opts = {}) {
   return `<div class="rep${opts.editing ? ' editing' : ''}">
     <div class="rep-bar no-print">
-      <a class="btn ghost small" href="#/reports">← All reports</a>
-      <span class="hint">${opts.pdf
-        ? esc('A4 · this is the same file the customer is mailed, edits and all')
-        : esc('choose “Save as PDF” in the print dialog to keep a copy')}</span>
+      <a class="rep-back" href="#/reports" title="Every report in one place">
+        ${icon('chevron')}<span>Back</span>
+      </a>
+      <div class="rep-bar-mid">${opts.mid || ''}</div>
       <span class="rep-bar-actions">
         ${opts.bar || ''}
         ${opts.pdf
-          ? `<button class="btn primary small" data-act="doc-download" data-kind="${esc(opts.pdf.kind)}" data-id="${esc(opts.pdf.id)}">${icon('download')}<span>Download PDF</span></button>`
-          : `<button class="btn primary small" data-act="report-print">${icon('download')}<span>Download PDF</span></button>`}
+          ? `<button class="btn primary small" data-act="doc-download" data-kind="${esc(opts.pdf.kind)}" data-id="${esc(opts.pdf.id)}"
+               title="A4 · the same file the customer is mailed, edits and all">${icon('download')}<span>Download PDF</span></button>`
+          : `<button class="btn primary small" data-act="report-print"
+               title="Choose “Save as PDF” in the print dialog to keep a copy">${icon('download')}<span>Download PDF</span></button>`}
       </span>
     </div>
     ${opts.sent || ''}
@@ -8542,7 +8544,7 @@ function viewReportOrder(id) {
     sub: `${o.customer || 'Customer'} · ${o.project || 'order file'}`,
     code: 'ORD',
     docNo: `ARS/ORD/${o.id}`,
-    bar: repOrderSwitch(o.id) + docBar('order', o.id),
+    bar: docBar('order', o.id),
     meta: [
       ['As on', esc(repDate(S.d && S.d.today))],
       ['Order', esc(o.id)],
@@ -8641,6 +8643,7 @@ function viewReportOrder(id) {
   ];
   return repFrame(meta, sections, repSign(), {
     bar: meta.bar,
+    mid: repOrderSwitch(o.id),
     sent: docSentLine('order', o.id),
     editing,
     pdf: { kind: 'order', id: o.id },
@@ -8774,26 +8777,23 @@ function viewReports() {
     qc: `${sheets} sheet${sheets === 1 ? '' : 's'} filled`,
   };
   /**
-   * One tile per document, and the full report is the wide one.
+   * A document row, not a tile.
    *
-   * The count used to be a line of 10px grey text under a two-line description,
-   * where it read as a caption nobody asked for; it is the thing the office
-   * checks before printing ("is this month on it?"), so it sits in a pill beside
-   * the arrow. The arrow is a 26px target rather than a 15px glyph floating in
-   * the corner of a card that is a link anyway.
+   * Five boxes of equal weight made the page look like a menu of five things
+   * when it is really two questions: the whole book, or one project. As rows
+   * they read as a list you scan, the counts line up in one column, and the
+   * page stops filling the screen.
    */
-  const tile = (kind) => {
+  const doc = (kind) => {
     const meta = REPORTS[kind];
-    return `<a class="rep-tile${kind === 'full' ? ' is-hero' : ''}" href="#/report/${kind}">
-      <span class="rep-tile-ico">${icon(meta.icon)}</span>
-      <span class="rep-tile-main">
+    return `<a class="rep-doc" href="#/report/${kind}">
+      <span class="rep-doc-ico">${icon(meta.icon)}</span>
+      <span class="rep-doc-main">
         <b>${esc(meta.title)}</b>
         <span>${esc(meta.sub)}</span>
       </span>
-      <span class="rep-tile-foot">
-        <span class="rep-count">${esc(count[kind])}</span>
-        <span class="rep-go" aria-hidden="true">${icon('chevron')}</span>
-      </span>
+      <span class="rep-doc-count">${esc(count[kind])}</span>
+      <span class="rep-go" aria-hidden="true">${icon('chevron')}</span>
     </a>`;
   };
   return `<div class="rep-hub">
@@ -8805,24 +8805,31 @@ function viewReports() {
         </div>
         <span class="hint">One report, one A4 sheet — each section starts on its own page</span>
       </div>
-      <div class="rep-tiles">
-        ${tile('full')}${tile('orders')}${tile('dispatch')}${tile('invoices')}${tile('qc')}
-      </div>
-      <div class="rep-pick no-print">
-        <div class="rep-pick-head">
-          <div class="rep-pick-lead">
+
+      <section class="rep-block">
+        <div class="rep-block-head">
+          <div>
+            <b>The whole book</b>
+            <p class="sub-line">Every register, everything on it — not a page of it.</p>
+          </div>
+        </div>
+        <div class="rep-docs">${doc('full')}${doc('orders')}${doc('dispatch')}${doc('invoices')}${doc('qc')}</div>
+      </section>
+
+      <section class="rep-block no-print">
+        <div class="rep-block-head">
+          <div>
             <b>One project</b>
-            <p class="sub-line">Every order is a project for a customer. Pick one to open its own file —
-              the particulars, the stage plan against what actually happened, the lorries and the inspection.</p>
+            <p class="sub-line">Every order is a project for a customer. Pick one and its own file opens.</p>
           </div>
           <input data-rep-search value="${esc(S.repPick || '')}" autocomplete="off"
                  placeholder="Search a project, a customer or an order number" aria-label="Find a project" />
         </div>
         <div class="rep-pick-list" id="repPickList">${repPickRows()}</div>
-      </div>
-      <p class="rep-hint-line">A project's own file is the same sheet as <b>Report</b> in the order's
-        drawer — the picker above is just the shorter way to it. Every sheet carries the ARS lockup,
-        a document number and the minute it was made, so two copies can be told apart.</p>
+      </section>
+
+      <p class="rep-hint-line">Every sheet carries the ARS lockup, a document number and the
+        minute it was made, so two copies can be told apart.</p>
     </div>
   </div>`;
 }

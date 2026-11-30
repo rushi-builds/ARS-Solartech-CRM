@@ -184,16 +184,16 @@ for (const [key, button] of [['addresses', 'save-routes'], ['broadcast', 'mail-b
   ok(window.eval('S.doors.notices') === true, 'and the state is not lost on the way');
 }
 
-// The reports hub: five documents that fill the grid instead of orphaning one.
+// The reports hub: two lists rather than five boxes that had to be balanced.
 {
   const app = readFileSync('public/app.js', 'utf8');
   const css = readFileSync('public/styles.css', 'utf8');
-  ok(/kind === 'full' \? ' is-hero' : ''/.test(app), 'the full report is the wide tile');
-  ok(/\.rep-tile\.is-hero \{ grid-column: span 2; \}/.test(css), 'it takes two columns');
-  ok(/\.rep-tiles \{ display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/.test(css),
-    'in a three-column grid, so five tiles fill two rows exactly');
-  ok(/\.rep-count \{/.test(css) && /rep-tile-foot/.test(app),
-    'each tile carries its count in a pill beside its arrow');
+  ok(/class="rep-doc" href="#\/report\//.test(app), 'each document is a row that opens its sheet');
+  ok(/\.rep-doc \{[^}]*grid-template-columns: auto minmax\(0, 1fr\) auto auto/.test(css),
+    'laid out as icon, title, count, arrow — in that order');
+  ok(/\.rep-block \{/.test(css) && /class="rep-block/.test(app),
+    'inside a block that names what the list is for');
+  ok(!/\.rep-tile\b/.test(css) && !/rep-tile/.test(app), 'and the old tile grid is not left behind');
 }
 
 if (fail.length) {
