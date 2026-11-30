@@ -249,7 +249,7 @@ console.log('\nthe verdict is one click away, and it travels with the entry');
 console.log('\n@ in a note finds the team, not one guessed name');
 {
   window.eval(`S.open = null; const h = document.querySelector('#drawer'); h.__html = null; h.innerHTML = '';`);
-  render({ notes: true });
+  render({ notes: true, canDelete: true });
   const drawer = window.document.querySelector('#drawer');
   window.eval(`S.d.users = [
     { sub: 'u1', name: 'Ravi Sharma', dept: 'Sales', role: 'owner', active: 1 },
@@ -344,6 +344,23 @@ console.log('\nthe verdict is stored, not just drawn');
     'and the Worker accepts exactly three words, nothing free-typed');
   ok(/verdict,/.test(worker) && /kind: body\.kind === 'update'/.test(worker),
     'while a note without one stays a note');
+}
+
+console.log('\na read-only account gets the conversation, not a composer');
+{
+  // `cap` is stubbed false for every action, which is a Viewer: the role with
+  // no powers at all. The Worker refuses these writes either way (guardWrite),
+  // but the screen must not offer a box that can only come back a 403.
+  const box = window.document.createElement('div');
+  box.innerHTML = render({ notes: true }).html;
+  ok(!box.querySelector('.note-compose'), 'no composer to type into');
+  ok(!box.querySelector('[data-act="add-note"]'), 'and no Add entry button');
+  ok(!box.querySelector('[data-act="tag-order"]'), 'no Tag button anywhere in the drawer');
+  ok(box.querySelectorAll('.tag[data-act="untag-order"]').length === 0,
+    'a tag still shows, but it is a label rather than a remove button');
+  ok(box.querySelectorAll('.note-row').length === 2 && !!box.querySelector('.note-list'),
+    'the conversation itself is still there to read',
+    String(box.querySelectorAll('.note-row').length));
 }
 
 if (fails.length) {

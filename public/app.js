@@ -1159,6 +1159,22 @@ function cap(action) {
 }
 
 /**
+ * Does this account work here at all?
+ *
+ * Notes and tags are writes into a live order, and a Viewer's role is the
+ * promise that they make none. The Worker decides the real answer
+ * (`guardWrite`); this is the same rule for the browser, so a read-only
+ * account is never shown a box it would only be refused for filling in. Any
+ * built-in power counts: the QC inspector has `qc`, not `order`, and the
+ * verdict is their job.
+ */
+const WORK_ACTIONS = ['order', 'ovr', 'settings', 'users', 'delete', 'approve',
+  'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp', 'send'];
+function canWriteBook() {
+  return WORK_ACTIONS.some((a) => cap(a));
+}
+
+/**
  * The activity log answers "who did what" for the whole company, so it is the
  * owner's and the admins' screen — not a menu item for everyone. The Worker
  * applies the same rule to the endpoint and to the snapshot; this only decides
@@ -3169,6 +3185,9 @@ function openDrawer(id, silent) {
   // A verdict picked on one order must not follow you to the next one.
   if (S.notes.orderId && S.notes.orderId !== id) S.notes.verdict = null;
   const draftVerdict = S.notes.orderId === id ? S.notes.verdict : null;
+  // A read-only account gets the conversation, not a box to type into. The
+  // Worker refuses the write either way; this keeps the promise the role makes.
+  const writable = canWriteBook();
 
   const html = `
   <div class="drawer-backdrop" data-drawer-close></div>
@@ -3186,8 +3205,10 @@ function openDrawer(id, silent) {
       <span class="badge grey">${esc(o.live.stage)}</span>
       ${o.live.sopFlag ? `<span class="badge amber">${esc(o.live.sopFlag)}</span>` : ''}
       ${lateProductionTag(o)}
-      ${(o.tags || []).map((t) => `<span class="tag" data-act="untag-order" data-id="${esc(o.id)}" data-tag="${esc(t)}" title="Remove tag">${esc(t)}</span>`).join('')}
-      <button class="btn ghost small" data-act="tag-order" data-id="${esc(o.id)}">${icon('tag')}<span>Tag</span></button>
+      ${(o.tags || []).map((t) => writable
+        ? `<span class="tag" data-act="untag-order" data-id="${esc(o.id)}" data-tag="${esc(t)}" title="Remove tag">${esc(t)}</span>`
+        : `<span class="tag" title="${esc(t)}">${esc(t)}</span>`).join('')}
+      ${writable ? `<button class="btn ghost small" data-act="tag-order" data-id="${esc(o.id)}">${icon('tag')}<span>Tag</span></button>` : ''}
     </div>
 
     <div class="card tight note-card" style="margin-bottom:14px">
@@ -3196,7 +3217,7 @@ function openDrawer(id, silent) {
           <div><p class="h-eyebrow">Conversation</p><h3>Notes &amp; updates</h3></div></div>
         <span class="count-pill note-pill" data-notes-count="${esc(o.id)}">${S.notes.orderId === o.id && S.notes.rows ? S.notes.rows.length || '' : ''}</span>
       </div>
-      <div class="note-compose">
+      ${writable ? `<div class="note-compose">
         <textarea data-note-input="${esc(o.id)}" rows="2"
           placeholder="Add a public note - a call, a delay reason, or an update for the team..."></textarea>
         <div class="note-tools">
@@ -3218,7 +3239,7 @@ function openDrawer(id, silent) {
           </span>
           <button class="btn note-send" data-act="add-note" data-id="${esc(o.id)}">${icon('send')}<span>Add entry</span></button>
         </div>
-      </div>
+      </div>` : ''}
       <p class="note-count" data-notes-caption="${esc(o.id)}">${S.notes.orderId === o.id && S.notes.rows
         ? `${S.notes.rows.length} ${S.notes.rows.length === 1 ? 'entry' : 'entries'}`
         : ''}</p>

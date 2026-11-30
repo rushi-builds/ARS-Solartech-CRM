@@ -904,6 +904,28 @@ function guard(c: any, action: Action) {
 }
 
 /**
+ * A read-only account reads. It does not write into the order book.
+ *
+ * A note or a tag is somebody's work being claimed on a live job, and "Viewer"
+ * is exactly the role that promises the person claims none — that is what the
+ * role is for, and what an admin picks when they want a colleague to see the
+ * book without touching it. The three routes that add those (notes, note
+ * delete, tags) had no check at all, so a viewer's browser could post to them
+ * even though every button that would do it was a mistake.
+ *
+ * The test is "does this account work here at all", not one particular
+ * permission: the QC inspector holds `qc` and not `order` (order entry is
+ * Sales'), and writing the verdict is their whole job. Any one of the built-in
+ * powers is enough; a custom tick an admin invented is not, because those are
+ * labels the server cannot reason about.
+ */
+function guardWrite(c: any) {
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  if (ACCESS_ACTIONS.some((a) => caps[a])) return null;
+  return c.json({ error: 'forbidden', message: 'Your account is read-only, so it cannot add notes or tags' }, 403);
+}
+
+/**
  * Your own password, for the one change that hands out the keys.
  *
  * Granting Admin or Owner, or marking somebody a department super admin, is the
@@ -5903,6 +5925,8 @@ app.get('/api/orders/:id/notes', async (c) => {
 });
 
 app.post('/api/orders/:id/notes', async (c) => {
+  const denied = guardWrite(c);
+  if (denied) return denied;
   const id = c.req.param('id');
   const order = await c.env.DB.prepare('SELECT id, customer FROM orders WHERE id = ?').bind(id).first<any>();
   if (!order) return c.json({ error: 'not_found' }, 404);
@@ -5929,6 +5953,8 @@ app.post('/api/orders/:id/notes', async (c) => {
 });
 
 app.delete('/api/orders/:id/notes/:noteId', async (c) => {
+  const denied = guardWrite(c);
+  if (denied) return denied;
   const id = c.req.param('id');
   const noteId = c.req.param('noteId');
   const u: User = c.get('user');
@@ -6027,6 +6053,8 @@ app.put('/api/orders/:id/qc', async (c) => {
 });
 
 app.put('/api/orders/:id/tags', async (c) => {
+  const denied = guardWrite(c);
+  if (denied) return denied;
   const id = c.req.param('id');
   const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
   if (!order) return c.json({ error: 'not_found' }, 404);
