@@ -885,6 +885,10 @@ const S = {
   repTab: 'orders',
   // The stage the order list is narrowed to, by the select beside the search.
   repStatus: '',
+  // Which document the order page is showing on the right, and - for the ones
+  // that belong to a lorry - which lorry. Choosing a document draws it; it does
+  // not download it.
+  repDoc: { doc: 'full', lorry: '' },
   // #/statement/<customerId> when a statement of account is open.
   statement: null,
   // The audit trail is fetched on demand because it is searchable/paged, and
@@ -1982,8 +1986,8 @@ function ragBadge(rag) {
  * It also refuses to flatter itself. If QC has not been cleared, the sheet says
  * so in the stage list instead of showing a clean document.
  */
-function viewKit() {
-  const kit = S.kit || {};
+function viewKit(orderId, dispatchId) {
+  const kit = orderId ? { orderId, dispatchId } : (S.kit || {});
   const o = (S.d.orders || []).find((x) => x.id === kit.orderId);
   const d = (S.d.dispatches || []).find((x) => x.id === kit.dispatchId);
   if (!o || !d) {
@@ -8971,31 +8975,29 @@ function repPickRows() {
   }).join('');
 }
 
-/**
- * The sheet, drawn small, for the preview beside the list of documents.
- *
- * It is the same markup the print page uses - not a second, simplified drawing
- * of it - so what the preview shows is what the paper will say, pencil marks and
- * all. Extracted from the page function rather than duplicated, because two
- * drawings of one document drift apart the first time somebody edits one.
- */
-function repSheetPreview(id) {
+/** One element out of a page, for the preview pane: no second drawing. */
+function repHtmlOf(html, sel) {
   const host = document.createElement('div');
-  host.innerHTML = viewReportOrder(id);
-  const sheet = host.querySelector('.rep-sheet');
-  return sheet ? sheet.outerHTML : '';
+  host.innerHTML = html;
+  const el = host.querySelector(sel);
+  return el ? el.outerHTML : '';
+}
+
+/** The order's own sheet, small, for the preview beside the list. */
+function repSheetPreview(id) {
+  return repHtmlOf(viewReportOrder(id), '.rep-sheet');
 }
 
 /**
- * One order: what can be taken out of it on the left, the sheet itself on the
- * right.
+ * One order: what can be taken out of it on the left, the chosen document on
+ * the right.
  *
  * The sheet answers "show me the order". This page answers the question before
- * it - which document do you want? - because in an office "the report" is four
- * different things: the whole file on A4, the same file as a PDF to mail, the
- * invoice against one lorry, the dispatch note that goes in the cab. The sheet
- * sits beside them so the choice is made looking at what you get, and the
- * pencil on it edits the document itself.
+ * it - which document do you want? - and choosing one draws it in the pane
+ * beside, so the choice is made looking at what you get. Nothing downloads
+ * until the Download in the pane's own bar is pressed: the list chooses, the
+ * pane acts. The pencil on that bar edits whatever is drawn - the order, or the
+ * invoice of one lorry - and saves it to the document itself.
  */
 function viewReportOrderDocs(id) {
   const o = (S.d.orders || []).find((x) => x.id === id);
@@ -9015,20 +9017,31 @@ function viewReportOrderDocs(id) {
   // with something found. "QC Pending" over a sheet full of failures would be a
   // lie the office would have to correct by opening the order.
   const qcBadge = qc && qc.n ? (qc.fails ? 'QC Findings' : 'QC Ready') : 'QC Pending';
-  const qcReady = qcBadge === 'QC Ready';
   const canEdit = cap('send');
-  const editing = docEditing('order', o.id);
   const lorries = disp.length === 1 ? '1 Lorry' : `${disp.length} Lorry`;
 
-  // One row per document, in the order an office asks for them. The one being
-  // previewed is marked, so the pane on the right has a subject.
+  // Which document is on the right. A lorry named here must belong to this
+  // order; arriving from another order drops back to the sheet.
+  const sel = S.repDoc && typeof S.repDoc === 'object' ? S.repDoc : { doc: 'full', lorry: '' };
+  let doc = ['full', 'pdf', 'invoice', 'lorry', 'qc'].includes(sel.doc) ? sel.doc : 'full';
+  let lorry = disp.find((d) => d.id === sel.lorry) || last;
+  if ((doc === 'invoice' || doc === 'lorry') && !lorry) doc = 'full';
+
+  const editing = docEditing(doc === 'invoice' ? 'invoice' : 'order', doc === 'invoice' ? lorry.id : o.id);
+  const editKind = doc === 'invoice' ? 'invoice' : 'order';
+  const editId = doc === 'invoice' ? lorry.id : o.id;
+
+  /**
+   * One row per document, in the order an office asks for them. A row that can
+   * be drawn selects it; a row that is a place (the inspection is filled in on
+   * the order, the log is not paper) says where it goes and goes there.
+   */
   const act = (opt) => {
     const tag = opt.href ? 'a' : 'button';
-    const attrs = opt.href
-      ? `href="${esc(opt.href)}"`
-      : `type="button" ${opt.act || ''}`;
+    const attrs = opt.href ? `href="${esc(opt.href)}"` : `type="button" ${opt.act || ''}`;
     return `<${tag} class="rep-act${opt.on ? ' on' : ''}${opt.off ? ' off' : ''}" ${attrs}
-      ${opt.off ? 'aria-disabled="true"' : ''} ${opt.title ? `title="${esc(opt.title)}"` : ''}>
+      ${opt.off ? 'aria-disabled="true"' : ''} ${opt.title ? `title="${esc(opt.title)}"` : ''}
+      ${opt.on ? 'aria-current="true"' : ''}>
       <span class="ra-ico">${icon(opt.icon)}</span>
       <span class="ra-main">
         <b>${esc(opt.head)}<span class="ra-badge">${esc(opt.badge)}</span></b>
@@ -9038,13 +9051,55 @@ function viewReportOrderDocs(id) {
     </${tag}>`;
   };
 
+  const pick = (kind, lorryId) => `data-act="rep-pick-doc" data-doc="${kind}" data-lorry="${esc(lorryId || '')}"`;
+  const pickTitle = 'Draws it in the pane on the right - nothing downloads until you press Download';
+
+  // The lorry chips only matter when there is more than one load: each invoice
+  // is about one lorry, so each one is picked by its number.
   const lorryChips = disp.length > 1 ? `<div class="ra-chips">
-      ${disp.map((d) => d.invoice
-    ? `<a class="rep-chip" href="#/report/invoice/${encodeURIComponent(d.id)}"
-           title="Invoice for load ${esc(d.batch || d.id)}">${esc(d.invoice)}</a>`
-    : `<a class="rep-chip" href="#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(d.id)}"
-           title="Challan for load ${esc(d.batch || d.id)}">${esc(d.batch || 'challan')}</a>`).join('')}
+      ${disp.map((d) => `<button type="button" class="rep-chip${doc === 'invoice' && lorry && d.id === lorry.id ? ' on' : ''}"
+        ${pick('invoice', d.id)} title="Draw the invoice for load ${esc(d.batch || d.id)}">
+        ${esc(d.invoice || d.batch || 'challan')}</button>`).join('')}
     </div>` : '';
+
+  // The pane: the document itself, drawn at the width of the column.
+  const body = doc === 'invoice'
+    ? repHtmlOf(viewReportInvoice(lorry.id), '.rep-sheet')
+    : doc === 'lorry'
+      ? repHtmlOf(viewKit(o.id, lorry.id), '.kit-sheet')
+      : repSheetPreview(o.id);
+
+  const title = doc === 'invoice'
+    ? (lorry.invoice ? `Invoice ${lorry.invoice}` : `Challan - load ${lorry.batch || lorry.id}`)
+    : doc === 'lorry' ? `Lorry note - load ${lorry.batch || lorry.id}`
+      : doc === 'qc' ? 'Inspection certificate'
+        : doc === 'pdf' ? 'Customer PDF'
+          : 'Full report';
+  const eyebrow = doc === 'qc' ? 'Section 05 of the sheet' : 'Live A4 preview';
+  const footNote = doc === 'qc'
+    ? 'The inspection is section 05 of the order sheet - it is filled in on the order itself.'
+    : doc === 'lorry'
+      ? 'The lorry note the driver carries - the same paper that goes in the cab.'
+      : doc === 'pdf'
+        ? 'The same sheet as a file - Download writes the PDF.'
+        : 'Scaled to fit - the sheet itself is A4. Click any line to edit it.';
+
+  // The pane's own bar: download, print, share, edit - about the document that
+  // is actually drawn, never about a different one.
+  const dl = doc === 'invoice'
+    ? `<button type="button" class="btn primary small" data-act="rep-doc-pdf" data-kind="invoice" data-id="${esc(lorry.id)}"
+         title="Download this invoice as a PDF">${icon('download')}<span>Download</span></button>`
+    : doc === 'lorry'
+      ? `<a class="btn primary small" href="#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(lorry.id)}"
+           title="Open the lorry note to print it">${icon('file')}<span>Open to print</span></a>`
+      : priced ? `<button type="button" class="btn primary small" data-act="rep-pdf" data-id="${esc(o.id)}"
+           title="Download the sheet as a PDF">${icon('download')}<span>Download</span></button>`
+        : '';
+  const printBtn = doc === 'lorry' ? '' : doc === 'invoice'
+    ? `<a class="btn ghost small" href="#/report/invoice/${encodeURIComponent(lorry.id)}"
+         title="Open the invoice on its own page">${icon('file')}<span>Print</span></a>`
+    : `<a class="btn ghost small" href="#/report/order/${encodeURIComponent(o.id)}/sheet"
+           title="Open the sheet on its own page - print or save from there">${icon('file')}<span>Print</span></a>`;
 
   return `<div class="rep-docs-page">
     <div class="rep-docs-top no-print">
@@ -9066,32 +9121,28 @@ function viewReportOrderDocs(id) {
         <p class="rep-eyebrow">Select document to generate</p>
         <div class="rep-acts">
           ${act({
-    on: true, icon: 'file', head: 'Generate Full Report', badge: 'A4 Print',
+    on: doc === 'full', icon: 'file', head: 'Generate Full Report', badge: 'A4 Print',
     sub: 'Complete order dossier on one sheet - particulars, value, stages, lorries and inspection.',
-    go: 'Active Preview', act: 'data-act="rep-preview"',
-    title: 'The sheet on the right is this document',
+    go: doc === 'full' ? 'Active Preview' : 'Preview', act: pick('full'), title: pickTitle,
   })}
           ${priced ? act({
-    icon: 'download', head: 'Download Customer PDF', badge: 'PDF File',
-    sub: 'Client-ready PDF with the ARS lockup, ready to mail.',
-    go: 'Download PDF', act: `data-act="rep-pdf" data-id="${esc(o.id)}"`,
+    on: doc === 'pdf', icon: 'download', head: 'Download Customer PDF', badge: 'PDF File',
+    sub: 'Client-ready PDF with the ARS lockup - the same sheet, ready to mail.',
+    go: doc === 'pdf' ? 'Active Preview' : 'Preview', act: pick('pdf'), title: pickTitle,
   }) : ''}
-          ${last ? act({
-    icon: 'file', head: 'Generate Invoice', badge: 'Billing',
-    sub: `GST tax invoice for one lorry load, worked out from the rate on the order.${last.invoice ? '' : ' This load has no number yet, so it prints as a challan.'}`,
-    go: last.invoice ? 'Create Invoice' : 'Open Challan',
-    href: `#/report/invoice/${encodeURIComponent(last.id)}`,
-    title: 'An invoice is about one lorry load, so it is drawn per load',
+          ${lorry ? act({
+    on: doc === 'invoice', icon: 'file', head: 'Generate Invoice', badge: 'Billing',
+    sub: `GST tax invoice for one lorry load, worked out from the rate on the order.${lorry.invoice ? '' : ' This load has no number yet, so it prints as a challan.'}`,
+    go: doc === 'invoice' ? 'Active Preview' : 'Preview', act: pick('invoice', lorry.id), title: pickTitle,
   }) : act({
     icon: 'file', head: 'Generate Invoice', badge: 'Billing',
     sub: 'An invoice is about one lorry load, and no lorry has gone out on this order yet.',
-    go: 'Add a dispatch', act: `data-act="open-order" data-id="${esc(o.id)}"`, off: false,
+    go: 'Add a dispatch', act: `data-act="open-order" data-id="${esc(o.id)}"`,
   })}
-          ${last ? act({
-    icon: 'truck', head: 'Dispatch and Lorry Note', badge: lorries,
+          ${lorry ? act({
+    on: doc === 'lorry', icon: 'truck', head: 'Dispatch and Lorry Note', badge: lorries,
     sub: 'Delivery challan, vehicle number slip and gate pass for the driver.',
-    go: 'Open Lorry Note',
-    href: `#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(last.id)}`,
+    go: doc === 'lorry' ? 'Active Preview' : 'Preview', act: pick('lorry', lorry.id), title: pickTitle,
   }) : act({
     icon: 'truck', head: 'Dispatch and Lorry Note', badge: '0 Lorry',
     sub: 'Delivery challan, vehicle number slip and gate pass - made when a lorry is loaded.',
@@ -9099,17 +9150,17 @@ function viewReportOrderDocs(id) {
   })}
           ${lorryChips}
           ${act({
-    icon: 'check', head: 'Inspection Certificate', badge: qcBadge,
+    on: doc === 'qc', icon: 'check', head: 'Inspection Certificate', badge: qcBadge,
     sub: qc && qc.n
-      ? `${qc.n} lines checked${qc.fails ? `, ${qc.fails} failed` : ', nothing failed'} - the sheet lives on the order.`
+      ? `${qc.n} lines checked${qc.fails ? `, ${qc.fails} failed` : ', nothing failed'} - drawn with the sheet.`
       : 'Pre-dispatch quality check report and dimensions - filled in on the order.',
-    go: 'Generate QC Sheet', act: `data-act="open-order" data-id="${esc(o.id)}"`,
-    title: 'The inspection sheet is filled in on the order itself',
+    go: doc === 'qc' ? 'Active Preview' : 'Preview', act: pick('qc'), title: pickTitle,
   })}
           ${canSeeActivity() ? act({
     icon: 'clock', head: 'Paper Trail and History', badge: 'Audit Log',
     sub: 'Timestamped log of every stage move and every document sent.',
     go: 'View Audit Trail', act: `data-act="rep-history" data-id="${esc(o.id)}"`,
+    title: 'The log is not paper - it opens the audit trail, narrowed to this order',
   }) : ''}
         </div>
       </div>
@@ -9117,25 +9168,24 @@ function viewReportOrderDocs(id) {
       <div class="card tight rep-prev-pane">
         <div class="prev-head">
           <div>
-            <p class="h-eyebrow">Live A4 preview</p>
-            <h3>Full report</h3>
+            <p class="h-eyebrow">${esc(eyebrow)}</p>
+            <h3>${esc(title)}</h3>
           </div>
           <div class="prev-acts">
-            <button type="button" class="btn primary small" data-act="rep-sheet" data-id="${esc(o.id)}"
-              title="Opens the sheet - print it, or save it as a PDF from there">${icon('file')}<span>Print A4 Sheet</span></button>
-            ${priced ? `<button type="button" class="btn ghost small" data-act="rep-pdf" data-id="${esc(o.id)}"
-              title="Download the same sheet as a PDF">${icon('download')}<span>PDF</span></button>` : ''}
-            ${canEdit ? `<button type="button" class="btn ghost small" data-act="doc-send"
-              title="Mail this sheet to somebody">${icon('send')}<span>Share/Email</span></button>` : ''}
-            ${canEdit ? `<button type="button" class="btn ghost small${editing ? ' on' : ''}" data-act="${editing ? 'doc-edit-cancel' : 'doc-edit'}"
-              title="${editing ? 'Close the editor' : 'Edit any line on this sheet'}">${icon('pencil')}<span>${editing ? 'Editing' : 'Edit'}</span></button>` : ''}
+            ${dl}
+            ${printBtn}
+            ${canEdit && doc !== 'lorry' ? `<button type="button" class="btn ghost small" data-act="doc-send"
+              title="Mail this document to somebody">${icon('send')}<span>Share</span></button>` : ''}
+            ${canEdit && doc !== 'lorry' ? `<button type="button" class="btn ghost small${editing ? ' on' : ''}"
+              data-act="${editing ? 'doc-edit-cancel' : 'doc-edit'}"
+              title="${editing ? 'Close the editor' : 'Edit any line on this document'}">${icon('pencil')}<span>${editing ? 'Editing' : 'Edit'}</span></button>` : ''}
           </div>
         </div>
-        <div class="prev-body" id="repPreview">${repSheetPreview(o.id)}</div>
-        <p class="prev-foot">Scaled to fit - the sheet itself is A4. Click any line to edit it.</p>
+        <div class="prev-body${doc === 'lorry' ? ' kit' : ''}" id="repPreview">${body}</div>
+        <p class="prev-foot">${esc(footNote)}</p>
       </div>
     </div>
-    ${editing ? docDrawer('order', o.id, []) : ''}
+    ${editing ? docDrawer(editKind, editId, []) : ''}
   </div>`;
 }
 
@@ -9797,6 +9847,11 @@ function docEditing(kind, id) {
 function currentDoc() {
   const r = S.report;
   if (!r) return null;
+  // On an order's page the pane decides what is being edited: an invoice drawn
+  // in it is that invoice, not the order behind it.
+  if (r.kind === 'order' && S.repDoc && S.repDoc.doc === 'invoice' && S.repDoc.lorry) {
+    return { kind: 'invoice', id: S.repDoc.lorry };
+  }
   if (r.kind === 'order' && r.id) return { kind: 'order', id: r.id };
   if ((r.kind === 'invoice' || r.kind === 'challan') && r.id) return { kind: r.kind, id: r.id };
   return null;
@@ -10291,11 +10346,20 @@ const ACTIONS = {
     const id = el.dataset.id || '';
     if (id) location.hash = '#/report/invoice/' + encodeURIComponent(id);
   },
-  // "Active preview" is a statement, not a button: it puts the sheet in view
-  // rather than pretending there is something else to open.
-  'rep-preview': () => {
-    const el = $('#repPreview');
-    if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  // A document row chooses what the pane shows. It never downloads: the list is
+  // for looking, the Download on the pane is for taking.
+  'rep-pick-doc': (el) => {
+    const doc = el.dataset.doc || 'full';
+    S.repDoc = { doc, lorry: el.dataset.lorry || '' };
+    render();
+    const again = $('#repPreview');
+    if (again && again.scrollIntoView) again.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  },
+  // The pane's Download, for a document that is not the order's own sheet.
+  'rep-doc-pdf': (el) => {
+    const kind = el.dataset.kind || 'order';
+    const id = el.dataset.id || '';
+    if (id) openDocFile(kind, id);
   },
   // History is the audit trail, narrowed to this order's own number: every stage
   // move, every note, every document sent, in one list.

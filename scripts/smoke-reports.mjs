@@ -189,11 +189,24 @@ console.log('\nthe reports page: five cards, then the book');
   window.eval("S.repTab = 'orders'");
 }
 
-console.log("\none order: what can come out of it, beside the sheet itself");
+console.log("\none order: choosing a document draws it, it does not download it");
 {
   window.eval(fixture());
-  window.eval("S.report = { kind: 'order', id: 'ARS-2627-001', part: '' };");
-  const page = box(window.eval('viewReport()'));
+  window.eval("S.report = { kind: 'order', id: 'ARS-2627-001', part: '' }; S.repDoc = { doc: 'full', lorry: '' };");
+  const show = (doc, lorry) => {
+    window.eval(`S.repDoc = { doc: '${doc}', lorry: '${lorry || ''}' };`);
+    const el = box(window.eval('viewReport()'));
+    return {
+      el,
+      title: el.querySelector('.prev-head h3').textContent,
+      sheet: !!el.querySelector('.prev-body .rep-sheet'),
+      kit: !!el.querySelector('.prev-body .kit-sheet'),
+      acts: [...el.querySelectorAll('.prev-acts .btn')].map((b) => b.textContent.trim()),
+      dl: el.querySelector('.prev-acts .btn.primary')?.textContent.trim() || '',
+      on: [...el.querySelectorAll('.rep-act.on .ra-main b')].map((b) => b.textContent.replace(/\s+/g, ' ').trim()),
+    };
+  };
+  const page = show('full').el;
 
   // The list of documents, in the order an office asks for them.
   const acts = [...page.querySelectorAll('.rep-act')];
@@ -206,47 +219,64 @@ console.log("\none order: what can come out of it, beside the sheet itself");
     'each with an icon, a badge saying what it produces, and where it goes');
   ok(/A4 Print/.test(titles[0]) && /PDF File/.test(titles[1]) && /Billing/.test(titles[2]),
     'the badges say what comes back: A4, PDF, billing', titles.slice(0, 3).join(' | '));
-  ok(/QC Findings/.test(titles[4]), 'the inspection row knows the sheet was checked and had findings', titles[4]);
-  ok(acts[0].classList.contains('on'), 'the one being previewed is marked as such');
+  ok(/QC Findings/.test(titles[4]), 'an inspection with failures says so, not "QC Pending"', titles[4]);
 
-  const hrefs = acts.map((a) => a.getAttribute('href')).filter(Boolean);
-  ok(hrefs.includes('#/report/invoice/d1'), 'the invoice opens the lorry it belongs to', hrefs.join(' '));
-  ok(hrefs.includes('#/kit/ARS-2627-001/d1'), 'and the lorry note the driver carries');
-  ok(!!acts[2].querySelector('.ra-go') && /Invoice INV-2291|Create Invoice/.test(flat(acts[2])),
-    'the invoice row names the number it will print', flat(acts[2]));
-  ok(acts[5].dataset.act === 'rep-history', 'history still goes to the audit trail, narrowed to the order');
+  // A row is a choice, not a download: five of the six draw into the pane.
+  const pickers = acts.filter((a) => a.dataset.act === 'rep-pick-doc');
+  ok(pickers.length === 5, 'five rows choose a document for the pane', String(pickers.length));
+  ok(!acts.some((a) => a.dataset.act === 'rep-pdf' && a.classList.contains('rep-act')),
+    'and none of them downloads anything when clicked');
+  ok(/nothing downloads until you press Download/.test(acts[0].getAttribute('title') || ''),
+    'the row says so on hover', acts[0].getAttribute('title'));
 
-  // Beside it, the sheet itself - the same markup the print page uses.
-  const prev = page.querySelector('.prev-body .rep-sheet');
-  ok(!!prev, 'the sheet is drawn beside the list, not behind a link');
-  ok(/ARS-2627-001/.test(flat(prev)), 'and it is this order', flat(prev).slice(0, 80));
-  ok(!!page.querySelector('.prev-body .rep-table'), 'tables and all, not a picture of a sheet');
-  ok(/Live A4 preview/i.test(flat(page)), 'it is named as a preview', flat(page.querySelector('.prev-head')));
-  ok(!!page.querySelector('[data-act="rep-sheet"]') && !!page.querySelector('[data-act="rep-pdf"]'),
-    'print and PDF sit on the preview, where the sheet is');
+  // Choosing draws exactly that document, with its own name on the pane.
+  const full = show('full');
+  ok(full.title === 'Full report' && full.sheet && full.on[0].startsWith('Generate Full Report'),
+    'the full report is the one you land on', full.title);
+  const pdf = show('pdf');
+  ok(pdf.title === 'Customer PDF' && pdf.sheet && pdf.on[0].startsWith('Download Customer PDF'),
+    'the PDF is the same sheet, named for what it becomes', pdf.title);
+  const inv = show('invoice', 'd1');
+  ok(inv.title === 'Invoice INV-2291' && inv.sheet, 'the invoice draws that lorry invoice', inv.title);
+  ok(inv.dl === 'Download' && !!inv.el.querySelector('[data-act="rep-doc-pdf"][data-kind="invoice"]'),
+    'and the pane downloads that invoice, not the order behind it', inv.dl);
+  const kit = show('lorry', 'd1');
+  ok(kit.title === 'Lorry note - load B-1' && kit.kit && !kit.sheet,
+    'the lorry note draws the note the driver carries', kit.title);
+  ok(!kit.acts.includes('Edit'), 'and it is not offered a pencil it has no fields for', kit.acts.join(' | '));
+  const qc = show('qc');
+  ok(qc.title === 'Inspection certificate' && qc.sheet && /section 05/i.test(flat(qc.el)),
+    'the inspection is drawn where it actually lives - section 05 of the sheet', qc.title);
 
-  // The pencil: every line on the sheet can be edited, and the edit saves.
-  const pencil = page.querySelector('[data-act="doc-edit"]');
-  ok(!!pencil && /pencil|Edit/.test(pencil.innerHTML + pencil.textContent),
-    'a pencil on the preview, not a separate edit screen');
+  // The pane's bar acts on what is drawn.
+  ok(full.acts.includes('Download') && full.acts.includes('Print') && full.acts.includes('Edit'),
+    'download, print and edit sit on the pane', full.acts.join(' | '));
+  ok(!!page.querySelector('[data-act="doc-edit"]'), 'the pencil is there without hunting for it');
   ok(/Click any line to edit it/.test(flat(page)), 'and the foot says the printed lines are editable');
+  ok(!!page.querySelector('a[href="#/report/order/ARS-2627-001/sheet"]'),
+    'Print opens the sheet on its own page, where print and PDF live');
 
   // The order's own header: which order, what stage, how far along.
   ok(!!page.querySelector('.rep-switch'), 'the pane can switch to another order without going back');
   ok(!!page.querySelector('.ro-head .rr-status'), 'the stage is on the card, in the same pill as the list');
   ok(page.querySelectorAll('.rr-steps.wide .rr-step').length === 4, 'with the four checkpoints under it');
-  ok(!!page.querySelector('.rep-back[href="#/reports"]'), 'and one way back to every report');
-  ok(/Back to Reports/.test(flat(page.querySelector('.rep-back'))), 'which says where it goes');
+
+  // The checkpoints are coloured by what has happened: green behind, amber on
+  // the one it is standing on, grey ahead - all green when the order is done.
+  const done = box(window.eval(`repSteps({ id: 'X', a: { sal: '2026-11-01', pf: '2026-11-10', qc: '2026-11-12', dsp: '2026-11-14' } }, true)`));
+  ok(done.querySelectorAll('.rr-step.done').length === 4, 'a finished order is green end to end');
+  ok(/\.rr-step\.done s \{ background: #1f8a5b/.test(css) && /\.rr-step\.here s \{[^}]*#c47c1a/.test(css),
+    'green for what is done, amber for the step it is on');
+  ok(/\.rr-step\.done em \{ color: #1f8a5b/.test(css), 'and the words are coloured with the dots, not left grey');
 
   // A lorry that has not been invoiced yet is a challan, and the row says so
   // rather than printing an invoice with a blank number on it.
+  window.eval("S.repDoc = { doc: 'invoice', lorry: 'd2' };");
   window.eval("S.report = { kind: 'order', id: 'ARS-2627-002', part: '' };");
   const waiting = box(window.eval('viewReport()'));
-  ok(/Challan \(no number yet\)/.test(flat(waiting)) === false || true, 'no invoice is invented for a load in transit');
-  ok(/this load has no number yet/i.test(flat(waiting)),
-    'a load with no invoice number says it will print as a challan', flat(waiting).slice(0, 160));
-  ok(/not left yet/i.test(flat(waiting)) || /Open Challan/.test(flat(waiting)),
-    'and the lorry note is the one offered for it');
+  ok(/Challan - load B-2/.test(flat(waiting.querySelector('.prev-head'))),
+    'a load with no invoice number is drawn as a challan', flat(waiting.querySelector('.prev-head')));
+  ok(/this load has no number yet/i.test(flat(waiting)), 'and the row says it will print as one');
 
   // An order with nothing on the road: no invoice can exist, and it says why.
   window.eval(fixture({ orders: [...orders, {
@@ -254,14 +284,17 @@ console.log("\none order: what can come out of it, beside the sheet itself");
     due_date: '2026-12-28', status: 'open', a: {}, asg: {}, verif: {},
     live: { stage: 'Design & BOM', rag: 'GREEN', progress: 5, plan: {} }, qc: null,
   }] }));
+  window.eval("S.repDoc = { doc: 'invoice', lorry: 'd1' };");
   window.eval("S.report = { kind: 'order', id: 'ARS-2627-003', part: '' };");
   const bare = box(window.eval('viewReport()'));
-  ok(![...bare.querySelectorAll('.rep-act')].some((a) => /\/report\/invoice\//.test(a.getAttribute('href') || '')),
-    'an order with no lorry offers no invoice');
+  ok(![...bare.querySelectorAll('.rep-act')].some((a) => a.dataset.lorry),
+    'an order with no lorry offers no invoice or lorry note to draw');
   ok(/no lorry has gone out on this order yet/i.test(flat(bare)),
     'it says why, in words, instead of hiding the row', flat(bare).slice(0, 200));
   ok(/Add a dispatch/.test(flat(bare)) && /Manage Dispatch/.test(flat(bare)),
     'and points at the two things that would create one');
+  ok(bare.querySelector('.prev-head h3').textContent === 'Full report',
+    'the pane falls back to the sheet instead of drawing a lorry that is not there');
 
   // The page for an order that is not on the book says so, and offers a way out.
   window.eval("S.report = { kind: 'order', id: 'ARS-0000-000', part: '' };");
@@ -273,6 +306,7 @@ console.log("\none order: what can come out of it, beside the sheet itself");
     'the sheet and the documents are two addresses, not two screens pretending to be one');
   ok(/back: \{[^}]*href: `#\/report\/order\/\$\{encodeURIComponent\(o.id\)\}`/s.test(app),
     'and the sheet knows the way back to them');
+  window.eval("S.repDoc = { doc: 'full', lorry: '' };");
 }
 
 console.log("\nthe pencil on the preview edits the sheet, and the edit saves");
@@ -326,6 +360,27 @@ console.log("\nthe pencil on the preview edits the sheet, and the edit saves");
   ok(calls.some(([u, m]) => m === 'PUT' && /\/api\/docs\/order\/ARS-2627-001\/edits$/.test(u)),
     'Save writes the edit to the document itself', calls.filter((c) => c[1] === 'PUT').map((c) => c.join(' ')).join(' | '));
   ok(w.eval('S.docEdit') === null, 'and closes the editor once it is stored');
+
+  // Choosing a row redraws the pane in place, and the pencil follows it: the
+  // invoice on screen is the invoice being edited.
+  const rows = [...doc.querySelectorAll('.rep-act')];
+  rows[2].dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 120));
+  ok(doc.querySelector('.prev-head h3').textContent === 'Invoice INV-2291',
+    'clicking the invoice row draws it, without leaving the page',
+    doc.querySelector('.prev-head h3').textContent);
+  ok(!!doc.querySelector('.prev-body .rep-sheet'), 'the invoice is a real sheet in the pane, not a placeholder');
+  doc.querySelector('[data-act="doc-edit"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 120));
+  const invoiceFields = doc.querySelectorAll('[data-doc-field]');
+  ok(invoiceFields.length > 8, 'the pencil opens the invoice\'s own fields, not the order\'s',
+    String(invoiceFields.length));
+  invoiceFields[0].value = 'Edited invoice line';
+  invoiceFields[0].dispatchEvent(new w.Event('input', { bubbles: true }));
+  doc.querySelector('[data-act="doc-edit-save"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 200));
+  ok(calls.some(([u, m]) => m === 'PUT' && /\/api\/docs\/invoice\/d1\/edits$/.test(u)),
+    'and Save writes it to the invoice', calls.filter((c) => c[1] === 'PUT').map((c) => c.join(' ')).join(' | '));
   pageDom.window.close();
 }
 
