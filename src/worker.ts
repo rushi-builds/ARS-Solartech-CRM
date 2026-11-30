@@ -6277,9 +6277,21 @@ app.post('/api/orders/bulk', async (c) => {
  *   · changing a quantity or a rate from the paper - the writer's own power, so
  *     a person who may not book a dispatch cannot move its tonnage either.
  */
-const DOC_KIND_OK = new Set(['invoice', 'challan', 'order']);
+// `customer` is the order file's customer-facing twin: same order, different
+// paper - what the customer is given, so it can be downloaded, mailed and linked
+// on its own.
+const DOC_KIND_OK = new Set(['invoice', 'challan', 'order', 'customer']);
 /** Where a document's pencil marks are stored: the two kinds of lorry paper share one sheet. */
-const docStoreKind = (kind: string) => (kind === 'order' ? 'order' : 'invoice');
+// The typed lines live with the order they are about, so a correction made on
+// the customer's copy is the same correction on the internal file.
+const docStoreKind = (kind: string) => (kind === 'invoice' || kind === 'challan' ? 'invoice' : 'order');
+
+/** Build a document by its kind: the one place that knows what each kind means. */
+function buildAnyDoc(db: D1Database, kind: string, id: string) {
+  if (kind === 'order') return buildOrderDoc(db, id);
+  if (kind === 'customer') return buildOrderDoc(db, id, { customer: true });
+  return buildInvoice(db, id);
+}
 
 function docIdOf(kind: string, paramId: string): string {
   // `challan` is the same record as `invoice` - the difference is whether the
@@ -6295,14 +6307,22 @@ app.get('/api/docs/:kind/:id', async (c) => {
   const kind = c.req.param('kind');
   if (!DOC_KIND_OK.has(kind)) return c.json({ error: 'bad_kind' }, 400);
   const id = docIdOf(kind, c.req.param('id'));
-  const built = kind === 'order' ? await buildOrderDoc(c.env.DB, id) : await buildInvoice(c.env.DB, id);
+  const built = await buildAnyDoc(c.env.DB, kind, id);
   if (!built) return c.json({ error: 'not_found' }, 404);
   const fields = (await getEdits(c.env.DB, docStoreKind(kind), id)).fields;
   const sends = await listSends(c.env.DB, docStoreKind(kind), id);
+  // What is actually on the paper, read off the same model the PDF is drawn
+  // from. The office file and the customer's copy are separate documents, and
+  // this is how a caller can tell them apart without parsing a PDF.
+  const model = built.model as any;
   return c.json({
     ok: true,
     kind,
     docNo: built.docNo,
+    title: model?.title || '',
+    customerCopy: !!model?.customer,
+    stageRows: Array.isArray(model?.stages) ? model.stages.length : 0,
+    particulars: (Array.isArray(model?.particulars) ? model.particulars : []).map((p: any[]) => String(p[0])),
     orderId: built.orderId,
     filename: built.filename,
     fields,
@@ -6311,14 +6331,21 @@ app.get('/api/docs/:kind/:id', async (c) => {
     canSend: !!(c.get('caps') as any)?.send,
     canNumbers: {
       qty: !!(c.get('caps') as any)?.disp,
+      mt: !!(c.get('caps') as any)?.order,
       rate: !!(c.get('caps') as any)?.order,
+      gst: !!(c.get('caps') as any)?.order,
     },
   });
 });
 
 app.put('/api/docs/:kind/:id/edits', async (c) => {
-  const denied = guard(c, 'send');
-  if (denied) return denied;
+  // Writing on the office's own paper is not the same permission as mailing it
+  // out: the order power (or the QC power, for an inspection) is what a pencil
+  // needs. The whitelist of fields is the real guard.
+  const caps0 = (c.get('caps') ?? {}) as Record<string, boolean>;
+  if (!caps0.send && !caps0.order && !caps0.qc) {
+    return c.json({ error: 'forbidden', message: 'You cannot edit this document' }, 403);
+  }
   const kind = c.req.param('kind');
   if (!DOC_KIND_OK.has(kind)) return c.json({ error: 'bad_kind' }, 400);
   const id = docIdOf(kind, c.req.param('id'));
@@ -6340,7 +6367,9 @@ app.put('/api/docs/:kind/:id/edits', async (c) => {
 
   let order: any = null;
   let dispatch: any = null;
-  if (kind === 'order') {
+  // The customer's copy is the same order, so the figures behind it are the
+  // same figures: one rate, one quantity, whichever sheet they were typed on.
+  if (kind === 'order' || kind === 'customer') {
     order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
     if (!order) return c.json({ error: 'not_found' }, 404);
   } else {
@@ -6369,6 +6398,16 @@ app.put('/api/docs/:kind/:id/edits', async (c) => {
     if (numbers.rate !== undefined) touched.push(`rate ₹${numbers.rate}/MT`);
     if (numbers.gst !== undefined) touched.push(`GST ${numbers.gst}%`);
   }
+  // The order's quantity is what every lorry's share, every value and every
+  // balance is worked out from, so it is edited on the order, not on the paper.
+  if (numbers.mt !== undefined) {
+    if (!caps.order) return c.json({ error: 'forbidden', message: 'You cannot change the order quantity - that is the order power' }, 403);
+    if (!order) return c.json({ error: 'bad_number' }, 400);
+    if (numbers.mt <= 0) return c.json({ error: 'bad_number', message: 'An order is more than zero tonnes' }, 400);
+    await c.env.DB.prepare('UPDATE orders SET mt = ?, updated_at = ?, updated_by = ? WHERE id = ?')
+      .bind(numbers.mt, nowISO(), (c.get('user') as any).sub, order.id).run();
+    touched.push(`quantity ${numbers.mt} MT`);
+  }
 
   const u = c.get('user') as any;
   // A request that only carries numbers must not wipe the typed lines, and a
@@ -6381,8 +6420,10 @@ app.put('/api/docs/:kind/:id/edits', async (c) => {
   if (asked && Object.keys(asked).length) touched.push(`${Object.keys(asked).length} line(s) edited`);
   else if (asked && !Object.keys(asked).length && !touched.length) touched.push('every typed line cleared');
   if (touched.length) {
-    await logEvent(c.env.DB, { sub: u.sub, name: u.name }, kind === 'order' ? 'order' : 'dispatch', id, 'edit',
-      `${u.name || 'user'} edited ${kind === 'order' ? 'order file' : 'invoice'} ${id}: ${touched.join(', ')}`);
+    const word = kind === 'customer' ? 'customer confirmation' : kind === 'order' ? 'order file' : 'invoice';
+    await logEvent(c.env.DB, { sub: u.sub, name: u.name },
+      kind === 'invoice' || kind === 'challan' ? 'dispatch' : 'order', id, 'edit',
+      `${u.name || 'user'} edited ${word} ${id}: ${touched.join(', ')}`);
   }
   return c.json({ ok: true, fields: edits.fields, updated_at: edits.updated_at, updated_by_name: edits.updated_by_name, ...await receipt(c) });
 });
@@ -6461,7 +6502,7 @@ app.post('/api/docs/:kind/:id/link', async (c) => {
   const kind = c.req.param('kind');
   if (!DOC_KIND_OK.has(kind)) return c.json({ error: 'bad_kind' }, 400);
   const id = docIdOf(kind, c.req.param('id'));
-  const built = kind === 'order' ? await buildOrderDoc(c.env.DB, id) : await buildInvoice(c.env.DB, id);
+  const built = await buildAnyDoc(c.env.DB, kind, id);
   if (!built) return c.json({ error: 'not_found' }, 404);
   const u = c.get('user') as any;
   const { token, expiresAt } = await createShare(c.env.DB, kind, id, built.docNo, { sub: u.sub, name: u.name });
@@ -6496,7 +6537,7 @@ app.post('/api/docs/:kind/:id/send', async (c) => {
   const docs: Array<{ kind: string; id: string; built: any }> = [];
   for (const d of asked) {
     if (!DOC_KIND_OK.has(d.kind)) continue;
-    const built = d.kind === 'order' ? await buildOrderDoc(c.env.DB, d.id) : await buildInvoice(c.env.DB, d.id);
+    const built = await buildAnyDoc(c.env.DB, d.kind, d.id);
     if (built) docs.push({ ...d, built });
   }
   if (!docs.length) return c.json({ error: 'not_found', message: 'Nothing to send' }, 404);
