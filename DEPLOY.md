@@ -29,6 +29,92 @@ and it fails loudly, so nothing gets quietly half-done.
 
 ---
 
+## Go-live day - the 15-minute order
+
+Do these in this order. The point of the order is that at every step you can
+stop, and what is already live is still good.
+
+**1. Prove the code before it goes anywhere (5 min).** Every smoke, on this
+machine, one command:
+
+```bash
+npm ci
+npm run build
+npm run smoke:all          # ends with TOTAL ok=67 bad=0
+```
+
+If anything fails, stop. Nothing below is worth doing on a tree that is not
+green - and the failure is printed, not buried.
+
+**2. Take a backup that is not a hope (2 min).** Cloudflare keeps a Time Travel
+history of D1 for 30 days anyway; an export is the second copy and it costs one
+command:
+
+```bash
+npx wrangler d1 export ars-solartech-crm --remote --output backup-$(date +%F-%H%M).sql
+ls -lh backup-*.sql          # it should be measured in KB, not 0
+```
+
+**3. Deploy (1 min).**
+
+```bash
+git pull && npm ci && npm run build
+npx wrangler deploy
+```
+
+**4. Prove the live one, not the local one (2 min).** This checks the build that
+is actually serving - fingerprints, the commit it came from, and the locks: the
+readiness probe, the security headers, the 401 to a stranger, a guessed customer
+link, and a sign-in posted from another site.
+
+```bash
+npm run verify:deploy -- https://ars-solartech-crm.ktmenergyexperts.workers.dev
+# ends with: the deploy is live, current, and the locks are on
+```
+
+**5. Open it on a phone as well as a desktop.** Sign in, open one order, press
+the pencil, type a word, press Save, then press Download on both reports. If
+that works on a phone on mobile data, the office will be fine.
+
+**If something is wrong, roll the Worker back first, ask questions second:**
+
+```bash
+npx wrangler versions list
+npx wrangler rollback <version-id>        # the previous Worker, live again in seconds
+```
+
+Data is separate from code. A bad import or a wrong bulk edit is undone with D1
+Time Travel; the Worker rollback does not touch it:
+
+```bash
+npx wrangler d1 time-travel info ars-solartech-crm --remote
+npx wrangler d1 time-travel restore ars-solartech-crm --remote --timestamp <ISO-time>
+```
+
+**If the owner is locked out** (forgotten password, and no reset mail is
+configured), an account can be re-enabled from a terminal. Nothing else needs to
+change, and passwords are never readable - only re-settable:
+
+```bash
+# who exists, and who is switched off
+npx wrangler d1 execute ars-solartech-crm --remote --command "SELECT email, role, active FROM users"
+
+# switch one back on
+npx wrangler d1 execute ars-solartech-crm --remote --command "UPDATE users SET active = 1 WHERE email = 'rushi@arssolartech.com'"
+```
+
+Then use **Forgot password** on the sign-in screen, or ask another admin to set
+a new one. Do not hand-edit `pass_hash`.
+
+**Cookies.** The session is a first-party `HttpOnly` cookie, so nothing needs to
+be allowed "for third parties". If a browser is set to block all cookies for the
+site, the sign-in screen now says so in words instead of pretending the password
+was wrong.
+
+---
+
+
+
 ## Step 1 — Deploy the code (5 minutes)
 
 > **Normally this step runs itself.** `.github/workflows/deploy.yml` deploys on

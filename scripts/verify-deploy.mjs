@@ -124,5 +124,83 @@ if (assetRes) {
   ok(true, 'cache-control observed', cc || 'none');
 }
 
-console.log(fail.length ? `\n${fail.length} check(s) failed - the deploy on ${base} is not this build` : '\nthe deploy is live and current');
+/* Is the live site safe as well as current?
+ *
+ * The fingerprints above say the browser is loading this build. They say nothing
+ * about whether the doors are shut, and the moment just after a deploy is the
+ * worst possible time to find out by hand. These are the same claims
+ * scripts/smoke-safety.mjs proves against a local Worker, asked of the real one.
+ */
+console.log('\nand the locks are on');
+{
+  const head = async (path, opts) => {
+    try {
+      const res = await fetch(base + path, { redirect: 'manual', ...opts });
+      return res;
+    } catch (e) {
+      return null;
+    }
+  };
+
+  const health = await head('/healthz');
+  if (health) {
+    const body = await health.text().catch(() => '');
+    ok(health.status === 200 && /"ok":true/.test(body) && /"db":"ready"/.test(body),
+      'the readiness probe says the database is ready', `${health.status} ${body.slice(0, 60)}`);
+    ok(!/pass_hash|D1_ERROR|SQLITE|token/i.test(body), 'and it says nothing about the inside');
+  } else {
+    ok(false, 'the readiness probe answers');
+  }
+
+  const home = await head('/');
+  if (home) {
+    ok(/https?:/.test(home.url || '') && home.status === 200, 'the app page is served', String(home.status));
+    ok(/default-src 'self'/.test(home.headers.get('content-security-policy') || ''),
+      'CSP: the page is pinned to this origin');
+    ok(home.headers.get('x-frame-options') === 'SAMEORIGIN', 'and no other site may frame it');
+    ok(home.headers.get('x-content-type-options') === 'nosniff', 'and no type sniffing');
+    ok(!!home.headers.get('referrer-policy'), 'and a referrer policy', home.headers.get('referrer-policy') || 'none');
+    ok(!home.headers.get('access-control-allow-origin'),
+      'no CORS header - another site cannot read the API');
+    ok(!home.url.startsWith('http:') || !/strict-transport/.test(home.headers.get('strict-transport-security') || ''),
+      'HSTS only on https (nothing to add on http)');
+  } else {
+    ok(false, 'the app page answers');
+  }
+
+  const anon = await head('/api/bootstrap');
+  if (anon) {
+    const body = await anon.text().catch(() => '');
+    ok(anon.status === 401 && /signin_required/.test(body), 'the book is closed to a stranger', String(anon.status));
+    ok(!/"orders"|"customers"|"users"/.test(body), 'and the 401 carries no records');
+  } else {
+    ok(false, 'the API answers a stranger with 401');
+  }
+
+  const ghost = await head('/api/not-a-route');
+  if (ghost) {
+    const body = await ghost.text().catch(() => '');
+    ok(!/<html/i.test(body), 'a wrong API path answers as the API, not with the app shell', String(ghost.status));
+  }
+
+  const link = await head('/s/' + 'a'.repeat(32));
+  if (link) {
+    ok(link.status === 404, 'a guessed customer link is a 404', String(link.status));
+    ok(/noindex/i.test(link.headers.get('x-robots-tag') || ''), 'and is never indexed');
+    ok(!link.headers.get('set-cookie'), 'and hands out no session');
+  }
+
+  const forged = await head('/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'https://evil.test' },
+    body: JSON.stringify({ email: 'nobody@example.com', password: 'Whatever123!' }),
+  });
+  if (forged) {
+    const body = await forged.text().catch(() => '');
+    ok(forged.status === 403 && /bad_origin/.test(body), 'a sign-in posted from another site is refused',
+      String(forged.status));
+  }
+}
+
+console.log(fail.length ? `\n${fail.length} check(s) failed - the deploy on ${base} is not this build` : '\nthe deploy is live, current, and the locks are on');
 process.exit(fail.length ? 1 : 0);

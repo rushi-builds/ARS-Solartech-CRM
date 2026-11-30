@@ -51,6 +51,12 @@ jobs:
       # new events, and that the page reads itself again when it is opened.
       - name: Smoke-test the audit trail
         run: npm run smoke:activity
+      # The doors and the locks, tried the way a stranger would try them: no
+      # session, a foreign Origin, a guessed password, a switched-off account, a
+      # web page renamed .pdf, a walk out of the web root, a bad URL. Every one
+      # of them shipped once, or was one edit away from shipping.
+      - name: Smoke-test the locks
+        run: npm run smoke:safety
       # When the briefing lands, and what it says to somebody the app has no
       # department for: a 09:00 setting must arrive at 09:00 in Kolkata (the
       # hourly UTC grid put it at 09:30), and a user with no department must get

@@ -76,7 +76,9 @@
     "smoke:statement": "node scripts/smoke-statement.mjs",
     "smoke:weight": "node scripts/smoke-weight.mjs",
     "smoke:settings-cards": "node scripts/smoke-settings-cards.mjs",
-    "smoke:activity": "node scripts/smoke-activity.mjs"
+    "smoke:activity": "node scripts/smoke-activity.mjs",
+    "smoke:safety": "node scripts/smoke-safety.mjs",
+    "smoke:all": "bash scripts/all-smokes.sh"
   },
   "dependencies": {
     "@pdf-lib/fontkit": "^1.1.1",
