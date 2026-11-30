@@ -895,7 +895,15 @@ const S = {
   // the devices screen likewise: neither belongs in the 20s snapshot.
   // `actor` / `from` / `to` are the two questions a mistake asks: whose change was
   // it, and was it on the day I think it was.
-  activity: { rows: null, entities: [], actors: [], entity: 'all', actor: '', from: '', to: '', q: '', loading: false },
+  activity: {
+    rows: null, entities: [], actors: [], entity: 'all', actor: '', from: '', to: '', q: '',
+    loading: false,
+    // `dirty` is the whole point: the audit trail is the one screen whose only
+    // value is being current, so a new event - or simply opening the page again -
+    // makes what is on screen worth re-reading.
+    dirty: false,
+    at: 0,
+  },
   sessions: { rows: null, scope: 'own', loading: false, live: null, liveAt: 0 },
   customers: { rows: null, missing: [], q: '', loading: false },
   notes: { orderId: null, rows: null, loading: false, verdict: null },
@@ -1312,6 +1320,9 @@ function applyDelta(payload) {
   if (Array.isArray(ex.activity) && ex.activity.length) {
     const seen = new Set((snap.activity || []).map((e) => e.id));
     snap.activity = [...ex.activity.filter((e) => !seen.has(e.id)), ...(snap.activity || [])].slice(0, 120);
+    // The paged log on the Activity page reads from the server, not from this
+    // array, so it has to be told that there is something new to read.
+    if (S.activity) S.activity.dirty = true;
   }
 
   if (payload.revision) snap.revision = payload.revision;
@@ -6891,6 +6902,8 @@ async function loadActivity(append = false) {
     A.rows = append ? [...(A.rows || []), ...(res.activity || [])] : res.activity || [];
     A.entities = res.entities || A.entities;
     A.actors = res.actors || A.actors;
+    A.at = Date.now();
+    A.dirty = false;
   } catch (e) {
     toast(e.message || 'Could not load activity', 'err');
     if (!append) A.rows = [];
@@ -6903,14 +6916,67 @@ async function loadActivity(append = false) {
 const ENTITY_LABEL = {
   order: 'Orders', dispatch: 'Dispatches', user: 'Users', settings: 'Settings',
   session: 'Sessions', stakeholder: 'Teams', person: 'People', access: 'Access requests',
-  notify: 'Alerts', import: 'Imports', replan: 'Planning',
+  notify: 'Alerts', import: 'Imports', replan: 'Planning', workspace: 'Workspace', dept: 'Departments',
 };
+
+/**
+ * The action in words, for the rows whose detail the server did not write.
+ *
+ * A log is read by a person, and `stage_done` is not a sentence. Most events
+ * already carry their own line; this is the floor, so no row can ever read as a
+ * code somebody has to decode.
+ */
+const ACTION_WORD = {
+  create: 'created it',
+  update: 'changed it',
+  delete: 'deleted it',
+  stage_done: 'ticked a stage',
+  stage_reopen: 'reopened a stage',
+  assign: 'changed who holds a stage',
+  approved: 'gave final approval',
+  approval_reset: 'reopened the approval',
+  note: 'added a note',
+  note_delete: 'deleted a note',
+  tags: 'changed the tags',
+  person_add: 'added a department contact',
+  person_remove: 'removed a department contact',
+  import: 'imported rows',
+  import_check: 'checked an import',
+  backup: 'downloaded a backup',
+  broadcast: 'sent a message to the team',
+  sweep: 'ran the alert sweep',
+  event_sweep: 'ran the event-mail sweep',
+  digest: 'sent the briefing',
+  retry: 're-sent messages that had failed',
+  escalation: 'ran the escalation sweep',
+  request: 'asked for access',
+  signin: 'signed in',
+  signin_fail: 'failed a sign-in',
+  signout: 'signed out',
+  password: 'changed a password',
+  role: 'changed a role',
+  profile: 'changed a profile',
+  photo: 'changed a profile photo',
+  'access-changed': 'changed the permission matrix',
+  settings: 'changed the settings',
+};
+
+function eventText(e, fallback) {
+  if (e.detail) return e.detail;
+  const verb = ACTION_WORD[e.action];
+  if (!verb) return String(e.action || '').replace(/_/g, ' ') || fallback || 'changed something';
+  const what = ENTITY_LABEL[e.entity] ? ` - ${ENTITY_LABEL[e.entity].toLowerCase()}` : '';
+  return `${verb}${what}`;
+}
 
 function viewActivity() {
   const A = S.activity;
-  if (!A.rows && !A.loading) {
+  // Opened, or something moved while it was open: read it again. The list is
+  // kept on screen while that happens, so the page never blanks between reads.
+  if ((A.dirty || A.rows === null) && !A.loading) {
+    A.dirty = false;
     loadActivity();
-    return `<div class="empty">Loading activity…</div>`;
+    if (A.rows === null) return `<div class="empty">Loading activity…</div>`;
   }
   const rows = A.rows || [];
   const today = new Date().toISOString().slice(0, 10);
@@ -6918,9 +6984,15 @@ function viewActivity() {
     <div class="card-head">
       <div class="lead">
         <span class="head-ico grey">${icon('clock')}</span>
-        <div><p class="h-eyebrow">Audit trail</p><h3>Who changed what</h3></div>
+        <div>
+          <p class="h-eyebrow">Audit trail</p><h3>Who changed what</h3>
+          <p class="sub-line" style="margin:2px 0 0">${
+  A.at ? `Read again ${relTime(new Date(A.at).toISOString())} - it re-reads itself whenever anything changes` : 'Reading…'}</p>
+        </div>
       </div>
       <div class="inline">
+        <button type="button" class="btn ghost small" data-act="audit-refresh"
+          title="Read the trail again">${icon('clock')}<span>Read again</span></button>
         <label class="search-wrap">
           ${icon('search')}
           <input class="search" id="auditQ" placeholder="Search activity…" value="${esc(A.q)}" />
@@ -6957,7 +7029,7 @@ function viewActivity() {
         </div>
         <div class="tl-body">
           <span class="tl-badge">${esc(ENTITY_LABEL[e.entity] || e.entity)}</span>
-          <strong>${esc(e.actor_name || 'System')}</strong> ${esc(e.detail || e.action)}
+          <strong>${esc(e.actor_name || 'System')}</strong> ${esc(eventText(e, 'changed something'))}
           ${e.entity_id ? `<span class="mono" style="color:var(--text-3)"> · ${esc(e.entity_id)}</span>` : ''}
         </div>
       </div>`).join('')}</div>
@@ -9897,11 +9969,11 @@ function viewReportInvoice(id) {
   const footBlocks = `<div class="inv-foot-blocks">
     ${bank}
     ${termsText ? `<div class="inv-block"><h4>Terms &amp; conditions</h4>
-      <p class="inv-terms doc-val" data-doc-val="terms" data-act="doc-focus" data-key="terms">${esc(termsText).replace(/\n/g, '<br />')}</p></div>` : ''}
+      <p class="inv-terms doc-val" data-doc-val="terms">${esc(termsText).replace(/\n/g, '<br />')}</p></div>` : ''}
     ${declaration ? `<div class="inv-block wide"><h4>Declaration</h4>
-      <p class="inv-terms doc-val" data-doc-val="declaration" data-act="doc-focus" data-key="declaration">${esc(declaration).replace(/\n/g, '<br />')}</p></div>` : ''}
+      <p class="inv-terms doc-val" data-doc-val="declaration">${esc(declaration).replace(/\n/g, '<br />')}</p></div>` : ''}
     ${notes ? `<div class="inv-block wide"><h4>Notes</h4>
-      <p class="inv-terms doc-val" data-doc-val="notes" data-act="doc-focus" data-key="notes">${esc(notes).replace(/\n/g, '<br />')}</p></div>` : ''}
+      <p class="inv-terms doc-val" data-doc-val="notes">${esc(notes).replace(/\n/g, '<br />')}</p></div>` : ''}
   </div>`;
 
   const signed = `<div class="inv-sign">
@@ -10881,6 +10953,9 @@ const ACTIONS = {
     loadActivity();
   },
   'audit-more': () => loadActivity(true),
+  // The page re-reads itself on every visit and whenever a delta says something
+  // moved; this is for the person who does not want to take that on trust.
+  'audit-refresh': () => { S.activity.dirty = true; render(); },
   'sessions-refresh': () => loadSessions(),
   // A row in the live panel: who opened what, on which device, and what they
   // changed last.
@@ -12240,6 +12315,9 @@ function routeFromHash() {
     return;
   }
   S.view = want;
+  // Every visit to the log is a fresh question. Cached for a whole session, the
+  // page answered last week's.
+  if (S.view === 'activity') S.activity.dirty = true;
 }
 
 window.addEventListener('hashchange', () => {

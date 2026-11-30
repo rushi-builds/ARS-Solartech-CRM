@@ -6099,7 +6099,11 @@ app.delete('/api/orders/:id/notes/:noteId', async (c) => {
     return c.json({ error: 'forbidden', message: 'Only the author or an admin can delete this note' }, 403);
   }
   await deleteOrderNote(c.env.DB, noteId, id);
-  return c.json({ ok: true, notes: await listOrderNotes(c.env.DB, id) });
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'note_delete',
+    `${u.name || 'Someone'} deleted a note on ${id}`);
+  // Not just the trail: the row is gone, so every other open tab has to be told
+  // as well. Without the receipt this screen was the only one that knew.
+  return c.json({ ok: true, notes: await listOrderNotes(c.env.DB, id), ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- order tags
@@ -6193,6 +6197,8 @@ app.put('/api/orders/:id/tags', async (c) => {
   const tags = Array.isArray(body.tags) ? body.tags : [];
   const u: User = c.get('user');
   const clean = await setOrderTags(c.env.DB, id, tags, u.sub);
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'tags',
+    clean.length ? `${u.name || 'Someone'} tagged it ${clean.join(', ')}` : `${u.name || 'Someone'} cleared the tags on ${id}`);
   return c.json({ ok: true, tags: clean, ...await receipt(c) });
 });
 
