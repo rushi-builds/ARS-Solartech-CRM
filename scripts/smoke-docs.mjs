@@ -254,8 +254,59 @@ try {
   ok(afterWa.json.sends['invoice:DSP-001'].channel === 'whatsapp', 'and the hand-off is recorded as a hand-off');
 
   /* ── 8. the order file has its own paper ──────────────────────────── */
-  const ord = await api('/api/docs/order/ARS-2627-001/pdf', { headers: {}, }, owner);
-  ok(ord.status === 200, 'an order file renders a PDF too');
+  const ordDoc = await api('/api/docs/order/ARS-2627-001', {}, owner);
+  const bytesOf = async (path) => Buffer.from(await (await fetch(BASE + path,
+    { headers: { cookie: owner } })).arrayBuffer());
+  const ordBytes = await bytesOf('/api/docs/order/ARS-2627-001/pdf');
+  ok(ordBytes.slice(0, 4).toString('latin1') === '%PDF', 'an order file renders a PDF too');
+
+  /* ── 8b. the customer gets a different document, not that one ──────── */
+  const cnfDoc = await api('/api/docs/customer/ARS-2627-001', {}, owner);
+  ok(cnfDoc.status === 200 && cnfDoc.json.docNo === 'ARS/CNF/ARS-2627-001',
+    'the customer confirmation is known by its own number', cnfDoc.json?.docNo);
+  ok(cnfDoc.json.filename !== ordDoc.json.filename, 'and has its own file name',
+    `${ordDoc.json.filename} -> ${cnfDoc.json.filename}`);
+  const cnfBytes = await bytesOf('/api/docs/customer/ARS-2627-001/pdf');
+  ok(cnfBytes.slice(0, 4).toString('latin1') === '%PDF', 'it renders as a real PDF',
+    String(cnfBytes.length) + ' bytes');
+  ok(!cnfBytes.equals(ordBytes), 'and they are not the same bytes: two documents, not one saved twice',
+    `${ordBytes.length} vs ${cnfBytes.length} bytes`);
+  // What is printed on each file, read off the model the bytes are drawn from.
+  ok(ordDoc.json.title === 'ORDER FILE' && ordDoc.json.stageRows === 8,
+    'the office file is titled as one, with all eight stages on it',
+    `${ordDoc.json.title} / ${ordDoc.json.stageRows} stages`);
+  ok(cnfDoc.json.title === 'ORDER CONFIRMATION' && cnfDoc.json.customerCopy === true,
+    'the customer file says it is a confirmation, and is marked as the customer copy',
+    `${cnfDoc.json.title} / customerCopy ${cnfDoc.json.customerCopy}`);
+  ok(cnfDoc.json.stageRows === 0, 'and carries no stage table at all',
+    String(cnfDoc.json.stageRows));
+  ok(cnfDoc.json.particulars.includes('Rate') && cnfDoc.json.particulars.includes('Order value') &&
+    cnfDoc.json.particulars.includes('Delivery by'),
+    'it does carry what the customer needs: rate, order value, delivery date',
+    cnfDoc.json.particulars.join(', '));
+  ok(!cnfDoc.json.particulars.includes('Sales owner') && !ordDoc.json.particulars.includes('Order value'),
+    'and neither file carries the other\'s particulars',
+    `customer: ${cnfDoc.json.particulars.join(', ')}`);
+
+  // The pencil on the customer's copy writes the same order: it is one job.
+  const cnfEdit = await api('/api/docs/customer/ARS-2627-001/edits', {
+    method: 'PUT', body: JSON.stringify({ fields: { 'order.project': 'Suryodaya 1 MW - phase two' } }),
+  }, owner);
+  ok(cnfEdit.status === 200 && cnfEdit.json.fields['order.project'] === 'Suryodaya 1 MW - phase two',
+    'a line typed on the customer\'s copy is stored', JSON.stringify(cnfEdit.json?.fields));
+  const ordAfter = await api('/api/docs/order/ARS-2627-001', {}, owner);
+  ok(ordAfter.json.fields['order.project'] === 'Suryodaya 1 MW - phase two',
+    'and is the same line on the office file, because it is one order',
+    JSON.stringify(ordAfter.json?.fields));
+  const cnfNum = await api('/api/docs/customer/ARS-2627-001/edits', {
+    method: 'PUT', body: JSON.stringify({ numbers: { rate: 71000 } }),
+  }, owner);
+  ok(cnfNum.status === 200, 'a figure can be typed on the customer\'s copy too');
+  const boot2 = await api('/api/bootstrap', {}, owner);
+  const o2 = (boot2.json.orders || []).find((x) => x.id === 'ARS-2627-001');
+  ok(Number(o2.rate) === 71000, 'and it moves the same register the office reads', String(o2.rate));
+  const cnfBad = await api('/api/docs/customer/NOPE-1', {}, owner);
+  ok(cnfBad.status === 404, 'a confirmation for an order that does not exist is not found', String(cnfBad.status));
 
   /* ── 9. without the power, neither the pencil nor the envelope ────── */
   const made = await api('/api/users', {
@@ -271,6 +322,8 @@ try {
   ok(viewerEdit.status === 403, 'and cannot edit it', String(viewerEdit.status));
   const viewerSend = await api('/api/docs/invoice/DSP-001/send', { method: 'POST', body: JSON.stringify({ channel: 'email', to: 'x@y.test' }) }, viewer);
   ok(viewerSend.status === 403, 'and cannot mail it', String(viewerSend.status));
+  const viewerCnf = await api('/api/docs/customer/ARS-2627-001', {}, viewer);
+  ok(viewerCnf.status === 403, 'nor pull the customer\'s copy of an order', String(viewerCnf.status));
 
   /* ── 10. the power is a tickable thing, and Accounts is a department ─ */
   const bootCaps = await api('/api/bootstrap', {}, owner);

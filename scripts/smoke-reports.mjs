@@ -179,7 +179,7 @@ console.log('\nthe reports page: five cards, then the book');
   const docs = [...book.querySelectorAll('.rep-doc')];
   ok(docs.length === 5, 'the whole book tab still offers the five registers', String(docs.length));
   const names = docs.map((d) => d.querySelector('b').textContent);
-  ok(['Full report', 'Order register', 'Dispatch register', 'Invoice register', 'Inspection register']
+  ok(['The Whole Book', 'Order register', 'Dispatch register', 'Invoice register', 'Inspection register']
     .every((n) => names.includes(n)), 'the five kinds an office asks for', names.join(' / '));
   ok(docs.every((d) => /^#\/report\//.test(d.getAttribute('href'))), 'each opening its own address');
   ok(/2 orders/.test(flat(book)) && /2 loads/.test(flat(book)), 'with how much is on each',
@@ -211,14 +211,18 @@ console.log("\none order: choosing a document draws it, it does not download it"
   // The list of documents, in the order an office asks for them.
   const acts = [...page.querySelectorAll('.rep-act')];
   const titles = acts.map((a) => a.querySelector('.ra-main b').textContent.replace(/\s+/g, ' ').trim());
-  const want = ['Generate Full Report', 'Download Customer PDF', 'Generate Invoice',
-    'Dispatch and Lorry Note', 'Inspection Certificate', 'Paper Trail and History'];
+  const want = ['Internal Order Dossier', 'Customer Order Report', 'Tax Invoice',
+    'Dispatch & Lorry Note', 'Quality Inspection Certificate', 'Paper Trail and History'];
   ok(titles.length === 6, 'six documents, one per row', String(titles.length));
   ok(want.every((w, i) => titles[i].startsWith(w)), 'in the order they are asked for', titles.join(' / '));
   ok(acts.every((a) => !!a.querySelector('.ra-ico') && !!a.querySelector('.ra-badge') && !!a.querySelector('.ra-go')),
     'each with an icon, a badge saying what it produces, and where it goes');
-  ok(/A4 Print/.test(titles[0]) && /PDF File/.test(titles[1]) && /Billing/.test(titles[2]),
-    'the badges say what comes back: A4, PDF, billing', titles.slice(0, 3).join(' | '));
+  ok(/Office copy/.test(titles[0]) && /For the customer/.test(titles[1]) && /Billing/.test(titles[2]),
+    'the badges say whose paper it is: the office\'s, the customer\'s, the taxman\'s',
+    titles.slice(0, 3).join(' | '));
+  // The two reports that used to be one sheet under two names.
+  ok(!/Full report|Customer PDF|Generate Full|customer report/i.test(titles.slice(0, 2).join(' ')),
+    'neither is called \"Full report\" or \"Customer report\" any more', titles.slice(0, 2).join(' | '));
   ok(/QC Findings/.test(titles[4]), 'an inspection with failures says so, not "QC Pending"', titles[4]);
 
   // A row is a choice, not a download: five of the six draw into the pane.
@@ -231,13 +235,34 @@ console.log("\none order: choosing a document draws it, it does not download it"
 
   // Choosing draws exactly that document, with its own name on the pane.
   const full = show('full');
-  ok(full.title === 'Full report' && full.sheet && full.on[0].startsWith('Generate Full Report'),
-    'the full report is the one you land on', full.title);
+  ok(full.title === 'Internal order dossier ARS-2627-001' && full.sheet &&
+    full.on[0].startsWith('Internal Order Dossier'),
+    'the office dossier is the one you land on, named as one', full.title);
+  ok(/Internal/.test(full.el.querySelector('.prev-kind')?.textContent || ''),
+    'and the pane says which paper it is, beside the title',
+    full.el.querySelector('.prev-kind')?.textContent);
+
+  // The customer's copy: a different document, not this one under another name.
   const pdf = show('pdf');
-  ok(pdf.title === 'Customer PDF' && pdf.sheet && pdf.on[0].startsWith('Download Customer PDF'),
-    'the PDF is the same sheet, named for what it becomes', pdf.title);
+  const custText = flat(pdf.el.querySelector('#repPreview'));
+  ok(pdf.title === 'Customer order report ARS-2627-001' && pdf.sheet &&
+    pdf.on[0].startsWith('Customer Order Report'),
+    'the customer report is drawn as its own document', pdf.title);
+  ok(/For the customer/.test(pdf.el.querySelector('.prev-kind')?.textContent || ''),
+    'and is marked for the customer, not for the office',
+    pdf.el.querySelector('.prev-kind')?.textContent);
+  ok(/ARS\/CNF\/ARS-2627-001/.test(custText), 'with its own number, not the order file\'s',
+    (custText.match(/ARS\/CNF\/[A-Z0-9-]+/) || [''])[0]);
+  ok(custText !== flat(full.el.querySelector('#repPreview')),
+    'the two sheets are not the same text on screen');
+  ok(/What was ordered/.test(custText) && /Deliveries/.test(custText) && /Quality/.test(custText),
+    'the customer gets what was sold, what is coming and what was checked', custText.slice(0, 120));
+  ok(!/Production stages|Department|Sales owner|Remarks/.test(custText),
+    'and none of the office\'s machinery - stages, departments, remarks');
+  ok(!!pdf.el.querySelector('[data-act="rep-doc-pdf"][data-kind="customer"]'),
+    'Download on that row writes the customer\'s PDF, not the office\'s');
   const inv = show('invoice', 'd1');
-  ok(inv.title === 'Invoice INV-2291' && inv.sheet, 'the invoice draws that lorry invoice', inv.title);
+  ok(inv.title === 'Tax invoice INV-2291' && inv.sheet, 'the invoice draws that lorry invoice', inv.title);
   ok(inv.dl === 'Download' && !!inv.el.querySelector('[data-act="rep-doc-pdf"][data-kind="invoice"]'),
     'and the pane downloads that invoice, not the order behind it', inv.dl);
   const kit = show('lorry', 'd1');
@@ -245,8 +270,9 @@ console.log("\none order: choosing a document draws it, it does not download it"
     'the lorry note draws the note the driver carries', kit.title);
   ok(!kit.acts.includes('Edit'), 'and it is not offered a pencil it has no fields for', kit.acts.join(' | '));
   const qc = show('qc');
-  ok(qc.title === 'Inspection certificate' && qc.sheet && /section 05/i.test(flat(qc.el)),
-    'the inspection is drawn where it actually lives - section 05 of the sheet', qc.title);
+  ok(qc.title === 'Quality inspection certificate' && qc.sheet &&
+    /ARS\/QC\/ARS-2627-001/.test(flat(qc.el)),
+    'the inspection is a certificate with its own number, not a caption over the sheet', qc.title);
 
   // Ready and waiting: a document made of facts that do not exist yet can be
   // previewed as a draft, but the card says so and the Download is not offered.
@@ -453,6 +479,124 @@ console.log("\nthe pencil on the preview edits the sheet, and the edit saves");
   ok(after && after.textContent.trim() === 'Edited by the desk',
     'the edit is on the sheet afterwards, not only in the database', after && after.textContent.trim());
 
+  // A rate that was never entered is the hole the desk needs to fill: the line
+  // is there, saying so, and typing on it fills the hole - including the figure
+  // that a document cannot do without.
+  ok(/not recorded/.test(doc.querySelector('#repPreview')?.textContent || ''),
+    'an order with no rate says so on the sheet, on the value line itself');
+  calls.length = 0;
+  doc.querySelector('.prev-acts [data-act="doc-edit"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 80));
+  const hole = doc.querySelector('#repPreview [data-doc-num-mark="rate"]');
+  ok(!!hole && hole.getAttribute('contenteditable') === 'true',
+    'and the hole itself is where the rate is typed', hole && hole.textContent);
+  hole.textContent = '12500';
+  doc.querySelector('[data-act="doc-edit-save"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 220));
+  const put3 = JSON.parse(calls.filter(([u, m]) => m === 'PUT').slice(-1)[0]?.[2] || '{}');
+  ok(put3.numbers && put3.numbers.rate === 12500,
+    'typing into the hole writes the missing figure', JSON.stringify(put3.numbers || {}));
+  ok(/register/.test(doc.querySelector('#toasts')?.textContent || ''),
+    'and the toast says the register moved with the paper',
+    (doc.querySelector('#toasts')?.textContent || '').trim().slice(0, 90));
+
+  // Once a rate is there, it prints as money and a typed figure is read out of
+  // it - grouped thousands are thousands, not the first digits of one.
+  w.eval("S.d.orders[0].rate = 12500; S.docEdit = null; render();");
+  await new Promise((r) => setTimeout(r, 120));
+  calls.length = 0;
+  doc.querySelector('.prev-acts [data-act="doc-edit"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 80));
+  const nums = [...doc.querySelectorAll('#repPreview [data-doc-num-mark]')];
+  ok(nums.length >= 2, 'the figures on the sheet are marked as figures', String(nums.length));
+  ok(nums.every((el) => el.getAttribute('contenteditable') === 'true'),
+    'and they all open for typing with the pencil, like the words do',
+    nums.map((el) => el.getAttribute('contenteditable')).join(','));
+  const rateEl = doc.querySelector('#repPreview [data-doc-num-mark="rate"]');
+  ok(!!rateEl && /12,?500/.test(rateEl.textContent), 'the rate is one of them, printed as money',
+    rateEl && rateEl.textContent);
+  rateEl.textContent = '13,250';
+  doc.querySelector('[data-act="doc-edit-save"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 220));
+  const put2 = JSON.parse(calls.filter(([u, m]) => m === 'PUT').slice(-1)[0]?.[2] || '{}');
+  ok(put2.numbers && put2.numbers.rate === 13250,
+    'the figure is sent as a number, grouped thousands and all', JSON.stringify(put2.numbers || {}));
+  ok(!put2.fields || put2.fields.rate === undefined,
+    'and not as a line of text pretending to be money', JSON.stringify(Object.keys(put2.fields || {})));
+
+  // The quantity is a figure of the same kind: the tonnes the order is for, the
+  // number every lorry's share and every balance is worked out from.
+  calls.length = 0;
+  doc.querySelector('.prev-acts [data-act="doc-edit"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 80));
+  const mtEl = doc.querySelector('#repPreview [data-doc-num-mark="mt"]');
+  ok(!!mtEl && mtEl.getAttribute('contenteditable') === 'true',
+    'the ordered quantity is a figure you can type on', mtEl && mtEl.textContent);
+  mtEl.textContent = '45';
+  doc.querySelector('[data-act="doc-edit-save"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 220));
+  const put4 = JSON.parse(calls.filter(([u, m]) => m === 'PUT').slice(-1)[0]?.[2] || '{}');
+  ok(put4.numbers && put4.numbers.mt === 45,
+    'and it is sent as the order quantity', JSON.stringify(put4.numbers || {}));
+
+  // A figure the account has no power over is printed, not offered: a pencil
+  // that opens onto a 403 is worse than no pencil.
+  w.eval("S.d.capabilities.order = false; S.d.capabilities.disp = false; S.docEdit = null; render();");
+  await new Promise((r) => setTimeout(r, 120));
+  doc.querySelector('.prev-acts [data-act="doc-edit"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 80));
+  const lockedNums = [...doc.querySelectorAll('#repPreview [data-doc-num-mark]')];
+  ok(lockedNums.length >= 2 && lockedNums.every((el) => el.getAttribute('contenteditable') === null),
+    'without the power that owns a figure, it stays printed',
+    lockedNums.map((el) => el.getAttribute('contenteditable')).join(','));
+  ok(/owns it/.test(lockedNums[0].getAttribute('title') || ''),
+    'and says which power it would take', lockedNums[0].getAttribute('title'));
+  w.eval("S.d.capabilities.order = true; S.docEdit = null; render();");
+  await new Promise((r) => setTimeout(r, 120));
+
+  // On the customer's row the pencil edits the confirmation and Save writes it
+  // to the confirmation's own address - the two files stay two files.
+  w.eval("S.repDoc = { doc: 'pdf', lorry: '' }; S.docEdit = null; render();");
+  await new Promise((r) => setTimeout(r, 150));
+  calls.length = 0;
+  const cpen = doc.querySelector('.prev-acts [data-act="doc-edit"]');
+  ok(!!cpen, 'the customer report carries the pencil too');
+  cpen.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 80));
+  const cline = doc.querySelector('#repPreview [data-doc-val="order.project"]');
+  ok(!!cline && cline.getAttribute('contenteditable') === 'true',
+    'and a line on it opens for typing', cline && cline.textContent.trim());
+  cline.textContent = 'Suryodaya phase two';
+  doc.querySelector('[data-act="doc-edit-save"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 220));
+  const cput = calls.filter(([u, m]) => m === 'PUT');
+  ok(cput.length === 1 && /\/api\/docs\/customer\/ARS-2627-001\/edits$/.test(cput[0][0]),
+    'and Save writes it as the customer confirmation, not as the office file',
+    cput.map((c) => c.slice(0, 2).join(' ')).join(' | '));
+  ok(w.eval('currentDoc().kind') === 'customer',
+    'so Share on that row mails the confirmation', String(w.eval('currentDoc().kind')));
+  w.eval("S.repDoc = { doc: 'full', lorry: '' }; S.docEdit = null; render();");
+  await new Promise((r) => setTimeout(r, 120));
+
+  // The confirmation has a page of its own: Print from its row opens that page,
+  // so what comes out of the printer is the customer's copy, not the office file.
+  w.eval("S.report = { kind: 'customer', id: 'ARS-2627-001' }; render();");
+  await new Promise((r) => setTimeout(r, 150));
+  const cpage = doc.querySelector('#view');
+  ok(/Order confirmation ARS-2627-001/.test(cpage.textContent),
+    'the customer page is headed as a confirmation',
+    cpage.querySelector('.rep-head')?.textContent.replace(/\s+/g, ' ').trim().slice(0, 60));
+  ok(/ARS\/CNF\/ARS-2627-001/.test(cpage.textContent), 'carries the confirmation number');
+  ok(!/Production stages/.test(cpage.textContent), 'and no stage table on the page either');
+  ok(!!doc.querySelector('.rep-bar [data-act="doc-download"][data-kind="customer"]'),
+    'its Download is the customer file');
+  ok(w.eval('currentDoc().kind') === 'customer',
+    'and the page is that document, so its pencil writes the confirmation',
+    String(w.eval('currentDoc().kind')));
+  ok(!!doc.querySelector('.rep-bar [data-act="doc-edit"]'), 'with the pencil on the bar');
+  w.eval("S.report = { kind: 'order', id: 'ARS-2627-001' }; S.repDoc = { doc: 'full', lorry: '' }; S.docEdit = null; render();");
+  await new Promise((r) => setTimeout(r, 150));
+
   // Edit is on the bar without hunting, and it does not disappear for someone
   // whose account can work the order but was never given the mailing power.
   w.eval('S.docEdit = null; S.d.capabilities.send = false; render();');
@@ -478,7 +622,7 @@ console.log("\nthe pencil on the preview edits the sheet, and the edit saves");
   const rows = [...doc.querySelectorAll('.rep-act')];
   rows[2].dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 120));
-  ok(doc.querySelector('.prev-head h3').textContent === 'Invoice INV-2291',
+  ok(doc.querySelector('.prev-head h3').textContent === 'Tax invoice INV-2291',
     'clicking the invoice row draws it, without leaving the page',
     doc.querySelector('.prev-head h3').textContent);
   ok(scrolls.length === 0, 'and nothing scrolls: the page stays where it was', scrolls.join(' | '));
@@ -525,12 +669,21 @@ console.log("\nthe pencil on the preview edits the sheet, and the edit saves");
   ok(!!doc.querySelector('.prev-acts [data-act="doc-edit"]'),
     'so Edit is on the certificate, where the screenshot said it was missing');
 
-  // The customer copy says which copy it is - that is what makes it a different
-  // document from the full report on screen, and it is true of the file.
+  // The customer's copy is drawn as the customer's copy: its own number, its own
+  // sections, and nothing of the office's machinery on it.
   await pickDoc('pdf');
-  ok(!!doc.querySelector('#repPreview .prev-copy') &&
-    /Customer copy/.test(doc.querySelector('#repPreview .prev-copy').textContent),
-    'the customer PDF is drawn as the customer copy');
+  const cpane = doc.querySelector('#repPreview');
+  ok(/ARS\/CNF\/ARS-2627-001/.test(cpane.textContent),
+    'the customer report carries the confirmation number',
+    (cpane.textContent.replace(/\s+/g, ' ').match(/ARS\/CNF\/[A-Z0-9-]+/) || [''])[0]);
+  ok([...cpane.querySelectorAll('.rep-sec-head h2')].map((h) => h.textContent.trim()).join('|') ===
+    'What was ordered|Deliveries|Quality|Terms',
+    'and only those four sections',
+    [...cpane.querySelectorAll('.rep-sec-head h2')].map((h) => h.textContent.trim()).join('|'));
+  ok(!/Production stages|Department|Remarks/.test(cpane.textContent),
+    'no stage table, no department, no internal remark on the customer\'s paper');
+  ok(!!doc.querySelector('.prev-acts [data-act="rep-doc-pdf"][data-kind="customer"]'),
+    'and Download sends the customer file, not the dossier');
 
   // A lorry note is the driver's slip: figures off the dispatch, nothing to type.
   await pickDoc('lorry');
@@ -553,8 +706,9 @@ console.log("\nthe pencil on the preview edits the sheet, and the edit saves");
   sheetMarks[1].textContent = 'Typed on the sheet';
   doc.querySelector('.rep-bar [data-act="doc-edit-save"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 220));
-  ok(calls.filter(([u, m]) => m === 'PUT' && /\/api\/docs\/order\/ARS-2627-001\/edits$/.test(u)).length >= 2,
-    'and Save stores it from there as well');
+  ok(calls.filter(([u, m]) => m === 'PUT' && /\/api\/docs\/order\/ARS-2627-001\/edits$/.test(u)).length >= 1,
+    'and Save stores it from there as well',
+    calls.filter(([u, m]) => m === 'PUT').map((c) => c[0]).join(' | '));
   ok(w.eval('S.docEdit') === null, 'closing the pencil again');
   w.eval("S.report = { kind: 'order', id: 'ARS-2627-001', part: '' }; render();");
   await new Promise((r) => setTimeout(r, 100));

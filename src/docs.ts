@@ -57,7 +57,7 @@ export const DOC_FIELDS: Record<string, string[]> = {
 };
 
 /** The numbers a pencil may change - and where the change really lands. */
-export const DOC_NUMBERS = ['qty', 'rate', 'gst'] as const;
+export const DOC_NUMBERS = ['qty', 'rate', 'gst', 'mt'] as const;
 
 export type DocEdits = {
   fields: Record<string, string>;
@@ -580,7 +580,21 @@ export async function buildInvoice(db: D1Database, dispatchId: string): Promise<
   };
 }
 
-export async function buildOrderDoc(db: D1Database, orderId: string): Promise<BuiltDoc | null> {
+/**
+ * The order file - and, with `customer: true`, the confirmation the customer is
+ * given.
+ *
+ * These are two documents, not one with a different heading. The internal file
+ * is how the office runs the job: every stage against its plan, who holds it,
+ * what slipped and why, and the inspection's findings. The customer's copy is
+ * what was sold and what will arrive: quantity, rate, value, the delivery
+ * schedule and the quality verdict. Internal stages, departments, delays, the
+ * sales owner's name and the office's own remarks have no business on it.
+ */
+export async function buildOrderDoc(
+  db: D1Database, orderId: string, opts: { customer?: boolean } = {},
+): Promise<BuiltDoc | null> {
+  const customerCopy = !!opts.customer;
   const order = await db.prepare('SELECT * FROM orders WHERE id = ?').bind(orderId).first<any>();
   if (!order) return null;
   const settings = await getSettings(db);
@@ -639,10 +653,25 @@ export async function buildOrderDoc(db: D1Database, orderId: string): Promise<Bu
 
   const buyer = buyerBlock(customer, order.customer);
   const buyerName = t('buyer.name') || buyer.name;
-  const docNo = `ARS/ORD/${order.id}`;
+  const docNo = customerCopy ? `ARS/CNF/${order.id}` : `ARS/ORD/${order.id}`;
+  const rate = rateOf(order);
+  const value = rate === null ? null : round2(rate * num(order.mt, 2));
+  const customerParticulars: Array<[string, string]> = [
+    ['Customer', buyerName],
+    ['Project', t('order.project') || order.project || '-'],
+    ['Structure', t('order.structure') || order.structure_type || '-'],
+    ['Capacity', t('order.capacity') || (order.kwp ? `${num(order.kwp, 2)} kWp` : '-')],
+    ['Quantity', `${num(order.mt, 2)} MT`],
+    ['Rate', rate === null ? '-' : `${inr(rate)} / MT`],
+    ['Order value', value === null ? '-' : inr(value)],
+    ['PO date', t('order.poDate') || dayText(order.po_date) || '-'],
+    ['Delivery by', t('order.dueDate') || dayText(order.due_date) || '-'],
+    ['Our reference', t('refs.ourRef') || order.id],
+  ];
   const model: OrderModel = {
     kind: 'order',
-    title: 'ORDER FILE',
+    customer: customerCopy,
+    title: customerCopy ? 'ORDER CONFIRMATION' : 'ORDER FILE',
     docNo,
     date: stampText(),
     orderId: order.id,
@@ -652,7 +681,7 @@ export async function buildOrderDoc(db: D1Database, orderId: string): Promise<Bu
       gstin: t('buyer.gstin') || buyer.gstin,
       lines: t('buyer.address') ? String(t('buyer.address')).split('\n') : buyer.lines,
     },
-    particulars: [
+    particulars: customerCopy ? customerParticulars : [
       ['Customer', buyerName],
       ['Project', t('order.project') || order.project || '-'],
       ['Structure', t('order.structure') || order.structure_type || '-'],
@@ -666,14 +695,22 @@ export async function buildOrderDoc(db: D1Database, orderId: string): Promise<Bu
       ['Status', t('order.status') || (order.status === 'closed' ? 'Closed' : 'Open')],
       ['Our reference', t('refs.ourRef') || order.id],
     ],
-    stages,
+    // The stage plan is the office's own instrument: it names departments and
+    // says which ones are late. A customer's copy carries none of it.
+    stages: customerCopy ? [] : stages,
     lorries,
-    notes: t('notes') || String(order.remarks || ''),
+    // The internal file falls back to the office's remarks; the customer's copy
+    // never does - a remark like "trial fit failed, rework" is not a document.
+    notes: customerCopy ? t('notes') : (t('notes') || String(order.remarks || '')),
     terms: t('terms') || String(company.terms || ''),
     stamp: stampText(),
   };
 
-  return { kind: 'order', id: orderId, docNo, label: `order file ${docNo}`, orderId, filename: fileFor(docNo), model, target: orderId };
+  return {
+    kind: 'order', id: orderId, docNo,
+    label: `${customerCopy ? 'customer confirmation' : 'order file'} ${docNo}`,
+    orderId, filename: fileFor(docNo), model, target: orderId,
+  };
 }
 
 /** ARS/INV/001 → ARS-INV-001.pdf: a filename that survives every mail client. */
@@ -721,7 +758,9 @@ export async function renderDoc(
   env: { DB: D1Database; ASSETS: { fetch(r: Request): Promise<Response> }; APP_ORIGIN?: string },
   kind: string, id: string,
 ): Promise<{ bytes: Uint8Array; filename: string; docNo: string; orderId: string } | null> {
-  const built = kind === 'order' ? await buildOrderDoc(env.DB, id) : await buildInvoice(env.DB, id);
+  const built = kind === 'order' ? await buildOrderDoc(env.DB, id)
+    : kind === 'customer' ? await buildOrderDoc(env.DB, id, { customer: true })
+      : await buildInvoice(env.DB, id);
   if (!built) return null;
   const [fonts, logo] = await Promise.all([loadFonts(env.ASSETS), loadLogo(env.ASSETS)]);
   const bytes = await renderPdf(built.model, {

@@ -7117,7 +7117,7 @@ function paletteItems(query) {
   if (cap('disp')) out.push({ kind: 'Action', label: 'Dispatch entry', hint: 'Record a batch, vehicle and invoice', run: () => dispatchModal(null) });
   out.push({ kind: 'Action', label: 'Export orders', hint: 'Download the order book as CSV', run: () => exportOrders() });
   // The paper is a command too: Cmd-K then "report" is how the office will use it.
-  out.push({ kind: 'Action', label: 'Full report', hint: 'Every register on A4, ready to print or save as PDF', run: () => { location.hash = '#/report/full'; } });
+  out.push({ kind: 'Action', label: 'The Whole Book', hint: 'Every register on A4, ready to print or save as PDF', run: () => { location.hash = '#/report/full'; } });
   out.push({ kind: 'Action', label: 'Order register', hint: 'A4 register of the order book', run: () => { location.hash = '#/report/orders'; } });
   out.push({ kind: 'Action', label: 'Dispatch register', hint: 'A4 register of every lorry load', run: () => { location.hash = '#/report/dispatch'; } });
   out.push({ kind: 'Action', label: 'Toggle theme', hint: 'Light / dark', run: () => toggleTheme() });
@@ -8190,8 +8190,8 @@ function dispatchImportModal() {
 
 const REPORTS = {
   full: {
-    title: 'Full report',
-    sub: 'The order book, the lorries, the invoices and the inspections',
+    title: 'The Whole Book',
+    sub: 'Every register in one file - orders, lorries, invoices and inspections, each on its own page',
     code: 'FULL',
     icon: 'box',
   },
@@ -8823,6 +8823,108 @@ function viewReportQc(id) {
   return repFrame(meta, [repInspectionSec(o)], repSign(['Inspected by', 'Checked by', 'Approved by']), {});
 }
 
+/**
+ * The customer's copy: what was ordered, what is coming, and what was checked.
+ *
+ * It is a different document from the internal file, not the same one with a
+ * different heading. The internal file is how the office runs the job - every
+ * stage against its plan, who holds it, what slipped, the office's own remarks
+ * and the inspection's findings. None of that is a customer's business. What is:
+ * the order as agreed, at what rate, what has been delivered and what is left,
+ * and whether the load was checked before it left.
+ */
+function viewReportCustomer(id, opts = {}) {
+  const o = (S.d.orders || []).find((x) => x.id === id);
+  if (!o) return '';
+  const disp = (S.d.dispatches || []).filter((d) => d.order_id === o.id)
+    .sort((a, b) => String(a.adate || a.pdate || '').localeCompare(String(b.adate || b.pdate || '')));
+  const val = orderValue(o);
+  const sent = disp.reduce((sum, d) => sum + (Number(d.qty) || 0), 0);
+  const meta = {
+    title: `Order confirmation ${o.id}`,
+    sub: `${o.customer || 'Customer'} · ${o.project || 'order file'}`,
+    code: 'CNF',
+    docNo: `ARS/CNF/${o.id}`,
+    bar: opts.bar || '',
+    meta: [['As on', esc(repDate(S.d && S.d.today))], ['Order', esc(o.id)]],
+  };
+  // The words on this copy are the same words as on the office's: a project
+  // name corrected here is corrected on both, because it is one order. The
+  // figures are not - quantity and value are worked out from the rate.
+  const pair = (k, v, key) => `<div class="rep-pair"><i>${esc(k)}</i><b>${key ? docVal(key, v) : v}</b></div>`;
+  const ordered = `<div class="rep-grid">
+      ${pair('Project', esc(o.project || '-'), 'order.project')}
+      ${pair('Structure', esc(o.structure_type || '-'), 'order.structure')}
+      ${pair('Capacity', o.kwp ? `${n1(o.kwp)} kWp` : '-', 'order.capacity')}
+      ${pair('Quantity', docNum('mt', `${n1(o.mt)} MT`))}
+      ${pair('Rate', val.rate === null ? 'not recorded' : `${inr(val.rate)} / MT`)}
+      ${pair('Order value', val.basic === null ? '-' : inr(val.basic))}
+      ${pair('PO date', esc(fmt(o.po_date)), 'order.poDate')}
+      ${pair('Delivery by', esc(fmt(o.due_date)), 'order.dueDate')}
+      ${pair('Our reference', esc(o.id), 'refs.ourRef')}
+    </div>`;
+  const rows = disp.map((d) => [
+    `<b class="mono">${esc(d.batch || d.id)}</b>`,
+    n1(d.qty),
+    d.adate ? esc(fmt(d.adate)) : `planned ${esc(fmt(d.pdate))}`,
+    esc(d.vehicle || '-'),
+    [d.invoice ? `Invoice ${esc(d.invoice)}` : 'Challan', d.eway ? `E-way ${esc(d.eway)}` : '']
+      .filter(Boolean).join(' · '),
+  ]);
+  const deliveries = disp.length
+    ? repTable(
+      [{ h: 'Delivery', w: 18 }, { h: 'Qty (MT)', w: 14, num: true }, { h: 'Date', w: 22 },
+        { h: 'Vehicle', w: 20 }, { h: 'Papers', w: 26 }],
+      rows,
+      [`<b>${disp.length} load${disp.length === 1 ? '' : 's'}</b>`, n1(sent), '',
+        '', `${n1(Math.max(0, (Number(o.mt) || 0) - sent))} MT to come`],
+      'Nothing has been dispatched yet.',
+    )
+    : `<p class="rep-note">Nothing has been dispatched yet. The first load will be listed here, with its
+        vehicle and its papers.</p>`;
+  const q = o.qc;
+  const quality = q && q.n
+    ? `<div class="rep-grid three">
+        ${pair('Lines inspected', String(q.n))}
+        ${pair('Result', q.fails ? repTag(`${q.fails} put right`, 'amber') : repTag('all cleared', 'green'))}
+        ${pair('Inspected on', esc(fmt(q.at)))}
+      </div>`
+    : `<p class="rep-note">The inspection happens before the first load leaves. Its result is added to this
+        page when it is done.</p>`;
+  const terms = String((S.d.settings && S.d.settings.company && S.d.settings.company.terms) || '').trim();
+  const termsSec = [repSec('Terms', 'as agreed with the order',
+    `<p class="rep-terms">${docVal('terms', terms ? esc(terms).replace(/\n/g, '<br />') : 'No terms recorded for this workspace yet - press Edit and write them.')}</p>`)];
+  return repFrame(meta, [
+    repSec('What was ordered', 'the order as agreed', ordered),
+    repSec('Deliveries', 'what has gone, and what is still to come', deliveries),
+    repSec('Quality', 'checked before the load leaves', quality),
+    ...termsSec,
+  ], repSign(['For ARS Solartech', 'Received by the customer']), opts);
+}
+
+/**
+ * The customer's confirmation on its own page - what its row's Print opens, and
+ * the only way to print this document rather than the office file behind it.
+ */
+function viewReportCustomerPage(id) {
+  loadDocs();
+  const o = (S.d.orders || []).find((x) => x.id === id);
+  if (!o) {
+    return `<div class="empty" style="padding:60px 12px">
+      That order is not on this workspace any more.
+      <div style="margin-top:12px"><a class="btn ghost small" href="#/reports">Back to reports</a></div>
+    </div>`;
+  }
+  return viewReportCustomer(o.id, {
+    bar: docBar('customer', o.id),
+    sent: docSentLine('customer', o.id),
+    editing: docEditing('customer', o.id),
+    pdf: { kind: 'customer', id: o.id },
+    back: { href: `#/report/order/${encodeURIComponent(o.id)}`, label: 'Back to the order' },
+    mid: `<span class="rep-bar-note">Customer order report ${esc(o.id)} - no stages, no office remarks</span>`,
+  });
+}
+
 function viewReportOrder(id) {
   const o = (S.d.orders || []).find((x) => x.id === id);
   if (!o) {
@@ -8906,13 +9008,19 @@ function viewReportOrder(id) {
 
   const val = orderValue(o);
   const valueBody = val.rate === null
-    ? `<p class="rep-note">This order has no rate recorded, so it has no value and no lorry on it can be
-        invoiced. The rate is entered on the order, and every document that mentions money reads it from there.</p>`
+    ? `<div class="rep-grid">
+        ${pair('Rate', docNum('rate', 'not recorded'))}
+        ${pair('Quantity', docNum('mt', `${n1(val.mt)} MT`))}
+        ${pair('Order value', 'no value until the rate is entered')}
+      </div>
+      <p class="rep-note">This order has no rate recorded, so it has no value and no lorry on it can be
+        invoiced. Press Edit and type the rate here - it is written to the order, and every document that
+        mentions money reads it from there.</p>`
     : `<div class="rep-grid">
-        ${pair('Rate', `${inr(val.rate)} / MT`)}
-        ${pair('Quantity', `${n1(val.mt)} MT`)}
+        ${pair('Rate', docNum('rate', `${inr(val.rate)} / MT`))}
+        ${pair('Quantity', docNum('mt', `${n1(val.mt)} MT`))}
         ${pair('Order value', inr(val.basic))}
-        ${pair('GST', val.gst === null ? 'not recorded' : `${val.gst}%`)}
+        ${pair('GST', docNum('gst', val.gst === null ? 'not recorded' : `${val.gst}%`))}
         ${pair('GST amount', val.tax === null ? '-' : inr(val.tax))}
         ${pair('Order total', inr(val.total))}
         ${pair('Invoiced on lorries', inr(val.sentValue))}
@@ -9193,7 +9301,11 @@ function viewReportOrderDocs(id) {
   const doc = DOCS.includes(sel.doc) ? sel.doc : 'full';
   const lorry = disp.find((d) => d.id === sel.lorry) || last;
 
-  const editing = docEditing(doc === 'invoice' && lorry ? 'invoice' : 'order', doc === 'invoice' && lorry ? lorry.id : o.id);
+  // Which document the pane is actually drawing: the customer's confirmation is
+  // its own paper, so its pencil, its Save and its Share are its own too.
+  const drawnKind = doc === 'pdf' ? 'customer' : doc === 'invoice' && lorry ? 'invoice' : 'order';
+  const drawnId = doc === 'invoice' && lorry ? lorry.id : o.id;
+  const editing = docEditing(drawnKind, drawnId);
   const editKind = doc === 'invoice' && lorry ? 'invoice' : 'order';
   const editId = doc === 'invoice' && lorry ? lorry.id : o.id;
 
@@ -9283,19 +9395,24 @@ function viewReportOrderDocs(id) {
             : doc === 'qc'
               ? repHtmlOf(viewReportQc(o.id), '.rep-sheet')
               : doc === 'pdf'
-                // The file that is mailed is this sheet; what makes it a
-                // different document on screen is the line that says which copy
-                // it is, exactly as the envelope does.
-                ? `<p class="prev-copy no-print">Customer copy - the file that is mailed, with the ARS lockup.</p>${repSheetPreview(o.id)}`
+                ? repHtmlOf(viewReportCustomer(o.id), '.rep-sheet')
                 : repSheetPreview(o.id);
 
   const title = doc === 'invoice'
-    ? (lorry ? (lorry.invoice ? `Invoice ${lorry.invoice}` : `Challan - load ${lorry.batch || lorry.id}`) : 'Invoice')
+    ? (lorry ? (lorry.invoice ? `Tax invoice ${lorry.invoice}` : `Challan - load ${lorry.batch || lorry.id}`) : 'Tax invoice')
     : doc === 'lorry' ? (lorry ? `Lorry note - load ${lorry.batch || lorry.id}` : 'Lorry note')
-      : doc === 'qc' ? 'Inspection certificate'
-        : doc === 'pdf' ? 'Customer PDF'
-          : doc === 'history' ? 'Paper trail' : 'Full report';
-  const eyebrow = doc === 'qc' ? 'Section 05 of the sheet' : doc === 'history' ? 'Paper trail and history' : 'Live A4 preview';
+      : doc === 'qc' ? 'Quality inspection certificate'
+        : doc === 'pdf' ? `Customer order report ${o.id}`
+          : doc === 'history' ? 'Paper trail' : `Internal order dossier ${o.id}`;
+  // Which paper this is, in one word, beside the title: the two reports used to
+  // look identical, and the only way to tell them apart was a name in a list.
+  const KIND = {
+    full: ['Internal', 'grey'], pdf: ['For the customer', 'green'], invoice: ['Tax document', 'amber'],
+    lorry: ['For the driver', 'blue'], qc: ['Quality', 'amber'], history: ['Internal log', 'grey'],
+  };
+  const kind = KIND[doc] || KIND.full;
+  const eyebrow = doc === 'qc' ? 'Section 05 of the sheet' : doc === 'history' ? 'Paper trail and history'
+    : doc === 'pdf' ? 'What the customer is given' : doc === 'full' ? 'The office copy' : 'Live A4 preview';
   const state = doc === 'history' ? { ready: false, note: 'A log, not paper' } : repDocState(o, doc, lorry);
 
   // Where the missing information is entered, at the end of the preview where
@@ -9321,6 +9438,9 @@ function viewReportOrderDocs(id) {
     if (doc === 'qc') {
       return `<button type="button" class="prev-go-link" ${openOrder}>Go to the order to fill in the inspection${icon('chevron')}</button>`;
     }
+    if (doc === 'pdf') {
+      return `<button type="button" class="prev-go-link" ${openOrder}>Go to the order - the delivery schedule and the rate come from it${icon('chevron')}</button>`;
+    }
     return `<button type="button" class="prev-go-link" ${openOrder}>Go to the order - stages, remarks and dispatches${icon('chevron')}</button>`;
   })();
 
@@ -9329,7 +9449,7 @@ function viewReportOrderDocs(id) {
     : doc === 'lorry'
       ? 'The lorry note the driver carries - the same paper that goes in the cab.'
       : doc === 'pdf'
-        ? 'The same sheet as a file - Download writes the PDF.'
+        ? 'Only what the customer needs: no stages, no departments, no office remarks. Download writes this file.'
         : doc === 'history'
           ? 'What has actually left this order, and when.'
           : 'The whole sheet, end to end - the paper itself is A4. Press Edit, then click any line and write.';
@@ -9346,9 +9466,12 @@ function viewReportOrderDocs(id) {
       : doc === 'lorry' && lorry
         ? `<a class="btn primary small" href="#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(lorry.id)}"
              title="Open the lorry note to print it">${icon('file')}<span>Open to print</span></a>`
-        : (doc === 'full' || doc === 'pdf' || doc === 'qc') && priced
-          ? `<button type="button" class="btn primary small" ${dlAttr} data-act="rep-pdf" data-id="${esc(o.id)}"
+        : doc === 'pdf'
+          ? `<button type="button" class="btn primary small" ${dlAttr} data-act="rep-doc-pdf" data-kind="customer" data-id="${esc(o.id)}"
                title="${esc(dlTitle)}">${icon('download')}<span>Download</span></button>`
+          : (doc === 'full' || doc === 'qc') && priced
+            ? `<button type="button" class="btn primary small" ${dlAttr} data-act="rep-pdf" data-id="${esc(o.id)}"
+                 title="${esc(dlTitle)}">${icon('download')}<span>Download</span></button>`
           : '';
 
   const printBtn = doc === 'history' ? ''
@@ -9358,10 +9481,13 @@ function viewReportOrderDocs(id) {
       : doc === 'lorry' && lorry
         ? `<a class="btn ghost small" href="#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(lorry.id)}"
              title="Open the lorry note on its own page">${icon('file')}<span>Print</span></a>`
-        : (doc === 'full' || doc === 'pdf' || doc === 'qc')
-          ? `<a class="btn ghost small" href="#/report/order/${encodeURIComponent(o.id)}/sheet"
-               title="Open the sheet on its own page - print or save from there">${icon('file')}<span>Print</span></a>`
-          : '';
+        : doc === 'pdf'
+          ? `<a class="btn ghost small" href="#/report/customer/${encodeURIComponent(o.id)}"
+               title="Open the customer's confirmation on its own page - print or save from there">${icon('file')}<span>Print</span></a>`
+          : (doc === 'full' || doc === 'qc')
+            ? `<a class="btn ghost small" href="#/report/order/${encodeURIComponent(o.id)}/sheet"
+                 title="Open the sheet on its own page - print or save from there">${icon('file')}<span>Print</span></a>`
+            : '';
 
   // Edit and Save are always on the bar, in one place, beside Download: the
   // pencil was hidden behind a power nobody could see, which is the same as not
@@ -9402,19 +9528,19 @@ function viewReportOrderDocs(id) {
         <p class="rep-eyebrow">Select document to generate</p>
         <div class="rep-acts">
           ${act({
-    on: doc === 'full', icon: 'file', head: 'Generate Full Report', badge: 'A4 Print',
-    sub: 'Complete order dossier on one sheet - particulars, value, stages, lorries and inspection.',
+    on: doc === 'full', icon: 'file', head: 'Internal Order Dossier', badge: 'Office copy',
+    sub: 'Everything about the job: particulars, value, every stage against its plan, the lorries and the inspection.',
     go: doc === 'full' ? 'Active Preview' : 'Preview', act: pick('full'), title: pickTitle,
     ready: fullState.ready, note: fullState.note,
   })}
           ${act({
-    on: doc === 'pdf', icon: 'download', head: 'Download Customer PDF', badge: 'PDF File',
-    sub: 'Client-ready PDF with the ARS lockup - the same sheet, ready to mail.',
+    on: doc === 'pdf', icon: 'users', head: 'Customer Order Report', badge: 'For the customer',
+    sub: 'The confirmation the customer is given: what was ordered and at what rate, the deliveries, the quality check and the terms. No internal stages, no office remarks.',
     go: doc === 'pdf' ? 'Active Preview' : 'Preview', act: pick('pdf'), title: pickTitle,
     ready: pdfState.ready, note: pdfState.note,
   })}
           ${act({
-    on: doc === 'invoice', icon: 'file', head: 'Generate Invoice', badge: 'Billing',
+    on: doc === 'invoice', icon: 'file', head: 'Tax Invoice', badge: 'Billing',
     sub: lorry
       ? `GST tax invoice for one lorry load, worked out from the rate on the order.${lorry.invoice ? '' : ' This load has no number yet, so it prints as a challan.'}`
       : 'An invoice is drawn from one lorry load - it opens blank until a lorry goes out.',
@@ -9422,14 +9548,14 @@ function viewReportOrderDocs(id) {
     ready: invState.ready, note: invState.note,
   })}
           ${act({
-    on: doc === 'lorry', icon: 'truck', head: 'Dispatch and Lorry Note', badge: lorry ? lorries : '0 Lorry',
+    on: doc === 'lorry', icon: 'truck', head: 'Dispatch & Lorry Note', badge: lorry ? lorries : '0 Lorry',
     sub: 'Delivery challan, vehicle number slip and gate pass for the driver.',
     go: doc === 'lorry' ? 'Active Preview' : 'Preview', act: pick('lorry', lorry ? lorry.id : ''), title: pickTitle,
     ready: lorryState.ready, note: lorryState.note,
   })}
           ${lorryChips}
           ${act({
-    on: doc === 'qc', icon: 'check', head: 'Inspection Certificate', badge: qcBadge,
+    on: doc === 'qc', icon: 'check', head: 'Quality Inspection Certificate', badge: qcBadge,
     sub: qc && qc.n
       ? `${qc.n} lines checked${qc.fails ? `, ${qc.fails} failed` : ', nothing failed'} - drawn with the sheet.`
       : 'Pre-dispatch quality check report and dimensions - filled in on the order.',
@@ -9437,8 +9563,8 @@ function viewReportOrderDocs(id) {
     ready: qcState.ready, note: qcState.note,
   })}
           ${act({
-    on: doc === 'history', icon: 'clock', head: 'Paper Trail and History', badge: 'Audit Log',
-    sub: 'Timestamped log of every stage move and every document sent.',
+    on: doc === 'history', icon: 'clock', head: 'Paper Trail and History', badge: 'Internal log',
+    sub: 'Timestamped log of every stage move and every document sent - the office record, not the customer one.',
     go: doc === 'history' ? 'Active Preview' : 'Preview', act: pick('history'), title: pickTitle,
     ready: historyState.ready, note: historyState.note,
   })}
@@ -9449,7 +9575,10 @@ function viewReportOrderDocs(id) {
         <div class="prev-head">
           <div>
             <p class="h-eyebrow">${esc(eyebrow)}</p>
-            <h3>${esc(title)}</h3>
+            <div class="prev-title">
+              <h3>${esc(title)}</h3>
+              <span class="prev-kind ${kind[1]}">${esc(kind[0])}</span>
+            </div>
             ${doc === 'history' ? ''
       : state.ready
         ? `<span class="prev-state ok">${icon('check')}Ready for download</span>`
@@ -9629,6 +9758,9 @@ function viewReport() {
   }
   // An invoice is a document about one lorry load, not a register.
   if (r.kind === 'invoice') return viewReportInvoice(r.id);
+  // The customer's own document has its own address, so a printed copy is the
+  // customer's copy and a bookmark reopens it.
+  if (r.kind === 'customer' && r.id) return viewReportCustomerPage(r.id);
   return repSingleHtml(r.kind || 'full');
 }
 
@@ -10012,7 +10144,9 @@ function viewReportInvoice(id) {
  */
 
 /* Which store a URL kind reads from: a challan and an invoice are one sheet. */
-function docStore(kind) { return kind === 'order' ? 'order' : 'invoice'; }
+// A challan and an invoice are one sheet; the customer's confirmation and the
+// order file are one order. The store follows the job, not the paper.
+function docStore(kind) { return kind === 'invoice' || kind === 'challan' ? 'invoice' : 'order'; }
 
 function docs() {
   if (!S.docs) S.docs = { edits: {}, sends: {}, loaded: false, loading: false };
@@ -10075,6 +10209,36 @@ function docInlineSnapshot() {
   return out;
 }
 
+/** The figures on the sheet: a number typed here writes to the register. */
+function docNumMarks() {
+  return $$('#view [data-doc-num-mark]');
+}
+
+/** The first number in a line of paper: "₹12,000.00 / MT" is 12000. */
+function numFromText(text) {
+  // Commas are grouped thousands ("13,250", "1,25,000"), not separators to
+  // stop at - "13,250" typed on the paper must save as 13250, not 13.
+  const m = String(text == null ? '' : text).replace(/,/g, '').replace(/[^0-9.\-]/g, ' ').match(/-?\d+(\.\d+)?/);
+  if (!m) return null;
+  const n = Number(m[0]);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** The figures that changed, keyed the way the register stores them. */
+function docNumCollect() {
+  const before = (S.docBase && S.docBase.nums) || {};
+  const out = {};
+  for (const el of docNumMarks()) {
+    const key = el.getAttribute('data-doc-num-mark') || '';
+    if (!key) continue;
+    const now = numFromText(el.textContent);
+    if (now === null) continue;
+    if (before[key] !== undefined && Math.abs(Number(before[key]) - now) < 1e-9) continue;
+    out[key] = now;
+  }
+  return out;
+}
+
 /** A repaint in the middle of a sentence must not throw the sentence away. */
 function docInlineRestore(snap) {
   if (!snap) return;
@@ -10092,7 +10256,8 @@ function docInlineRestore(snap) {
  */
 function paintDocMarks() {
   const marks = docMarks();
-  if (!marks.length) return;
+  const nums = docNumMarks();
+  if (!marks.length && !nums.length) return;
   const doc = currentDoc();
   if (!doc) return;
   const on = docEditing(doc.kind, doc.id);
@@ -10112,6 +10277,27 @@ function paintDocMarks() {
     }
     el.setAttribute('contenteditable', 'true');
     el.setAttribute('spellcheck', 'false');
+  }
+  // The figures: quantity, rate, GST. Typing over one of these writes to the
+  // register the figure really lives in, so the paper and the book cannot part.
+  // A figure the account has no power over stays printed: the pencil must not
+  // offer an edit the server would refuse.
+  const powerOf = (key) => (key === 'qty' ? 'disp' : 'order');
+  for (const el of nums) {
+    const key = el.getAttribute('data-doc-num-mark') || '';
+    const may = !!(S.d && S.d.capabilities && S.d.capabilities[powerOf(key)]);
+    el.classList.toggle('doc-live', on && may);
+    if (!on || !may) {
+      el.removeAttribute('contenteditable');
+      el.removeAttribute('spellcheck');
+      el.setAttribute('title', may
+        ? 'A figure from the register - press Edit to change it'
+        : 'A figure from the register - changing it needs the power that owns it');
+      continue;
+    }
+    el.setAttribute('contenteditable', 'true');
+    el.setAttribute('spellcheck', 'false');
+    el.setAttribute('title', 'Change the figure - it writes to the register');
   }
 }
 
@@ -10143,7 +10329,13 @@ function currentDoc() {
   if (r.kind === 'order' && S.repDoc && S.repDoc.doc === 'invoice' && S.repDoc.lorry) {
     return { kind: 'invoice', id: S.repDoc.lorry };
   }
+  // The customer's confirmation is drawn from the same order but is its own
+  // paper: what is mailed from that row is the confirmation, not the file.
+  if (r.kind === 'order' && S.repDoc && S.repDoc.doc === 'pdf' && r.id) {
+    return { kind: 'customer', id: r.id };
+  }
   if (r.kind === 'order' && r.id) return { kind: 'order', id: r.id };
+  if (r.kind === 'customer' && r.id) return { kind: 'customer', id: r.id };
   if ((r.kind === 'invoice' || r.kind === 'challan') && r.id) return { kind: r.kind, id: r.id };
   return null;
 }
@@ -10792,7 +10984,13 @@ const ACTIONS = {
     if (!doc) return;
     // The sheet as it stands, before a word of it changes: an edit is a
     // difference from this, so the lines nobody touches stay the register's.
-    S.docBase = { kind: doc.kind, id: doc.id, texts: docInlineSnapshot() };
+    const nums = {};
+    for (const el of docNumMarks()) {
+      const key = el.getAttribute('data-doc-num-mark') || '';
+      const n = numFromText(el.textContent);
+      if (key && n !== null) nums[key] = n;
+    }
+    S.docBase = { kind: doc.kind, id: doc.id, texts: docInlineSnapshot(), nums };
     S.docEdit = doc;
     render();
   },
@@ -10807,7 +11005,7 @@ const ACTIONS = {
     // What was typed, laid over what was already saved: a line nobody touched
     // is not sent, and a line nobody ever saved keeps printing the register.
     const fields = { ...docFieldsOf(doc.kind, doc.id), ...docInlineCollect() };
-    const numbers = {};
+    const numbers = docNumCollect();
     el.disabled = true;
     try {
       const res = await apiWithDelta(`/api/docs/${doc.kind}/${doc.id}/edits`, 'PUT', { fields, numbers });
@@ -10819,7 +11017,9 @@ const ACTIONS = {
       S.docEdit = null;
       S.docBase = null;
       render();
-      toast('Saved on this document', 'ok');
+      // A figure is the one edit that changes the register as well, and the
+      // person who typed it should be told which of the two just moved.
+      toast(Object.keys(numbers).length ? 'Saved - the register moved with this document' : 'Saved on this document', 'ok');
     } catch (e) {
       toast(e.message, 'err');
     } finally {

@@ -68,6 +68,9 @@ export type InvoiceModel = {
 
 export type OrderModel = {
   kind: 'order';
+  /** The customer's copy: what was sold and what will arrive, not the office's
+   *  stage plan, departments or remarks. */
+  customer?: boolean;
   title: string;
   docNo: string;
   date: string;
@@ -351,7 +354,7 @@ export async function renderPdf(
   doc.setTitle(`${model.title} ${model.docNo}`);
   doc.setAuthor(model.firm.name);
   doc.setSubject(model.kind === 'order'
-    ? `Order file ${model.orderId}`
+    ? `${model.customer ? 'Order confirmation' : 'Order file'} ${model.orderId}`
     : model.kind === 'statement'
       ? `Statement of account for ${model.buyer.name}`
       : `${model.title} against order ${model.orderId}`);
@@ -625,7 +628,8 @@ function drawOrder(ctx: Ctx, m: OrderModel, logo?: PDFImage): void {
   });
   ctx.y -= gridH + 14;
 
-  // Stages.
+  // Stages - the office's instrument, so the customer's copy does not have one.
+  if (!m.customer) {
   const stageCols: Col[] = [
     { label: 'Stage', w: 170 },
     { label: 'Department', w: 110 },
@@ -642,6 +646,7 @@ function drawOrder(ctx: Ctx, m: OrderModel, logo?: PDFImage): void {
     tableRow(ctx, stageCols, row.map((text) => ({ text })), M, () => {});
   }
   ctx.y -= 14;
+  }
 
   if (m.lorries.length) {
     const colsL: Col[] = [
@@ -654,7 +659,7 @@ function drawOrder(ctx: Ctx, m: OrderModel, logo?: PDFImage): void {
     ];
     colsL[5].w = A4.w - 2 * M - colsL.reduce((s, c, i) => s + (i === 5 ? 0 : c.w), 0);
     ensure(ctx, 60, () => {});
-    textAt(ctx, 'LORRIES', M, ctx.y - 8, { size: 6.8, bold: true, color: LIGHT });
+    textAt(ctx, m.customer ? 'DELIVERIES' : 'LORRIES', M, ctx.y - 8, { size: 6.8, bold: true, color: LIGHT });
     ctx.y -= 14;
     tableHead(ctx, colsL, M);
     for (const row of m.lorries) tableRow(ctx, colsL, row.map((text) => ({ text })), M, () => {});
