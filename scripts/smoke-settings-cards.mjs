@@ -184,15 +184,18 @@ for (const [key, button] of [['addresses', 'save-routes'], ['broadcast', 'mail-b
   ok(window.eval('S.doors.notices') === true, 'and the state is not lost on the way');
 }
 
-// The reports hub: two lists rather than five boxes that had to be balanced.
+// The reports hub: two tabs - the orders, and the registers - rather than the
+// two lists stacked on one screen, which is what made it feel crowded.
 {
   const app = readFileSync('public/app.js', 'utf8');
   const css = readFileSync('public/styles.css', 'utf8');
-  ok(/class="rep-doc" href="#\/report\//.test(app), 'each document is a row that opens its sheet');
+  ok(/data-act="rep-tab" data-tab="orders"/.test(app) && /data-act="rep-tab" data-tab="book"/.test(app),
+    'the hub is two tabs: all orders, and the whole book');
+  ok(/class="rep-doc" href="#\/report\//.test(app), 'each register is a row that opens its sheet');
   ok(/\.rep-doc \{[^}]*grid-template-columns: auto minmax\(0, 1fr\) auto auto/.test(css),
     'laid out as icon, title, count, arrow - in that order');
-  ok(/\.rep-block \{/.test(css) && /class="rep-block/.test(app),
-    'inside a block that names what the list is for');
+  ok(/data-act="rep-select"/.test(app) && /\.rep-sel \{/.test(css),
+    'and picking an order opens the strip that says what can be taken out of it');
   ok(!/\.rep-tile\b/.test(css) && !/rep-tile/.test(app), 'and the old tile grid is not left behind');
 }
 

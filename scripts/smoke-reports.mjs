@@ -99,38 +99,47 @@ const report = (kind) => {
   return box(window.eval('viewReport()'));
 };
 
-console.log('\nthe reports page: five documents, one per sheet');
+console.log('\nthe reports page: one tab for the orders, one for the whole book');
 {
   window.eval(fixture());
   const hub = box(window.eval('viewReports()'));
-  const tiles = [...hub.querySelectorAll('.rep-doc')];
-  ok(tiles.length === 5, 'five documents on offer', String(tiles.length));
-  const names = tiles.map((t) => t.querySelector('b').textContent);
-  ok(['Full report', 'Order register', 'Dispatch register', 'Invoice register', 'Inspection register']
-    .every((n) => names.includes(n)), 'and they are the five kinds an office asks for', names.join(' / '));
-  ok(tiles.every((t) => /^#\/report\//.test(t.getAttribute('href'))), 'each one opens its own address');
-  ok(/2 orders/.test(flat(hub)) && /2 lorry loads/.test(flat(hub)), 'with how much is on each',
-    flat(hub).slice(0, 120));
-  ok(!/Download PDF/.test(flat(hub)), 'the hub does not offer to print - the document does');
-  // Two lists, not five boxes: the whole book, and one project. A row scans in
-  // one pass, and the counts line up in one column instead of five.
-  const blocks = [...hub.querySelectorAll('.rep-block')];
-  ok(blocks.length === 2, 'the page is two blocks - the book, and one project', String(blocks.length));
-  ok(tiles.every((t) => !!t.querySelector('.rep-doc-count') && !!t.querySelector('.rep-go')),
-    'every document row carries its count and its arrow in the same place');
-  ok(tiles[0].querySelector('b').textContent === 'Full report',
-    'the full book still comes first, as the whole pack');
-  ok(!/\.rep-tile/.test(readFileSync('public/styles.css', 'utf8')), 'the old tile grid is gone, not left behind');
+  const tabs = [...hub.querySelectorAll('.set-tab')];
+  ok(tabs.length === 2, 'the page is two tabs, not a wall of registers', String(tabs.length));
+  const labels = tabs.map((t) => t.textContent.replace(/\s+/g, ' ').trim());
+  ok(/All orders/.test(labels[0]) && /Whole book/.test(labels[1]), 'All orders first, the whole book second',
+    labels.join(' | '));
+  ok(tabs[0].classList.contains('on') && tabs[0].getAttribute('aria-selected') === 'true',
+    'and the orders tab is the one you land on');
+  ok(/2/.test(tabs[0].textContent), 'the orders tab says how many there are', labels[0]);
 
-  // The other question: one project's own file, without hunting through Orders.
-  const pick = hub.querySelector('.rep-block.no-print');
-  ok(!!pick, 'the hub has a project picker, not just the registers');
-  ok(!!hub.querySelector('[data-rep-search]'), 'with a box to find one by name or number');
+  // All orders: the list itself, searchable, no registers stacked underneath it.
+  ok(!!hub.querySelector('[data-rep-search]'), 'a box to find an order by name or number');
   const rows = [...hub.querySelectorAll('.rep-pick-row')];
-  ok(rows.length === 2, 'and a row per project on the book', String(rows.length));
-  ok(rows.every((r) => /^#\/report\/order\//.test(r.getAttribute('href'))),
-    'each row opens that project\'s report', rows.map((r) => r.getAttribute('href')).join(' '));
-  ok(rows.some((r) => /Bosch Solar/.test(r.textContent || '')), 'and the customer and the project are on the row');
+  ok(rows.length === 2, 'a row per order on the book, all of them - not the first two dozen',
+    String(rows.length));
+  ok(rows.every((r) => r.tagName === 'BUTTON' && r.dataset.act === 'rep-select'),
+    'each row is a pick, not a third copy of the Orders screen');
+  ok(rows.some((r) => /Bosch Solar/.test(r.textContent || '')), 'with the customer and the project on it');
+  ok(!hub.querySelector('.rep-doc'), 'and no register rows on this tab - that is the other tab',
+    String(hub.querySelectorAll('.rep-doc').length));
+
+  // Pick one, and the page asks what to take out of it.
+  window.eval("S.repSel = 'ARS-2627-001'");
+  const picked = box(window.eval('viewReports()'));
+  const sel = picked.querySelector('.rep-sel');
+  ok(!!sel, 'picking an order opens its strip');
+  ok(/ARS-2627-001/.test(sel.textContent || '') && /Bosch Solar/.test(sel.textContent || ''),
+    'which says which order it is', sel.textContent.replace(/\s+/g, ' ').slice(0, 80));
+  const acts = [...sel.querySelectorAll('.rep-sel-acts a, .rep-sel-acts button')]
+    .map((a) => a.textContent.replace(/\s+/g, ' ').trim());
+  ok(acts.some((a) => /Full report/.test(a)), 'Full report is one of the answers', acts.join(' | '));
+  ok(acts.some((a) => /Download PDF/.test(a)), 'so is the PDF to send');
+  ok(acts.some((a) => /History/.test(a)), 'and History - the audit trail for this order', acts.join(' | '));
+  ok(sel.querySelector('.rep-sel-acts a')?.getAttribute('href') === '#/report/order/ARS-2627-001',
+    'the report opens that order, not the register');
+  ok(/ARS\/INV|INV-/.test(sel.textContent || '') || /No lorry has gone out/.test(sel.textContent || ''),
+    'and the invoices that exist are named one by one', sel.textContent.replace(/\s+/g, ' ').slice(-90));
+  ok(picked.querySelectorAll('.rep-pick-row.on').length === 1, 'the picked row says it is picked');
 
   // Typing narrows the list in place, without repainting the page.
   window.eval("S.repPick = 'nashik'");
@@ -142,6 +151,23 @@ console.log('\nthe reports page: five documents, one per sheet');
   ok(/Nothing matches/.test(flat(box(window.eval('repPickRows()')))),
     'and says so when nothing matches');
   window.eval("S.repPick = ''");
+
+  // The other tab: the registers that cover everything.
+  window.eval("S.repTab = 'book'");
+  const book = box(window.eval('viewReports()'));
+  const docs = [...book.querySelectorAll('.rep-doc')];
+  ok(docs.length === 5, 'the whole book tab still offers the five registers', String(docs.length));
+  const names = docs.map((d) => d.querySelector('b').textContent);
+  ok(['Full report', 'Order register', 'Dispatch register', 'Invoice register', 'Inspection register']
+    .every((n) => names.includes(n)), 'the five kinds an office asks for', names.join(' / '));
+  ok(docs.every((d) => /^#\/report\//.test(d.getAttribute('href'))), 'each opening its own address');
+  ok(docs.every((d) => !!d.querySelector('.rep-doc-count') && !!d.querySelector('.rep-go')),
+    'every register row carries its count and its arrow in the same place');
+  ok(/2 orders/.test(flat(book)) && /2 lorry loads/.test(flat(book)), 'with how much is on each',
+    flat(book).slice(0, 120));
+  ok(!book.querySelector('.rep-pick-row'), 'and the orders list is not repeated underneath it');
+  ok(!/\.rep-tile/.test(readFileSync('public/styles.css', 'utf8')), 'the old tile grid is gone, not left behind');
+  window.eval("S.repTab = 'orders'");
 }
 
 console.log('\none project\'s sheet can switch to another without going back');
