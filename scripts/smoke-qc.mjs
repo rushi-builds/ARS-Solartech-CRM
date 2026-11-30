@@ -167,6 +167,11 @@ console.log('\nevery line at once, from one row of three buttons');
   const bulk = [...root.querySelectorAll('.qc-all')].map((b) => (b.textContent || '').trim());
   ok(bulk.join('|') === 'All pass|All fail|All review', 'three buttons above the sheet', bulk.join('|'));
   ok(!!root.querySelector('.qc-bulk'), 'in their own row, above the twelve lines');
+  ok(!!root.querySelector('.qc-bulk > .qc-bulk-btns')
+    && root.querySelectorAll('.qc-bulk-btns > .qc-all').length === 3,
+    'lined up in the same column as the per-line verdicts, not floating under the sentence');
+  ok(/\.qc-bulk \{[^}]*justify-content: space-between/.test(css),
+    'the label stays left and the three words sit right');
 
   seed();
   const act = (item, result) => window.eval(`ACTIONS['qc-set'](${JSON.stringify({ dataset: { id: 'A-1', item, result } })})`);

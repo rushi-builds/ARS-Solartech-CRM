@@ -2862,14 +2862,17 @@ function qcHtml(orderId) {
       ? `<p class="qc-sheet-note">${esc(sheetNote)}</p>`
       : '';
 
-  // Three verdicts on one line, above the sheet: a lot that arrives right is
-  // twelve clicks otherwise, and the twelfth is the one somebody skips.
+  // Three verdicts above the sheet, lined up with the Pass / Fail / Review
+  // column they set: a lot that arrives right is twelve clicks otherwise, and
+  // the twelfth is the one somebody skips.
   const bulk = can
     ? `<div class="qc-bulk" role="group" aria-label="Set every line at once">
          <span class="qc-bulk-lab">All lines</span>
-         ${[['pass', 'All pass'], ['fail', 'All fail'], ['review', 'All review']].map(([v, text]) => `
-           <button type="button" class="qc-all ${v}" data-act="qc-all" data-id="${esc(orderId)}" data-result="${v}"
-             title="${esc(text)} — applies to every line on this sheet, including your own">${esc(text)}</button>`).join('')}
+         <span class="qc-bulk-btns">
+           ${[['pass', 'All pass'], ['fail', 'All fail'], ['review', 'All review']].map(([v, text]) => `
+             <button type="button" class="qc-all ${v}" data-act="qc-all" data-id="${esc(orderId)}" data-result="${v}"
+               title="${esc(text)} - applies to every line on this sheet, including your own">${esc(text)}</button>`).join('')}
+         </span>
        </div>`
     : '';
 

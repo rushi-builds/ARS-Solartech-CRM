@@ -2678,9 +2678,13 @@ kbd {
    a lot that arrives right is twelve clicks otherwise, and the twelfth is the
    one somebody skips at six in the evening. */
 .qc-bulk {
-  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
   padding: 0 0 9px;
 }
+/* The three bulk words sit above the per-row Pass / Fail / Review column they
+   set, not under the verdict sentence: the eye moves from the one control that
+   does the whole sheet straight down the column it acts on. */
+.qc-bulk-btns { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .qc-bulk-lab {
   font-size: 9.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase;
   color: var(--text-3); margin-right: 2px;
