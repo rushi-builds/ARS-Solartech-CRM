@@ -302,7 +302,8 @@ console.log("\none order: choosing a document draws it, it does not download it"
   ok(!!page2.querySelector('[data-act="doc-edit"]'), 'the pencil is there without hunting for it');
   ok(!!page2.querySelector('[data-act="doc-edit"]') && !page2.querySelector('[data-act="doc-edit-save"]'),
     'and Save appears only once you are editing, not before');
-  ok(/Click any line to edit it/.test(flat(page2)), 'and the foot says the printed lines are editable');
+  ok(/Press Edit, then click any line and write/.test(flat(page2)),
+    'and the foot says how: press Edit, then click any line and write');
   ok(!!page2.querySelector('a[href="#/report/order/ARS-2627-001/sheet"]'),
     'Print opens the sheet on its own page, where print and PDF live');
   // The preview is the document entire: no scrollbar inside a page that scrolls.
@@ -386,6 +387,11 @@ console.log("\nthe pencil on the preview edits the sheet, and the edit saves");
   const w = pageDom.window;
   w.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} };
   w.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+  // Nothing on this page may scroll itself: choosing a document changes the
+  // paper beside the list, and a screen that jumps is a screen that lost the
+  // reader's place.
+  const scrolls = [];
+  w.Element.prototype.scrollIntoView = function () { scrolls.push(String(this.className || this.tagName)); };
   const calls = [];
   const snap = {
     me: { sub: 'u1', name: 'Ravi Kumar', role: 'owner', dept: 'Super Admin', active: 1 },
@@ -399,10 +405,11 @@ console.log("\nthe pencil on the preview edits the sheet, and the edit saves");
     meta: { stages, depts: [], roles: [], channels: {} },
   };
   w.fetch = async (url, opt) => {
-    calls.push([String(url).replace(/^https?:\/\/[^/]+/, ''), (opt && opt.method) || 'GET']);
+    calls.push([String(url).replace(/^https?:\/\/[^/]+/, ''), (opt && opt.method) || 'GET', (opt && opt.body) || null]);
+    const posted = opt && opt.body ? JSON.parse(opt.body) : {};
     const body = String(url).includes('/api/delta')
       ? { note: 'delta', changes: {}, expanded: {}, revision: 'r1', seq: 4 }
-      : { ok: true, fields: {}, updated_at: null, updated_by_name: null, ...snap };
+      : { ok: true, fields: posted.fields || {}, updated_at: null, updated_by_name: null, ...snap };
     return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body), headers: { get: () => '' } };
   };
   const boot = w.document.createElement('script');
@@ -415,21 +422,36 @@ console.log("\nthe pencil on the preview edits the sheet, and the edit saves");
   ok(!!pencil, 'the preview carries a pencil');
   pencil.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 80));
-  ok(!!doc.querySelector('.doc-drawer'), 'clicking it opens the editor on the same page, not a new screen');
-  const fields = [...doc.querySelectorAll('[data-doc-field]')];
-  ok(fields.length > 0, 'with a field for every line the pencil may reach', String(fields.length));
+  ok(!doc.querySelector('.doc-drawer'),
+    'the sheet itself becomes the editor - no second copy of it in a drawer beside');
+  const lines = [...doc.querySelectorAll('#repPreview [data-doc-val]')];
+  const open = lines.filter((el) => el.getAttribute('contenteditable') === 'true');
+  ok(open.length === lines.length && open.length > 8,
+    'every line the sheet prints is open for typing', `${open.length}/${lines.length}`);
+  ok(!!doc.querySelector('.prev-edit-hint'), 'and the pane says what to do, in one line');
   ok(!!doc.querySelector('.prev-acts [data-act="doc-edit-save"]') &&
     !!doc.querySelector('.prev-acts [data-act="doc-edit-cancel"]'),
-    'and Edit turns into Save and Cancel on the pane itself, beside Download');
-  fields[0].value = 'Edited by the desk';
-  fields[0].dispatchEvent(new w.Event('input', { bubbles: true }));
+    'Edit turns into Save and Cancel on the pane itself, beside Download');
+
+  // Type over a word: what is on the paper is what is edited.
+  const line = open.find((el) => (el.textContent || '').trim().length > 3);
+  const key = line.getAttribute('data-doc-val');
+  line.textContent = 'Edited by the desk';
   const save = doc.querySelector('[data-act="doc-edit-save"]');
-  ok(!!save, 'and a Save');
   save.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 200));
-  ok(calls.some(([u, m]) => m === 'PUT' && /\/api\/docs\/order\/ARS-2627-001\/edits$/.test(u)),
-    'Save writes the edit to the document itself', calls.filter((c) => c[1] === 'PUT').map((c) => c.join(' ')).join(' | '));
+  const put = calls.filter(([u, m]) => m === 'PUT' && /\/api\/docs\/order\/ARS-2627-001\/edits$/.test(u));
+  ok(put.length === 1, 'Save writes the edit to the document itself',
+    calls.filter((c) => c[1] === 'PUT').map((c) => c.join(' ')).join(' | '));
+  const sent = JSON.parse(calls.filter((c) => c[1] === 'PUT').slice(-1)[0][2] || '{}');
+  ok(!!sent.fields && sent.fields[key] === 'Edited by the desk',
+    'the line that was typed, keyed the way the server stores it', JSON.stringify(sent.fields || {}).slice(0, 120));
+  ok(Object.keys(sent.fields || {}).length === 1,
+    'and only that line: the rest keep following the register', String(Object.keys(sent.fields || {}).length));
   ok(w.eval('S.docEdit') === null, 'and closes the editor once it is stored');
+  const after = doc.querySelector(`#repPreview [data-doc-val="${key}"]`);
+  ok(after && after.textContent.trim() === 'Edited by the desk',
+    'the edit is on the sheet afterwards, not only in the database', after && after.textContent.trim());
 
   // Edit is on the bar without hunting, and it does not disappear for someone
   // whose account can work the order but was never given the mailing power.
@@ -442,35 +464,100 @@ console.log("\nthe pencil on the preview edits the sheet, and the edit saves");
   w.eval('S.d.capabilities.send = true; render();');
   await new Promise((r) => setTimeout(r, 80));
 
-  // Clicking a line - any line - opens the editor on the document on screen.
-  const para = doc.querySelector('.prev-body .rep-sheet .rep-sec-head h2') || doc.querySelector('.prev-body .rep-sheet p');
+  // A click on a printed line, with the pencil off, edits nothing: the pencil is
+  // the way in, so a stray click cannot start rewriting a document.
+  const para = doc.querySelector('#repPreview .rep-sec-head h2') || doc.querySelector('#repPreview p');
   para.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 80));
-  ok(!!doc.querySelector('.doc-drawer') && !!w.eval('S.docEdit'),
-    'clicking a printed line opens the editor on that document');
-  doc.querySelector('[data-act="doc-edit-cancel"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 80));
+  ok(w.eval('S.docEdit') === null && !doc.querySelector('[data-doc-val][contenteditable="true"]'),
+    'a click on the paper with the pencil off changes nothing');
 
-  // Choosing a row redraws the pane in place, and the pencil follows it: the
-  // invoice on screen is the invoice being edited.
+  // Choosing a row redraws the pane in place: the invoice on screen is the
+  // invoice being edited, and the page does not move.
+  scrolls.length = 0;
   const rows = [...doc.querySelectorAll('.rep-act')];
   rows[2].dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 120));
   ok(doc.querySelector('.prev-head h3').textContent === 'Invoice INV-2291',
     'clicking the invoice row draws it, without leaving the page',
     doc.querySelector('.prev-head h3').textContent);
+  ok(scrolls.length === 0, 'and nothing scrolls: the page stays where it was', scrolls.join(' | '));
   ok(!!doc.querySelector('.prev-body .rep-sheet'), 'the invoice is a real sheet in the pane, not a placeholder');
   doc.querySelector('[data-act="doc-edit"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 120));
-  const invoiceFields = doc.querySelectorAll('[data-doc-field]');
-  ok(invoiceFields.length > 8, 'the pencil opens the invoice\'s own fields, not the order\'s',
-    String(invoiceFields.length));
-  invoiceFields[0].value = 'Edited invoice line';
-  invoiceFields[0].dispatchEvent(new w.Event('input', { bubbles: true }));
+  const invLines = doc.querySelectorAll('#repPreview [data-doc-val][contenteditable="true"]');
+  ok(invLines.length > 8, 'the pencil opens the invoice\'s own lines, not the order\'s',
+    String(invLines.length));
+  invLines[0].textContent = 'Edited invoice line';
   doc.querySelector('[data-act="doc-edit-save"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 200));
   ok(calls.some(([u, m]) => m === 'PUT' && /\/api\/docs\/invoice\/d1\/edits$/.test(u)),
     'and Save writes it to the invoice', calls.filter((c) => c[1] === 'PUT').map((c) => c.join(' ')).join(' | '));
+
+  // Every row draws its own paper: six documents, six different pages.
+  const seen = new Map();
+  for (let i = 0; i < 6; i += 1) {
+    doc.querySelectorAll('.rep-act')[i].dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 90));
+    const head = doc.querySelector('.prev-head h3').textContent.trim();
+    const page = doc.querySelector('#repPreview').textContent.replace(/\s+/g, ' ').trim().slice(0, 120);
+    seen.set(head, page);
+  }
+  ok(seen.size === 6, 'six rows, six different documents on the right', [...seen.keys()].join(' | '));
+  ok([...seen.values()].every((p) => p.length > 20), 'each one actually printed something');
+
+  const pickDoc = async (kind) => {
+    const row = [...doc.querySelectorAll('.rep-act')].find((r) => r.dataset.doc === kind);
+    row.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 100));
+  };
+
+  // The inspection certificate is its own document, not the whole sheet again.
+  await pickDoc('qc');
+  const qcPane = doc.querySelector('#repPreview');
+  ok(/ARS\/QC\/ARS-2627-001/.test(qcPane.textContent), 'the certificate carries its own number',
+    qcPane.textContent.replace(/\s+/g, ' ').slice(0, 90));
+  ok(!/Dispatch register|Order book/.test(qcPane.textContent),
+    'and only the inspection: it is not the whole sheet under another title');
+  ok(qcPane.querySelectorAll('[data-doc-val]').length >= 2,
+    'the lines somebody actually writes on it can be typed on',
+    String(qcPane.querySelectorAll('[data-doc-val]').length));
+  ok(!!doc.querySelector('.prev-acts [data-act="doc-edit"]'),
+    'so Edit is on the certificate, where the screenshot said it was missing');
+
+  // The customer copy says which copy it is - that is what makes it a different
+  // document from the full report on screen, and it is true of the file.
+  await pickDoc('pdf');
+  ok(!!doc.querySelector('#repPreview .prev-copy') &&
+    /Customer copy/.test(doc.querySelector('#repPreview .prev-copy').textContent),
+    'the customer PDF is drawn as the customer copy');
+
+  // A lorry note is the driver's slip: figures off the dispatch, nothing to type.
+  await pickDoc('lorry');
+  ok(!doc.querySelector('.prev-acts [data-act="doc-edit"]'),
+    'the lorry note offers no pencil, because there is nothing on it to type');
+  ok(!!doc.querySelector('.prev-acts a[href*="/kit/"]'), 'it offers the slip to print instead');
+
+  // The same pencil on the sheet's own page, where the bar is the only place an
+  // edit can be kept: it must turn into Save and Cancel there too.
+  w.eval("S.report = { kind: 'order', id: 'ARS-2627-001', part: 'sheet' }; S.repDoc = { doc: 'full', lorry: '' }; render();");
+  await new Promise((r) => setTimeout(r, 120));
+  const sheetPencil = doc.querySelector('.rep-bar [data-act="doc-edit"]');
+  ok(!!sheetPencil, 'the sheet on its own page carries the pencil');
+  sheetPencil.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 120));
+  ok(!!doc.querySelector('.rep-bar [data-act="doc-edit-save"]') && !!doc.querySelector('.rep-bar [data-act="doc-edit-cancel"]'),
+    'and pressing it turns the bar into Save and Cancel');
+  const sheetMarks = [...doc.querySelectorAll('.rep-sheet [data-doc-val][contenteditable="true"]')];
+  ok(sheetMarks.length > 8, 'with the sheet itself open for typing', String(sheetMarks.length));
+  sheetMarks[1].textContent = 'Typed on the sheet';
+  doc.querySelector('.rep-bar [data-act="doc-edit-save"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 220));
+  ok(calls.filter(([u, m]) => m === 'PUT' && /\/api\/docs\/order\/ARS-2627-001\/edits$/.test(u)).length >= 2,
+    'and Save stores it from there as well');
+  ok(w.eval('S.docEdit') === null, 'closing the pencil again');
+  w.eval("S.report = { kind: 'order', id: 'ARS-2627-001', part: '' }; render();");
+  await new Promise((r) => setTimeout(r, 100));
   pageDom.window.close();
 }
 

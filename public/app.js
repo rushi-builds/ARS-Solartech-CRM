@@ -1675,6 +1675,11 @@ function render() {
     ? 'Your account, your password and the devices you are signed in on'
     : meta.sub;
 
+  // While the pencil is on, what has been typed lives in the DOM and not in a
+  // field. A repaint - the poll, a delta - must put it back, or a sentence dies
+  // in the middle of the word somebody is typing.
+  const draft = S.docEdit ? docInlineSnapshot() : null;
+
   const html = ({
     dashboard: viewDashboard,
     orders: viewOrders,
@@ -1733,6 +1738,9 @@ function render() {
     void viewEl.offsetWidth;
     viewEl.classList.add('enter');
   }
+
+  paintDocMarks();
+  docInlineRestore(draft);
 
   if (S.open) openDrawer(S.open, true);
 }
@@ -3104,7 +3112,11 @@ function openingTag(el) {
 }
 
 function isControl(el) {
-  return el.nodeType === 1 && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName);
+  if (el.nodeType !== 1) return false;
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) return true;
+  // A line being typed on is a control too: its caret lives in the node, not in
+  // the markup, so replacing it would eat the word.
+  return el.getAttribute('contenteditable') === 'true';
 }
 
 function patchNode(node, next) {
@@ -8692,6 +8704,53 @@ function repSign(labels) {
 }
 
 /** The order's own file: everything about one order on one sheet. */
+/**
+ * Section 05 - the shop floor check - and the certificate that is only that
+ * section. One body, two documents: the sheet that carries it as part of the
+ * order, and the inspection certificate the QC desk hands over on its own.
+ */
+function repInspectionBody(o, pairFn) {
+  const q = o.qc;
+  const pair = pairFn || ((k, v, key) => `<div class="rep-pair"><i>${esc(k)}</i><b>${key ? docVal(key, v) : v}</b></div>`);
+  if (!q || !q.n) {
+    return `<p class="rep-note">No inspection sheet has been filled in for this order yet. Lines checked,
+      failures and the verdict are entered on the order, and this certificate is drawn from them.</p>`;
+  }
+  const verdict = q.fails ? repTag(`${q.fails} failed`, 'red') : repTag('cleared', 'green');
+  // The counts are the register's. Who checked it, and what they wrote about it,
+  // are words on the certificate - the two lines the pencil may type on here.
+  const remark = q.remark || (Array.isArray(q.failed) && q.failed.length
+    ? `Failed: ${q.failed.join(', ')}` : 'Nothing failed.');
+  return `<div class="rep-grid three">
+      ${pair('Lines checked', String(q.n))}
+      ${pair('Failed', String(q.fails || 0))}
+      ${pair('Verdict', verdict)}
+      ${pair('Checked by', esc(q.by || '-'), 'qc.checkedBy')}
+      ${pair('On', esc(fmt(q.at)))}
+      ${pair('Stage signed off', (o.a && o.a.qc) ? esc(fmt(o.a.qc)) : 'not signed off')}
+    </div>
+    <p class="rep-remarks"><b>Remarks</b> ${docVal('qc.remark', esc(remark))}</p>`;
+}
+
+function repInspectionSec(o) {
+  return repSec('Inspection', 'the shop floor check before loading', repInspectionBody(o));
+}
+
+/** The inspection certificate on its own: the same section, and nothing else. */
+function viewReportQc(id) {
+  const o = (S.d.orders || []).find((x) => x.id === id);
+  if (!o) return '';
+  const meta = {
+    title: `Inspection certificate ${o.id}`,
+    sub: `${o.customer || 'Customer'} · ${o.project || 'order file'}`,
+    code: 'QC',
+    docNo: `ARS/QC/${o.id}`,
+    bar: '',
+    meta: [['As on', esc(repDate(S.d && S.d.today))], ['Order', esc(o.id)]],
+  };
+  return repFrame(meta, [repInspectionSec(o)], repSign(['Inspected by', 'Checked by', 'Approved by']), {});
+}
+
 function viewReportOrder(id) {
   const o = (S.d.orders || []).find((x) => x.id === id);
   if (!o) {
@@ -8713,22 +8772,25 @@ function viewReportOrder(id) {
       ['Order', esc(o.id)],
     ],
   };
-  const pair = (k, v) => `<div class="rep-pair"><i>${esc(k)}</i><b>${v}</b></div>`;
+  // `key` names the line for the pencil. A line with no key is a figure the
+  // register owns - quantity, money - and typing over it on paper would only
+  // put the sheet out of step with the book it came from.
+  const pair = (k, v, key) => `<div class="rep-pair"><i>${esc(k)}</i><b>${key ? docVal(key, v) : v}</b></div>`;
   const particulars = `<div class="rep-grid">
-    ${pair('Customer', esc(o.customer || '-'))}
-    ${pair('Project', esc(o.project || '-'))}
-    ${pair('Structure', esc(o.structure_type || '-'))}
-    ${pair('Capacity', o.kwp ? `${n1(o.kwp)} kWp` : '-')}
+    ${pair('Customer', esc(o.customer || '-'), 'buyer.name')}
+    ${pair('Project', esc(o.project || '-'), 'order.project')}
+    ${pair('Structure', esc(o.structure_type || '-'), 'order.structure')}
+    ${pair('Capacity', o.kwp ? `${n1(o.kwp)} kWp` : '-', 'order.capacity')}
     ${pair('Quantity', `${n1(o.mt)} MT`)}
-    ${pair('Priority', esc(o.priority || '-'))}
-    ${pair('PO date', esc(fmt(o.po_date)))}
-    ${pair('Confirmed', esc(fmt(o.conf_date)))}
-    ${pair('Due date', esc(fmt(o.due_date)))}
-    ${pair('Sales owner', esc(o.sales_owner || '-'))}
+    ${pair('Priority', esc(o.priority || '-'), 'order.priority')}
+    ${pair('PO date', esc(fmt(o.po_date)), 'order.poDate')}
+    ${pair('Confirmed', esc(fmt(o.conf_date)), 'order.confDate')}
+    ${pair('Due date', esc(fmt(o.due_date)), 'order.dueDate')}
+    ${pair('Sales owner', esc(o.sales_owner || '-'), 'order.salesOwner')}
     ${pair('Stage now', esc((o.live && o.live.stage) || '-'))}
-    ${pair('Status', repStatus(o))}
+    ${pair('Status', repStatus(o), 'order.status')}
   </div>
-  ${o.remarks ? `<p class="rep-remarks"><b>Remarks</b> ${esc(o.remarks)}</p>` : ''}`;
+  ${o.remarks ? `<p class="rep-remarks"><b>Remarks</b> ${docVal('notes', esc(o.remarks))}</p>` : ''}`;
 
   const stages = (S.d.meta.stages || []).filter((m, i, a) => a.findIndex((x) => x.key === m.key) === i);
   const stageRows = stages.map((m) => {
@@ -8768,17 +8830,7 @@ function viewReportOrder(id) {
     [`<b>${mine.length} load${mine.length === 1 ? '' : 's'}</b>`, n1(sent), '', '', '', '', `${n1(Math.max(0, (Number(o.mt) || 0) - sent))} MT to go`],
     'Nothing dispatched on this order yet.');
 
-  const q = o.qc;
-  const qcBody = q && q.n
-    ? `<div class="rep-grid three">
-        ${pair('Lines checked', String(q.n))}
-        ${pair('Failed', String(q.fails || 0))}
-        ${pair('Verdict', q.fails ? repTag(`${q.fails} failed`, 'red') : repTag('cleared', 'green'))}
-        ${pair('Checked by', esc(q.by || '-'))}
-        ${pair('On', esc(fmt(q.at)))}
-        ${pair('Stage signed off', (o.a && o.a.qc) ? esc(fmt(o.a.qc)) : 'not signed off')}
-      </div>`
-    : `<p class="rep-note">No inspection sheet has been filled in for this order.</p>`;
+  const qcBody = repInspectionBody(o, pair);
 
   const val = orderValue(o);
   const valueBody = val.rate === null
@@ -8802,7 +8854,7 @@ function viewReportOrder(id) {
     repSec('Value', val.rate === null ? 'not priced' : `${inr(val.rate)} per MT`, valueBody),
     repSec('Production stages', 'planned against actual', stageTable),
     repSec('Dispatches', `${mine.length} load${mine.length === 1 ? '' : 's'} · ${n1(sent)} MT sent`, dispTable),
-    repSec('Inspection', 'the shop floor check before loading', qcBody),
+    repInspectionSec(o),
   ];
   return repFrame(meta, sections, repSign(), {
     bar: meta.bar,
@@ -8815,7 +8867,6 @@ function viewReportOrder(id) {
     sent: docSentLine('order', o.id),
     editing,
     pdf: { kind: 'order', id: o.id },
-    side: editing ? docDrawer('order', o.id, []) : '',
   });
 }
 
@@ -9157,7 +9208,14 @@ function viewReportOrderDocs(id) {
           ? repHtmlOf(viewReportInvoice(lorry.id), '.rep-sheet')
           : doc === 'lorry'
             ? repHtmlOf(viewKit(o.id, lorry.id), '.kit-sheet')
-            : repSheetPreview(o.id);
+            : doc === 'qc'
+              ? repHtmlOf(viewReportQc(o.id), '.rep-sheet')
+              : doc === 'pdf'
+                // The file that is mailed is this sheet; what makes it a
+                // different document on screen is the line that says which copy
+                // it is, exactly as the envelope does.
+                ? `<p class="prev-copy no-print">Customer copy - the file that is mailed, with the ARS lockup.</p>${repSheetPreview(o.id)}`
+                : repSheetPreview(o.id);
 
   const title = doc === 'invoice'
     ? (lorry ? (lorry.invoice ? `Invoice ${lorry.invoice}` : `Challan - load ${lorry.batch || lorry.id}`) : 'Invoice')
@@ -9202,7 +9260,7 @@ function viewReportOrderDocs(id) {
         ? 'The same sheet as a file - Download writes the PDF.'
         : doc === 'history'
           ? 'What has actually left this order, and when.'
-          : 'The whole sheet, end to end - the paper itself is A4. Click any line to edit it.';
+          : 'The whole sheet, end to end - the paper itself is A4. Press Edit, then click any line and write.';
 
   // The pane's own bar: download, edit, save - about the document drawn.
   const dlAttr = state.ready ? '' : 'disabled aria-disabled="true"';
@@ -9238,7 +9296,10 @@ function viewReportOrderDocs(id) {
   // having it.
   // A blank page and a log have nothing to edit: the pencil would open a
   // different document's fields while the pane says there is no document.
-  const editTarget = doc === 'full' || doc === 'pdf' || doc === 'qc' || (doc === 'invoice' && !!lorry);
+  // The inspection certificate can be typed on only when there is an inspection
+  // to write about; a pencil over an empty page would be a button that lies.
+  const qcTypable = !!(o.qc && o.qc.n);
+  const editTarget = doc === 'full' || doc === 'pdf' || (doc === 'qc' && qcTypable) || (doc === 'invoice' && !!lorry);
   const editBtns = canEdit && editTarget
     ? editing
       ? `<button type="button" class="btn primary small" data-act="doc-edit-save"
@@ -9331,12 +9392,13 @@ function viewReportOrderDocs(id) {
               title="Mail this document to somebody">${icon('send')}<span>Share</span></button>` : ''}
           </div>
         </div>
-        <div class="prev-body${doc === 'lorry' ? ' kit' : ''}" id="repPreview">${body}</div>
+        ${editing ? `<p class="prev-edit-hint no-print">${icon('pencil')}
+          <span>Click any line on the sheet and write over it - then Save, on the bar.</span></p>` : ''}
+        <div class="prev-body${doc === 'lorry' ? ' kit' : ''}${editing ? ' editing' : ''}" id="repPreview">${body}</div>
         <p class="prev-foot">${esc(footNote)}</p>
         ${goTo}
       </div>
     </div>
-    ${editing ? docDrawer(editKind, editId, []) : ''}
   </div>`;
 }
 
@@ -9847,31 +9909,12 @@ function viewReportInvoice(id) {
     <div class="rep-sign-box"><span>Received by</span><b>Buyer / transporter</b></div>
   </div>`;
 
-  const numbers = [
-    {
-      key: 'qty', label: `Quantity (${unit})`, value: d.qty, step: '0.001',
-      hint: cap('disp') ? `Writes to dispatch ${d.id} - the dispatch register follows.` : 'The Dispatch power is needed to change a lorry’s quantity.',
-      readonly: !cap('disp'),
-    },
-    {
-      key: 'rate', label: 'Rate (₹ per MT)', value: orderRate(o),
-      hint: cap('order') ? `Writes to order ${d.order_id} - every invoice follows.` : 'The order power is needed to change a rate.',
-      readonly: !cap('order'),
-    },
-    {
-      key: 'gst', label: 'GST %', value: orderGst(o),
-      hint: 'Writes to the order, and every document that mentions tax.',
-      readonly: !cap('order'),
-    },
-  ];
-
   return repFrame(meta, [parties + item + totals + refs + footBlocks + signed], '',
     {
       bar: meta.bar,
       sent: docSentLine(kind, d.id),
       editing,
       pdf: { kind, id: d.id },
-      side: editing ? docDrawer(kind, d.id, numbers) : '',
     });
 }
 
@@ -9895,63 +9938,6 @@ function viewReportInvoice(id) {
  * request) so opening a document never waits for a round trip, and every save
  * updates the local copy from the response - no refetch, no flicker.
  */
-
-const DOC_UI_FIELDS = {
-  invoice: [
-    ['Party', [
-      ['buyer.name', 'Buyer name'],
-      ['buyer.address', 'Buyer address', true],
-      ['buyer.gstin', 'Buyer GSTIN'],
-      ['buyer.phone', 'Buyer phone'],
-      ['buyer.email', 'Buyer email'],
-      ['ship.name', 'Ship to - name'],
-      ['ship.address', 'Ship to - address', true],
-      ['ship.gstin', 'Ship to - GSTIN'],
-      ['placeOfSupply', 'Place of supply'],
-    ]],
-    ['Item', [
-      ['item.description', 'Description', true],
-      ['item.hsn', 'HSN / SAC'],
-      ['item.unit', 'Unit'],
-    ]],
-    ['Transport & references', [
-      ['transport.vehicle', 'Vehicle number'],
-      ['transport.transporter', 'Transporter'],
-      ['transport.lr', 'LR / docket'],
-      ['transport.eway', 'E-way bill'],
-      ['transport.driver', 'Driver / contact'],
-      ['refs.ourRef', 'Our reference'],
-      ['refs.buyerOrder', "Buyer's order no."],
-    ]],
-    ['Bank', [
-      ['bank.name', 'Bank'],
-      ['bank.account', 'Account number'],
-      ['bank.ifsc', 'IFSC'],
-      ['bank.branch', 'Branch'],
-      ['bank.upi', 'UPI ID'],
-    ]],
-    ['Footer', [
-      ['terms', 'Terms & conditions', true],
-      ['declaration', 'Declaration', true],
-      ['notes', 'Notes', true],
-      ['signatory', 'Signatory line'],
-    ]],
-  ],
-  order: [
-    ['Customer', [
-      ['buyer.name', 'Customer name'],
-      ['buyer.address', 'Customer address', true],
-      ['buyer.gstin', 'Customer GSTIN'],
-      ['buyer.phone', 'Customer phone'],
-      ['buyer.email', 'Customer email'],
-      ['refs.ourRef', 'Our reference'],
-    ]],
-    ['Footer', [
-      ['notes', 'Notes', true],
-      ['terms', 'Terms & conditions', true],
-    ]],
-  ],
-};
 
 /* Which store a URL kind reads from: a challan and an invoice are one sheet. */
 function docStore(kind) { return kind === 'order' ? 'order' : 'invoice'; }
@@ -9994,6 +9980,88 @@ function docEditing(kind, id) {
   return !!(S.docEdit && S.docEdit.kind === kind && S.docEdit.id === id);
 }
 
+/* ── writing on the paper itself ──────────────────────────────
+ * The pencil used to open a drawer beside the sheet: two copies of one
+ * document, one of them a form, and what you edited was the copy. This does the
+ * obvious thing instead. Press Edit, the sheet becomes a page you can type on,
+ * click the word you want and write over it, press Save. There is no second
+ * copy, because the element that is on the screen is the field.
+ */
+
+/** Every line on the sheet the pencil may write on, in document order. */
+function docMarks() {
+  return $$('#view [data-doc-val]');
+}
+
+/** What those lines say right now - the text an edit starts from. */
+function docInlineSnapshot() {
+  const out = {};
+  for (const el of docMarks()) {
+    const key = el.getAttribute('data-doc-val');
+    if (key) out[key] = el.textContent;
+  }
+  return out;
+}
+
+/** A repaint in the middle of a sentence must not throw the sentence away. */
+function docInlineRestore(snap) {
+  if (!snap) return;
+  for (const el of docMarks()) {
+    const key = el.getAttribute('data-doc-val');
+    if (!key || snap[key] === undefined) continue;
+    if (el.getAttribute('contenteditable') !== 'true') continue;
+    if (el.textContent !== snap[key]) el.textContent = snap[key];
+  }
+}
+
+/**
+ * The pencil's state, on the sheet: lines already saved read as the edit, and
+ * while the pencil is on every line is open for typing.
+ */
+function paintDocMarks() {
+  const marks = docMarks();
+  if (!marks.length) return;
+  const doc = currentDoc();
+  if (!doc) return;
+  const on = docEditing(doc.kind, doc.id);
+  const fields = docFieldsOf(doc.kind, doc.id);
+  for (const el of marks) {
+    const key = el.getAttribute('data-doc-val') || '';
+    const saved = key && Object.prototype.hasOwnProperty.call(fields, key)
+      ? String(fields[key] == null ? '' : fields[key]) : '';
+    el.classList.toggle('doc-live', on);
+    // A line with an edit on it reads as the edit, pencil or no pencil: the
+    // sheet in front of you is the sheet that was signed off.
+    if (saved) el.textContent = saved;
+    if (!on) {
+      el.removeAttribute('contenteditable');
+      el.removeAttribute('spellcheck');
+      continue;
+    }
+    el.setAttribute('contenteditable', 'true');
+    el.setAttribute('spellcheck', 'false');
+  }
+}
+
+/**
+ * The lines that actually changed. Only those go to the server, so every line
+ * nobody touched keeps following the register - re-price an order and its sheet
+ * still moves with it.
+ */
+function docInlineCollect() {
+  const before = (S.docBase && S.docBase.texts) || {};
+  const out = {};
+  for (const el of docMarks()) {
+    const key = el.getAttribute('data-doc-val') || '';
+    if (!key) continue;
+    const now = String(el.textContent || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+    const was = before[key] === undefined ? null : String(before[key]).replace(/\s+/g, ' ').trim();
+    if (was !== null && was === now) continue;
+    out[key] = now;
+  }
+  return out;
+}
+
 /** The document the URL is pointing at, if it is one that can be edited or sent. */
 function currentDoc() {
   const r = S.report;
@@ -10011,17 +10079,17 @@ function currentDoc() {
 /** A line the pencil may reach. Always wrapped, so the sheet is the same DOM in
  *  both modes and entering edit mode does not rebuild it (which would jump). */
 function docVal(key, html) {
-  return `<span class="doc-val" data-doc-val="${esc(key)}" data-act="doc-focus" data-key="${esc(key)}" title="Click to edit this line">${html}</span>`;
+  return `<span class="doc-val" data-doc-val="${esc(key)}">${html}</span>`;
 }
 
 /** A block (an address, a terms paragraph) rather than a fragment of a line. */
 function docBlock(key, html) {
-  return `<div class="doc-val doc-block" data-doc-val="${esc(key)}" data-act="doc-focus" data-key="${esc(key)}" title="Click to edit this">${html}</div>`;
+  return `<div class="doc-val doc-block" data-doc-val="${esc(key)}">${html}</div>`;
 }
 
 /** A figure whose real home is the register; the pencil there says where. */
 function docNum(key, html) {
-  return `<span class="doc-val doc-num" data-act="doc-focus" data-key="num:${esc(key)}" title="Click to change this - it writes to the register">${html}</span>`;
+  return `<span class="doc-val doc-num" data-doc-num-mark="${esc(key)}">${html}</span>`;
 }
 
 function stampShort(iso) {
@@ -10049,56 +10117,18 @@ function docSentLine(kind, id) {
 
 /** The buttons a document carries, when this account may send. */
 function docBar(kind, id) {
-  if (!cap('send') || docEditing(kind, id)) return '';
-  return `<button class="btn ghost small" data-act="doc-edit">${icon('pencil')}<span>Edit</span></button>
-    <button class="btn ghost small" data-act="doc-send">${icon('send')}<span>Send</span></button>`;
-}
-
-/**
- * The drawer that holds every line the pencil can reach.
- *
- * It is a drawer rather than a set of contenteditable spots for one reason: the
- * fields have labels, hints and a source ("this writes to the order"), and a
- * sheet has none of that space. Clicking a line on the sheet focuses the field
- * here, so the two point at each other without either being rebuilt.
- */
-function docDrawer(kind, id, numbers) {
-  const groups = DOC_UI_FIELDS[docStore(kind)] || [];
-  const fields = docFieldsOf(kind, id);
-  const field = (key, label, multiline) => {
-    const v = fields[key] || '';
-    const ph = v ? '' : 'placeholder="prints what the register says"';
-    return multiline
-      ? `<label class="doc-field"><span>${esc(label)}</span><textarea data-doc-field="${esc(key)}" rows="2" ${ph}>${esc(v)}</textarea></label>`
-      : `<label class="doc-field"><span>${esc(label)}</span><input data-doc-field="${esc(key)}" value="${esc(v)}" ${ph} /></label>`;
-  };
-  const numFieldRow = (n) => `<label class="doc-field">
-      <span>${esc(n.label)}</span>
-      <input data-doc-num="${esc(n.key)}" type="number" step="${n.step || '0.01'}" min="0" value="${n.value === null || n.value === undefined ? '' : n.value}" ${n.readonly ? 'readonly' : ''} />
-      <small>${esc(n.hint)}</small>
-    </label>`;
-  return `<aside class="doc-drawer no-print" aria-label="Edit this document">
-    <div class="doc-drawer-head">
-      <div><p class="h-eyebrow">Edit</p><h3>Lines on this document</h3></div>
-      <button class="icon-btn" data-act="doc-edit-cancel" aria-label="Close the editor">✕</button>
-    </div>
-    <p class="doc-drawer-note">Anything typed here prints on this sheet only. A blank field falls back to
-      what the register says, so an empty box is never an empty line.</p>
-    <div class="doc-drawer-body">
-      ${numbers && numbers.length ? `<div class="doc-group">
-        <h4>Numbers <span class="hint">these are the register's</span></h4>
-        ${numbers.map(numFieldRow).join('')}
-      </div>` : ''}
-      ${groups.map(([title, rows]) => `<div class="doc-group">
-        <h4>${esc(title)}</h4>
-        ${rows.map(([key, label, multi]) => field(key, label, !!multi)).join('')}
-      </div>`).join('')}
-    </div>
-    <div class="doc-drawer-foot">
-      <button class="btn ghost" data-act="doc-edit-cancel">Cancel</button>
-      <button class="btn primary" data-act="doc-edit-save">Save changes</button>
-    </div>
-  </aside>`;
+  // With the pencil on, the bar is Save and Cancel: the sheet is the editor now,
+  // so it is also the only place the edit can be kept or dropped.
+  if (docEditing(kind, id)) {
+    return `<button class="btn primary small" data-act="doc-edit-save"
+        title="Keep this edit on the document itself">${icon('check')}<span>Save</span></button>
+      <button class="btn ghost small" data-act="doc-edit-cancel"
+        title="Leave it as it was">${icon('chevron')}<span>Cancel</span></button>`;
+  }
+  // Editing the office's own paper is not the same permission as mailing it out.
+  const can = cap('order') || cap('send') || cap('qc');
+  return `${can ? `<button class="btn ghost small" data-act="doc-edit">${icon('pencil')}<span>Edit</span></button>` : ''}
+    ${cap('send') ? `<button class="btn ghost small" data-act="doc-send">${icon('send')}<span>Send</span></button>` : ''}`;
 }
 
 /** Keep the sheet in step while somebody types: the same text, no re-render. */
@@ -10128,17 +10158,6 @@ function docPreview(key, value) {
     el.textContent = value || '';
     el.classList.toggle('doc-val-empty', !value);
   });
-}
-
-function docCollect() {
-  const fields = {};
-  $$('[data-doc-field]').forEach((el) => { fields[el.dataset.docField] = String(el.value || '').trim(); });
-  const numbers = {};
-  $$('[data-doc-num]').forEach((el) => {
-    const raw = String(el.value || '').trim();
-    if (raw !== '') numbers[el.dataset.docNum] = Number(raw);
-  });
-  return { fields, numbers };
 }
 
 /**
@@ -10502,9 +10521,18 @@ const ACTIONS = {
   'rep-pick-doc': (el) => {
     const doc = el.dataset.doc || 'full';
     S.repDoc = { doc, lorry: el.dataset.lorry || '' };
+    // Nothing scrolls and nothing else moves: choosing a document changes the
+    // paper beside the list, and the pane marks the change with a half-second
+    // of light so the eye finds it without the page jumping under the pointer.
+    S.docEdit = null;
+    S.docBase = null;
     render();
-    const again = $('#repPreview');
-    if (again && again.scrollIntoView) again.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    const pane = $('#repPreview');
+    if (pane) {
+      pane.classList.remove('swap');
+      void pane.offsetWidth;
+      pane.classList.add('swap');
+    }
   },
   // The pane's Download, for a document that is not the order's own sheet.
   'rep-doc-pdf': (el) => {
@@ -10690,17 +10718,24 @@ const ACTIONS = {
   'doc-edit': () => {
     const doc = currentDoc();
     if (!doc) return;
+    // The sheet as it stands, before a word of it changes: an edit is a
+    // difference from this, so the lines nobody touches stay the register's.
+    S.docBase = { kind: doc.kind, id: doc.id, texts: docInlineSnapshot() };
     S.docEdit = doc;
     render();
   },
   'doc-edit-cancel': () => {
     S.docEdit = null;
+    S.docBase = null;
     render();
   },
   'doc-edit-save': async (el) => {
     const doc = S.docEdit || currentDoc();
     if (!doc) return;
-    const { fields, numbers } = docCollect();
+    // What was typed, laid over what was already saved: a line nobody touched
+    // is not sent, and a line nobody ever saved keeps printing the register.
+    const fields = { ...docFieldsOf(doc.kind, doc.id), ...docInlineCollect() };
+    const numbers = {};
     el.disabled = true;
     try {
       const res = await apiWithDelta(`/api/docs/${doc.kind}/${doc.id}/edits`, 'PUT', { fields, numbers });
@@ -10710,9 +10745,9 @@ const ACTIONS = {
         updated_at: res.updated_at || null, updated_by_name: res.updated_by_name || null,
       };
       S.docEdit = null;
+      S.docBase = null;
       render();
-      const moved = numbers && Object.keys(numbers).length > 0;
-      toast(moved ? 'Saved - the register moved with the document' : 'Saved on this document', 'ok');
+      toast('Saved on this document', 'ok');
     } catch (e) {
       toast(e.message, 'err');
     } finally {
@@ -10722,30 +10757,6 @@ const ACTIONS = {
   'doc-send': () => {
     const doc = currentDoc();
     if (doc) docSendModal(doc.kind, doc.id);
-  },
-  /** Clicking a line opens the editor on that line - the "click any part" half. */
-  'doc-focus': (el) => {
-    const doc = currentDoc();
-    if (!doc) return;
-    const key = el.dataset.key || '';
-    const sel = key.startsWith('num:')
-      ? `[data-doc-num="${key.slice(4)}"]`
-      : `[data-doc-field="${key}"]`;
-    const focusIt = () => {
-      const input = $(sel);
-      if (!input) return;
-      input.focus({ preventScroll: true });
-      input.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      input.classList.add('doc-hit');
-      setTimeout(() => input.classList.remove('doc-hit'), 900);
-    };
-    if (!docEditing(doc.kind, doc.id)) {
-      S.docEdit = doc;
-      render();
-      requestAnimationFrame(focusIt);
-      return;
-    }
-    focusIt();
   },
   'doc-link-copy': async () => {
     const doc = currentDoc();
@@ -11748,19 +11759,6 @@ const ACTIONS = {
 };
 
 /* ── event wiring ──────────────────────────────────────────── */
-/** Clicking anywhere on the preview opens the editor on that document: every
- *  line the paper has is a field, and the pane says so in its foot. */
-document.addEventListener('click', (ev) => {
-  const body = ev.target && ev.target.closest ? ev.target.closest('#repPreview') : null;
-  if (!body) return;
-  if (ev.target.closest('[data-act]')) return; // a line that is already a field
-  if (!S.report || S.report.kind !== 'order') return;
-  const doc = currentDoc();
-  if (!doc) return;
-  S.docEdit = { kind: doc.kind, id: doc.id };
-  render();
-});
-
 /* Rows are divs (a button cannot hold the buttons beside it), so give them the
  * one thing a button gives for free: Enter and Space. */
 document.addEventListener('keydown', (ev) => {

@@ -42,6 +42,17 @@ export const DOC_FIELDS: Record<string, string[]> = {
   order: [
     'buyer.name', 'buyer.address', 'buyer.gstin', 'buyer.phone', 'buyer.email',
     'refs.ourRef', 'notes', 'terms',
+    // The written lines of the order sheet. These are words, not arithmetic: a
+    // customer spelled differently on the paper, a project name corrected, a
+    // date the register still shows as planned. Figures - quantity, rate, the
+    // totals that follow from them - are not here on purpose: a pencil that
+    // could type over 42 MT on a sheet while the book still says 42 would make
+    // two documents that disagree, and the printed one would be the wrong one.
+    'order.project', 'order.structure', 'order.capacity', 'order.priority',
+    'order.poDate', 'order.confDate', 'order.dueDate', 'order.salesOwner', 'order.status',
+    // The inspection certificate's two written lines: who checked it, and what
+    // they said about what they found.
+    'qc.checkedBy', 'qc.remark',
   ],
 };
 
@@ -93,6 +104,15 @@ export const DOC_FIELD_LABELS: Record<string, DocField[]> = {
     { key: 'signatory', label: 'Signatory line' },
   ],
   order: [
+    { key: 'order.project', label: 'Project' },
+    { key: 'order.structure', label: 'Structure' },
+    { key: 'order.capacity', label: 'Capacity' },
+    { key: 'order.priority', label: 'Priority' },
+    { key: 'order.poDate', label: 'PO date' },
+    { key: 'order.confDate', label: 'Confirmed on' },
+    { key: 'order.dueDate', label: 'Due date' },
+    { key: 'order.salesOwner', label: 'Sales owner' },
+    { key: 'order.status', label: 'Status' },
     { key: 'buyer.name', label: 'Customer name' },
     { key: 'buyer.address', label: 'Customer address', multiline: true },
     { key: 'buyer.gstin', label: 'Customer GSTIN' },
@@ -634,16 +654,16 @@ export async function buildOrderDoc(db: D1Database, orderId: string): Promise<Bu
     },
     particulars: [
       ['Customer', buyerName],
-      ['Project', order.project || '-'],
-      ['Structure', order.structure_type || '-'],
-      ['Capacity', order.kwp ? `${num(order.kwp, 2)} kWp` : '-'],
+      ['Project', t('order.project') || order.project || '-'],
+      ['Structure', t('order.structure') || order.structure_type || '-'],
+      ['Capacity', t('order.capacity') || (order.kwp ? `${num(order.kwp, 2)} kWp` : '-')],
       ['Quantity', `${num(order.mt, 2)} MT`],
-      ['Priority', order.priority || '-'],
-      ['PO date', dayText(order.po_date) || '-'],
-      ['Confirmed', dayText(order.conf_date) || '-'],
-      ['Due date', dayText(order.due_date) || '-'],
-      ['Sales owner', order.sales_owner || '-'],
-      ['Status', order.status === 'closed' ? 'Closed' : 'Open'],
+      ['Priority', t('order.priority') || order.priority || '-'],
+      ['PO date', t('order.poDate') || dayText(order.po_date) || '-'],
+      ['Confirmed', t('order.confDate') || dayText(order.conf_date) || '-'],
+      ['Due date', t('order.dueDate') || dayText(order.due_date) || '-'],
+      ['Sales owner', t('order.salesOwner') || order.sales_owner || '-'],
+      ['Status', t('order.status') || (order.status === 'closed' ? 'Closed' : 'Open')],
       ['Our reference', t('refs.ourRef') || order.id],
     ],
     stages,
