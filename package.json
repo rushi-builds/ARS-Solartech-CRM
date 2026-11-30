@@ -71,6 +71,8 @@
     "smoke:mail-sweep": "node scripts/smoke-mail-sweep.mjs",
     "smoke:mail-ai": "node scripts/smoke-mail-ai.mjs",
     "smoke:coherence": "node scripts/smoke-coherence.mjs",
+    "smoke:backup": "node scripts/smoke-backup.mjs",
+    "smoke:viewer-writes": "node scripts/smoke-viewer-writes.mjs",
     "smoke:settings-cards": "node scripts/smoke-settings-cards.mjs"
   },
   "dependencies": {
