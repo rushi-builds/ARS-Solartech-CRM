@@ -120,6 +120,41 @@ console.log('\nthe reports page: five documents, one per sheet');
     'the full report is the wide tile, and there is exactly one');
   ok(tiles.every((t) => !!t.querySelector('.rep-count') && !!t.querySelector('.rep-go')),
     'every tile carries its count and its arrow in the same place');
+
+  // The other question: one project's own file, without hunting through Orders.
+  const pick = hub.querySelector('.rep-pick');
+  ok(!!pick, 'the hub has a project picker, not just the registers');
+  ok(!!hub.querySelector('[data-rep-search]'), 'with a box to find one by name or number');
+  const rows = [...hub.querySelectorAll('.rep-pick-row')];
+  ok(rows.length === 2, 'and a row per project on the book', String(rows.length));
+  ok(rows.every((r) => /^#\/report\/order\//.test(r.getAttribute('href'))),
+    'each row opens that project\'s report', rows.map((r) => r.getAttribute('href')).join(' '));
+  ok(rows.some((r) => /Bosch Solar/.test(r.textContent || '')), 'and the customer and the project are on the row');
+
+  // Typing narrows the list in place, without repainting the page.
+  window.eval("S.repPick = 'nashik'");
+  const narrowed = box(window.eval('repPickRows()'));
+  ok(narrowed.querySelectorAll('.rep-pick-row').length === 1,
+    'the box narrows the list to the match — by project name, not just the number',
+    String(narrowed.querySelectorAll('.rep-pick-row').length));
+  window.eval("S.repPick = 'nothing-like-this'");
+  ok(/Nothing matches/.test(flat(box(window.eval('repPickRows()')))),
+    'and says so when nothing matches');
+  window.eval("S.repPick = ''");
+}
+
+console.log('\none project\'s sheet can switch to another without going back');
+{
+  window.eval(fixture());
+  window.eval("S.report = { kind: 'order', id: 'ARS-2627-002' };");
+  const sheet = box(window.eval('viewReport()'));
+  const swap = sheet.querySelector('[data-report-order]');
+  ok(!!swap, 'the order report carries a project switcher');
+  const opts = [...swap.querySelectorAll('option')];
+  ok(opts.length === 2, 'listing every project on the book', String(opts.length));
+  ok(swap.value === 'ARS-2627-002', 'with the one being read already chosen', swap.value);
+  ok(sheet.querySelector('.rep-switch') && /\.rep-switch/.test(readFileSync('public/styles.css', 'utf8')),
+    'and it is styled, and marked no-print so it never lands on the paper');
 }
 
 console.log('\nevery sheet: the lockup, a number, and a minute');

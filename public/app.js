@@ -877,6 +877,9 @@ const S = {
   // Half-written notice. Picking a day repaints the card, and a repaint used to
   // take the sentence you were typing with it.
   noticeDraft: '',
+  // What is typed in the reports page's project box, so the list filters as you
+  // type without repainting the page under the cursor.
+  repPick: '',
   // The audit trail is fetched on demand because it is searchable/paged, and
   // the devices screen likewise: neither belongs in the 20s snapshot.
   // `actor` / `from` / `to` are the two questions a mistake asks: whose change was
@@ -6923,6 +6926,20 @@ function viewActivity() {
 document.addEventListener('input', (ev) => {
   const box = ev.target && ev.target.closest ? ev.target.closest('[data-notice-new]') : null;
   if (box) S.noticeDraft = String(box.value || '');
+  // The project list filters under the cursor: only the list is rewritten, so
+  // the box keeps focus and the page does not move while somebody types.
+  const search = ev.target && ev.target.closest ? ev.target.closest('[data-rep-search]') : null;
+  if (search) {
+    S.repPick = String(search.value || '');
+    const host = $('#repPickList');
+    if (host) host.innerHTML = repPickRows();
+  }
+});
+
+document.addEventListener('change', (ev) => {
+  const pick = ev.target && ev.target.closest ? ev.target.closest('[data-report-order]') : null;
+  if (!pick) return;
+  location.hash = '#/report/order/' + encodeURIComponent(pick.value);
 });
 
 document.addEventListener('toggle', (ev) => {
@@ -8525,7 +8542,7 @@ function viewReportOrder(id) {
     sub: `${o.customer || 'Customer'} · ${o.project || 'order file'}`,
     code: 'ORD',
     docNo: `ARS/ORD/${o.id}`,
-    bar: docBar('order', o.id),
+    bar: repOrderSwitch(o.id) + docBar('order', o.id),
     meta: [
       ['As on', esc(repDate(S.d && S.d.today))],
       ['Order', esc(o.id)],
@@ -8690,6 +8707,55 @@ function repSingleHtml(kind) {
   }, [single]);
 }
 
+/**
+ * The projects on the reports page, filtered by what is typed.
+ *
+ * A register answers "what is on the book"; this answers the other question, the
+ * one that sends somebody hunting through Orders: "give me that one project's
+ * file". Every order is a project for a customer, so the row shows both, and
+ * what it opens is the same sheet the drawer's Report button prints.
+ *
+ * The list is capped at 24 rows on screen so a hundred-and-fifty-order workspace
+ * does not turn the hub into a scroll; the full report and the registers are
+ * still every row, and the box narrows the list in place.
+ */
+const REP_PICK_SHOWN = 24;
+function repPickRows() {
+  const q = String(S.repPick || '').trim().toLowerCase();
+  const all = (S.d.orders || []).slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  if (!all.length) {
+    return `<p class="sub-line" style="margin:0;padding:4px 2px">No orders yet — raise one from
+      <a href="#/orders">Orders</a> and its file appears here.</p>`;
+  }
+  const hit = !q ? all : all.filter((o) => [o.id, o.customer, o.project, o.structure_type, o.sales_owner]
+    .some((v) => String(v || '').toLowerCase().includes(q)));
+  if (!hit.length) {
+    return `<p class="sub-line" style="margin:0;padding:4px 2px">Nothing matches “${esc(S.repPick)}”.</p>`;
+  }
+  const rows = hit.slice(0, REP_PICK_SHOWN).map((o) => `<a class="rep-pick-row" href="#/report/order/${encodeURIComponent(o.id)}">
+      <span class="rp-id">${esc(o.id)}</span>
+      <span class="rp-main"><b>${esc(o.customer || '—')}</b><small>${esc(o.project || 'order file')}</small></span>
+      <span class="rp-stage">${esc((o.live && o.live.stage) || '—')}</span>
+      <span class="rp-due">${esc(fmt(o.due_date))}</span>
+      <span class="rep-go" aria-hidden="true">${icon('chevron')}</span>
+    </a>`).join('');
+  const more = hit.length > REP_PICK_SHOWN
+    ? `<p class="sub-line" style="margin:0;padding:8px 2px 0">${hit.length - REP_PICK_SHOWN} more — type a name or an order number to narrow it.</p>`
+    : '';
+  return rows + more;
+}
+
+/** One project, from the sheet itself: the bar of an order report can switch. */
+function repOrderSwitch(currentId) {
+  const orders = (S.d.orders || []).slice()
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  if (orders.length < 2) return '';
+  return `<label class="rep-switch no-print"><span>Project</span>
+    <select data-report-order aria-label="Open another project's report">
+      ${orders.map((o) => `<option value="${esc(o.id)}" ${o.id === currentId ? 'selected' : ''}>${esc(o.id)} — ${esc(o.customer || 'customer')}${o.project ? ' · ' + esc(o.project) : ''}</option>`).join('')}
+    </select></label>`;
+}
+
 /** The reports page: what can be printed, and what is on each one. */
 function viewReports() {
   // Warm the document cache from here: the hub is one click away from every
@@ -8742,9 +8808,21 @@ function viewReports() {
       <div class="rep-tiles">
         ${tile('full')}${tile('orders')}${tile('dispatch')}${tile('invoices')}${tile('qc')}
       </div>
-      <p class="rep-hint-line">A single order has its own file too: open the order and press
-        <b>Report</b> in its drawer. Every sheet carries the ARS lockup, a document number and the
-        minute it was made, so two copies can be told apart.</p>
+      <div class="rep-pick no-print">
+        <div class="rep-pick-head">
+          <div class="rep-pick-lead">
+            <b>One project</b>
+            <p class="sub-line">Every order is a project for a customer. Pick one to open its own file —
+              the particulars, the stage plan against what actually happened, the lorries and the inspection.</p>
+          </div>
+          <input data-rep-search value="${esc(S.repPick || '')}" autocomplete="off"
+                 placeholder="Search a project, a customer or an order number" aria-label="Find a project" />
+        </div>
+        <div class="rep-pick-list" id="repPickList">${repPickRows()}</div>
+      </div>
+      <p class="rep-hint-line">A project's own file is the same sheet as <b>Report</b> in the order's
+        drawer — the picker above is just the shorter way to it. Every sheet carries the ARS lockup,
+        a document number and the minute it was made, so two copies can be told apart.</p>
     </div>
   </div>`;
 }
