@@ -1578,6 +1578,30 @@ function resetPasswordFlow(email) {
   });
 }
 
+/**
+ * Can this browser keep a cookie at all?
+ *
+ * A blocked cookie is the most confusing failure there is: the password is
+ * right, the sign-in answers 200, and the very next request is a stranger
+ * again, so the screen looks like it rejected the password. It is not a bug in
+ * the app and there is nothing the server can do about it - the person has to
+ * allow cookies for this site - so the only useful thing is to say that, in
+ * those words, at the moment it happens.
+ */
+function cookiesWork() {
+  try {
+    document.cookie = 'ars_probe=1; path=/; SameSite=Lax';
+    const kept = /(^|; )ars_probe=1/.test(document.cookie);
+    document.cookie = 'ars_probe=; path=/; Max-Age=0; SameSite=Lax';
+    return kept;
+  } catch {
+    return false;
+  }
+}
+
+const COOKIE_BLOCKED = 'This browser is not keeping cookies for this site, so it cannot keep you signed in. '
+  + 'Allow cookies for this address (the padlock in the address bar, or your browser settings), then sign in again.';
+
 function wireAuthForms() {
   wirePwMeters(document);
   const loginForm = $('#loginForm');
@@ -1590,6 +1614,13 @@ function wireAuthForms() {
       try {
         const res = await api('/api/auth/login', 'POST', { email: data.email, password: data.password });
         loginForm.reset();
+        // The password was right, but a browser that drops the session cookie
+        // would throw the person straight back to this form. Say why, once.
+        if (!cookiesWork()) {
+          showGate('login');
+          toast(COOKIE_BLOCKED, 'err', 'Cookies blocked');
+          return;
+        }
         apply(res);
         if (S.d && S.d.me) render(); else await loadApp();
         toast('Signed in', 'ok');
@@ -1617,6 +1648,11 @@ function wireAuthForms() {
       try {
         const res = await api('/api/auth/setup', 'POST', { name: data.name, email: data.email, password: data.password });
         setupForm.reset();
+        if (!cookiesWork()) {
+          showGate('setup');
+          toast(COOKIE_BLOCKED, 'err', 'Cookies blocked');
+          return;
+        }
         apply(res);
         render();
         toast('Admin account created', 'ok');

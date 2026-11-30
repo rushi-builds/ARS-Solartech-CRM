@@ -358,7 +358,11 @@ app.get('/healthz', async (c) => {
     await ensureSchemaOnce(c.env.DB);
     return c.json({ ok: true, db: 'ready', at: new Date().toISOString() });
   } catch (err) {
-    return c.json({ ok: false, db: 'error', error: String((err as Error)?.message || err) }, 500);
+    // The probe answers one question for a stranger: is it up. The database's
+    // own complaint goes to the log, where it belongs - a D1 error string can
+    // name tables and queries, and this endpoint needs no login.
+    console.error('HEALTHZ db error', (err as any)?.stack || err);
+    return c.json({ ok: false, db: 'error' }, 500);
   }
 });
 
@@ -419,15 +423,23 @@ app.post('/api/auth/setup', async (c) => {
 });
 
 /**
- * Simple in-memory throttle for sign-in attempts: 10 wrong passwords for the
- * same email (or from the same address) inside 5 minutes and the next tries
- * are refused before the password hash is even computed. Per isolate, which is
- * enough to stop a scripted guessing loop without adding a table or a KV
- * namespace to every deployment.
+ * Simple in-memory throttle for sign-in attempts. Ten wrong passwords for one
+ * address inside five minutes and that address waits, before the password hash
+ * is even computed. Per isolate, which is enough to stop a scripted guessing
+ * loop without adding a table or a KV namespace to every deployment.
+ *
+ * The two keys are not equal on purpose. Ten wrong passwords for one email is
+ * somebody guessing that account. Ten wrong passwords from one address can be
+ * ten people in the same plant typing their own password badly - every one of
+ * them behind the office's single public address - so the address gets a far
+ * higher ceiling. Counting them the same way locks the whole office out over a
+ * typo, which is the sort of "security" that gets switched off in a week.
  */
 const LOGIN_FAILS = new Map<string, { n: number; until: number }>();
 const LOGIN_WINDOW_MS = 5 * 60_000;
 const LOGIN_MAX_FAILS = 10;
+const LOGIN_MAX_BY_KIND: Record<string, number> = { email: LOGIN_MAX_FAILS, ip: 60 };
+const loginMax = (key: string) => LOGIN_MAX_BY_KIND[key.split(':')[0]] ?? LOGIN_MAX_FAILS;
 
 function loginBlocked(keys: string[]): number {
   const now = Date.now();
@@ -436,7 +448,7 @@ function loginBlocked(keys: string[]): number {
     const rec = LOGIN_FAILS.get(k);
     if (!rec) continue;
     if (rec.until && rec.until <= now) { LOGIN_FAILS.delete(k); continue; }
-    if (rec.n >= LOGIN_MAX_FAILS) wait = Math.max(wait, Math.ceil((rec.until - now) / 1000));
+    if (rec.n >= loginMax(k)) wait = Math.max(wait, Math.ceil((rec.until - now) / 1000));
   }
   return wait;
 }
@@ -6705,13 +6717,45 @@ app.get('/s/:token', async (c) => {
 // notFound(), not app.all('*'): a catch-all also swallows every route Hono would
 // otherwise resolve, which silently skipped the headers middleware and the
 // "API 404 must be JSON" behaviour for anything that is not an /api route.
-app.notFound((c) => c.env.ASSETS.fetch(c.req.raw));
-// Last-resort handler: an unexpected exception becomes a JSON error with the
-// real reason, instead of an opaque "Internal Server Error" in the browser.
+app.notFound((c) => {
+  const path = new URL(c.req.url).pathname;
+  // A path that was meant to be the API has to answer as the API. Handing it the
+  // app shell is a 200 that every caller parses as a broken answer - and a wrong
+  // URL then hides behind a page that still looks fine. An old tab, a cached
+  // script or a probe should be told plainly that the route is not there.
+  if (path === '/api' || path.startsWith('/api/')) {
+    return c.json({ error: 'not_found', message: 'No such API route' }, 404);
+  }
+  if (path.startsWith('/s/')) {
+    return c.text('This link is not valid any more. Ask us for a fresh one.', 404, {
+      'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow, noarchive',
+    });
+  }
+  return c.env.ASSETS.fetch(c.req.raw);
+});
+// Last-resort handler.
+//
+// Two different things arrive here and they must not be answered the same way.
+// A thrown HTTPException is deliberate - a body that is not JSON is a 400, not
+// a crash - and Hono's own handler knows that; a custom one has to say so, or
+// every malformed request is reported to the person, and to us, as a 500.
+//
+// Everything else is our fault, not the caller's. The stack and the message stay
+// in the log, with a short reference that also goes to the browser: a D1 error
+// message can name a table, a query and sometimes a row, and none of that
+// belongs on a screen in the office, let alone one a customer is looking at.
 app.onError((err, c) => {
-  console.error('UNCAUGHT', c.req.method, c.req.path, err && ((err as any).stack || err));
-  const message = String((err as any)?.message || err || 'Unexpected error');
-  return c.json({ error: 'internal', message }, 500);
+  if (err instanceof HTTPException) {
+    const res = err.getResponse();
+    return c.newResponse(res.body, res);
+  }
+  const ref = crypto.randomUUID().slice(0, 8);
+  console.error('UNCAUGHT', ref, c.req.method, c.req.path, (err as any)?.stack || err);
+  return c.json({
+    error: 'internal',
+    message: `Something went wrong on our side and nothing was saved by that request. Try again; if it keeps happening, quote ${ref}.`,
+    ref,
+  }, 500);
 });
 
 /**
