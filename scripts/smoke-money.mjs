@@ -275,7 +275,7 @@ console.log('\nthe invoice register adds the invoices up');
 console.log('\nthe order file carries the value, the summary carries the book');
 {
   window.eval(fixture());
-  window.eval(`S.report = { kind: 'order', id: 'ARS-1' };`);
+  window.eval(`S.report = { kind: 'order', id: 'ARS-1', part: 'sheet' };`);
   const o = box(window.eval('viewReport()'));
   const secs = [...o.querySelectorAll('.rep-sec')];
   const value = secs.find((x) => /Value/.test(x.querySelector('h2').textContent));
@@ -287,7 +287,7 @@ console.log('\nthe order file carries the value, the summary carries the book');
   ok(/₹7,44,000\.00/.test(text) && /₹18,60,000\.00/.test(text), 'what has been invoiced, and what is left');
 
   window.eval(fixture({ orders: [{ ...orders[0], rate: null, gst: null }] }));
-  window.eval(`S.report = { kind: 'order', id: 'ARS-1' };`);
+  window.eval(`S.report = { kind: 'order', id: 'ARS-1', part: 'sheet' };`);
   const bare = box(window.eval('viewReport()'));
   ok(/no rate recorded/.test(flat(bare)) && !/₹0\.00/.test(flat(bare)),
     'an unpriced order says so instead of printing zeroes');

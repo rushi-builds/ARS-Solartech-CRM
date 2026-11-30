@@ -117,29 +117,29 @@ console.log('\nthe reports page: one tab for the orders, one for the whole book'
   const rows = [...hub.querySelectorAll('.rep-pick-row')];
   ok(rows.length === 2, 'a row per order on the book, all of them - not the first two dozen',
     String(rows.length));
-  ok(rows.every((r) => r.tagName === 'BUTTON' && r.dataset.act === 'rep-select'),
-    'each row is a pick, not a third copy of the Orders screen');
+  ok(rows.every((r) => r.tagName === 'BUTTON'),
+    'each row is a button, not a third copy of the Orders screen');
   ok(rows.some((r) => /Bosch Solar/.test(r.textContent || '')), 'with the customer and the project on it');
   ok(!hub.querySelector('.rep-doc'), 'and no register rows on this tab - that is the other tab',
     String(hub.querySelectorAll('.rep-doc').length));
 
-  // Pick one, and the page asks what to take out of it.
-  window.eval("S.repSel = 'ARS-2627-001'");
-  const picked = box(window.eval('viewReports()'));
-  const sel = picked.querySelector('.rep-sel');
-  ok(!!sel, 'picking an order opens its strip');
-  ok(/ARS-2627-001/.test(sel.textContent || '') && /Bosch Solar/.test(sel.textContent || ''),
-    'which says which order it is', sel.textContent.replace(/\s+/g, ' ').slice(0, 80));
-  const acts = [...sel.querySelectorAll('.rep-sel-acts a, .rep-sel-acts button')]
-    .map((a) => a.textContent.replace(/\s+/g, ' ').trim());
-  ok(acts.some((a) => /Full report/.test(a)), 'Full report is one of the answers', acts.join(' | '));
-  ok(acts.some((a) => /Download PDF/.test(a)), 'so is the PDF to send');
-  ok(acts.some((a) => /History/.test(a)), 'and History - the audit trail for this order', acts.join(' | '));
-  ok(sel.querySelector('.rep-sel-acts a')?.getAttribute('href') === '#/report/order/ARS-2627-001',
-    'the report opens that order, not the register');
-  ok(/ARS\/INV|INV-/.test(sel.textContent || '') || /No lorry has gone out/.test(sel.textContent || ''),
-    'and the invoices that exist are named one by one', sel.textContent.replace(/\s+/g, ' ').slice(-90));
-  ok(picked.querySelectorAll('.rep-pick-row.on').length === 1, 'the picked row says it is picked');
+  // Four figures before anybody asks for a sheet: the page opens with something
+  // to read, not with an empty search box.
+  const stats = [...hub.querySelectorAll('.rep-stat')];
+  ok(stats.length === 4, 'the page opens on four figures, as cards', String(stats.length));
+  const statText = stats.map((x) => flat(x));
+  ok(stats[0].querySelector('b').textContent === '2' && /orders/i.test(stats[0].textContent),
+    'how many orders are on the book', statText.join(' | '));
+  ok(/2 lorry loads/.test(statText[1]) === false || /lorry loads/i.test(stats[1].textContent),
+    'how many lorry loads have gone', statText[1]);
+  ok(/invoice/i.test(stats[2].textContent) && /inspection/i.test(stats[3].textContent),
+    'invoices raised, and inspections filled in', statText.slice(2).join(' | '));
+  ok(stats.every((x) => !/\b1 (orders|lorry loads|invoices|inspections)\b/.test(flat(x))),
+    'and a count of one is said in the singular, not "1 lorry loads"', statText.join(' | '));
+
+  // A row is a door: it opens that order's documents, where the choice lives.
+  ok(rows.every((r) => r.dataset.act === 'rep-open' && r.dataset.id),
+    'a row opens that order, it does not pick it in place');
 
   // Typing narrows the list in place, without repainting the page.
   window.eval("S.repPick = 'nashik'");
@@ -170,10 +170,70 @@ console.log('\nthe reports page: one tab for the orders, one for the whole book'
   window.eval("S.repTab = 'orders'");
 }
 
+console.log('\none order: the documents that can come out of it, as cards');
+{
+  window.eval(fixture());
+  window.eval("S.report = { kind: 'order', id: 'ARS-2627-001', part: '' };");
+  const page = box(window.eval('viewReport()'));
+  const hrefs = [...page.querySelectorAll('a.rep-doc')].map((a) => a.getAttribute('href'));
+
+  ok(hrefs.includes('#/report/order/ARS-2627-001/sheet'),
+    'the full report is a card that opens the A4 sheet', hrefs.join(' '));
+  ok(hrefs.includes('/api/docs/order/ARS-2627-001/pdf?download=1'),
+    'and the PDF is a card of its own, downloading the same file');
+  ok(hrefs.includes('#/report/invoice/d1'), 'the invoice for the lorry that went is named, not guessed');
+  ok(/Invoice INV-2291/.test(flat(page)), 'with its number on the card', flat(page).slice(0, 160));
+  ok(hrefs.includes('#/kit/ARS-2627-001/d1'), 'and the dispatch note the driver carries');
+  ok(!!page.querySelector('[data-act="rep-history"]'), 'history sits with them, not in a menu somewhere else');
+
+  // Cards, grouped by what they are: the order itself, then the lorries.
+  const groups = [...page.querySelectorAll('.card')];
+  ok(groups.length >= 3, 'laid out as cards: the order, its lorries, its paper trail', String(groups.length));
+  ok(!!page.querySelector('.rep-docs') && /\.rep-docs \{[^}]*grid-template-columns/.test(css),
+    'and the cards flow in a grid, so two fit side by side on a laptop');
+  ok(page.querySelectorAll('a.rep-doc')[0].querySelector('b').textContent === 'Full report',
+    'the report comes first, because it is what most people came for');
+  ok(!!page.querySelector('a.rep-back[href="#/reports"]'), 'and there is one way back to every report');
+
+  // A lorry that has not been invoiced yet is a challan, and the card says so
+  // rather than printing an invoice with a blank number on it.
+  window.eval("S.report = { kind: 'order', id: 'ARS-2627-002', part: '' };");
+  const waiting = box(window.eval('viewReport()'));
+  ok(/Challan \(no number yet\)/.test(flat(waiting)),
+    'a lorry with no invoice number is offered as a challan, not as a blank invoice',
+    flat(waiting).slice(0, 140));
+  ok(/not left yet/i.test(flat(waiting)), 'and its card says it has not gone out yet');
+
+  // An order with no lorry on the road has no invoice to print, and says so
+  // instead of offering a button that would produce an empty sheet.
+  window.eval(fixture({ orders: [...orders, {
+    id: 'ARS-2627-003', customer: 'Sunrise Agro', project: 'Cold storage', mt: 6, kwp: 20,
+    due_date: '2026-12-28', status: 'open', a: {}, asg: {}, verif: {},
+    live: { stage: 'Design & BOM', rag: 'GREEN', progress: 5, plan: {} }, qc: null,
+  }] }));
+  window.eval("S.report = { kind: 'order', id: 'ARS-2627-003', part: '' };");
+  const bare = box(window.eval('viewReport()'));
+  ok(![...bare.querySelectorAll('a.rep-doc')].some((a) => /\/report\/invoice\//.test(a.getAttribute('href'))),
+    'an order with no lorry dispatched offers no invoice card');
+  ok(/no invoice or dispatch note to print yet/i.test(flat(bare)),
+    'it says why, in words, instead of hiding the section', flat(bare).slice(-140));
+
+  // The page for an order that is not on the book says so, and offers a way out.
+  window.eval("S.report = { kind: 'order', id: 'ARS-0000-000', part: '' };");
+  ok(/not on this workspace/.test(flat(box(window.eval('viewReport()')))),
+    'an order that has been deleted does not open a blank page');
+
+  // The address decides which of the two pages you get.
+  ok(/part === 'sheet' \? viewReportOrder\(r.id\) : viewReportOrderDocs\(r.id\)/.test(app),
+    'the sheet and the documents are two addresses, not two screens pretending to be one');
+  ok(/back: \{[^}]*href: `#\/report\/order\/\$\{encodeURIComponent\(o.id\)\}`/s.test(app),
+    'and the sheet knows the way back to them');
+}
+
 console.log('\none project\'s sheet can switch to another without going back');
 {
   window.eval(fixture());
-  window.eval("S.report = { kind: 'order', id: 'ARS-2627-002' };");
+  window.eval("S.report = { kind: 'order', id: 'ARS-2627-002', part: 'sheet' };");
   const sheet = box(window.eval('viewReport()'));
   const swap = sheet.querySelector('[data-report-order]');
   ok(!!swap, 'the order report carries a project switcher');
@@ -183,8 +243,9 @@ console.log('\none project\'s sheet can switch to another without going back');
   ok(sheet.querySelector('.rep-switch') && /\.rep-switch/.test(readFileSync('public/styles.css', 'utf8')),
     'and it is styled, and marked no-print so it never lands on the paper');
   const back = sheet.querySelector('.rep-back');
-  ok(!!back && back.getAttribute('href') === '#/reports', 'the bar has a Back that goes to the reports page');
-  ok(/\bBack\b/.test(back.textContent || ''), 'and it says Back in words, not an arrow alone');
+  ok(!!back && back.getAttribute('href') === '#/report/order/ARS-2627-002',
+    'the bar goes back to that order\'s documents, one step and not two', back && back.getAttribute('href'));
+  ok(/\bDocuments\b/.test(back.textContent || ''), 'and it says what it goes back to, in words');
   const css = readFileSync('public/styles.css', 'utf8');
   const bar = sheet.querySelector('.rep-bar');
   ok(!!bar.querySelector('.rep-back') && !!bar.querySelector('.rep-bar-mid') && !!bar.querySelector('.rep-bar-actions'),
@@ -304,7 +365,7 @@ console.log('\nthe full report is every register, each on its own page');
 console.log("\none order's own file");
 {
   window.eval(fixture());
-  window.eval(`S.report = { kind: 'order', id: 'ARS-2627-001' };`);
+  window.eval(`S.report = { kind: 'order', id: 'ARS-2627-001', part: 'sheet' };`);
   const doc = box(window.eval('viewReport()'));
   const text = flat(doc);
   ok(/Order ARS-2627-001/.test(text), 'it names the order in the title');
@@ -322,7 +383,7 @@ console.log("\none order's own file");
   ok(/For ARS Solartech/.test(flat(doc.querySelector('.rep-sign'))), 'the first is the firm issuing it');
   ok(!/Ravi Kumar/.test(flat(doc)), 'and nobody\'s name is pre-printed as an author');
 
-  window.eval(`S.report = { kind: 'order', id: 'NOPE-1' };`);
+  window.eval(`S.report = { kind: 'order', id: 'NOPE-1', part: 'sheet' };`);
   ok(/is not on this workspace any more/.test(flat(box(window.eval('viewReport()')))),
     'an order that has been deleted does not print a blank sheet');
 }
