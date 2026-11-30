@@ -883,6 +883,8 @@ const S = {
   // Which half of the reports page is open: the orders ("orders") or the
   // registers that cover the whole book ("book").
   repTab: 'orders',
+  // The stage the order list is narrowed to, by the select beside the search.
+  repStatus: '',
   // #/statement/<customerId> when a statement of account is open.
   statement: null,
   // The audit trail is fetched on demand because it is searchable/paged, and
@@ -6975,6 +6977,12 @@ document.addEventListener('input', (ev) => {
 });
 
 document.addEventListener('change', (ev) => {
+  const status = ev.target && ev.target.closest ? ev.target.closest('[data-rep-status]') : null;
+  if (status) {
+    S.repStatus = status.value || '';
+    render();
+    return;
+  }
   const pick = ev.target && ev.target.closest ? ev.target.closest('[data-report-order]') : null;
   if (!pick) return;
   location.hash = '#/report/order/' + encodeURIComponent(pick.value) + '/sheet';
@@ -8879,45 +8887,115 @@ function repSingleHtml(kind) {
  * still every row, and the box narrows the list in place.
  */
 /**
- * Every order, as a row you pick.
+ * The four things that happen to every order, as one line of dots.
  *
- * It used to be a capped list of links: the 25th order was reachable only by
- * typing, and the page below the registers looked like a second, thinner copy of
- * the Orders screen. It is now the page's main list - all of it, searchable -
- * and picking a row asks the question the page exists for: what do you want out
- * of this order?
+ * A stage name alone ("Material procurement") says where the order is but not
+ * how far it has come; four checkpoints say both, and they are read off the
+ * dates that are already on the order rather than stored a second time.
+ */
+const REP_STEPS = [['Booked', 'sal'], ['Production', 'pro'], ['QC', 'qc'], ['Dispatched', 'dsp']];
+
+function repStepDone(o, key) {
+  const a = o.a || {};
+  const hasLorry = (S.d.dispatches || []).some((d) => d.order_id === o.id && d.adate);
+  if (key === 'sal') return !!(o.conf_date || a.sal);
+  if (key === 'pro') return !!(a.pf || a.ps);
+  if (key === 'qc') return !!(a.qc || (o.qc && o.qc.n));
+  if (key === 'dsp') return !!(a.dsp || hasLorry);
+  return false;
+}
+
+/** The line of dots, with the checkpoint the order is standing on marked. */
+function repSteps(o, wide) {
+  const done = REP_STEPS.map(([, k]) => repStepDone(o, k));
+  const at = done.indexOf(false);
+  return `<span class="rr-steps${wide ? ' wide' : ''}">${REP_STEPS.map(([label], i) => {
+    const cls = done[i] ? ' done' : i === at ? ' here' : '';
+    return `<i class="rr-step${cls}"><s></s><em>${label}</em></i>`;
+  }).join('')}</span>`;
+}
+
+/** Where the order stands, in the colour the dashboard already uses for it. */
+function repStageTone(o) {
+  const rag = (o.live && o.live.rag) || '';
+  return rag === 'RED' || rag === 'LATE' ? 'red' : rag === 'AMBER' ? 'amber' : 'green';
+}
+
+/**
+ * Every order, as a row you open.
+ *
+ * The row carries what somebody scanning the book needs before they click: who
+ * it is for, what it is, how far it has got, and what state it is in. The small
+ * buttons on the right are the three documents that are asked for most - print,
+ * PDF, invoice - so the common errand is one click, not three.
  */
 function repPickRows() {
   const q = String(S.repPick || '').trim().toLowerCase();
+  const status = String(S.repStatus || '').trim();
   const all = (S.d.orders || []).slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
   if (!all.length) {
     return `<p class="sub-line" style="margin:0;padding:4px 2px">No orders yet - raise one from
       <a href="#/orders">Orders</a> and its file appears here.</p>`;
   }
-  const hit = !q ? all : all.filter((o) => [o.id, o.customer, o.project, o.structure_type, o.sales_owner]
+  const byStatus = status
+    ? all.filter((o) => String((o.live && o.live.stage) || 'not started') === status)
+    : all;
+  const hit = !q ? byStatus : byStatus.filter((o) => [o.id, o.customer, o.project, o.structure_type, o.sales_owner]
     .some((v) => String(v || '').toLowerCase().includes(q)));
   if (!hit.length) {
-    return `<p class="sub-line" style="margin:0;padding:4px 2px">Nothing matches “${esc(S.repPick)}”.</p>`;
+    const why = status ? ` in “${esc(status)}”` : '';
+    return `<p class="sub-line" style="margin:0;padding:4px 2px">Nothing matches${why}${q ? ` “${esc(S.repPick)}”` : ''}.</p>`;
   }
-  return hit.map((o) => `<button type="button" class="rep-pick-row"
-      data-act="rep-open" data-id="${esc(o.id)}">
-      <span class="rp-id">${esc(o.id)}</span>
-      <span class="rp-main"><b>${esc(o.customer || '-')}</b><small>${esc(o.project || 'order file')}</small></span>
-      <span class="rp-stage">${esc((o.live && o.live.stage) || '-')}</span>
-      <span class="rp-due">${esc(fmt(o.due_date))}</span>
+  return hit.map((o) => {
+    const inv = (S.d.dispatches || []).filter((d) => d.order_id === o.id && d.invoice)
+      .sort((a, b) => String(a.adate || '').localeCompare(String(b.adate || '')))[0];
+    return `<div class="rep-row" data-act="rep-open" data-id="${esc(o.id)}" role="button" tabindex="0">
+      <span class="rr-id">${esc(o.id)}</span>
+      <span class="rr-main">
+        <b>${esc(o.customer || '-')}</b>
+        <small>${esc(o.project || 'order file')} · ${n1(o.mt)} MT</small>
+      </span>
+      ${repSteps(o)}
+      <span class="rr-status ${repStageTone(o)}">${esc((o.live && o.live.stage) || 'not started')}</span>
+      <span class="rr-due">${esc(fmt(o.due_date))}</span>
+      <span class="rr-acts">
+        <button type="button" class="icon-btn" data-act="rep-sheet" data-id="${esc(o.id)}"
+          title="The A4 sheet - print it or save it as PDF" aria-label="Print the A4 sheet">${icon('file')}</button>
+        <button type="button" class="icon-btn" data-act="rep-pdf" data-id="${esc(o.id)}"
+          title="Download the PDF" aria-label="Download the PDF">${icon('download')}</button>
+        ${inv ? `<button type="button" class="icon-btn" data-act="rep-invoice" data-id="${esc(inv.id)}"
+          title="Invoice ${esc(inv.invoice)}" aria-label="Open the invoice">${icon('paperclip')}</button>` : ''}
+      </span>
       <span class="rep-go" aria-hidden="true">${icon('chevron')}</span>
-    </button>`).join('');
+    </div>`;
+  }).join('');
 }
 
 /**
- * One order, and every document that can be taken out of it, as cards.
+ * The sheet, drawn small, for the preview beside the list of documents.
+ *
+ * It is the same markup the print page uses - not a second, simplified drawing
+ * of it - so what the preview shows is what the paper will say, pencil marks and
+ * all. Extracted from the page function rather than duplicated, because two
+ * drawings of one document drift apart the first time somebody edits one.
+ */
+function repSheetPreview(id) {
+  const host = document.createElement('div');
+  host.innerHTML = viewReportOrder(id);
+  const sheet = host.querySelector('.rep-sheet');
+  return sheet ? sheet.outerHTML : '';
+}
+
+/**
+ * One order: what can be taken out of it on the left, the sheet itself on the
+ * right.
  *
  * The sheet answers "show me the order". This page answers the question before
- * it - which document do you actually want? - because in an office "the report"
- * is four different things: the whole file on A4, the same file as a PDF to
- * mail, the invoice against one lorry, the dispatch note that goes in the cab.
- * So they are four cards, each saying what it is and what it is for, and the
- * ones that cannot exist yet say why instead of hiding.
+ * it - which document do you want? - because in an office "the report" is four
+ * different things: the whole file on A4, the same file as a PDF to mail, the
+ * invoice against one lorry, the dispatch note that goes in the cab. The sheet
+ * sits beside them so the choice is made looking at what you get, and the
+ * pencil on it edits the document itself.
  */
 function viewReportOrderDocs(id) {
   const o = (S.d.orders || []).find((x) => x.id === id);
@@ -8931,118 +9009,133 @@ function viewReportOrderDocs(id) {
     .sort((a, b) => String(a.adate || a.pdate || '').localeCompare(String(b.adate || b.pdate || '')));
   const priced = cap('order') || cap('send');
   const sent = disp.reduce((sum, d) => sum + (Number(d.qty) || 0), 0);
+  const last = disp[disp.length - 1] || null;
   const qc = o.qc || null;
+  // Three states, three words: nothing checked yet, checked and clean, checked
+  // with something found. "QC Pending" over a sheet full of failures would be a
+  // lie the office would have to correct by opening the order.
+  const qcBadge = qc && qc.n ? (qc.fails ? 'QC Findings' : 'QC Ready') : 'QC Pending';
+  const qcReady = qcBadge === 'QC Ready';
+  const canEdit = cap('send');
+  const editing = docEditing('order', o.id);
+  const lorries = disp.length === 1 ? '1 Lorry' : `${disp.length} Lorry`;
 
-  // One card, everywhere on this page: icon, what it is, what it is for, and the
-  // format it comes back in. A card that cannot be produced says so in place.
-  const card = (opt) => {
-    const inner = `<span class="rep-doc-ico">${icon(opt.icon || 'file')}</span>
-      <span class="rep-doc-main"><b>${esc(opt.title)}</b><span>${esc(opt.sub)}</span></span>
-      <span class="rep-doc-count">${esc(opt.badge || '')}</span>
-      <span class="rep-go" aria-hidden="true">${icon('chevron')}</span>`;
-    return opt.href
-      ? `<a class="rep-doc" href="${esc(opt.href)}"${opt.attrs || ''}>${inner}</a>`
-      : `<div class="rep-doc off">${inner}</div>`;
+  // One row per document, in the order an office asks for them. The one being
+  // previewed is marked, so the pane on the right has a subject.
+  const act = (opt) => {
+    const tag = opt.href ? 'a' : 'button';
+    const attrs = opt.href
+      ? `href="${esc(opt.href)}"`
+      : `type="button" ${opt.act || ''}`;
+    return `<${tag} class="rep-act${opt.on ? ' on' : ''}${opt.off ? ' off' : ''}" ${attrs}
+      ${opt.off ? 'aria-disabled="true"' : ''} ${opt.title ? `title="${esc(opt.title)}"` : ''}>
+      <span class="ra-ico">${icon(opt.icon)}</span>
+      <span class="ra-main">
+        <b>${esc(opt.head)}<span class="ra-badge">${esc(opt.badge)}</span></b>
+        <small>${esc(opt.sub)}</small>
+      </span>
+      <span class="ra-go">${esc(opt.go)}${icon('chevron')}</span>
+    </${tag}>`;
   };
 
-  const lorryCards = disp.map((d) => card({
-    title: d.invoice ? `Invoice ${d.invoice}` : 'Challan (no number yet)',
-    sub: `${d.batch ? 'Load ' + d.batch + ' - ' : ''}${n1(d.qty)} MT${d.adate ? ' - left ' + fmt(d.adate) : ' - not left yet'}`,
-    badge: 'A4',
-    icon: 'file',
-    href: `#/report/invoice/${encodeURIComponent(d.id)}`,
-    attrs: ` title="The invoice for this lorry load"`,
-  })).concat(disp.map((d) => card({
-    title: `Dispatch note${d.batch ? ' - ' + d.batch : ''}`,
-    sub: `Packing list and signatures for the driver${d.vehicle ? ' - ' + d.vehicle : ''}`,
-    badge: 'Print',
-    icon: 'box',
-    href: `#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(d.id)}`,
-    attrs: ` title="Gives the lorry its paperwork"`,
-  })));
-
-  const historyCard = canSeeActivity()
-    ? `<button type="button" class="rep-doc" data-act="rep-history" data-id="${esc(o.id)}"
-         title="Every change made on this order, from the audit trail">
-        <span class="rep-doc-ico">${icon('clock')}</span>
-        <span class="rep-doc-main"><b>History</b>
-          <span>Every stage move, note and document sent on this order</span></span>
-        <span class="rep-doc-count">Audit</span>
-        <span class="rep-go" aria-hidden="true">${icon('chevron')}</span>
-      </button>`
-    : '';
-
-  const pill = (text, cls) => `<span class="count-pill${cls ? ' ' + cls : ''}">${esc(text)}</span>`;
+  const lorryChips = disp.length > 1 ? `<div class="ra-chips">
+      ${disp.map((d) => d.invoice
+    ? `<a class="rep-chip" href="#/report/invoice/${encodeURIComponent(d.id)}"
+           title="Invoice for load ${esc(d.batch || d.id)}">${esc(d.invoice)}</a>`
+    : `<a class="rep-chip" href="#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(d.id)}"
+           title="Challan for load ${esc(d.batch || d.id)}">${esc(d.batch || 'challan')}</a>`).join('')}
+    </div>` : '';
 
   return `<div class="rep-docs-page">
     <div class="rep-docs-top no-print">
       <a class="rep-back" href="#/reports" title="Every report in one place">
-        ${icon('chevron')}<span>Reports</span></a>
+        ${icon('chevron')}<span>Back to Reports</span></a>
+      <span class="rep-docs-hint no-print">${icon('file')}
+        One report, one A4 sheet - each section starts on its own page</span>
     </div>
 
-    <div class="card tight">
-      <div class="card-head">
-        <div class="lead">
-          <span class="head-ico">${icon('file')}</span>
+    <div class="rep-split">
+      <div class="card tight rep-order-pane">
+        <div class="ro-head">
+          ${repOrderSwitch(o.id)}
+          <span class="rr-status ${repStageTone(o)}">${esc((o.live && o.live.stage) || 'not started')}</span>
+        </div>
+        <p class="ro-meta">${n1(o.mt)} MT booked · due ${esc(fmt(o.due_date))}${sent ? ` · ${n1(sent)} MT gone` : ''}</p>
+        ${repSteps(o, true)}
+
+        <p class="rep-eyebrow">Select document to generate</p>
+        <div class="rep-acts">
+          ${act({
+    on: true, icon: 'file', head: 'Generate Full Report', badge: 'A4 Print',
+    sub: 'Complete order dossier on one sheet - particulars, value, stages, lorries and inspection.',
+    go: 'Active Preview', act: 'data-act="rep-preview"',
+    title: 'The sheet on the right is this document',
+  })}
+          ${priced ? act({
+    icon: 'download', head: 'Download Customer PDF', badge: 'PDF File',
+    sub: 'Client-ready PDF with the ARS lockup, ready to mail.',
+    go: 'Download PDF', act: `data-act="rep-pdf" data-id="${esc(o.id)}"`,
+  }) : ''}
+          ${last ? act({
+    icon: 'file', head: 'Generate Invoice', badge: 'Billing',
+    sub: `GST tax invoice for one lorry load, worked out from the rate on the order.${last.invoice ? '' : ' This load has no number yet, so it prints as a challan.'}`,
+    go: last.invoice ? 'Create Invoice' : 'Open Challan',
+    href: `#/report/invoice/${encodeURIComponent(last.id)}`,
+    title: 'An invoice is about one lorry load, so it is drawn per load',
+  }) : act({
+    icon: 'file', head: 'Generate Invoice', badge: 'Billing',
+    sub: 'An invoice is about one lorry load, and no lorry has gone out on this order yet.',
+    go: 'Add a dispatch', act: `data-act="open-order" data-id="${esc(o.id)}"`, off: false,
+  })}
+          ${last ? act({
+    icon: 'truck', head: 'Dispatch and Lorry Note', badge: lorries,
+    sub: 'Delivery challan, vehicle number slip and gate pass for the driver.',
+    go: 'Open Lorry Note',
+    href: `#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(last.id)}`,
+  }) : act({
+    icon: 'truck', head: 'Dispatch and Lorry Note', badge: '0 Lorry',
+    sub: 'Delivery challan, vehicle number slip and gate pass - made when a lorry is loaded.',
+    go: 'Manage Dispatch', act: `data-act="open-order" data-id="${esc(o.id)}"`,
+  })}
+          ${lorryChips}
+          ${act({
+    icon: 'check', head: 'Inspection Certificate', badge: qcBadge,
+    sub: qc && qc.n
+      ? `${qc.n} lines checked${qc.fails ? `, ${qc.fails} failed` : ', nothing failed'} - the sheet lives on the order.`
+      : 'Pre-dispatch quality check report and dimensions - filled in on the order.',
+    go: 'Generate QC Sheet', act: `data-act="open-order" data-id="${esc(o.id)}"`,
+    title: 'The inspection sheet is filled in on the order itself',
+  })}
+          ${canSeeActivity() ? act({
+    icon: 'clock', head: 'Paper Trail and History', badge: 'Audit Log',
+    sub: 'Timestamped log of every stage move and every document sent.',
+    go: 'View Audit Trail', act: `data-act="rep-history" data-id="${esc(o.id)}"`,
+  }) : ''}
+        </div>
+      </div>
+
+      <div class="card tight rep-prev-pane">
+        <div class="prev-head">
           <div>
-            <p class="h-eyebrow">Order file</p>
-            <h3>${esc(o.id)}</h3>
-            <p class="sub-line">${esc(o.customer || 'Customer')} - ${esc(o.project || 'order file')}</p>
+            <p class="h-eyebrow">Live A4 preview</p>
+            <h3>Full report</h3>
+          </div>
+          <div class="prev-acts">
+            <button type="button" class="btn primary small" data-act="rep-sheet" data-id="${esc(o.id)}"
+              title="Opens the sheet - print it, or save it as a PDF from there">${icon('file')}<span>Print A4 Sheet</span></button>
+            ${priced ? `<button type="button" class="btn ghost small" data-act="rep-pdf" data-id="${esc(o.id)}"
+              title="Download the same sheet as a PDF">${icon('download')}<span>PDF</span></button>` : ''}
+            ${canEdit ? `<button type="button" class="btn ghost small" data-act="doc-send"
+              title="Mail this sheet to somebody">${icon('send')}<span>Share/Email</span></button>` : ''}
+            ${canEdit ? `<button type="button" class="btn ghost small${editing ? ' on' : ''}" data-act="${editing ? 'doc-edit-cancel' : 'doc-edit'}"
+              title="${editing ? 'Close the editor' : 'Edit any line on this sheet'}">${icon('pencil')}<span>${editing ? 'Editing' : 'Edit'}</span></button>` : ''}
           </div>
         </div>
-        <div class="inline rep-docs-pills">
-          ${pill((o.live && o.live.stage) || 'stage not set')}
-          ${pill(`${n1(o.mt)} MT`)}
-          ${pill(`due ${fmt(o.due_date)}`)}
-          ${qc && qc.n ? pill(`inspection ${qc.fails ? qc.fails + ' failed' : 'clear'}`) : ''}
-        </div>
-      </div>
-      <div class="rep-docs">
-        ${card({
-    title: 'Full report',
-    sub: 'The whole order on one A4 sheet - particulars, value, stages, lorries, inspection',
-    badge: 'A4',
-    icon: 'file',
-    href: `#/report/order/${encodeURIComponent(o.id)}/sheet`,
-    attrs: ` title="Open the sheet - print it or save it as PDF"`,
-  })}
-        ${priced ? card({
-    title: 'Download PDF',
-    sub: 'The same sheet as a file, ready to mail to the customer',
-    badge: 'PDF',
-    icon: 'download',
-    href: `/api/docs/order/${encodeURIComponent(o.id)}/pdf?download=1`,
-    attrs: ' download',
-  }) : ''}
+        <div class="prev-body" id="repPreview">${repSheetPreview(o.id)}</div>
+        <p class="prev-foot">Scaled to fit - the sheet itself is A4. Click any line to edit it.</p>
       </div>
     </div>
-
-    <div class="card tight">
-      <div class="card-head">
-        <div class="lead">
-          <span class="head-ico grey">${icon('truck')}</span>
-          <div><p class="h-eyebrow">Logistics</p><h3>Lorry documents</h3></div>
-        </div>
-        <span class="hint">${disp.length
-    ? `${disp.length} load${disp.length === 1 ? '' : 's'} - ${n1(sent)} MT gone`
-    : 'nothing has left yet'}</span>
-      </div>
-      ${lorryCards.length ? `<div class="rep-docs">${lorryCards.join('')}</div>`
-    : `<div class="empty" style="padding:18px 12px">
-          <span class="empty-ico">${icon('truck')}</span>
-          <div>No lorry has gone out on this order, so there is no invoice or dispatch note to print yet.</div>
-        </div>`}
-    </div>
-
-    ${historyCard ? `<div class="card tight">
-      <div class="card-head">
-        <div class="lead">
-          <span class="head-ico grey">${icon('clock')}</span>
-          <div><p class="h-eyebrow">Paper trail</p><h3>History</h3></div>
-        </div>
-      </div>
-      <div class="rep-docs">${historyCard}</div>
-    </div>` : ''}
+    ${editing ? docDrawer('order', o.id, []) : ''}
   </div>`;
 }
 
@@ -9070,9 +9163,13 @@ function viewReports() {
   const disp = S.d.dispatches || [];
   const invoices = disp.filter((d) => d.invoice).length;
   const sheets = orders.filter((o) => o.qc && o.qc.n).length;
+  const live = orders.filter((o) => o.status !== 'closed').length;
+  const livePct = orders.length ? Math.round((live / orders.length) * 100) : 0;
+  const unbilled = disp.filter((d) => !d.invoice).length;
+  const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
+
   // "1 lorry loads" is the kind of thing that makes a page feel machine-written,
   // so every count on the page is said in words.
-  const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
   const count = {
     full: many(orders.length, 'order', 'orders'),
     orders: `${orders.length} on the book`,
@@ -9080,6 +9177,45 @@ function viewReports() {
     invoices: `${invoices} numbered`,
     qc: `${sheets} filled in`,
   };
+
+  const sentLeave = (rows) => rows.filter((d) => d.adate).length;
+  const kpi = (opt) => `<div class="rep-kpi${opt.lead ? ' lead' : ''}">
+    <div class="rk-top"><span class="rk-k">${esc(opt.label)}</span><span class="rk-ico">${icon(opt.icon)}</span></div>
+    <b class="rk-n">${esc(String(opt.value))}</b>
+    <div class="rk-foot">${opt.foot || ''}</div>
+  </div>`;
+
+  const pill = (text, tone) => `<span class="rk-pill ${tone}">${esc(text)}</span>`;
+
+  // The five cards the page opens on: what is on the book, and the one document
+  // that leaves the building for the customer.
+  const cards = `<div class="rep-kpis">
+    ${kpi({
+    label: 'Orders on the book', icon: 'box', value: orders.length,
+    foot: `${pill(live ? `${live} active` : 'none active', live ? 'green' : 'grey')}
+      <span class="rk-bar" title="${livePct}% of the book is still moving"><i style="width:${livePct}%"></i></span>`,
+  })}
+    ${kpi({
+    label: 'Lorry loads', icon: 'truck', value: disp.length,
+    foot: pill(disp.length ? `${many(sentLeave(disp), 'load', 'loads')} gone` : 'No dispatches', disp.length ? 'blue' : 'grey'),
+  })}
+    ${kpi({
+    label: 'Invoices raised', icon: 'file', value: invoices,
+    foot: pill(invoices ? (unbilled ? `${unbilled} pending billing` : 'All numbered') : 'Pending billing',
+      unbilled ? 'amber' : invoices ? 'green' : 'grey'),
+  })}
+    ${kpi({
+    label: 'Inspection filled', icon: 'check', value: sheets,
+    foot: `${pill(sheets ? (orders.some((o) => o.qc && o.qc.n && o.qc.fails) ? 'Findings' : 'Verified') : 'None yet',
+    sheets ? (orders.some((o) => o.qc && o.qc.n && o.qc.fails) ? 'amber' : 'green') : 'grey')}
+      ${sheets ? `<span class="rk-check">${icon('check')}</span>` : ''}`,
+  })}
+    ${kpi({
+    label: 'Customer report', icon: 'users', value: 'Client Summary', lead: true,
+    foot: `<a class="rk-link" href="#/report/full">Export Ledger ${icon('chevron')}</a>`,
+  })}
+  </div>`;
+
   /**
    * A register, as a card: what it is, what it holds, how much of it there is.
    * The five used to be five thin rows, which read as a menu; a card says what
@@ -9098,61 +9234,52 @@ function viewReports() {
     </a>`;
   };
 
-  // What is on the book, before anybody asks for a sheet: four figures, as
-  // cards, so the page opens with something to read rather than a search box.
-  const stat = (n, label, ico) => `<div class="rep-stat">
-    <span class="rep-stat-ico">${icon(ico)}</span>
-    <b>${esc(String(n))}</b>
-    <span class="rep-stat-k">${esc(label)}</span>
-  </div>`;
-
   const tab = S.repTab === 'book' ? 'book' : 'orders';
+  const stages = [...new Set(orders.map((o) => String((o.live && o.live.stage) || 'not started')))].sort();
 
   return `<div class="rep-hub">
-    <div class="card tight">
-      <div class="card-head">
-        <div class="lead">
-          <span class="head-ico">${icon('file')}</span>
-          <div><p class="h-eyebrow">Documents</p><h3>Reports</h3></div>
+    ${cards}
+
+    <div class="card tight rep-main">
+      <div class="rep-toolbar no-print">
+        <div class="set-tabs" role="tablist" aria-label="Reports">
+          <button type="button" role="tab" class="set-tab${tab === 'orders' ? ' on' : ''}"
+            aria-selected="${tab === 'orders'}" data-act="rep-tab" data-tab="orders">
+            ${icon('box')}<span>All orders</span><span class="rep-tab-n">${orders.length}</span></button>
+          <button type="button" role="tab" class="set-tab${tab === 'book' ? ' on' : ''}"
+            aria-selected="${tab === 'book'}" data-act="rep-tab" data-tab="book">
+            ${icon('grid')}<span>Whole book</span></button>
         </div>
-        <span class="hint">One report, one A4 sheet - each section starts on its own page</span>
+        ${tab === 'orders' ? `<div class="rep-tools">
+          <select class="rep-status" data-rep-status aria-label="Filter orders by what stage they are at">
+            <option value="">All statuses</option>
+            ${stages.map((st) => `<option value="${esc(st)}" ${st === S.repStatus ? 'selected' : ''}>${esc(st)}</option>`).join('')}
+          </select>
+          <label class="search-wrap rep-search">
+            ${icon('search')}
+            <input class="search" data-rep-search value="${esc(S.repPick || '')}" autocomplete="off"
+              placeholder="Search order ID, customer, or project" aria-label="Find an order" />
+          </label>
+        </div>` : ''}
       </div>
 
-      <div class="rep-stats">
-        ${stat(orders.length, orders.length === 1 ? 'order on the book' : 'orders on the book', 'box')}
-        ${stat(disp.length, disp.length === 1 ? 'lorry load' : 'lorry loads', 'truck')}
-        ${stat(invoices, invoices === 1 ? 'invoice raised' : 'invoices raised', 'file')}
-        ${stat(sheets, sheets === 1 ? 'inspection filled' : 'inspections filled', 'check')}
-      </div>
-
-      <div class="set-tabs no-print" role="tablist" aria-label="Reports">
-        <button type="button" role="tab" class="set-tab${tab === 'orders' ? ' on' : ''}"
-          aria-selected="${tab === 'orders'}" data-act="rep-tab" data-tab="orders">
-          ${icon('box')}<span>All orders</span><span class="rep-tab-n">${orders.length}</span></button>
-        <button type="button" role="tab" class="set-tab${tab === 'book' ? ' on' : ''}"
-          aria-selected="${tab === 'book'}" data-act="rep-tab" data-tab="book">
-          ${icon('grid')}<span>Whole book</span></button>
-      </div>
-
-      ${tab === 'orders' ? `<section class="rep-block no-print">
-        <div class="rep-block-head">
+      ${tab === 'orders' ? `
+        <div class="rep-list-head">
           <div>
-            <b>Pick an order</b>
-            <p class="sub-line">Every order is a project for a customer. Pick one, then choose what to take out of it.</p>
+            <b>Recent orders</b>
+            <p class="sub-line">Click any order to open its live A4 preview, invoice, lorry note and QC sheet.</p>
           </div>
-          <input data-rep-search value="${esc(S.repPick || '')}" autocomplete="off"
-                 placeholder="Search a project, a customer or an order number" aria-label="Find a project" />
+          <a class="btn ghost small" href="#/report/dispatch"
+            title="Every lorry load, with its vehicle, invoice and e-way bill">${icon('box')}<span>Quick Dispatch Pack</span></a>
         </div>
-        <div class="rep-pick-list" id="repPickList">${repPickRows()}</div>
-      </section>` : `<section class="rep-block">
-        <div class="rep-block-head">
+        <div class="rep-pick-list" id="repPickList">${repPickRows()}</div>`
+    : `<div class="rep-list-head">
           <div>
             <b>The whole book</b>
             <p class="sub-line">Every register, everything on it - not a page of it.</p>
           </div>
         </div>
-        <div class="rep-docs">${doc('full')}${doc('orders')}${doc('dispatch')}${doc('invoices')}${doc('qc')}</div>
-      </section>`}
+        <div class="rep-docs">${doc('full')}${doc('orders')}${doc('dispatch')}${doc('invoices')}${doc('qc')}</div>`}
 
       <p class="rep-hint-line">Every sheet carries the ARS lockup, a document number and the
         minute it was made, so two copies can be told apart.</p>
@@ -10149,6 +10276,26 @@ const ACTIONS = {
   'rep-open': (el) => {
     const id = el.dataset.id || '';
     if (id) location.hash = '#/report/order/' + encodeURIComponent(id);
+  },
+  // The three errands on a row: the sheet, the PDF, the invoice. They are their
+  // own buttons because most people arrive knowing which one they want.
+  'rep-sheet': (el) => {
+    const id = el.dataset.id || '';
+    if (id) location.hash = '#/report/order/' + encodeURIComponent(id) + '/sheet';
+  },
+  'rep-pdf': (el) => {
+    const id = el.dataset.id || '';
+    if (id) openDocFile('order', id);
+  },
+  'rep-invoice': (el) => {
+    const id = el.dataset.id || '';
+    if (id) location.hash = '#/report/invoice/' + encodeURIComponent(id);
+  },
+  // "Active preview" is a statement, not a button: it puts the sheet in view
+  // rather than pretending there is something else to open.
+  'rep-preview': () => {
+    const el = $('#repPreview');
+    if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   },
   // History is the audit trail, narrowed to this order's own number: every stage
   // move, every note, every document sent, in one list.
@@ -11386,6 +11533,16 @@ const ACTIONS = {
 };
 
 /* ── event wiring ──────────────────────────────────────────── */
+/* Rows are divs (a button cannot hold the buttons beside it), so give them the
+ * one thing a button gives for free: Enter and Space. */
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Enter' && ev.key !== ' ') return;
+  const el = ev.target && ev.target.closest ? ev.target.closest('[role="button"][data-act]') : null;
+  if (!el) return;
+  ev.preventDefault();
+  el.click();
+});
+
 document.addEventListener('click', async (ev) => {
   const el = ev.target.closest('[data-act]');
   if (!el || el.disabled) return;

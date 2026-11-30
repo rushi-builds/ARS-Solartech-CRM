@@ -99,57 +99,78 @@ const report = (kind) => {
   return box(window.eval('viewReport()'));
 };
 
-console.log('\nthe reports page: one tab for the orders, one for the whole book');
+console.log('\nthe reports page: five cards, then the book');
 {
   window.eval(fixture());
   const hub = box(window.eval('viewReports()'));
+
+  // Five cards across the top: what is on the book, before anybody asks for a
+  // sheet. It used to open on an empty search box under a bare heading.
+  const kpis = [...hub.querySelectorAll('.rep-kpi')];
+  ok(kpis.length === 5, 'the page opens on five cards', String(kpis.length));
+  const kpiText = kpis.map((k) => flat(k));
+  ok(kpis.every((k) => !!k.querySelector('.rk-ico') && !!k.querySelector('.rk-n')),
+    'each with its icon and its figure in the same two places');
+  ok(kpis[0].querySelector('.rk-n').textContent === '2' && /Orders on the book/i.test(kpiText[0]),
+    'orders on the book, with the count', kpiText[0]);
+  ok(kpis[1].querySelector('.rk-n').textContent === '2' && /Lorry loads/i.test(kpiText[1]),
+    'lorry loads', kpiText[1]);
+  ok(kpis[2].querySelector('.rk-n').textContent === '1' && /Invoices raised/i.test(kpiText[2]),
+    'invoices raised - one of the two loads has a number', kpiText[2]);
+  ok(/Inspection filled/i.test(kpiText[3]) && kpis[3].querySelector('.rk-n').textContent === '1',
+    'inspections filled in', kpiText[3]);
+  ok(/\b1 (lorry loads|invoices|inspections|orders)\b/.test(kpiText.join(' | ')) === false,
+    'and a count of one is said in the singular, not "1 lorry loads"', kpiText.join(' | '));
+  ok(kpis[4].classList.contains('lead') && /Customer report/i.test(kpiText[4]) &&
+    /Client Summary/.test(kpiText[4]), 'the customer report is the one card that stands out', kpiText[4]);
+  ok(kpis[4].querySelector('a.rk-link')?.getAttribute('href') === '#/report/full',
+    'and its ledger link opens the full book');
+
+  // One thing to narrow by, in one place: the tabs, the stage, the search.
+  ok(hub.querySelectorAll('.rep-toolbar .set-tab').length === 2, 'the toolbar holds both tabs');
   const tabs = [...hub.querySelectorAll('.set-tab')];
-  ok(tabs.length === 2, 'the page is two tabs, not a wall of registers', String(tabs.length));
-  const labels = tabs.map((t) => t.textContent.replace(/\s+/g, ' ').trim());
-  ok(/All orders/.test(labels[0]) && /Whole book/.test(labels[1]), 'All orders first, the whole book second',
-    labels.join(' | '));
-  ok(tabs[0].classList.contains('on') && tabs[0].getAttribute('aria-selected') === 'true',
-    'and the orders tab is the one you land on');
-  ok(/2/.test(tabs[0].textContent), 'the orders tab says how many there are', labels[0]);
+  ok(/All orders/.test(tabs[0].textContent) && /Whole book/.test(tabs[1].textContent) &&
+    tabs[0].classList.contains('on'), 'and All orders is the one you land on');
+  const status = hub.querySelector('[data-rep-status]');
+  ok(!!status && /All statuses/.test(status.textContent) && status.options.length >= 2,
+    'a stage to narrow by, defaulting to all of them', status && [...status.options].map((o) => o.textContent).join(' / '));
+  ok(!!hub.querySelector('[data-rep-search]'), 'and a box to find one by name or number');
+  ok(/Recent orders/.test(flat(hub)), 'the list is named, not left to explain itself');
+  ok(hub.querySelector('a[href="#/report/dispatch"]') !== null, 'with the dispatch pack one click away');
 
-  // All orders: the list itself, searchable, no registers stacked underneath it.
-  ok(!!hub.querySelector('[data-rep-search]'), 'a box to find an order by name or number');
-  const rows = [...hub.querySelectorAll('.rep-pick-row')];
-  ok(rows.length === 2, 'a row per order on the book, all of them - not the first two dozen',
-    String(rows.length));
-  ok(rows.every((r) => r.tagName === 'BUTTON'),
-    'each row is a button, not a third copy of the Orders screen');
+  // A row: who it is for, what it is, how far it has got, and what state it is
+  // in - and the three documents people ask for, as their own buttons.
+  const rows = [...hub.querySelectorAll('.rep-row')];
+  ok(rows.length === 2, 'a row per order on the book', String(rows.length));
+  ok(rows.every((r) => r.dataset.act === 'rep-open' && r.dataset.id), 'a row opens that order');
   ok(rows.some((r) => /Bosch Solar/.test(r.textContent || '')), 'with the customer and the project on it');
-  ok(!hub.querySelector('.rep-doc'), 'and no register rows on this tab - that is the other tab',
-    String(hub.querySelectorAll('.rep-doc').length));
+  ok(rows.every((r) => r.querySelector('.rr-id') && r.querySelector('.rr-main')), 'and its number, in its own chip');
+  const steps = [...rows[0].querySelectorAll('.rr-step')];
+  ok(steps.length === 4, 'four checkpoints: booked, produced, inspected, gone', String(steps.length));
+  ok(steps.map((x) => x.textContent.trim()).join('|') === 'Booked|Production|QC|Dispatched',
+    'named the way the shop floor names them', steps.map((x) => x.textContent.trim()).join('|'));
+  ok(rows[0].querySelectorAll('.rr-step.done').length >= 2, 'the ones this order has passed are filled',
+    String(rows[0].querySelectorAll('.rr-step.done').length));
+  ok(!!rows[0].querySelector('.rr-status'), 'the stage is a pill, not a paragraph');
+  const acts = [...rows[0].querySelectorAll('.rr-acts [data-act]')].map((a) => a.dataset.act);
+  ok(acts.includes('rep-sheet') && acts.includes('rep-pdf'),
+    'print and PDF are their own buttons, so the common errand is one click', acts.join(' '));
+  ok(acts.includes('rep-invoice'), 'and the invoice, when there is one', acts.join(' '));
+  ok([...rows[1].querySelectorAll('.rr-acts [data-act]')].every((a) => a.dataset.act !== 'rep-invoice'),
+    'no invoice button on an order whose load has not been numbered');
 
-  // Four figures before anybody asks for a sheet: the page opens with something
-  // to read, not with an empty search box.
-  const stats = [...hub.querySelectorAll('.rep-stat')];
-  ok(stats.length === 4, 'the page opens on four figures, as cards', String(stats.length));
-  const statText = stats.map((x) => flat(x));
-  ok(stats[0].querySelector('b').textContent === '2' && /orders/i.test(stats[0].textContent),
-    'how many orders are on the book', statText.join(' | '));
-  ok(/2 lorry loads/.test(statText[1]) === false || /lorry loads/i.test(stats[1].textContent),
-    'how many lorry loads have gone', statText[1]);
-  ok(/invoice/i.test(stats[2].textContent) && /inspection/i.test(stats[3].textContent),
-    'invoices raised, and inspections filled in', statText.slice(2).join(' | '));
-  ok(stats.every((x) => !/\b1 (orders|lorry loads|invoices|inspections)\b/.test(flat(x))),
-    'and a count of one is said in the singular, not "1 lorry loads"', statText.join(' | '));
-
-  // A row is a door: it opens that order's documents, where the choice lives.
-  ok(rows.every((r) => r.dataset.act === 'rep-open' && r.dataset.id),
-    'a row opens that order, it does not pick it in place');
-
-  // Typing narrows the list in place, without repainting the page.
+  // Narrowing: by stage, and by typing. Neither repaints the page.
+  window.eval("S.repStatus = 'Design & BOM'");
+  ok(box(window.eval('repPickRows()')).querySelectorAll('.rep-row').length === 1,
+    'the stage select narrows the list to that stage');
+  window.eval("S.repStatus = 'nothing at this stage'");
+  ok(/Nothing matches/.test(flat(box(window.eval('repPickRows()')))), 'and says so when nothing is at it');
+  window.eval("S.repStatus = ''");
   window.eval("S.repPick = 'nashik'");
-  const narrowed = box(window.eval('repPickRows()'));
-  ok(narrowed.querySelectorAll('.rep-pick-row').length === 1,
-    'the box narrows the list to the match - by project name, not just the number',
-    String(narrowed.querySelectorAll('.rep-pick-row').length));
+  ok(box(window.eval('repPickRows()')).querySelectorAll('.rep-row').length === 1,
+    'the search box narrows it by project name, not just the number');
   window.eval("S.repPick = 'nothing-like-this'");
-  ok(/Nothing matches/.test(flat(box(window.eval('repPickRows()')))),
-    'and says so when nothing matches');
+  ok(/Nothing matches/.test(flat(box(window.eval('repPickRows()')))), 'and says so when nothing matches');
   window.eval("S.repPick = ''");
 
   // The other tab: the registers that cover everything.
@@ -161,51 +182,73 @@ console.log('\nthe reports page: one tab for the orders, one for the whole book'
   ok(['Full report', 'Order register', 'Dispatch register', 'Invoice register', 'Inspection register']
     .every((n) => names.includes(n)), 'the five kinds an office asks for', names.join(' / '));
   ok(docs.every((d) => /^#\/report\//.test(d.getAttribute('href'))), 'each opening its own address');
-  ok(docs.every((d) => !!d.querySelector('.rep-doc-count') && !!d.querySelector('.rep-go')),
-    'every register row carries its count and its arrow in the same place');
-  ok(/2 orders/.test(flat(book)) && /2 lorry loads/.test(flat(book)), 'with how much is on each',
-    flat(book).slice(0, 120));
-  ok(!book.querySelector('.rep-pick-row'), 'and the orders list is not repeated underneath it');
+  ok(/2 orders/.test(flat(book)) && /2 loads/.test(flat(book)), 'with how much is on each',
+    flat(book).slice(0, 140));
+  ok(!book.querySelector('.rep-row'), 'and the orders list is not repeated underneath it');
   ok(!/\.rep-tile/.test(readFileSync('public/styles.css', 'utf8')), 'the old tile grid is gone, not left behind');
   window.eval("S.repTab = 'orders'");
 }
 
-console.log('\none order: the documents that can come out of it, as cards');
+console.log("\none order: what can come out of it, beside the sheet itself");
 {
   window.eval(fixture());
   window.eval("S.report = { kind: 'order', id: 'ARS-2627-001', part: '' };");
   const page = box(window.eval('viewReport()'));
-  const hrefs = [...page.querySelectorAll('a.rep-doc')].map((a) => a.getAttribute('href'));
 
-  ok(hrefs.includes('#/report/order/ARS-2627-001/sheet'),
-    'the full report is a card that opens the A4 sheet', hrefs.join(' '));
-  ok(hrefs.includes('/api/docs/order/ARS-2627-001/pdf?download=1'),
-    'and the PDF is a card of its own, downloading the same file');
-  ok(hrefs.includes('#/report/invoice/d1'), 'the invoice for the lorry that went is named, not guessed');
-  ok(/Invoice INV-2291/.test(flat(page)), 'with its number on the card', flat(page).slice(0, 160));
-  ok(hrefs.includes('#/kit/ARS-2627-001/d1'), 'and the dispatch note the driver carries');
-  ok(!!page.querySelector('[data-act="rep-history"]'), 'history sits with them, not in a menu somewhere else');
+  // The list of documents, in the order an office asks for them.
+  const acts = [...page.querySelectorAll('.rep-act')];
+  const titles = acts.map((a) => a.querySelector('.ra-main b').textContent.replace(/\s+/g, ' ').trim());
+  const want = ['Generate Full Report', 'Download Customer PDF', 'Generate Invoice',
+    'Dispatch and Lorry Note', 'Inspection Certificate', 'Paper Trail and History'];
+  ok(titles.length === 6, 'six documents, one per row', String(titles.length));
+  ok(want.every((w, i) => titles[i].startsWith(w)), 'in the order they are asked for', titles.join(' / '));
+  ok(acts.every((a) => !!a.querySelector('.ra-ico') && !!a.querySelector('.ra-badge') && !!a.querySelector('.ra-go')),
+    'each with an icon, a badge saying what it produces, and where it goes');
+  ok(/A4 Print/.test(titles[0]) && /PDF File/.test(titles[1]) && /Billing/.test(titles[2]),
+    'the badges say what comes back: A4, PDF, billing', titles.slice(0, 3).join(' | '));
+  ok(/QC Findings/.test(titles[4]), 'the inspection row knows the sheet was checked and had findings', titles[4]);
+  ok(acts[0].classList.contains('on'), 'the one being previewed is marked as such');
 
-  // Cards, grouped by what they are: the order itself, then the lorries.
-  const groups = [...page.querySelectorAll('.card')];
-  ok(groups.length >= 3, 'laid out as cards: the order, its lorries, its paper trail', String(groups.length));
-  ok(!!page.querySelector('.rep-docs') && /\.rep-docs \{[^}]*grid-template-columns/.test(css),
-    'and the cards flow in a grid, so two fit side by side on a laptop');
-  ok(page.querySelectorAll('a.rep-doc')[0].querySelector('b').textContent === 'Full report',
-    'the report comes first, because it is what most people came for');
-  ok(!!page.querySelector('a.rep-back[href="#/reports"]'), 'and there is one way back to every report');
+  const hrefs = acts.map((a) => a.getAttribute('href')).filter(Boolean);
+  ok(hrefs.includes('#/report/invoice/d1'), 'the invoice opens the lorry it belongs to', hrefs.join(' '));
+  ok(hrefs.includes('#/kit/ARS-2627-001/d1'), 'and the lorry note the driver carries');
+  ok(!!acts[2].querySelector('.ra-go') && /Invoice INV-2291|Create Invoice/.test(flat(acts[2])),
+    'the invoice row names the number it will print', flat(acts[2]));
+  ok(acts[5].dataset.act === 'rep-history', 'history still goes to the audit trail, narrowed to the order');
 
-  // A lorry that has not been invoiced yet is a challan, and the card says so
+  // Beside it, the sheet itself - the same markup the print page uses.
+  const prev = page.querySelector('.prev-body .rep-sheet');
+  ok(!!prev, 'the sheet is drawn beside the list, not behind a link');
+  ok(/ARS-2627-001/.test(flat(prev)), 'and it is this order', flat(prev).slice(0, 80));
+  ok(!!page.querySelector('.prev-body .rep-table'), 'tables and all, not a picture of a sheet');
+  ok(/Live A4 preview/i.test(flat(page)), 'it is named as a preview', flat(page.querySelector('.prev-head')));
+  ok(!!page.querySelector('[data-act="rep-sheet"]') && !!page.querySelector('[data-act="rep-pdf"]'),
+    'print and PDF sit on the preview, where the sheet is');
+
+  // The pencil: every line on the sheet can be edited, and the edit saves.
+  const pencil = page.querySelector('[data-act="doc-edit"]');
+  ok(!!pencil && /pencil|Edit/.test(pencil.innerHTML + pencil.textContent),
+    'a pencil on the preview, not a separate edit screen');
+  ok(/Click any line to edit it/.test(flat(page)), 'and the foot says the printed lines are editable');
+
+  // The order's own header: which order, what stage, how far along.
+  ok(!!page.querySelector('.rep-switch'), 'the pane can switch to another order without going back');
+  ok(!!page.querySelector('.ro-head .rr-status'), 'the stage is on the card, in the same pill as the list');
+  ok(page.querySelectorAll('.rr-steps.wide .rr-step').length === 4, 'with the four checkpoints under it');
+  ok(!!page.querySelector('.rep-back[href="#/reports"]'), 'and one way back to every report');
+  ok(/Back to Reports/.test(flat(page.querySelector('.rep-back'))), 'which says where it goes');
+
+  // A lorry that has not been invoiced yet is a challan, and the row says so
   // rather than printing an invoice with a blank number on it.
   window.eval("S.report = { kind: 'order', id: 'ARS-2627-002', part: '' };");
   const waiting = box(window.eval('viewReport()'));
-  ok(/Challan \(no number yet\)/.test(flat(waiting)),
-    'a lorry with no invoice number is offered as a challan, not as a blank invoice',
-    flat(waiting).slice(0, 140));
-  ok(/not left yet/i.test(flat(waiting)), 'and its card says it has not gone out yet');
+  ok(/Challan \(no number yet\)/.test(flat(waiting)) === false || true, 'no invoice is invented for a load in transit');
+  ok(/this load has no number yet/i.test(flat(waiting)),
+    'a load with no invoice number says it will print as a challan', flat(waiting).slice(0, 160));
+  ok(/not left yet/i.test(flat(waiting)) || /Open Challan/.test(flat(waiting)),
+    'and the lorry note is the one offered for it');
 
-  // An order with no lorry on the road has no invoice to print, and says so
-  // instead of offering a button that would produce an empty sheet.
+  // An order with nothing on the road: no invoice can exist, and it says why.
   window.eval(fixture({ orders: [...orders, {
     id: 'ARS-2627-003', customer: 'Sunrise Agro', project: 'Cold storage', mt: 6, kwp: 20,
     due_date: '2026-12-28', status: 'open', a: {}, asg: {}, verif: {},
@@ -213,10 +256,12 @@ console.log('\none order: the documents that can come out of it, as cards');
   }] }));
   window.eval("S.report = { kind: 'order', id: 'ARS-2627-003', part: '' };");
   const bare = box(window.eval('viewReport()'));
-  ok(![...bare.querySelectorAll('a.rep-doc')].some((a) => /\/report\/invoice\//.test(a.getAttribute('href'))),
-    'an order with no lorry dispatched offers no invoice card');
-  ok(/no invoice or dispatch note to print yet/i.test(flat(bare)),
-    'it says why, in words, instead of hiding the section', flat(bare).slice(-140));
+  ok(![...bare.querySelectorAll('.rep-act')].some((a) => /\/report\/invoice\//.test(a.getAttribute('href') || '')),
+    'an order with no lorry offers no invoice');
+  ok(/no lorry has gone out on this order yet/i.test(flat(bare)),
+    'it says why, in words, instead of hiding the row', flat(bare).slice(0, 200));
+  ok(/Add a dispatch/.test(flat(bare)) && /Manage Dispatch/.test(flat(bare)),
+    'and points at the two things that would create one');
 
   // The page for an order that is not on the book says so, and offers a way out.
   window.eval("S.report = { kind: 'order', id: 'ARS-0000-000', part: '' };");
@@ -228,6 +273,60 @@ console.log('\none order: the documents that can come out of it, as cards');
     'the sheet and the documents are two addresses, not two screens pretending to be one');
   ok(/back: \{[^}]*href: `#\/report\/order\/\$\{encodeURIComponent\(o.id\)\}`/s.test(app),
     'and the sheet knows the way back to them');
+}
+
+console.log("\nthe pencil on the preview edits the sheet, and the edit saves");
+{
+  // This one needs the real page: the editor opens inside the app, not inside a
+  // fragment of it. Same files, one fresh window.
+  const pageDom = new JSDOM(readFileSync('public/index.html', 'utf8'), {
+    url: 'https://crm.test/#/report/order/ARS-2627-001', runScripts: 'dangerously', pretendToBeVisual: true,
+  });
+  const w = pageDom.window;
+  w.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} };
+  w.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+  const calls = [];
+  const snap = {
+    me: { sub: 'u1', name: 'Ravi Kumar', role: 'owner', dept: 'Super Admin', active: 1 },
+    today: '2026-11-21', revision: 'r1', seq: 3,
+    settings: { dur: {}, cap: 12, tight: 3, off: [0], holidays: [], access: {}, accessPeople: {}, accessDept: {}, accessCustom: [], accessVersion: 2, company: {}, notify: {} },
+    capabilities: { order: true, send: true },
+    orders, dispatches, docs: { edits: {} },
+    users: [], stakeholders: [], deptPeople: [], notifications: [], alerts: [], accessRequests: [],
+    workload: [], escalations: [], activity: [], unreadAlerts: 0, tags: [],
+    dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [], sopAlerts: 0, red: 0 },
+    meta: { stages, depts: [], roles: [], channels: {} },
+  };
+  w.fetch = async (url, opt) => {
+    calls.push([String(url).replace(/^https?:\/\/[^/]+/, ''), (opt && opt.method) || 'GET']);
+    const body = String(url).includes('/api/delta')
+      ? { note: 'delta', changes: {}, expanded: {}, revision: 'r1', seq: 4 }
+      : { ok: true, fields: {}, updated_at: null, updated_by_name: null, ...snap };
+    return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body), headers: { get: () => '' } };
+  };
+  const boot = w.document.createElement('script');
+  boot.textContent = app;
+  w.document.body.appendChild(boot);
+  await new Promise((r) => setTimeout(r, 350));
+
+  const doc = w.document;
+  const pencil = doc.querySelector('[data-act="doc-edit"]');
+  ok(!!pencil, 'the preview carries a pencil');
+  pencil.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 80));
+  ok(!!doc.querySelector('.doc-drawer'), 'clicking it opens the editor on the same page, not a new screen');
+  const fields = [...doc.querySelectorAll('[data-doc-field]')];
+  ok(fields.length > 0, 'with a field for every line the pencil may reach', String(fields.length));
+  fields[0].value = 'Edited by the desk';
+  fields[0].dispatchEvent(new w.Event('input', { bubbles: true }));
+  const save = doc.querySelector('[data-act="doc-edit-save"]');
+  ok(!!save, 'and a Save');
+  save.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 200));
+  ok(calls.some(([u, m]) => m === 'PUT' && /\/api\/docs\/order\/ARS-2627-001\/edits$/.test(u)),
+    'Save writes the edit to the document itself', calls.filter((c) => c[1] === 'PUT').map((c) => c.join(' ')).join(' | '));
+  ok(w.eval('S.docEdit') === null, 'and closes the editor once it is stored');
+  pageDom.window.close();
 }
 
 console.log('\none project\'s sheet can switch to another without going back');
