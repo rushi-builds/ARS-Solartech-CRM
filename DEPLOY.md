@@ -31,6 +31,13 @@ and it fails loudly, so nothing gets quietly half-done.
 
 ## Step 1 — Deploy the code (5 minutes)
 
+> **Normally this step runs itself.** `.github/workflows/deploy.yml` deploys on
+> every merge to `master`, then asks the live Worker the three questions below.
+> It needs one repository secret, `CLOUDFLARE_API_TOKEN` (Workers Scripts: Edit,
+> D1: Edit), added under Settings -> Secrets and variables -> Actions. Until that
+> secret exists the job is green and says it skipped, and the commands below are
+> the manual path.
+
 The live Worker is still on the build from before delta sync, realtime, the
 security headers and `noindex`. None of it is in production yet.
 
