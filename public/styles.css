@@ -3457,6 +3457,52 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 }
 .prev-go-link svg { width: 12px; height: 12px; transform: rotate(-90deg); }
 .prev-go-link:hover { border-style: solid; border-color: var(--accent-line); color: var(--text); }
+
+/* Choosing a document changes the paper, not the position of the page: the pane
+   gives one short flash instead of scrolling itself into view. */
+@keyframes prev-swap {
+  0% { background: rgba(245, 165, 36, .18); }
+  100% { background: transparent; }
+}
+.prev-body.swap { animation: prev-swap .45s ease-out; border-radius: 10px; }
+
+/* The customer copy: the same sheet, and the one line that says which copy it
+   is. Screen furniture - the file itself is the sheet. */
+.prev-copy {
+  margin: 0 0 8px; padding: 7px 11px; border-radius: 8px; font-size: 11px; font-weight: 600;
+  color: #5b6472; background: rgba(20, 22, 26, .04);
+}
+
+/* ── writing on the paper ──────────────────────────────────────
+   With the pencil on, every line you can change is a place you can type. The
+   wash and the dashed edge are the only signal needed: what you see is what you
+   edit, so there is no other mode to explain. */
+.prev-edit-hint {
+  display: flex; align-items: center; gap: 7px; margin: 10px 0 0;
+  padding: 8px 11px; border-radius: 9px; font-size: 11.5px; font-weight: 600;
+  background: rgba(245, 165, 36, .12); color: #8a5a12;
+}
+.prev-edit-hint svg { width: 13px; height: 13px; flex: none; }
+
+[data-doc-val].doc-live {
+  display: inline-block; min-width: 1.5ch; cursor: text;
+  border-radius: 4px; outline: 1px dashed rgba(196, 124, 26, .55); outline-offset: 2px;
+  background: rgba(245, 165, 36, .08); transition: background .12s ease, outline-color .12s ease;
+}
+[data-doc-val].doc-live:hover { background: rgba(245, 165, 36, .16); }
+[data-doc-val].doc-live:focus {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+  background: #ffffff; color: #14161a;
+}
+[data-doc-val].doc-live:empty::before {
+  content: 'write here'; color: #a4762a; font-style: italic; opacity: .7;
+}
+/* Nothing on paper about any of this: the wash, the dashed edge and the hint are
+   screen furniture, and a printed sheet is the document. */
+@media print {
+  [data-doc-val].doc-live { outline: none !important; background: transparent !important; }
+  .prev-edit-hint { display: none !important; }
+}
 .rep-docs-hint { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-3); margin-left: auto; }
 .rep-docs-hint svg { width: 13px; height: 13px; }
 
