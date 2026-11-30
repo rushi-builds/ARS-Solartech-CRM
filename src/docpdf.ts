@@ -82,7 +82,43 @@ export type OrderModel = {
   stamp: string;
 };
 
-export type AnyModel = InvoiceModel | OrderModel;
+/**
+ * One customer, every invoice raised against them, and what is still owed.
+ *
+ * A statement is the one piece of paper a customer's accounts department asks
+ * for by name, and the app could not answer it: the invoices existed one lorry
+ * at a time and the totals lived in somebody's spreadsheet. Rows are invoices
+ * (a lorry's value is its quantity against the order's rate) so the same
+ * arithmetic that prints the invoice prints the statement.
+ */
+export type StatementRow = {
+  no: string;
+  date: string;
+  order: string;
+  project: string;
+  qty: number;
+  rate: number | null;
+  basic: number | null;
+  tax: number | null;
+  total: number | null;
+};
+
+export type StatementModel = {
+  kind: 'statement';
+  title: string;
+  docNo: string;
+  date: string;
+  firm: Party & { gstin: string };
+  buyer: Party & { gstin: string };
+  rows: StatementRow[];
+  /** Four figures across the top: orders, ordered value, invoiced, balance. */
+  summary: Array<[string, string]>;
+  note: string;
+  terms: string;
+  stamp: string;
+};
+
+export type AnyModel = InvoiceModel | OrderModel | StatementModel;
 
 type Ctx = {
   doc: PDFDocument;
@@ -179,7 +215,7 @@ function fillBox(ctx: Ctx, x: number, y: number, w: number, h: number, color = S
 
 function masthead(
   ctx: Ctx,
-  model: InvoiceModel | OrderModel,
+  model: { firm: Party & { gstin: string }; title: string; docNo: string },
   opts: { right: Array<[string, string]>; logo?: PDFImage },
 ): void {
   const top = A4.h - M;
@@ -314,7 +350,11 @@ export async function renderPdf(
   doc.registerFontkit(fontkit as any);
   doc.setTitle(`${model.title} ${model.docNo}`);
   doc.setAuthor(model.firm.name);
-  doc.setSubject(model.kind === 'order' ? `Order file ${model.orderId}` : `${model.title} against order ${model.orderId}`);
+  doc.setSubject(model.kind === 'order'
+    ? `Order file ${model.orderId}`
+    : model.kind === 'statement'
+      ? `Statement of account for ${model.buyer.name}`
+      : `${model.title} against order ${model.orderId}`);
   doc.setCreator('ARS CRM');
   doc.setProducer('ARS CRM');
 
@@ -350,6 +390,7 @@ export async function renderPdf(
   }
 
   if (model.kind === 'order') drawOrder(ctx, model, brand);
+  else if (model.kind === 'statement') drawStatement(ctx, model, footer, brand);
   else drawInvoice(ctx, model, brand);
 
   footer(ctx.page, ctx.pageNo);
@@ -638,6 +679,129 @@ function drawOrder(ctx: Ctx, m: OrderModel, logo?: PDFImage): void {
   labels.forEach(([a, b], i) => {
     const x = M + i * (sigW + 12);
     textAt(ctx, a, x, sigY + 40, { size: 8.2, bold: true });
+    textAt(ctx, b, x, sigY + 4, { size: 7.2, color: LIGHT });
+    rule(ctx, sigY + 18, 0.5, LINE, x, x + sigW);
+  });
+}
+
+/* ── the statement of account ──────────────────────────────── */
+
+/**
+ * Invoices down the page, four figures across the top.
+ *
+ * The temptation on a statement is to print one row per order and call the
+ * difference an outstanding amount. That is a report, not a statement: a
+ * customer's accounts desk reconciles against *documents* — the invoice numbers
+ * it already has — so the rows are invoices and the totals add up the same
+ * numbers it will.
+ */
+function drawStatement(
+  ctx: Ctx,
+  m: StatementModel,
+  footer: (page: PDFPage, n: number) => void,
+  logo?: PDFImage,
+): void {
+  masthead(ctx, m, { logo, right: [['As on', m.date]] });
+
+  const top = ctx.y;
+  const half = (A4.w - 2 * M - 12) / 2;
+  const leftH = partyBox(ctx, M, top, half, 'Statement for', m.buyer);
+  const rightH = partyBox(ctx, M + half + 12, top, half, 'From', {
+    name: m.firm.name, lines: m.firm.lines, gstin: m.firm.gstin,
+  });
+  ctx.y = top - Math.max(leftH, rightH) - 14;
+
+  // The four figures. They are the reason somebody opens this file: how much is
+  // ordered, how much has been invoiced, and what is left to invoice.
+  const cells = m.summary;
+  const cw = (A4.w - 2 * M) / Math.max(1, cells.length);
+  const h = 42;
+  ensure(ctx, h + 20, footer);
+  fillBox(ctx, M, ctx.y - h, A4.w - 2 * M, h, WHITE, LINE);
+  cells.forEach(([k, v], i) => {
+    const x = M + 10 + i * cw;
+    if (i > 0) ctx.page.drawLine({ start: { x: M + i * cw, y: ctx.y - h + 8 }, end: { x: M + i * cw, y: ctx.y - 8 }, thickness: 0.5, color: LINE });
+    textAt(ctx, k.toUpperCase(), x, ctx.y - 14, { size: 6.4, bold: true, color: LIGHT });
+    textAt(ctx, v, x, ctx.y - 30, { size: 11, medium: true });
+  });
+  ctx.y -= h + 14;
+
+  const cols: Col[] = [
+    { label: 'Invoice', w: 104 },
+    { label: 'Date', w: 62 },
+    { label: 'Order', w: 84 },
+    { label: 'Qty (MT)', w: 54, align: 'right' },
+    { label: 'Rate', w: 62, align: 'right' },
+    { label: 'Taxable', w: 74, align: 'right' },
+    { label: 'GST', w: 44, align: 'right' },
+    { label: 'Total', w: 0, align: 'right' },
+  ];
+  cols[7].w = A4.w - 2 * M - cols.reduce((s, c, i) => s + (i === 7 ? 0 : c.w), 0);
+
+  tableHead(ctx, cols, M);
+  if (!m.rows.length) {
+    ctx.y -= 22;
+    textAt(ctx, 'No invoice has been raised against this customer yet.', M + 5, ctx.y, { size: 8, color: GREY });
+    ctx.y -= 10;
+  }
+  for (const r of m.rows) {
+    tableRow(ctx, cols, [
+      { text: r.no, sub: r.project || undefined },
+      { text: r.date },
+      { text: r.order },
+      { text: num(r.qty, 2) },
+      { text: r.rate === null ? 'not priced' : inr(r.rate) },
+      { text: inr(r.basic) },
+      { text: r.total === null ? '—' : inr(r.tax) },
+      { text: inr(r.total) },
+    ], M, footer);
+  }
+
+  // The totals row, in the same columns the reader has been adding down.
+  const sum = (k: 'qty' | 'basic' | 'tax' | 'total') => m.rows.reduce((s, r) => s + (Number(r[k]) || 0), 0);
+  const totalRow = () => {
+    const y = ctx.y;
+    ctx.page.drawRectangle({ x: M, y: y - 20, width: A4.w - 2 * M, height: 20, color: SOFT });
+    textAt(ctx, 'TOTAL INVOICED', M + 5, y - 13, { size: 7.2, bold: true });
+    const xOf = (i: number) => M + cols.slice(0, i).reduce((s, c) => s + c.w, 0);
+    const rightOf = (i: number, text: string) => textAt(ctx, text, xOf(i) + 4, y - 13,
+      { size: 8, bold: true, align: 'right', width: cols[i].w - 10 });
+    rightOf(3, num(sum('qty'), 2));
+    rightOf(5, inr(sum('basic')));
+    rightOf(6, inr(sum('tax')));
+    rightOf(7, inr(sum('total')));
+    ctx.y = y - 20;
+    rule(ctx, ctx.y, 0.6, LINE);
+  };
+  if (ensure(ctx, 30, footer)) tableHead(ctx, cols, M);
+  totalRow();
+
+  if (m.note) {
+    ctx.y -= 16;
+    const lines = wrap(ctx.font, 7.8, m.note, A4.w - 2 * M);
+    ensure(ctx, lines.length * 10 + 16, footer);
+    lines.forEach((l, i) => textAt(ctx, l, M, ctx.y - i * 10, { size: 7.8, color: GREY }));
+    ctx.y -= lines.length * 10 + 6;
+  }
+
+  if (m.terms) {
+    ctx.y -= 14;
+    const lines = wrap(ctx.font, 7.4, m.terms, A4.w - 2 * M);
+    const show = lines.slice(0, 5);
+    ensure(ctx, show.length * 9.6 + 18, footer);
+    textAt(ctx, 'TERMS', M, ctx.y - 8, { size: 6.6, bold: true, color: LIGHT });
+    show.forEach((l, i) => textAt(ctx, l, M, ctx.y - 19 - i * 9.6, { size: 7.4, color: GREY }));
+    ctx.y -= show.length * 9.6 + 16;
+  }
+
+  const sigY = Math.max(Math.min(ctx.y - 54, M + 120), M + 26);
+  const sigW = (A4.w - 2 * M - 24) / 2;
+  [
+    [`For ${m.firm.name}`, 'Authorised signatory'],
+    ['Customer acknowledgement', 'Name & date'],
+  ].forEach(([a, b], i) => {
+    const x = M + i * (sigW + 24);
+    textAt(ctx, a, x, sigY + 38, { size: 8.2, bold: true });
     textAt(ctx, b, x, sigY + 4, { size: 7.2, color: LIGHT });
     rule(ctx, sigY + 18, 0.5, LINE, x, x + sigW);
   });

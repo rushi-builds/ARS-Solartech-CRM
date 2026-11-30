@@ -880,6 +880,8 @@ const S = {
   // What is typed in the reports page's project box, so the list filters as you
   // type without repainting the page under the cursor.
   repPick: '',
+  // #/statement/<customerId> when a statement of account is open.
+  statement: null,
   // The audit trail is fetched on demand because it is searchable/paged, and
   // the devices screen likewise: neither belongs in the 20s snapshot.
   // `actor` / `from` / `to` are the two questions a mistake asks: whose change was
@@ -1409,11 +1411,16 @@ function previewPatch(order, patch) {
 }
 
 /* ── cached snapshot ───────────────────────────────────────────
-   Keeps Worker request usage low: a reload within CACHE_TTL renders
-   the last snapshot from sessionStorage without touching the API.
-   The refresh button and every mutation always hit the server. */
+   A reload paints the last snapshot from sessionStorage in the same frame and
+   then asks one question: what changed? The answer is a delta (often a hundred
+   bytes), or the whole snapshot when the change list cannot describe it. Either
+   way the screen gets the truth without being blank for the length of a full
+   load. Every mutation still goes to the server, and so does every refresh. */
 const CACHE_KEY = 'ars-snapshot-v2';
-const CACHE_TTL = 5 * 60_000;
+// How old a cached snapshot may be and still be painted first. The delta repairs
+// it, so the age only matters as a sanity bound: a week-old cache in a tab left
+// open over a holiday is better replaced than reconciled.
+const CACHE_MAX_AGE = 24 * 60 * 60_000;
 
 function saveCache() {
   try {
@@ -1669,6 +1676,7 @@ function render() {
     activity: viewActivity,
     sessions: viewSessions,
     customers: viewCustomers,
+    statement: viewStatement,
     analytics: viewAnalytics,
     kit: viewKit,
     reports: viewReports,
@@ -4441,6 +4449,8 @@ function viewCustomers() {
             <td class="num">${n1(c.total_mt)}</td>
             <td>${c.last_order_at ? fmt(String(c.last_order_at).slice(0, 10)) : '—'}</td>
             <td class="num inline" style="justify-content:flex-end">
+              ${cap('order') || cap('send') ? `<a class="btn ghost small" href="#/statement/${encodeURIComponent(c.id)}"
+                title="Every invoice against this customer, and what is still to invoice">Statement</a>` : ''}
               ${cap('order') ? `<button class="btn ghost small" data-act="edit-customer" data-id="${esc(c.id)}">Edit</button>` : ''}
               ${cap('delete') ? `<button class="icon-btn" data-act="del-customer" data-id="${esc(c.id)}" data-name="${esc(c.name)}" title="Delete">×</button>` : ''}
             </td>
@@ -6964,6 +6974,12 @@ document.addEventListener('change', (ev) => {
   location.hash = '#/report/order/' + encodeURIComponent(pick.value);
 });
 
+document.addEventListener('change', (ev) => {
+  const pick = ev.target && ev.target.closest ? ev.target.closest('[data-statement-customer]') : null;
+  if (!pick) return;
+  location.hash = '#/statement/' + encodeURIComponent(pick.value);
+});
+
 document.addEventListener('toggle', (ev) => {
   const el = ev.target;
   if (!el || el.tagName !== 'DETAILS' || !el.dataset || !el.dataset.drawer) return;
@@ -8516,13 +8532,17 @@ function repFoot(meta) {
 function repFrame(meta, sections, tail, opts = {}) {
   return `<div class="rep${opts.editing ? ' editing' : ''}">
     <div class="rep-bar no-print">
-      <a class="rep-back" href="#/reports" title="Every report in one place">
-        ${icon('chevron')}<span>Back</span>
+      <a class="rep-back" href="${esc((opts.back && opts.back.href) || '#/reports')}"
+        title="${esc((opts.back && opts.back.title) || 'Every report in one place')}">
+        ${icon('chevron')}<span>${esc((opts.back && opts.back.label) || 'Back')}</span>
       </a>
       <div class="rep-bar-mid">${opts.mid || ''}</div>
       <span class="rep-bar-actions">
         ${opts.bar || ''}
-        ${opts.pdf
+        ${opts.pdfHref
+          ? `<a class="btn primary small" href="${esc(opts.pdfHref)}" download
+               title="A4 · the same file the customer is mailed">${icon('download')}<span>Download PDF</span></a>`
+          : opts.pdf
           ? `<button class="btn primary small" data-act="doc-download" data-kind="${esc(opts.pdf.kind)}" data-id="${esc(opts.pdf.id)}"
                title="A4 · the same file the customer is mailed, edits and all">${icon('download')}<span>Download PDF</span></button>`
           : `<button class="btn primary small" data-act="report-print"
@@ -8538,6 +8558,109 @@ function repFrame(meta, sections, tail, opts = {}) {
     </div>
     ${opts.side || ''}
   </div>`;
+}
+
+/**
+ * One customer's statement of account.
+ *
+ * The rows and the four figures come from the server, built by the same function
+ * that paints the PDF: a statement is the one sheet where a rupee of drift
+ * between what the screen says and what the customer was mailed gets argued
+ * about on the phone, so there is one model and two ways of drawing it.
+ */
+function loadStatement(id) {
+  if (S.statement && S.statement.id === id && (S.statement.loading || S.statement.data || S.statement.error)) return;
+  S.statement = { id, loading: true, data: null, error: '' };
+  api('/api/statement/' + encodeURIComponent(id))
+    .then((res) => {
+      if (!S.statement || S.statement.id !== id) return;
+      S.statement = { id, loading: false, data: res.statement || null, error: '' };
+      render();
+    })
+    .catch((e) => {
+      if (!S.statement || S.statement.id !== id) return;
+      S.statement = { id, loading: false, data: null, error: e.message || 'Could not be built' };
+      render();
+    });
+}
+
+function viewStatement(id) {
+  const C = S.customers || {};
+  if (!C.rows && !C.loading) loadCustomers();
+  loadStatement(id);
+
+  const st = S.statement && S.statement.id === id ? S.statement : { loading: true };
+  const data = st.data;
+  const customer = (C.rows || []).find((c) => c.id === id);
+
+  const picker = (C.rows || []).length > 1
+    ? `<label class="rep-switch no-print"><span>Customer</span>
+        <select data-statement-customer aria-label="Open another customer's statement">
+          ${(C.rows || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name)))
+            .map((c) => `<option value="${esc(c.id)}" ${c.id === id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+        </select></label>`
+    : '';
+
+  const canPriced = cap('order') || cap('send');
+  const meta = {
+    title: 'Statement of account',
+    sub: (data && data.buyer && data.buyer.name) || (customer && customer.name) || 'Customer',
+    code: 'STM',
+    docNo: (data && data.docNo) || 'STMT',
+    meta: [
+      ['As on', esc(repDate(S.d && S.d.today))],
+      ['Customer', esc((data && data.buyer && data.buyer.name) || (customer && customer.name) || '—')],
+      ['GSTIN', esc((data && data.buyer && data.buyer.gstin) || (customer && customer.gstin) || '—')],
+      ['Orders', String((data && data.summary && data.summary[0] && data.summary[0][1]) || '—').split('·')[0].trim()],
+    ],
+  };
+
+  let body;
+  if (st.error) {
+    body = `<section class="rep-sec">
+      <div class="empty" style="padding:30px 4px">${esc(st.error)}
+        <div style="margin-top:12px"><a class="btn ghost small" href="#/customers">Back to customers</a></div>
+      </div></section>`;
+  } else if (!data) {
+    body = `<section class="rep-sec"><div class="empty" style="padding:30px 4px">Building the statement…</div></section>`;
+  } else {
+    const rows = data.rows || [];
+    const total = (k) => rows.reduce((n, r) => n + (Number(r[k]) || 0), 0);
+    body = `<section class="rep-sec">
+      <div class="rep-sec-head"><h2><span class="rep-sec-no">1</span>Invoices</h2>
+        <span>${rows.length} document${rows.length === 1 ? '' : 's'}</span></div>
+      <div class="rep-sum">${(data.summary || []).map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
+      <table class="rep-table">
+        <thead><tr><th>Invoice</th><th>Date</th><th>Order</th><th class="num">Qty (MT)</th>
+          <th class="num">Rate</th><th class="num">Taxable</th><th class="num">GST</th><th class="num">Total</th></tr></thead>
+        <tbody>
+          ${rows.length ? rows.map((r) => `<tr>
+            <td><b>${esc(r.no)}</b>${r.project ? `<small>${esc(r.project)}</small>` : ''}</td>
+            <td>${esc(r.date)}</td>
+            <td class="mono">${esc(r.order)}</td>
+            <td class="num">${n1(r.qty)}</td>
+            <td class="num">${r.rate === null ? 'not priced' : esc(inr(r.rate))}</td>
+            <td class="num">${esc(inr(r.basic))}</td>
+            <td class="num">${r.total === null ? '—' : esc(inr(r.tax))}</td>
+            <td class="num"><b>${esc(inr(r.total))}</b></td>
+          </tr>`).join('')
+          : `<tr><td colspan="8" class="empty">No invoice has been raised against this customer yet.</td></tr>`}
+        </tbody>
+        ${rows.length ? `<tfoot><tr><td colspan="3"><b>Total invoiced</b></td>
+          <td class="num"><b>${n1(total('qty'))}</b></td>
+          <td></td><td class="num"><b>${esc(inr(total('basic')))}</b></td>
+          <td class="num"><b>${esc(inr(total('tax')))}</b></td>
+          <td class="num"><b>${esc(inr(total('total')))}</b></td></tr></tfoot>` : ''}
+      </table>
+      <p class="rep-note">${esc(data.note || '')}</p>
+    </section>`;
+  }
+
+  return repFrame(meta, [body], '', {
+    back: { href: '#/customers', label: 'Customers', title: 'Back to the customer master' },
+    mid: picker,
+    pdfHref: canPriced ? `/api/statement/${encodeURIComponent(id)}/pdf?download=1` : '',
+  });
 }
 
 /* Lines to sign. An order file that leaves the building is a record of an
@@ -11505,6 +11628,8 @@ function routeFromHash() {
   S.report = h === 'report'
     ? { kind: decodeURIComponent(segs[1] || 'full'), id: decodeURIComponent(segs[2] || '') }
     : null;
+  // #/statement/<customerId> — one customer's statement of account.
+  S.statement = h === 'statement' ? { id: decodeURIComponent(segs[1] || '') } : null;
   const want = VIEWS[h] ? h : 'dashboard';
   if (want === 'activity' && S.d && !canSeeActivity()) {
     S.view = 'dashboard';
@@ -11592,7 +11717,7 @@ async function boot() {
   wireAuthForms();
   wireAi();
   const cached = readCache();
-  if (cached) {
+  if (cached && Date.now() - cached.at < CACHE_MAX_AGE) {
     // Paint the last snapshot instantly — that is what keeps a reload looking
     // immediate — and then ask the server anyway.
     //
@@ -11606,11 +11731,13 @@ async function boot() {
     SYNC.seq = cached.seq;
     render();
     startSync();
-    if (Date.now() - cached.at < CACHE_TTL) {
-      // Catch up in the background: only the delta, never the full snapshot.
-      if (!syncBusy()) syncPull();
-      return;
-    }
+    // Catch up in the background, whatever the age of the cache: the delta is
+    // the cheap way to answer "is this still true?", and when it cannot be
+    // answered that way the server sends the whole snapshot and this tab paints
+    // it. The old five-minute rule meant a reload an hour later paid for ~380 KB
+    // of JSON to learn that two rows had moved.
+    if (!syncBusy()) syncPull();
+    return;
   }
   await loadApp();
   startSync();

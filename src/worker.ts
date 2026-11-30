@@ -193,7 +193,7 @@ import { csvOf, zipStore } from './backup';
 import {
   DOC_FIELD_LABELS, DOC_NUMBERS, buildInvoice, buildOrderDoc, coverHtml, createShare,
   deliverMail, fileFor, getEdits, lastSends, listSends, markSend, readShare, recordSend,
-  renderDoc, saveEdits,
+  buildStatement, renderDoc, renderStatement, saveEdits,
 } from './docs';
 import { base64Of, bytesOf, driveConfigured, driveRead, driveUpload } from './gdrive';
 
@@ -1361,6 +1361,20 @@ async function revisionToken(db: D1Database): Promise<string> {
   return String(row?.n ?? 0);
 }
 
+/**
+ * An order as the screen needs it.
+ *
+ * Two fields inside `live` exist for the server's own sentences — the mail that
+ * says "due 14 Nov", the assistant's context — and no screen reads them. At a
+ * thousand orders that is tens of kilobytes of JSON the browser parses and
+ * throws away, so they are dropped on the way out rather than in the enricher,
+ * where the mail still needs them.
+ */
+function forClient(o: any) {
+  const { stageDue, ragLabel, ...live } = (o && o.live) || {};
+  return { ...o, live };
+}
+
 async function snapshot(c: any) {
   const env = c.env as Env;
   // Load the caller fresh: a PATCH may have just changed this account's own
@@ -1403,15 +1417,17 @@ async function snapshot(c: any) {
     me: user,
     capabilities: caps,
     settings,
-    orders: enriched.map((o) => ({ ...o, tags: tags[o.id] || [], qc: qc[o.id] || null })),
+    orders: enriched.map((o) => ({ ...forClient(o), tags: tags[o.id] || [], qc: qc[o.id] || null })),
     tags: await listAllTags(db),
     dispatches,
     stakeholders,
     deptPeople: roster,
     users,
-    // Not shipped to people who may not read it: the audit trail is the most
-    // sensitive list in the app and it used to arrive with every snapshot.
-    activity: canSeeActivity(user) ? await listEvents(db, 120) : [],
+    // The audit trail is fetched by the Activity screen, which owns its own
+    // search and pages backwards. It used to ride along with every snapshot at
+    // 120 rows — ~28 KB parsed on every load, for a list no screen drew from it.
+    // Who may read it at all is still decided here, by the route that serves it.
+    activity: [],
     dashboard: dash,
     accessRequests,
     workload: loads,
@@ -6378,6 +6394,49 @@ app.get('/api/docs/:kind/:id/pdf', async (c) => {
   if (!out) return c.json({ error: 'not_found', message: 'That document could not be built' }, 404);
   // `?download=1` is the same bytes with a save dialog instead of a tab: the
   // sheet's Download button asks for it, the customer's link does not.
+  const save = new URL(c.req.url).searchParams.has('download');
+  return new Response(out.bytes as unknown as BodyInit, {
+    headers: {
+      'content-type': 'application/pdf',
+      'content-disposition': `${save ? 'attachment' : 'inline'}; filename="${out.filename}"`,
+      'cache-control': 'private, no-store',
+      'x-robots-tag': 'noindex, nofollow, noarchive',
+    },
+  });
+});
+
+/**
+ * The statement's own numbers, before they are drawn.
+ *
+ * The sheet on screen and the PDF a customer is mailed are the same model, built
+ * once on the server — the money module already made that promise for invoices,
+ * and a statement is the one document where a rupee of drift between the screen
+ * and the paper would be argued about on the phone.
+ */
+app.get('/api/statement/:customerId', async (c) => {
+  const caps = c.get('caps') as Record<string, boolean>;
+  if (!caps.order && !caps.send) {
+    return c.json({ error: 'forbidden', message: 'A statement carries prices, so it needs order or send access.' }, 403);
+  }
+  const built = await buildStatement(c.env.DB, c.req.param('customerId')).catch(() => null);
+  if (!built) return c.json({ error: 'not_found', message: 'That customer could not be found' }, 404);
+  return c.json({ ok: true, statement: { ...built.model, customerId: built.customerId } });
+});
+
+/**
+ * A customer's statement of account: every invoice against them, and what is
+ * still to be raised. Priced paper, so the same gate the invoice PDF uses.
+ */
+app.get('/api/statement/:customerId/pdf', async (c) => {
+  const caps = c.get('caps') as Record<string, boolean>;
+  if (!caps.order && !caps.send) {
+    return c.json({ error: 'forbidden', message: 'A statement carries prices, so it needs order or send access.' }, 403);
+  }
+  const out = await renderStatement(c.env, c.req.param('customerId')).catch((e: any) => {
+    console.error('statement failed', e && (e.stack || e.message));
+    return null;
+  });
+  if (!out) return c.json({ error: 'not_found', message: 'That customer could not be found' }, 404);
   const save = new URL(c.req.url).searchParams.has('download');
   return new Response(out.bytes as unknown as BodyInit, {
     headers: {
