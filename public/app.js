@@ -880,6 +880,12 @@ const S = {
   // What is typed in the reports page's project box, so the list filters as you
   // type without repainting the page under the cursor.
   repPick: '',
+  // Which half of the reports page is open: the orders ("orders") or the
+  // registers that cover the whole book ("book").
+  repTab: 'orders',
+  // The order picked in that list. Picking one is what turns the page into the
+  // question it is really asking: what do you want out of this order?
+  repSel: null,
   // #/statement/<customerId> when a statement of account is open.
   statement: null,
   // The audit trail is fetched on demand because it is searchable/paged, and
@@ -8870,7 +8876,15 @@ function repSingleHtml(kind) {
  * does not turn the hub into a scroll; the full report and the registers are
  * still every row, and the box narrows the list in place.
  */
-const REP_PICK_SHOWN = 24;
+/**
+ * Every order, as a row you pick.
+ *
+ * It used to be a capped list of links: the 25th order was reachable only by
+ * typing, and the page below the registers looked like a second, thinner copy of
+ * the Orders screen. It is now the page's main list - all of it, searchable -
+ * and picking a row asks the question the page exists for: what do you want out
+ * of this order?
+ */
 function repPickRows() {
   const q = String(S.repPick || '').trim().toLowerCase();
   const all = (S.d.orders || []).slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
@@ -8883,17 +8897,54 @@ function repPickRows() {
   if (!hit.length) {
     return `<p class="sub-line" style="margin:0;padding:4px 2px">Nothing matches “${esc(S.repPick)}”.</p>`;
   }
-  const rows = hit.slice(0, REP_PICK_SHOWN).map((o) => `<a class="rep-pick-row" href="#/report/order/${encodeURIComponent(o.id)}">
+  return hit.map((o) => `<button type="button" class="rep-pick-row${o.id === S.repSel ? ' on' : ''}"
+      data-act="rep-select" data-id="${esc(o.id)}" aria-pressed="${o.id === S.repSel ? 'true' : 'false'}">
       <span class="rp-id">${esc(o.id)}</span>
       <span class="rp-main"><b>${esc(o.customer || '-')}</b><small>${esc(o.project || 'order file')}</small></span>
       <span class="rp-stage">${esc((o.live && o.live.stage) || '-')}</span>
       <span class="rp-due">${esc(fmt(o.due_date))}</span>
       <span class="rep-go" aria-hidden="true">${icon('chevron')}</span>
-    </a>`).join('');
-  const more = hit.length > REP_PICK_SHOWN
-    ? `<p class="sub-line" style="margin:0;padding:8px 2px 0">${hit.length - REP_PICK_SHOWN} more - type a name or an order number to narrow it.</p>`
+    </button>`).join('');
+}
+
+/**
+ * The picked order, and the three things that can be taken out of it.
+ *
+ * Full report is the A4 file; Download PDF is the same sheet as a file to send;
+ * History is the audit trail narrowed to this order's number. An invoice is a
+ * document about one lorry, so those are offered per invoice number rather than
+ * as one button that would have to invent which lorry was meant.
+ */
+function repSelection() {
+  const o = (S.d.orders || []).find((x) => x.id === S.repSel);
+  if (!o) return '';
+  const priced = cap('order') || cap('send');
+  const lorries = (S.d.dispatches || []).filter((d) => d.order_id === o.id && d.invoice)
+    .sort((a, b) => String(a.adate || a.pdate || '').localeCompare(String(b.adate || b.pdate || '')));
+  const history = canSeeActivity()
+    ? `<button class="btn ghost small" data-act="rep-history" data-id="${esc(o.id)}"
+         title="Every change made on this order, from the audit trail">${icon('clock')}<span>History</span></button>`
     : '';
-  return rows + more;
+  return `<div class="rep-sel" data-rep-sel>
+    <div class="rep-sel-who">
+      <span class="rp-id">${esc(o.id)}</span>
+      <div><b>${esc(o.customer || '-')}</b>
+        <small>${esc(o.project || 'order file')} · ${esc((o.live && o.live.stage) || '-')}</small></div>
+    </div>
+    <div class="rep-sel-acts">
+      <a class="btn small" href="#/report/order/${encodeURIComponent(o.id)}"
+        title="The whole order on one A4 sheet - stages, lorries, invoices, inspection">${icon('file')}<span>Full report</span></a>
+      ${priced ? `<a class="btn ghost small" href="/api/docs/order/${encodeURIComponent(o.id)}/pdf?download=1" download
+        title="The same sheet as a PDF, ready to send">${icon('download')}<span>Download PDF</span></a>` : ''}
+      ${history}
+    </div>
+    ${lorries.length ? `<div class="rep-sel-docs">
+      <span class="rep-sel-label">Invoices</span>
+      ${lorries.map((d) => `<a class="rep-chip" href="#/report/invoice/${encodeURIComponent(d.id)}"
+        title="Invoice against ${esc(d.batch || d.id)}">${esc(d.invoice)}</a>`).join('')}
+    </div>` : `<div class="rep-sel-docs"><span class="rep-sel-label">Invoices</span>
+      <span class="sub-line">No lorry has gone out on this order yet.</span></div>`}
+  </div>`;
 }
 
 /** One project, from the sheet itself: the bar of an order report can switch. */
@@ -8925,12 +8976,8 @@ function viewReports() {
     qc: `${sheets} sheet${sheets === 1 ? '' : 's'} filled`,
   };
   /**
-   * A document row, not a tile.
-   *
-   * Five boxes of equal weight made the page look like a menu of five things
-   * when it is really two questions: the whole book, or one project. As rows
-   * they read as a list you scan, the counts line up in one column, and the
-   * page stops filling the screen.
+   * A document row, not a tile: five boxes of equal weight made the page look
+   * like a menu when it is really two questions - one order, or the whole book.
    */
   const doc = (kind) => {
     const meta = REPORTS[kind];
@@ -8944,6 +8991,13 @@ function viewReports() {
       <span class="rep-go" aria-hidden="true">${icon('chevron')}</span>
     </a>`;
   };
+
+  // Two tabs, because the page has two answers and showing both at once is what
+  // made it heavy: a wall of registers with a second list of the same orders
+  // underneath it.
+  const tab = S.repTab === 'book' ? 'book' : 'orders';
+  const picked = tab === 'orders' ? repSelection() : '';
+
   return `<div class="rep-hub">
     <div class="card tight">
       <div class="card-head">
@@ -8954,7 +9008,27 @@ function viewReports() {
         <span class="hint">One report, one A4 sheet - each section starts on its own page</span>
       </div>
 
-      <section class="rep-block">
+      <div class="set-tabs no-print" role="tablist" aria-label="Reports">
+        <button type="button" role="tab" class="set-tab${tab === 'orders' ? ' on' : ''}"
+          aria-selected="${tab === 'orders'}" data-act="rep-tab" data-tab="orders">
+          ${icon('box')}<span>All orders</span><span class="rep-tab-n">${orders.length}</span></button>
+        <button type="button" role="tab" class="set-tab${tab === 'book' ? ' on' : ''}"
+          aria-selected="${tab === 'book'}" data-act="rep-tab" data-tab="book">
+          ${icon('grid')}<span>Whole book</span></button>
+      </div>
+
+      ${tab === 'orders' ? `<section class="rep-block no-print">
+        <div class="rep-block-head">
+          <div>
+            <b>Pick an order</b>
+            <p class="sub-line">Every order is a project for a customer. Pick one, then choose what to take out of it.</p>
+          </div>
+          <input data-rep-search value="${esc(S.repPick || '')}" autocomplete="off"
+                 placeholder="Search a project, a customer or an order number" aria-label="Find a project" />
+        </div>
+        ${picked}
+        <div class="rep-pick-list" id="repPickList">${repPickRows()}</div>
+      </section>` : `<section class="rep-block">
         <div class="rep-block-head">
           <div>
             <b>The whole book</b>
@@ -8962,19 +9036,7 @@ function viewReports() {
           </div>
         </div>
         <div class="rep-docs">${doc('full')}${doc('orders')}${doc('dispatch')}${doc('invoices')}${doc('qc')}</div>
-      </section>
-
-      <section class="rep-block no-print">
-        <div class="rep-block-head">
-          <div>
-            <b>One project</b>
-            <p class="sub-line">Every order is a project for a customer. Pick one and its own file opens.</p>
-          </div>
-          <input data-rep-search value="${esc(S.repPick || '')}" autocomplete="off"
-                 placeholder="Search a project, a customer or an order number" aria-label="Find a project" />
-        </div>
-        <div class="rep-pick-list" id="repPickList">${repPickRows()}</div>
-      </section>
+      </section>`}
 
       <p class="rep-hint-line">Every sheet carries the ARS lockup, a document number and the
         minute it was made, so two copies can be told apart.</p>
@@ -9956,6 +10018,34 @@ const ACTIONS = {
   // A report is already laid out for paper; "download" is the browser's own
   // print-to-PDF, which keeps the logo and the type exactly as drawn.
   'report-print': () => window.print(),
+  // The two halves of the reports page. Changing tab keeps the picked order, so
+  // coming back to the list does not lose what you were looking at.
+  'rep-tab': (el) => {
+    const tab = el.dataset.tab === 'book' ? 'book' : 'orders';
+    if (tab === S.repTab) return;
+    S.repTab = tab;
+    render();
+  },
+  'rep-select': (el) => {
+    const id = el.dataset.id || '';
+    S.repSel = S.repSel === id ? null : id;
+    render();
+    const again = document.querySelector('.rep-sel');
+    if (again && again.scrollIntoView) again.scrollIntoView({ block: 'nearest' });
+  },
+  // History is the audit trail, narrowed to this order's own number: every stage
+  // move, every note, every document sent, in one list.
+  'rep-history': (el) => {
+    const id = el.dataset.id || '';
+    S.activity.entity = 'all';
+    S.activity.actor = '';
+    S.activity.from = '';
+    S.activity.to = '';
+    S.activity.q = id;
+    S.activity.rows = null;
+    location.hash = '#/activity';
+    render();
+  },
 
   'save-routes': async (el) => {
     const routes = routesFromDom();
