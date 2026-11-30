@@ -3215,33 +3215,174 @@ button.rep-doc { width: 100%; font: inherit; color: var(--text); text-align: lef
 .notice-add-days { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .notice-add-days .day-row { margin: 0; }
 
-/* The other question the hub has to answer: one project's own file.
-   A register lists the book; this is the door to a single order, which used to
-   mean going to Orders, opening the drawer and finding the Report button. */
+/* The book, as rows: who it is for, what it is, how far it has come, and the
+   three documents people ask for most, one click away. */
 .rep-pick-list { display: grid; gap: 6px; max-height: min(58vh, 560px); overflow-y: auto; padding-right: 2px; }
-.rep-pick-row {
-  display: grid; grid-template-columns: 86px minmax(0, 1fr) 140px 96px auto;
-  align-items: center; gap: 10px; padding: 9px 11px; border-radius: 9px;
-  border: 1px solid var(--line); background: var(--surface-2); text-decoration: none;
-  transition: border-color .12s ease, background .12s ease;
+.rep-row {
+  display: grid; gap: 10px; align-items: center; padding: 9px 11px;
+  grid-template-columns: 104px minmax(180px, 1.25fr) minmax(220px, 1fr) 150px 84px auto auto;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2);
+  cursor: pointer; transition: border-color .12s ease, background .12s ease;
 }
-/* The row is a pick, not a link: choosing one is what turns the page into the
-   question it exists for - what do you want out of this order? */
-.rep-pick-row { width: 100%; text-align: left; font: inherit; color: var(--text); cursor: pointer; }
-.rep-pick-row:hover { border-color: var(--accent-line); }
-.rep-pick-row.on { border-color: var(--accent-line); background: var(--panel); box-shadow: var(--shadow-sm); }
-.rep-pick-row.on .rep-go { transform: rotate(90deg); }
-.rep-pick-row:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
-.rp-id { font-family: var(--mono); font-size: 11.5px; color: var(--accent-text); font-weight: 650; }
-.rp-main { min-width: 0; }
-.rp-main b { display: block; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rp-main small { display: block; font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rp-stage, .rp-due { font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rep-pick-row .rep-go { width: 24px; height: 24px; }
-@media (max-width: 820px) {
-  .rep-pick-row { grid-template-columns: 70px minmax(0, 1fr) auto; }
-  .rp-stage, .rp-due { display: none; }
+.rep-row:hover { border-color: var(--accent-line); background: var(--panel); }
+.rep-row:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.rr-id {
+  font-family: var(--mono); font-size: 11px; font-weight: 650; color: var(--accent-text);
+  background: var(--accent-soft); border: 1px solid var(--accent-line); border-radius: 7px;
+  padding: 3px 7px; white-space: nowrap; width: fit-content;
 }
+.rr-main { min-width: 0; }
+.rr-main b { display: block; font-size: 12.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rr-main small { display: block; font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+.rr-due { font-size: 11.5px; color: var(--text-2); white-space: nowrap; text-align: right; }
+.rr-acts { display: flex; gap: 4px; justify-content: flex-end; }
+
+/* Four checkpoints: booked, produced, inspected, gone. Read off the dates that
+   are already on the order, so they cannot disagree with the sheet. */
+.rr-steps { display: flex; align-items: flex-start; gap: 0; min-width: 0; }
+.rr-step { position: relative; flex: 1 1 0; display: grid; justify-items: center; gap: 3px; min-width: 0; }
+.rr-step s { width: 9px; height: 9px; border-radius: 50%; background: var(--surface-3); border: 1px solid var(--line-2); text-decoration: none; }
+.rr-step::before {
+  content: ""; position: absolute; top: 4px; left: -50%; width: 100%; height: 1px;
+  background: var(--line-2);
+}
+.rr-step:first-child::before { display: none; }
+.rr-step.done s { background: var(--accent); border-color: var(--accent); }
+.rr-step.done::before, .rr-step.here::before { background: var(--accent); }
+.rr-step.here s { background: var(--panel); border: 2px solid var(--accent); }
+.rr-step em {
+  font-style: normal; font-size: 9px; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--text-3); font-weight: 650; white-space: nowrap;
+}
+.rr-step.done em, .rr-step.here em { color: var(--text-2); }
+.rr-steps.wide { margin: 14px 0 4px; padding: 0 4px; }
+.rr-steps.wide .rr-step em { font-size: 9.5px; text-transform: none; letter-spacing: 0; }
+
+/* The stage, in the colour the dashboard already uses for it. */
+.rr-status {
+  display: inline-flex; align-items: center; gap: 5px; width: fit-content; max-width: 100%;
+  padding: 3px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 650;
+  border: 1px solid transparent; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.rr-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.rr-status.green { color: #1f8a5b; background: rgba(31, 138, 91, .1); border-color: rgba(31, 138, 91, .25); }
+.rr-status.amber { color: #a4661a; background: rgba(196, 124, 26, .12); border-color: rgba(196, 124, 26, .28); }
+.rr-status.red { color: #b4402f; background: rgba(180, 64, 47, .12); border-color: rgba(180, 64, 47, .28); }
+
+@media (max-width: 1180px) {
+  .rep-row { grid-template-columns: 100px minmax(0, 1fr) 140px 76px auto auto; }
+  .rep-row .rr-steps { display: none; }
+}
+@media (max-width: 760px) {
+  .rep-row { grid-template-columns: 92px minmax(0, 1fr) auto auto; }
+  .rr-status, .rr-due { display: none; }
+}
+
+/* Five cards across the top: what is on the book, before anybody asks for a
+   sheet. They are the same height so the row reads as one band, not five
+   shapes that happen to sit near each other. */
+.rep-kpis { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(178px, 1fr)); margin-bottom: 14px; }
+.rep-kpi {
+  display: grid; grid-template-rows: auto 1fr auto; gap: 8px; min-height: 96px;
+  padding: 12px 14px; border: 1px solid var(--line-2); border-radius: 12px;
+  background: var(--surface-2); text-decoration: none; color: var(--text);
+}
+.rk-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rk-k { font-size: 10px; letter-spacing: .09em; text-transform: uppercase; color: var(--text-2); font-weight: 700; }
+.rk-ico { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: var(--surface-3); color: var(--text-2); flex: none; }
+.rk-ico svg { width: 14px; height: 14px; }
+.rk-n { font-size: 22px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.rk-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 20px; }
+.rk-pill { font-size: 10px; font-weight: 650; padding: 2px 8px; border-radius: 999px; border: 1px solid transparent; }
+.rk-pill.green { color: #1f8a5b; background: rgba(31, 138, 91, .1); border-color: rgba(31, 138, 91, .22); }
+.rk-pill.amber { color: #a4661a; background: rgba(196, 124, 26, .12); border-color: rgba(196, 124, 26, .26); }
+.rk-pill.blue { color: #2b6cb0; background: rgba(43, 108, 176, .1); border-color: rgba(43, 108, 176, .22); }
+.rk-pill.grey { color: var(--text-3); background: var(--surface-3); border-color: var(--line-2); }
+.rk-bar { flex: 1 1 60px; height: 4px; border-radius: 999px; background: var(--surface-3); overflow: hidden; min-width: 40px; }
+.rk-bar i { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
+.rk-check { color: #1f8a5b; display: grid; }
+.rk-check svg { width: 14px; height: 14px; }
+.rep-kpi.lead { background: var(--accent-soft); border-color: var(--accent-line); }
+.rep-kpi.lead .rk-n { font-size: 15px; font-weight: 650; letter-spacing: 0; }
+.rep-kpi.lead .rk-ico { background: rgba(255, 255, 255, .5); color: var(--accent-text); }
+.rk-link { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 650; color: var(--accent-text); text-decoration: none; }
+.rk-link svg { width: 12px; height: 12px; transform: rotate(-90deg); }
+.rk-link:hover { text-decoration: underline; }
+
+/* The toolbar over the book: tabs left, the two ways to narrow it right. */
+.rep-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.rep-toolbar .set-tabs { margin-bottom: 0; }
+.rep-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.rep-status {
+  height: 34px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--text); font: inherit; font-size: 12px; cursor: pointer;
+}
+.rep-search .search { min-width: 260px; }
+.rep-list-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin: 14px 0 10px; }
+.rep-list-head b { font-size: 13.5px; font-weight: 650; }
+.rep-list-head .sub-line { margin-top: 2px; }
+
+/* One order: what can be taken out of it on the left, the sheet on the right. */
+.rep-split { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.02fr); align-items: start; }
+@media (max-width: 1080px) { .rep-split { grid-template-columns: minmax(0, 1fr); } }
+
+.rep-order-pane { display: grid; gap: 4px; }
+.ro-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ro-head .rep-switch { margin: 0; }
+.ro-head .rep-switch span { display: none; }
+.ro-meta { margin: 2px 0 0; font-size: 11.5px; color: var(--text-2); }
+.rep-eyebrow {
+  margin: 16px 0 8px; font-size: 10px; letter-spacing: .1em; text-transform: uppercase;
+  color: var(--text-3); font-weight: 700;
+}
+
+/* Each document: what it is, what it is for, and what you get. */
+.rep-acts { display: grid; gap: 7px; }
+.rep-act {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 11px;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 11px;
+  background: var(--surface-2); color: var(--text); text-decoration: none; font: inherit;
+  text-align: left; cursor: pointer; transition: border-color .12s ease, background .12s ease, box-shadow .12s ease;
+}
+.rep-act:hover { border-color: var(--accent-line); background: var(--panel); }
+.rep-act:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.rep-act.on { border-color: var(--accent-line); background: var(--accent-soft); box-shadow: var(--shadow-sm); }
+.rep-act.off { opacity: .7; }
+.ra-ico { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center;
+  background: var(--surface-3); color: var(--text-2); flex: none; }
+.ra-ico svg { width: 15px; height: 15px; }
+.rep-act.on .ra-ico { background: rgba(255, 255, 255, .55); color: var(--accent-text); }
+.ra-main { min-width: 0; }
+.ra-main b { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 650; flex-wrap: wrap; }
+.ra-main small { display: block; font-size: 11px; color: var(--text-2); margin-top: 2px; line-height: 1.45; }
+.ra-badge {
+  font-size: 9.5px; font-weight: 700; letter-spacing: .04em; padding: 1px 6px; border-radius: 5px;
+  background: var(--surface-3); color: var(--text-3); border: 1px solid var(--line-2);
+}
+.rep-act.on .ra-badge { background: rgba(255, 255, 255, .6); color: var(--accent-text); border-color: var(--accent-line); }
+.ra-go { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 650; color: var(--text-3); white-space: nowrap; }
+.ra-go svg { width: 12px; height: 12px; transform: rotate(-90deg); }
+.rep-act:hover .ra-go, .rep-act.on .ra-go { color: var(--accent-text); }
+.ra-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: -1px 0 1px 43px; }
+.rep-chip {
+  display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--text-2);
+  font-family: var(--mono); font-size: 10.5px; text-decoration: none;
+}
+.rep-chip:hover { border-color: var(--accent-line); color: var(--text); }
+
+/* The sheet beside it, drawn at the width of the pane. */
+.rep-prev-pane { display: grid; gap: 10px; }
+.prev-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.prev-head h3 { font-size: 14px; font-weight: 650; }
+.prev-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.prev-body {
+  background: var(--surface-3); border-radius: 10px; padding: 12px; overflow: hidden;
+}
+.prev-body .rep-sheet { zoom: .74; box-shadow: 0 10px 30px -18px rgba(0, 0, 0, .45), 0 0 0 1px rgba(0, 0, 0, .05); }
+.prev-foot { margin: 0; font-size: 11px; color: var(--text-3); }
+.rep-docs-hint { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-3); margin-left: auto; }
+.rep-docs-hint svg { width: 13px; height: 13px; }
 
 /* The picked order and what can be taken out of it. One strip, three real
    actions and the invoice numbers that exist - no menu of maybes. */
