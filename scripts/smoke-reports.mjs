@@ -223,10 +223,10 @@ console.log("\none order: choosing a document draws it, it does not download it"
 
   // A row is a choice, not a download: five of the six draw into the pane.
   const pickers = acts.filter((a) => a.dataset.act === 'rep-pick-doc');
-  ok(pickers.length === 5, 'five rows choose a document for the pane', String(pickers.length));
+  ok(pickers.length === 6, 'every row chooses a document for the pane - none navigates away', String(pickers.length));
   ok(!acts.some((a) => a.dataset.act === 'rep-pdf' && a.classList.contains('rep-act')),
     'and none of them downloads anything when clicked');
-  ok(/nothing downloads until you press Download/.test(acts[0].getAttribute('title') || ''),
+  ok(/nothing downloads and nothing navigates/.test(acts[0].getAttribute('title') || ''),
     'the row says so on hover', acts[0].getAttribute('title'));
 
   // Choosing draws exactly that document, with its own name on the pane.
@@ -291,6 +291,11 @@ console.log("\none order: choosing a document draws it, it does not download it"
   window.eval("S.report = { kind: 'order', id: 'ARS-2627-001', part: '' };");
   const page2 = box(window.eval('viewReport()'));
 
+  // At the end of every preview: where the missing information is entered.
+  ok(!!page2.querySelector('.prev-go-link'), 'every preview ends with a way to go and fill in what is missing');
+  ok(/Go to the order/.test(flat(page2.querySelector('.prev-go-link'))),
+    'named for where it goes, not "click here"', flat(page2.querySelector('.prev-go-link')));
+
   // The pane's bar acts on what is drawn.
   ok(full.acts.includes('Download') && full.acts.includes('Print') && full.acts.includes('Edit'),
     'download, print and edit sit on the pane', full.acts.join(' | '));
@@ -334,17 +339,29 @@ console.log("\none order: choosing a document draws it, it does not download it"
     due_date: '2026-12-28', status: 'open', a: {}, asg: {}, verif: {},
     live: { stage: 'Design & BOM', rag: 'GREEN', progress: 5, plan: {} }, qc: null,
   }] }));
-  window.eval("S.repDoc = { doc: 'invoice', lorry: 'd1' };");
+  window.eval("S.repDoc = { doc: 'invoice', lorry: '' };");
   window.eval("S.report = { kind: 'order', id: 'ARS-2627-003', part: '' };");
-  const bare = box(window.eval('viewReport()'));
-  ok(![...bare.querySelectorAll('.rep-act')].some((a) => a.dataset.lorry),
-    'an order with no lorry offers no invoice or lorry note to draw');
-  ok(/no lorry has gone out on this order yet/i.test(flat(bare)),
-    'it says why, in words, instead of hiding the row', flat(bare).slice(0, 200));
-  ok(/Add a dispatch/.test(flat(bare)) && /Manage Dispatch/.test(flat(bare)),
-    'and points at the two things that would create one');
-  ok(bare.querySelector('.prev-head h3').textContent === 'Full report',
-    'the pane falls back to the sheet instead of drawing a lorry that is not there');
+  const bareInv = box(window.eval('viewReport()'));
+  ok(!!bareInv.querySelector('.prev-blank'), 'an order with no lorry still opens the invoice - blank', 'no blank');
+  ok(/No invoice yet/.test(flat(bareInv)), 'the blank says what is missing', flat(bareInv.querySelector('.prev-blank')));
+  ok(bareInv.querySelector('.prev-blank [data-act="open-order"]') &&
+    /Go to the order to add one/.test(flat(bareInv.querySelector('.prev-blank'))),
+    'and the way to give it one is right there');
+  window.eval("S.repDoc = { doc: 'lorry', lorry: '' };");
+  const bareKit = box(window.eval('viewReport()'));
+  ok(/No lorry note yet/.test(flat(bareKit)), 'the lorry note opens blank too, saying the same',
+    flat(bareKit.querySelector('.prev-blank') || bareKit).slice(0, 90));
+  ok([...bareKit.querySelectorAll('.rep-act')].filter((a) => /No lorry yet/.test(a.textContent)).length === 2,
+    'and both rows say "No lorry yet" rather than hiding');
+
+  // The sixth row is a log, and it opens the log - not a jump to another screen.
+  window.eval("S.repDoc = { doc: 'history', lorry: '' };");
+  const trail = box(window.eval('viewReport()'));
+  ok(!!trail.querySelector('.prev-trail'), 'the paper trail opens in the pane like everything else');
+  ok(/Nothing has been sent from this order yet/.test(flat(trail)),
+    'saying plainly that nothing has been sent', flat(trail.querySelector('.prev-trail')));
+  ok(!!trail.querySelector('.prev-trail [data-act="rep-history"]'),
+    'with the full audit trail one step away, at the end of it');
 
   // The page for an order that is not on the book says so, and offers a way out.
   window.eval("S.report = { kind: 'order', id: 'ARS-0000-000', part: '' };");
@@ -413,6 +430,26 @@ console.log("\nthe pencil on the preview edits the sheet, and the edit saves");
   ok(calls.some(([u, m]) => m === 'PUT' && /\/api\/docs\/order\/ARS-2627-001\/edits$/.test(u)),
     'Save writes the edit to the document itself', calls.filter((c) => c[1] === 'PUT').map((c) => c.join(' ')).join(' | '));
   ok(w.eval('S.docEdit') === null, 'and closes the editor once it is stored');
+
+  // Edit is on the bar without hunting, and it does not disappear for someone
+  // whose account can work the order but was never given the mailing power.
+  w.eval('S.docEdit = null; S.d.capabilities.send = false; render();');
+  await new Promise((r) => setTimeout(r, 80));
+  ok(!!doc.querySelector('.prev-acts [data-act="doc-edit"]'),
+    'Edit is on the pane even without the sending power - the paper is the office\'s own');
+  ok(!doc.querySelector('.prev-acts [data-act="doc-send"]'),
+    'while Share still waits for that power', 'share shown without cap');
+  w.eval('S.d.capabilities.send = true; render();');
+  await new Promise((r) => setTimeout(r, 80));
+
+  // Clicking a line - any line - opens the editor on the document on screen.
+  const para = doc.querySelector('.prev-body .rep-sheet .rep-sec-head h2') || doc.querySelector('.prev-body .rep-sheet p');
+  para.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 80));
+  ok(!!doc.querySelector('.doc-drawer') && !!w.eval('S.docEdit'),
+    'clicking a printed line opens the editor on that document');
+  doc.querySelector('[data-act="doc-edit-cancel"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 80));
 
   // Choosing a row redraws the pane in place, and the pencil follows it: the
   // invoice on screen is the invoice being edited.

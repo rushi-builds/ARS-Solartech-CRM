@@ -9001,6 +9001,7 @@ function repHtmlOf(html, sel) {
  */
 function repDocState(o, doc, lorry) {
   const ready = { ready: true, note: 'Ready for download' };
+  if (doc === 'history') return { ready: false, note: 'A log, not paper' };
   if (doc === 'invoice') {
     if (!lorry) return { ready: false, note: 'No lorry yet' };
     return lorry.invoice ? ready : { ready: false, note: 'Invoice number pending' };
@@ -9053,31 +9054,34 @@ function viewReportOrderDocs(id) {
   // with something found. "QC Pending" over a sheet full of failures would be a
   // lie the office would have to correct by opening the order.
   const qcBadge = qc && qc.n ? (qc.fails ? 'QC Findings' : 'QC Ready') : 'QC Pending';
-  const canEdit = cap('send');
+
+  // The pencil is not hidden behind the sending power: the document is the
+  // office's own paper, and a refusal (if the server has one) is reported when
+  // Save is pressed rather than by making the button disappear.
+  const canEdit = cap('order') || cap('send') || cap('qc');
   const lorries = disp.length === 1 ? '1 Lorry' : `${disp.length} Lorry`;
 
-  // Which document is on the right. A lorry named here must belong to this
-  // order; arriving from another order drops back to the sheet.
+  // Which document is on the right. Every row opens something - a report that
+  // cannot be drawn yet shows the blank it would be drawn from, and the way to
+  // fill that in - because a row that navigates away is a row that lied about
+  // being a report.
   const sel = S.repDoc && typeof S.repDoc === 'object' ? S.repDoc : { doc: 'full', lorry: '' };
-  let doc = ['full', 'pdf', 'invoice', 'lorry', 'qc'].includes(sel.doc) ? sel.doc : 'full';
-  let lorry = disp.find((d) => d.id === sel.lorry) || last;
-  if ((doc === 'invoice' || doc === 'lorry') && !lorry) doc = 'full';
+  const DOCS = ['full', 'pdf', 'invoice', 'lorry', 'qc', 'history'];
+  const doc = DOCS.includes(sel.doc) ? sel.doc : 'full';
+  const lorry = disp.find((d) => d.id === sel.lorry) || last;
 
-  const editing = docEditing(doc === 'invoice' ? 'invoice' : 'order', doc === 'invoice' ? lorry.id : o.id);
-  const editKind = doc === 'invoice' ? 'invoice' : 'order';
-  const editId = doc === 'invoice' ? lorry.id : o.id;
+  const editing = docEditing(doc === 'invoice' && lorry ? 'invoice' : 'order', doc === 'invoice' && lorry ? lorry.id : o.id);
+  const editKind = doc === 'invoice' && lorry ? 'invoice' : 'order';
+  const editId = doc === 'invoice' && lorry ? lorry.id : o.id;
 
   /**
-   * One row per document, in the order an office asks for them. A row that can
-   * be drawn selects it; a row that is a place (the inspection is filled in on
-   * the order, the log is not paper) says where it goes and goes there.
+   * One row per document, in the order an office asks for them. A row chooses;
+   * nothing on this list downloads or navigates.
    */
   const act = (opt) => {
-    const tag = opt.href ? 'a' : 'button';
-    const attrs = opt.href ? `href="${esc(opt.href)}"` : `type="button" ${opt.act || ''}`;
-    return `<${tag} class="rep-act${opt.on ? ' on' : ''}${opt.off ? ' off' : ''}${opt.ready ? ' ready' : ' wait'}" ${attrs}
-      ${opt.off ? 'aria-disabled="true"' : ''} ${opt.title ? `title="${esc(opt.title)}"` : ''}
-      ${opt.on ? 'aria-current="true"' : ''}>
+    const attrs = `type="button" ${opt.act || ''}`;
+    return `<button class="rep-act${opt.on ? ' on' : ''}${opt.ready ? ' ready' : ' wait'}" ${attrs}
+      ${opt.title ? `title="${esc(opt.title)}"` : ''} ${opt.on ? 'aria-current="true"' : ''}>
       <span class="ra-ico">${icon(opt.icon)}</span>
       <span class="ra-main">
         <b>${esc(opt.head)}<span class="ra-badge">${esc(opt.badge)}</span></b>
@@ -9089,16 +9093,18 @@ function viewReportOrderDocs(id) {
         ? `<span class="ra-ready">${icon('check')}Ready for download</span>`
         : opt.note ? `<span class="ra-wait">${esc(opt.note)}</span>` : ''}
       </span>
-    </${tag}>`;
+    </button>`;
   };
 
   const pick = (kind, lorryId) => `data-act="rep-pick-doc" data-doc="${kind}" data-lorry="${esc(lorryId || '')}"`;
+  const pickTitle = 'Opens it here - nothing downloads and nothing navigates until you ask it to';
+
   const fullState = repDocState(o, 'full');
   const pdfState = repDocState(o, 'pdf');
   const invState = repDocState(o, 'invoice', lorry);
   const lorryState = repDocState(o, 'lorry', lorry);
   const qcState = repDocState(o, 'qc');
-  const pickTitle = 'Draws it in the pane on the right - nothing downloads until you press Download';
+  const historyState = { ready: false, note: 'A log, not paper' };
 
   // The lorry chips only matter when there is more than one load: each invoice
   // is about one lorry, so each one is picked by its number.
@@ -9108,49 +9114,140 @@ function viewReportOrderDocs(id) {
         ${esc(d.invoice || d.batch || 'challan')}</button>`).join('')}
     </div>` : '';
 
-  // The pane: the document itself, drawn at the width of the column.
-  const body = doc === 'invoice'
-    ? repHtmlOf(viewReportInvoice(lorry.id), '.rep-sheet')
-    : doc === 'lorry'
-      ? repHtmlOf(viewKit(o.id, lorry.id), '.kit-sheet')
-      : repSheetPreview(o.id);
+  // What the pane shows for a document that has nothing to be drawn from yet:
+  // the reason, and the one place that would give it something.
+  const blank = (head, why, goLabel, goAct) => `<div class="prev-blank">
+      <span class="prev-blank-ico">${icon('file')}</span>
+      <b>${esc(head)}</b>
+      <p>${esc(why)}</p>
+      <button type="button" class="btn ghost small" ${goAct}>${esc(goLabel)}${icon('chevron')}</button>
+    </div>`;
+
+  const openOrder = `data-act="open-order" data-id="${esc(o.id)}"`;
+
+  // The paper trail: what has actually left this order, from the one record of
+  // sends the app already keeps.
+  const trail = () => {
+    const rows = [];
+    const add = (kind, key, what) => {
+      const hit = docs().sends[`${docStore(kind)}:${key}`];
+      if (hit) rows.push({ what, hit });
+    };
+    add('order', o.id, 'Order sheet');
+    disp.forEach((d) => add('invoice', d.id, d.invoice ? `Invoice ${d.invoice}` : `Challan ${d.batch || d.id}`));
+    rows.sort((a, b) => String(b.hit.sent_at).localeCompare(String(a.hit.sent_at)));
+    return `<div class="prev-trail">
+      ${rows.length ? rows.map(({ what, hit }) => `<div class="prev-trail-row">
+          <span class="dot ${hit.channel === 'whatsapp' ? 'amber' : 'green'}"></span>
+          <span><b>${esc(what)}</b> - ${esc(hit.channel === 'whatsapp' ? 'handed to WhatsApp' : 'mailed')} ${esc(stampShort(hit.sent_at))}${hit.to_addr ? ` to ${esc(hit.to_addr)}` : ''}</span>
+        </div>`).join('') : `<p class="prev-trail-none">Nothing has been sent from this order yet. Every change made to it is on the audit trail.</p>`}
+      <button type="button" class="btn ghost small" data-act="rep-history" data-id="${esc(o.id)}">
+        ${icon('clock')}<span>Go to the full audit trail</span>${icon('chevron')}</button>
+    </div>`;
+  };
+
+  const body = doc === 'history' ? trail()
+    : doc === 'invoice' && !lorry
+      ? blank('No invoice yet', 'An invoice is drawn from one lorry load. Add a dispatch and the invoice for that lorry appears here.',
+        'Go to the order to add one', openOrder)
+      : doc === 'lorry' && !lorry
+        ? blank('No lorry note yet', 'The note is made when a lorry is loaded: vehicle, batch, weight and the signatures on the gate.',
+          'Go to the order to add a dispatch', openOrder)
+        : doc === 'invoice'
+          ? repHtmlOf(viewReportInvoice(lorry.id), '.rep-sheet')
+          : doc === 'lorry'
+            ? repHtmlOf(viewKit(o.id, lorry.id), '.kit-sheet')
+            : repSheetPreview(o.id);
 
   const title = doc === 'invoice'
-    ? (lorry.invoice ? `Invoice ${lorry.invoice}` : `Challan - load ${lorry.batch || lorry.id}`)
-    : doc === 'lorry' ? `Lorry note - load ${lorry.batch || lorry.id}`
+    ? (lorry ? (lorry.invoice ? `Invoice ${lorry.invoice}` : `Challan - load ${lorry.batch || lorry.id}`) : 'Invoice')
+    : doc === 'lorry' ? (lorry ? `Lorry note - load ${lorry.batch || lorry.id}` : 'Lorry note')
       : doc === 'qc' ? 'Inspection certificate'
         : doc === 'pdf' ? 'Customer PDF'
-          : 'Full report';
-  const eyebrow = doc === 'qc' ? 'Section 05 of the sheet' : 'Live A4 preview';
+          : doc === 'history' ? 'Paper trail' : 'Full report';
+  const eyebrow = doc === 'qc' ? 'Section 05 of the sheet' : doc === 'history' ? 'Paper trail and history' : 'Live A4 preview';
+  const state = doc === 'history' ? { ready: false, note: 'A log, not paper' } : repDocState(o, doc, lorry);
+
+  // Where the missing information is entered, at the end of the preview where
+  // the eye already is when it asks "so what do I do now?".
+  const goTo = (() => {
+    if (doc === 'history') {
+      return `<button type="button" class="prev-go-link" data-act="rep-history" data-id="${esc(o.id)}">
+        Go to the full audit trail${icon('chevron')}</button>`;
+    }
+    if (doc === 'invoice' && lorry) {
+      return lorry.invoice
+        ? `<a class="prev-go-link" href="#/report/invoice/${encodeURIComponent(lorry.id)}">Go to the invoice page${icon('chevron')}</a>`
+        : `<button type="button" class="prev-go-link" ${openOrder}>Go to the order to enter the invoice number${icon('chevron')}</button>`;
+    }
+    if ((doc === 'invoice' || doc === 'lorry') && !lorry) {
+      return `<button type="button" class="prev-go-link" ${openOrder}>Go to the order to add a dispatch${icon('chevron')}</button>`;
+    }
+    if (doc === 'lorry') {
+      return lorry.adate
+        ? `<a class="prev-go-link" href="#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(lorry.id)}">Go to the lorry note${icon('chevron')}</a>`
+        : `<button type="button" class="prev-go-link" ${openOrder}>Go to the order - this load has not left yet${icon('chevron')}</button>`;
+    }
+    if (doc === 'qc') {
+      return `<button type="button" class="prev-go-link" ${openOrder}>Go to the order to fill in the inspection${icon('chevron')}</button>`;
+    }
+    return `<button type="button" class="prev-go-link" ${openOrder}>Go to the order - stages, remarks and dispatches${icon('chevron')}</button>`;
+  })();
+
   const footNote = doc === 'qc'
     ? 'The inspection is section 05 of the order sheet - it is filled in on the order itself.'
     : doc === 'lorry'
       ? 'The lorry note the driver carries - the same paper that goes in the cab.'
       : doc === 'pdf'
         ? 'The same sheet as a file - Download writes the PDF.'
-        : 'The whole sheet, end to end - the paper itself is A4. Click any line to edit it.';
+        : doc === 'history'
+          ? 'What has actually left this order, and when.'
+          : 'The whole sheet, end to end - the paper itself is A4. Click any line to edit it.';
 
-  // The pane's own bar: download, print, share, edit - about the document that
-  // is actually drawn, never about a different one.
-  const state = repDocState(o, doc, lorry);
+  // The pane's own bar: download, edit, save - about the document drawn.
   const dlAttr = state.ready ? '' : 'disabled aria-disabled="true"';
   const dlTitle = state.ready
     ? 'Download this document as a PDF'
     : `Draft only - ${state.note.toLowerCase()}. Preview it, but there is nothing final to download yet.`;
-  const dl = doc === 'invoice'
-    ? `<button type="button" class="btn primary small" ${dlAttr} data-act="rep-doc-pdf" data-kind="invoice" data-id="${esc(lorry.id)}"
-         title="${esc(dlTitle)}">${icon('download')}<span>Download</span></button>`
-    : doc === 'lorry'
-      ? `<a class="btn primary small" href="#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(lorry.id)}"
-           title="Open the lorry note to print it">${icon('file')}<span>Open to print</span></a>`
-      : priced ? `<button type="button" class="btn primary small" ${dlAttr} data-act="rep-pdf" data-id="${esc(o.id)}"
+  const dl = doc === 'history' ? ''
+    : doc === 'invoice' && lorry
+      ? `<button type="button" class="btn primary small" ${dlAttr} data-act="rep-doc-pdf" data-kind="invoice" data-id="${esc(lorry.id)}"
            title="${esc(dlTitle)}">${icon('download')}<span>Download</span></button>`
-        : '';
-  const printBtn = doc === 'lorry' ? '' : doc === 'invoice'
-    ? `<a class="btn ghost small" href="#/report/invoice/${encodeURIComponent(lorry.id)}"
-         title="Open the invoice on its own page">${icon('file')}<span>Print</span></a>`
-    : `<a class="btn ghost small" href="#/report/order/${encodeURIComponent(o.id)}/sheet"
-           title="Open the sheet on its own page - print or save from there">${icon('file')}<span>Print</span></a>`;
+      : doc === 'lorry' && lorry
+        ? `<a class="btn primary small" href="#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(lorry.id)}"
+             title="Open the lorry note to print it">${icon('file')}<span>Open to print</span></a>`
+        : (doc === 'full' || doc === 'pdf' || doc === 'qc') && priced
+          ? `<button type="button" class="btn primary small" ${dlAttr} data-act="rep-pdf" data-id="${esc(o.id)}"
+               title="${esc(dlTitle)}">${icon('download')}<span>Download</span></button>`
+          : '';
+
+  const printBtn = doc === 'history' ? ''
+    : doc === 'invoice' && lorry
+      ? `<a class="btn ghost small" href="#/report/invoice/${encodeURIComponent(lorry.id)}"
+           title="Open the invoice on its own page">${icon('file')}<span>Print</span></a>`
+      : doc === 'lorry' && lorry
+        ? `<a class="btn ghost small" href="#/kit/${encodeURIComponent(o.id)}/${encodeURIComponent(lorry.id)}"
+             title="Open the lorry note on its own page">${icon('file')}<span>Print</span></a>`
+        : (doc === 'full' || doc === 'pdf' || doc === 'qc')
+          ? `<a class="btn ghost small" href="#/report/order/${encodeURIComponent(o.id)}/sheet"
+               title="Open the sheet on its own page - print or save from there">${icon('file')}<span>Print</span></a>`
+          : '';
+
+  // Edit and Save are always on the bar, in one place, beside Download: the
+  // pencil was hidden behind a power nobody could see, which is the same as not
+  // having it.
+  // A blank page and a log have nothing to edit: the pencil would open a
+  // different document's fields while the pane says there is no document.
+  const editTarget = doc === 'full' || doc === 'pdf' || doc === 'qc' || (doc === 'invoice' && !!lorry);
+  const editBtns = canEdit && editTarget
+    ? editing
+      ? `<button type="button" class="btn primary small" data-act="doc-edit-save"
+            title="Keep this edit on the document itself">${icon('check')}<span>Save</span></button>
+         <button type="button" class="btn ghost small" data-act="doc-edit-cancel"
+            title="Leave it as it was">${icon('chevron')}<span>Cancel</span></button>`
+      : `<button type="button" class="btn ghost small" data-act="doc-edit"
+            title="Edit any line on this document">${icon('pencil')}<span>Edit</span></button>`
+    : '';
 
   return `<div class="rep-docs-page">
     <div class="rep-docs-top no-print">
@@ -9177,31 +9274,25 @@ function viewReportOrderDocs(id) {
     go: doc === 'full' ? 'Active Preview' : 'Preview', act: pick('full'), title: pickTitle,
     ready: fullState.ready, note: fullState.note,
   })}
-          ${priced ? act({
+          ${act({
     on: doc === 'pdf', icon: 'download', head: 'Download Customer PDF', badge: 'PDF File',
     sub: 'Client-ready PDF with the ARS lockup - the same sheet, ready to mail.',
     go: doc === 'pdf' ? 'Active Preview' : 'Preview', act: pick('pdf'), title: pickTitle,
     ready: pdfState.ready, note: pdfState.note,
-  }) : ''}
-          ${lorry ? act({
-    on: doc === 'invoice', icon: 'file', head: 'Generate Invoice', badge: 'Billing',
-    sub: `GST tax invoice for one lorry load, worked out from the rate on the order.${lorry.invoice ? '' : ' This load has no number yet, so it prints as a challan.'}`,
-    go: doc === 'invoice' ? 'Active Preview' : 'Preview', act: pick('invoice', lorry.id), title: pickTitle,
-    ready: invState.ready, note: invState.note,
-  }) : act({
-    icon: 'file', head: 'Generate Invoice', badge: 'Billing',
-    sub: 'An invoice is about one lorry load, and no lorry has gone out on this order yet.',
-    go: 'Add a dispatch', act: `data-act="open-order" data-id="${esc(o.id)}"`,
   })}
-          ${lorry ? act({
-    on: doc === 'lorry', icon: 'truck', head: 'Dispatch and Lorry Note', badge: lorries,
+          ${act({
+    on: doc === 'invoice', icon: 'file', head: 'Generate Invoice', badge: 'Billing',
+    sub: lorry
+      ? `GST tax invoice for one lorry load, worked out from the rate on the order.${lorry.invoice ? '' : ' This load has no number yet, so it prints as a challan.'}`
+      : 'An invoice is drawn from one lorry load - it opens blank until a lorry goes out.',
+    go: doc === 'invoice' ? 'Active Preview' : 'Preview', act: pick('invoice', lorry ? lorry.id : ''), title: pickTitle,
+    ready: invState.ready, note: invState.note,
+  })}
+          ${act({
+    on: doc === 'lorry', icon: 'truck', head: 'Dispatch and Lorry Note', badge: lorry ? lorries : '0 Lorry',
     sub: 'Delivery challan, vehicle number slip and gate pass for the driver.',
-    go: doc === 'lorry' ? 'Active Preview' : 'Preview', act: pick('lorry', lorry.id), title: pickTitle,
+    go: doc === 'lorry' ? 'Active Preview' : 'Preview', act: pick('lorry', lorry ? lorry.id : ''), title: pickTitle,
     ready: lorryState.ready, note: lorryState.note,
-  }) : act({
-    icon: 'truck', head: 'Dispatch and Lorry Note', badge: '0 Lorry',
-    sub: 'Delivery challan, vehicle number slip and gate pass - made when a lorry is loaded.',
-    go: 'Manage Dispatch', act: `data-act="open-order" data-id="${esc(o.id)}"`,
   })}
           ${lorryChips}
           ${act({
@@ -9212,12 +9303,12 @@ function viewReportOrderDocs(id) {
     go: doc === 'qc' ? 'Active Preview' : 'Preview', act: pick('qc'), title: pickTitle,
     ready: qcState.ready, note: qcState.note,
   })}
-          ${canSeeActivity() ? act({
-    icon: 'clock', head: 'Paper Trail and History', badge: 'Audit Log',
+          ${act({
+    on: doc === 'history', icon: 'clock', head: 'Paper Trail and History', badge: 'Audit Log',
     sub: 'Timestamped log of every stage move and every document sent.',
-    go: 'View Audit Trail', act: `data-act="rep-history" data-id="${esc(o.id)}"`,
-    title: 'The log is not paper - it opens the audit trail, narrowed to this order',
-  }) : ''}
+    go: doc === 'history' ? 'Active Preview' : 'Preview', act: pick('history'), title: pickTitle,
+    ready: historyState.ready, note: historyState.note,
+  })}
         </div>
       </div>
 
@@ -9226,26 +9317,23 @@ function viewReportOrderDocs(id) {
           <div>
             <p class="h-eyebrow">${esc(eyebrow)}</p>
             <h3>${esc(title)}</h3>
-          </div>
-          <div class="prev-acts">
-            ${state.ready
+            ${doc === 'history' ? ''
+      : state.ready
         ? `<span class="prev-state ok">${icon('check')}Ready for download</span>`
         : `<span class="prev-state wait">${esc(state.note)}</span>`}
+          </div>
+          <div class="prev-acts">
             ${dl}
-            ${canEdit && doc !== 'lorry' ? (editing
-        ? `<button type="button" class="btn primary small" data-act="doc-edit-save"
-              title="Save this edit to the document itself">${icon('check')}<span>Save</span></button>
-           <button type="button" class="btn ghost small" data-act="doc-edit-cancel"
-              title="Leave it as it was">${icon('chevron')}<span>Cancel</span></button>`
-        : `<button type="button" class="btn ghost small" data-act="doc-edit"
-              title="Edit any line on this document">${icon('pencil')}<span>Edit</span></button>`) : ''}
+            ${editBtns}
             ${printBtn}
-            ${canEdit && doc !== 'lorry' ? `<button type="button" class="btn ghost small" data-act="doc-send"
+            ${cap('send') && editTarget
+      ? `<button type="button" class="btn ghost small" data-act="doc-send"
               title="Mail this document to somebody">${icon('send')}<span>Share</span></button>` : ''}
           </div>
         </div>
         <div class="prev-body${doc === 'lorry' ? ' kit' : ''}" id="repPreview">${body}</div>
         <p class="prev-foot">${esc(footNote)}</p>
+        ${goTo}
       </div>
     </div>
     ${editing ? docDrawer(editKind, editId, []) : ''}
@@ -11660,6 +11748,19 @@ const ACTIONS = {
 };
 
 /* ── event wiring ──────────────────────────────────────────── */
+/** Clicking anywhere on the preview opens the editor on that document: every
+ *  line the paper has is a field, and the pane says so in its foot. */
+document.addEventListener('click', (ev) => {
+  const body = ev.target && ev.target.closest ? ev.target.closest('#repPreview') : null;
+  if (!body) return;
+  if (ev.target.closest('[data-act]')) return; // a line that is already a field
+  if (!S.report || S.report.kind !== 'order') return;
+  const doc = currentDoc();
+  if (!doc) return;
+  S.docEdit = { kind: doc.kind, id: doc.id };
+  render();
+});
+
 /* Rows are divs (a button cannot hold the buttons beside it), so give them the
  * one thing a button gives for free: Enter and Space. */
 document.addEventListener('keydown', (ev) => {
