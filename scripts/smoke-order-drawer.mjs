@@ -120,6 +120,14 @@ console.log('\nthe drawer is one shape, repeated');
   ok(!foot.querySelector('[data-act="close-drawer"]'),
     'and no third button in the footer that only repeats the × in the header');
   ok(!!foot.querySelector('.btn.danger'), 'delete is the red one, so it is not pressed by muscle memory');
+  // Report opened the A4 sheet, but as a ghost it drew no border at all: between
+  // an orange button and a red one it read as a stray word rather than a control.
+  const reportLink = foot.querySelector('a[href^="#/report/order/"]');
+  ok(!!reportLink && reportLink.classList.contains('btn') && !reportLink.classList.contains('ghost'),
+    'Report is a real outlined button beside them, not a floating word',
+    reportLink ? reportLink.className : 'missing');
+  ok(!!reportLink && /Report/.test(reportLink.textContent) && !!reportLink.querySelector('svg'),
+    'with its icon and its name');
   ok((foot.textContent.match(/delete/i) || []).length === 1, 'and says it once');
 
   // Tag chips

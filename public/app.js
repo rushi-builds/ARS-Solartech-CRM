@@ -3374,7 +3374,7 @@ function openDrawer(id, silent) {
     ${o.remarks ? `<div class="card tight" style="margin-top:14px"><div class="k" style="font-size:10.5px;text-transform:uppercase;letter-spacing:.9px;color:var(--dim);font-weight:700">Remarks</div><p style="margin-top:6px;font-size:13px;color:#c9d2e4;line-height:1.55">${esc(o.remarks)}</p></div>` : ''}
 
     <div class="drawer-foot">
-      <a class="btn ghost" href="#/report/order/${encodeURIComponent(o.id)}"
+      <a class="btn" href="#/report/order/${encodeURIComponent(o.id)}"
         title="Everything about this order on one A4 sheet">${icon('file')}<span>Report</span></a>
       ${cap('order') ? `<button class="btn primary" data-act="edit-order" data-id="${esc(o.id)}">${icon('pencil')}<span>Edit order</span></button>` : ''}
       ${cap('delete') ? `<button class="btn danger" data-act="delete-order" data-id="${esc(o.id)}">Delete order</button>` : ''}
