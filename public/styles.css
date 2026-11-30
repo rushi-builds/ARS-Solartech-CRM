@@ -3119,6 +3119,17 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 .rep-remarks b { display: block; font-size: 8.5px; letter-spacing: .09em; text-transform: uppercase; color: #6b7280; margin-bottom: 2px; }
 .rep-note { margin: 0; font-size: 10.5px; color: #6b7280; font-style: italic; }
 
+/* The four figures on a statement of account — ordered, invoiced, still to
+   invoice — are the reason anyone opens that sheet, so they sit above the table
+   rather than being hunted for in a footnote. */
+.rep-sum { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin: 0 0 12px;
+  background: #e7e9ee; border: 1px solid #e7e9ee; border-radius: 6px; overflow: hidden; }
+.rep-sum > div { background: #ffffff; padding: 9px 12px; }
+.rep-sum span { display: block; font-size: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: .09em; color: #7a8290; }
+.rep-sum b { display: block; margin-top: 2px; font-size: 14.5px; font-weight: 750; letter-spacing: -.2px; }
+.rep-table tfoot td { border-top: 1px solid #d7dbe2; background: #f7f8fa; }
+@media (max-width: 760px) { .rep-sum { grid-template-columns: repeat(2, 1fr); } }
+
 .rep-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 22px; padding-top: 8px; border-top: 1px solid #d7dbe2; font-size: 9px; color: #7a8290; }
 .rep-foot-doc { font-family: var(--mono); font-size: 8.5px; letter-spacing: .02em; color: #4b5563; }
 

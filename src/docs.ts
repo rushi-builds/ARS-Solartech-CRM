@@ -22,7 +22,7 @@
  */
 import { getSettings, listDispatchesByIds, type DispatchRow } from './db';
 import { amountInWords, gstOf, inr, invoiceMath, num, rateOf, round2, splitTax } from './money';
-import { renderPdf, type FontBytes, type InvoiceModel, type OrderModel } from './docpdf';
+import { renderPdf, type FontBytes, type InvoiceModel, type OrderModel, type StatementModel } from './docpdf';
 
 /* ── the fields a document may edit ─────────────────────────
  * A whitelist, not a blacklist: the sheet is a legal document, so the set of
@@ -327,6 +327,113 @@ export async function customerByName(db: D1Database, name: string | null | undef
     .first<any>()) || null;
 }
 
+/**
+ * One customer's statement of account: every invoice raised against them, in
+ * date order, with the four figures an accounts desk reconciles against.
+ *
+ * Orders carry the customer as a *name*, not an id, so the match is the same
+ * trimmed, case-folded comparison the customer master already uses when it looks
+ * for names from the order book. An invoice that carries no quantity or no price
+ * still appears — a document that exists must be on the statement even if its
+ * numbers are missing, otherwise the totals quietly disagree with the invoices.
+ */
+export async function buildStatement(db: D1Database, customerId: string): Promise<BuiltStatement | null> {
+  const customer = (await db.prepare('SELECT * FROM customers WHERE id = ?').bind(customerId).first<any>()) || null;
+  if (!customer) return null;
+  const settings = await getSettings(db);
+  const company: any = settings.company || {};
+  const name = String(customer.name || '').trim();
+
+  const orders = ((await db
+    .prepare('SELECT * FROM orders WHERE TRIM(LOWER(customer)) = TRIM(LOWER(?)) ORDER BY COALESCE(conf_date, created_at), id')
+    .bind(name)
+    .all()).results || []) as any[];
+  const byId: Record<string, any> = {};
+  for (const o of orders) byId[o.id] = o;
+
+  const ids = orders.map((o) => o.id);
+  let dispatches: any[] = [];
+  if (ids.length) {
+    dispatches = ((await db
+      .prepare(`SELECT * FROM dispatches WHERE order_id IN (${ids.map(() => '?').join(', ')})`)
+      .bind(...ids)
+      .all()).results || []) as any[];
+  }
+  dispatches.sort((a, b) => String(a.adate || a.pdate || a.created_at || '')
+    .localeCompare(String(b.adate || b.pdate || b.created_at || '')));
+
+  const rows = dispatches.map((d) => {
+    const order = byId[d.order_id] || {};
+    const math = invoiceMath(d.qty, order, company.state, customer.state);
+    return {
+      no: String(d.invoice || `— (${d.id})`),
+      date: dayText(d.adate || d.pdate),
+      order: String(d.order_id || ''),
+      project: String(order.project || ''),
+      qty: math.qty,
+      rate: math.rate,
+      basic: math.basic,
+      tax: math.tax,
+      total: math.total,
+    };
+  });
+
+  // Ordered value is the whole order book for this name; invoiced is the lorries
+  // that have gone out. The difference is what is still to be raised — not an
+  // outstanding balance, which would need a payment register this app does not
+  // keep, and inventing one would be the worst kind of wrong number on paper.
+  let ordered = 0;
+  let orderedPriced = false;
+  let mt = 0;
+  for (const o of orders) {
+    const q = Number(o.mt) || 0;
+    mt += q;
+    const rate = rateOf(o);
+    if (rate !== null) { ordered += round2(q * rate); orderedPriced = true; }
+  }
+  const invoiced = rows.reduce((s, r) => s + (Number(r.basic) || 0), 0);
+  const idLabel = String(customer.gstin || customer.id || '').slice(0, 24);
+  const model: StatementModel = {
+    kind: 'statement',
+    title: 'STATEMENT OF ACCOUNT',
+    docNo: `STMT/${String(customer.id || '').replace(/[^A-Za-z0-9-]/g, '').slice(-10) || 'CUSTOMER'}`,
+    date: dayText(new Date().toISOString().slice(0, 10)),
+    firm: firmBlock(company),
+    buyer: buyerBlock(customer, name),
+    rows,
+    summary: [
+      ['Orders', `${orders.length} · ${num(mt, 2)} MT`],
+      ['Ordered value', orderedPriced ? inr(ordered) : 'not priced'],
+      ['Invoiced', rows.length ? inr(invoiced) : '—'],
+      ['Still to invoice', orderedPriced ? inr(round2(ordered - invoiced)) : '—'],
+    ],
+    note: rows.length
+      ? 'Values are before GST. Tax is shown as charged on each invoice.'
+      : 'No lorry has gone out against these orders yet, so nothing has been invoiced.',
+    terms: String(company.terms || ''),
+    stamp: stampText(),
+  };
+  return {
+    id: String(customer.id),
+    docNo: model.docNo,
+    label: `statement for ${name || customer.id}`,
+    filename: `statement-${name.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'customer'}-${new Date().toISOString().slice(0, 10)}.pdf`,
+    model,
+    customerId: String(customer.id),
+    idLabel,
+  };
+}
+
+export type BuiltStatement = {
+  id: string;
+  docNo: string;
+  label: string;
+  filename: string;
+  model: StatementModel;
+  customerId: string;
+  idLabel: string;
+};
+
 export type BuiltDoc = {
   kind: 'invoice' | 'challan' | 'order';
   id: string;
@@ -603,6 +710,26 @@ export async function renderDoc(
     footer: `${built.docNo} · Generated by ARS CRM · ${stampText()}`,
   });
   return { bytes, filename: built.filename, docNo: built.docNo, orderId: built.orderId };
+}
+
+/**
+ * The statement as a PDF, for the same people who may open an invoice: it is
+ * priced paper, so it sits behind `order`/`send` rather than being readable by
+ * every signed-in account.
+ */
+export async function renderStatement(
+  env: { DB: D1Database; ASSETS: { fetch(r: Request): Promise<Response> }; APP_ORIGIN?: string },
+  customerId: string,
+): Promise<{ bytes: Uint8Array; filename: string; docNo: string; customerId: string } | null> {
+  const built = await buildStatement(env.DB, customerId);
+  if (!built) return null;
+  const [fonts, logo] = await Promise.all([loadFonts(env.ASSETS), loadLogo(env.ASSETS)]);
+  const bytes = await renderPdf(built.model, {
+    fonts,
+    logo,
+    footer: `${built.docNo} · Generated by ARS CRM · ${stampText()}`,
+  });
+  return { bytes, filename: built.filename, docNo: built.docNo, customerId: built.customerId };
 }
 
 /* ── mailing ───────────────────────────────────────────────── */
