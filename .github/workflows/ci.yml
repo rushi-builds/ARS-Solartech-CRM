@@ -44,6 +44,13 @@ jobs:
       # a document number, one section per page, and totals that add up.
       - name: Smoke-test the reports
         run: npm run smoke:reports
+      # The audit trail has to be complete and it has to be current: a note
+      # deletion that never reached the log, and a log that cached itself for the
+      # whole session, both shipped. This checks one row per mutation, that every
+      # row reads as a sentence, that the revision moves, that a delta carries the
+      # new events, and that the page reads itself again when it is opened.
+      - name: Smoke-test the audit trail
+        run: npm run smoke:activity
       # When the briefing lands, and what it says to somebody the app has no
       # department for: a 09:00 setting must arrive at 09:00 in Kolkata (the
       # hourly UTC grid put it at 09:30), and a user with no department must get
