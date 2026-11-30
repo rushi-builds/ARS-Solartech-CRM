@@ -1,0 +1,94 @@
+name: Deploy
+
+# Merging to master is the deploy. The runbook in DEPLOY.md is the same three
+# commands this runs, in the same order, and then the three checks it asks a
+# person to run by hand - so "merged" and "live" are one step, not two.
+#
+# It needs one repository secret, CLOUDFLARE_API_TOKEN (Workers Scripts: Edit,
+# D1: Edit, and the account this Worker belongs to). Without it the job still
+# runs green and says so in the summary, because a missing credential is the
+# owner's decision to make, not a red cross on a code change.
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-master
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # The Worker is bundled by esbuild: this is the artifact wrangler ships.
+      - run: npm run build
+
+      - name: Is there a Cloudflare token?
+        id: token
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then
+            echo "have=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "have=no" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Deploy skipped::CLOUDFLARE_API_TOKEN is not set on this repository. Add it in Settings -> Secrets and variables -> Actions (Workers Scripts: Edit, D1: Edit) and the next merge to master deploys on its own."
+          fi
+
+      - name: Deploy to Cloudflare
+        if: steps.token.outputs.have == 'yes'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: npx wrangler deploy
+        # The account id, the D1 database and the Durable Object migration all
+        # live in wrangler.jsonc; wrangler applies the migration itself.
+
+      - name: Is the deployment the thing that is running?
+        if: steps.token.outputs.have == 'yes'
+        env:
+          HOST: https://ars-solartech-crm.ktmenergyexperts.workers.dev
+        run: |
+          set -u
+          sleep 10
+          echo "health:"
+          curl -fsS "$HOST/healthz" | tee /tmp/healthz
+          grep -q '"ok":true' /tmp/healthz
+          echo "headers on the page:"
+          curl -fsSI "$HOST/" | tee /tmp/head
+          grep -qi '^x-robots-tag: noindex' /tmp/head
+          echo "socket refuses a stranger:"
+          curl -fsS "$HOST/live" | tee /tmp/live
+          grep -q 'signin_required' /tmp/live
+          # The fingerprint in the page must be the one this build wrote. Assets
+          # can trail a deploy by a few seconds, so give them a minute.
+          ok=0
+          for i in 1 2 3 4 5; do
+            if npm run --silent verify:deploy -- "$HOST"; then ok=1; break; fi
+            sleep 15
+          done
+          [ "$ok" = 1 ]
+
+      - name: What was deployed
+        if: steps.token.outputs.have == 'yes'
+        env:
+          HOST: https://ars-solartech-crm.ktmenergyexperts.workers.dev
+        run: |
+          {
+            echo "### Live"
+            echo
+            echo "- \`$HOST\` - build $(git rev-parse --short HEAD)"
+            echo "- healthz: \`$(cat /tmp/healthz)\`"
+            echo "- fingerprint matches this build: yes"
+          } >> "$GITHUB_STEP_SUMMARY"
