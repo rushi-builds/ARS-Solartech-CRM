@@ -194,7 +194,7 @@ console.log('the drop box says what it takes, and shows the ring while it reads'
   const box = window.importBoxHtml('t1');
   ok(/accept="\.xlsx,\.xlsm,\.xls,\.csv,\.tsv,\.txt,\.docx,\.doc,\.pdf"/.test(box),
     'the file picker accepts every format the reader knows');
-  ok(/id="t1Ring"/.test(box) && /class="imp-ring"/.test(box), 'there is a spinning ring in the box');
+  ok(/class="imp-ring"/.test(box), 'there is a spinning ring, in the panel that reads the file');
   ok(/id="t1Step"/.test(box) && /id="t1Done"/.test(box), 'a step line and a preview area follow it');
   ok(/Excel \.xlsx, Word \.docx, PDF, CSV/.test(box), 'the box spells out the formats instead of naming one');
   ok(/@keyframes imp-spin/.test(css) && /animation: imp-spin/.test(css), 'the ring actually turns');
@@ -288,9 +288,9 @@ async function ocPdf() {
   put('# Description', 30, 580);
   put('HSM/SAC', 250, 580);
   put('Quantity', 330, 580);
-  put('1 Rooftop structure 500 kWp', 40, 564);
+  put('1 Rooftop structure', 40, 564);
   put('9954', 250, 564);
-  put('12.5', 330, 564);
+  put('500 kWp', 330, 564);
   return Buffer.from(await doc.save());
 }
 
@@ -321,7 +321,43 @@ console.log('\nan OC is read for what it says, and the rest is asked for');
   ok(notOrder.customer === '', 'a TDS certificate offers no customer at all, because it is not an order', notOrder.customer);
 }
 
-console.log('\nthe dialog asks for what the file left out, and Skip is allowed');
+console.log('\nan OC is added up from its line items, not guessed');
+{
+  const grid = [
+    ['Order Confirmation | OC /26-27/221 | 2026-11-17'],
+    ['Name and Address of Buyer', '', 'Supplier'],
+    ['Bramhashakti Solar EPC', '', 'EVSTRUCT'],
+    ['& Power Solutions', '', 'LIMITED'],
+    ['GSTIN:27BXGPG9246Q1ZO'],
+    ['OC Date', '17/11/2026'],
+    ['Delivery / Dispatch', '30/11/2026'],
+    ['# Description', 'HSN/SAC', 'Quantity', 'Rate'],
+    ['1 Solar Modules Mounting', '730890', '30.00KW', '\u20b96,800.00'],
+    ['2 Solar Modules Mounting', '730890', '10.00KW', '\u20b97,000.00'],
+    ['3 Solar Modules Mounting', '730890', '4.80KW', '\u20b97,000.00'],
+  ];
+  const doc = window.extractDocumentOrder(grid, 'Order Confirmation_OC_26-27_221.pdf');
+  ok(doc.lines.length === 3, 'three line items found', String(doc.lines.length));
+  ok(doc.order.kwp === 44.8, 'and their quantities add up to 44.8 kWp', String(doc.order.kwp));
+  ok(doc.order.project === 'Solar Modules Mounting', 'the item name becomes the project', doc.order.project);
+  ok(doc.order.customer === 'Bramhashakti Solar EPC & Power Solutions', 'the buyer block is the customer');
+  ok(doc.order.po_date === '2026-11-17' && doc.order.due_date === '2026-11-30', 'both dates come from the document');
+  ok(doc.order.mt === null, 'MT stays empty, because this OC has no material weight');
+  ok(window.askWhich([doc.order]).length === 0, 'so nothing at all is asked');
+
+  const kg = window.extractDocumentOrder([
+    ['Name and Address of Buyer', 'Supplier'],
+    ['JRP Enterprises', 'EVSTRUCT'],
+    ['Delivery / Dispatch', '26/11/2026'],
+    ['# Description', 'HSN/SAC', 'Quantity', 'Rate'],
+    ['1 Solar Modules Mounting', '730890', '3,400.00Kg', '\u20b9128.00'],
+  ], 'JRP ENTERPRISES.pdf');
+  ok(kg.order.mt === 3.4, 'a materials OC in Kg becomes 3.4 MT', String(kg.order.mt));
+  ok(kg.order.kwp === null, 'and has no kWp, because a weight is not a capacity');
+  ok(window.askWhich([kg.order]).join(',') === 'po_date', 'the only thing asked for is the missing PO date');
+}
+
+console.log('\nthe dialog reads the OC and asks only for what is really missing');
 {
   window.importModal();
   const bytes = await ocPdf();
@@ -333,38 +369,43 @@ console.log('\nthe dialog asks for what the file left out, and Skip is allowed')
   };
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   input.dispatchEvent(new window.Event('change'));
-  await new Promise((r) => setTimeout(r, 700));
+  await new Promise((r) => setTimeout(r, 1200));
 
   const done = window.document.querySelector('#ordImpDone');
-  ok(/not an order table/i.test(done.innerHTML), 'an OC is not pretended to be a table');
-  ok(/class="imp-ask"/.test(done.innerHTML), 'the dialog asks for the missing fields instead');
-  const ask = (name) => window.document.querySelector(`[name="ask_${name}"]`);
-  ok(!!ask('customer') && !!ask('kwp') && !!ask('po_date'), 'customer, kWp and dates are all askable');
-  ok(ask('customer').value === 'Bramhashakti Solar EPC & Power Solutions', 'the buyer name is pre-filled', ask('customer').value);
-  ok(ask('po_date').value === '2026-11-17', 'and so is the OC date', ask('po_date').value);
-  ok(ask('kwp').value === '500', 'kWp arrives from the item line', ask('kwp').value);
-  ok(/leave empty to skip/i.test(ask('mt').getAttribute('placeholder') || '')
-    || /leave empty/i.test(done.innerHTML), 'the box says an empty field is a skip');
+  ok(/1 order ready/.test(done.innerHTML), 'one order comes out of the OC', (done.innerHTML.match(/\d+ orders? ready/) || [''])[0]);
+  ok(/Bramhashakti Solar EPC (&amp;|&) Power Solutions/.test(done.innerHTML), 'with the customer the document names');
+  ok(/>500</.test(done.innerHTML), 'and the kWp it states');
+  ok(/line item/.test(done.innerHTML), 'the line items it added up are mentioned', (done.innerHTML.match(/\d+ line items?[^.]*/) || [''])[0]);
+  const asks = [...window.document.querySelectorAll('[name^="ask_"]')];
+  ok(asks.length === 0, 'nothing is asked, because nothing is missing', asks.map((a) => a.name).join(','));
+  const panel = window.document.querySelector('#ordImpScan');
+  ok(!!panel && panel.hidden, 'and the scan panel has gone, leaving the rows');
 
-  // Skip everything that is not known: only the customer is typed by hand.
-  const form = window.document.querySelector('#modalForm');
   const posted = [];
   window.fetch = async (url, init) => {
     posted.push({ url: String(url), body: init && init.body });
     return { ok: true, status: 200, json: async () => ({ ok: true, created: 1, skipped: [], snapshot: null }) };
   };
-  form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await new Promise((r) => setTimeout(r, 400));
   const call = posted.find((p) => p.url.includes('/api/import'));
-  ok(!!call, 'pressing Import with the asked values makes one order');
+  ok(!!call, 'Import goes straight through, with no form to fill in');
   const body = JSON.parse(call.body);
-  ok(body.rows.length === 1, 'one order, made from the answers', String(body.rows.length));
-  ok(body.rows[0].customer === 'Bramhashakti Solar EPC & Power Solutions', 'with the customer from the document');
-  ok(body.rows[0].mt === null, 'and MT left empty, because it was skipped', String(body.rows[0].mt));
-  ok(body.rows[0].priority === 'Medium', 'the fields nobody was asked about take their defaults');
+  ok(body.rows.length === 1 && body.rows[0].kwp === 500, 'carrying the kWp read from the document', String(body.rows[0].kwp));
+  ok(body.rows[0].customer === 'Bramhashakti Solar EPC & Power Solutions', 'and the customer it read');
+  ok(body.rows[0].priority === 'Medium', 'and the defaults the book expects');
 }
 
-console.log('\na table missing a whole column gets one answer for every row');
+console.log('\nthe reading panel shows what it is doing');
+{
+  const box = window.importBoxHtml('scan1');
+  ok(/id="scan1Scan"/.test(box) && /class="imp-bar"/.test(box), 'the scan panel has a progress bar');
+  ok(/id="scan1ScanFile"/.test(box), 'and names the file being read');
+  ok(/@keyframes imp-spin/.test(css) && /\.imp-bar i \{[^}]*transition: width/s.test(css), 'the ring turns and the bar fills smoothly');
+  ok(/\.imp-scan \{[^}]*animation: imp-in/s.test(css), 'the panel appears rather than snapping in');
+}
+
+console.log('\na table with a size is imported without being asked anything');
 {
   const csvRows = 'Customer,Project,kWp,PO Date\nSunrise Solar,Rooftop 500,500,01-11-2026\nKirti Infra,Ground mount,250,02-11-2026\n';
   window.importModal();
@@ -377,14 +418,12 @@ console.log('\na table missing a whole column gets one answer for every row');
   };
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   input.dispatchEvent(new window.Event('change'));
-  await new Promise((r) => setTimeout(r, 400));
+  await new Promise((r) => setTimeout(r, 900));
   const done = window.document.querySelector('#ordImpDone');
   ok(/2 orders ready/.test(done.innerHTML), 'the table is read as usual');
-  ok(/Some columns are empty/.test(done.innerHTML), 'and the empty column is named as such');
-  ok(!!window.document.querySelector('[name="ask_mt"]'), 'MT is asked for, because no row has one');
-  ok(!window.document.querySelector('[name="ask_kwp"]'), 'kWp is not asked for, because every row has one');
+  const asks = [...window.document.querySelectorAll('[name^="ask_"]')].map((a) => a.name).sort();
+  ok(asks.join(',') === 'ask_due_date', 'only the due date is asked for: the sheet has no delivery date', asks.join(','));
 
-  window.document.querySelector('[name="ask_mt"]').value = '12.5';
   const posted = [];
   window.fetch = async (url, init) => {
     posted.push({ url: String(url), body: init && init.body });
@@ -393,8 +432,39 @@ console.log('\na table missing a whole column gets one answer for every row');
   window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await new Promise((r) => setTimeout(r, 400));
   const body = JSON.parse(posted.find((p) => p.url.includes('/api/import')).body);
-  ok(body.rows.length === 2 && body.rows.every((r) => r.mt === 12.5), 'one MT answer filled both rows');
-  ok(body.rows.every((r) => r.kwp), 'and the kWp each row had is untouched');
+  ok(body.rows.length === 2, 'both rows are imported', String(body.rows.length));
+  ok(body.rows.every((r) => r.mt === null), 'with MT empty, because the sheet has no MT and none was invented');
+}
+
+console.log('\na table that is really missing something asks only for that');
+{
+  const csvRows = 'Customer,kWp\nSunrise Solar,500\nKirti Infra,250\n';
+  window.importModal();
+  const input = window.document.querySelector('#ordImpFile');
+  const bytes = new TextEncoder().encode(csvRows);
+  const file = {
+    name: 'thin.csv',
+    size: bytes.length,
+    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  };
+  Object.defineProperty(input, 'files', { value: [file], configurable: true });
+  input.dispatchEvent(new window.Event('change'));
+  await new Promise((r) => setTimeout(r, 900));
+  const names = [...window.document.querySelectorAll('[name^="ask_"]')].map((i) => i.name).sort();
+  ok(names.join(',') === 'ask_due_date,ask_po_date,ask_project', 'only project and the two dates are asked for', names.join(','));
+  ok(/Some columns are empty/.test(window.document.querySelector('#ordImpDone').innerHTML), 'and the panel says so');
+
+  window.document.querySelector('[name="ask_project"]').value = 'Rooftop 500';
+  const posted = [];
+  window.fetch = async (url, init) => {
+    posted.push({ url: String(url), body: init && init.body });
+    return { ok: true, status: 200, json: async () => ({ ok: true, created: 2, skipped: [], snapshot: null }) };
+  };
+  window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await new Promise((r) => setTimeout(r, 400));
+  const body = JSON.parse(posted.find((p) => p.url.includes('/api/import')).body);
+  ok(body.rows.every((r) => r.project === 'Rooftop 500'), 'the one project answer filled both rows');
+  ok(body.rows.every((r) => r.po_date === null), 'and the dates that were skipped stay empty');
 }
 
 console.log('\nwhat cannot be read says so, in words a clerk can act on');
@@ -484,11 +554,11 @@ console.log('\nthe whole flow in the dialog: drop a file, see it, import it');
   };
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   input.dispatchEvent(new window.Event('change'));
-  await new Promise((r) => setTimeout(r, 500));
+  await new Promise((r) => setTimeout(r, 1200));
   const done = window.document.querySelector('#ordImpDone');
-  const step = window.document.querySelector('#ordImpStep');
   ok(!!done && !done.hidden, 'the dialog shows the preview once the file has been read');
-  ok(step && step.hidden, 'and the reading line has gone away');
+  const scanPanel = window.document.querySelector('#ordImpScan');
+  ok(!!scanPanel && scanPanel.hidden, 'and the reading panel has gone away');
   ok(/2 orders ready/.test(done.innerHTML), 'the preview states the count', (done.innerHTML.match(/\d+ orders? ready/) || [''])[0]);
   ok(/Sunrise Solar Pvt Ltd/.test(done.innerHTML), 'and shows the customers it found');
   ok(/class="imp-chip"/.test(done.innerHTML), 'with a chip per matched column');
@@ -500,7 +570,7 @@ console.log('\nthe whole flow in the dialog: drop a file, see it, import it');
   const dropped = new window.Event('drop', { bubbles: true, cancelable: true });
   dropped.dataTransfer = { files: [file] };
   panel.dispatchEvent(dropped);
-  await new Promise((r) => setTimeout(r, 500));
+  await new Promise((r) => setTimeout(r, 1200));
   ok(dropped.defaultPrevented, 'a drop inside the dialog is taken by the dialog, not the browser');
   ok(/2 orders ready/.test(window.document.querySelector('#ordImpDone').innerHTML),
     'and reading it again gives the same rows');

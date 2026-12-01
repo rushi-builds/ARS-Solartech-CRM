@@ -9130,7 +9130,10 @@ function gridFromRuns(runs) {
   if (!runs.length) return [];
   const lines = [];
   for (const run of runs) {
-    const line = lines.find((l) => Math.abs(l.y - run.y) <= Math.max(1.5, run.size * 0.32));
+    // Two texts two points apart are two lines, not one. At 0.32 of the font
+    // size a line of terms and the line item it sat next to were welded
+    // together glyph by glyph, which read as "2 S o Jularris Md ioc tdiou nle".
+    const line = lines.find((l) => Math.abs(l.y - run.y) <= Math.max(1, run.size * 0.18));
     if (line) line.runs.push(run);
     else lines.push({ y: run.y, runs: [run] });
   }
@@ -9448,13 +9451,19 @@ function dispatchesFromGrid(grid) {
 function importBoxHtml(id) {
   return `
     <div class="imp-box" id="${id}Box" role="button" tabindex="0" aria-label="Choose a file to import">
-      <span class="imp-ring" id="${id}Ring" hidden></span>
       <span class="imp-ico">${icon('upload')}</span>
       <strong>Drop a file here, or click to choose</strong>
       <small>Excel .xlsx, Word .docx, PDF, CSV or plain text - read on your own machine</small>
       <input type="file" id="${id}File" accept="${IMPORT_ACCEPT}" hidden />
     </div>
-    <p class="imp-step" id="${id}Step" hidden></p>
+    <div class="imp-scan" id="${id}Scan" hidden>
+      <div class="imp-scan-top">
+        <span class="imp-ring" aria-hidden="true"></span>
+        <span class="imp-scan-file" id="${id}ScanFile"></span>
+      </div>
+      <span class="imp-bar"><i id="${id}Bar"></i></span>
+      <p class="imp-step" id="${id}Step"></p>
+    </div>
     <div class="imp-done" id="${id}Done" hidden></div>`;
 }
 
@@ -9509,36 +9518,50 @@ function wireImportBox(id, onFile) {
 
 async function readIntoBox(id, file, build) {
   const box = $('#' + id + 'Box');
-  const ring = $('#' + id + 'Ring');
+  const scan = $('#' + id + 'Scan');
+  const ring = scan ? $('.imp-ring', scan) : null;
+  const bar = $('#' + id + 'Bar');
+  const name = $('#' + id + 'ScanFile');
   const step = $('#' + id + 'Step');
   const done = $('#' + id + 'Done');
   if (!step || !done) return null;
-  const say = async (text) => {
+  const started = Date.now();
+  const say = async (text, percent) => {
     step.className = 'imp-step';
     step.textContent = text;
-    step.hidden = false;
+    if (bar) bar.style.width = `${percent}%`;
     await nextFrame();
   };
   box.classList.add('busy');
+  if (scan) scan.hidden = false;
   if (ring) ring.hidden = false;
+  if (name) name.textContent = file.name;
+  if (bar) bar.style.width = '8%';
   done.hidden = true;
   try {
     if (file.size > 25 * 1024 * 1024) throw new ImportError('That file is over 25 MB, which is not a sheet. Send the order sheet itself.');
-    await say(`Reading ${file.name}`);
+    await say('Reading the file', 18);
     const bytes = new Uint8Array(await file.arrayBuffer());
-    await say('Working out what kind of file this is');
+    await say('Working out what kind of file this is', 34);
     const parsed = await readTable(file.name, bytes);
-    await say(`Found ${parsed.grid.length - 1} line(s) - matching the columns this book uses`);
+    await say('Finding the customer, the dates and the line items', 62);
     const built = build(parsed, file);
+    await say('Adding up the numbers and checking them', 88);
+    // A read that finishes in 30ms looks like nothing happened. Give the panel a
+    // moment on screen so the person sees what was read and from where.
+    const elapsed = Date.now() - started;
+    if (elapsed < 650) await new Promise((r) => setTimeout(r, 650 - elapsed));
+    if (bar) bar.style.width = '100%';
     done.innerHTML = built.html;
     done.hidden = false;
-    step.hidden = true;
+    if (scan) scan.hidden = true;
     return built;
   } catch (err) {
     const message = err instanceof ImportError ? err.message : 'That file could not be read. Send it as Excel, PDF, Word or CSV.';
+    if (scan) scan.classList.add('bad');
+    if (bar) bar.style.width = '100%';
     step.className = 'imp-step bad';
     step.innerHTML = `<span class="imp-bad">${esc(message)}</span>`;
-    step.hidden = false;
     if (!(err instanceof ImportError)) console.warn('import read failed', err);
     return null;
   } finally {
@@ -9757,10 +9780,100 @@ function blankOrder(fill) {
   };
 }
 
-/* Which of the asked columns are empty in every row that will be imported. */
-function emptyAcross(rows) {
-  const watch = ['project', 'kwp', 'mt', 'po_date', 'due_date'];
-  return watch.filter((key) => rows.every((r) => r[key] === null || r[key] === undefined || r[key] === ''));
+/* What is genuinely missing from the rows about to be imported.
+ *
+ * The rule is about the book, not the document: every order needs a customer, a
+ * size (kWp for a roof, MT for material) and a date. A size is asked for only
+ * when neither kWp nor MT was found - a 3.4 MT materials OC has no kWp to give,
+ * and asking for one every time is what made this dialog feel like paperwork.
+ */
+function askWhich(rows) {
+  const empty = (key) => rows.every((r) => r[key] === null || r[key] === undefined || r[key] === '');
+  const out = [];
+  if (empty('customer')) out.push('customer');
+  if (empty('project')) out.push('project');
+  if (empty('kwp') && empty('mt')) out.push('kwp', 'mt');
+  if (empty('po_date')) out.push('po_date');
+  if (empty('due_date')) out.push('due_date');
+  return out;
+}
+
+/* ── reading an OC the way a person reads it ─────────────────────
+ * An order confirmation is prose, not a table: a buyer block, an OC number, a
+ * dispatch date, then line items that read "1 Solar Modules Mounting | 730890 |
+ * 30.00KW | 6,800.00". The number that matters is the one with a unit stuck to
+ * it: KW is capacity, Kg and MT are material. So the document is read for those
+ * units, the quantities are added up, and only what is genuinely absent is
+ * ever asked for.
+ */
+
+const QTY_UNITS = 'kwp|kw|mwp|mt|m ?ton|ton|kg|nos?|no\\.';
+const qtyPattern = new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?)\\s*(${QTY_UNITS})\\b`, 'i');
+
+function numberFrom(text) {
+  const clean = String(text || '').replace(/,/g, '');
+  const num = Number(clean);
+  return Number.isFinite(num) ? num : null;
+}
+
+/* Each line item in one pass: quantity, unit, and the words that name it. */
+function itemLines(clean) {
+  const lines = [];
+  for (const row of clean) {
+    const joined = row.filter(Boolean).join(' | ');
+    if (!joined) continue;
+    // A rate of "6,800.00" has no unit, so it cannot be mistaken for a quantity.
+    const hit = qtyPattern.exec(joined);
+    if (!hit) continue;
+    const qty = numberFrom(hit[1]);
+    if (qty === null) continue;
+    const unit = hit[2].toLowerCase().replace(/[. ]/g, '');
+    if (unit.startsWith('no')) continue;             // a count, not a size
+    let desc = '';
+    for (const cell of row) {
+      const text = String(cell || '').trim();
+      if (!text) continue;
+      if (qtyPattern.test(text)) break;              // the quantity ends the name
+      if (text.includes('\u20b9') || !/[A-Za-z]/.test(text)) continue; // money, HSN, tax
+      desc = desc ? `${desc} ${text}` : text;
+    }
+    desc = desc.replace(/^\d+\s*/, '').trim();
+    lines.push({ qty, unit, desc: tidyWords(desc).slice(0, 90) });
+  }
+  return lines;
+}
+
+/* What an OC actually says, with nothing invented: every value either came out
+   of the document or is missing on purpose. */
+function extractDocumentOrder(grid, fileName) {
+  const clean = grid.map((row) => row.map((c) => tidyWords(c)));
+  const guess = suggestOrder(grid, fileName);
+  const lines = itemLines(clean);
+  let kwp = null;
+  let mt = null;
+  for (const line of lines) {
+    if (/^(kwp|kw|mwp)$/.test(line.unit)) kwp = Math.round(((kwp || 0) + line.qty) * 100) / 100;
+    else if (line.unit === 'kg') mt = Math.round(((mt || 0) + line.qty / 1000) * 1000) / 1000;
+    else mt = Math.round(((mt || 0) + line.qty) * 1000) / 1000;
+  }
+  const descriptions = [...new Set(lines.map((l) => l.desc).filter(Boolean))];
+  const project = descriptions.length
+    ? `${descriptions[0]}${descriptions.length > 1 ? ` (+${descriptions.length - 1} more)` : ''}`
+    : guess.project;
+  const order = blankOrder({
+    customer: guess.customer,
+    project,
+    kwp: kwp === null ? undefined : kwp,
+    mt: mt === null ? undefined : mt,
+    po_date: guess.po_date,
+    due_date: guess.due_date,
+  });
+  order.remarks = guess.ref ? `OC ${guess.ref}` : '';
+  const filled = ['customer', 'project', 'kwp', 'mt', 'po_date', 'due_date'].filter((key) => {
+    const value = order[key];
+    return value !== null && value !== undefined && value !== '';
+  });
+  return { order, guess, lines, filled, ref: guess.ref };
 }
 
 function previewHtml({ parsed, rows, mapped, fields, note, problems }) {
@@ -9868,9 +9981,31 @@ function importModal() {
       }
 
       if (!rows.length) {
-        // An order confirmation, an invoice, a letter: read, but not a table.
-        // The person knows what it says, so the dialog asks them, with whatever
-        // the document did give pre-filled and marked as coming from the file.
+        // An order confirmation, an invoice, a letter: not a table, but it does
+        // say what the order is. So it is read as a document - buyer, dates, and
+        // the quantities that carry a unit - and only the gaps are asked about.
+        const doc = extractDocumentOrder(parsed.grid, file.name);
+        if (doc.filled.includes('customer') || doc.filled.length >= 3) {
+          const unitName = (unit) => (/^(kwp|kw|mwp)$/.test(unit) ? 'kWp' : 'MT');
+          const lines = doc.lines.length
+            ? `${doc.lines.length} line item${doc.lines.length === 1 ? '' : 's'}: ${doc.lines.map((l) => `${l.qty} ${unitName(l.unit)}`).join(', ')}`
+            : '';
+          const asks = askWhich([doc.order]);
+          return {
+            rows: [doc.order],
+            document: true,
+            html: previewHtml({
+              parsed,
+              rows: [doc.order],
+              mapped: Object.fromEntries(doc.filled.map((key) => [key, true])),
+              fields,
+              note: [`Read from ${file.name}.`, lines, doc.ref ? `OC ${doc.ref}.` : '', 'Nothing is saved until you press Import.']
+                .filter(Boolean).join(' '),
+              problems: [],
+            }) + askFieldsHtml(doc.guess, asks, 'table'),
+          };
+        }
+        // Nothing at all came out of it: ask for the lot, with Skip allowed.
         return {
           rows: [],
           manual: true,
@@ -9883,7 +10018,7 @@ function importModal() {
       const problems = [];
       if (header.score < 4) problems.push(`Only ${header.score} of the usual columns were named. Check the preview before importing.`);
       if (rows.length > 500) problems.push(`${rows.length} rows found; only 500 can be imported at a time.`);
-      const missing = emptyAcross(rows);
+      const missing = askWhich(rows);
       return {
         rows,
         html: previewHtml({
