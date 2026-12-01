@@ -3282,6 +3282,41 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
   max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .imp-table tr:last-child td { border-bottom: 0; }
+/* The scan panel: file name, a ring that turns, a bar that fills, and one line
+   saying what is happening right now. It is the only honest progress a reader
+   can offer - it really is reading the bytes in this order. */
+.imp-scan {
+  margin-top: 12px; padding: 13px 14px; border-radius: 13px;
+  border: 1px solid var(--line-2); background: var(--surface-2);
+  display: grid; gap: 9px;
+  animation: imp-in .18s ease-out;
+}
+@keyframes imp-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+.imp-scan-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.imp-scan-file {
+  font-size: 12.5px; color: var(--text); font-weight: 600; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.imp-ring {
+  flex: none; width: 17px; height: 17px; border-radius: 50%;
+  border: 2px solid var(--line-2); border-top-color: var(--accent); border-right-color: var(--accent-2);
+  animation: imp-spin .7s linear infinite;
+}
+.imp-bar { display: block; height: 4px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.imp-bar i {
+  display: block; height: 100%; width: 8%; border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: width .35s cubic-bezier(.4, 0, .2, 1);
+}
+.imp-scan .imp-step { margin: 0; font-size: 12px; color: var(--text-2); }
+.imp-scan .imp-step::before { display: none; }
+.imp-scan .imp-step.bad { color: var(--bad-ink); }
+.imp-scan .imp-step.bad::before { display: none; }
+/* A failed read stops turning: a ring that keeps spinning over an error reads
+   as "still working", which would be a lie. */
+.imp-scan.bad .imp-ring { animation: none; border-color: var(--bad); border-top-color: var(--bad); }
+.imp-scan.bad .imp-bar i { background: var(--bad); }
+
 /* The part that asks. It only appears when the file left something out, and
    every field in it may stay empty: an order with no due date is still an
    order, and nobody should be blocked at 9pm by a date they do not have. */
