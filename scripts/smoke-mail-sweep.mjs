@@ -191,8 +191,14 @@ try {
     ok(/Admin <admin@arssolartech\.co\.in>/.test(toAdmin[0]?.from || ''), 'from the admin address, not accounts', toAdmin[0]?.from);
     ok(toAdmin[0]?.replyTo === 'owner@arssolartech.com', 'with the row\'s reply-to', toAdmin[0]?.replyTo);
     ok(toOwner.length === 0, 'the owner, who made the account, is not mailed their own action', String(toOwner.length));
-    ok(!delivered.some((m) => m.to === 'neha@arssolartech.com' && /account/i.test(m.subject)),
-      'and the new account is not mailed about itself');
+    // The new account does get one mail - the welcome, which is the point of
+    // creating an account. What it must not get is event mail about its own
+    // existence: that belongs to the people who run the workspace.
+    const toNewbie = delivered.filter((m) => m.to === 'neha@arssolartech.com');
+    ok(toNewbie.length === 1 && /^Welcome to /.test(toNewbie[0].subject),
+      'and the new account gets its welcome, and nothing else', toNewbie.map((m) => m.subject).join(' | '));
+    ok(!toNewbie.some((m) => /New account created/i.test(m.subject)),
+      'and no event mail about itself');
     ok(run.security === 1, 'the sweep counted one security mail', String(run.security));
   }
 
@@ -222,7 +228,10 @@ try {
     delivered = [];
     await addUser('Quiet One', 'editor', 'Design', 'quiet@arssolartech.com');
     const off = (await post('/api/mail/events/run', {})).json;
-    ok(delivered.length === 0, 'nothing is mailed while the switch is off', String(delivered.length));
+    // The welcome is not event mail and does not answer to adminInstant: it is
+    // how that person signs in at all. Everything the switch governs is off.
+    const eventMail = delivered.filter((m) => !/^Welcome to /.test(m.subject));
+    ok(eventMail.length === 0, 'nothing is mailed while the switch is off', eventMail.map((m) => m.subject).join(' | '));
     ok(off?.security === 0, 'and the sweep says it sent no security mail');
 
     const s3 = (await api('/api/bootstrap', {}, cookie)).json.settings;

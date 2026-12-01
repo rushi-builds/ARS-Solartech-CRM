@@ -286,6 +286,31 @@ to reset it" instead of sending a code that can never arrive. Codes are stored
 hashed, so nobody can read one out of the database, and asking for one never
 reveals whether an address has an account.
 
+**The welcome mail.** Creating an account sends it in the same request: who added
+them, what the CRM is for in four lines, the sign-in email, the role and the
+department, one button into the dashboard, and the line saying it is automatic
+and not to be replied to. It goes out from the **admin address**
+(`admin@arssolartech.co.in` by default) and the **office inbox is copied**
+(`info@arssolartech.co.in` by default) - both are fields in Settings -> Email &
+AI Dispatch, under "Welcome mail".
+
+A brand new account can be handed the password the admin just typed, because that
+is the only moment a password exists in readable form. An account that already
+existed cannot: every password is stored as a one-way hash, so a welcome sent
+later carries a six-digit code to *set* a new password instead. That is not a
+limitation to work around - it is the reason a stolen database does not hand
+anybody a login.
+
+For the accounts that were created before this mail existed, open
+**Settings -> Email & AI Dispatch -> Welcome mail -> Send a welcome to everyone**.
+One mail per person, each with their own role, department and code. Or one person
+at a time from their profile card: **Send welcome**.
+
+Links in every mail (`MAIL_ORIGIN` in `wrangler.jsonc`) point at the custom
+domain, and each one opens the exact screen the mail is about - an order link
+opens that order, after signing in if necessary. A cron has no request to read an
+origin from, which is why the address is written in the config once.
+
 **Verify:**
 
 - Settings → **Send now** → the mail arrives.

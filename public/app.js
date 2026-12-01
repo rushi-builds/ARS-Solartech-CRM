@@ -862,6 +862,8 @@ const LIKE_QUEUE = new Map();
 
 const S = {
   d: null, view: 'dashboard', q: '', status: 'all', rag: 'all', stage: 'all', open: null,
+  // An order a link asked for, opened once the snapshot that holds it arrives.
+  openIntent: null,
   /**
    * Which settings drawers are open.
    *
@@ -1670,6 +1672,14 @@ function wireAuthForms() {
    ══════════════════════════════════════════════════════════════ */
 function render() {
   if (!S.d) return;
+  // A mail's link asked for one order. It is opened here, not in routeFromHash,
+  // because at boot the hash is read before the snapshot exists - and it stays
+  // put if the person was signed out, so signing in lands on the same record.
+  if (S.openIntent) {
+    const id = S.openIntent;
+    S.openIntent = null;
+    if (S.view === 'orders' && S.d.orders.some((o) => o.id === id)) openDrawer(id);
+  }
   // The hash is read before the snapshot arrives (the shell paints first), so a
   // hand-typed #/activity has to be turned away here as well, once we know who
   // is signed in.
@@ -5371,6 +5381,44 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
         </div>
       </details>
 
+      <details class="mail-people" data-drawer="welcome" ${S.doors.welcome ? 'open' : ''}>
+        <summary class="mail-people-head">
+          <span class="summary-chev" aria-hidden="true">${icon('chevron')}</span>
+          <div>
+            <b>Welcome mail</b>
+            <p class="sub-line" style="margin-top:3px">
+              Goes out by itself the moment an account is created: who added them, what the CRM is for in
+              four lines, the credentials to sign in with, their role and department, and one button into
+              the dashboard. The office inbox gets a copy.
+            </p>
+          </div>
+          <span class="pill-time">Admin</span>
+        </summary>
+        <div class="mail-people-body">
+          <label class="mail-feature">
+            <label class="switch small"><input type="checkbox" data-notify="welcomePassword" ${nfy.welcomePassword !== false ? 'checked' : ''} ${kidsDis} />
+              <span class="switch-track"><span class="switch-dot"></span></span></label>
+            <div class="feature-main">
+              <b>Carry the sign-in password</b>
+              <p>Only a brand new account can: the password exists in readable form for that one moment. Every other welcome offers a code to set a new password, because what the database keeps is scrambled.</p>
+            </div>
+            <span class="pill-time${nfy.welcomePassword !== false ? '' : ' is-off'}">${nfy.welcomePassword !== false ? 'Included' : 'Code only'}</span>
+          </label>
+          <div class="inline" style="gap:8px;margin-top:12px;align-items:flex-end">
+            <label style="flex:1;min-width:200px">
+              <span class="hint" style="display:block;margin-bottom:4px">Copy every welcome to</span>
+              <input data-notify="welcomeCc" maxlength="120" value="${esc(nfy.welcomeCc || '')}"
+                     placeholder="info@arssolartech.co.in" ${dis} />
+            </label>
+            <button type="button" class="btn primary small" data-act="welcome-all" ${dis}>Send a welcome to everyone</button>
+          </div>
+          <p class="hint" style="margin:8px 0 0">
+            One mail per person, each with their own role, department and a fresh code - for the accounts
+            created before this mail existed. Passwords cannot be resent by anybody, this screen included.
+          </p>
+        </div>
+      </details>
+
     <div class="mail-foot">
       <div class="inline" style="gap:12px">
         <button type="button" class="link-btn" data-act="mail-logs">View Dispatch Logs →</button>
@@ -5755,6 +5803,9 @@ function mailNotifyFromDom() {
     salesMail: chk('salesMail', true),
     turnMail: chk('turnMail', true),
     aiWording: chk('aiWording', true),
+    // Absent means on, and the copy address is a field, not a constant.
+    welcomePassword: chk('welcomePassword', true),
+    welcomeCc: val('welcomeCc', stored.welcomeCc || 'info@arssolartech.co.in'),
     digestAt: val('digestAt', stored.digestAt || '09:00') || '09:00',
     mailLimit: chosen === 'custom'
       ? Math.max(1, Math.min(50, Number(val('mailLimitCustom')) || 3))
@@ -6490,6 +6541,7 @@ function personCardModal(u) {
       ${personLinks(u)}
       <div class="prof-rows prof2-fields">${rows.join('')}</div>
       ${canManage ? `<div class="prof2-actions">
+        ${u.email && u.active ? `<button type="button" class="btn ghost" data-act="welcome-person" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Send welcome</button>` : ''}
         <button type="button" class="btn ghost" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Reset password</button>
         ${isMe ? '' : `<button type="button" class="btn delete" data-act="delete-person" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Delete this User</button>`}
       </div>` : ''}
@@ -11602,6 +11654,48 @@ const ACTIONS = {
     }
   },
 
+  // A welcome for the whole team, one mail each, in order.
+  'welcome-all': async () => {
+    const people = (S.d.users || []).filter((u) => u.email && u.active);
+    if (!people.length) { toast('Nobody has an email address yet', 'warn'); return; }
+    if (!confirm(`Send a welcome mail to ${people.length} ${people.length === 1 ? 'person' : 'people'}?\n\nEach one gets their own role, their own department and their own code to set a password. Nobody receives anyone else's mail.`)) return;
+    const btn = document.querySelector('[data-act="welcome-all"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+    try {
+      const r = await api('/api/mail/welcome', 'POST', {});
+      const tail = r.failed ? ` · ${r.failed} failed` : '';
+      toast(`Welcome sent: ${r.sent} of ${r.total}${tail}${r.skipped ? ` · ${r.skipped} skipped` : ''}`,
+        r.failed ? 'warn' : 'ok', r.failed ? 'Some inboxes did not get it' : 'Check the Dispatch logs');
+    } catch (e) {
+      toast(e.message || 'Could not send the welcome mails', 'err');
+    } finally {
+      const again = document.querySelector('[data-act="welcome-all"]');
+      if (again) { again.disabled = false; again.textContent = 'Send a welcome to everyone'; }
+    }
+  },
+
+  // One person, a fresh welcome. Only ever the code shape: their old password
+  // is a hash, so there is nothing readable to resend.
+  'welcome-person': async (el) => {
+    const id = el.getAttribute('data-id');
+    const name = el.getAttribute('data-name') || 'this person';
+    if (!id) return;
+    if (!confirm(`Send ${name} a welcome mail?\n\nThey get their role, their department, a button into the dashboard and a code to set a new password.`)) return;
+    el.disabled = true;
+    const label = el.textContent;
+    el.textContent = 'Sending…';
+    try {
+      const r = await api(`/api/users/${encodeURIComponent(id)}/welcome`, 'POST', {});
+      toast(r.status === 'sent' ? `Welcome sent to ${r.to}` : `Not sent: ${r.error || r.status}`,
+        r.status === 'sent' ? 'ok' : 'err');
+    } catch (e) {
+      toast(e.message || 'Could not send the welcome', 'err');
+    } finally {
+      el.disabled = false;
+      el.textContent = label;
+    }
+  },
+
   'mail-logs': async () => {
     try {
       const r = await api('/api/mail/logs?limit=80');
@@ -12744,6 +12838,10 @@ function routeFromHash() {
     : null;
   // #/statement/<customerId> - one customer's statement of account.
   S.statement = h === 'statement' ? { id: decodeURIComponent(segs[1] || '') } : null;
+  // #/orders/<id> - the orders screen with one order open. This is what every
+  // link in a mail points at, so it has to work from a cold page: the hash is
+  // read before the snapshot arrives, and the drawer opens when it does.
+  if (h === 'orders' && segs[1]) S.openIntent = decodeURIComponent(segs[1]);
   const want = VIEWS[h] ? h : 'dashboard';
   if (want === 'activity' && S.d && !canSeeActivity()) {
     S.view = 'dashboard';

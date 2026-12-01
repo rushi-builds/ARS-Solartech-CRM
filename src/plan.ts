@@ -188,6 +188,24 @@ export type NotifySettings = {
   // switched off here still allows urgent mail: a slip on Sunday is still news,
   // a summary on Sunday is noise.
   digestDays: boolean[];
+
+  // ── the welcome mail ──────────────────────────────────────────────
+  /**
+   * Whether the welcome mail carries the password the admin just typed.
+   *
+   * It can only ever do that at the moment an account is created, because that
+   * is the only moment a password exists in readable form: every account stores
+   * a one-way hash. So a welcome sent later offers a code to set a password, and
+   * can never repeat the old one. On by default - a shop creating twelve
+   * accounts in one afternoon is handing out credentials, and a person who never
+   * receives them cannot sign in at all.
+   */
+  welcomePassword: boolean;
+  /**
+   * A second pair of eyes on every welcome: the office inbox gets a copy, so
+   * "I never got the mail" can be answered without a resend.
+   */
+  welcomeCc: string;
 };
 
 /**
@@ -304,6 +322,8 @@ export const DEFAULT_SETTINGS: Settings = {
     // A mail that opens with "nothing on you" is a mail people learn to ignore,
     // so by default only people with something to read are written to.
     digestOnlyWithWork: true,
+    welcomePassword: true,
+    welcomeCc: 'info@arssolartech.co.in',
   },
   // Only the name is known. Everything a tax invoice would need - GSTIN,
   // address, state - starts empty and is filled in under Settings → Documents.
