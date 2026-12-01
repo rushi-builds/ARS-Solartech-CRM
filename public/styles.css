@@ -1328,7 +1328,16 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   border-radius: 11px; letter-spacing: 0;
 }
 .otp input.on { border-color: var(--accent-line, var(--accent)); box-shadow: 0 0 0 3px var(--accent-soft); }
-.auth-passwords { margin-top: 20px; }
+/* The two password fields sit side by side at every width - the dialog is short,
+   and stacking them made it taller than the screen it was opened on. The doubled
+   class beats `.form-grid`'s own 640px rule, which would otherwise stack them. */
+.form-grid.auth-passwords {
+  margin-top: 20px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.auth-passwords .field { min-width: 0; }
+.auth-passwords input { min-width: 0; }
 /* The rule on the left, the verdict on the right. */
 .pw-cap { display: flex; justify-content: space-between; gap: 8px; margin-top: 5px; font-size: 11px; color: var(--text-3); }
 .pw-cap b { font-weight: 650; color: var(--text-3); }
@@ -1347,7 +1356,11 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   .auth-modal { padding: 20px 18px 16px; }
   .otp { gap: 6px; }
   .otp input { height: 48px; font-size: 18px; }
-  .auth-passwords { grid-template-columns: 1fr; }
+  /* Still side by side on a phone: tighter gaps and type, never two rows. */
+  .form-grid.auth-passwords { gap: 9px; }
+  .auth-passwords .field-cap { font-size: 9.5px; letter-spacing: .04em; }
+  .auth-passwords input { font-size: 13px; }
+  .auth-passwords .pw-eye { right: 3px; width: 24px; }
   .auth-head .auth-icon { display: none; }
 }
 

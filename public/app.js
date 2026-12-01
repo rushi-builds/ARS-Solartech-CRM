@@ -111,6 +111,10 @@ function syncThemeColor(theme) {
 }
 function paintTheme() {
   const btn = $('#themeBtn');
+  // The sidebar's name is text now, so there is no logo to swap when the theme
+  // changes: the words take their colour from the palette like everything else.
+  // A picture per theme was tried and removed - two 2 MB assets to keep in step,
+  // and the day the artwork drifted one of them said the wrong thing.
   if (!btn) return;
   const light = currentTheme() === 'light';
   // Only redraw when the glyph is actually wrong. Assigning innerHTML on every

@@ -58,6 +58,15 @@ console.log('the brand is a mark and a name, not a picture of a name');
     tag && tag.textContent.trim());
   ok(!/dashboard-brand\.png/.test(html), 'the baked-wordmark image is gone from the page');
   ok(d.querySelectorAll('.brand img').length === 1, 'no second image is swapped in for the other theme');
+  // A light PNG and a dark PNG were in the tree together for a while, picked by
+  // theme in the painter. Both are gone: one name, one colour source.
+  ok(!/dashboard-brand(-dark)?\.png/.test(html + app + css),
+    'no baked wordmark, light or dark, is referenced anywhere');
+  ok(!/data-(light|dark)-src/.test(html + app), 'the page no longer carries a second src per theme');
+  ok(!/\.brand-mark/.test(app) && !/sidebarLogo/.test(app),
+    'the theme painter has no logo to swap when the theme changes');
+  ok(d.querySelectorAll('.brand-words b, .brand-words small').length === 2,
+    'exactly the two lines of the name, nothing hidden or duplicated');
 
   const gate = d.querySelector('.gate-logo');
   ok(!!gate && gate.getAttribute('src') === 'ars-logo-full.png', 'the sign-in gate still uses the full lockup');
