@@ -2794,25 +2794,228 @@ async function uploadFile(orderId, file, kind) {
   return body;
 }
 
-/**
- * Attach one file - the whole flow, in one call.
+/* ── the checking panel ─────────────────────────────────────────
+ * A file is scanned once, in front of the person who attached it.
  *
- * The row appears at once and counts the seconds the bytes have been uploading
- * for; when the Worker has stored them the row becomes a real file, and the
- * person who can verify it is named in the toast. There is no second form to
- * fill in and no second screen to dismiss: attaching is the action, and the
- * only thing left is the human verify that the next team owns.
+ * This panel existed once and was taken out with the weight-and-grade form that
+ * sat behind it. It is back because the shop asked for it by name, and it is
+ * different in the two ways that made it tiring the first time:
+ *
+ *   · one pass. The old flow showed four lines, then asked for a weight, a grade
+ *     and a drawing number, then ran a second check and showed its report. There
+ *     is nothing to fill in now and nothing is scanned twice: the name, the
+ *     bytes, this order and the row are the whole check, and every one of them
+ *     falls out of the single upload that was going to happen anyway.
+ *   · no invented waiting. A line turns when its work is really finished, so a
+ *     part drawing ticks in a few hundred milliseconds instead of the four
+ *     seconds of staged pauses the old panel padded itself with.
  */
-async function attachFile(orderId, file) {
+const CHECK_ICON = {
+  idle: '<span class="check-dot"></span>',
+  run: '<span class="check-spin"></span>',
+  done: icon('check'),
+  warn: '<span class="check-mark">!</span>',
+  fail: '<span class="check-mark">x</span>',
+};
+const CHECK_RING = 2 * Math.PI * 18;
+/** The panel's Escape key, so a closed panel never leaves one behind. */
+let checkPanelKey = null;
+
+function closeCheckPanel() {
+  if (checkPanelKey) {
+    document.removeEventListener('keydown', checkPanelKey, true);
+    checkPanelKey = null;
+  }
+  closeModal();
+}
+
+function openCheckPanel(opts) {
+  const host = $('#modal');
+  // One panel at a time: a second upload while the first is still being read
+  // closes the old one rather than stacking two dialogs on one element.
+  closeCheckPanel();
+  host.classList.add('open');
+  host.innerHTML = `
+    <div class="modal-backdrop">
+      <div class="modal check-panel" role="dialog" aria-modal="true" aria-label="${esc(opts.title)}">
+        <button type="button" class="check-x" data-check-x aria-label="Close">x</button>
+        <h3>${esc(opts.title)}</h3>
+        <p class="modal-sub">${esc(opts.sub || '')}</p>
+        <div class="check-hero" data-tone="run">
+          <span class="check-ring">
+            <svg viewBox="0 0 44 44" aria-hidden="true">
+              <circle class="ring-bg" cx="22" cy="22" r="18"></circle>
+              <circle class="ring-fg" cx="22" cy="22" r="18"></circle>
+            </svg>
+            <b data-check-pct>0%</b>
+          </span>
+          <span class="check-file"><b>${esc(opts.name || '')}</b><small>${esc(opts.meta || '')}</small></span>
+        </div>
+        <ul class="check-list">
+          ${(opts.steps || []).map((st) => `
+            <li class="check-step" data-step="${esc(st.id)}" data-state="idle">
+              <span class="check-ico">${CHECK_ICON.idle}</span>
+              <div><b>${esc(st.label)}</b><small></small></div>
+            </li>`).join('')}
+        </ul>
+        <div class="check-sum" data-check-sum aria-live="polite" hidden></div>
+        <div class="form-actions" data-check-foot></div>
+      </div>
+    </div>`;
+
+  const pctEl = host.querySelector('[data-check-pct]');
+  const ring = host.querySelector('.ring-fg');
+  const xBtn = host.querySelector('[data-check-x]');
+  const backdrop = host.querySelector('.modal-backdrop');
+  if (xBtn) xBtn.addEventListener('click', () => closeCheckPanel());
+  if (backdrop) backdrop.addEventListener('click', (ev) => { if (ev.target === backdrop) closeCheckPanel(); });
+  // Escape closes it, like every other dialog in the app, and the key is taken
+  // off the document when the panel goes - a listener left behind closes the
+  // *next* dialog from under the person using it.
+  checkPanelKey = (ev) => {
+    if (ev.key !== 'Escape') return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    closeCheckPanel();
+  };
+  document.addEventListener('keydown', checkPanelKey, true);
+  if (xBtn) xBtn.focus();
+  const hero = host.querySelector('.check-hero');
+  const shell = host.querySelector('.check-panel');
+  if (ring) {
+    ring.style.strokeDasharray = String(CHECK_RING);
+    ring.style.strokeDashoffset = String(CHECK_RING);
+  }
+
+  return {
+    step(id, state, detail) {
+      const li = host.querySelector(`[data-step="${id}"]`);
+      if (!li) return;
+      li.dataset.state = state;
+      const ico = li.querySelector('.check-ico');
+      if (ico) ico.innerHTML = CHECK_ICON[state] || CHECK_ICON.idle;
+      const small = li.querySelector('small');
+      if (small && detail !== undefined) small.textContent = detail || '';
+    },
+    pct(n) {
+      const v = Math.max(0, Math.min(100, Math.round(n)));
+      if (pctEl) pctEl.textContent = v + '%';
+      if (ring) ring.style.strokeDashoffset = String(CHECK_RING - (CHECK_RING * v) / 100);
+    },
+    tone(t) {
+      if (hero) hero.dataset.tone = t;
+      if (shell) shell.dataset.tone = t;
+    },
+    summary(html) {
+      const box = host.querySelector('[data-check-sum]');
+      if (!box) return;
+      box.hidden = !html;
+      box.innerHTML = html || '';
+    },
+    foot(html) {
+      const f = host.querySelector('[data-check-foot]');
+      if (f) f.innerHTML = html;
+      return f;
+    },
+  };
+}
+
+/** Where the bytes ended up, in the words the drawer uses. */
+function storageWords(storage) {
+  if (storage === 'gdrive') return 'archived in Drive';
+  if (storage === 'r2') return 'in the archive';
+  return 'kept in the database';
+}
+
+/**
+ * Attach one file: scan it once, say what was found, put it on the order.
+ *
+ * Every line is a check that actually ran. The bytes line waits for the Worker
+ * (which is where the real inspection happens - the type is decided by the
+ * first bytes of the file, not by its name), the other three are read in the
+ * browser from the same answer, so there is no second request and no second
+ * screen. What is left after it closes is the human verify the next team owns.
+ */
+async function attachFile(orderId, file, kind) {
+  const rows = (S.files.rows || []).slice();
+  const twin = rows.find((f) => f && f.filename === file.name && Number(f.size) === Number(file.size));
+  const type = String(file.type || '').split('/')[1] || 'file';
+  const panel = openCheckPanel({
+    title: 'Checking the file',
+    sub: 'One pass - the name, the bytes, this order and the row. Nothing to fill in.',
+    name: file.name,
+    meta: `${type.toUpperCase()} - ${fmtBytes(file.size)}`,
+    steps: [
+      { id: 'name', label: 'Name and size read' },
+      { id: 'bytes', label: 'Type read from the bytes, then stored' },
+      { id: 'order', label: 'This order' },
+      { id: 'ready', label: 'On the order' },
+    ],
+  });
+  let done = 0;
+  const mark = (id, state, detail) => {
+    panel.step(id, state, detail);
+    done += 1;
+    panel.pct((done / 4) * 100);
+  };
+
   try {
-    const body = await uploadFile(orderId, file);
-    const next = body && body.checker;
-    toast(next ? `Attached - ${next} can verify it` : 'Attached - an Admin can verify it', 'ok', 'File attached');
+    // 1. The file the browser handed over. No network, no doubt.
+    if (!(Number(file.size) > 0)) {
+      mark('name', 'fail', '0 bytes - there is nothing in this file');
+      throw new Error('That file is empty (0 bytes)');
+    }
+    const ext = /\.[a-z0-9]{2,5}$/i.test(String(file.name || ''));
+    mark('name', ext ? 'done' : 'warn',
+      `${fmtBytes(file.size)}${ext ? '' : ' - no file extension, so it will be stored as a plain file'}`);
+
+    // 2. The one request: the Worker decides the type from the bytes and keeps
+    //    the file. A refusal is this line, red, with the reason it gave.
+    let body;
+    try {
+      body = await uploadFile(orderId, file, kind);
+    } catch (e) {
+      mark('bytes', 'fail', (e && e.message) || 'Refused');
+      throw e;
+    }
+    const att = ((body && body.attachments) || []).find((a) => a && a.id === body.id) || {};
+    mark('bytes', 'done',
+      `${att.mime || 'file'} - ${fmtBytes(Number(att.size) || Number(file.size))}, ${storageWords(body && body.storage)}`);
+
+    // 3. The same file already on this order is not a crime, and it is worth
+    //    saying: two drawings with one name is how the shop floor picks the old
+    //    revision.
+    mark('order', twin ? 'warn' : 'done',
+      twin ? `Already on this order as "${twin.filename}" - this is a second copy` : `New on ${orderId}`);
+
+    // 4. Who picks it up next.
+    const checker = body && body.checker;
+    mark('ready', 'done', checker ? `${checker} can verify it` : 'An Admin can verify it');
+    panel.pct(100);
+    panel.tone(twin ? 'warn' : 'ok');
+    panel.summary(twin
+      ? `<b>Attached - a second copy</b><small>${esc(file.name)} is now on ${esc(orderId)} twice. Remove one if that was not meant.</small>`
+      : `<b>Attached</b><small>${esc(file.name)} is on ${esc(orderId)}${checker ? ` - ${esc(checker)} can verify it` : ' - an Admin can verify it'}. Nothing else to fill in.</small>`);
     if (body && body.archiveNote) {
       toast('The file archive did not answer, so this file is kept locally for now', 'warn', 'Kept locally');
     }
+    const foot = panel.foot('<button type="button" class="btn primary" data-check-close>Done</button>');
+    const doneBtn = foot && foot.querySelector('[data-check-close]');
+    if (doneBtn) {
+      doneBtn.addEventListener('click', () => closeCheckPanel());
+      doneBtn.focus();
+    }
+    return { ok: true, body };
   } catch (e) {
-    toast((e && e.message) || 'Upload failed', 'err', 'Not attached');
+    panel.tone('bad');
+    panel.summary(`<b>Not attached</b><small>${esc((e && e.message) || 'That file could not be added')}</small>`);
+    const foot = panel.foot('<button type="button" class="btn ghost" data-check-close>Close</button>');
+    const closeBtn = foot && foot.querySelector('[data-check-close]');
+    if (closeBtn) {
+      closeBtn.addEventListener('click', () => closeCheckPanel());
+      closeBtn.focus();
+    }
+    return { ok: false, error: e };
   }
 }
 
@@ -12140,15 +12343,15 @@ document.addEventListener('change', async (ev) => {
     const file = shot.files && shot.files[0];
     if (!file) return;
     shot.value = '';
-    try {
-      await uploadFile(orderId, file, 'qc');
+    // The same one-pass scan as any other file: a photo for the inspection is
+    // still a file going into the archive, and the person attaching it should
+    // see the same lines turn.
+    const res = await attachFile(orderId, file, 'qc');
+    if (res.ok) {
       S.qc.orderId = null;
       await loadQc(orderId);
       S.files.orderId = null;
       loadAttachments(orderId);
-      toast('Photo added to the inspection', 'ok', 'QC photo');
-    } catch (e) {
-      toast(e.message || 'That photo could not be added', 'err');
     }
     return;
   }
@@ -12415,8 +12618,8 @@ document.addEventListener('change', async (ev) => {
       toast(`That file is ${fmtBytes(file.size)} - the limit is ${fmtBytes(limit)}`, 'err');
       return;
     }
-    // One click, no form: the row shows the bytes going up, and the file is
-    // then a file - nothing to fill in afterwards.
+    // One pass over the file, in a panel the person can watch, and then it is
+    // on the order - nothing to fill in afterwards.
     await attachFile(orderId, file);
     return;
   }
