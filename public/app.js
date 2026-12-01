@@ -848,6 +848,11 @@ const ICONS = {
   mail: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M3 6.5l9 6.5 9-6.5"/>',
   teams: '<rect x="2.5" y="6" width="13" height="12" rx="2.5" fill="currentColor" stroke="none"/><path d="M7.5 9.2h3M9 9.2v5.3" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><rect x="14" y="9" width="7.5" height="7.5" rx="1.9" fill="#6264a7" stroke="none"/>',
   eyeOff: '<path d="M4 4l16 16"/><path d="M9.5 5.8A9.9 9.9 0 0 1 12 5.5c6.4 0 10 6.5 10 6.5a17 17 0 0 1-3.4 4.2"/><path d="M6.3 8.1A17 17 0 0 0 2 12s3.6 6.5 10 6.5c1.2 0 2.3-.2 3.3-.6"/><path d="M10.1 10.3a2.7 2.7 0 0 0 3.7 3.7"/>',
+  // The key on the two password dialogs, and the arrow every primary button in
+  // them carries - the mark that says "this moves you on".
+  key: '<circle cx="7.8" cy="12" r="4.3"/><path d="M12.1 12H21"/><path d="M17.6 12v3.1"/><path d="M20.4 12v2.2"/>',
+  arrowRight: '<path d="M4 12h14.5"/><path d="M12.8 6.3L19 12l-6.2 5.7"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11.2v5"/><path d="M12 7.9h.01"/>',
 };
 ICONS.pencil = '<path d="M16.9 3.1a2.2 2.2 0 0 1 3.1 3.1L8 18.2 4 19.5l1.3-4z"/><path d="M14.6 5.4l3.1 3.1"/>';
 const MISSING_ICON = '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M10 10a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5"/><path d="M12 16.4h.01"/>';
@@ -1522,13 +1527,25 @@ async function loadApp(opts = {}) {
  */
 function forgotPasswordFlow(email = '') {
   modal({
-    title: 'Forgot your password?',
-    sub: 'We will email a six-digit code to the address on your account. It expires in ten minutes.',
-    body: `<div class="form-grid">
-      ${field('Email', 'email', email, 'email', 'required autocomplete="username" autofocus placeholder="you@arsolartech.com"')}
-    </div>
-    <p class="sub-line" style="margin-top:10px">No email on your account, or the workspace cannot send mail? Ask an admin to reset the password from Users &amp; roles.</p>`,
-    submit: 'Email me a code',
+    className: 'auth-modal',
+    closeX: true,
+    headHtml: `<div class="auth-stack">
+      <span class="auth-icon" aria-hidden="true">${icon('key')}</span>
+      <h3>Forgot your password?</h3>
+      <p class="auth-sub">Enter your email for a 6-digit reset code (valid for 10 mins).</p>
+    </div>`,
+    body: `<label class="field auth-field">
+        <span>Email address</span>
+        <span class="field-ico">${icon('mail')}
+          <input name="email" type="email" required autocomplete="username" autofocus
+                 placeholder="you@arsolartech.com" value="${esc(email)}" />
+        </span>
+      </label>
+      <div class="auth-note">${icon('info')}
+        <span>No email linked? Ask your workspace admin to reset it under <b>Users &amp; roles</b>.</span>
+      </div>`,
+    submitHtml: `Send reset code ${icon('arrowRight')}`,
+    busyLabel: 'Sending…',
     async onSubmit(data) {
       const addr = String(data.email || '').trim();
       if (!addr) throw new Error('Enter the email address you sign in with');
@@ -1544,28 +1561,63 @@ function forgotPasswordFlow(email = '') {
   });
 }
 
-/** Step two: the code, and the new password it unlocks. */
+/**
+ * Step two: the code, and the new password it unlocks.
+ *
+ * Six boxes rather than one field, because a code is read off a phone and typed
+ * with a thumb: each digit has its own target, the next one takes focus by
+ * itself, Backspace walks back, and a pasted code fills all six. The single
+ * `name="code"` input behind them is what the form actually submits, so the
+ * server contract is unchanged - one six-digit string, nothing else.
+ */
 function resetPasswordFlow(email) {
+  const boxes = Array.from({ length: 6 }, (_, i) => `<input type="text" inputmode="numeric" maxlength="1"
+        autocomplete="${i === 0 ? 'one-time-code' : 'off'}" aria-label="Digit ${i + 1} of the code"
+        data-otp-i="${i}" />`).join('');
   modal({
-    title: 'Enter your code',
-    sub: `The six digits from the email to ${email}. They expire ten minutes after they were sent.`,
-    body: `<div class="form-grid">
-      <label class="field"><span>Code</span>
-        <input name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
-               pattern="[0-9]*" maxlength="6" required autofocus placeholder="123456" />
-      </label>
-      ${pwField('New password', 'next', 'required minlength="8"')}
-      <label class="field"><span>New password again</span>
-        <input name="confirm" type="password" autocomplete="new-password" required minlength="8" />
-      </label>
-    </div>
-    <p class="sub-line" style="margin-top:10px">Every device signed in to this account is signed out when the password changes.</p>`,
-    submit: 'Set new password',
+    className: 'auth-modal',
+    closeX: true,
+    headHtml: `<div class="auth-head">
+      <span class="auth-icon" aria-hidden="true">${icon('key')}</span>
+      <div>
+        <h3>Enter your code</h3>
+        <p class="auth-sub">Enter the 6-digit code sent to <b>${esc(email)}</b> (expires in 10 mins).</p>
+      </div>
+    </div>`,
+    body: `<div class="auth-otp-top">
+        <span class="field-cap">Verification code</span>
+        <button type="button" class="auth-resend" data-act="pw-resend">Didn't receive code? <b>Resend</b></button>
+      </div>
+      <div class="otp" data-otp role="group" aria-label="Six-digit code">${boxes}</div>
+      <input type="hidden" name="code" value="" />
+      <div class="form-grid auth-passwords">
+        <label class="field">
+          <span class="field-cap">New password</span>
+          <span class="pw-wrap">
+            <input name="next" type="password" autocomplete="new-password" minlength="8" required data-pw-meter="next" />
+            <button type="button" class="pw-eye" data-act="pw-eye" title="View password" aria-label="View password">${icon('eye')}</button>
+          </span>
+          <div class="pw-meter" data-pw-bar="next" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <div class="pw-cap"><span>At least 8 characters</span><b data-pw-word="next"></b></div>
+        </label>
+        <label class="field">
+          <span class="field-cap">Confirm new password</span>
+          <span class="pw-wrap">
+            <input name="confirm" type="password" autocomplete="new-password" minlength="8" required />
+            <button type="button" class="pw-eye" data-act="pw-eye" title="View password" aria-label="View password">${icon('eye')}</button>
+          </span>
+          <small class="pw-hint" data-pw-match>Passwords must match</small>
+        </label>
+      </div>
+      <div class="auth-note">${icon('shield')}<span>All active sessions will be signed out after reset.</span></div>`,
+    submitHtml: `Set new password ${icon('arrowRight')}`,
+    busyLabel: 'Setting…',
     async onSubmit(data) {
       const next = String(data.next || '');
-      if (next !== String(data.confirm || '')) throw new Error('The two new passwords do not match');
       const code = String(data.code || '').replace(/\D/g, '');
       if (code.length !== 6) throw new Error('The code is six digits');
+      if (next.length < 8) throw new Error('The new password needs at least 8 characters');
+      if (next !== String(data.confirm || '')) throw new Error('The two new passwords do not match');
       await api('/api/auth/reset', 'POST', { email, code, next });
       closeModal();
       const form = $('#loginForm');
@@ -1578,6 +1630,89 @@ function resetPasswordFlow(email) {
       toast('Password changed - sign in with the new one', 'ok', 'Done');
     },
   });
+  const form = $('#modalForm');
+  if (form) {
+    // The address the resend button needs, kept on the dialog rather than in a
+    // module variable that a second dialog would overwrite.
+    form.dataset.email = email;
+    wireOtp(form);
+  }
+}
+
+/**
+ * The six boxes: type one and move on, Backspace walks back, a paste fills the
+ * row. The hidden `code` field is kept in step on every keystroke and again at
+ * submit time, because a browser restores a form faster than it fires events.
+ */
+function wireOtp(form) {
+  const boxes = Array.from(form.querySelectorAll('[data-otp] input'));
+  const hidden = form.querySelector('input[name="code"]');
+  if (!boxes.length || !hidden) return;
+  const digitAt = (box) => String(box.value || '').replace(/\D/g, '');
+  const sync = () => { hidden.value = boxes.map(digitAt).join('').slice(0, 6); };
+  const paint = () => boxes.forEach((b) => b.classList.toggle('on', !!b.value));
+  const focusAt = (i) => {
+    const box = boxes[Math.max(0, Math.min(boxes.length - 1, i))];
+    if (!box) return;
+    try { box.focus({ preventScroll: true }); } catch { box.focus(); }
+    if (box.select) box.select();
+  };
+  const fill = (from, digits) => {
+    for (let k = 0; k < digits.length && from + k < boxes.length; k += 1) boxes[from + k].value = digits[k];
+    focusAt(from + digits.length - 1);
+  };
+
+  boxes.forEach((box, i) => {
+    box.addEventListener('input', () => {
+      const digits = digitAt(box);
+      box.value = digits.slice(0, 1);
+      if (digits.length > 1) fill(i, digits);
+      sync(); paint();
+      if (box.value) focusAt(i + 1);
+    });
+    box.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Backspace' && !box.value) {
+        ev.preventDefault();
+        const prev = boxes[i - 1];
+        if (prev) { prev.value = ''; sync(); paint(); focusAt(i - 1); }
+        return;
+      }
+      if (ev.key === 'ArrowLeft') { ev.preventDefault(); focusAt(i - 1); }
+      if (ev.key === 'ArrowRight') { ev.preventDefault(); focusAt(i + 1); }
+    });
+    box.addEventListener('paste', (ev) => {
+      const text = (ev.clipboardData && ev.clipboardData.getData('text')) || '';
+      const digits = String(text).replace(/\D/g, '');
+      if (!digits) return;
+      ev.preventDefault();
+      fill(i, digits.slice(0, 6));
+      sync(); paint();
+    });
+    box.addEventListener('focus', () => { if (box.select) box.select(); });
+  });
+
+  // The two password fields: one honest line under the second, which turns green
+  // the moment they agree instead of complaining only after a submit.
+  const next = form.querySelector('[name="next"]');
+  const confirm = form.querySelector('[name="confirm"]');
+  const match = form.querySelector('[data-pw-match]');
+  const paintMatch = () => {
+    if (!match || !next || !confirm) return;
+    const same = !!confirm.value && confirm.value === next.value;
+    const wrong = !!confirm.value && !same;
+    match.classList.toggle('bad', wrong);
+    match.classList.toggle('ok', same);
+    match.textContent = same ? 'Passwords match' : 'Passwords must match';
+  };
+  if (next) next.addEventListener('input', paintMatch);
+  if (confirm) confirm.addEventListener('input', paintMatch);
+
+  // Capture phase: this runs before the dialog reads the form, whatever order
+  // the two listeners were registered in.
+  form.addEventListener('submit', () => {
+    if (!hidden.value) sync();
+  }, true);
+  sync(); paint();
 }
 
 /**
@@ -7543,15 +7678,14 @@ function modal(opts) {
   // thing a pointer user tries, and it did nothing here - leaving Cancel as the
   // only exit on a form that may be several fields long.
   host.innerHTML = `<div class="modal-backdrop" ${opts.backdropClose === false ? '' : 'data-modal-close'}>
-    <form class="${['modal', opts.wide ? 'wide' : '', opts.centerTitle ? 'center-title' : '', opts.profile ? 'profile' : ''].filter(Boolean).join(' ')}" id="modalForm" autocomplete="off">
+    <form class="${['modal', opts.wide ? 'wide' : '', opts.centerTitle ? 'center-title' : '', opts.profile ? 'profile' : '', opts.className || ''].filter(Boolean).join(' ')}" id="modalForm" autocomplete="off">
       ${opts.closeX ? '<button type="button" class="modal-x" data-modal-close aria-label="Close">✕</button>' : ''}
-      ${opts.icon ? `<div class="modal-icon">${opts.icon}</div>` : ''}
-      <h3>${esc(opts.title)}</h3>
-      ${opts.sub ? `<p class="modal-sub">${esc(opts.sub)}</p>` : ''}
+      ${opts.headHtml || `<h3>${esc(opts.title)}</h3>
+      ${opts.sub ? `<p class="modal-sub">${esc(opts.sub)}</p>` : ''}`}
       ${opts.body}
       ${opts.plain ? '' : `<div class="form-actions">
         <button type="button" class="btn ghost" data-modal-close>Cancel</button>
-        <button type="submit" class="btn ${opts.submitClass || 'primary'}">${esc(opts.submit || 'Save')}</button>
+        <button type="submit" class="btn ${opts.submitClass || 'primary'}">${opts.submitHtml || esc(opts.submit || 'Save')}</button>
       </div>`}
     </form>
   </div>`;
@@ -7611,9 +7745,9 @@ function modal(opts) {
     if (form.dataset.busy === '1') return;
     const data = Object.fromEntries(new FormData(form).entries());
     const btn = form.querySelector('button[type="submit"]');
-    const label = btn ? btn.textContent : '';
+    const label = btn ? btn.innerHTML : '';
     form.dataset.busy = '1';
-    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    if (btn) { btn.disabled = true; btn.innerHTML = esc(opts.busyLabel || 'Saving…'); }
     try {
       await opts.onSubmit(data, form);
     } catch (err) {
@@ -7621,7 +7755,7 @@ function modal(opts) {
     } finally {
       // The dialog may already be gone on success, so guard the button too.
       form.dataset.busy = '';
-      if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = label; }
+      if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = label; }
     }
   });
 }
@@ -7677,6 +7811,14 @@ function wirePwMeters(root = document) {
       if (hint) {
         hint.textContent = input.value ? WORDS[score] || '' : 'At least 8 characters';
         hint.dataset.score = String(score);
+      }
+      // The same reading, placed on the other side of the bar: the reset dialog
+      // keeps "At least 8 characters" on the left as the rule and the word on
+      // the right as the verdict.
+      const word = root.querySelector(`[data-pw-word="${name}"]`);
+      if (word) {
+        word.textContent = input.value ? (WORDS[score] || '') : '';
+        word.dataset.score = String(score);
       }
     };
     input.addEventListener('input', paint);
@@ -12314,6 +12456,33 @@ const ACTIONS = {
   'change-my-password': () => myPasswordModal(),
   // The eye next to a password field. One button, two states: type what you
   // meant to type, and put it back before someone walking past reads it.
+  // "Didn't receive code? Resend" - a second code for the same address. The
+  // server already refuses to send more than five an hour and answers the same
+  // way either way, so this button cannot be used to find out who has an account.
+  'pw-resend': async (el) => {
+    const form = $('#modalForm');
+    const email = form && form.dataset.email;
+    if (!email) return;
+    el.disabled = true;
+    try {
+      const res = await api('/api/auth/forgot', 'POST', { email });
+      if (res && res.mail === 'off') {
+        toast('This workspace cannot send mail - ask an admin to reset your password', 'warn', 'No mail');
+        return;
+      }
+      toast(`A new code is on its way to ${email}`, 'ok', 'Check your inbox');
+      const boxes = $$('[data-otp] input', form);
+      boxes.forEach((b) => { b.value = ''; b.classList.remove('on'); });
+      const hidden = form.querySelector('input[name="code"]');
+      if (hidden) hidden.value = '';
+      if (boxes[0]) boxes[0].focus();
+    } catch (e) {
+      toast(e.message || 'Could not resend the code', 'err');
+    } finally {
+      el.disabled = false;
+    }
+  },
+
   'pw-eye': (el) => {
     const input = el.parentElement && el.parentElement.querySelector('input');
     if (!input) return;

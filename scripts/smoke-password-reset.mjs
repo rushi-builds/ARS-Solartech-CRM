@@ -69,7 +69,7 @@ console.log('the sign-in screen offers a way back in');
   ok(!!form, 'clicking it opens a dialog');
   ok(/Forgot your password\?/.test(form?.textContent || ''), 'titled clearly');
   ok(!!form?.querySelector('[name="email"]'), 'it asks for the email address');
-  ok(/ten minutes/i.test(form?.textContent || ''), 'and says how long the code lasts');
+  ok(/10 min/i.test(form?.textContent || ''), 'and says how long the code lasts');
 }
 
 console.log('\nthe code is requested, then used');
@@ -141,6 +141,137 @@ console.log('\nwithout a mailbox the screen says so, instead of waiting forever'
   await wait(200);
   ok(/ask an admin/i.test(toasts(window)), 'the message points at an admin', toasts(window));
   ok(!window.document.querySelector('#modalForm'), 'no code dialog opens for a code that cannot arrive');
+}
+
+
+/* ── the shape the shop asked for ────────────────────────────────────────
+   Two dialogs, drawn like the design: a key, the question, one field; then six
+   boxes, the rule under the bar, and the sentence about sessions. The point of
+   the checks below is not "it looks nice" - it is that every drawn control does
+   something, and the digits that leave the browser are the digits that were
+   typed. */
+console.log('\nthe two dialogs carry the design, and every part of it works');
+{
+  const { window, sent } = await buildGate({ ok: true, mail: 'sent' });
+  const d = window.document;
+  const open = async () => {
+    q(window, '#forgotLink').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await wait(80);
+    return q(window, '#modalForm');
+  };
+
+  let form = await open();
+  ok(!!form?.classList.contains('auth-modal'), 'the dialog is the password dialog, not a generic form');
+  ok(!!form?.querySelector('.auth-icon svg'), 'a key mark heads it');
+  ok(!!form?.querySelector('.field-ico svg'), 'the email field has the envelope inside it');
+  ok(/Email address/i.test(form?.textContent || ''), 'the field is labelled the way the design labels it');
+  ok(/Users & roles/i.test(form?.textContent || ''), 'and the quiet note says where an admin resets it');
+  const firstSubmit = form?.querySelector('button[type="submit"]');
+  ok(/Send reset code/.test(firstSubmit?.textContent || ''), 'the button says what it sends',
+    firstSubmit?.textContent);
+  ok(!!firstSubmit?.querySelector('svg'), 'and carries the arrow');
+  ok(!!form?.querySelector('.modal-x'), 'the corner closes it');
+
+  form.querySelector('[name="email"]').value = 'ravi@ars.test';
+  form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await wait(200);
+  form = q(window, '#modalForm');
+  const boxes = Array.from(form.querySelectorAll('[data-otp] input'));
+  ok(boxes.length === 6, 'the code is six boxes, not one field', String(boxes.length));
+  ok(boxes.every((b) => b.getAttribute('inputmode') === 'numeric'), 'each one asks a phone for a number pad');
+  ok(/sent to/i.test(form.textContent) && /ravi@ars\.test/.test(form.textContent),
+    'the code dialog names the address it went to');
+  ok(/expires in 10 min/i.test(form.textContent), 'and how long it lives');
+
+  // Typing one digit moves on; typing into the second box lands in the third.
+  boxes[0].value = '1';
+  boxes[0].dispatchEvent(new window.Event('input', { bubbles: true }));
+  ok(d.activeElement === boxes[1], 'one digit and the next box has the cursor');
+  boxes[1].value = '2';
+  boxes[1].dispatchEvent(new window.Event('input', { bubbles: true }));
+  ok(form.querySelector('input[name="code"]').value === '12', 'and the form is keeping the digits');
+  ok(boxes[0].classList.contains('on'), 'a filled box is marked as filled');
+
+  // Backspace on an empty box walks back and clears the one before it.
+  const ev = new window.KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true });
+  boxes[2].dispatchEvent(ev);
+  ok(d.activeElement === boxes[1] && boxes[1].value === '', 'Backspace steps back and clears');
+
+  // A pasted code fills the row in one go.
+  const paste = new window.Event('paste', { bubbles: true, cancelable: true });
+  paste.clipboardData = { getData: () => '987 654' };
+  boxes[0].dispatchEvent(paste);
+  await wait(20);
+  ok(boxes.map((b) => b.value).join('') === '987654', 'a pasted "987 654" fills all six, digits only',
+    boxes.map((b) => b.value).join(''));
+  ok(form.querySelector('input[name="code"]').value === '987654', 'and the form agrees');
+
+  // The strength bar, its rule and its verdict.
+  const meter = form.querySelector('[data-pw-bar="next"]');
+  ok(!!meter && meter.querySelectorAll('i').length === 4, 'the bar has its four segments');
+  ok(/At least 8 characters/.test(form.textContent), 'the rule is written under it');
+  const next = form.querySelector('[name="next"]');
+  // 16 characters and four character classes is what "Strong" means here; the
+  // bar is read off the same function the app uses, not a number in the test.
+  next.value = 'NewPass1234!abcd';
+  next.dispatchEvent(new window.Event('input', { bubbles: true }));
+  const lit = Array.from(meter.querySelectorAll('i')).filter((i) => i.classList.contains('on')).length;
+  ok(lit === 4, 'a strong password lights all four', String(lit));
+  ok(/Strong/.test(form.querySelector('[data-pw-word="next"]')?.textContent || ''),
+    'and it says so on the right', form.querySelector('[data-pw-word="next"]')?.textContent);
+
+  // The eye, on both fields.
+  const eyes = Array.from(form.querySelectorAll('.pw-eye'));
+  ok(eyes.length === 2, 'both password fields can be looked at', String(eyes.length));
+  eyes[0].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  ok(next.type === 'text', 'the eye shows what is typed');
+  eyes[0].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  ok(next.type === 'password', 'and puts it back');
+
+  // The match line answers as you type, not only on submit.
+  const confirm = form.querySelector('[name="confirm"]');
+  confirm.value = 'NewPass9999';
+  confirm.dispatchEvent(new window.Event('input', { bubbles: true }));
+  ok(/Passwords must match/.test(form.querySelector('[data-pw-match]')?.textContent || ''),
+    'a mismatch is said under the second field');
+  confirm.value = 'NewPass1234!abcd';
+  confirm.dispatchEvent(new window.Event('input', { bubbles: true }));
+  ok(/Passwords match/.test(form.querySelector('[data-pw-match]')?.textContent || ''),
+    'and it turns green the moment they agree');
+  ok(/signed out/i.test(form.textContent), 'the dialog still says what signing out costs');
+
+  const before = sent.filter((r) => r.url.includes('/api/auth/reset')).length;
+  next.value = 'short';
+  next.dispatchEvent(new window.Event('input', { bubbles: true }));
+  form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await wait(150);
+  ok(sent.filter((r) => r.url.includes('/api/auth/reset')).length === before,
+    'a password under eight characters never reaches the server');
+  ok(/at least 8/i.test(toasts(window)), 'and the reason is shown', toasts(window).slice(-60));
+}
+
+console.log('\nresend sends a second code, to the same address');
+{
+  const { window, sent } = await buildGate({ ok: true, mail: 'sent' });
+  q(window, '#forgotLink').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(80);
+  let form = q(window, '#modalForm');
+  form.querySelector('[name="email"]').value = 'ravi@ars.test';
+  form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await wait(200);
+  form = q(window, '#modalForm');
+  const boxes = Array.from(form.querySelectorAll('[data-otp] input'));
+  boxes.forEach((b) => { b.value = '9'; });
+  form.querySelector('input[name="code"]').value = '999999';
+  const asks = sent.filter((r) => r.url.includes('/api/auth/forgot')).length;
+  form.querySelector('[data-act="pw-resend"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(200);
+  const again = sent.filter((r) => r.url.includes('/api/auth/forgot'));
+  ok(again.length === asks + 1, 'the resend link asks for another code', `${asks} -> ${again.length}`);
+  ok(again[again.length - 1]?.body?.email === 'ravi@ars.test', 'for the same address');
+  ok(boxes.every((b) => b.value === '') && form.querySelector('input[name="code"]').value === '',
+    'and the row is cleared, ready for the new code');
+  ok(/on its way/i.test(toasts(window)), 'with a line saying it is coming', toasts(window).slice(-70));
 }
 
 if (fails.length) {

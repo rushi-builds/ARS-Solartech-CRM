@@ -1247,6 +1247,89 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   border-radius: 20px; padding: 22px 24px; box-shadow: var(--shadow-lg);
   max-height: 90vh; overflow-y: auto; animation: rise .24s cubic-bezier(.22, .8, .25, 1) both;
 }
+/* ── the two password dialogs ────────────────────────────────────
+   A code read off a phone and typed with a thumb: six boxes with their own
+   target, the next one taking focus by itself, and the rule and the verdict
+   under the bar. Same panel, same cancel, one idea per screen. */
+.auth-modal { width: min(520px, 100%); padding: 26px 28px 20px; border-radius: 18px; }
+.auth-modal h3 {
+  margin: 0; font-family: var(--display); font-size: 21px; font-weight: 700;
+  letter-spacing: -0.02em; color: var(--text); line-height: 1.25;
+}
+.auth-sub { margin: 7px 0 0; font-size: 13.5px; line-height: 1.55; color: var(--text-3); }
+.auth-sub b { color: var(--text-2); font-weight: 600; word-break: break-all; }
+/* Step one: the key sits above the question. */
+.auth-stack .auth-icon { margin-bottom: 14px; }
+.auth-icon {
+  display: grid; place-items: center; width: 54px; height: 54px; flex: 0 0 54px;
+  border-radius: 50%; background: var(--accent-soft); color: var(--accent);
+}
+.auth-icon svg { width: 24px; height: 24px; }
+/* Step two: the key sits beside it. */
+.auth-head { display: flex; gap: 14px; align-items: flex-start; }
+.auth-head .auth-icon { width: 46px; height: 46px; flex-basis: 46px; margin-top: 2px; }
+.auth-head .auth-icon svg { width: 21px; height: 21px; }
+.auth-field { margin-top: 18px; }
+.auth-modal .field > span:first-child:not(.field-cap) { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.auth-modal .field-cap {
+  font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase;
+  font-weight: 700; color: var(--text-3);
+}
+/* An icon inside a field: the box keeps the room, so nothing lands on typing. */
+.field-ico { position: relative; display: block; }
+.field-ico > svg {
+  position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+  width: 17px; height: 17px; color: var(--text-3); pointer-events: none;
+}
+.field-ico input { padding-left: 39px; height: 46px; font-size: 14px; }
+/* The quiet box that explains the way out, or what signing out costs. */
+.auth-note {
+  display: flex; gap: 10px; align-items: flex-start; margin-top: 16px;
+  padding: 11px 13px; border: 1px solid var(--line-2); border-radius: 10px;
+  background: var(--surface-2, #f7f8fa);
+  font-size: 12.5px; line-height: 1.5; color: var(--text-2);
+}
+.auth-note svg { width: 15px; height: 15px; flex: 0 0 15px; margin-top: 1px; color: var(--text-3); }
+.auth-note b { color: var(--text); font-weight: 650; }
+/* The code itself. */
+.auth-otp-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin: 20px 0 9px; }
+.auth-resend {
+  background: none; border: 0; padding: 0; cursor: pointer;
+  font-size: 12.5px; color: var(--text-3);
+}
+.auth-resend b { color: var(--accent-text); font-weight: 650; margin-left: 4px; }
+.auth-resend:hover b { text-decoration: underline; }
+.auth-resend:disabled { opacity: .6; cursor: default; }
+.otp { display: grid; grid-template-columns: repeat(6, 1fr); gap: 9px; }
+.otp input {
+  width: 100%; height: 56px; padding: 0; text-align: center;
+  font-family: var(--display); font-size: 21px; font-weight: 650;
+  border-radius: 11px; letter-spacing: 0;
+}
+.otp input.on { border-color: var(--accent-line, var(--accent)); box-shadow: 0 0 0 3px var(--accent-soft); }
+.auth-passwords { margin-top: 20px; }
+/* The rule on the left, the verdict on the right. */
+.pw-cap { display: flex; justify-content: space-between; gap: 8px; margin-top: 5px; font-size: 11px; color: var(--text-3); }
+.pw-cap b { font-weight: 650; color: var(--text-3); }
+.pw-cap b[data-score="1"] { color: var(--red, #f87171); }
+.pw-cap b[data-score="2"] { color: var(--amber, #fbbf24); }
+.pw-cap b[data-score="3"] { color: #60a5fa; }
+.pw-cap b[data-score="4"] { color: var(--ok); }
+.pw-hint.ok { color: var(--ok); }
+.pw-hint.bad { color: var(--red, #f87171); }
+/* The arrow on the primary button: a mark, not a second label. */
+.auth-modal .btn.primary { display: inline-flex; align-items: center; gap: 8px; }
+.auth-modal .btn.primary svg { width: 15px; height: 15px; }
+.auth-modal .form-actions { margin-top: 20px; }
+.auth-modal .form-actions .btn.ghost { color: var(--text-3); }
+@media (max-width: 520px) {
+  .auth-modal { padding: 20px 18px 16px; }
+  .otp { gap: 6px; }
+  .otp input { height: 48px; font-size: 18px; }
+  .auth-passwords { grid-template-columns: 1fr; }
+  .auth-head .auth-icon { display: none; }
+}
+
 /* ── the checking panel ────────────────────────────────────────
    One file, scanned once, drawn as the four things that were actually done.
    The ring is the only decoration - it is the progress, not a spinner to stare
