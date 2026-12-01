@@ -99,7 +99,14 @@
 <div id="shell" class="shell" hidden>
   <aside class="sidebar">
     <div class="brand">
-      <img class="brand-mark" src="dashboard-brand.png" data-light-src="dashboard-brand.png" data-dark-src="dashboard-brand-dark.png" alt="ARS Solartech - All Renewable Solutions" />
+      <!-- The mark is a picture; the name is text. A baked-in wordmark carries
+           one colour, so on a dark sidebar the letters vanish - these two lines
+           take their colour from the theme like every other word on the page. -->
+      <img class="brand-sun" src="brand-mark.png" alt="" aria-hidden="true" />
+      <span class="brand-words">
+        <b>ARS Solartech</b>
+        <small>All Renewable Solutions</small>
+      </span>
     </div>
 
     <nav id="nav" class="nav"></nav>
