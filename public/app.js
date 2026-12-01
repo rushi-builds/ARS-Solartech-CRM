@@ -8955,6 +8955,17 @@ function pdfPageStreams(page, objs) {
   return streams;
 }
 
+/* A text position in the space the page is actually drawn in: the text matrix
+   point put through the page's transform, with the font size scaled the same
+   way so the gap thresholds still mean something. */
+function pdfSpot(x, y, size, ctm, text) {
+  const px = x * ctm[0] + y * ctm[2] + ctm[4];
+  const py = x * ctm[1] + y * ctm[3] + ctm[5];
+  const sx = Math.hypot(ctm[0], ctm[1]) || 1;
+  const sy = Math.hypot(ctm[2], ctm[3]) || 1;
+  return { x: px, y: py, size: Math.abs(size) * Math.min(sx, sy), text };
+}
+
 function pdfRuns(objs) {
   const pages = [];
   for (const obj of objs.values()) {
@@ -8973,6 +8984,11 @@ function pdfRuns(objs) {
     let font = null;
     let stack = [];
     let arr = null;
+    // The page's own transform. Many generators draw a page upside down - a
+    // flip of "-0.24" in d - so without this every row comes out in reverse
+    // order, and the totals of a sheet read before its heading.
+    let ctm = [1, 0, 0, 1, 0, 0];
+    let saved = [];
     for (const tok of tokens) {
       if (tok.t !== 'op') {
         if (arr) arr.push(tok);
@@ -8996,6 +9012,32 @@ function pdfRuns(objs) {
       if (v === 'BT') {
         x = 0;
         y = 0;
+        stack = [];
+        continue;
+      }
+      if (v === 'q') {
+        saved.push(ctm.slice());
+        stack = [];
+        continue;
+      }
+      if (v === 'Q') {
+        ctm = saved.pop() || [1, 0, 0, 1, 0, 0];
+        stack = [];
+        continue;
+      }
+      if (v === 'cm') {
+        const nums = stack.filter((t) => t.t === 'num').slice(-6);
+        if (nums.length === 6) {
+          const m = nums.map((t) => t.v);
+          ctm = [
+            ctm[0] * m[0] + ctm[2] * m[1],
+            ctm[1] * m[0] + ctm[3] * m[1],
+            ctm[0] * m[2] + ctm[2] * m[3],
+            ctm[1] * m[2] + ctm[3] * m[3],
+            ctm[0] * m[4] + ctm[2] * m[5] + ctm[4],
+            ctm[1] * m[4] + ctm[3] * m[5] + ctm[5],
+          ];
+        }
         stack = [];
         continue;
       }
@@ -9043,7 +9085,7 @@ function pdfRuns(objs) {
         const last = stack.filter((t) => t.t === 'str').pop();
         if (last) {
           const text = pdfDecode(last.bytes, font).replace(/\s+/g, ' ').trim();
-          if (text) runs.push({ x, y, size, text });
+          if (text) runs.push(pdfSpot(x, y, size, ctm, text));
         }
         stack = [];
         continue;
@@ -9057,7 +9099,7 @@ function pdfRuns(objs) {
             else if (item.t === 'num' && item.v < -180) text += ' ';
           }
           const clean = text.replace(/\s+/g, ' ').trim();
-          if (clean) runs.push({ x, y, size, text: clean });
+          if (clean) runs.push(pdfSpot(x, y, size, ctm, clean));
         }
         stack = [];
         continue;
@@ -9066,7 +9108,16 @@ function pdfRuns(objs) {
     }
     }
   }
-  return runs;
+  // Some generators stamp every glyph twice, a hair apart, which turned "Order"
+  // into "OO rrddeer". Exact repeats are dropped; nothing is lost, because the
+  // same glyph in the same place is the same glyph.
+  const seen = new Set();
+  return runs.filter((run) => {
+    const key = `${Math.round(run.x * 10)}|${Math.round(run.y * 10)}|${run.text}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /* Runs back into a grid: rows by baseline, columns by the left edge runs line
@@ -9086,13 +9137,38 @@ function gridFromRuns(runs) {
     line.runs.sort((a, b) => a.x - b.x);
     const cells = [];
     const starts = [];
+    // A writer that draws each glyph as its own run (very common) gives us the
+    // position of every letter, so a word gap can be measured instead of
+    // guessed: the median step is the width of a letter, and a space is the one
+    // step that is clearly wider. Without this, "Power" arrives as "Pow er"
+    // and "Solar" as "Solar" glued to the word before it.
+    let letterStep = 0;
+    if (line.runs.length > 3 && line.runs.filter((r) => r.text.length <= 2).length > line.runs.length * 0.7) {
+      const steps = [];
+      for (let i = 1; i < line.runs.length; i++) {
+        const step = line.runs[i].x - line.runs[i - 1].x;
+        if (step > 0) steps.push(step);
+      }
+      steps.sort((a, b) => a - b);
+      if (steps.length) letterStep = steps[Math.floor(steps.length / 2)];
+    }
     let prev = null;
     for (const run of line.runs) {
       // A word further than about one glyph from the last one is a new cell; a
       // word that follows closely is the same cell, wrapped by the exporter.
       const gap = prev ? run.x - (prev.x + prev.text.length * prev.size * 0.5) : Infinity;
       if (prev && gap < run.size * 0.9) {
-        cells[cells.length - 1] = `${cells[cells.length - 1]} ${run.text}`.trim();
+        // Most PDFs draw a word letter by letter, each glyph its own run with no
+        // gap at all. A space here would turn "Authorised" into "A u t h o r i s
+        // e d", so the space is only added when the gap is a real one.
+        const cellText = cells[cells.length - 1];
+        const step = prev ? run.x - prev.x : 0;
+        let spaced = letterStep ? step > letterStep * 1.45 : gap > run.size * 0.14;
+        // Where the width test is unsure, the letters themselves say it: a word
+        // ending in lower case followed by one starting in upper case is two
+        // words, however tight the gap ("hashaktiSolar" -> "hashakti Solar").
+        if (!spaced && /[a-z]$/.test(prev.text) && /^[A-Z]/.test(run.text)) spaced = true;
+        cells[cells.length - 1] = spaced ? `${cellText} ${run.text}`.trim() : `${cellText}${run.text}`;
       } else {
         cells.push(run.text);
         starts.push(Math.round(run.x));
@@ -9242,8 +9318,18 @@ const looksLikeTotal = (row) => {
   return /^(total|grand total|sum|sub ?total)\b/.test(first);
 };
 
+/* A row is a header only if it names a customer and at least one thing about
+   the job itself. Somebody's terms and conditions say "Confirmation" and
+   "Delivery" too, and matching those turned a page of fine print into six
+   phantom orders. */
+const headerLooksLikeOrders = (idx) => idx.customer !== undefined
+  && (idx.project !== undefined || idx.kwp !== undefined || idx.mt !== undefined);
+
 function ordersFromGrid(grid) {
   const found = findHeaderRow(grid, COLUMN_ALIASES, 2);
+  if (found.at >= 0 && !headerLooksLikeOrders(found.idx)) {
+    return { rows: [], header: { ...found, at: -1 }, grid, reason: 'no-orders' };
+  }
   if (found.at < 0) {
     const seen = (grid[0] || []).filter(Boolean).slice(0, 8).join(', ');
     throw new ImportError(
@@ -9257,6 +9343,9 @@ function ordersFromGrid(grid) {
     if (looksLikeTotal(row)) continue;
     const customer = get(row, 'customer');
     if (!customer) continue;
+    // Fine print wraps into the first column of a printed page. A customer name
+    // is short; a paragraph that happens to start in that column is not one.
+    if (customer.length > 70 || /[:;]$/.test(customer)) continue;
     const num = (field) => {
       const raw = get(row, field);
       if (!raw) return null;
@@ -9424,6 +9513,208 @@ async function readIntoBox(id, file, build) {
   }
 }
 
+/* ── what the file did not say, asked instead of guessed ─────────
+ * An order confirmation is not an order sheet: it has a buyer block, an OC
+ * number, a dispatch date and a line item table, and none of them are columns.
+ * Guessing a kWp out of a document that also prints tax amounts is how a wrong
+ * order gets into the book. So the reader takes what it is sure of, shows it,
+ * and asks for the rest - with Skip allowed for anything the person does not
+ * know yet.
+ */
+
+/* A PDF that draws every glyph on its own leaves a space after some capitals:
+   "B ram hashakti" for "Bramhashakti". The pattern has to be applied until it
+   stops changing, because one pass cannot see the second half of a word whose
+   letters were each their own run. */
+const tidyWords = (text) => {
+  let out = String(text || '').replace(/\s+/g, ' ').trim();
+  for (let i = 0; i < 4; i++) {
+    const next = out.replace(/([A-Z])\s(?=[a-z])/g, '$1');
+    if (next === out) break;
+    out = next;
+  }
+  return out.trim();
+};
+
+/* A file name is a hint, not a fact: "AMBIENCE SOLAR SOLUTIONS" is a company
+   whose name is written in capitals, so only words with no capital at all are
+   tidied. Anything already cased is left exactly as the owner wrote it. */
+const titleCase = (text) => tidyWords(text)
+  .split(' ')
+  .map((w) => (w.length > 2 && w === w.toLowerCase() ? w[0].toUpperCase() + w.slice(1) : w))
+  .join(' ');
+
+function buyerFromGrid(grid) {
+  const clean = grid.map((row) => row.map((c) => tidyWords(c)));
+  for (let r = 0; r < clean.length; r++) {
+    const row = clean[r];
+    for (let c = 0; c < row.length; c++) {
+      const squashed = String(row[c] || '').replace(/\s+/g, '').toLowerCase();
+      if (!squashed.includes('buyer') || !squashed.includes('name')) continue;
+      const parts = [];
+      for (let k = r + 1; k < Math.min(clean.length, r + 9); k++) {
+        const cell = String((clean[k] || [])[c] || '').trim();
+        if (!cell) continue;
+        // The name is two or three short lines; the address starts with a plot
+        // number, and the tax block starts with GSTIN. Stop at either.
+        if (/gstin|place of supply|state code|pin ?code|india\s*-\s*\d/i.test(cell)) break;
+        if (/^\d/.test(cell) || /\d{3,}\s*,/.test(cell)) break;
+        parts.push(cell);
+        if (parts.length >= 3) break;
+      }
+      const name = tidyWords(parts.join(' '));
+      if (name.length >= 3 && name.length <= 80 && /[a-z]/i.test(name)) return name;
+    }
+  }
+  return '';
+}
+
+function suggestOrder(grid, fileName) {
+  // Every cell is cleaned of the stray spaces a glyph-by-glyph PDF leaves
+  // behind ("B ram hashakti"), so labels can be found by their words.
+  const clean = grid.map((row) => row.map((c) => tidyWords(c)));
+  const rowsText = clean.map((row) => row.filter(Boolean).join(' | '));
+  const flat = rowsText.join(' \n ');
+  const dateIn = (text) => {
+    const m = /(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}|\d{4}-\d{2}-\d{2})/.exec(text || '');
+    return m ? parseDate(m[1]) : null;
+  };
+  const after = (label) => {
+    const row = rowsText.find((r) => label.test(r));
+    return row ? dateIn(row) : null;
+  };
+  const out = {
+    customer: buyerFromGrid(grid),
+    project: '',
+    kwp: null,
+    mt: null,
+    po_date: after(/OC\s*Date/i) || after(/\bPO\s*Date\b/i) || after(/Order\s*Date/i),
+    due_date: after(/Delivery\s*\/?\s*Dispatch/i) || after(/Dispatch\s*Date/i) || after(/Delivery\s*Date/i),
+    ref: '',
+    from: [],
+  };
+  const refRow = rowsText.find((r) => /OC\s*(Number|No)/i.test(r));
+  if (refRow) out.ref = (/([A-Z]{2,}[\/.-][A-Z0-9\/.\-]{3,})/i.exec(refRow) || [])[1] || '';
+  const fileDate = (/(\d{4}-\d{2}-\d{2})/.exec(String(fileName || '')) || [])[1];
+  if (!out.po_date && fileDate) out.po_date = parseDate(fileDate);
+  // Numbers, only where the document itself names the unit.
+  const kwp = /(\d+(?:\.\d+)?)\s*k\s*w\s*p/i.exec(flat);
+  if (kwp) out.kwp = Number(kwp[1]);
+  const mt = /(\d+(?:\.\d+)?)\s*m\s*t\b/i.exec(flat);
+  if (mt) out.mt = Number(mt[1]);
+  // The first line item is the job in most OCs.
+  const headAt = clean.findIndex((row) => row.some((c) => /description/i.test(String(c || ''))));
+  if (headAt >= 0) {
+    // A line item row is the first row under that header that carries numbers as
+    // well as words: quantity, rate, amount. The fine print has words only.
+    for (let r = headAt + 1; r < Math.min(clean.length, headAt + 8); r++) {
+      const row = clean[r] || [];
+      const numeric = row.filter((c) => /^[\d.,%\s]+$/.test(String(c || '')) && String(c || '').trim()).length;
+      if (numeric < 2) continue;
+      const cell = row
+        .slice(1)
+        .map((c) => String(c || '').trim())
+        .find((c) => c.length > 6 && !/^[\d.,%]+$/.test(c) && /[a-z]/i.test(c));
+      if (cell) out.project = cell.slice(0, 90);
+      break;
+    }
+  }
+  // A file named after the customer is the commonest hint there is.
+  if (!out.customer) {
+    const base = String(fileName || '')
+      .replace(/\.[a-z0-9]+$/i, '')
+      .replace(/order\s*confirmation/gi, ' ')
+      .replace(/\boc\b|\bpo\b/gi, ' ')
+      .replace(/[\d_./-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (base.length >= 3 && !/^(orders?|import|sheet|scan|document)$/i.test(base)) out.customer = titleCase(base);
+  }
+  if (out.customer) out.from.push('customer');
+  if (out.po_date) out.from.push('OC date');
+  if (out.due_date) out.from.push('dispatch date');
+  if (out.kwp) out.from.push('kWp');
+  if (out.mt) out.from.push('MT');
+  if (out.project) out.from.push('item');
+  return out;
+}
+
+const ASK_FIELDS = [
+  ['customer', 'Customer', 'text', 'The name this order is filed under'],
+  ['project', 'Project', 'text', 'Site or job name'],
+  ['kwp', 'kWp', 'number', ''],
+  ['mt', 'MT', 'number', ''],
+  ['po_date', 'PO date', 'date', ''],
+  ['due_date', 'Due date', 'date', ''],
+];
+
+/* The block that asks. Every field can be left empty; the note says so, so
+   nobody sits waiting for a value they do not have. */
+function askFieldsHtml(suggest, which, mode) {
+  const fields = ASK_FIELDS.filter(([key]) => which.includes(key));
+  if (!fields.length) return '';
+  const rows = fields.map(([key, label, type, hint]) => {
+    const value = suggest && suggest[key] !== null && suggest[key] !== undefined && suggest[key] !== '' ? String(suggest[key]) : '';
+    return `<label class="imp-ask-field">
+      <span>${esc(label)}${value ? ' <i class="imp-sug">from the file</i>' : ''}</span>
+      <input name="ask_${key}" type="${type}" value="${esc(value)}" ${type === 'number' ? 'step="0.01" min="0"' : ''} placeholder="${hint ? esc(hint) : 'leave empty to skip'}" />
+    </label>`;
+  }).join('');
+  return `<div class="imp-ask">
+    <div class="imp-ask-head">
+      <b>${mode === 'manual' ? 'This file is not an order table' : 'Some columns are empty'}</b>
+      <span>${mode === 'manual'
+        ? 'I read the document but could not line it up as rows. Fill what you know and this becomes one order.'
+        : 'Values below are filled into every row that is missing them.'}</span>
+    </div>
+    <div class="imp-ask-grid">${rows}</div>
+    <p class="sub-line">Anything you leave empty stays empty - press Import and the order is made without it.${mode === 'manual' ? ' A customer name is the one thing needed to make the order.' : ''}</p>
+  </div>`;
+}
+
+/* Reading one field off the form, as the type the order book stores. */
+function askValues(data, keys) {
+  const out = {};
+  for (const key of keys) {
+    const raw = String(data['ask_' + key] || '').trim();
+    if (!raw) continue;
+    if (key === 'kwp' || key === 'mt') {
+      const num = Number(raw.replace(/[^0-9.]/g, ''));
+      if (Number.isFinite(num)) out[key] = num;
+    } else if (key === 'po_date' || key === 'due_date') {
+      out[key] = parseDate(raw);
+    } else {
+      out[key] = tidyWords(raw);
+    }
+  }
+  return out;
+}
+
+function blankOrder(fill) {
+  return {
+    customer: fill.customer || '',
+    project: fill.project || '',
+    structure_type: '',
+    kwp: fill.kwp === undefined ? null : fill.kwp,
+    mt: fill.mt === undefined ? null : fill.mt,
+    po_date: fill.po_date || null,
+    conf_date: null,
+    due_date: fill.due_date || null,
+    priority: fill.priority || 'Medium',
+    sales_owner: fill.sales_owner || '',
+    o_des: null,
+    o_pro: null,
+    o_prd: null,
+    remarks: fill.remarks || '',
+  };
+}
+
+/* Which of the asked columns are empty in every row that will be imported. */
+function emptyAcross(rows) {
+  const watch = ['project', 'kwp', 'mt', 'po_date', 'due_date'];
+  return watch.filter((key) => rows.every((r) => r[key] === null || r[key] === undefined || r[key] === ''));
+}
+
 function previewHtml({ parsed, rows, mapped, fields, note, problems }) {
   const head = fields.map(([key, label]) => {
     const hit = mapped[key];
@@ -9452,13 +9743,14 @@ function fmtCell(v) {
 
 function importModal() {
   let ready = null;
+  const askKeys = ['customer', 'project', 'kwp', 'mt', 'po_date', 'due_date'];
   const fields = [
     ['customer', 'Customer'], ['project', 'Project'], ['kwp', 'kWp'], ['mt', 'MT'],
     ['po_date', 'PO date'], ['due_date', 'Due date'],
   ];
   const body = `
     ${importBoxHtml('ordImp')}
-    <details class="imp-more" ${''}>
+    <details class="imp-more">
       <summary>Paste rows instead</summary>
       <label class="field"><span>Paste rows (first line = headers)</span>
         <textarea name="csv" style="min-height:150px" class="mono" placeholder="Customer,Project,kWp,MT,PO Date,Confirmation Date,Due Date,Priority,Sales Owner,Remarks"></textarea>
@@ -9477,9 +9769,29 @@ function importModal() {
     wide: true,
     async onSubmit(data) {
       const text = String(data.csv || '').trim();
-      let rows = ready && ready.rows;
-      if ((!rows || !rows.length) && text) rows = ordersFromGrid(parseCsv(text, delimiterFor(text))).rows;
-      if (!rows || !rows.length) throw new Error('Drop a file or paste rows first');
+      const fill = askValues(data, askKeys);
+      let rows = ready && ready.rows && ready.rows.length ? ready.rows.map((r) => ({ ...r })) : [];
+      if (!rows.length && text) {
+        try {
+          rows = ordersFromGrid(parseCsv(text, delimiterFor(text))).rows.map((r) => ({ ...r }));
+        } catch (err) {
+          rows = [];
+        }
+      }
+      if (!rows.length) {
+        if (!fill.customer) throw new Error('Type the customer name, drop a file with an order table, or paste rows');
+        rows = [blankOrder(fill)];
+      } else {
+        // Whatever the file left empty, the answers fill - once, for every row.
+        for (const row of rows) {
+          for (const key of ['project', 'kwp', 'mt', 'po_date', 'due_date']) {
+            const empty = row[key] === null || row[key] === undefined || row[key] === '';
+            if (empty && fill[key] !== undefined) row[key] = fill[key];
+          }
+        }
+      }
+      const nameless = rows.filter((r) => !String(r.customer || '').trim()).length;
+      if (nameless) throw new Error(`${nameless} row(s) have no customer name. Fill the customer field or drop a file that names one.`);
       if (rows.length > 500) throw new Error('Import up to 500 rows at a time');
       const res = await apiWithDelta('/api/import', 'POST', { rows });
       apply(res);
@@ -9492,11 +9804,39 @@ function importModal() {
   wireImportBox('ordImp', async (file) => {
     ready = null;
     const built = await readIntoBox('ordImp', file, (parsed) => {
-      const { rows, header } = ordersFromGrid(parsed.grid);
+      const guess = suggestOrder(parsed.grid, file.name);
+      let rows = [];
+      let header = { idx: {}, score: 0 };
+      let reason = '';
+      try {
+        const got = ordersFromGrid(parsed.grid);
+        rows = got.rows;
+        header = got.header;
+        if (!rows.length && got.reason === 'no-orders') {
+          reason = 'the rows do not line up as an order table';
+        }
+      } catch {
+        reason = 'no order table in it';
+      }
+
+      if (!rows.length) {
+        // An order confirmation, an invoice, a letter: read, but not a table.
+        // The person knows what it says, so the dialog asks them, with whatever
+        // the document did give pre-filled and marked as coming from the file.
+        return {
+          rows: [],
+          manual: true,
+          html: `${guess.ref ? `<div class="imp-head"><b>${esc(parsed.kind)}</b><span>${esc(guess.ref)}</span></div>` : ''}
+            <p class="sub-line">${esc(parsed.kind)} read: ${parsed.grid.length} line(s). ${esc(reason)}</p>
+            ${askFieldsHtml(guess, askKeys, 'manual')}`,
+        };
+      }
+
       const problems = [];
       if (header.score < 4) problems.push(`Only ${header.score} of the usual columns were named. Check the preview before importing.`);
       if (rows.length > 500) problems.push(`${rows.length} rows found; only 500 can be imported at a time.`);
-      const built = {
+      const missing = emptyAcross(rows);
+      return {
         rows,
         html: previewHtml({
           parsed,
@@ -9505,11 +9845,10 @@ function importModal() {
           fields,
           note: `Read from ${file.name}. Nothing is saved until you press Import.`,
           problems,
-        }),
+        }) + askFieldsHtml(guess, missing, 'table'),
       };
-      return built;
     });
-    if (built && built.rows && built.rows.length) ready = built;
+    if (built) ready = built;
   });
 
   const tpl = $('#tplLink');

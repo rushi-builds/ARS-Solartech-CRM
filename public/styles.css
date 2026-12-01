@@ -3282,6 +3282,30 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
   max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .imp-table tr:last-child td { border-bottom: 0; }
+/* The part that asks. It only appears when the file left something out, and
+   every field in it may stay empty: an order with no due date is still an
+   order, and nobody should be blocked at 9pm by a date they do not have. */
+.imp-ask {
+  margin-top: 12px; padding: 12px 13px; border-radius: 13px;
+  border: 1px solid var(--warn-line); background: var(--warn-soft);
+}
+.imp-ask-head { display: grid; gap: 2px; margin-bottom: 10px; }
+.imp-ask-head b { font-size: 12.5px; color: var(--warn-ink); }
+.imp-ask-head span { font-size: 11.5px; color: var(--text-2); line-height: 1.45; }
+.imp-ask-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 10px; }
+.imp-ask-field { display: grid; gap: 4px; min-width: 0; }
+.imp-ask-field > span { font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); }
+.imp-ask-field input {
+  width: 100%; min-width: 0; padding: 7px 9px; border-radius: 9px; font-size: 12.5px;
+  color: var(--text); background: var(--field); border: 1px solid var(--line-2);
+}
+.imp-ask-field input:focus { outline: none; border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
+.imp-ask-field input::placeholder { color: var(--text-3); }
+.imp-sug { font-style: normal; text-transform: none; letter-spacing: 0; color: var(--warn-ink); }
+.imp-ask .sub-line { margin-top: 9px; }
+@media (max-width: 520px) {
+  .imp-ask-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .imp-more { margin-top: 12px; }
 .imp-more summary {
   cursor: pointer; font-size: 12px; color: var(--text-3); padding: 4px 0; list-style-position: inside;
