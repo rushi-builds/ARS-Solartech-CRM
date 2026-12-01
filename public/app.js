@@ -110,9 +110,14 @@ function syncThemeColor(theme) {
   if (m) m.setAttribute('content', theme === 'light' ? '#f4f2ee' : '#08090c');
 }
 function paintTheme() {
+  const light = currentTheme() === 'light';
+  const sidebarLogo = $('.brand-mark');
+  if (sidebarLogo) {
+    const logoSrc = light ? sidebarLogo.dataset.lightSrc : sidebarLogo.dataset.darkSrc;
+    if (logoSrc && sidebarLogo.getAttribute('src') !== logoSrc) sidebarLogo.setAttribute('src', logoSrc);
+  }
   const btn = $('#themeBtn');
   if (!btn) return;
-  const light = currentTheme() === 'light';
   // Only redraw when the glyph is actually wrong. Assigning innerHTML on every
   // boot swapped the <svg> the pointer had just finished clicking for a new
   // node, which is the kind of thing that makes one click in fifty land on
