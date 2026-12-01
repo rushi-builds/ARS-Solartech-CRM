@@ -1,5 +1,12 @@
 # Move the CRM to the ARS account
 
+**Done.** The Worker and its database live in the ARS account and answer on
+**`https://cloud.arssolartech.co.in`**. The old account's
+`ars-solartech-crm.ktmenergyexperts.workers.dev` name is gone with the old
+Worker, so it is the wrong thing to test a deploy against - the commands further
+down that still show it are the record of how the move was checked, not the
+address to use today.
+
 > ### ⛔ One application. Only this one.
 >
 > **`ars-solartech-crm`** — one Worker, one D1 database, both named

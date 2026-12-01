@@ -26,8 +26,8 @@ Current state this brief assumes:
 | deploy from | `master`, at or after `6bae11e` (PR #113, #114, #115, #116, #117 and this one merged) |
 | schema version | **17** (`revision.schema_version`), adds `orders.rate` and `orders.gst` (the price an invoice is computed from) on top of v16's `qc_checks.label` |
 | Worker name | `ars-solartech-crm` |
-| production URL today | `https://ars-solartech-crm.ktmenergyexperts.workers.dev` |
-| URL once the domain is decided | `https://cloud.arssolartech.in` (Step 2 of `DEPLOY.md`, **owner-blocked**) |
+| production URL | `https://cloud.arssolartech.co.in` - live, custom domain on the Worker, zone `arssolartech.co.in` |
+| `workers.dev` | off in the ARS account, both Production and Preview - the custom domain is the address |
 
 ---
 
@@ -108,7 +108,7 @@ report the error rather than hand-running DDL against production.
 The build check proves the *code* is live. These prove the *features* answer:
 
 ```bash
-HOST=https://ars-solartech-crm.ktmenergyexperts.workers.dev
+HOST=https://cloud.arssolartech.co.in
 
 # the QC sheet exists and refuses anonymous callers (401, not 404)
 curl -s -o /dev/null -w '%{http_code}\n' $HOST/api/orders/ARS-1/qc

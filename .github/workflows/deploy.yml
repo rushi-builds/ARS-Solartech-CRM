@@ -58,7 +58,7 @@ jobs:
       - name: Is the deployment the thing that is running?
         if: steps.token.outputs.have == 'yes'
         env:
-          HOST: https://ars-solartech-crm.ktmenergyexperts.workers.dev
+          HOST: https://cloud.arssolartech.co.in
         run: |
           set -u
           sleep 10
@@ -83,7 +83,7 @@ jobs:
       - name: What was deployed
         if: steps.token.outputs.have == 'yes'
         env:
-          HOST: https://ars-solartech-crm.ktmenergyexperts.workers.dev
+          HOST: https://cloud.arssolartech.co.in
         run: |
           {
             echo "### Live"

@@ -27,6 +27,27 @@ Two of the three steps need **you**: Step 1 needs Cloudflare access, and Step 2
 needs a decision before it needs anything else. The last step is verification,
 and it fails loudly, so nothing gets quietly half-done.
 
+### Where the CRM actually answers
+
+| | |
+|---|---|
+| **live address** | **`https://cloud.arssolartech.co.in`** - this is the one to open, check and give to the office |
+| Worker | `ars-solartech-crm`, in the **ARS account** (`ars-oms` is that account's workers.dev name) |
+| custom domain | `cloud.arssolartech.co.in`, a **Production** domain on the Worker, zone `arssolartech.co.in` |
+
+The old `ars-solartech-crm.ktmenergyexperts.workers.dev` address belongs to the
+**old account** and no longer serves this app: that Worker was migrated, so the
+old name is dead. In the new account both workers.dev toggles (Production and
+Preview) are **off**, which is deliberate - the app is meant to be reached on its
+own domain, not on a `workers.dev` name. Cloudflare still prints
+`ars-solartech-crm.ars-oms.workers.dev` under **Domains** with the switch beside
+it; if anyone ever turns that switch on, that URL starts working too, and turning
+it off again does not touch the custom domain.
+
+So: every `curl`, every `verify:deploy`, every "is it live" question in this page
+uses **`cloud.arssolartech.co.in`**. A check that points at a workers.dev name
+will fail even when the deploy is perfect.
+
 ---
 
 ## Go-live day - the 15-minute order
@@ -40,7 +61,7 @@ machine, one command:
 ```bash
 npm ci
 npm run build
-npm run smoke:all          # ends with TOTAL ok=67 bad=0
+npm run smoke:all          # ends with bad=0 - every script, every check
 ```
 
 If anything fails, stop. Nothing below is worth doing on a tree that is not
@@ -68,9 +89,13 @@ readiness probe, the security headers, the 401 to a stranger, a guessed customer
 link, and a sign-in posted from another site.
 
 ```bash
-npm run verify:deploy -- https://ars-solartech-crm.ktmenergyexperts.workers.dev
+npm run verify:deploy      # the default host is cloud.arssolartech.co.in
 # ends with: the deploy is live, current, and the locks are on
 ```
+
+The host is a default on purpose: the live address is the custom domain, and the
+`workers.dev` switches on this Worker are off, so a check aimed at a workers.dev
+name would report a healthy deploy as broken.
 
 **5. Open it on a phone as well as a desktop.** Sign in, open one order, press
 the pencil, type a word, press Save, then press Download on both reports. If
@@ -142,15 +167,15 @@ allows.
 
 ```bash
 # 1. the deployment is the new one, and the database is reachable
-curl -s https://ars-solartech-crm.ktmenergyexperts.workers.dev/healthz
+curl -s https://cloud.arssolartech.co.in/healthz
 #    {"ok":true,"db":"ready","at":"…"}
 
 # 2. the security headers are actually on the page now
-curl -sI https://ars-solartech-crm.ktmenergyexperts.workers.dev/ | grep -i x-robots-tag
+curl -sI https://cloud.arssolartech.co.in/ | grep -i x-robots-tag
 #    X-Robots-Tag: noindex, nofollow, noarchive
 
 # 3. realtime is wired
-curl -s https://ars-solartech-crm.ktmenergyexperts.workers.dev/live
+curl -s https://cloud.arssolartech.co.in/live
 #    {"error":"signin_required"}   ← correct: it refuses an anonymous socket
 ```
 
