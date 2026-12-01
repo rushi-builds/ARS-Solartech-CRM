@@ -9084,8 +9084,11 @@ function pdfRuns(objs) {
         if (v === "'" || v === '"') y -= lead || size * 1.2;
         const last = stack.filter((t) => t.t === 'str').pop();
         if (last) {
-          const text = pdfDecode(last.bytes, font).replace(/\s+/g, ' ').trim();
-          if (text) runs.push(pdfSpot(x, y, size, ctm, text));
+          const raw = pdfDecode(last.bytes, font).replace(/\s+/g, ' ');
+          // A space is often its own string, drawn to move the pen on. Dropping
+          // it with the trim is what welded "SOLAR SOLUTIONS" into one word.
+          if (raw.trim()) runs.push(pdfSpot(x, y, size, ctm, raw.trim() + (/\s$/.test(raw) ? ' ' : '')));
+          else if (raw) runs.push(pdfSpot(x, y, size, ctm, ' '));
         }
         stack = [];
         continue;
@@ -9098,8 +9101,8 @@ function pdfRuns(objs) {
             if (item.t === 'str') text += pdfDecode(item.bytes, font);
             else if (item.t === 'num' && item.v < -180) text += ' ';
           }
-          const clean = text.replace(/\s+/g, ' ').trim();
-          if (clean) runs.push(pdfSpot(x, y, size, ctm, clean));
+          if (text.trim()) runs.push(pdfSpot(x, y, size, ctm, text));
+          else if (text) runs.push(pdfSpot(x, y, size, ctm, ' '));
         }
         stack = [];
         continue;
@@ -9153,7 +9156,16 @@ function gridFromRuns(runs) {
       if (steps.length) letterStep = steps[Math.floor(steps.length / 2)];
     }
     let prev = null;
+    let pendingSpace = false;
     for (const run of line.runs) {
+      if (!run.text.trim()) {
+        pendingSpace = true;
+        continue;
+      }
+      if (pendingSpace && cells.length) {
+        cells[cells.length - 1] = `${cells[cells.length - 1]} `.trimEnd();
+        pendingSpace = false;
+      }
       // A word further than about one glyph from the last one is a new cell; a
       // word that follows closely is the same cell, wrapped by the exporter.
       const gap = prev ? run.x - (prev.x + prev.text.length * prev.size * 0.5) : Infinity;
@@ -9163,12 +9175,15 @@ function gridFromRuns(runs) {
         // e d", so the space is only added when the gap is a real one.
         const cellText = cells[cells.length - 1];
         const step = prev ? run.x - prev.x : 0;
-        let spaced = letterStep ? step > letterStep * 1.45 : gap > run.size * 0.14;
+        let spaced = letterStep ? step > letterStep * 1.55 : gap > run.size * 0.14;
         // Where the width test is unsure, the letters themselves say it: a word
         // ending in lower case followed by one starting in upper case is two
         // words, however tight the gap ("hashaktiSolar" -> "hashakti Solar").
         if (!spaced && /[a-z]$/.test(prev.text) && /^[A-Z]/.test(run.text)) spaced = true;
-        cells[cells.length - 1] = spaced ? `${cellText} ${run.text}`.trim() : `${cellText}${run.text}`;
+        const carriesSpace = /\s$/.test(prev.text);
+        cells[cells.length - 1] = spaced || carriesSpace
+          ? `${cellText.trimEnd()} ${run.text}`.trim()
+          : `${cellText}${run.text}`;
       } else {
         cells.push(run.text);
         starts.push(Math.round(run.x));
@@ -9258,8 +9273,27 @@ async function tableFromText(bytes) {
 }
 
 /* One entry point: name and bytes in, a grid of cells out. */
+/* A picture has no text in it. Said plainly, because "this file is not text
+   this reader can read" is true and useless when the file is a photograph. */
+function imageKind(bytes) {
+  const b = bytes;
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'JPEG photo';
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'PNG image';
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return 'GIF image';
+  if (b[0] === 0x42 && b[1] === 0x4d) return 'bitmap image';
+  if (b[0] === 0x49 && b[1] === 0x49 && b[2] === 0x2a) return 'TIFF scan';
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45) return 'WebP image';
+  const brand = latin1(b.subarray(4, 12));
+  if (brand.startsWith('ftyphei') || brand.startsWith('ftypmif') || brand.startsWith('ftypavi')) return 'HEIC photo';
+  return '';
+}
+
 async function readTable(name, bytes) {
   const ext = (String(name || '').toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || '';
+  const picture = imageKind(bytes);
+  if (picture) {
+    throw new ImportError(`${picture}: there is no text in a picture to read. That needs OCR, which misreads digits. Send the Excel, PDF or Word file, or paste the rows.`);
+  }
   const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
   const isPdf = latin1(bytes.subarray(0, 5)) === '%PDF-';
   const isOle = bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0;
@@ -9527,7 +9561,7 @@ async function readIntoBox(id, file, build) {
    stops changing, because one pass cannot see the second half of a word whose
    letters were each their own run. */
 const tidyWords = (text) => {
-  let out = String(text || '').replace(/\s+/g, ' ').trim();
+  let out = String(text || '').replace(/\s+/g, ' ').replace(/([A-Za-z])&/g, '$1 &').trim();
   for (let i = 0; i < 4; i++) {
     const next = out.replace(/([A-Z])\s(?=[a-z])/g, '$1');
     if (next === out) break;
@@ -9555,15 +9589,18 @@ function buyerFromGrid(grid) {
       for (let k = r + 1; k < Math.min(clean.length, r + 9); k++) {
         const cell = String((clean[k] || [])[c] || '').trim();
         if (!cell) continue;
-        // The name is two or three short lines; the address starts with a plot
-        // number, and the tax block starts with GSTIN. Stop at either.
+        // The name is one or two short lines. The address starts with a plot
+        // number, a survey number with a comma, or simply keeps going; the tax
+        // block starts with GSTIN. Any of those ends the name.
         if (/gstin|place of supply|state code|pin ?code|india\s*-\s*\d/i.test(cell)) break;
-        if (/^\d/.test(cell) || /\d{3,}\s*,/.test(cell)) break;
+        if (/^\d/.test(cell)) break;
+        if (/\d/.test(cell) && /[,/]/.test(cell)) break;
+        if (cell.split(/\s+/).filter(Boolean).length > 6) break;
         parts.push(cell);
-        if (parts.length >= 3) break;
+        if (parts.join(' ').split(/\s+/).filter(Boolean).length >= 8) break;
       }
       const name = tidyWords(parts.join(' '));
-      if (name.length >= 3 && name.length <= 80 && /[a-z]/i.test(name)) return name;
+      if (name.length >= 3 && name.length <= 60 && /[a-z]/i.test(name)) return name;
     }
   }
   return '';
@@ -9619,17 +9656,28 @@ function suggestOrder(grid, fileName) {
       break;
     }
   }
-  // A file named after the customer is the commonest hint there is.
-  if (!out.customer) {
+  // A file named after the customer is the commonest hint there is - but only
+  // when the document has something order-like in it. A TDS certificate called
+  // "TDS_Abhay tiwari" is not an order from Mr Tiwari, and pre-filling a wrong
+  // customer is worse than pre-filling nothing.
+  const documentSignals = Boolean(out.po_date || out.due_date || out.kwp || out.mt || out.project || out.ref);
+  let fromName = '';
+  if (documentSignals) {
     const base = String(fileName || '')
       .replace(/\.[a-z0-9]+$/i, '')
       .replace(/order\s*confirmation/gi, ' ')
+      .replace(/^(tds|invoice|receipt|challan|quotation|quote|grn|payment|statement|report|scan)\b/i, ' ')
       .replace(/\boc\b|\bpo\b/gi, ' ')
       .replace(/[\d_./-]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-    if (base.length >= 3 && !/^(orders?|import|sheet|scan|document)$/i.test(base)) out.customer = titleCase(base);
+    if (base.length >= 3 && !/^(orders?|import|sheet|scan|document)$/i.test(base)) fromName = titleCase(base);
   }
+  // Two candidates, and the one with real word breaks wins: a buyer block that
+  // came out glued together ("AMBIENCESOLARSOLUTIONS") is the PDF's fault, while
+  // the same company written across a file name has its spaces intact.
+  const spaces = (text) => (String(text).match(/ /g) || []).length;
+  if (fromName && (!out.customer || spaces(fromName) > spaces(out.customer))) out.customer = fromName;
   if (out.customer) out.from.push('customer');
   if (out.po_date) out.from.push('OC date');
   if (out.due_date) out.from.push('dispatch date');

@@ -315,8 +315,10 @@ console.log('\nan OC is read for what it says, and the rest is asked for');
   ok(guess.kwp === 500, 'kWp is taken only because the document says kWp', String(guess.kwp));
   ok(guess.project === '', 'a line item that is only words does not become the project', guess.project);
 
-  const named = window.suggestOrder([['nothing useful']], 'AMBIENCE SOLAR SOLUTIONS.pdf');
+  const named = window.suggestOrder([['Dispatch Date', '10/12/2026']], 'AMBIENCE SOLAR SOLUTIONS.pdf');
   ok(named.customer === 'AMBIENCE SOLAR SOLUTIONS', 'a file named after the customer offers that name', named.customer);
+  const notOrder = window.suggestOrder([['nothing useful here']], 'TDS_Abhay tiwari.PDF');
+  ok(notOrder.customer === '', 'a TDS certificate offers no customer at all, because it is not an order', notOrder.customer);
 }
 
 console.log('\nthe dialog asks for what the file left out, and Skip is allowed');
