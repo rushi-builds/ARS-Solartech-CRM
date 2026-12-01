@@ -1,0 +1,523 @@
+/**
+ * Any file in, clean order rows out.
+ *
+ * The import used to accept one thing: CSV. In this office the same order book
+ * arrives as an Excel sheet, as a PDF of that sheet, as a Word table somebody
+ * typed, or as a text export from an ERP. Asking the buyer to "save as CSV" is
+ * asking them to do our work, so the browser reads the file itself.
+ *
+ * This smoke builds one file of each kind, byte for byte, and puts it through
+ * the reader that ships in app.js:
+ *
+ *   · .xlsx  - a zip of XML, with a real Excel date serial and a date style
+ *   · .docx  - a zip of XML holding a Word table
+ *   · .pdf   - a real PDF, made with pdf-lib, text placed cell by cell
+ *   · .csv / .txt - the plain cases, including a tab-separated file
+ *
+ * and one file of each kind that must be refused with a sentence a clerk can
+ * act on: a scan with no text, and an old .xls/.doc (an OLE container).
+ */
+import { readFileSync } from 'node:fs';
+import zlib from 'node:zlib';
+import { JSDOM } from 'jsdom';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
+
+const html = readFileSync('public/index.html', 'utf8');
+const css = readFileSync('public/styles.css', 'utf8');
+const app = readFileSync('public/app.js', 'utf8');
+
+const fails = [];
+const ok = (cond, label, extra = '') => {
+  console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${label}${extra ? '  ' + extra : ''}`);
+  if (!cond) fails.push(label);
+};
+
+/* ── a zip writer, because xlsx and docx are zips ─────────────── */
+const CRC_TABLE = (() => {
+  const table = new Int32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c;
+  }
+  return table;
+})();
+const crc32 = (buf) => {
+  let c = -1;
+  for (const byte of buf) c = CRC_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
+  return (c ^ -1) >>> 0;
+};
+
+function zip(files) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const f of files) {
+    const raw = Buffer.from(f.data);
+    const packed = f.store ? raw : zlib.deflateRawSync(raw);
+    const method = f.store ? 0 : 8;
+    const crc = crc32(raw);
+    const name = Buffer.from(f.name, 'utf8');
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(packed.length, 18);
+    local.writeUInt32LE(raw.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    locals.push(local, name, packed);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(method, 10);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(packed.length, 20);
+    central.writeUInt32LE(raw.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, name);
+    offset += local.length + name.length + packed.length;
+  }
+  const dir = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(dir.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, dir, end]);
+}
+
+const enc = new TextEncoder();
+const cell = (ref, value) => (value === null ? '' : `<c r="${ref}"><v>${value}</v></c>`);
+const cellD = (ref, value) => `<c r="${ref}" s="1"><v>${value}</v></c>`;
+const label = (ref, at) => `<c r="${ref}" t="s"><v>${at}</v></c>`;
+
+/* An order sheet as Excel would store it: the shared strings are separate, the
+   dates are serial numbers, and the date style is what says so. */
+function xlsxFile() {
+  const strings = ['Customer', 'Project', 'kWp', 'MT', 'PO Date', 'Due Date',
+    'Sunrise Solar Pvt Ltd', 'Rooftop 500 kWp', '12.5',
+    'Kirti Infra', 'Ground mount 250 kWp', '6'];
+  const sheet = `<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+  <row r="1">${label('A1', 0)}${label('B1', 1)}${label('C1', 2)}${label('D1', 3)}${label('E1', 4)}${label('F1', 5)}</row>
+  <row r="2">${label('A2', 6)}${label('B2', 7)}${cell('C2', 500)}${cell('D2', 12.5)}${cellD('E2', 46327)}${cellD('F2', 46366)}</row>
+  <row r="3">${label('A3', 9)}${label('B3', 10)}${cell('C3', 250)}${cell('D3', 6)}${cellD('E3', 46328)}${cellD('F3', 46371)}</row>
+</sheetData></worksheet>`;
+  return zip([
+    { name: '[Content_Types].xml', data: enc.encode('<?xml version="1.0"?><Types/>') },
+    { name: 'xl/workbook.xml', data: enc.encode(`<?xml version="1.0"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="Orders" sheetId="1" r:id="rId1"/></sheets></workbook>`) },
+    { name: 'xl/_rels/workbook.xml.rels', data: enc.encode(`<?xml version="1.0"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`) },
+    { name: 'xl/styles.xml', data: enc.encode(`<?xml version="1.0"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1"><numFmt numFmtId="164" formatCode="dd-mm-yyyy"/></numFmts>
+  <cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs>
+</styleSheet>`) },
+    { name: 'xl/sharedStrings.xml', data: enc.encode(`<?xml version="1.0"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${strings.map((s) => `<si><t>${s}</t></si>`).join('')}</sst>`) },
+    { name: 'xl/worksheets/sheet1.xml', data: enc.encode(sheet) },
+  ]);
+}
+
+/* A Word table, the shape a clerk types an order list into. */
+function docxFile() {
+  const para = (text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
+  const cell = (text) => `<w:tc>${para(text)}</w:tc>`;
+  const row = (...cells) => `<w:tr>${cells.map(cell).join('')}</w:tr>`;
+  const doc = `<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+  <w:p><w:r><w:t>Order book - week 48</w:t></w:r></w:p>
+  <w:tbl>
+    ${row('Customer', 'Project', 'kWp', 'MT', 'PO Date', 'Due Date')}
+    ${row('Sunrise Solar Pvt Ltd', 'Rooftop 500 kWp', '500', '12.5', '01-11-2026', '10-12-2026')}
+    ${row('Kirti Infra', 'Ground mount 250 kWp', '250', '6', '02/11/2026', '15/12/2026')}
+  </w:tbl>
+</w:body></w:document>`;
+  return zip([
+    { name: '[Content_Types].xml', data: enc.encode('<?xml version="1.0"?><Types/>') },
+    { name: 'word/document.xml', data: enc.encode(doc) },
+  ]);
+}
+
+/* A real PDF, the way a printed sheet looks: each cell placed on its own spot. */
+async function pdfFile(rows) {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([600, 800]);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const spacer = rows.length; // keep linters quiet about unused
+  void spacer;
+  const columns = [40, 210, 350, 410, 460, 530];
+  let y = 740;
+  for (const row of rows) {
+    columns.forEach((x, i) => {
+      if (row[i] === undefined) return;
+      page.drawText(String(row[i]), { x, y, size: 9, font });
+    });
+    y -= 16;
+  }
+  return Buffer.from(await doc.save());
+}
+
+async function scanPdf() {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([600, 800]);
+  page.drawRectangle({ x: 40, y: 500, width: 300, height: 180, borderWidth: 1 });
+  return Buffer.from(await doc.save());
+}
+
+/* ── run app.js the way the page does ─────────────────────────── */
+const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously' });
+const { window } = dom;
+window.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: 'unauthorized' }) });
+window.DecompressionStream = DecompressionStream;
+window.TextDecoder = TextDecoder;
+window.TextEncoder = TextEncoder;
+const script = window.document.createElement('script');
+script.textContent = app;
+window.document.body.appendChild(script);
+
+const read = (name, buf) => window.readTable(name, new Uint8Array(buf));
+const orders = (grid) => window.ordersFromGrid(grid);
+
+const SHEET_HEAD = ['Customer', 'Project', 'kWp', 'MT', 'PO Date', 'Due Date'];
+
+console.log('the drop box says what it takes, and shows the ring while it reads');
+{
+  const box = window.importBoxHtml('t1');
+  ok(/accept="\.xlsx,\.xlsm,\.xls,\.csv,\.tsv,\.txt,\.docx,\.doc,\.pdf"/.test(box),
+    'the file picker accepts every format the reader knows');
+  ok(/id="t1Ring"/.test(box) && /class="imp-ring"/.test(box), 'there is a spinning ring in the box');
+  ok(/id="t1Step"/.test(box) && /id="t1Done"/.test(box), 'a step line and a preview area follow it');
+  ok(/Excel \.xlsx, Word \.docx, PDF, CSV/.test(box), 'the box spells out the formats instead of naming one');
+  ok(/@keyframes imp-spin/.test(css) && /animation: imp-spin/.test(css), 'the ring actually turns');
+  ok(/\.imp-box\.busy \.imp-ico/.test(css), 'and the box dims while a file is being read');
+  ok(/\.imp-chip\.warn/.test(css), 'a column the reader could not match is flagged amber');
+  ok(/\.imp-table th \{[^}]*position: sticky/s.test(css), 'the preview keeps its header while it scrolls');
+}
+
+console.log('\nExcel: shared strings, numbers, and real Excel dates');
+{
+  const out = await read('orders.xlsx', xlsxFile());
+  ok(out.kind === 'Excel sheet "Orders"', 'the sheet is named after itself', out.kind);
+  ok(out.grid.length === 3, 'three rows: the header and two orders', String(out.grid.length));
+  ok(out.grid[0].join('|') === SHEET_HEAD.join('|'), 'the header row comes back cell by cell');
+  ok(out.grid[1][0] === 'Sunrise Solar Pvt Ltd', 'and so does the first customer', out.grid[1][0]);
+  ok(out.grid[1][4] === '2026-11-01', 'the date serial became a date, because the style said it was one', out.grid[1][4]);
+  const built = orders(out.grid);
+  ok(built.rows.length === 2, 'two orders were built from the sheet', String(built.rows.length));
+  const r0 = built.rows[0];
+  ok(r0.customer === 'Sunrise Solar Pvt Ltd' && r0.project === 'Rooftop 500 kWp', 'customer and project are mapped');
+  ok(r0.kwp === 500 && r0.mt === 12.5, 'kWp and MT are numbers', `${r0.kwp} / ${r0.mt}`);
+  ok(r0.po_date === '2026-11-01' && r0.due_date === '2026-12-10', 'and the dates survive the trip',
+    `${r0.po_date} / ${r0.due_date}`);
+  ok(r0.priority === 'Medium', 'a row with no priority gets the default, not an empty cell');
+}
+
+console.log('\nWord: a typed table, with a title line above it');
+{
+  const out = await read('orders.docx', docxFile());
+  ok(out.kind === 'Word table', 'the table is picked over the paragraph around it', out.kind);
+  ok(out.grid.length === 3, 'title line left out, three rows kept', String(out.grid.length));
+  ok(out.grid[0].join('|') === SHEET_HEAD.join('|'), 'the header row is intact');
+  const built = orders(out.grid);
+  ok(built.rows.length === 2, 'two orders', String(built.rows.length));
+  ok(built.rows[1].customer === 'Kirti Infra', 'second customer read', built.rows[1].customer);
+  ok(built.rows[1].po_date === '2026-11-02', 'a DD/MM/YYYY date is read as a date', built.rows[1].po_date);
+}
+
+console.log('\nPDF: text placed cell by cell, put back into rows and columns');
+{
+  const buf = await pdfFile([
+    ['Customer', 'Project', 'kWp', 'MT'],
+    ['Sunrise Solar Pvt Ltd', 'Rooftop 500 kWp', '500', '12.5'],
+    ['Kirti Infra', 'Ground mount', '250', '6'],
+  ]);
+  const out = await read('orders.pdf', buf);
+  ok(out.kind === 'PDF', 'the PDF is recognised by its own first bytes, not its extension', out.kind);
+  ok(out.grid.length === 3, 'three lines came out of the page', String(out.grid.length));
+  ok(out.grid[0][0] === 'Customer' && out.grid[0][3] === 'MT', 'the header cells land in the right columns',
+    out.grid[0].join('|'));
+  const built = orders(out.grid);
+  ok(built.rows.length === 2, 'two orders out of a PDF', String(built.rows.length));
+  ok(built.rows[0].customer === 'Sunrise Solar Pvt Ltd', 'the customer text is whole', built.rows[0].customer);
+  ok(built.rows[1].kwp === 250 && built.rows[1].mt === 6, 'numbers stay numbers', `${built.rows[1].kwp} / ${built.rows[1].mt}`);
+}
+
+console.log('\nCSV and text: commas, tabs, semicolons, and a pipe table');
+{
+  const csv = 'Customer,Project,kWp,MT,PO Date\nSunrise Solar,500 kWp,500,12.5,01-11-2026\nKirti Infra,250 kWp,250,6,02-11-2026\n';
+  const out = await read('orders.csv', Buffer.from(csv, 'utf8'));
+  ok(out.kind === 'CSV', 'a CSV is still a CSV', out.kind);
+  ok(orders(out.grid).rows.length === 2, 'two orders from the plain case');
+
+  const tsv = 'Customer\tProject\tkWp\nSunrise Solar\t500 kWp\t500\nKirti Infra\t250 kWp\t250\n';
+  const outTab = await read('orders.txt', Buffer.from(tsv, 'utf8'));
+  ok(outTab.kind === 'tab-separated text', 'a tab export is read as tabs, not as one column', outTab.kind);
+  ok(orders(outTab.grid).rows.length === 2, 'two orders from a tab file');
+
+  const semi = 'Customer;Project;kWp\nSunrise Solar;500 kWp;500\nKirti Infra;250 kWp;250\n';
+  const outSemi = await read('orders.csv', Buffer.from(semi, 'utf8'));
+  ok(outSemi.kind === 'semicolon-separated text', 'a semicolon CSV is noticed', outSemi.kind);
+  ok(orders(outSemi.grid).rows.length === 2, 'two orders from a semicolon file');
+}
+
+/* An OC, the way the office actually receives them: a title, a buyer block, an
+   OC date, a dispatch date and a line item table. Not one column header. */
+async function ocPdf() {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([600, 800]);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const put = (text, x, y, size = 9) => page.drawText(text, { x, y, size, font });
+  put('Order Confirmation | OC /26-27/221 | 2026-11-17', 30, 760, 10);
+  put('Name and Address of Buyer', 320, 700);
+  put('Bramhashakti Solar EPC', 320, 688);
+  put('& Power Solutions', 320, 676);
+  put('GSTIN:27BXGPG9246Q1ZO', 320, 664);
+  put('OC Date', 30, 640);
+  put('17/11/2026', 150, 640);
+  put('Delivery / Dispatch', 30, 620);
+  put('30/11/2026', 150, 620);
+  put('# Description', 30, 580);
+  put('HSM/SAC', 250, 580);
+  put('Quantity', 330, 580);
+  put('1 Rooftop structure 500 kWp', 40, 564);
+  put('9954', 250, 564);
+  put('12.5', 330, 564);
+  return Buffer.from(await doc.save());
+}
+
+console.log('\nan OC is read for what it says, and the rest is asked for');
+{
+  // Pure suggestion logic first, without a dialog in the way.
+  const grid = [
+    ['Order Confirmation | OC /26-27/221 | 2026-11-17'],
+    ['Name and Address of Buyer', '', '', 'Supplier'],
+    ['Bramhashakti Solar EPC', '', '', 'EVSTRUCT'],
+    ['& Power Solutions', '', '', 'LIMITED'],
+    ['GSTIN:27BXGPG9246Q1ZO'],
+    ['OC Date', '17/11/2026'],
+    ['Delivery / Dispatch', '30/11/2026'],
+    ['# Description', 'HSN/SAC', 'Quantity'],
+    ['1 Rooftop structure 500 kWp', '9954', '12.5'],
+  ];
+  const guess = window.suggestOrder(grid, 'Order Confirmation_OC_26-27_221_2026-11-17.pdf');
+  ok(guess.customer === 'Bramhashakti Solar EPC & Power Solutions', 'the buyer block becomes the customer', guess.customer);
+  ok(guess.po_date === '2026-11-17', 'the OC date is read as the PO date', guess.po_date);
+  ok(guess.due_date === '2026-11-30', 'and dispatch as the due date', guess.due_date);
+  ok(guess.kwp === 500, 'kWp is taken only because the document says kWp', String(guess.kwp));
+  ok(guess.project === '', 'a line item that is only words does not become the project', guess.project);
+
+  const named = window.suggestOrder([['nothing useful']], 'AMBIENCE SOLAR SOLUTIONS.pdf');
+  ok(named.customer === 'AMBIENCE SOLAR SOLUTIONS', 'a file named after the customer offers that name', named.customer);
+}
+
+console.log('\nthe dialog asks for what the file left out, and Skip is allowed');
+{
+  window.importModal();
+  const bytes = await ocPdf();
+  const input = window.document.querySelector('#ordImpFile');
+  const file = {
+    name: 'oc-221.pdf',
+    size: bytes.length,
+    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  };
+  Object.defineProperty(input, 'files', { value: [file], configurable: true });
+  input.dispatchEvent(new window.Event('change'));
+  await new Promise((r) => setTimeout(r, 700));
+
+  const done = window.document.querySelector('#ordImpDone');
+  ok(/not an order table/i.test(done.innerHTML), 'an OC is not pretended to be a table');
+  ok(/class="imp-ask"/.test(done.innerHTML), 'the dialog asks for the missing fields instead');
+  const ask = (name) => window.document.querySelector(`[name="ask_${name}"]`);
+  ok(!!ask('customer') && !!ask('kwp') && !!ask('po_date'), 'customer, kWp and dates are all askable');
+  ok(ask('customer').value === 'Bramhashakti Solar EPC & Power Solutions', 'the buyer name is pre-filled', ask('customer').value);
+  ok(ask('po_date').value === '2026-11-17', 'and so is the OC date', ask('po_date').value);
+  ok(ask('kwp').value === '500', 'kWp arrives from the item line', ask('kwp').value);
+  ok(/leave empty to skip/i.test(ask('mt').getAttribute('placeholder') || '')
+    || /leave empty/i.test(done.innerHTML), 'the box says an empty field is a skip');
+
+  // Skip everything that is not known: only the customer is typed by hand.
+  const form = window.document.querySelector('#modalForm');
+  const posted = [];
+  window.fetch = async (url, init) => {
+    posted.push({ url: String(url), body: init && init.body });
+    return { ok: true, status: 200, json: async () => ({ ok: true, created: 1, skipped: [], snapshot: null }) };
+  };
+  form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await new Promise((r) => setTimeout(r, 400));
+  const call = posted.find((p) => p.url.includes('/api/import'));
+  ok(!!call, 'pressing Import with the asked values makes one order');
+  const body = JSON.parse(call.body);
+  ok(body.rows.length === 1, 'one order, made from the answers', String(body.rows.length));
+  ok(body.rows[0].customer === 'Bramhashakti Solar EPC & Power Solutions', 'with the customer from the document');
+  ok(body.rows[0].mt === null, 'and MT left empty, because it was skipped', String(body.rows[0].mt));
+  ok(body.rows[0].priority === 'Medium', 'the fields nobody was asked about take their defaults');
+}
+
+console.log('\na table missing a whole column gets one answer for every row');
+{
+  const csvRows = 'Customer,Project,kWp,PO Date\nSunrise Solar,Rooftop 500,500,01-11-2026\nKirti Infra,Ground mount,250,02-11-2026\n';
+  window.importModal();
+  const input = window.document.querySelector('#ordImpFile');
+  const bytes = new TextEncoder().encode(csvRows);
+  const file = {
+    name: 'orders.csv',
+    size: bytes.length,
+    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  };
+  Object.defineProperty(input, 'files', { value: [file], configurable: true });
+  input.dispatchEvent(new window.Event('change'));
+  await new Promise((r) => setTimeout(r, 400));
+  const done = window.document.querySelector('#ordImpDone');
+  ok(/2 orders ready/.test(done.innerHTML), 'the table is read as usual');
+  ok(/Some columns are empty/.test(done.innerHTML), 'and the empty column is named as such');
+  ok(!!window.document.querySelector('[name="ask_mt"]'), 'MT is asked for, because no row has one');
+  ok(!window.document.querySelector('[name="ask_kwp"]'), 'kWp is not asked for, because every row has one');
+
+  window.document.querySelector('[name="ask_mt"]').value = '12.5';
+  const posted = [];
+  window.fetch = async (url, init) => {
+    posted.push({ url: String(url), body: init && init.body });
+    return { ok: true, status: 200, json: async () => ({ ok: true, created: 2, skipped: [], snapshot: null }) };
+  };
+  window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await new Promise((r) => setTimeout(r, 400));
+  const body = JSON.parse(posted.find((p) => p.url.includes('/api/import')).body);
+  ok(body.rows.length === 2 && body.rows.every((r) => r.mt === 12.5), 'one MT answer filled both rows');
+  ok(body.rows.every((r) => r.kwp), 'and the kWp each row had is untouched');
+}
+
+console.log('\nwhat cannot be read says so, in words a clerk can act on');
+{
+  const bare = await scanPdf();
+  let message = '';
+  try {
+    await read('scan.pdf', bare);
+  } catch (err) {
+    message = err.message;
+  }
+  ok(/no text in it/i.test(message) && /scan or a photo/i.test(message), 'a scan is refused as a scan', message.slice(0, 60));
+  ok(/Excel or CSV, or paste/i.test(message), 'and it says what to send instead');
+
+  const falseZip = Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(600)]);
+  let ole = '';
+  try {
+    await read('orders.xls', falseZip);
+  } catch (err) {
+    ole = err.message;
+  }
+  ok(/old \.xls workbook/i.test(ole), 'an old .xls is told to become .xlsx', ole.slice(0, 50));
+  ok(/Save As \.xlsx/.test(ole), 'with the exact step named');
+
+  let doc = '';
+  try {
+    await read('orders.doc', falseZip);
+  } catch (err) {
+    doc = err.message;
+  }
+  ok(/old \.doc file/i.test(doc) && /Save As \.docx/.test(doc), 'and an old .doc to become .docx');
+
+  let wrong = '';
+  try {
+    await read('notes.txt', Buffer.from([0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0b, 0x0c, 0x0e, 0x0f, 0x10]));
+  } catch (err) {
+    wrong = err.message;
+  }
+  ok(/not text this reader can read/i.test(wrong), 'binary that is not a known format is refused, not half-read');
+}
+
+console.log('\na file with no header row says which columns it needs');
+{
+  let message = '';
+  try {
+    orders([['Totally', 'Unrelated'], ['1', '2']]);
+  } catch (err) {
+    message = err.message;
+  }
+  ok(/Could not find a header row/i.test(message), 'a grid with no known columns is refused', message.slice(0, 40));
+  ok(/Customer, Project, kWp/.test(message), 'and it names the columns it was looking for');
+  ok(/Totally, Unrelated/.test(message), 'and shows what the file did say');
+}
+
+console.log('\nthe preview shows before anything is saved');
+{
+  const out = await read('orders.xlsx', xlsxFile());
+  const built = orders(out.grid);
+  const html2 = window.previewHtml({
+    parsed: out,
+    rows: built.rows,
+    mapped: built.header.idx,
+    fields: [['customer', 'Customer'], ['project', 'Project'], ['kwp', 'kWp'], ['po_date', 'PO date']],
+    note: 'Read from orders.xlsx.',
+    problems: [],
+  });
+  ok(/2 orders ready/.test(html2), 'the count is stated');
+  ok(/Sunrise Solar Pvt Ltd/.test(html2), 'the first rows are shown');
+  ok(/imp-chip/.test(html2), 'each matched column has a chip');
+  ok(/<table class="imp-table">/.test(html2), 'in a table the eye can check');
+}
+
+console.log('\nthe whole flow in the dialog: drop a file, see it, import it');
+{
+  const posted = [];
+  window.fetch = async (url, init) => {
+    posted.push({ url: String(url), body: init && init.body });
+    return { ok: true, status: 200, json: async () => ({ ok: true, created: 2, skipped: [], snapshot: null }) };
+  };
+  window.importModal();
+  const input = window.document.querySelector('#ordImpFile');
+  const bytes = xlsxFile();
+  const file = {
+    name: 'orders.xlsx',
+    size: bytes.length,
+    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  };
+  Object.defineProperty(input, 'files', { value: [file], configurable: true });
+  input.dispatchEvent(new window.Event('change'));
+  await new Promise((r) => setTimeout(r, 500));
+  const done = window.document.querySelector('#ordImpDone');
+  const step = window.document.querySelector('#ordImpStep');
+  ok(!!done && !done.hidden, 'the dialog shows the preview once the file has been read');
+  ok(step && step.hidden, 'and the reading line has gone away');
+  ok(/2 orders ready/.test(done.innerHTML), 'the preview states the count', (done.innerHTML.match(/\d+ orders? ready/) || [''])[0]);
+  ok(/Sunrise Solar Pvt Ltd/.test(done.innerHTML), 'and shows the customers it found');
+  ok(/class="imp-chip"/.test(done.innerHTML), 'with a chip per matched column');
+
+  // A drop anywhere in the dialog counts, not only a drop on the dashed box: a
+  // file that lands two pixels outside used to be the browser's and navigated
+  // away from the app.
+  const panel = window.document.querySelector('#modalForm');
+  const dropped = new window.Event('drop', { bubbles: true, cancelable: true });
+  dropped.dataTransfer = { files: [file] };
+  panel.dispatchEvent(dropped);
+  await new Promise((r) => setTimeout(r, 500));
+  ok(dropped.defaultPrevented, 'a drop inside the dialog is taken by the dialog, not the browser');
+  ok(/2 orders ready/.test(window.document.querySelector('#ordImpDone').innerHTML),
+    'and reading it again gives the same rows');
+
+  const form = window.document.querySelector('#modalForm');
+  form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await new Promise((r) => setTimeout(r, 400));
+  const call = posted.find((p) => p.url.includes('/api/import'));
+  ok(!!call, 'pressing Import posts the rows to /api/import');
+  let body = {};
+  try {
+    body = JSON.parse(call.body);
+  } catch {
+    body = {};
+  }
+  ok(Array.isArray(body.rows) && body.rows.length === 2, 'two rows in the request', String(body.rows && body.rows.length));
+  ok(body.rows && body.rows[0].customer === 'Sunrise Solar Pvt Ltd', 'and they are the rows the file held');
+  ok(body.rows && body.rows[0].po_date === '2026-11-01', 'with the date already a date, not a serial');
+}
+
+console.log(`\n${fails.length ? `${fails.length} check(s) failed` : 'all checks passed'}`);
+process.exit(fails.length ? 1 : 0);

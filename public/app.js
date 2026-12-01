@@ -821,6 +821,7 @@ const ICONS = {
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
   filter: '<path d="M3 5h18"/><path d="M6.5 12h11"/><path d="M10 19h4"/>',
   download: '<path d="M12 3v12"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M4 20h16"/>',
+  upload: '<path d="M12 16V4"/><path d="M7.5 9.5L12 5l4.5 4.5"/><path d="M4 20h16"/>',
   building: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2"/><path d="M10 21v-3h4v3"/>',
   tag: '<path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9z"/><circle cx="8" cy="8" r="1.4"/>',
   paperclip: '<path d="M20.5 11.6l-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/>',
@@ -2480,7 +2481,7 @@ function viewDashboard() {
           <span class="ai">${icon('truck')}</span><span><strong>Dispatch entry</strong><small>Batch, vehicle, invoice</small></span>
         </button>
         <button class="action-tile" data-act="import">
-          <span class="ai">${icon('chart')}</span><span><strong>Import sheet</strong><small>Excel or CSV</small></span>
+          <span class="ai">${icon('upload')}</span><span><strong>Import sheet</strong><small>Excel, Word, PDF or CSV</small></span>
         </button>
         <button class="action-tile" data-act="export">
           <span class="ai">${icon('clock')}</span><span><strong>Export</strong><small>Orders + dispatches</small></span>
@@ -8314,16 +8315,1451 @@ function tagModal(orderId) {
   });
 }
 
+/* ── any file in, clean rows out ─────────────────────────────────
+ * An order book reaches this office as whatever the buyer's machine had: an
+ * Excel sheet, a PDF of that sheet somebody printed for a director, a Word
+ * table typed by a clerk, a CSV from the ERP, or a sheet forwarded as text.
+ * "Save it as CSV first" is asking the customer's staff to do our work, on a
+ * phone, at 9pm. So the browser reads the file itself and sends the server only
+ * clean rows, in the columns this book already understands.
+ *
+ * Excel and Word are zip containers with XML inside, so they need a zip reader
+ * and a DOM, no library. A PDF that was printed from a sheet has text in it,
+ * positioned cell by cell, so it can be put back into rows and columns. A scan
+ * or a photograph has no text at all - that needs OCR, which guesses digits and
+ * is exactly what an order book cannot afford - so those come back with a plain
+ * message and the paste box, never a silent wrong import.
+ */
+
+class ImportError extends Error {}
+
+const IMPORT_ACCEPT = '.xlsx,.xlsm,.xls,.csv,.tsv,.txt,.docx,.doc,.pdf';
+
+const nextFrame = () => new Promise((r) => setTimeout(r, 0));
+
+/* Bytes out of a DecompressionStream, without fetch or Response: jsdom has
+   neither, and the smokes run this file. */
+async function pumpStream(stream) {
+  const reader = stream.getReader();
+  const parts = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    total += value.length;
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
+async function inflateBytes(bytes, format) {
+  const ds = new DecompressionStream(format);
+  const done = pumpStream(ds.readable);
+  const writer = ds.writable.getWriter();
+  const fed = (async () => {
+    await writer.write(bytes);
+    await writer.close();
+  })();
+  const [, out] = await Promise.all([fed, done]);
+  return out;
+}
+
+/* Zip entries say "deflate" and mean raw deflate; PDF says "FlateDecode" and
+   means zlib. Both arrive here, so try the wrapped one and fall back. */
+async function inflateAny(bytes) {
+  try {
+    return await inflateBytes(bytes, 'deflate');
+  } catch {
+    return await inflateBytes(bytes, 'deflate-raw');
+  }
+}
+
+const u16 = (b, o) => b[o] | (b[o + 1] << 8);
+const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+
+/* One char per byte, so a string index is a byte offset. Chunked because
+   String.fromCharCode has an argument limit. */
+function latin1(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 8192) {
+    out += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  }
+  return out;
+}
+
+function decodeUtf8(bytes) {
+  try {
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  } catch {
+    return latin1(bytes);
+  }
+}
+
+async function readZip(bytes) {
+  let eocd = -1;
+  const floor = Math.max(0, bytes.length - 66000);
+  for (let i = bytes.length - 22; i >= floor; i--) {
+    if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new ImportError('This file is a zip, but not one this reader can open.');
+  const count = u16(bytes, eocd + 10);
+  let at = u32(bytes, eocd + 16);
+  const entries = new Map();
+  for (let n = 0; n < count; n++) {
+    if (u32(bytes, at) !== 0x02014b50) break;
+    const method = u16(bytes, at + 10);
+    const compSize = u32(bytes, at + 20);
+    const nameLen = u16(bytes, at + 28);
+    const extraLen = u16(bytes, at + 30);
+    const commentLen = u16(bytes, at + 32);
+    const localAt = u32(bytes, at + 42);
+    const name = decodeUtf8(bytes.subarray(at + 46, at + 46 + nameLen));
+    entries.set(name, { method, compSize, localAt });
+    at += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+async function zipBytes(bytes, zip, name) {
+  const entry = zip.get(name);
+  if (!entry) return null;
+  const nameLen = u16(bytes, entry.localAt + 26);
+  const extraLen = u16(bytes, entry.localAt + 28);
+  const start = entry.localAt + 30 + nameLen + extraLen;
+  const raw = bytes.subarray(start, start + entry.compSize);
+  if (entry.method === 0) return raw;
+  if (entry.method === 8) return inflateBytes(raw, 'deflate-raw');
+  throw new ImportError(`This file uses a compression this reader does not know (method ${entry.method}).`);
+}
+
+async function zipText(bytes, zip, name) {
+  const raw = await zipBytes(bytes, zip, name);
+  return raw ? decodeUtf8(raw) : null;
+}
+
+function xmlDoc(text) {
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  const bad = doc.getElementsByTagName('parsererror');
+  if (bad && bad.length) throw new ImportError('This file looks Office-made but its XML is damaged. Open it and save it again.');
+  return doc;
+}
+
+const tagged = (root, tag) => Array.from(root.getElementsByTagName(tag));
+
+/* ── Excel ───────────────────────────────────────────────────────
+ * A workbook is: a list of sheets, a table of shared strings, a table of cell
+ * styles (which is the only way to know that 45678 means 2025-01-15), and one
+ * XML file per sheet holding cells by reference.
+ */
+
+function excelDay(serial) {
+  const whole = Math.floor(Number(serial));
+  if (!Number.isFinite(whole)) return '';
+  const d = new Date(Date.UTC(1899, 11, 30) + whole * 86400000);
+  return d.toISOString().slice(0, 10);
+}
+
+function xlsxDateStyles(stylesXml) {
+  const dates = new Set(['14', '15', '16', '17', '18', '19', '20', '21', '22', '27', '30', '36', '45', '46', '47', '50', '57']);
+  const custom = new Map();
+  const dateFormats = new Set();
+  if (!stylesXml) return dateFormats;
+  const dom = xmlDoc(stylesXml);
+  for (const n of tagged(dom, 'numFmt')) {
+    custom.set(n.getAttribute('numFmtId'), n.getAttribute('formatCode') || '');
+  }
+  const looksLikeDate = (id) => {
+    if (dates.has(String(id))) return true;
+    const code = custom.get(String(id));
+    if (!code) return false;
+    // Strip quoted text and colour/condition blocks, then look for a day, month
+    // or year token. A format with only h/m/s is a time, not a date.
+    const bare = code.replace(/"[^"]*"/g, '').replace(/\[[^\]]*\]/g, '');
+    return /[ymd]/i.test(bare) && !/^[hms:\s]+$/i.test(bare);
+  };
+  const xfs = tagged(dom, 'cellXfs')[0];
+  if (xfs) {
+    tagged(xfs, 'xf').forEach((xf, i) => {
+      if (looksLikeDate(xf.getAttribute('numFmtId'))) dateFormats.add(String(i));
+    });
+  }
+  return dateFormats;
+}
+
+function columnIndex(ref) {
+  const m = /^([A-Z]+)/.exec(String(ref || ''));
+  if (!m) return -1;
+  let n = 0;
+  for (const ch of m[1]) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n - 1;
+}
+
+function tidyGrid(grid) {
+  const rows = [];
+  for (const row of grid) {
+    const cells = [];
+    let last = -1;
+    row.forEach((v, i) => {
+      const text = String(v ?? '').replace(/\s+/g, ' ').trim();
+      cells[i] = text;
+      if (text) last = i;
+    });
+    const out = [];
+    for (let i = 0; i <= last; i++) out.push(cells[i] || '');
+    rows.push(out);
+  }
+  // Drop fully empty rows, and rows that only carry a page number.
+  return rows.filter((r) => r.some((c) => String(c).trim() !== ''));
+}
+
+async function tableFromXlsx(bytes) {
+  const zip = await readZip(bytes);
+  const workbook = await zipText(bytes, zip, 'xl/workbook.xml');
+  if (!workbook) throw new ImportError('This looks like an Excel file, but the workbook part is missing. Save it again as .xlsx.');
+  const relsText = (await zipText(bytes, zip, 'xl/_rels/workbook.xml.rels')) || '';
+  const targets = new Map();
+  for (const rel of tagged(xmlDoc(relsText), 'Relationship')) {
+    const id = rel.getAttribute('Id');
+    let target = rel.getAttribute('Target') || '';
+    if (target.startsWith('/')) target = target.slice(1);
+    else target = 'xl/' + target.replace(/^\.\//, '');
+    targets.set(id, target);
+  }
+  const shared = [];
+  const sst = await zipText(bytes, zip, 'xl/sharedStrings.xml');
+  if (sst) {
+    for (const si of tagged(xmlDoc(sst), 'si')) {
+      shared.push(tagged(si, 't').map((t) => t.textContent).join(''));
+    }
+  }
+  const dateStyles = xlsxDateStyles(await zipText(bytes, zip, 'xl/styles.xml'));
+  const sheets = tagged(xmlDoc(workbook), 'sheet');
+  const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  let lastReason = '';
+  for (const sheet of sheets) {
+    const rid = sheet.getAttribute('r:id') || sheet.getAttributeNS(REL_NS, 'id');
+    const path = targets.get(rid);
+    if (!path) continue;
+    const xml = await zipText(bytes, zip, path);
+    if (!xml) continue;
+    const dom = xmlDoc(xml);
+    const grid = [];
+    for (const row of tagged(dom, 'row')) {
+      const cells = [];
+      for (const c of tagged(row, 'c')) {
+        const at = columnIndex(c.getAttribute('r'));
+        const kind = c.getAttribute('t') || 'n';
+        const value = tagged(c, 'v')[0];
+        const inline = tagged(c, 'is')[0];
+        let text = '';
+        if (kind === 'inlineStr' && inline) text = tagged(inline, 't').map((t) => t.textContent).join('');
+        else if (kind === 's' && value) text = shared[Number(value.textContent)] || '';
+        else if (kind === 'str' || kind === 'e') text = value ? value.textContent : '';
+        else if (kind === 'b' && value) text = value.textContent === '1' ? 'yes' : 'no';
+        else if (value) {
+          const raw = value.textContent;
+          const num = Number(raw);
+          if (Number.isFinite(num) && dateStyles.has(String(c.getAttribute('s')))) text = excelDay(num);
+          else text = raw;
+        }
+        cells[at >= 0 ? at : cells.length] = text;
+      }
+      grid.push(cells);
+    }
+    const tidy = tidyGrid(grid);
+    if (tidy.length >= 2) {
+      return { grid: tidy, kind: `Excel sheet${sheet.getAttribute('name') ? ` "${sheet.getAttribute('name')}"` : ''}` };
+    }
+    lastReason = `Sheet "${sheet.getAttribute('name') || path}" had less than two rows.`;
+  }
+  throw new ImportError(lastReason || 'No sheet in this workbook had rows to import.');
+}
+
+/* ── Word ────────────────────────────────────────────────────────
+ * A .docx table is the common shape of a typed order list. If the document has
+ * no table, its paragraphs are read as lines and split on tabs, pipes or runs
+ * of spaces, which is how a clerk separates columns when there is no table.
+ */
+
+function docxCellText(tc) {
+  const paras = tagged(tc, 'w:p');
+  if (!paras.length) return tagged(tc, 'w:t').map((t) => t.textContent).join('').trim();
+  return paras
+    .map((p) => {
+      let text = '';
+      const walk = (node) => {
+        for (const kid of Array.from(node.childNodes)) {
+          if (kid.nodeType === 3) text += kid.nodeValue;
+          else if (kid.nodeName === 'w:t') text += kid.textContent;
+          else if (kid.nodeName === 'w:tab') text += ' ';
+          else if (kid.nodeName === 'w:br') text += ' ';
+          else if (kid.childNodes && kid.childNodes.length && !/^w:(t|tab|br)$/.test(kid.nodeName)) walk(kid);
+        }
+      };
+      walk(p);
+      return text.trim();
+    })
+    .filter(Boolean)
+    .join(' ');
+}
+
+async function tableFromDocx(bytes) {
+  const zip = await readZip(bytes);
+  const xml = await zipText(bytes, zip, 'word/document.xml');
+  if (!xml) throw new ImportError('This looks like a Word file, but its document part is missing. Save it again as .docx.');
+  const dom = xmlDoc(xml);
+  let best = [];
+  for (const tbl of tagged(dom, 'w:tbl')) {
+    const grid = [];
+    for (const tr of tagged(tbl, 'w:tr')) {
+      const row = [];
+      for (const tc of tagged(tr, 'w:tc')) {
+        const span = Number((tagged(tc, 'w:gridSpan')[0] || { getAttribute: () => '1' }).getAttribute('w:val') || 1);
+        const merged = tagged(tc, 'w:vMerge')[0];
+        const text = merged && (merged.getAttribute('w:val') || 'continue') === 'continue' ? '' : docxCellText(tc);
+        row.push(text);
+        for (let s = 1; s < span; s++) row.push('');
+      }
+      grid.push(row);
+    }
+    const tidy = tidyGrid(grid);
+    if (tidy.length > best.length) best = tidy;
+  }
+  if (best.length >= 2 && best.some((r) => r.length >= 2)) {
+    return { grid: best, kind: 'Word table' };
+  }
+  const lines = tagged(dom, 'w:p')
+    .map((p) => {
+      const text = docxCellText(p);
+      return text;
+    })
+    .filter(Boolean);
+  const grid = tidyGrid(lines.map((line) => splitLoose(line)));
+  if (grid.length < 2) throw new ImportError('No table and no readable lines found in this Word file.');
+  return { grid, kind: 'Word paragraphs' };
+}
+
+/* A line of loose text, cut where the author left a gap wide enough to mean a
+   new column. */
+function splitLoose(line) {
+  const text = String(line || '');
+  if (text.includes('\t')) return text.split('\t').map((c) => c.trim());
+  if (text.includes('|')) return text.split('|').map((c) => c.trim());
+  if (/\s{2,}/.test(text)) return text.split(/\s{2,}/).map((c) => c.trim());
+  return [text.trim()];
+}
+
+/* ── PDF ─────────────────────────────────────────────────────────
+ * Reading a PDF is not reading a document, it is replaying a drawing program:
+ * "put this string at this spot, in this font". So the work is to keep the spot
+ * and throw the drawing away. Runs that share a baseline are a row; runs that
+ * share a left edge down the page are a column.
+ *
+ * Two things need care. Text is stored in the font's own encoding, so a font's
+ * ToUnicode map has to be honoured or every letter comes out as a box. And
+ * streams are usually compressed, so each one is inflated first.
+ */
+
+function pdfFontMap(dict, objs) {
+  const ref = /\/ToUnicode\s+(\d+)\s+\d+\s+R/.exec(dict);
+  if (!ref) return null;
+  const obj = objs.get(Number(ref[1]));
+  if (!obj || !obj.data) return null;
+  return parseCMap(latin1(obj.data));
+}
+
+async function pdfObjectStreams(bytes) {
+  const text = latin1(bytes);
+  const objs = new Map();
+  const re = /(\d+)\s+(\d+)\s+obj\b/g;
+  let m;
+  while ((m = re.exec(text))) {
+    const num = Number(m[1]);
+    const bodyAt = m.index + m[0].length;
+    const end = text.indexOf('endobj', bodyAt);
+    const body = text.slice(bodyAt, end < 0 ? text.length : end);
+    const sm = /stream\r?\n/.exec(body);
+    let dict = body;
+    let data = null;
+    if (sm) {
+      dict = body.slice(0, sm.index);
+      const start = bodyAt + sm.index + sm[0].length;
+      let stop = text.indexOf('endstream', start);
+      if (stop < 0) stop = text.length;
+      while (stop > start && (bytes[stop - 1] === 0x0a || bytes[stop - 1] === 0x0d)) stop--;
+        data = bytes.subarray(start, stop);
+    }
+    objs.set(num, { dict, data });
+    if (end < 0) break;
+    re.lastIndex = end;
+  }
+  // Inflate the streams that are compressed; the rest already hold plain bytes.
+  for (const obj of objs.values()) {
+    if (!obj.data) continue;
+    if (/\/FlateDecode/.test(obj.dict)) {
+      try {
+        obj.data = await inflateAny(obj.data);
+      } catch {
+        obj.data = null;
+      }
+    }
+  }
+  // Since PDF 1.5 a writer may pack ordinary objects - page dictionaries among
+  // them - inside a stream of its own. A reader that only looks at "N 0 obj"
+  // sees a document with no pages at all, so those are unpacked here.
+  for (const obj of Array.from(objs.values())) {
+    if (!obj.data || !/\/Type\s*\/ObjStm/.test(obj.dict)) continue;
+    const count = Number((/\/N\s+(\d+)/.exec(obj.dict) || [])[1] || 0);
+    const first = Number((/\/First\s+(\d+)/.exec(obj.dict) || [])[1] || 0);
+    if (!count) continue;
+    const body = latin1(obj.data);
+    const header = body.slice(0, first).trim().split(/\s+/).map(Number);
+    for (let i = 0; i < count; i++) {
+      const num = header[i * 2];
+      const start = header[i * 2 + 1];
+      if (!Number.isFinite(num) || !Number.isFinite(start)) continue;
+      const next = i + 1 < count ? header[(i + 1) * 2 + 1] : body.length - first;
+      objs.set(num, { dict: body.slice(first + start, first + (Number.isFinite(next) ? next : body.length - first)), data: null });
+    }
+  }
+  return { objs, text };
+}
+
+function parseCMap(str) {
+  const map = new Map();
+  let wide = null;
+  const space = /begincodespacerange([\s\S]*?)endcodespacerange/.exec(str);
+  if (space) {
+    const hex = space[1].match(/<([0-9a-fA-F]+)>/);
+    if (hex) wide = hex[1].length > 2;
+  }
+  const hexToText = (h) => {
+    const clean = h.length % 4 ? h.padStart(Math.ceil(h.length / 4) * 4, '0') : h;
+    let out = '';
+    for (let i = 0; i < clean.length; i += 4) out += String.fromCharCode(parseInt(clean.slice(i, i + 4), 16));
+    return out;
+  };
+  for (const block of str.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
+    for (const p of block[1].matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g)) {
+      if (p[1].length > 2) wide = true;
+      map.set(parseInt(p[1], 16), hexToText(p[2]));
+    }
+  }
+  for (const block of str.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
+    const re = /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(?:<([0-9a-fA-F]+)>|\[([\s\S]*?)\])/g;
+    for (const p of block[1].matchAll(re)) {
+      if (p[1].length > 2) wide = true;
+      const lo = parseInt(p[1], 16);
+      const hi = Math.min(parseInt(p[2], 16), lo + 4096);
+      if (p[3]) {
+        const base = parseInt(p[3], 16);
+        for (let code = lo; code <= hi; code++) map.set(code, String.fromCharCode(base + (code - lo)));
+      } else {
+        const items = (p[4].match(/<([0-9a-fA-F]+)>/g) || []).map((h) => h.slice(1, -1));
+        items.forEach((h, i) => map.set(lo + i, hexToText(h)));
+      }
+    }
+  }
+  return { map, wide: wide === true };
+}
+
+const CP1252 = {
+  0x80: 0x20ac, 0x82: 0x201a, 0x83: 0x0192, 0x84: 0x201e, 0x85: 0x2026, 0x86: 0x2020, 0x87: 0x2021,
+  0x88: 0x02c6, 0x89: 0x2030, 0x8a: 0x0160, 0x8b: 0x2039, 0x8c: 0x0152, 0x8e: 0x017d, 0x91: 0x2018,
+  0x92: 0x2019, 0x93: 0x201c, 0x94: 0x201d, 0x95: 0x2022, 0x96: 0x2013, 0x97: 0x2014, 0x98: 0x02dc,
+  0x99: 0x2122, 0x9a: 0x0161, 0x9b: 0x203a, 0x9c: 0x0153, 0x9e: 0x017e, 0x9f: 0x0178,
+};
+
+function pdfDecode(bytes, font) {
+  // Array.from, not bytes.map: a Uint8Array's map hands back a Uint8Array, and
+  // joining one gives numbers instead of letters.
+  const latin = (raw) => Array.from(raw, (b) => String.fromCharCode(CP1252[b] || b)).join('');
+  if (!font) return latin(bytes);
+  if (font.map.size) {
+    let out = '';
+    const step = font.wide ? 2 : 1;
+    for (let i = 0; i < bytes.length; i += step) {
+      const code = step === 2 ? (bytes[i] << 8) | bytes[i + 1] | 0 : bytes[i];
+      const mapped = font.map.get(code);
+      out += mapped !== undefined ? mapped : step === 2 ? '' : String.fromCharCode(CP1252[code] || code);
+    }
+    return out;
+  }
+  return latin(bytes);
+}
+
+function pdfLiteral(str, at) {
+  // at points just past the opening bracket
+  const bytes = [];
+  let i = at;
+  while (i < str.length) {
+    const c = str[i];
+    if (c === '\\') {
+      const n = str[i + 1];
+      if (n === 'n') { bytes.push(10); i += 2; }
+      else if (n === 'r') { bytes.push(13); i += 2; }
+      else if (n === 't') { bytes.push(9); i += 2; }
+      else if (n === 'b') { bytes.push(8); i += 2; }
+      else if (n === 'f') { bytes.push(12); i += 2; }
+      else if (n >= '0' && n <= '7') {
+        const oct = str.slice(i + 1, i + 4).match(/^[0-7]{1,3}/)[0];
+        bytes.push(parseInt(oct, 8));
+        i += 1 + oct.length;
+      } else { bytes.push(n.charCodeAt(0)); i += 2; }
+    } else if (c === '(') {
+      // nested brackets are legal
+      let depth = 1;
+      let j = i + 1;
+      const inner = [];
+      while (j < str.length && depth > 0) {
+        if (str[j] === '\\') { inner.push(str.charCodeAt(j), str.charCodeAt(j + 1)); j += 2; continue; }
+        if (str[j] === '(') depth++;
+        if (str[j] === ')') { depth--; if (!depth) break; }
+        inner.push(str.charCodeAt(j));
+        j++;
+      }
+      bytes.push(...inner);
+      i = j + 1;
+    } else if (c === ')') {
+      return { bytes: Uint8Array.from(bytes), end: i + 1 };
+    } else {
+      bytes.push(str.charCodeAt(i));
+      i++;
+    }
+  }
+  return { bytes: Uint8Array.from(bytes), end: i };
+}
+
+function pdfHex(str, at) {
+  const close = str.indexOf('>', at);
+  const hex = str.slice(at, close < 0 ? str.length : close).replace(/[^0-9a-fA-F]/g, '');
+  const bytes = new Uint8Array(Math.floor(hex.length / 2));
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return { bytes, end: close < 0 ? str.length : close + 1 };
+}
+
+function pdfPageFonts(dict, objs) {
+  const fonts = new Map();
+  let res = dict;
+  const resRef = /\/Resources\s+(\d+)\s+\d+\s+R/.exec(dict);
+  if (resRef) {
+    const obj = objs.get(Number(resRef[1]));
+    if (obj) res = obj.dict;
+  }
+  const fontDict = /\/Font\s*<<([\s\S]*?)>>/.exec(res) || /\/Font\s+(\d+)\s+\d+\s+R/.exec(res);
+  let body = '';
+  if (fontDict && fontDict[1] !== undefined) body = fontDict[1];
+  else if (fontDict) {
+    const obj = objs.get(Number(fontDict[1]));
+    if (obj) body = obj.dict;
+  }
+  for (const m of body.matchAll(/\/([A-Za-z0-9+.-]+)\s+(\d+)\s+\d+\s+R/g)) {
+    const fontObj = objs.get(Number(m[2]));
+    if (!fontObj) continue;
+    fonts.set(m[1], pdfFontMap(fontObj.dict, objs));
+  }
+  return fonts;
+}
+
+/* A content stream is a small stack language, so it is read as one: tokens in,
+   operands on a stack, and the operators that move the pen are the only ones
+   that matter here. */
+function pdfTokens(str) {
+  const out = [];
+  let i = 0;
+  while (i < str.length) {
+    const c = str[i];
+    if (c === '%') {
+      const nl = str.indexOf('\n', i);
+      i = nl < 0 ? str.length : nl + 1;
+      continue;
+    }
+    if (/\s/.test(c)) {
+      i++;
+      continue;
+    }
+    if (c === '(') {
+      const got = pdfLiteral(str, i + 1);
+      out.push({ t: 'str', bytes: got.bytes });
+      i = got.end;
+      continue;
+    }
+    if (c === '<' && str[i + 1] === '<') {
+      out.push({ t: 'op', v: '<<' });
+      i += 2;
+      continue;
+    }
+    if (c === '<') {
+      const got = pdfHex(str, i + 1);
+      out.push({ t: 'str', bytes: got.bytes });
+      i = got.end;
+      continue;
+    }
+    if (c === '>' && str[i + 1] === '>') {
+      out.push({ t: 'op', v: '>>' });
+      i += 2;
+      continue;
+    }
+    if (c === '[' || c === ']') {
+      out.push({ t: 'op', v: c });
+      i++;
+      continue;
+    }
+    if (c === '/') {
+      const m = /^\/([^\s/<>[\]()%{}]*)/.exec(str.slice(i, i + 200));
+      out.push({ t: 'name', v: m ? m[1] : '' });
+      i += m ? m[0].length : 1;
+      continue;
+    }
+    if (/[-+.\d]/.test(c)) {
+      const m = /^[-+]?\d*\.?\d*/.exec(str.slice(i, i + 40));
+      if (m && /[\d.]/.test(m[0]) && m[0] !== '.' && m[0] !== '-' && m[0] !== '+') {
+        out.push({ t: 'num', v: Number(m[0]) });
+        i += m[0].length;
+        continue;
+      }
+    }
+    const m = /^[A-Za-z'"*]+/.exec(str.slice(i, i + 40));
+    if (m) {
+      out.push({ t: 'op', v: m[0] });
+      i += m[0].length;
+      continue;
+    }
+    i++;
+  }
+  return out;
+}
+
+/* A page holds no text itself: it names one stream, or an array of them, that
+   hold the drawing commands. */
+function pdfPageStreams(page, objs) {
+  const found = [];
+  const one = /\/Contents\s+(\d+)\s+\d+\s+R/.exec(page.dict);
+  const many = /\/Contents\s*\[([^\]]*)\]/.exec(page.dict);
+  if (one) found.push(Number(one[1]));
+  if (many) for (const m of many[1].matchAll(/(\d+)\s+\d+\s+R/g)) found.push(Number(m[1]));
+  const streams = [];
+  for (const num of found) {
+    const obj = objs.get(num);
+    if (obj && obj.data) streams.push(obj.data);
+  }
+  return streams;
+}
+
+/* A text position in the space the page is actually drawn in: the text matrix
+   point put through the page's transform, with the font size scaled the same
+   way so the gap thresholds still mean something. */
+function pdfSpot(x, y, size, ctm, text) {
+  const px = x * ctm[0] + y * ctm[2] + ctm[4];
+  const py = x * ctm[1] + y * ctm[3] + ctm[5];
+  const sx = Math.hypot(ctm[0], ctm[1]) || 1;
+  const sy = Math.hypot(ctm[2], ctm[3]) || 1;
+  return { x: px, y: py, size: Math.abs(size) * Math.min(sx, sy), text };
+}
+
+function pdfRuns(objs) {
+  const pages = [];
+  for (const obj of objs.values()) {
+    if (/\/Type\s*\/Page\b/.test(obj.dict)) pages.push(obj);
+  }
+  const runs = [];
+  for (const page of pages) {
+    const fonts = pdfPageFonts(page.dict, objs);
+    const streams = pdfPageStreams(page, objs);
+    for (const stream of streams) {
+    const tokens = pdfTokens(latin1(stream));
+    let x = 0;
+    let y = 0;
+    let size = 12;
+    let lead = 0;
+    let font = null;
+    let stack = [];
+    let arr = null;
+    // The page's own transform. Many generators draw a page upside down - a
+    // flip of "-0.24" in d - so without this every row comes out in reverse
+    // order, and the totals of a sheet read before its heading.
+    let ctm = [1, 0, 0, 1, 0, 0];
+    let saved = [];
+    for (const tok of tokens) {
+      if (tok.t !== 'op') {
+        if (arr) arr.push(tok);
+        else stack.push(tok);
+        continue;
+      }
+      const v = tok.v;
+      if (v === '[') {
+        arr = [];
+        continue;
+      }
+      if (v === ']') {
+        stack.push({ t: 'arr', items: arr || [] });
+        arr = null;
+        continue;
+      }
+      if (v === '<<' || v === '>>' || v === 'BI' || v === 'ID' || v === 'EI') {
+        stack = [];
+        continue;
+      }
+      if (v === 'BT') {
+        x = 0;
+        y = 0;
+        stack = [];
+        continue;
+      }
+      if (v === 'q') {
+        saved.push(ctm.slice());
+        stack = [];
+        continue;
+      }
+      if (v === 'Q') {
+        ctm = saved.pop() || [1, 0, 0, 1, 0, 0];
+        stack = [];
+        continue;
+      }
+      if (v === 'cm') {
+        const nums = stack.filter((t) => t.t === 'num').slice(-6);
+        if (nums.length === 6) {
+          const m = nums.map((t) => t.v);
+          ctm = [
+            ctm[0] * m[0] + ctm[2] * m[1],
+            ctm[1] * m[0] + ctm[3] * m[1],
+            ctm[0] * m[2] + ctm[2] * m[3],
+            ctm[1] * m[2] + ctm[3] * m[3],
+            ctm[0] * m[4] + ctm[2] * m[5] + ctm[4],
+            ctm[1] * m[4] + ctm[3] * m[5] + ctm[5],
+          ];
+        }
+        stack = [];
+        continue;
+      }
+      if (v === 'Tf') {
+        const name = stack[stack.length - 2];
+        const sizeTok = stack[stack.length - 1];
+        if (name && name.t === 'name') font = fonts.get(name.v) || null;
+        if (sizeTok && sizeTok.t === 'num') size = sizeTok.v || size;
+        stack = [];
+        continue;
+      }
+      if (v === 'TL') {
+        const t = stack[stack.length - 1];
+        if (t && t.t === 'num') lead = t.v;
+        stack = [];
+        continue;
+      }
+      if (v === 'Td' || v === 'TD') {
+        const tx = stack[stack.length - 2];
+        const ty = stack[stack.length - 1];
+        if (tx && ty && tx.t === 'num' && ty.t === 'num') {
+          x += tx.v;
+          y += ty.v;
+          if (v === 'TD') lead = -ty.v;
+        }
+        stack = [];
+        continue;
+      }
+      if (v === 'Tm') {
+        const nums = stack.filter((t) => t.t === 'num');
+        if (nums.length >= 6) {
+          x = nums[4].v;
+          y = nums[5].v;
+        }
+        stack = [];
+        continue;
+      }
+      if (v === 'T*') {
+        y -= lead || size * 1.2;
+        stack = [];
+        continue;
+      }
+      if (v === 'Tj' || v === "'" || v === '"') {
+        if (v === "'" || v === '"') y -= lead || size * 1.2;
+        const last = stack.filter((t) => t.t === 'str').pop();
+        if (last) {
+          const text = pdfDecode(last.bytes, font).replace(/\s+/g, ' ').trim();
+          if (text) runs.push(pdfSpot(x, y, size, ctm, text));
+        }
+        stack = [];
+        continue;
+      }
+      if (v === 'TJ') {
+        const arrTok = stack.filter((t) => t.t === 'arr').pop();
+        if (arrTok) {
+          let text = '';
+          for (const item of arrTok.items) {
+            if (item.t === 'str') text += pdfDecode(item.bytes, font);
+            else if (item.t === 'num' && item.v < -180) text += ' ';
+          }
+          const clean = text.replace(/\s+/g, ' ').trim();
+          if (clean) runs.push(pdfSpot(x, y, size, ctm, clean));
+        }
+        stack = [];
+        continue;
+      }
+      stack = [];
+    }
+    }
+  }
+  // Some generators stamp every glyph twice, a hair apart, which turned "Order"
+  // into "OO rrddeer". Exact repeats are dropped; nothing is lost, because the
+  // same glyph in the same place is the same glyph.
+  const seen = new Set();
+  return runs.filter((run) => {
+    const key = `${Math.round(run.x * 10)}|${Math.round(run.y * 10)}|${run.text}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/* Runs back into a grid: rows by baseline, columns by the left edge runs line
+   up on down the page. This is the part that makes a printed sheet readable
+   again instead of one long soup of words. */
+function gridFromRuns(runs) {
+  if (!runs.length) return [];
+  const lines = [];
+  for (const run of runs) {
+    const line = lines.find((l) => Math.abs(l.y - run.y) <= Math.max(1.5, run.size * 0.32));
+    if (line) line.runs.push(run);
+    else lines.push({ y: run.y, runs: [run] });
+  }
+  lines.sort((a, b) => b.y - a.y);
+  const rows = [];
+  for (const line of lines) {
+    line.runs.sort((a, b) => a.x - b.x);
+    const cells = [];
+    const starts = [];
+    // A writer that draws each glyph as its own run (very common) gives us the
+    // position of every letter, so a word gap can be measured instead of
+    // guessed: the median step is the width of a letter, and a space is the one
+    // step that is clearly wider. Without this, "Power" arrives as "Pow er"
+    // and "Solar" as "Solar" glued to the word before it.
+    let letterStep = 0;
+    if (line.runs.length > 3 && line.runs.filter((r) => r.text.length <= 2).length > line.runs.length * 0.7) {
+      const steps = [];
+      for (let i = 1; i < line.runs.length; i++) {
+        const step = line.runs[i].x - line.runs[i - 1].x;
+        if (step > 0) steps.push(step);
+      }
+      steps.sort((a, b) => a - b);
+      if (steps.length) letterStep = steps[Math.floor(steps.length / 2)];
+    }
+    let prev = null;
+    for (const run of line.runs) {
+      // A word further than about one glyph from the last one is a new cell; a
+      // word that follows closely is the same cell, wrapped by the exporter.
+      const gap = prev ? run.x - (prev.x + prev.text.length * prev.size * 0.5) : Infinity;
+      if (prev && gap < run.size * 0.9) {
+        // Most PDFs draw a word letter by letter, each glyph its own run with no
+        // gap at all. A space here would turn "Authorised" into "A u t h o r i s
+        // e d", so the space is only added when the gap is a real one.
+        const cellText = cells[cells.length - 1];
+        const step = prev ? run.x - prev.x : 0;
+        let spaced = letterStep ? step > letterStep * 1.45 : gap > run.size * 0.14;
+        // Where the width test is unsure, the letters themselves say it: a word
+        // ending in lower case followed by one starting in upper case is two
+        // words, however tight the gap ("hashaktiSolar" -> "hashakti Solar").
+        if (!spaced && /[a-z]$/.test(prev.text) && /^[A-Z]/.test(run.text)) spaced = true;
+        cells[cells.length - 1] = spaced ? `${cellText} ${run.text}`.trim() : `${cellText}${run.text}`;
+      } else {
+        cells.push(run.text);
+        starts.push(Math.round(run.x));
+      }
+      prev = run;
+    }
+    rows.push({ y: line.y, cells, starts });
+  }
+  return rows;
+}
+
+function pdfGrid(runs) {
+  const rows = gridFromRuns(runs);
+  if (!rows.length) return [];
+  // Column edges: every distinct left edge, clustered so a two-point jitter does
+  // not become two columns.
+  const edges = [];
+  for (const row of rows) {
+    for (const x of row.starts) {
+      const near = edges.find((e) => Math.abs(e - x) <= 14);
+      if (!near) edges.push(x);
+    }
+  }
+  edges.sort((a, b) => a - b);
+  const grid = [];
+  for (const row of rows) {
+    const cells = [];
+    // Re-cut the row against the global edges, so a cell that is missing in one
+    // row does not shift the row to the left.
+    let cursor = 0;
+    for (let e = 0; e < edges.length; e++) {
+      const from = edges[e];
+      const to = e + 1 < edges.length ? edges[e + 1] : Infinity;
+      const chunk = [];
+      while (cursor < row.starts.length && row.starts[cursor] >= from && row.starts[cursor] < to) {
+        chunk.push(row.cells[cursor]);
+        cursor++;
+      }
+      cells.push(chunk.join(' '));
+    }
+    grid.push(cells);
+  }
+  return tidyGrid(grid);
+}
+
+async function tableFromPdf(bytes) {
+  const { objs } = await pdfObjectStreams(bytes);
+  const runs = pdfRuns(objs);
+  const grid = pdfGrid(runs);
+  const letters = grid.join(' ').replace(/\s/g, '').length;
+  if (letters < 8) {
+    throw new ImportError('This PDF has no text in it, so it is a scan or a photo. Those need OCR, which reads digits wrong. Send the Excel or CSV, or paste the rows.');
+  }
+  if (grid.length < 2) throw new ImportError('Only one line of text came out of this PDF, so there is no table to read. Send the sheet as Excel or CSV.');
+  return { grid, kind: 'PDF' };
+}
+
+/* ── text: CSV, TSV, or plain lines ─────────────────────────────── */
+
+function delimiterFor(text) {
+  const sample = text.slice(0, 4000);
+  const count = (ch) => (sample.match(new RegExp(`\\${ch}`, 'g')) || []).length;
+  const tabs = count('\t');
+  const commas = count(',');
+  const semis = count(';');
+  const pipes = count('|');
+  if (tabs && tabs >= commas) return '\t';
+  if (pipes > commas && pipes > semis) return '|';
+  if (semis > commas) return ';';
+  return ',';
+}
+
+async function tableFromText(bytes) {
+  const text = decodeUtf8(bytes).replace(/^\uFEFF/, '');
+  const control = (text.match(/[\u0000-\u0008\u000e-\u001f]/g) || []).length;
+  if (control > text.length * 0.02) {
+    throw new ImportError('This file is not text this reader can read. Send the Excel, PDF or Word file itself.');
+  }
+  const delim = delimiterFor(text);
+  let grid = parseCsv(text, delim);
+  if (grid.length < 2) {
+    grid = tidyGrid(text.split(/\r?\n/).map((line) => splitLoose(line)));
+  }
+  if (grid.length < 2) throw new ImportError('Only one line found in this file.');
+  const kind = delim === '\t' ? 'tab-separated text' : delim === ';' ? 'semicolon-separated text' : delim === '|' ? 'pipe-separated text' : 'CSV';
+  return { grid: tidyGrid(grid), kind };
+}
+
+/* One entry point: name and bytes in, a grid of cells out. */
+async function readTable(name, bytes) {
+  const ext = (String(name || '').toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || '';
+  const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+  const isPdf = latin1(bytes.subarray(0, 5)) === '%PDF-';
+  const isOle = bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0;
+  if (isPdf) return tableFromPdf(bytes);
+  if (isZip) {
+    const zip = await readZip(bytes);
+    if (zip.has('xl/workbook.xml')) return tableFromXlsx(bytes);
+    if (zip.has('word/document.xml')) return tableFromDocx(bytes);
+    if (ext === 'xlsx' || ext === 'xlsm') return tableFromXlsx(bytes);
+    if (ext === 'docx') return tableFromDocx(bytes);
+    throw new ImportError('This zip holds no sheet this reader understands. Send the Excel, PDF or Word file.');
+  }
+  if (isOle) {
+    throw new ImportError(
+      ext === 'xls'
+        ? 'This is an old .xls workbook. Open it in Excel and Save As .xlsx, then drop it here.'
+        : 'This is an old .doc file. Open it in Word and Save As .docx, then drop it here.');
+  }
+  if (ext === 'pdf') return tableFromPdf(bytes);
+  return tableFromText(bytes);
+}
+
+/* ── a grid of cells into this book's columns ────────────────────
+ * Every format ends up here. The header row is found by looking for the row
+ * that names the most columns we know, not by trusting the first row: a printed
+ * sheet has a title above the header, and a Word table has a blank line first.
+ */
+
+function mapHeaderRow(row, aliases) {
+  const cells = row.map((c) => norm(c));
+  const idx = {};
+  for (const [field, list] of Object.entries(aliases)) {
+    let at = cells.findIndex((c) => c && list.includes(c));
+    if (at < 0) {
+      at = cells.findIndex((c) => c.length >= 4 && list.some((a) => a.length >= 4 && c.includes(a)));
+    }
+    if (at >= 0) idx[field] = at;
+  }
+  return idx;
+}
+
+function findHeaderRow(grid, aliases, mustHave = 2) {
+  let best = { at: -1, idx: {}, score: 0 };
+  const upto = Math.min(grid.length, 25);
+  for (let i = 0; i < upto; i++) {
+    const idx = mapHeaderRow(grid[i], aliases);
+    const score = Object.keys(idx).length;
+    if (score > best.score) best = { at: i, idx, score };
+  }
+  if (best.score < mustHave) return { at: -1, idx: {}, score: best.score };
+  return best;
+}
+
+const looksLikeTotal = (row) => {
+  const first = String(row[0] || '').trim().toLowerCase();
+  return /^(total|grand total|sum|sub ?total)\b/.test(first);
+};
+
+/* A row is a header only if it names a customer and at least one thing about
+   the job itself. Somebody's terms and conditions say "Confirmation" and
+   "Delivery" too, and matching those turned a page of fine print into six
+   phantom orders. */
+const headerLooksLikeOrders = (idx) => idx.customer !== undefined
+  && (idx.project !== undefined || idx.kwp !== undefined || idx.mt !== undefined);
+
+function ordersFromGrid(grid) {
+  const found = findHeaderRow(grid, COLUMN_ALIASES, 2);
+  if (found.at >= 0 && !headerLooksLikeOrders(found.idx)) {
+    return { rows: [], header: { ...found, at: -1 }, grid, reason: 'no-orders' };
+  }
+  if (found.at < 0) {
+    const seen = (grid[0] || []).filter(Boolean).slice(0, 8).join(', ');
+    throw new ImportError(
+      `Could not find a header row. I need columns like Customer, Project, kWp, MT, PO Date, Due Date. This file's first row says: ${seen || '(nothing)'}.`);
+  }
+  const idx = found.idx;
+  const get = (row, field) => (idx[field] === undefined ? '' : String(row[idx[field]] ?? '').trim());
+  const rows = [];
+  for (const row of grid.slice(found.at + 1)) {
+    if (!row.some((c) => String(c).trim())) continue;
+    if (looksLikeTotal(row)) continue;
+    const customer = get(row, 'customer');
+    if (!customer) continue;
+    // Fine print wraps into the first column of a printed page. A customer name
+    // is short; a paragraph that happens to start in that column is not one.
+    if (customer.length > 70 || /[:;]$/.test(customer)) continue;
+    const num = (field) => {
+      const raw = get(row, field);
+      if (!raw) return null;
+      const n = Number(raw.replace(/[^0-9.]/g, ''));
+      return Number.isFinite(n) ? n : null;
+    };
+    rows.push({
+      customer,
+      project: get(row, 'project'),
+      structure_type: get(row, 'structure_type'),
+      kwp: num('kwp'),
+      mt: num('mt'),
+      po_date: parseDate(get(row, 'po_date')),
+      conf_date: parseDate(get(row, 'conf_date')),
+      due_date: parseDate(get(row, 'due_date')),
+      priority: get(row, 'priority') || 'Medium',
+      sales_owner: get(row, 'sales_owner'),
+      o_des: num('o_des'),
+      o_pro: num('o_pro'),
+      o_prd: num('o_prd'),
+      remarks: get(row, 'remarks'),
+    });
+  }
+  return { rows, header: found, grid };
+}
+
+function dispatchesFromGrid(grid) {
+  const found = findHeaderRow(grid, DISPATCH_ALIASES, 2);
+  if (found.at < 0) {
+    const seen = (grid[0] || []).filter(Boolean).slice(0, 8).join(', ');
+    throw new ImportError(
+      `Could not find a header row. I need columns like Order, Invoice, Qty. This file's first row says: ${seen || '(nothing)'}.`);
+  }
+  const idx = found.idx;
+  const get = (row, field) => (idx[field] === undefined ? '' : String(row[idx[field]] ?? '').trim());
+  const rows = [];
+  for (const row of grid.slice(found.at + 1)) {
+    if (!row.some((c) => String(c).trim())) continue;
+    if (looksLikeTotal(row)) continue;
+    const orderId = get(row, 'order_id').toUpperCase();
+    const qtyRaw = get(row, 'qty');
+    if (!orderId && !qtyRaw) continue;
+    rows.push({
+      order_id: orderId,
+      invoice: get(row, 'invoice'),
+      qty: qtyRaw ? Number(qtyRaw.replace(/[^0-9.]/g, '')) : null,
+      batch: get(row, 'batch'),
+      pdate: parseDate(get(row, 'pdate')),
+      adate: parseDate(get(row, 'adate')),
+      vehicle: get(row, 'vehicle'),
+      transporter: get(row, 'transporter'),
+      eway: get(row, 'eway'),
+      lr: get(row, 'lr'),
+      remarks: get(row, 'remarks'),
+    });
+  }
+  return { rows, header: found, grid };
+}
+
+/* ── the drop box, the ring, and the preview ─────────────────────
+ * Nothing is imported until the person has seen what was read. The ring is the
+ * honest part: reading a 30-row PDF of a printed sheet takes a moment, and a
+ * button that just sits there looks broken.
+ */
+
+function importBoxHtml(id) {
+  return `
+    <div class="imp-box" id="${id}Box" role="button" tabindex="0" aria-label="Choose a file to import">
+      <span class="imp-ring" id="${id}Ring" hidden></span>
+      <span class="imp-ico">${icon('upload')}</span>
+      <strong>Drop a file here, or click to choose</strong>
+      <small>Excel .xlsx, Word .docx, PDF, CSV or plain text - read on your own machine</small>
+      <input type="file" id="${id}File" accept="${IMPORT_ACCEPT}" hidden />
+    </div>
+    <p class="imp-step" id="${id}Step" hidden></p>
+    <div class="imp-done" id="${id}Done" hidden></div>`;
+}
+
+function wireImportBox(id, onFile) {
+  const box = $('#' + id + 'Box');
+  const input = $('#' + id + 'File');
+  if (!box || !input) return;
+  box.addEventListener('click', () => input.click());
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      input.click();
+    }
+  });
+  for (const ev of ['dragenter', 'dragover']) {
+    box.addEventListener(ev, (e) => {
+      e.preventDefault();
+      box.classList.add('over');
+    });
+  }
+  for (const ev of ['dragleave', 'dragend']) box.addEventListener(ev, () => box.classList.remove('over'));
+  box.addEventListener('drop', (e) => {
+    e.preventDefault();
+    box.classList.remove('over');
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) onFile(file);
+  });
+  input.addEventListener('change', () => {
+    const file = input.files && input.files[0];
+    if (file) onFile(file);
+  });
+  // A file dropped a few pixels outside the dashed box was the browser's, not
+  // ours: it navigated away to the PDF and the dialog was gone. Inside the
+  // dialog, every drop belongs to the box.
+  const panel = box.closest('.modal') || box.closest('#modal');
+  if (!panel) return;
+  const take = (e) => {
+    e.preventDefault();
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) onFile(file);
+  };
+  panel.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    box.classList.add('over');
+  });
+  panel.addEventListener('dragleave', () => box.classList.remove('over'));
+  panel.addEventListener('drop', (e) => {
+    box.classList.remove('over');
+    take(e);
+  });
+}
+
+async function readIntoBox(id, file, build) {
+  const box = $('#' + id + 'Box');
+  const ring = $('#' + id + 'Ring');
+  const step = $('#' + id + 'Step');
+  const done = $('#' + id + 'Done');
+  if (!step || !done) return null;
+  const say = async (text) => {
+    step.className = 'imp-step';
+    step.textContent = text;
+    step.hidden = false;
+    await nextFrame();
+  };
+  box.classList.add('busy');
+  if (ring) ring.hidden = false;
+  done.hidden = true;
+  try {
+    if (file.size > 25 * 1024 * 1024) throw new ImportError('That file is over 25 MB, which is not a sheet. Send the order sheet itself.');
+    await say(`Reading ${file.name}`);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    await say('Working out what kind of file this is');
+    const parsed = await readTable(file.name, bytes);
+    await say(`Found ${parsed.grid.length - 1} line(s) - matching the columns this book uses`);
+    const built = build(parsed, file);
+    done.innerHTML = built.html;
+    done.hidden = false;
+    step.hidden = true;
+    return built;
+  } catch (err) {
+    const message = err instanceof ImportError ? err.message : 'That file could not be read. Send it as Excel, PDF, Word or CSV.';
+    step.className = 'imp-step bad';
+    step.innerHTML = `<span class="imp-bad">${esc(message)}</span>`;
+    step.hidden = false;
+    if (!(err instanceof ImportError)) console.warn('import read failed', err);
+    return null;
+  } finally {
+    box.classList.remove('busy');
+    if (ring) ring.hidden = true;
+  }
+}
+
+/* ── what the file did not say, asked instead of guessed ─────────
+ * An order confirmation is not an order sheet: it has a buyer block, an OC
+ * number, a dispatch date and a line item table, and none of them are columns.
+ * Guessing a kWp out of a document that also prints tax amounts is how a wrong
+ * order gets into the book. So the reader takes what it is sure of, shows it,
+ * and asks for the rest - with Skip allowed for anything the person does not
+ * know yet.
+ */
+
+/* A PDF that draws every glyph on its own leaves a space after some capitals:
+   "B ram hashakti" for "Bramhashakti". The pattern has to be applied until it
+   stops changing, because one pass cannot see the second half of a word whose
+   letters were each their own run. */
+const tidyWords = (text) => {
+  let out = String(text || '').replace(/\s+/g, ' ').trim();
+  for (let i = 0; i < 4; i++) {
+    const next = out.replace(/([A-Z])\s(?=[a-z])/g, '$1');
+    if (next === out) break;
+    out = next;
+  }
+  return out.trim();
+};
+
+/* A file name is a hint, not a fact: "AMBIENCE SOLAR SOLUTIONS" is a company
+   whose name is written in capitals, so only words with no capital at all are
+   tidied. Anything already cased is left exactly as the owner wrote it. */
+const titleCase = (text) => tidyWords(text)
+  .split(' ')
+  .map((w) => (w.length > 2 && w === w.toLowerCase() ? w[0].toUpperCase() + w.slice(1) : w))
+  .join(' ');
+
+function buyerFromGrid(grid) {
+  const clean = grid.map((row) => row.map((c) => tidyWords(c)));
+  for (let r = 0; r < clean.length; r++) {
+    const row = clean[r];
+    for (let c = 0; c < row.length; c++) {
+      const squashed = String(row[c] || '').replace(/\s+/g, '').toLowerCase();
+      if (!squashed.includes('buyer') || !squashed.includes('name')) continue;
+      const parts = [];
+      for (let k = r + 1; k < Math.min(clean.length, r + 9); k++) {
+        const cell = String((clean[k] || [])[c] || '').trim();
+        if (!cell) continue;
+        // The name is two or three short lines; the address starts with a plot
+        // number, and the tax block starts with GSTIN. Stop at either.
+        if (/gstin|place of supply|state code|pin ?code|india\s*-\s*\d/i.test(cell)) break;
+        if (/^\d/.test(cell) || /\d{3,}\s*,/.test(cell)) break;
+        parts.push(cell);
+        if (parts.length >= 3) break;
+      }
+      const name = tidyWords(parts.join(' '));
+      if (name.length >= 3 && name.length <= 80 && /[a-z]/i.test(name)) return name;
+    }
+  }
+  return '';
+}
+
+function suggestOrder(grid, fileName) {
+  // Every cell is cleaned of the stray spaces a glyph-by-glyph PDF leaves
+  // behind ("B ram hashakti"), so labels can be found by their words.
+  const clean = grid.map((row) => row.map((c) => tidyWords(c)));
+  const rowsText = clean.map((row) => row.filter(Boolean).join(' | '));
+  const flat = rowsText.join(' \n ');
+  const dateIn = (text) => {
+    const m = /(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}|\d{4}-\d{2}-\d{2})/.exec(text || '');
+    return m ? parseDate(m[1]) : null;
+  };
+  const after = (label) => {
+    const row = rowsText.find((r) => label.test(r));
+    return row ? dateIn(row) : null;
+  };
+  const out = {
+    customer: buyerFromGrid(grid),
+    project: '',
+    kwp: null,
+    mt: null,
+    po_date: after(/OC\s*Date/i) || after(/\bPO\s*Date\b/i) || after(/Order\s*Date/i),
+    due_date: after(/Delivery\s*\/?\s*Dispatch/i) || after(/Dispatch\s*Date/i) || after(/Delivery\s*Date/i),
+    ref: '',
+    from: [],
+  };
+  const refRow = rowsText.find((r) => /OC\s*(Number|No)/i.test(r));
+  if (refRow) out.ref = (/([A-Z]{2,}[\/.-][A-Z0-9\/.\-]{3,})/i.exec(refRow) || [])[1] || '';
+  const fileDate = (/(\d{4}-\d{2}-\d{2})/.exec(String(fileName || '')) || [])[1];
+  if (!out.po_date && fileDate) out.po_date = parseDate(fileDate);
+  // Numbers, only where the document itself names the unit.
+  const kwp = /(\d+(?:\.\d+)?)\s*k\s*w\s*p/i.exec(flat);
+  if (kwp) out.kwp = Number(kwp[1]);
+  const mt = /(\d+(?:\.\d+)?)\s*m\s*t\b/i.exec(flat);
+  if (mt) out.mt = Number(mt[1]);
+  // The first line item is the job in most OCs.
+  const headAt = clean.findIndex((row) => row.some((c) => /description/i.test(String(c || ''))));
+  if (headAt >= 0) {
+    // A line item row is the first row under that header that carries numbers as
+    // well as words: quantity, rate, amount. The fine print has words only.
+    for (let r = headAt + 1; r < Math.min(clean.length, headAt + 8); r++) {
+      const row = clean[r] || [];
+      const numeric = row.filter((c) => /^[\d.,%\s]+$/.test(String(c || '')) && String(c || '').trim()).length;
+      if (numeric < 2) continue;
+      const cell = row
+        .slice(1)
+        .map((c) => String(c || '').trim())
+        .find((c) => c.length > 6 && !/^[\d.,%]+$/.test(c) && /[a-z]/i.test(c));
+      if (cell) out.project = cell.slice(0, 90);
+      break;
+    }
+  }
+  // A file named after the customer is the commonest hint there is.
+  if (!out.customer) {
+    const base = String(fileName || '')
+      .replace(/\.[a-z0-9]+$/i, '')
+      .replace(/order\s*confirmation/gi, ' ')
+      .replace(/\boc\b|\bpo\b/gi, ' ')
+      .replace(/[\d_./-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (base.length >= 3 && !/^(orders?|import|sheet|scan|document)$/i.test(base)) out.customer = titleCase(base);
+  }
+  if (out.customer) out.from.push('customer');
+  if (out.po_date) out.from.push('OC date');
+  if (out.due_date) out.from.push('dispatch date');
+  if (out.kwp) out.from.push('kWp');
+  if (out.mt) out.from.push('MT');
+  if (out.project) out.from.push('item');
+  return out;
+}
+
+const ASK_FIELDS = [
+  ['customer', 'Customer', 'text', 'The name this order is filed under'],
+  ['project', 'Project', 'text', 'Site or job name'],
+  ['kwp', 'kWp', 'number', ''],
+  ['mt', 'MT', 'number', ''],
+  ['po_date', 'PO date', 'date', ''],
+  ['due_date', 'Due date', 'date', ''],
+];
+
+/* The block that asks. Every field can be left empty; the note says so, so
+   nobody sits waiting for a value they do not have. */
+function askFieldsHtml(suggest, which, mode) {
+  const fields = ASK_FIELDS.filter(([key]) => which.includes(key));
+  if (!fields.length) return '';
+  const rows = fields.map(([key, label, type, hint]) => {
+    const value = suggest && suggest[key] !== null && suggest[key] !== undefined && suggest[key] !== '' ? String(suggest[key]) : '';
+    return `<label class="imp-ask-field">
+      <span>${esc(label)}${value ? ' <i class="imp-sug">from the file</i>' : ''}</span>
+      <input name="ask_${key}" type="${type}" value="${esc(value)}" ${type === 'number' ? 'step="0.01" min="0"' : ''} placeholder="${hint ? esc(hint) : 'leave empty to skip'}" />
+    </label>`;
+  }).join('');
+  return `<div class="imp-ask">
+    <div class="imp-ask-head">
+      <b>${mode === 'manual' ? 'This file is not an order table' : 'Some columns are empty'}</b>
+      <span>${mode === 'manual'
+        ? 'I read the document but could not line it up as rows. Fill what you know and this becomes one order.'
+        : 'Values below are filled into every row that is missing them.'}</span>
+    </div>
+    <div class="imp-ask-grid">${rows}</div>
+    <p class="sub-line">Anything you leave empty stays empty - press Import and the order is made without it.${mode === 'manual' ? ' A customer name is the one thing needed to make the order.' : ''}</p>
+  </div>`;
+}
+
+/* Reading one field off the form, as the type the order book stores. */
+function askValues(data, keys) {
+  const out = {};
+  for (const key of keys) {
+    const raw = String(data['ask_' + key] || '').trim();
+    if (!raw) continue;
+    if (key === 'kwp' || key === 'mt') {
+      const num = Number(raw.replace(/[^0-9.]/g, ''));
+      if (Number.isFinite(num)) out[key] = num;
+    } else if (key === 'po_date' || key === 'due_date') {
+      out[key] = parseDate(raw);
+    } else {
+      out[key] = tidyWords(raw);
+    }
+  }
+  return out;
+}
+
+function blankOrder(fill) {
+  return {
+    customer: fill.customer || '',
+    project: fill.project || '',
+    structure_type: '',
+    kwp: fill.kwp === undefined ? null : fill.kwp,
+    mt: fill.mt === undefined ? null : fill.mt,
+    po_date: fill.po_date || null,
+    conf_date: null,
+    due_date: fill.due_date || null,
+    priority: fill.priority || 'Medium',
+    sales_owner: fill.sales_owner || '',
+    o_des: null,
+    o_pro: null,
+    o_prd: null,
+    remarks: fill.remarks || '',
+  };
+}
+
+/* Which of the asked columns are empty in every row that will be imported. */
+function emptyAcross(rows) {
+  const watch = ['project', 'kwp', 'mt', 'po_date', 'due_date'];
+  return watch.filter((key) => rows.every((r) => r[key] === null || r[key] === undefined || r[key] === ''));
+}
+
+function previewHtml({ parsed, rows, mapped, fields, note, problems }) {
+  const head = fields.map(([key, label]) => {
+    const hit = mapped[key];
+    return `<span class="${hit ? 'imp-chip' : 'imp-chip warn'}">${esc(label)}${hit ? '' : ' ?'}</span>`;
+  }).join('');
+  const show = rows.slice(0, 6);
+  const table = `<div class="imp-scroll"><table class="imp-table">
+      <thead><tr>${fields.map(([, label]) => `<th>${esc(label)}</th>`).join('')}</tr></thead>
+      <tbody>${show.map((r) => `<tr>${fields.map(([key]) => `<td>${esc(fmtCell(r[key]))}</td>`).join('')}</tr>`).join('')}</tbody>
+    </table></div>`;
+  return `
+    <div class="imp-head">
+      <b>${esc(parsed.kind)}</b>
+      <span>${rows.length} order${rows.length === 1 ? '' : 's'} ready${rows.length > show.length ? `, first ${show.length} shown` : ''}</span>
+    </div>
+    <div class="imp-chips">${head}</div>
+    ${rows.length ? table : '<p class="imp-bad">No row had a customer name in it.</p>'}
+    ${note ? `<p class="sub-line">${esc(note)}</p>` : ''}
+    ${problems && problems.length ? `<p class="imp-bad">${esc(problems.join(' '))}</p>` : ''}`;
+}
+
+function fmtCell(v) {
+  if (v === null || v === undefined) return '';
+  return String(v);
+}
+
 function importModal() {
+  let ready = null;
+  const askKeys = ['customer', 'project', 'kwp', 'mt', 'po_date', 'due_date'];
+  const fields = [
+    ['customer', 'Customer'], ['project', 'Project'], ['kwp', 'kWp'], ['mt', 'MT'],
+    ['po_date', 'PO date'], ['due_date', 'Due date'],
+  ];
   const body = `
-    <div class="inline" style="margin-bottom:12px">
-      <input type="file" id="csvFile" accept=".csv,text/csv" />
+    ${importBoxHtml('ordImp')}
+    <details class="imp-more">
+      <summary>Paste rows instead</summary>
+      <label class="field"><span>Paste rows (first line = headers)</span>
+        <textarea name="csv" style="min-height:150px" class="mono" placeholder="Customer,Project,kWp,MT,PO Date,Confirmation Date,Due Date,Priority,Sales Owner,Remarks"></textarea>
+      </label>
+    </details>
+    <div class="inline" style="margin-top:10px">
       <a class="btn ghost small" href="#" id="tplLink">Download column template</a>
     </div>
-    <label class="field"><span>Paste rows (CSV, first line = headers)</span>
-      <textarea name="csv" style="min-height:190px" class="mono" placeholder="Customer,Project,kWp,MT,PO Date,Confirmation Date,Due Date,Priority,Sales Owner,Remarks"></textarea>
-    </label>
-    <p class="sub-line" style="margin-top:10px">Recognised columns: Customer, Project, Structure Type, kWp, MT, PO Date, Confirmation Date, Due Date, Priority, Sales Owner, Design days, Procurement days, Production days, Remarks. Excel: save the sheet as CSV first.</p>`;
+    <p class="sub-line" style="margin-top:8px">Recognised columns: Customer, Project, Structure Type, kWp, MT, PO Date, Confirmation Date, Due Date, Priority, Sales Owner, Design days, Procurement days, Production days, Remarks. Excel, Word, PDF and CSV are all read here, in the browser; the file itself is never uploaded.</p>`;
 
   modal({
     title: 'Import orders',
@@ -8333,9 +9769,29 @@ function importModal() {
     wide: true,
     async onSubmit(data) {
       const text = String(data.csv || '').trim();
-      if (!text) throw new Error('Paste CSV rows or choose a file first');
-      const rows = parseOrderCsv(text);
-      if (!rows.length) throw new Error('No rows with a customer name found');
+      const fill = askValues(data, askKeys);
+      let rows = ready && ready.rows && ready.rows.length ? ready.rows.map((r) => ({ ...r })) : [];
+      if (!rows.length && text) {
+        try {
+          rows = ordersFromGrid(parseCsv(text, delimiterFor(text))).rows.map((r) => ({ ...r }));
+        } catch (err) {
+          rows = [];
+        }
+      }
+      if (!rows.length) {
+        if (!fill.customer) throw new Error('Type the customer name, drop a file with an order table, or paste rows');
+        rows = [blankOrder(fill)];
+      } else {
+        // Whatever the file left empty, the answers fill - once, for every row.
+        for (const row of rows) {
+          for (const key of ['project', 'kwp', 'mt', 'po_date', 'due_date']) {
+            const empty = row[key] === null || row[key] === undefined || row[key] === '';
+            if (empty && fill[key] !== undefined) row[key] = fill[key];
+          }
+        }
+      }
+      const nameless = rows.filter((r) => !String(r.customer || '').trim()).length;
+      if (nameless) throw new Error(`${nameless} row(s) have no customer name. Fill the customer field or drop a file that names one.`);
       if (rows.length > 500) throw new Error('Import up to 500 rows at a time');
       const res = await apiWithDelta('/api/import', 'POST', { rows });
       apply(res);
@@ -8345,16 +9801,56 @@ function importModal() {
     },
   });
 
-  const fileInput = $('#csvFile');
-  if (fileInput) {
-    fileInput.addEventListener('change', async () => {
-      const f = fileInput.files && fileInput.files[0];
-      if (!f) return;
-      const text = await f.text();
-      const ta = $('textarea[name=csv]');
-      if (ta) ta.value = text;
+  wireImportBox('ordImp', async (file) => {
+    ready = null;
+    const built = await readIntoBox('ordImp', file, (parsed) => {
+      const guess = suggestOrder(parsed.grid, file.name);
+      let rows = [];
+      let header = { idx: {}, score: 0 };
+      let reason = '';
+      try {
+        const got = ordersFromGrid(parsed.grid);
+        rows = got.rows;
+        header = got.header;
+        if (!rows.length && got.reason === 'no-orders') {
+          reason = 'the rows do not line up as an order table';
+        }
+      } catch {
+        reason = 'no order table in it';
+      }
+
+      if (!rows.length) {
+        // An order confirmation, an invoice, a letter: read, but not a table.
+        // The person knows what it says, so the dialog asks them, with whatever
+        // the document did give pre-filled and marked as coming from the file.
+        return {
+          rows: [],
+          manual: true,
+          html: `${guess.ref ? `<div class="imp-head"><b>${esc(parsed.kind)}</b><span>${esc(guess.ref)}</span></div>` : ''}
+            <p class="sub-line">${esc(parsed.kind)} read: ${parsed.grid.length} line(s). ${esc(reason)}</p>
+            ${askFieldsHtml(guess, askKeys, 'manual')}`,
+        };
+      }
+
+      const problems = [];
+      if (header.score < 4) problems.push(`Only ${header.score} of the usual columns were named. Check the preview before importing.`);
+      if (rows.length > 500) problems.push(`${rows.length} rows found; only 500 can be imported at a time.`);
+      const missing = emptyAcross(rows);
+      return {
+        rows,
+        html: previewHtml({
+          parsed,
+          rows,
+          mapped: header.idx,
+          fields,
+          note: `Read from ${file.name}. Nothing is saved until you press Import.`,
+          problems,
+        }) + askFieldsHtml(guess, missing, 'table'),
+      };
     });
-  }
+    if (built) ready = built;
+  });
+
   const tpl = $('#tplLink');
   if (tpl) {
     tpl.addEventListener('click', (e) => {
@@ -8368,7 +9864,7 @@ function importModal() {
 
 /* CSV parsing (also accepts Excel's "Save as CSV")
    Handles quoted fields, DD-MM-YYYY / DD/MM/YYYY and blank cells. */
-function parseCsv(text) {
+function parseCsv(text, delimiter = ',') {
   const rows = [];
   let row = [];
   let cur = '';
@@ -8380,7 +9876,7 @@ function parseCsv(text) {
         if (text[i + 1] === '"') { cur += '"'; i++; } else q = false;
       } else cur += ch;
     } else if (ch === '"') q = true;
-    else if (ch === ',') { row.push(cur); cur = ''; }
+    else if (ch === delimiter) { row.push(cur); cur = ''; }
     else if (ch === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; }
     else if (ch !== '\r') cur += ch;
   }
@@ -8436,39 +9932,7 @@ const COLUMN_ALIASES = {
 };
 
 function parseOrderCsv(text) {
-  const table = parseCsv(text);
-  if (table.length < 2) return [];
-  const head = table[0].map(norm);
-  const idx = {};
-  for (const [field, aliases] of Object.entries(COLUMN_ALIASES)) {
-    const i = head.findIndex((h) => aliases.includes(h));
-    if (i >= 0) idx[field] = i;
-  }
-  const get = (r, f) => (idx[f] === undefined ? '' : String(r[idx[f]] ?? '').trim());
-  const out = [];
-  for (const r of table.slice(1)) {
-    const customer = get(r, 'customer');
-    if (!customer) continue;
-    const mtRaw = get(r, 'mt');
-    const kwpRaw = get(r, 'kwp');
-    out.push({
-      customer,
-      project: get(r, 'project'),
-      structure_type: get(r, 'structure_type'),
-      kwp: kwpRaw ? Number(kwpRaw.replace(/[^0-9.]/g, '')) : null,
-      mt: mtRaw ? Number(mtRaw.replace(/[^0-9.]/g, '')) : null,
-      po_date: parseDate(get(r, 'po_date')),
-      conf_date: parseDate(get(r, 'conf_date')),
-      due_date: parseDate(get(r, 'due_date')),
-      priority: get(r, 'priority') || 'Medium',
-      sales_owner: get(r, 'sales_owner'),
-      o_des: get(r, 'o_des') ? Number(get(r, 'o_des').replace(/[^0-9.]/g, '')) : null,
-      o_pro: get(r, 'o_pro') ? Number(get(r, 'o_pro').replace(/[^0-9.]/g, '')) : null,
-      o_prd: get(r, 'o_prd') ? Number(get(r, 'o_prd').replace(/[^0-9.]/g, '')) : null,
-      remarks: get(r, 'remarks'),
-    });
-  }
-  return out;
+  return ordersFromGrid(parseCsv(text, delimiterFor(text))).rows;
 }
 
 /**
@@ -8493,35 +9957,7 @@ const DISPATCH_ALIASES = {
 };
 
 function parseDispatchCsv(text) {
-  const table = parseCsv(text);
-  if (table.length < 2) return [];
-  const head = table[0].map(norm);
-  const idx = {};
-  for (const [field, aliases] of Object.entries(DISPATCH_ALIASES)) {
-    const i = head.findIndex((h) => aliases.includes(h));
-    if (i >= 0) idx[field] = i;
-  }
-  const get = (r, f) => (idx[f] === undefined ? '' : String(r[idx[f]] ?? '').trim());
-  const out = [];
-  for (const r of table.slice(1)) {
-    const orderId = get(r, 'order_id').toUpperCase();
-    const qtyRaw = get(r, 'qty');
-    if (!orderId && !qtyRaw) continue;
-    out.push({
-      order_id: orderId,
-      invoice: get(r, 'invoice'),
-      qty: qtyRaw ? Number(qtyRaw.replace(/[^0-9.]/g, '')) : null,
-      batch: get(r, 'batch'),
-      pdate: parseDate(get(r, 'pdate')),
-      adate: parseDate(get(r, 'adate')),
-      vehicle: get(r, 'vehicle'),
-      transporter: get(r, 'transporter'),
-      eway: get(r, 'eway'),
-      lr: get(r, 'lr'),
-      remarks: get(r, 'remarks'),
-    });
-  }
-  return out;
+  return dispatchesFromGrid(parseCsv(text, delimiterFor(text))).rows;
 }
 
 /**
@@ -8532,19 +9968,26 @@ function parseDispatchCsv(text) {
  * a mystery. Nothing is guessed and nothing is overwritten.
  */
 function dispatchImportModal() {
+  let ready = null;
+  const fields = [
+    ['order_id', 'Order'], ['invoice', 'Invoice'], ['qty', 'Qty'], ['vehicle', 'Vehicle'], ['pdate', 'Planned'],
+  ];
   const body = `
-    <div class="inline" style="margin-bottom:12px">
-      <input type="file" id="dspCsvFile" accept=".csv,text/csv" />
+    ${importBoxHtml('dspImp')}
+    <details class="imp-more">
+      <summary>Paste rows instead</summary>
+      <label class="field"><span>Paste rows (first line = headers)</span>
+        <textarea name="csv" style="min-height:140px" class="mono"
+          placeholder="Order,Invoice,Qty,Batch,Planned Date,Actual Date,Vehicle,Transporter,E-way,LR"></textarea>
+      </label>
+    </details>
+    <div class="inline" style="margin-top:10px">
       <a class="btn ghost small" href="#" id="dspTpl">Download column template</a>
     </div>
-    <label class="field"><span>Paste rows (CSV, first line = headers)</span>
-      <textarea name="csv" style="min-height:180px" class="mono"
-        placeholder="Order,Invoice,Qty,Batch,Planned Date,Actual Date,Vehicle,Transporter,E-way,LR"></textarea>
-    </label>
-    <p class="sub-line" style="margin-top:10px">
+    <p class="sub-line" style="margin-top:8px">
       Needs an order id and a quantity; the invoice, dates, lorry and paperwork are optional and can be filled in later.
       Recognised columns: Order, Invoice, Qty / MT, Batch, Planned Date, Actual Date, Vehicle, Transporter, E-way, LR, Remarks.
-      Rows are added to the log - nothing already recorded is changed. Excel: save the sheet as CSV first.
+      Rows are added to the log - nothing already recorded is changed.
     </p>`;
 
   modal({
@@ -8555,9 +9998,9 @@ function dispatchImportModal() {
     wide: true,
     async onSubmit(data) {
       const text = String(data.csv || '').trim();
-      if (!text) throw new Error('Paste CSV rows or choose a file first');
-      const rows = parseDispatchCsv(text);
-      if (!rows.length) throw new Error('No rows with an order id and a quantity found');
+      let rows = ready && ready.rows;
+      if ((!rows || !rows.length) && text) rows = dispatchesFromGrid(parseCsv(text, delimiterFor(text))).rows;
+      if (!rows || !rows.length) throw new Error('Drop a file or paste rows first');
       if (rows.length > 500) throw new Error('Import up to 500 rows at a time');
       const res = await apiWithDelta('/api/dispatches/import', 'POST', { rows });
       apply(res);
@@ -8585,16 +10028,29 @@ function dispatchImportModal() {
       }
     },
   });
-  const fileInput = $('#dspCsvFile');
-  if (fileInput) {
-    fileInput.addEventListener('change', async () => {
-      const f = fileInput.files && fileInput.files[0];
-      if (!f) return;
-      const text = await f.text();
-      const ta = $('textarea[name=csv]');
-      if (ta) ta.value = text;
+
+  wireImportBox('dspImp', async (file) => {
+    ready = null;
+    const built = await readIntoBox('dspImp', file, (parsed) => {
+      const { rows, header } = dispatchesFromGrid(parsed.grid);
+      const problems = [];
+      if (header.score < 3) problems.push(`Only ${header.score} of the usual columns were named. Check the preview before importing.`);
+      if (rows.length > 500) problems.push(`${rows.length} rows found; only 500 can be imported at a time.`);
+      return {
+        rows,
+        html: previewHtml({
+          parsed,
+          rows,
+          mapped: header.idx,
+          fields,
+          note: `Read from ${file.name}. Nothing is saved until you press Import.`,
+          problems,
+        }),
+      };
     });
-  }
+    if (built && built.rows && built.rows.length) ready = built;
+  });
+
   const tpl = $('#dspTpl');
   if (tpl) {
     tpl.addEventListener('click', (e) => {
