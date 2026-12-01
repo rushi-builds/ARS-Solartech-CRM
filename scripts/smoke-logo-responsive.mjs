@@ -73,16 +73,53 @@ console.log('the brand is a mark and a name, not a picture of a name');
   ok(gate && gate.getAttribute('alt') === 'ARS Solartech - All Renewable Solutions',
     'and keeps its full alt text, because there it is the only name');
   ok(!/\.brand-mark\s*\{/.test(css) && !/class="brand-mark"/.test(html), 'no leftover rule points at the old image');
-  ok(/\.brand-sun\s*\{[^}]*height:\s*46px/s.test(css), 'the mark is sized in CSS, not in the artwork');
-  ok(/@media\s*\(max-width:\s*900px\)/.test(css) && /@media\s*\(max-width:\s*520px\)/.test(css)
-    && /@media\s*\(max-width:\s*380px\)/.test(css), 'the three phone/tablet breakpoints are still there');
+  ok(/\.brand-sun\s*\{[^}]*height:\s*62px/s.test(css), 'the mark is sized in CSS, not in the artwork');
+  ok(/@media\s*\(max-width:\s*900px\)/.test(css) && /@media\s*\(max-width:\s*640px\)/.test(css)
+    && /@media\s*\(max-width:\s*520px\)/.test(css)
+    && /@media\s*\(max-width:\s*380px\)/.test(css), 'the four phone/tablet breakpoints are still there');
+  // The mark is as tall here as it was inside the old baked lockup, which drew it
+  // at 68px image height * (222 - 4) / 239 rows. Going back to text had shrunk it
+  // to 46px, which is what "the logo looks small now" was reporting.
+  const oldLockupMark = Math.round((68 * (222 - 4)) / 239);
+  ok(oldLockupMark === 62, 'the baked lockup really did show the mark at 62px', oldLockupMark + 'px');
+  ok(/\.brand\s*\{[^}]*height:\s*88px/s.test(css), 'so the desktop strip grew to give it that room');
+  const sunAt = [
+    [/@media\s*\(max-width:\s*900px\)\s*\{([\s\S]*?)\n\}/, 44],
+    [/@media\s*\(max-width:\s*520px\)\s*\{([\s\S]*?)\n\}/, 33],
+    [/@media\s*\(max-width:\s*380px\)\s*\{([\s\S]*?)\n\}/, 31],
+  ];
+  for (const [re, want] of sunAt) {
+    const hit = re.exec(css);
+    const size = hit && new RegExp(`\\.brand-sun\\s*\\{[^}]*height:\\s*${want}px`).test(hit[1]);
+    ok(!!size, `the mark stays ${want}px at that breakpoint`);
+  }
+
+  // Nothing further down the sheet may reset the brand's size. A later rule with
+  // the same selector used to set height 52px for the phone strip and quietly won,
+  // which is the "override" this check exists to stop coming back.
+  // The responsive section is the part of the sheet that loads after the brand
+  // section, so a rule in it wins on equal specificity. Only those are suspects.
+  const lateStart = css.indexOf('@media (max-width: 1280px)');
+  ok(lateStart > 0, 'the responsive section is still a separate part of the sheet');
+  const brandRules = [...css.matchAll(/\.brand\s*\{([^}]*)\}/g)]
+    .filter((m) => m.index > lateStart)
+    .map((m) => m[1].trim());
+  ok(brandRules.length > 0, 'the phone strip still has its own rules', brandRules.length + ' rules');
+  const forbidden = /(?:^|;|\s)(height|width|max-width|min-width|font-size|gap)\s*:/;
+  const offenders = brandRules.filter((body) => forbidden.test(body));
+  ok(offenders.length === 0, 'and none of them overrides a size owned by the brand section',
+    offenders.length ? offenders.join(' | ') : 'no later height/width/gap');
+  const frames = brandRules.every((b) => /padding|border|background|overflow|flex/.test(b));
+  ok(frames, 'they only redraw the strip frame (padding, border, background)');
+  ok(/@media \(max-width: 900px\)[\s\S]{0,600}?\.brand \{ padding: 0 8px 0 0; border: 0;/.test(css),
+    'the phone strip is still borderless with no sidebar background');
 }
 
 console.log('\nthe name takes its colour from the theme');
 {
   ok(/\.brand-words b\s*\{[^}]*color:\s*var\(--text\)/s.test(css), 'the name is --text');
   ok(/\.brand-words small\s*\{[^}]*color:\s*var\(--text-2\)/s.test(css), 'the line under it is --text-2');
-  ok(/height:\s*78px/.test(css), 'the desktop strip still has its 78px');
+  ok(/height:\s*88px/.test(css), 'the desktop strip still has its 88px');
 }
 
 console.log('\nand it is readable on both sidebars, by the numbers');
