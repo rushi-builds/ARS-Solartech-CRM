@@ -116,6 +116,72 @@ const esc = (v: unknown) =>
   String(v ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
 
 /**
+ * Where a mail points.
+ *
+ * The app is a hash-routed single page, so a deep address is the origin plus a
+ * `#/...` path: `#/orders/<id>` opens that order, `#/report/order/<id>/sheet`
+ * opens its file. Nothing else in a mail is clickable, and nothing in a mail
+ * carries a one-time token: a link is safe to forward, because all it does is
+ * put the app on the right screen and ask for a sign-in.
+ */
+export type MailLink = { label: string; url: string; text: string };
+
+const hashUrl = (origin: string, path: string): string =>
+  `${String(origin || '').replace(/\/+$/, '')}/#${path.startsWith('/') ? path : '/' + path}`;
+
+/** The order a mail is about, as a link. Empty when the mail is not about one. */
+export function orderLink(origin: string, orderId: string | null | undefined): MailLink | null {
+  const id = String(orderId || '').trim();
+  if (!id || !origin) return null;
+  return {
+    label: `Open ${id}`,
+    url: hashUrl(origin, '/orders/' + encodeURIComponent(id)),
+    text: `${origin.replace(/\/+$/, '')}/#/orders/${encodeURIComponent(id)}`,
+  };
+}
+
+/** A named screen, for mail that is about a place rather than an order. */
+export function screenLink(origin: string, path: string, label: string): MailLink | null {
+  if (!origin) return null;
+  return { label, url: hashUrl(origin, path), text: hashUrl(origin, path) };
+}
+
+/**
+ * The one button in a mail.
+ *
+ * A table row, not a floating div: Outlook ignores a padding-only button and
+ * stacks a div on its own line, so the button is a link inside a bordered cell
+ * with `display:inline-block` - which every client that reads mail at all
+ * renders the same way.
+ */
+export function mailButton(link: MailLink | null): string {
+  if (!link) return '';
+  return `<tr><td style="padding:16px 22px 4px">
+      <a href="${esc(link.url)}" style="display:inline-block;background:#111827;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:11px 18px;border-radius:8px">${esc(link.label)}</a>
+      <div style="margin-top:9px;font-size:11.5px;line-height:1.5;color:#9aa1ab;word-break:break-all">${esc(link.text)}</div>
+    </td></tr>`;
+}
+
+/**
+ * The last line of every mail: what it is, who sent it, and that a reply goes
+ * nowhere.
+ *
+ * This is the line the shop asked for, in the words they asked for. The copy is
+ * named because the office answers "I never got it" from that inbox, and a
+ * person who replies to the sender is told plainly not to.
+ */
+export function mailFooterLines(o: { cc?: string[]; sentBy?: string } = {}): string {
+  const cc = (o.cc || []).filter(Boolean);
+  return `<tr><td style="padding:12px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
+      <div style="font-size:11.5px;line-height:1.6;color:#6b7280">
+        <b>This is an automatically generated email - please do not reply to it.</b>
+        ${cc.length ? `<br>A copy of this mail has gone to ${esc(cc.join(', '))}.` : ''}
+        ${o.sentBy ? `<br>Sent by ${esc(o.sentBy)}.` : ''}
+      </div>
+    </td></tr>`;
+}
+
+/**
  * Works out what one person needs to see, from data the sweep already has.
  *
  * "Mine" is the step the order is actually sitting on, if it is assigned to me.
@@ -145,6 +211,12 @@ export function buildDigest(
      * mail builder that invents advice is a mail builder that invents facts.
      */
     focus?: string;
+    /**
+     * The workspace address, so the one button in the mail lands on the app.
+     * Absent means no button: a mail with a broken link is worse than a mail
+     * that asks you to open the CRM yourself.
+     */
+    origin?: string;
   } = {},
 ): DigestPayload | null {
   if (!user.email) return null;
@@ -348,8 +420,10 @@ export function buildDigest(
         <tr><td style="padding:11px 13px;font-size:13px;line-height:1.55;color:#374151">${esc(opts.notice)}</td></tr>
       </table>
     </td></tr>` : ''}
+    ${mailButton(screenLink(opts.origin || '', '/dashboard', "Open today's board"))}
     <tr><td style="padding:14px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
-      <span style="font-size:12px;color:#6b7280">This is the daily briefing - one a day, at ${esc(settings.notify.digestAt || '09:00')} ${esc(settings.notify.tz || 'Asia/Kolkata')}. Open the CRM for the full order, comments and files.</span>
+      <span style="font-size:12px;color:#6b7280">This is the daily briefing - one a day, at ${esc(settings.notify.digestAt || '09:00')} ${esc(settings.notify.tz || 'Asia/Kolkata')}. Open the CRM for the full order, comments and files.
+        <br><b>This is an automatically generated email - please do not reply to it.</b></span>
     </td></tr>
   </table>
   </body></html>`;
@@ -380,6 +454,9 @@ export function buildDigest(
       : '  None.',
     '',
     'One briefing a day. Open the CRM for the full order.',
+    ...(opts.origin ? [hashUrl(opts.origin, '/dashboard')] : []),
+    '',
+    'This is an automatically generated email - please do not reply to it.',
   ].join('\n');
 
   // Whether this mail has anything worth opening. A person with neither a
@@ -439,6 +516,8 @@ export function buildUrgentMail(
   settings: Settings,
   kind: string,
   days?: number,
+  /** The workspace address, so the mail can open the order it is about. */
+  origin?: string,
 ): DigestPayload | null {
   if (!user.email) return null;
   const label = URGENT_LABEL[kind] || 'Update';
@@ -456,8 +535,10 @@ export function buildUrgentMail(
       <h1 style="margin:0 0 8px;font-size:17px;line-height:1.35;color:#111827">${esc(title)}</h1>
       <p style="margin:0;font-size:13px;line-height:1.6;color:#4b5563">${esc(body)}</p>
     </td></tr>
+    ${mailButton(orderLink(origin || '', orderId) || screenLink(origin || '', '/dashboard', 'Open the dashboard'))}
     <tr><td style="padding:13px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
-      <span style="font-size:12px;color:#6b7280">${name}, open the CRM to act on this.${kind === 'overdue' ? ' You will not get another mail about it this week.' : ''}</span>
+      <span style="font-size:12px;color:#6b7280">${name}, open the CRM to act on this.${kind === 'overdue' ? ' You will not get another mail about it this week.' : ''}
+        <br><b>This is an automatically generated email - please do not reply to it.</b></span>
     </td></tr>
   </table>
   </body></html>`;
@@ -466,7 +547,7 @@ export function buildUrgentMail(
     name: user.name || user.email,
     subject,
     html,
-    text: `${title}\n\n${body}\n\n${orderId ? orderId + '\n\n' : ''}Open the CRM to act on this.${kind === 'overdue' ? ' You will not get another mail about it this week.' : ''}`,
+    text: `${title}\n\n${body}\n\n${orderId ? orderId + '\n' : ''}${(orderLink(origin || '', orderId) || screenLink(origin || '', '/dashboard', 'Open the dashboard'))?.text || ''}\n\nOpen the CRM to act on this.${kind === 'overdue' ? ' You will not get another mail about it this week.' : ''}\n\nThis is an automatically generated email - please do not reply to it.`,
     // An alert exists because there is something to act on, by definition.
     hasWork: true,
     summary: { mine: 1, late: 0, dueToday: 0, deptRows: 0, orders: 0 },
@@ -500,6 +581,10 @@ export type EventMailInput = {
   note?: string;
   /** Shown under the note, in smaller type - where the mail came from. */
   foot?: string;
+  /** The order this mail is about, if it is about one - the button opens it. */
+  orderId?: string | null;
+  /** The workspace address, so the button lands on the app. */
+  origin?: string;
 };
 
 const EVENT_TONE: Record<EventMailInput['kind'], { ink: string; edge: string }> = {
@@ -541,8 +626,10 @@ export function buildEventMail(
     ${note ? `<tr><td style="padding:2px 22px 16px">
       <p style="margin:0;font-size:13px;line-height:1.6;color:#4b5563">${esc(note)}</p>
     </td></tr>` : ''}
+    ${mailButton(orderLink(input.origin || '', input.orderId) || screenLink(input.origin || '', '/dashboard', 'Open the dashboard'))}
     <tr><td style="padding:12px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
-      <span style="font-size:12px;color:#6b7280">${esc(name)}, this is in the CRM.${foot ? ' ' + esc(foot) : ''}</span>
+      <span style="font-size:12px;color:#6b7280">${esc(name)}, this is in the CRM.${foot ? ' ' + esc(foot) : ''}
+        <br><b>This is an automatically generated email - please do not reply to it.</b></span>
     </td></tr>
   </table>
   </body></html>`;
@@ -554,6 +641,9 @@ export function buildEventMail(
     ...(note ? ['', note] : []),
     '',
     `${name}, this is in the CRM.${foot ? ' ' + foot : ''}`,
+    (orderLink(input.origin || '', input.orderId) || screenLink(input.origin || '', '/dashboard', 'Open the dashboard'))?.text || '',
+    '',
+    'This is an automatically generated email - please do not reply to it.',
   ].join('\n');
 
   return {
@@ -614,6 +704,8 @@ export function buildAdminReport(
   settings: Settings,
   facts: AdminFacts,
   today: string,
+  /** The workspace address, so the report can be opened where it is acted on. */
+  origin = '',
 ): AdminPayload {
   const tz = settings.notify.tz || 'Asia/Kolkata';
   const firm = settings.notify.fromName || 'ARS Solartech';
@@ -733,8 +825,10 @@ export function buildAdminReport(
         ])}
       </table>
     </td></tr>
+    ${mailButton(screenLink(origin, '/activity', 'Open the activity log'))}
     <tr><td style="padding:14px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
-      <span style="font-size:12px;color:#6b7280">One report a day, to the people who run the workspace. Cloudflare plan usage and billing live in the Cloudflare dashboard - this mail only reports what the app itself can see.</span>
+      <span style="font-size:12px;color:#6b7280">One report a day, to the people who run the workspace. Cloudflare plan usage and billing live in the Cloudflare dashboard - this mail only reports what the app itself can see.
+        <br><b>This is an automatically generated email - please do not reply to it.</b></span>
     </td></tr>
   </table>
   </body></html>`;
@@ -764,7 +858,181 @@ export function buildAdminReport(
     `The last day: ${facts.volume.orders} new orders, ${facts.volume.dispatches} lorry loads, ${facts.volume.documents} documents sent.`,
     '',
     `Open the CRM for the full list. Cloudflare plan usage and billing are in the Cloudflare dashboard.`,
+    ...(origin ? [hashUrl(origin, '/activity')] : []),
+    '',
+    'This is an automatically generated email - please do not reply to it.',
   ].join('\n');
 
   return { subject, html, text, decisions };
+}
+
+// ---------------------------------------------------------------- the welcome mail
+/**
+ * The first mail anybody gets from the CRM.
+ *
+ * It carries four things and nothing else: who added them, what the software is
+ * for in four lines, the credentials to sign in with, and one button that lands
+ * on the dashboard. Everything else - the order list, the briefing, the alerts -
+ * arrives later and only when there is something to say.
+ *
+ * Two shapes, because there are only two honest ones. A brand new account can be
+ * handed the password the admin just typed, since that is the one moment a
+ * password exists in readable form. An account that already existed cannot: the
+ * database holds a one-way hash, so the mail offers a code to set a new password
+ * instead of pretending to know the old one.
+ */
+export type WelcomeInput = {
+  to: string;
+  name: string;
+  email: string;
+  role: string;
+  dept: string;
+  /** `https://the-workspace` - no trailing slash needed. */
+  origin: string;
+  /** The password the admin just typed. Only ever available at creation. */
+  password?: string | null;
+  /** A one-time code, when there is no readable password to send. */
+  code?: string | null;
+  codeMinutes?: number;
+  cc?: string[];
+  sentBy?: string;
+  /** Who created the account, in words. */
+  addedBy?: string;
+  firm?: string;
+};
+
+export type WelcomePayload = {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+  cc: string[];
+};
+
+export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
+  const firm = String(input.firm || 'ARS Solartech').trim() || 'ARS Solartech';
+  const brand = esc(firm);
+  const full = String(input.name || input.email || '').trim();
+  const first = (full.split(/[\s@]/)[0] || 'there');
+  // The role is stored lowercase (`editor`) and read as a title on every screen,
+  // so a mail that said "editor" would look like a different word than the app.
+  const role = String(input.role || 'member').trim()
+    .replace(/^[a-z]/, (ch) => ch.toUpperCase());
+  const dept = String(input.dept || '').trim();
+  const origin = String(input.origin || '').replace(/\/+$/, '');
+  const signIn = `${origin}/#/dashboard`;
+  const password = String(input.password || '');
+  const code = String(input.code || '');
+  const minutes = Number(input.codeMinutes) || 10;
+  const cc = (input.cc || []).filter(Boolean);
+  const addedBy = String(input.addedBy || '').trim();
+
+  const subject = `Welcome to ${firm} CRM - your account is ready`;
+  const link: MailLink | null = origin
+    ? { label: 'Open the dashboard', url: signIn, text: signIn }
+    : null;
+
+  const what = [
+    ['Orders', 'Every order with its stage, its planned dates and the person holding it.'],
+    ['Your work', "The steps that are yours today, each with a countdown, so nothing is chased by memory."],
+    ['Documents', 'The invoice, the lorry kit and the QC sheet - ready to print or save as PDF.'],
+    ['One mail a day', 'A short morning briefing with only your work and your department.'],
+  ];
+
+  const credBlock = password
+    ? `<div style="margin:6px 0 0;padding:14px 16px;border:1px solid #d9e2ec;border-radius:9px;background:#f7f9fc">
+        <div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#6b7280;font-weight:700">Your credentials</div>
+        <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin-top:9px">
+          <tr><td style="font-size:13px;color:#6b7280;padding:3px 0;width:120px">Sign-in email</td><td style="font-size:13.5px;color:#111827;font-weight:600;padding:3px 0;word-break:break-all">${esc(input.email)}</td></tr>
+          <tr><td style="font-size:13px;color:#6b7280;padding:3px 0">Password</td><td style="padding:3px 0"><span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:15px;font-weight:700;letter-spacing:.03em;color:#111827;background:#ffffff;border:1px solid #d9e2ec;border-radius:6px;padding:3px 8px">${esc(password)}</span></td></tr>
+        </table>
+        <p style="margin:10px 0 0;font-size:12px;line-height:1.55;color:#6b7280">
+          <b>Save these now - this mail is the only copy.</b> The CRM stores the password scrambled, so nobody, not even an Admin, can read it back for you later. Change it any time from your account menu.
+        </p>
+      </div>`
+    : `<div style="margin:6px 0 0;padding:14px 16px;border:1px solid #d9e2ec;border-radius:9px;background:#f7f9fc">
+        <div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#6b7280;font-weight:700">Set your password</div>
+        <p style="margin:8px 0 0;font-size:13px;line-height:1.6;color:#374151">
+          Your sign-in email is <b>${esc(input.email)}</b>. Passwords are stored scrambled, so this mail cannot resend the one you had - set a new one with the code below.
+        </p>
+        <div style="margin-top:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:24px;font-weight:700;letter-spacing:.28em;color:#111827;background:#ffffff;border:1px solid #d9e2ec;border-radius:8px;padding:10px 14px;display:inline-block">${esc(code)}</div>
+        <p style="margin:10px 0 0;font-size:12px;line-height:1.55;color:#6b7280">
+          On the sign-in screen press <b>Forgot your password?</b>, enter ${esc(input.email)}, then this code and a new password. The code works once, in the next ${minutes} minutes.
+        </p>
+      </div>`;
+
+  const facts = [
+    ['Role', role],
+    ['Department', dept || 'Not set yet - an Admin can add it'],
+    ['Workspace', origin || 'Ask the office for the address'],
+  ];
+
+  const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3e6ea;border-radius:10px">
+    <tr><td style="padding:18px 22px;border-bottom:1px solid #eef0f3">
+      <span style="font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#111827;font-weight:800">${brand}</span>
+      <span style="font-size:12px;color:#9aa1ab"> &nbsp;·&nbsp; Order to Dispatch</span>
+    </td></tr>
+    <tr><td style="padding:22px 22px 4px">
+      <h1 style="margin:0 0 8px;font-size:20px;line-height:1.3;color:#111827">Welcome, ${esc(first)}</h1>
+      <p style="margin:0;font-size:13.5px;line-height:1.65;color:#374151">
+        ${addedBy ? `${esc(addedBy)} created your account` : 'Your account is ready'} in the ${brand} CRM today.
+        From now on an order is not a folder of files on somebody's laptop - it is one record that moves: Sales handover, Design, Drawing approval, Material, Production, QC and Dispatch.
+      </p>
+    </td></tr>
+    <tr><td style="padding:14px 22px 0">
+      <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:#fbfcfd;border:1px solid #eef0f3;border-radius:9px">
+        ${what.map(([head, line]) => `<tr><td style="padding:9px 13px;border-bottom:1px solid #f1f3f6">
+          <div style="font-size:12.5px;font-weight:700;color:#111827">${esc(head)}</div>
+          <div style="font-size:12px;line-height:1.55;color:#6b7280;margin-top:1px">${esc(line)}</div>
+        </td></tr>`).join('')}
+      </table>
+    </td></tr>
+    <tr><td style="padding:16px 22px 0">
+      <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
+        ${facts.map(([k, v]) => `<tr>
+          <td style="padding:3px 0;font-size:12.5px;color:#6b7280;width:120px">${esc(k)}</td>
+          <td style="padding:3px 0;font-size:13px;color:#111827;font-weight:600">${esc(v)}</td>
+        </tr>`).join('')}
+      </table>
+      ${credBlock}
+    </td></tr>
+    ${mailButton(link)}
+    <tr><td style="padding:12px 22px 8px">
+      <p style="margin:0;font-size:12px;line-height:1.6;color:#6b7280">
+        Sign in with this email address and the password above. If you were not expecting this mail, tell the office${cc.length ? ` (${esc(cc[0])})` : ''} and do not use the credentials.
+      </p>
+    </td></tr>
+    ${mailFooterLines({ cc, sentBy: input.sentBy })}
+  </table>
+  </body></html>`;
+
+  const text = [
+    `Welcome, ${first}`,
+    '',
+    `${addedBy ? addedBy + ' created your account' : 'Your account is ready'} in the ${firm} CRM.`,
+    'One record per order, moving through Sales handover, Design, Drawing approval, Material, Production, QC and Dispatch.',
+    '',
+    'WHAT IS IN IT',
+    ...what.map(([head, line]) => `  ${head}: ${line}`),
+    '',
+    'YOUR ACCOUNT',
+    `  Email:      ${input.email}`,
+    password ? `  Password:   ${password}` : '  Password:   set a new one with the code below',
+    `  Role:       ${role}`,
+    `  Department: ${dept || 'not set yet'}`,
+    `  Workspace:  ${origin || 'ask the office'}`,
+    '',
+    password
+      ? 'Save this password now - this mail is the only copy. The CRM stores it scrambled, so nobody can read it back for you later.'
+      : `Set your password: sign in, press "Forgot your password?", enter ${input.email}, then this code and a new password. The code works once, in the next ${minutes} minutes.`,
+    code ? `  Code: ${code}` : '',
+    '',
+    `Open the dashboard: ${signIn || origin}`,
+    '',
+    `This is an automatically generated email - please do not reply to it.${cc.length ? ` A copy has gone to ${cc.join(', ')}.` : ''}`,
+    `Sent by ${input.sentBy || firm} CRM.`,
+  ].filter((l, i, all) => !(l === '' && all[i - 1] === '')).join('\n');
+
+  return { to: input.email, subject, html, text, cc };
 }

@@ -56,6 +56,12 @@ jobs:
       # runs the real panel in a browser and counts the posts.
       - name: Smoke-test the upload scan
         run: npm run smoke:upload-scan
+
+      # A new account is told how to sign in, and every mail opens the thing it
+      # is about: the credentials, the office copy, the line that says it is
+      # automatic, and a link that survives the sign-in gate.
+      - name: Smoke-test the welcome mail and the links inside every mail
+        run: npm run smoke:welcome
       # The doors and the locks, tried the way a stranger would try them: no
       # session, a foreign Origin, a guessed password, a switched-off account, a
       # web page renamed .pdf, a walk out of the web root, a bad URL. Every one

@@ -31,6 +31,7 @@ import {
   buildDigest,
   buildEventMail,
   buildUrgentMail,
+  buildWelcomeMail,
   type AdminFacts,
   type EventItem,
 } from './mail';
@@ -204,6 +205,8 @@ export interface Env {
   // deployment that predates the binding keeps working on the poll alone.
   LIVE?: DurableObjectNamespace;
   APP_ORIGIN?: string;
+  /** The address every link in a mail is built from. Config, not a guess. */
+  MAIL_ORIGIN?: string;
   // Optional delivery channels. Without these the outbox still records every
   // alert and the in-app bell keeps working.
   RESEND_API_KEY?: string;
@@ -347,6 +350,18 @@ app.use('*', async (c, next) => {
 // APP_ORIGIN is set on managed hosting; a plain Cloudflare deploy derives it
 // from the request so cookies and the origin guard still work out of the box.
 const siteOrigin = (c: any): string => c.env.APP_ORIGIN || new URL(c.req.url).origin;
+
+/**
+ * The address a mail's links point at.
+ *
+ * A cron has no request, so it has no origin to read - and a link built from
+ * nothing is a dead button in somebody's inbox. `MAIL_ORIGIN` is set in
+ * wrangler.jsonc for that reason, and the request origin is the fallback for a
+ * workspace that has not set one yet.
+ */
+const mailOrigin = (env: Env, c?: any): string =>
+  String(env.MAIL_ORIGIN || env.APP_ORIGIN || (c ? new URL(c.req.url).origin : ''))
+    .replace(/\/+$/, '');
 
 // Public readiness probe (registered before the auth guard on purpose).
 // Also runs the idempotent schema bootstrap so a fresh deployment is usable.
@@ -664,29 +679,11 @@ app.post('/api/auth/forgot', async (c) => {
     .first<{ n: number }>();
   if ((recent?.n || 0) >= RESET_MAX_SENDS_PER_HOUR) return c.json({ ok: true, mail: 'sent' });
 
-  // Expired rows are noise nobody will ever read.
-  await db
-    .prepare('DELETE FROM password_resets WHERE sub = ? AND (expires_at < ? OR used_at IS NOT NULL)')
-    .bind(user.sub, new Date().toISOString())
-    .run();
-
-  const code = resetCode();
+  const code = await issueResetCode(db, user.sub);
   const now = new Date();
-  await db
-    .prepare(
-      `INSERT INTO password_resets (id, sub, code_hash, created_at, expires_at, attempts, used_at)
-       VALUES (?, ?, ?, ?, ?, 0, NULL)`,
-    )
-    .bind(
-      'pr-' + crypto.randomUUID(),
-      user.sub,
-      await hashPassword(code),
-      now.toISOString(),
-      new Date(now.getTime() + RESET_TTL_MS).toISOString(),
-    )
-    .run();
 
   const name = user.name || user.email;
+  const open = mailOrigin(c.env, c);
   const text = `Hello ${name},
 
 Someone asked to reset the password for your ARS Solartech CRM account (${user.email}).
@@ -694,8 +691,10 @@ Someone asked to reset the password for your ARS Solartech CRM account (${user.e
 Your code: ${code}
 
 It expires in 10 minutes and can be used once. Enter it on the sign-in screen with a new password.
+${open ? `\nOpen the CRM: ${open}/#/dashboard\n` : ''}
+If this was not you, ignore this mail - your password has not changed, and nobody can use the code without this inbox.
 
-If this was not you, ignore this mail - your password has not changed, and nobody can use the code without this inbox.`;
+This is an automatically generated email - please do not reply to it.`;
 
   const sent = await sendMail(
     c.env,
@@ -704,7 +703,16 @@ If this was not you, ignore this mail - your password has not changed, and nobod
       to: user.email,
       subject: `Your ARS Solartech CRM code: ${code}`,
       text,
-      html: text.split('\n').map((line) => (line.trim() ? `<p>${line.replace(/</g, '&lt;')}</p>` : '')).join(''),
+      html: `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.65;color:#111827;max-width:520px">
+        <p>Hello ${user.name ? user.name.replace(/</g, '&lt;') : 'there'},</p>
+        <p>Someone asked to reset the password for your ARS Solartech CRM account (${user.email.replace(/</g, '&lt;')}).</p>
+        <p style="font-size:13px;color:#6b7280;margin:0 0 4px">Your code</p>
+        <p style="font-family:ui-monospace,Menlo,monospace;font-size:26px;font-weight:700;letter-spacing:.24em;margin:0 0 12px">${code}</p>
+        <p>It expires in 10 minutes and can be used once. Enter it on the sign-in screen with a new password.</p>
+        ${open ? `<p><a href="${open}/#/dashboard" style="display:inline-block;background:#111827;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:11px 18px;border-radius:8px">Open the CRM</a></p>` : ''}
+        <p>If this was not you, ignore this mail - your password has not changed, and nobody can use the code without this inbox.</p>
+        <p style="font-size:11.5px;color:#6b7280;border-top:1px solid #eef0f3;padding-top:10px"><b>This is an automatically generated email - please do not reply to it.</b></p>
+      </div>`,
     },
     `reset:${user.sub}:${now.toISOString()}`,
     undefined,
@@ -712,6 +720,32 @@ If this was not you, ignore this mail - your password has not changed, and nobod
   );
   return c.json({ ok: true, mail: sent.status === 'sent' ? 'sent' : 'off' });
 });
+
+/**
+ * Mints one six-digit code and stores its hash.
+ *
+ * Used by "Forgot your password?" and by every welcome mail that cannot carry a
+ * password. Old rows for the person are cleared first: a code that has expired
+ * or already been used is noise, and two live codes make "which one?" a
+ * question the person typing has to answer.
+ */
+async function issueResetCode(db: D1Database, sub: string): Promise<string> {
+  const now = new Date();
+  await db
+    .prepare('DELETE FROM password_resets WHERE sub = ? AND (expires_at < ? OR used_at IS NOT NULL)')
+    .bind(sub, now.toISOString())
+    .run();
+  const code = resetCode();
+  await db
+    .prepare(
+      `INSERT INTO password_resets (id, sub, code_hash, created_at, expires_at, attempts, used_at)
+       VALUES (?, ?, ?, ?, ?, 0, NULL)`,
+    )
+    .bind('pr-' + crypto.randomUUID(), sub, await hashPassword(code), now.toISOString(),
+      new Date(now.getTime() + RESET_TTL_MS).toISOString())
+    .run();
+  return code;
+}
 
 app.post('/api/auth/reset', async (c) => {
   await ensureSchemaOnce(c.env.DB);
@@ -2108,6 +2142,15 @@ function sanitizeSettings(raw: any): Settings {
       digestDays: Array.isArray(raw?.notify?.digestDays) && raw.notify.digestDays.length === 7
         ? raw.notify.digestDays.map((v: any) => !!v)
         : [...DEFAULT_SETTINGS.notify.digestDays],
+      // Absent means on, for the same reason the event switches are: a workspace
+      // saved before this field existed still wants its new people to be able to
+      // sign in.
+      welcomePassword: raw?.notify?.welcomePassword === undefined
+        ? DEFAULT_SETTINGS.notify.welcomePassword
+        : !!raw.notify.welcomePassword,
+      welcomeCc: raw?.notify?.welcomeCc === undefined
+        ? DEFAULT_SETTINGS.notify.welcomeCc
+        : addr(raw.notify.welcomeCc),
     },
     company: sanitizeCompany(raw?.company),
   };
@@ -2453,7 +2496,26 @@ app.post('/api/users', async (c) => {
   });
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', user.sub, 'create',
     `${name} added as ${role}${dept ? ' · ' + dept : ''}${deptAdmin ? ' · department super admin' : ''}`);
-  return c.json({ ok: true, user, ...await receipt(c) });
+
+  // The welcome is part of creating the account, not a second thing to remember:
+  // an account nobody told about is an account nobody signs in with. Waiting for
+  // it (rather than firing and forgetting) means the answer carries the truth -
+  // sent, failed with the provider's reason, or off because mail is off.
+  const settings = await getSettings(c.env.DB);
+  const welcome = body.mail === false
+    ? null
+    : await sendWelcome(c.env, settings, user, {
+        password: String(body.password),
+        origin: mailOrigin(c.env, c),
+        addedBy: me.name || me.email || '',
+      });
+  if (welcome) {
+    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', user.sub, 'welcome',
+      welcome.status === 'sent'
+        ? `Welcome mail sent to ${email} (${welcome.mode === 'password' ? 'with the password' : 'with a set-password code'})`
+        : `Welcome mail to ${email} not sent: ${welcome.error || welcome.status}`);
+  }
+  return c.json({ ok: true, user, welcome, ...await receipt(c) });
 });
 
 app.patch('/api/users/:sub', async (c) => {
@@ -3409,10 +3471,10 @@ async function logDispatch(
 async function sendMail(
   env: Env,
   settings: Settings,
-  mail: { to: string; subject: string; html: string; text: string },
+  mail: { to: string; subject: string; html: string; text: string; cc?: string[] },
   idempotencyKey?: string,
   fromOverride?: string,
-  opts: { sub?: string; kind?: MailKind; day?: string; bypassLimit?: boolean } = {},
+  opts: { sub?: string; kind?: MailKind; day?: string; bypassLimit?: boolean; timeoutMs?: number } = {},
 ): Promise<{ status: 'sent' | 'failed'; error: string | null }> {
   const kind: MailKind = opts.kind || 'digest';
   const db = env.DB;
@@ -3463,7 +3525,10 @@ async function sendMail(
       },
       body: JSON.stringify({
         from,
-        to: [mail.to],
+        // A copy for the office rides in `to`, not in `cc`: every provider
+        // accepts a second recipient, and an address that only exists in a `cc`
+        // header is the kind of thing a filter quietly drops.
+        to: [mail.to, ...(mail.cc || []).filter((a) => a && a !== mail.to)],
         subject: mail.subject,
         text: mail.text,
         html: mail.html,
@@ -3472,7 +3537,7 @@ async function sendMail(
         // then the enquiry inbox as the last resort.
         reply_to: replyTo,
       }),
-    }, 20000);
+    }, opts.timeoutMs || 20000);
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
       return fail(`provider ${res.status} ${detail.slice(0, 160)}`.trim());
@@ -3482,12 +3547,84 @@ async function sendMail(
       await logDispatch(db, {
         kind, to: mail.to, from: sender.email, replyTo,
         subject: mail.subject, status: 'sent',
+        detail: (mail.cc || []).length ? `copy to ${(mail.cc || []).join(', ')}` : null,
       });
     }
     return { status: 'sent', error: null };
   } catch (e) {
     return fail(String((e as Error)?.message || e));
   }
+}
+
+/**
+ * The first mail a person gets, and the only one that carries credentials.
+ *
+ * The two shapes are decided here, once, so no caller can get it wrong: a brand
+ * new account gets the password the admin typed (the only moment it is readable),
+ * and an account that already exists gets a one-time code, because what the
+ * database holds is a one-way hash. It goes out from the admin address with the
+ * office inbox copied, and every link in it lands on the dashboard.
+ *
+ * Returns what happened instead of throwing: an account that was created but not
+ * mailable is a fact the caller has to tell the operator, not a 500.
+ */
+async function sendWelcome(
+  env: Env,
+  settings: Settings,
+  user: { sub: string; email: string; name?: string | null; role: string; dept?: string | null },
+  opts: { password?: string | null; origin: string; addedBy?: string; resend?: boolean },
+): Promise<{ status: 'sent' | 'failed' | 'off'; error: string | null; mode: 'password' | 'code'; code?: string }> {
+  const db = env.DB;
+  // Nothing is minted, and no code row is written, when there is no way to send:
+  // a live code nobody received is a code that will be asked for again.
+  if (!settings.notify.email || !env.RESEND_API_KEY) {
+    return {
+      status: 'off',
+      error: !settings.notify.email
+        ? 'email is switched off in Settings -> Email & AI Dispatch'
+        : 'RESEND_API_KEY is not set on the Worker',
+      mode: 'password',
+    };
+  }
+  const typed = String(opts.password || '');
+  const withPassword = !!typed && !opts.resend && settings.notify.welcomePassword !== false;
+  let code: string | undefined;
+  if (!withPassword) {
+    code = await issueResetCode(db, user.sub);
+  }
+  const sender = senderFor(env, settings, 'admin');
+  const cc = addr(settings.notify.welcomeCc) && addr(settings.notify.welcomeCc) !== user.email
+    ? [addr(settings.notify.welcomeCc)]
+    : [];
+  const payload = buildWelcomeMail({
+    to: user.email,
+    name: String(user.name || user.email),
+    email: user.email,
+    role: user.role,
+    dept: String(user.dept || ''),
+    origin: opts.origin,
+    password: withPassword ? typed : null,
+    code: code || null,
+    codeMinutes: Math.round(RESET_TTL_MS / 60000),
+    cc,
+    sentBy: `${sender.name} <${sender.email}>`,
+    addedBy: opts.addedBy || '',
+    firm: settings.notify.fromName || 'ARS Solartech',
+  });
+  const today = todayISO();
+  const r = await sendMail(env, settings, payload, `welcome:${user.sub}:${Date.now()}`, `${sender.name} <${sender.email}>`, {
+    // Ten seconds, not the usual twenty: somebody is waiting on a form for this
+    // one, and a mail that is late is a mail the operator can send again.
+    sub: user.sub, kind: 'accounts', day: today, bypassLimit: true, timeoutMs: 10000,
+  });
+  // Filed under `accounts`, which is a mail kind the rest of the app already
+  // knows: a welcome is a stream, not a new vocabulary, and it must never claim
+  // the digest's one-per-day slot.
+  await logMail(db, {
+    sub: user.sub, day: today, kind: 'accounts', to: payload.to,
+    subject: payload.subject, status: r.status, error: r.error,
+  }).catch(() => {});
+  return { ...r, mode: withPassword ? 'password' : 'code', ...(code ? { code } : {}) };
 }
 
 /**
@@ -3582,7 +3719,7 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
   const quiet: string[] = [];
   const out = { skipped: '', sent: 0, failed: 0, people: active.length, quiet: 0, firsts: 0, day: today, hour, results: [] as any[] };
   for (const u of active) {
-    let payload = buildDigest(u, enriched, settings, users, today, { notice });
+    let payload = buildDigest(u, enriched, settings, users, today, { notice, origin: mailOrigin(env) });
     if (!payload) continue;
     // Their first briefing is written as one, and that flag has to survive the
     // rebuild below or the mail loses the sentence that explains itself.
@@ -3612,7 +3749,7 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
       // not read like the "nothing on you" mail the rule exists to prevent.
       out.firsts++;
       isFirst = true;
-      payload = buildDigest(u, enriched, settings, users, today, { first: true, notice }) || payload;
+      payload = buildDigest(u, enriched, settings, users, today, { first: true, notice, origin: mailOrigin(env) }) || payload;
     }
 
     // The opening line. Facts are the ones the mail already carries; the
@@ -3638,12 +3775,12 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
       // is the sentence the rules wrote - so switching the assistant off changes
       // the wording of one line and nothing else about the mail.
       payload = buildDigest(u, enriched, settings, users, today, {
-        first: isFirst, notice, focus: text || payload.focus.fallback,
+        first: isFirst, notice, focus: text || payload.focus.fallback, origin: mailOrigin(env),
       }) || payload;
     } else if (payload.focus) {
       // No assistant, by choice or for lack of a key: the same line, plainly.
       payload = buildDigest(u, enriched, settings, users, today, {
-        first: isFirst, notice, focus: payload.focus.fallback,
+        first: isFirst, notice, focus: payload.focus.fallback, origin: mailOrigin(env),
       }) || payload;
     }
     if (!opts.force) {
@@ -3768,7 +3905,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
       // which is what urgentAlreadySent enforces. Nothing here fires twice for
       // the same fact, and a failed send is always retried.
       if (settings.notify.email && settings.notify.urgent && t.email) {
-        const mail = buildUrgentMail(t, title, body, o.id, settings, kind, days);
+        const mail = buildUrgentMail(t, title, body, o.id, settings, kind, days, mailOrigin(env));
         if (!mail) continue;
         const urgentKind = `urgent:${stageKey}:${o.id}:${kind}`;
         // Wait for the briefing. It lists the same late step, so posting both
@@ -4380,6 +4517,7 @@ app.post('/api/mail/broadcast', async (c) => {
       // Who wrote it, so a message carries the same accountability as any other
       // mail that leaves the building.
       foot: `Sent by ${me.name || me.email || 'an admin'} from Settings.`,
+      origin: mailOrigin(c.env, c),
     });
     if (!payload) continue;
     const claimKind = `bc:${id}`;
@@ -4724,7 +4862,7 @@ app.post('/api/mail/test', async (c) => {
   const { date: today } = zonedNow(zone);
   const roster = await deptRoster(db);
   const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
-  const payload = buildDigest(me, enriched, settings, users, today);
+  const payload = buildDigest(me, enriched, settings, users, today, { origin: mailOrigin(c.env, c) });
   if (!payload) {
     return c.json({ error: 'nothing_to_send', message: 'No briefing has anything in it today, so there is nothing to test with.' }, 200);
   }
@@ -4851,13 +4989,102 @@ app.get('/api/digest/preview', async (c) => {
   const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
   const who = wantSub ? users.find((u) => u.sub === wantSub) : users.find((u) => u.sub === me.sub) || me;
   if (!who) return c.json({ error: 'not_found' }, 404);
-  const payload = buildDigest(who, enriched, settings, users, today);
+  const payload = buildDigest(who, enriched, settings, users, today, { origin: mailOrigin(c.env, c) });
   if (!payload) return c.json({ error: 'no_email', message: 'That account has no email address' }, 400);
   if (c.req.query('format') === 'text') return c.text(payload.text);
   if (c.req.query('format') === 'json') {
     return c.json({ subject: payload.subject, to: payload.to, ...payload.summary, text: payload.text });
   }
   return new Response(payload.html, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+});
+
+/**
+ * A welcome for one person, again.
+ *
+ * For the account that was created before this mail existed, or the one whose
+ * inbox ate it. It can only ever be the code shape: whatever password that person
+ * had is stored as a hash, so the honest mail offers a fresh start rather than a
+ * password nobody can read back.
+ */
+app.post('/api/users/:sub/welcome', async (c) => {
+  const denied = guard(c, 'users');
+  if (denied) return denied;
+  const target = await getUser(c.env.DB, c.req.param('sub'));
+  if (!target) return c.json({ error: 'not_found' }, 404);
+  if (!target.email) return c.json({ error: 'no_email', message: 'That account has no email address' }, 400);
+  if (!target.active) {
+    return c.json({ error: 'inactive', message: 'That account is switched off - switch it back on first' }, 409);
+  }
+  const settings = await getSettings(c.env.DB);
+  const me: User = c.get('user');
+  const r = await sendWelcome(c.env, settings, target, {
+    origin: mailOrigin(c.env, c),
+    addedBy: me.name || me.email || '',
+    resend: true,
+  });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', target.sub, 'welcome',
+    r.status === 'sent'
+      ? `Welcome mail re-sent to ${target.email}`
+      : `Welcome mail to ${target.email} not sent: ${r.error || r.status}`);
+  // The code is for that person's inbox, never for the screen of whoever sent
+  // it: a code on a colleague's screen is a password they do not own.
+  return c.json({ ok: r.status === 'sent', status: r.status, error: r.error, mode: r.mode, to: target.email });
+});
+
+/**
+ * A welcome to everybody at once.
+ *
+ * The reason this exists: a workspace that has been running for months has
+ * accounts nobody was ever mailed about, and the shop wants each of those people
+ * to have the same mail a new joiner gets - their own role, their own
+ * department, and their own way to set a password.
+ *
+ * One mail per person, one code each, sent in order so the provider is not
+ * flooded. Nothing is written when the master switch is off: the answer says so
+ * instead of pretending eleven mails went out.
+ */
+app.post('/api/mail/welcome', async (c) => {
+  const denied = guard(c, 'users');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const db = c.env.DB;
+  const settings = await getSettings(c.env.DB);
+  if (!c.env.RESEND_API_KEY) {
+    return c.json({ error: 'no_key', message: 'RESEND_API_KEY is not set on the Worker - nothing can be mailed.' }, 400);
+  }
+  if (!settings.notify.email) {
+    return c.json({ error: 'mail_off', message: 'Email is switched off in Settings -> Email & AI Dispatch. Switch it on, then send.' }, 409);
+  }
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const only = Array.isArray(body?.subs) ? new Set(body.subs.map((v: any) => String(v))) : null;
+  const everyone = (await listUsers(db))
+    .filter((u) => u.email && u.active)
+    .filter((u) => !only || only.has(u.sub));
+  const origin = mailOrigin(c.env, c);
+  const out: { to: string; name: string; status: string; error: string | null }[] = [];
+  let sent = 0;
+  let failed = 0;
+  for (const u of everyone.slice(0, 100)) {
+    const r = await sendWelcome(c.env, settings, u, {
+      origin,
+      addedBy: me.name || me.email || '',
+      resend: true,
+    });
+    if (r.status === 'sent') sent += 1; else failed += 1;
+    out.push({ to: u.email, name: u.name || '', status: r.status, error: r.error });
+  }
+  const skipped = (await listUsers(db)).filter((u) => !u.email || !u.active).length;
+  await logEvent(db, { sub: me.sub, name: me.name }, 'notify', null, 'welcome-all',
+    `Welcome mail to the team: ${sent} sent, ${failed} failed, ${skipped} skipped (no address or switched off)`);
+  return c.json({
+    ok: failed === 0,
+    sent, failed, skipped,
+    total: everyone.length,
+    // No codes and no passwords in this answer - it lands on an admin's screen,
+    // and a credential that leaves one inbox belongs to nobody.
+    people: out,
+    ...await receipt(c),
+  });
 });
 
 /**
@@ -6865,7 +7092,7 @@ async function runAdminReport(env: Env, db: D1Database, opts: { force?: boolean 
     return { skipped: 'email channel is off', sent: 0, failed: 0, people: 0 };
   }
 
-  const payload = buildAdminReport(settings, facts, today);
+  const payload = buildAdminReport(settings, facts, today, mailOrigin(env));
   // The admin runs the workspace; the owner runs the company. This is a report
   // about the workspace - logins, refused mail, gaps in the data - so it goes to
   // the admin. The owner is a fallback only when there is no separate admin
