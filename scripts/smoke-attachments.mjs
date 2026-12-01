@@ -229,7 +229,16 @@ try {
   check(/Verified by \$\{who\}/.test(ui), 'a verified file says who verified it');
   check(!/Fill weight & grade|Fix & re-check|weightKg|drawingNo/.test(ui),
     'none of the weight / grade / drawing-number wording survives on the page');
-  check(!/Checking the file|Verifying the drawing/.test(ui), 'and there is no second check panel to sit through');
+  // The checklist scan is back, by name of the shop - but as one pass: one
+  // panel, one request, and nothing to fill in behind it. A second report panel
+  // would be the old flow again.
+  check((ui.match(/function openCheckPanel\(/g) || []).length === 1,
+    'there is one checking panel, not two');
+  check(/Sub: 'One pass/.test(ui) || /One pass - the name, the bytes, this order and the row/.test(ui),
+    'and it says it is one pass');
+  check(!/Verifying the drawing/.test(ui), 'nothing runs the file through a second check afterwards');
+  check(!/showCheckReport|runCheckSteps|openFileDetails/.test(ui),
+    'the old weighted re-check is still gone');
 } catch (e) {
   bad('the smoke itself ran', String(e && e.message).slice(0, 200));
 } finally {

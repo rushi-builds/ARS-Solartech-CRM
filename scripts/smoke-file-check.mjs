@@ -5,9 +5,11 @@
  *     and not `File.type`, so a renamed program, a web page, an SVG, an empty
  *     file or a name that lies about its contents never reaches storage.
  *  2. The upload is orange while the bytes are being read and a plain file row
- *     once they are kept - no weight/grade form, no second check panel. The one
- *     decision left is a person's: Verify (which finishes Drawing approval) or
- *     Send back with a reason. A refusal is a toast, and no row is added.
+ *     once they are kept. One checklist panel scans it ONCE - the name, the
+ *     bytes, this order and the row - and there is no form behind it: no weight,
+ *     no grade, no second report. The one decision left is a person's: Verify
+ *     (which finishes Drawing approval) or Send back with a reason. A refusal is
+ *     a red line in that panel, and no row is added.
  *
  * Also: the activity log is the owner's and the admins' screen only.
  */
@@ -252,9 +254,14 @@ ok(/class="ring-t">\d+s</.test(host.innerHTML), 'with the real seconds in the mi
   (/class="ring-t">([^<]*)</.exec(host.innerHTML) || [])[1]);
 ok(/Uploading/.test(host.innerHTML) && !/· \d+s/.test(host.innerHTML),
   'the seconds are in the ring, not repeated in the sentence beside it');
-ok(!d.querySelector('.check-panel'), 'there is no checking panel to sit through');
-ok(!d.querySelector('#modal.open'), 'and no second box opens over the order');
-ok(!/%/.test(host.innerHTML), 'no invented percentage - the clock is the real one');
+// The checklist scan the shop asked for: one panel, opened with the upload and
+// closed when the answer lands - not a second screen to sit through afterwards.
+ok(!!d.querySelector('.check-panel'), 'the one checklist scan is on screen while the bytes go up');
+ok([...d.querySelectorAll('.check-step')].length === 4,
+  'with four lines, one per check that really runs', String(d.querySelectorAll('.check-step').length));
+ok(!d.querySelector('.check-step input, .check-step select'),
+  'and nothing to fill in on any of them');
+ok(!/%/.test(host.innerHTML), 'no invented percentage on the row - the clock is the real one');
 
 release();
 await sleep(400);
@@ -265,8 +272,17 @@ ok(/Awaiting verify|Verification overdue/.test(host.innerHTML) && /Purchase has 
 ok(/Verify by \d{2} \w{3} \d{2}|Was due \d{2} \w{3} \d{2}/.test(host.innerHTML),
   'with the verification date on the row');
 ok(!verifyBody, 'nothing asked for a weight, a grade or a check');
-const said = [...d.querySelectorAll('.toast')].map((t) => t.textContent).join(' ');
-ok(/Purchase can verify it/.test(said), 'the toast names who can verify it', said.replace(/\s+/g, ' ').trim().slice(0, 60));
+const panels = [...d.querySelectorAll('.check-step')];
+ok(panels.length === 4 && panels.every((li) => li.dataset.state === 'done' || li.dataset.state === 'warn'),
+  'every line of the scan settled on a tick, none left spinning',
+  panels.map((li) => li.dataset.state).join(','));
+ok(/Purchase can verify it/.test(d.querySelector('[data-check-sum]')?.textContent || ''),
+  'and the panel names who verifies it next',
+  (d.querySelector('[data-check-sum]')?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 70));
+const doneBtn = d.querySelector('[data-check-close]');
+if (doneBtn) doneBtn.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+await sleep(80);
+ok(!d.querySelector('.check-panel'), 'Done closes it, and the row behind is already the file');
 ok(!d.querySelector('#modal.open'), 'the order is still the screen you are looking at');
 ok(w.eval('typeof FILES_HELD') === 'undefined', 'nothing is held in memory waiting for a second step');
 
@@ -293,9 +309,15 @@ bad2.dispatchEvent(new w.Event('change', { bubbles: true }));
 await sleep(400);
 const rowsAfter = (host.innerHTML.match(/file-row/g) || []).length;
 ok(rowsAfter === rowsBefore, 'no row was added for the refused file', `${rowsBefore} → ${rowsAfter}`);
-const errToast = [...d.querySelectorAll('.toast')].find((t) => /picture/i.test(t.textContent));
-ok(!!errToast, 'the refusal is explained, in the words the server used');
-ok(/Not attached/.test(errToast?.textContent || ''), 'and it says plainly that nothing was attached');
+const redLine = [...d.querySelectorAll('.check-step[data-state="fail"]')]
+  .map((li) => li.textContent).join(' ');
+ok(/picture/i.test(redLine), 'the refusal is a red line, in the words the server used',
+  redLine.replace(/\s+/g, ' ').trim().slice(0, 70));
+ok(/Not attached/.test(d.querySelector('[data-check-sum]')?.textContent || ''),
+  'and the panel says plainly that nothing was attached');
+const closeIt = d.querySelector('[data-check-close]');
+if (closeIt) closeIt.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+await sleep(60);
 ok(!d.querySelector('.check-panel'), 'with no panel left over');
 
 /* ── 4. the activity log is for the owner and admins ───────────────────── */

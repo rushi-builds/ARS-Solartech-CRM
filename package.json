@@ -78,6 +78,7 @@
     "smoke:settings-cards": "node scripts/smoke-settings-cards.mjs",
     "smoke:activity": "node scripts/smoke-activity.mjs",
     "smoke:safety": "node scripts/smoke-safety.mjs",
+    "smoke:upload-scan": "node scripts/smoke-upload-scan.mjs",
     "smoke:all": "bash scripts/all-smokes.sh"
   },
   "dependencies": {
