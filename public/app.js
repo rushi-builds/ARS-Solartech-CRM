@@ -9903,7 +9903,6 @@ function orderImportBoxHtml(id) {
           <input type="file" id="${id}File" accept="${IMPORT_ACCEPT}" hidden />
         </div>
         <div class="imp-scan imp-scan-stage" id="${id}Scan" hidden>
-          <div class="imp-stage-tag">Step 1 · Scanning</div>
           <div class="imp-dial-wrap">
             <svg class="imp-dial" viewBox="0 0 128 128" role="img" aria-label="Document match">
               <circle class="imp-dial-track" cx="64" cy="64" r="54"></circle>
@@ -9916,6 +9915,9 @@ function orderImportBoxHtml(id) {
           <div class="imp-scan-top">
             <span class="imp-ring" aria-hidden="true"></span>
             <span class="imp-scan-file" id="${id}ScanFile"></span>
+          </div>
+          <div class="imp-chips-head" id="${id}ChipsHead" hidden>
+            <span>Parameters extracted</span><b id="${id}ChipsLeft"></b>
           </div>
           <div class="imp-chips" id="${id}Chips"></div>
           <span class="imp-bar"><i id="${id}Bar"></i></span>
@@ -9988,6 +9990,8 @@ async function readIntoBox(id, file, build) {
   const arc = $('#' + id + 'Arc');
   const count = $('#' + id + 'Count');
   const chips = $('#' + id + 'Chips');
+  const head = $('#' + id + 'ChipsHead');
+  const left = $('#' + id + 'ChipsLeft');
   const setDial = (percent) => {
     const p = Math.max(0, Math.min(100, Math.round(percent)));
     if (pct) pct.textContent = `${p}%`;
@@ -9995,11 +9999,12 @@ async function readIntoBox(id, file, build) {
   };
   if (!step || !done) return null;
   const started = Date.now();
+  // The bar is the file being read; the ring is the match. Keeping them apart is
+  // what stops the ring from running ahead of the score and dropping back.
   const say = async (text, percent) => {
     step.className = 'imp-step';
     step.textContent = text;
     if (bar) bar.style.width = `${percent}%`;
-    setDial(percent);
     await nextFrame();
   };
   box.classList.add('busy');
@@ -10010,7 +10015,9 @@ async function readIntoBox(id, file, build) {
   if (bar) bar.style.width = '8%';
   if (count) count.textContent = 'Reading the document...';
   if (chips) chips.innerHTML = '';
-  setDial(8);
+  if (head) head.hidden = true;
+  if (left) left.textContent = '';
+  setDial(0);
   done.hidden = true;
   try {
     if (file.size > 25 * 1024 * 1024) throw new ImportError('That file is over 25 MB, which is not a sheet. Send the order sheet itself.');
@@ -10020,19 +10027,23 @@ async function readIntoBox(id, file, build) {
     const parsed = await readTable(file.name, bytes);
     await say('Finding the customer, the dates and the line items', 62);
     const built = build(parsed, file);
-    await say('Adding up the numbers and checking them', 88);
-    // A read that finishes in 30ms looks like nothing happened. Give the panel a
-    // moment on screen so the person sees what was read and from where.
-    const elapsed = Date.now() - started;
-    if (elapsed < 650) await new Promise((r) => setTimeout(r, 650 - elapsed));
-    if (bar) bar.style.width = '100%';
-    if (built.match) {
-      setDial(built.match.percent);
-      if (count) count.textContent = `${built.match.found} of ${built.match.total} fields found`;
-      if (chips) chips.innerHTML = built.match.chipsHtml || '';
+    await say('Checking the eleven fields an order needs', 92);
+    if (built.match && built.match.checks && chips) {
+      // Eleven points, one at a time, each one a field the reader looked for.
+      await revealImportChecks(built.match, {
+        setDial, chips, head, left, count, step,
+      });
+    } else if (built.match && count) {
+      count.textContent = `${built.match.found} of ${built.match.total} fields found`;
     } else {
       setDial(100);
     }
+    // A read that finishes in 30ms looks like nothing happened. Give the panel a
+    // moment on screen so the person sees what was read and from where - and no
+    // more than that, because the review is what they are waiting for.
+    const elapsed = Date.now() - started;
+    if (elapsed < 400) await new Promise((r) => setTimeout(r, 400 - elapsed));
+    if (bar) bar.style.width = '100%';
     done.innerHTML = built.html;
     done.hidden = false;
     if (scan) scan.hidden = true;
@@ -10292,7 +10303,49 @@ function importScore(rows) {
     missing: IMPORT_PARAMS.filter((param) => !paramValue(first, param)),
     percent: Math.round((found.length / IMPORT_PARAMS.length) * 100),
     total: IMPORT_PARAMS.length,
+    // The eleven, in the order the office reads an order. The scan walks this
+    // list one at a time, so the ring climbs a point per field instead of
+    // landing on the total in one jump.
+    checks: IMPORT_PARAMS.map((param) => ({ label: param.label, found: found.includes(param) })),
   };
+}
+
+/* One parameter as the scan shows it: a tick on green when the file answered it,
+ * an amber mark when it did not. Both stay on the screen - a list of only the
+ * wins is a receipt, not a report, and the whole point of the scan is to say
+ * what the file did not have before anyone saves it. */
+function importChipHtml(label, found) {
+  return `<span class="imp-chip ${found ? 'ok' : 'miss'}"><i>${found ? '&#10003;' : '!'}</i>${esc(label)}</span>`;
+}
+
+/* The walk itself. Each step is a real field the reader looked for: found fields
+ * turn the ring by one eleventh, missing ones are marked and leave it alone, so
+ * the figure that ends up on screen is the figure the file earned - it never
+ * walks backwards, which is what a reading bar that reached 88% and then fell
+ * to 60% used to do.
+ *
+ * The whole walk is budgeted, not fixed: eleven points get at most 2.6s together,
+ * because the review is what the person is waiting for, not the animation. */
+const IMPORT_REVEAL_BUDGET_MS = 1200;
+
+async function revealImportChecks(match, ui) {
+  const checks = (match && match.checks) || [];
+  if (!checks.length) return;
+  const total = match.total || checks.length;
+  const step = Math.min(140, Math.floor(IMPORT_REVEAL_BUDGET_MS / checks.length));
+  let found = 0;
+  if (ui.head) ui.head.hidden = false;
+  if (ui.chips) ui.chips.innerHTML = '';
+  for (const check of checks) {
+    if (check.found) found += 1;
+    if (ui.chips) ui.chips.insertAdjacentHTML('beforeend', importChipHtml(check.label, check.found));
+    if (ui.left) ui.left.textContent = `${found} of ${total}`;
+    if (ui.count) ui.count.textContent = `${found} of ${total} fields found`;
+    if (ui.step) ui.step.textContent = check.found ? `Found: ${check.label}` : `Not in this file: ${check.label}`;
+    if (ui.setDial && found) ui.setDial((found / total) * 100);
+    if (step) await new Promise((r) => setTimeout(r, step));
+  }
+  if (ui.setDial) ui.setDial(match.percent);
 }
 
 /* What is genuinely missing from the rows about to be imported. A parameter is
@@ -10690,6 +10743,10 @@ function importModal() {
     if (reupload) reupload.hidden = true;
     if (count) count.textContent = 'Reading the document...';
     if (chips) chips.innerHTML = '';
+    const chipsHead = $('#ordImpChipsHead');
+    if (chipsHead) chipsHead.hidden = true;
+    const stepLine = $('#ordImpStep');
+    if (stepLine) stepLine.textContent = '';
     setDial(0);
   };
 
@@ -10736,9 +10793,21 @@ function importModal() {
   wireSkip();
   if (done) done.addEventListener('input', updateSkipAll);
 
+  const scanNote = (busy) => {
+    const sub = $('.modal-sub', form);
+    if (sub) sub.textContent = busy ? 'Analyzing file for required parameters' : 'Adds new orders only - existing ones stay untouched';
+    if (!submitBtn) return;
+    // The dialog's own Import button is the one thing that must not be pressed
+    // while the file is still being read: it would post an empty order.
+    submitBtn.disabled = busy;
+    if (busy) submitBtn.innerHTML = '<span class="imp-ring imp-btn-ring" aria-hidden="true"></span>Scanning document...';
+    else submitBtn.textContent = 'Import orders';
+  };
+
   wireImportBox('ordImp', async (file) => {
     importFile = file; // store for archiving on submit
     resetToScan();
+    scanNote(true);
     if (template) template.hidden = true;
     if (recognised) recognised.hidden = true;
     const built = await readIntoBox('ordImp', file, (parsed) => {
@@ -10779,7 +10848,7 @@ function importModal() {
               percent: score.percent,
               found: score.found.length,
               total: score.total,
-              chipsHtml: score.found.map((p) => `<span class="imp-chip">${esc(p.label)}</span>`).join(''),
+              checks: score.checks,
             },
             html: reviewHeadHtml(score, asks.length) + askFieldsHtml(doc.guess, asks, 'table') + previewHtml({
               parsed,
@@ -10799,7 +10868,7 @@ function importModal() {
         return {
           rows: [],
           manual: true,
-          match: { percent: 0, found: 0, total: IMPORT_PARAMS.length, chipsHtml: '' },
+          match: { percent: 0, found: 0, total: IMPORT_PARAMS.length, checks: importScore([]).checks },
           html: reviewHeadHtml(importScore([]), allAsks.length) +
             `${guess.ref ? `<div class="imp-head"><b>${esc(parsed.kind)}</b><span>${esc(guess.ref)}</span></div>` : ''}
             <p class="sub-line">${esc(parsed.kind)}</p>
@@ -10826,7 +10895,7 @@ function importModal() {
           percent: score.percent,
           found: score.found.length,
           total: score.total,
-          chipsHtml: score.found.map((p) => `<span class="imp-chip">${esc(p.label)}</span>`).join(''),
+          checks: score.checks,
         },
         html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + previewHtml({
           parsed,
@@ -10841,6 +10910,7 @@ function importModal() {
         }),
       };
     });
+    scanNote(false);
     if (built) {
       ready = built;
       if (submitBtn) submitBtn.textContent = 'Save & continue';
@@ -10909,10 +10979,16 @@ function importModal() {
 /* The badge above step two. The ring said the same number a moment ago; keeping
  * one function for both means they cannot drift apart. */
 function reviewHeadHtml(score, missingCount) {
+  // The same eleven points the scan walked, kept on the review: which ones the
+  // file answered and which ones are being asked for below.
+  const chips = score && score.checks
+    ? `<div class="imp-chips imp-chips-review">${score.checks.map((c) => importChipHtml(c.label, c.found)).join('')}</div>`
+    : '';
   return `<div class="imp-review-top">
     <span class="imp-review-pill"><b>${score.percent}%</b> extracted &middot; ${score.found.length} of ${score.total} fields found</span>
     ${missingCount ? '<button type="button" class="imp-skipall" data-imp-skipall>Skip all missing</button>' : ''}
-  </div>`;
+  </div>
+  ${chips}`;
 }
 
 /* CSV parsing (also accepts Excel's "Save as CSV")

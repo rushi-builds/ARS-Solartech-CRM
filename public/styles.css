@@ -3423,11 +3423,29 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 .imp-head b { font-size: 12.5px; color: var(--text); }
 .imp-head span { font-size: 11.5px; color: var(--text-3); }
 .imp-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 9px; }
+/* Every point of the scan stays on screen: green with a tick for a field the
+   file answered, amber with a mark for one it did not. The amber ones are the
+   reason the review asks a question, so they are not hidden until later. */
 .imp-chip {
-  padding: 2px 8px; border-radius: 999px; font-size: 11px; color: var(--ok-ink);
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 9px; border-radius: 999px; font-size: 11px; color: var(--ok-ink);
   border: 1px solid var(--ok-line); background: var(--ok-soft);
+  animation: imp-chip-in .18s ease-out;
 }
-.imp-chip.warn { color: var(--warn-ink); border-color: var(--warn-line); background: var(--warn-soft); }
+.imp-chip i { font-style: normal; font-weight: 750; font-size: 10px; line-height: 1; }
+.imp-chip.ok { color: var(--ok-ink); border-color: var(--ok-line); background: var(--ok-soft); }
+.imp-chip.miss, .imp-chip.warn { color: var(--warn-ink); border-color: var(--warn-line); background: var(--warn-soft); }
+@keyframes imp-chip-in { from { opacity: 0; transform: translateY(3px) scale(.96); } to { opacity: 1; transform: none; } }
+.imp-chips-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  width: 100%; margin: 4px 0 0; font-size: 9.5px; font-weight: 750; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--text-3);
+}
+.imp-chips-head b { font-size: 11px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--text-2); }
+.imp-scan-stage .imp-chips-head { max-width: 420px; }
+.imp-chips-review { margin: 2px 0 12px; }
+.imp-btn-ring { width: 12px; height: 12px; border-width: 2px; margin-right: 7px; vertical-align: -2px; }
+.btn[disabled] .imp-btn-ring { opacity: .8; }
 .imp-scroll { max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
 .imp-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .imp-table th {
