@@ -10340,6 +10340,27 @@ function importModal() {
       <a class="btn ghost small" href="#" id="tplLink">Download template</a>
     </div>`;
 
+  let importFile = null;
+
+  const archiveImportFile = async (file) => {
+    importFile = file;
+    // Use raw fetch for FormData; the Worker's /api/import-files expects multipart/form-data.
+    const fd = new FormData();
+    fd.append('file', file);
+    try {
+      const res = await fetch('/api/import-files', {
+        method: 'POST',
+        credentials: 'same-origin',
+        body: fd,
+      });
+      const data = await res.json();
+      return { ok: res.ok, ...data, status: res.status };
+    } catch (e) {
+      // Archive failure is non-fatal; caller can decide.
+      return { ok: false, error: e?.message || String(e) };
+    }
+  };
+
   modal({
     title: 'Import orders',
     sub: 'New orders only.',
@@ -10382,6 +10403,12 @@ function importModal() {
       if (nameless) throw new Error(`${nameless} row(s) have no customer name. Fill the customer field or drop a file that names one.`);
       if (rows.length > 500) throw new Error('Import up to 500 rows at a time');
       const beforeIds = new Set(((S.d && S.d.orders) || []).map((o) => o.id));
+
+      // Upload the import file to Drive in parallel; do not fail the order if it fails.
+      let archiveRes = { ok: true };
+      if (importFile) {
+        archiveRes = await archiveImportFile(importFile);
+      }
       const res = await apiWithDelta('/api/import', 'POST', { rows });
       apply(res);
       render();
@@ -10391,6 +10418,13 @@ function importModal() {
       if (!res.created) return;
       const fresh = ((S.d && S.d.orders) || []).filter((o) => !beforeIds.has(o.id));
       showImportSuccess(rows, fresh, res);
+
+      // Show a brief note if archive succeeded or failed
+      if (archiveRes.ok) {
+        toast(`File archived to Drive.`, 'ok');
+      } else {
+        toast(`File could not be archived: ${(archiveRes && archiveRes.message) || 'unknown'}`, 'warn');
+      }
     },
   });
 
@@ -10419,6 +10453,7 @@ function importModal() {
 
   const resetToScan = () => {
     ready = null;
+    importFile = null; // clear stored file
     if (box) box.hidden = false;
     if (scan) {
       scan.hidden = true;
@@ -10491,6 +10526,7 @@ function importModal() {
   if (done) done.addEventListener('input', updateSkipAll);
 
   wireImportBox('ordImp', async (file) => {
+    importFile = file; // store for archiving on submit
     resetToScan();
     if (more) more.hidden = true;
     if (template) template.hidden = true;
