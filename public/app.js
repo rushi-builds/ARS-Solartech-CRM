@@ -5696,30 +5696,12 @@ function refreshMailPeopleCount() {
     const row = b.closest('.mail-person');
     if (row) row.classList.toggle('is-off', !b.checked);
   }
-// Simple count-up animation from 0 to target, duration in ms.
-function countUp(element, target, duration = 500) {
-  const start = performance.now();
-  const formatter = (v) => String(Math.round(v));
-  function update(time) {
-    const elapsed = time - start;
-    const progress = Math.min(elapsed / duration, 1);
-    // Ease-out quadratic: t^2 where t = 1 - progress
-    const eased = 1 - Math.pow(1 - progress, 2);
-    const value = Math.round(target * eased);
-    element.textContent = `${formatter(value)}/${target}`;
-    if (progress < 1) {
-      requestAnimationFrame(update);
-    }
-  }
-  requestAnimationFrame(update);
-}
-
 function refreshMailPeopleCount() {
   for (const block of document.querySelectorAll('.mail-dept')) {
     const list = Array.from(block.querySelectorAll('[data-mail-person]'));
     const n = list.filter((b) => b.checked).length;
     const counter = block.querySelector('.mail-dept-count');
-    if (counter) countUp(counter, list.length);
+    if (counter) counter.textContent = `${n}/${list.length}`;
   }
 }
 
