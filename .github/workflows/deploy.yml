@@ -72,13 +72,35 @@ jobs:
           curl -fsS "$HOST/live" | tee /tmp/live
           grep -q 'signin_required' /tmp/live
           # The fingerprint in the page must be the one this build wrote. Assets
-          # can trail a deploy by a few seconds, so give them a minute.
+          # can trail a deploy by a few seconds on one edge and by minutes on
+          # another, so this waits up to four minutes instead of one, and the
+          # last answer is put in the run summary: a red step that only says
+          # "wrong fingerprint" cannot be acted on, one that prints both
+          # fingerprints can.
           ok=0
-          for i in 1 2 3 4 5; do
-            if npm run --silent verify:deploy -- "$HOST"; then ok=1; break; fi
-            sleep 15
+          out=''
+          for i in $(seq 1 12); do
+            if out=$(npm run --silent verify:deploy -- "$HOST" 2>&1); then ok=1; echo "$out"; break; fi
+            echo "attempt $i:"
+            echo "$out"
+            sleep 20
           done
-          [ "$ok" = 1 ]
+          if [ "$ok" != 1 ]; then
+            {
+              echo "### The live assets are not this build"
+              echo
+              echo "The Worker deployed, but the page still points at other assets. Both fingerprints are below."
+              echo
+              echo '```'
+              echo "$out"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            # Also as an annotation, so the two fingerprints are readable from
+            # the run's page and from the API without opening the raw log.
+            fingerprints=$(printf '%s' "$out" | grep -E 'app\.js|styles\.css' | tr '\n' '|' | cut -c1-350)
+            echo "::error title=Live assets are not this build::$fingerprints"
+            exit 1
+          fi
 
       - name: What was deployed
         if: steps.token.outputs.have == 'yes'
