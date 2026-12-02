@@ -154,6 +154,41 @@ export function screenLink(origin: string, path: string, label: string): MailLin
  * with `display:inline-block` - which every client that reads mail at all
  * renders the same way.
  */
+/** The date a mail is signed with, in the shop's own numbers. */
+function mailDay(at?: string): string {
+  const iso = String(at || '').slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    const [y, m, d] = iso.split('-');
+    return `${d}-${m}-${y}`;
+  }
+  const now = new Date();
+  return `${String(now.getDate()).padStart(2, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${now.getFullYear()}`;
+}
+
+/**
+ * The top of every mail: the firm's own mark, one line saying what this is, and
+ * the day on the right.
+ *
+ * The mark is the site's own image, so a mail and the app cannot drift apart.
+ * Where there is no address to load it from (a preview before the workspace is
+ * known, a test harness), the firm name is printed instead - a broken image is
+ * worse than a word.
+ */
+export function mailHeader(o: { firm: string; origin?: string; label: string; when?: string }): string {
+  const firm = esc(o.firm || 'ARS Solartech');
+  const origin = String(o.origin || '').replace(/\/+$/, '');
+  const mark = origin
+    ? `<img src="${esc(origin)}/brand-mark.png" alt="${firm}" height="34" style="height:34px;width:auto;display:block;border:0;outline:none">`
+    : `<span style="font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:#111827;font-weight:800">${firm}</span>`;
+  return `<tr><td style="padding:16px 22px;border-bottom:1px solid #eef0f3">
+      <table role="presentation" cellpadding="0" cellspacing="0" width="100%"><tr>
+        <td style="vertical-align:middle">${mark}</td>
+        <td style="vertical-align:middle;padding-left:12px;font-size:12px;color:#6b7280">·&nbsp; ${esc(o.label)}</td>
+        <td align="right" style="vertical-align:middle;font-size:11.5px;color:#9aa1ab;white-space:nowrap">${esc(mailDay(o.when))} &nbsp;·&nbsp; ${firm}</td>
+      </tr></table>
+    </td></tr>`;
+}
+
 export function mailButton(link: MailLink | null): string {
   if (!link) return '';
   // The gold of the app, not a grey box: this is the one thing in the mail a
@@ -397,10 +432,7 @@ export function buildDigest(
 
   const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
   <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #e3e6ea;border-radius:10px">
-    <tr><td style="padding:18px 22px;border-bottom:1px solid #eef0f3">
-      <span style="font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#6b7280;font-weight:700">${esc(settings.notify.fromName || 'ARS Solartech')}</span>
-      <span style="font-size:12px;color:#9aa1ab"> &nbsp;·&nbsp; ${esc(today)} · ${esc(deptLabel)}</span>
-    </td></tr>
+    ${mailHeader({ firm: settings.notify.fromName || 'ARS Solartech', origin: opts.origin || '', label: `Daily briefing · ${deptLabel}`, when: today })}
     <tr><td style="padding:20px 22px 6px">
       <h1 style="margin:0 0 6px;font-size:18px;line-height:1.3;color:#111827">Good morning, ${esc(name)}</h1>
       <p style="margin:0;font-size:13px;line-height:1.6;color:#4b5563">
@@ -914,6 +946,8 @@ export type WelcomeInput = {
   subject?: string | null;
   /** The words as the office typed them, with {{placeholders}}. */
   message?: string | null;
+  /** The day printed at the top, `YYYY-MM-DD`. Defaults to today. */
+  day?: string | null;
 };
 
 /**
@@ -941,15 +975,9 @@ export type WelcomePayload = {
 /* What the mail says when the office has not written its own words. */
 const DEFAULT_WORDS = `Hello {{name}},
 
-Welcome aboard. Your account in the {{firm}} CRM is ready.
+We have launched our new CRM software! - everything about an order (design, approval, material, production, QC and dispatch) now lives in one place, showing only the work that is yours. Your account is ready.
 
-What is in it
-- Orders: every order with its stage, its planned dates and the person holding it.
-- Your work: the steps that are yours today, each with a countdown.
-- Documents: the invoice, the lorry kit and the QC sheet, ready to print.
-- One mail a day: a short morning briefing with only your work.
-
-Sign in with the details below, and save them somewhere safe.`;
+Sign in with the details in this mail, and keep them somewhere safe. If anything looks wrong, tell the office.`;
 
 export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
   const firm = String(input.firm || 'ARS Solartech').trim() || 'ARS Solartech';
@@ -996,7 +1024,19 @@ export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
   const words = typedMessage
     ? fillTemplate(esc(typedMessage), values)
     : fillTemplate(esc(DEFAULT_WORDS), values);
-  const wordBlocks = words.split(/\n\s*\n/).map((block) => {
+  // A short first line of the typed words is the headline, which is how the shop
+  // wrote it: "Good morning, {{name}}," on its own, then the message. A default
+  // greeting is used when the words do not start with one.
+  const wordLines = words.split('\n');
+  const firstLine = (wordLines.find((l) => l.trim()) || '').trim();
+  const headline = firstLine && firstLine.length <= 62 && !firstLine.startsWith('- ')
+    ? firstLine.replace(/[,.]$/, '')
+    : `Hello ${esc(first)}`;
+  const restWords = headline === firstLine.replace(/[,.]$/, '')
+    ? wordLines.slice(wordLines.indexOf(wordLines.find((l) => l.trim())) + 1).join('\n').trim()
+    : words;
+  const bodyWords = restWords.replace(/\n+$/, '');
+  const wordBlocks = bodyWords.split(/\n\s*\n/).map((block) => {
     const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
     if (!lines.length) return '';
     if (lines.every((l) => l.startsWith('- '))) {
@@ -1020,72 +1060,80 @@ export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
     ? { label: 'Open the dashboard', url: signIn, text: signIn }
     : null;
 
-  const credBlock = password
-    ? `<div style="margin:14px 0 0;padding:14px 16px;border:1px solid #d9e2ec;border-radius:9px;background:#f7f9fc">
-        <div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#6b7280;font-weight:700">Your credentials</div>
-        <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin-top:9px">
-          <tr><td style="font-size:13px;color:#6b7280;padding:3px 0;width:120px">Sign-in email</td><td style="font-size:13.5px;color:#111827;font-weight:600;padding:3px 0;word-break:break-all">${esc(input.email)}</td></tr>
-          <tr><td style="font-size:13px;color:#6b7280;padding:3px 0">Password</td><td style="padding:3px 0"><span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:15px;font-weight:700;letter-spacing:.03em;color:#111827;background:#ffffff;border:1px solid #d9e2ec;border-radius:6px;padding:3px 8px">${esc(password)}</span></td></tr>
-        </table>
-        <p style="margin:10px 0 0;font-size:12px;line-height:1.55;color:#6b7280">
-          <b>Save these now - this mail is the only copy.</b> The CRM stores the password scrambled, so nobody, not even an Admin, can read it back for you later. Change it any time from your account menu.
-        </p>
-      </div>`
-    : `<div style="margin:14px 0 0;padding:14px 16px;border:1px solid #d9e2ec;border-radius:9px;background:#f7f9fc">
-        <div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#6b7280;font-weight:700">Set your password</div>
-        <p style="margin:8px 0 0;font-size:13px;line-height:1.6;color:#374151">
-          Your sign-in email is <b>${esc(input.email)}</b>. Passwords are stored scrambled, so this mail cannot resend the one you had - set a new one with the code below.
-        </p>
-        <div style="margin-top:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:24px;font-weight:700;letter-spacing:.28em;color:#111827;background:#ffffff;border:1px solid #d9e2ec;border-radius:8px;padding:10px 14px;display:inline-block">${esc(code)}</div>
-        <p style="margin:10px 0 0;font-size:12px;line-height:1.55;color:#6b7280">
-          On the sign-in screen press <b>Forgot your password?</b>, enter ${esc(input.email)}, then this code and a new password. The code works once, in the next ${minutes} minutes.
-        </p>
-      </div>`;
+  // The sign-in details, in the shape the shop drew: a labelled card, the ID and
+  // the password on their own lines, then one line of care. The code shape is the
+  // same card with the code where the password would be.
+  // Whether the typed words already print these, so the box does not say it twice.
+  const wordsHaveId = /\{\{\s*email\s*\}\}/i.test(typedMessage);
+  const wordsHaveSecret = /\{\{\s*(password|code)\s*\}\}/i.test(typedMessage);
+  const noteLine = 'Save your credentials. You can change your password any time from your account menu.';
+  const idRow = `<tr><td style="padding:3px 0;font-size:13px;color:#374151;width:112px">Login ID</td>`
+    + `<td style="padding:3px 0;font-size:13.5px;font-weight:700;color:#111827;word-break:break-all">${esc(input.email)}</td></tr>`;
+  const secretRow = password
+    ? `<tr><td style="padding:3px 0;font-size:13px;color:#374151">Password</td>`
+      + `<td style="padding:3px 0"><span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14.5px;font-weight:700;letter-spacing:.02em;color:#111827;background:#ffffff;border:1px solid #dfe4ea;border-radius:6px;padding:2px 9px">${esc(password)}</span></td></tr>`
+    : `<tr><td style="padding:3px 0;font-size:13px;color:#374151">Set your own</td>`
+      + `<td style="padding:3px 0"><span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:18px;font-weight:700;letter-spacing:.22em;color:#111827;background:#ffffff;border:1px solid #dfe4ea;border-radius:6px;padding:4px 10px">${esc(code)}</span></td></tr>`;
+  const careLine = password
+    ? (wordsHaveSecret
+      ? noteLine
+      : `<b>Save your credentials.</b> This mail is the only copy of the password - the CRM stores it scrambled. You can change it any time from your account menu.`)
+    : `<b>Save your credentials.</b> The CRM stores passwords scrambled, so an old one cannot be sent again. On the login page press <b>Forgot your password?</b>, enter your email, then this code and a new password. It works once, in the next ${minutes} minutes.`;
+  const boxRows = `${wordsHaveId ? '' : idRow}${wordsHaveSecret ? '' : secretRow}`;
+  const signInBox = boxRows
+    ? `<div style="padding:16px 18px;border:1px solid #e3e7ec;border-radius:12px;background:#f7f8fa">
+      <div style="font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:#6b7280;font-weight:700">Your sign-in details</div>
+      <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin-top:10px">
+        ${boxRows}
+      </table>
+      <div style="height:1px;background:#e6eaef;margin:12px 0 0"></div>
+      <p style="margin:10px 0 0;font-size:11.5px;line-height:1.55;color:#6b7280">${careLine}</p>
+    </div>`
+    // The words printed the ID and the secret themselves, so the card would be
+    // three empty rows. It is not drawn at all.
+    : '';
+  const wordsSaySave = /(save|keep)\s+(your|them|this)/i.test(typedMessage);
+  const looseNote = !signInBox && !wordsSaySave
+    ? `<p style="margin:14px 0 0;font-size:11.5px;line-height:1.55;color:#6b7280">${password
+      ? '<b>Save your credentials.</b> This mail is the only copy of the password - the CRM stores it scrambled.'
+      : '<b>Save your credentials.</b> The CRM stores passwords scrambled, so an old one cannot be sent again.'}</p>`
+    : '';
 
-  // The typed words may already show the password or the code. When they do, the
-  // block below keeps only the warning - the part that must never be lost - and
-  // does not print the same value twice in one mail.
-  const credFinal = repeatsCredential
-    ? `<div style="margin:14px 0 0;padding:12px 14px;border:1px solid #e9e3d5;border-radius:9px;background:#fdf9ef">
-        <p style="margin:0;font-size:12px;line-height:1.6;color:#6b7280">${password
-          ? '<b>Save these now - this mail is the only copy.</b> The CRM stores the password scrambled, so nobody, not even an Admin, can read it back for you later. Change it any time from your account menu.'
-          : `Press <b>Forgot your password?</b> on the sign-in screen and use the code above. It works once, in the next ${minutes} minutes.`}</p>
-      </div>`
-    : credBlock;
-
-  // No workspace row: the address is what the button is for, and printing it a
-  // second time as text is the bare URL this mail just stopped showing.
-  const facts = [
-    ['Role', role],
-    ['Department', dept || 'Not set yet - an Admin can add it'],
+  // What the software is for, in four lines. Fixed, because it is the product
+  // describing itself, not copy somebody should have to retype; the words above
+  // it are the office's own.
+  const whatRows: [string, string][] = [
+    ['Orders', 'Every order with its stage, dates and owner.'],
+    ['My work', "Today's steps assigned to you, with a live countdown."],
+    ['Documents', 'Invoice, lorry kit and QC sheet, ready to print.'],
+    ['Daily briefing', 'One short morning email with only your work.'],
   ];
 
   const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
   <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3e6ea;border-radius:10px">
-    <tr><td style="padding:18px 22px;border-bottom:1px solid #eef0f3">
-      <span style="font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#111827;font-weight:800">${brand}</span>
-      <span style="font-size:12px;color:#9aa1ab"> &nbsp;·&nbsp; Order to Dispatch</span>
-    </td></tr>
+    ${mailHeader({ firm, origin, label: 'Welcome to software', when: input.day || '' })}
     <tr><td style="padding:22px 22px 0">
-      <h1 style="margin:0 0 6px;font-size:21px;line-height:1.3;letter-spacing:-0.01em;color:#111827">Welcome, ${esc(first)}</h1>
-      <p style="margin:0;font-size:12.5px;line-height:1.6;color:#9aa1ab">
-        ${addedBy ? `${esc(addedBy)} created your account` : 'Your account is ready'} in the ${brand} CRM today.
+      <h1 style="margin:0 0 6px;font-size:22px;line-height:1.3;letter-spacing:-0.015em;color:#111827">${headline}</h1>
+      <p style="margin:0 0 2px;font-size:11.5px;color:#9aa1ab">
+        ${esc(role)}${dept ? ` &nbsp;·&nbsp; ${esc(dept)}` : ''}${addedBy ? ` &nbsp;·&nbsp; added by ${esc(addedBy)}` : ''}
       </p>
       ${wordBlocks}
     </td></tr>
-    <tr><td style="padding:16px 22px 0">
-      <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
-        ${facts.map(([k, v]) => `<tr>
-          <td style="padding:3px 0;font-size:12.5px;color:#6b7280;width:120px">${esc(k)}</td>
-          <td style="padding:3px 0;font-size:13px;color:#111827;font-weight:600">${esc(v)}</td>
+    ${signInBox ? `<tr><td style="padding:18px 22px 0">${signInBox}</td></tr>` : ''}
+    ${looseNote ? `<tr><td style="padding:0 22px">${looseNote}</td></tr>` : ''}
+    <tr><td style="padding:22px 22px 0">
+      <div style="font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:#6b7280;font-weight:700">What you will find</div>
+      <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin-top:6px">
+        ${whatRows.map(([k, v], i) => `<tr>
+          <td style="padding:10px 0;font-size:12.5px;font-weight:700;color:#111827;width:128px;vertical-align:top;border-top:${i ? '1px solid #eef0f3' : '0'}">${esc(k)}</td>
+          <td style="padding:10px 0;font-size:12.5px;line-height:1.55;color:#6b7280;border-top:${i ? '1px solid #eef0f3' : '0'}">${esc(v)}</td>
         </tr>`).join('')}
       </table>
-      ${credFinal}
     </td></tr>
     ${mailButton(link)}
-    <tr><td style="padding:12px 22px 8px">
+    <tr><td style="padding:4px 22px 14px">
       <p style="margin:0;font-size:12px;line-height:1.6;color:#6b7280">
-        Sign in with this email address and the password above. If you were not expecting this mail, tell the office${cc.length ? ` (${esc(cc[0])})` : ''} and do not use the credentials.
+        If anything looks wrong, tell the office${cc.length ? ` (${esc(cc[0])})` : ''} - this mail was sent because an account was created for ${esc(input.email)}.
       </p>
     </td></tr>
     ${mailFooterLines({ cc, sentBy: input.sentBy })}

@@ -64,7 +64,7 @@ console.log('the words the office types are the words that go out');
   ok(/Design/.test(m.html) && /Editor/.test(m.html), 'role and department fill in too');
   ok(m.text.includes('Your ID: amit.design@arssolartech.co.in'), 'the plain-text copy says the same thing');
   ok(m.text.includes('Solar@2627'), 'including the password');
-  ok(/Save these now/.test(m.html), 'and the warning not to lose it is still there');
+  ok(/Save your credentials/.test(m.html), 'and the warning not to lose it is still there');
   const passwordCount = (m.html.match(/Solar@2627/g) || []).length;
   ok(passwordCount === 1, 'the password is printed once, not twice', String(passwordCount));
 }
@@ -87,8 +87,10 @@ console.log('\nthe button is the app gold, and the raw address is gone');
   ok(/linear-gradient\(135deg,#ffd479/.test(m.html), 'the button is the gold gradient, not a grey box');
   ok(/Open the dashboard/.test(m.html), 'and still says what it does');
   ok(m.html.includes(`href="${ORIGIN}/#/dashboard"`), 'it opens the dashboard');
-  const shownUrls = (m.html.match(/https:\/\/cloud\.arssolartech\.co\.in/g) || []).length;
-  ok(shownUrls === 2, 'the address is only ever in an href, never printed as text', String(shownUrls));
+  const inLinks = (m.html.match(/href="https:\/\/cloud\.arssolartech\.co\.in/g) || []).length;
+  ok(inLinks === 2, 'the address is only ever in an href, never printed as text', String(inLinks));
+  const visible = m.html.replace(/(href|src)="[^"]*"/g, '');
+  ok(!/https:\/\//.test(visible), 'nothing shows a bare URL on the page');
   ok(/Button not opening\? <a href="[^"]+"[^>]*>Click here to open it<\/a>/.test(m.html),
     'and there is a plain "Click here" link for a client that blocks buttons');
   ok(!/>https:\/\//.test(m.html.replace(/href="[^"]*"/g, '')), 'nothing shows a bare URL on the page');
@@ -181,7 +183,7 @@ console.log('\nSettings has the box, the chips and a way to see it');
   ok(!!reset, 'Reset is offered');
   reset.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(100);
-  ok(box.value.includes('What is in it'), 'and it puts the default words back', box.value.split('\n')[0]);
+  ok(box.value.includes('new CRM software'), 'and it puts the default words back', box.value.split('\n')[0]);
 }
 
 console.log('\nPreview shows the mail without sending one');
@@ -193,7 +195,7 @@ console.log('\nPreview shows the mail without sending one');
   await wait(600);
   const put = calls.filter((c) => c.method === 'PUT' && c.url.includes('/api/settings')).pop();
   ok(!!put, 'the words are saved first, so the preview is the real thing');
-  ok(put.body.notify.welcomeMessage.includes('What is in it'), 'with what is in the box now');
+  ok(put.body.notify.welcomeMessage.includes('new CRM software'), 'with what is in the box now');
   const modal = d.querySelector('#modal');
   ok(!!modal && /Welcome mail preview/.test(modal.textContent), 'and the preview opens');
   ok(!!modal && /preview body/.test(modal.innerHTML), 'showing the mail itself');

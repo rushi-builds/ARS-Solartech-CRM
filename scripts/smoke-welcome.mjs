@@ -80,7 +80,7 @@ console.log('a new account is told how to sign in, in one mail');
   ok(m.html.includes('Amit'), 'it greets the person by name, not by address');
   ok(m.html.includes(person.email), 'it carries the sign-in email');
   ok(m.html.includes('Solar@2627'), 'and the password the admin just typed');
-  ok(/Save these now/.test(m.html), 'and tells them to save it, because the copy is this mail');
+  ok(/Save your credentials/.test(m.html), 'and tells them to save it, because the copy is this mail');
   ok(/Editor/.test(m.html) && /Design/.test(m.html), 'the role and the department are on it');
   ok(/Rushikesh Dhumal/.test(m.html), 'and who created the account');
   ok(m.html.includes(`${ORIGIN}/#/dashboard`), 'one button, and it lands on the dashboard');
@@ -91,7 +91,7 @@ console.log('a new account is told how to sign in, in one mail');
   ok(m.text.includes(person.email) && m.text.includes('Solar@2627') && m.text.includes(`${ORIGIN}/#/dashboard`),
     'the plain-text copy carries the same credentials and the same link');
   ok(m.cc.join() === 'info@arssolartech.co.in', 'the copy is requested, not just mentioned');
-  ok(/Orders/.test(m.html) && /Documents/.test(m.html) && /One mail a day/.test(m.html),
+  ok(/Orders/.test(m.html) && /Documents/.test(m.html) && /Daily briefing/.test(m.html),
     'a four-line picture of what the software is for');
   ok(!/—/.test(m.html), 'written with plain hyphens, like the rest of the app');
 }
@@ -107,7 +107,7 @@ console.log('an account that already existed is offered a code, never a fake pas
   ok(m.html.includes('482913'), 'the code is in the mail');
   ok(/Forgot your password\?/.test(m.html), 'and it says exactly where to type it');
   ok(/10 minutes/.test(m.html), 'with its life written down');
-  ok(/stored scrambled/.test(m.html), 'it explains why the old password cannot come back');
+  ok(/scrambled/.test(m.html), 'it explains why the old password cannot come back');
   ok(!/Password<\/td>/.test(m.html), 'there is no password field pretending to hold one');
   ok(!/A copy of this mail/.test(m.html), 'and no copy line when nobody was copied');
 }
