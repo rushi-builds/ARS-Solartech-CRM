@@ -3223,6 +3223,52 @@ app.post('/api/import', async (c) => {
   });
 });
 
+// ---------------------------------------------------------------- import-file archive
+app.post('/api/import-files', async (c) => {
+  // Require Drive configured; import files go to Drive only, no D1 fallback.
+  if (!driveConfigured(c.env)) {
+    return c.json({ error: 'archive_unavailable', message: 'Import file archive not configured' }, 503);
+  }
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const form = await c.req.formData().catch(() => null);
+  if (!form) return c.json({ error: 'bad_request', message: 'Expected a file upload' }, 400);
+
+  const file = form.get('file');
+  if (!file || typeof file === 'string') return c.json({ error: 'bad_request', message: 'No file was sent' }, 400);
+
+  const declared = (file as File).size || 0;
+  const limit = 25 * 1024 * 1024; // 25 MB for import files
+  if (declared > limit) {
+    return c.json(
+      { error: 'too_large', message: `Import files up to 25 MB are allowed` },
+      413,
+    );
+  }
+
+  const filename = safeName((file as File).name);
+  const bytes = new Uint8Array(await (file as File).arrayBuffer());
+  const seen = inspectFile(bytes, filename, limit);
+  if (!seen.ok) {
+    return c.json({ error: 'file_rejected', message: seen.reason || 'That file was refused.' }, 415);
+  }
+  const mime = seen.mime;
+
+  // Upload to Drive folder 'Uploaded Files' under the existing Apps Script root.
+  const sent = await driveUpload(c.env, {
+    base64: base64Of(bytes),
+    fileName: filename,
+    mimeType: mime,
+    folder: 'Uploaded Files',
+  });
+  if (!sent.ok) {
+    // Non-fatal: do not fail the order if archiving fails.
+    return c.json({ ok: true, storage: 'none', message: sent.message || 'Archive unavailable' });
+  }
+
+  return c.json({ ok: true, storage: 'gdrive', fileId: String(sent.fileId), folder: 'Uploaded Files', name: filename, size: bytes.length });
+});
+
 
 // ---------------------------------------------------------------- mail log
 /**
