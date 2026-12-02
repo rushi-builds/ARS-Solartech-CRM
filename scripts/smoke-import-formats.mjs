@@ -693,6 +693,28 @@ console.log('\nthe import dialog is drawn the way the shop drew it');
   ok(!!submit && /Import orders/.test(submit.textContent), 'and names the action');
   ok(/encrypted, safe, and private/.test(panel.textContent), 'the privacy promise sits in the footer');
   ok(!!panel.querySelector('.modal-x'), 'and the close cross, top right');
+  // The drawing, not just the words: a round document mark in the head, one
+  // cream field, a quiet template row, and the mint button on the floor. A file
+  // is the only way in, so the paste box that used to sit under the box is gone.
+  ok(/M14 3H7a2 2 0 0 0-2 2v14/.test(panel.querySelector('.imp-head-ico').innerHTML),
+    'the head mark is the document with the arrow, as drawn');
+  ok(!panel.querySelector('textarea[name="csv"]') && !/Paste rows instead/.test(panel.textContent),
+    'and there is no second way in: no paste box under the field');
+  const cssRules = (sel) => {
+    const at = css.indexOf(sel);
+    return at < 0 ? '' : css.slice(at, css.indexOf('}', at) + 1);
+  };
+  const card = cssRules('.imp-modal {');
+  ok(/padding:\s*0/.test(card) && /width:\s*min\(720px/.test(card),
+    'the card is the drawing\'s: 720 wide, no padding of its own');
+  ok(/width:\s*56px; height:\s*56px; border-radius:\s*50%/.test(cssRules('.imp-modal .imp-head-ico {')),
+    'a 56px round mark beside the title');
+  ok(/width:\s*68px; height:\s*68px/.test(cssRules('.imp-modal .imp-box.imp-upload .imp-ico {')),
+    'a 68px round button in the middle of the field');
+  ok(/\.imp-modal \.form-actions \{[^}]*border-top: 1px solid var\(--line\)/.test(css),
+    'and the floor of the card is divided by a hairline');
+  ok(/#c9f6da/.test(css) && /html\[data-theme="light"\] \.imp-modal \.form-actions \.btn\.accept/.test(css),
+    'the light palette gets the drawing\'s mint import button');
   window.closeModal();
 }
 

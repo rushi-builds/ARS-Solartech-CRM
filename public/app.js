@@ -837,6 +837,7 @@ const ICONS = {
   filter: '<path d="M3 5h18"/><path d="M6.5 12h11"/><path d="M10 19h4"/>',
   download: '<path d="M12 3v12"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M4 20h16"/>',
   upload: '<path d="M12 16V4"/><path d="M7.5 9.5L12 5l4.5 4.5"/><path d="M4 20h16"/>',
+  docUp: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 17v-4.5"/><path d="M9.8 14.7L12 12.5l2.2 2.2"/>',
   building: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2"/><path d="M10 21v-3h4v3"/>',
   tag: '<path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9z"/><circle cx="8" cy="8" r="1.4"/>',
   paperclip: '<path d="M20.5 11.6l-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/>',
@@ -4493,7 +4494,7 @@ function viewUsers() {
       <div>
         <p class="h-eyebrow">Welcome mail</p>
         <h3>${owed.length} ${owed.length === 1 ? 'person has' : 'people have'} not been told yet</h3>
-        <p class="sub-line" style="margin-top:4px">${esc(owed.slice(0, 3).map((u) => u.name || u.email).join(', '))}${owed.length > 3 ? ` +${owed.length - 3} more` : ''} - each gets their own role, department and a code to set a password. Nobody is mailed twice.</p>
+        <p class="sub-line" style="margin-top:4px">${esc(owed.slice(0, 3).map((u) => u.name || u.email).join(', '))}${owed.length > 3 ? ` +${owed.length - 3} more` : ''} - each gets their own login and their own password (first name, capital letter, @123). Nobody is mailed twice.</p>
       </div>
     </div>
     <button type="button" class="btn primary small" data-act="welcome-pending">Send ${owed.length === 1 ? 'it' : 'them all'} now</button>
@@ -10407,12 +10408,6 @@ function importModal() {
   ];
   const body = `
     ${orderImportBoxHtml('ordImp')}
-    <details class="imp-more" id="ordImpMore">
-      <summary>Paste rows instead</summary>
-      <label class="field"><span>Paste rows (first line = headers)</span>
-        <textarea name="csv" style="min-height:150px" class="mono" placeholder="Customer,Project,kWp,MT,PO Date,Confirmation Date,Due Date,Priority,Sales Owner,Remarks"></textarea>
-      </label>
-    </details>
     <div class="imp-template" id="ordImpTemplate">
       <span>${icon('file')} Need the exact column format?</span>
       <a class="btn ghost small" href="#" id="tplLink">Download template</a>
@@ -10443,10 +10438,10 @@ function importModal() {
     // The shop's head: a tinted tile, the title, and the one line that says what
     // the dialog will not do - "new orders only" is a promise, so it is spelled.
     headHtml: `<div class="imp-head-row">
-      <span class="imp-head-ico">${icon('upload')}</span>
+      <span class="imp-head-ico">${icon('docUp')}</span>
       <div>
         <h3>Import orders</h3>
-        <p class="modal-sub">Adds new orders only - existing ones stay untouched</p>
+        <p class="modal-sub">Adds new orders only — existing ones stay untouched</p>
       </div>
     </div>`,
     closeX: true,
@@ -10518,7 +10513,6 @@ function importModal() {
   const form = $('#modalForm');
   const actions = $('.form-actions', form);
   const submitBtn = actions ? actions.querySelector('button[type="submit"]') : null;
-  const more = $('#ordImpMore');
   const template = $('#ordImpTemplate');
   const recognised = $('#ordImpRecognised');
   const box = $('#ordImpBox');
@@ -10555,7 +10549,6 @@ function importModal() {
       success.innerHTML = '';
     }
     if (pane) pane.hidden = false;
-    if (more) more.hidden = false;
     if (template) template.hidden = false;
     if (recognised) recognised.hidden = false;
     if (actions) actions.hidden = false;
@@ -10615,7 +10608,6 @@ function importModal() {
   wireImportBox('ordImp', async (file) => {
     importFile = file; // store for archiving on submit
     resetToScan();
-    if (more) more.hidden = true;
     if (template) template.hidden = true;
     if (recognised) recognised.hidden = true;
     const built = await readIntoBox('ordImp', file, (parsed) => {
