@@ -51,8 +51,14 @@ console.log('a draft is a row, and the password in it is sealed');
 console.log('\nthe client is never handed a password back');
 {
   const snap = worker.slice(worker.indexOf('async function snapshot(c: any)'), worker.indexOf("app.get('/api/me'"));
-  ok(/welcomeDrafts: caps\.users \? \(await listWelcomeDrafts\(db\)\)\.map\(\(d\) => d\.sub\) : \[\]/.test(snap),
+  // The read goes through one guarded helper, so a table that is missing cannot
+  // fail the snapshot every screen boots from. The helper is still the only
+  // place the list is built, and it still carries the subs and nothing else.
+  const helper = worker.slice(worker.indexOf('async function welcomeDraftSubs'), worker.indexOf('async function snapshot(c: any)'));
+  ok(/welcomeDrafts: caps\.users \? await welcomeDraftSubs\(db\) : \[\]/.test(snap),
     'the snapshot carries the subs only');
+  ok(/\(await listWelcomeDrafts\(db\)\)\.map\(\(d\) => d\.sub\)/.test(helper),
+    'and the list it carries is the subs, nothing else');
   const snapBody = snap.slice(snap.indexOf('return {'), snap.indexOf('// ---------------------------------------------------------------- session'));
   ok(!/sealed\s*:/.test(snapBody), 'no sealed value travels to a screen');
 }

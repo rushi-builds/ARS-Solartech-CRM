@@ -560,7 +560,11 @@ const REVISION_TABLES = [
  * be rebuilt by hand.
  */
 // 20: `welcome_drafts` - welcome mails written before they are sent.
-export const SCHEMA_VERSION = 20;
+// 21: a repair pass for a workspace that reported 20 while `welcome_drafts` was
+// still missing. The fast path trusts the version, so a database that reached 20
+// without the table would never create it - and every snapshot that lists the
+// drafts (boot, and every save that answers with one) failed with a 500.
+export const SCHEMA_VERSION = 21;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

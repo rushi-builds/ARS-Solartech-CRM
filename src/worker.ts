@@ -1426,6 +1426,23 @@ function forClient(o: any) {
   return { ...o, live };
 }
 
+/**
+ * The subs that have a welcome mail drafted, for the admin strip.
+ *
+ * A convenience list, deliberately kept from taking the workspace with it: this
+ * line is inside the snapshot, so one unreadable table here is a 500 on every
+ * boot and every save. The drafts screen would rather see an empty strip than
+ * the shop sees a workspace that will not open.
+ */
+async function welcomeDraftSubs(db: D1Database): Promise<string[]> {
+  try {
+    return (await listWelcomeDrafts(db)).map((d) => d.sub);
+  } catch (e) {
+    console.error('welcome_drafts unreadable', e);
+    return [];
+  }
+}
+
 async function snapshot(c: any) {
   const env = c.env as Env;
   // Load the caller fresh: a PATCH may have just changed this account's own
@@ -1476,7 +1493,7 @@ async function snapshot(c: any) {
     users,
     // Drafted welcomes, so the Users screen can say how many are waiting on the
     // send button. Subs only - the sealed password never leaves the Worker.
-    welcomeDrafts: caps.users ? (await listWelcomeDrafts(db)).map((d) => d.sub) : [],
+    welcomeDrafts: caps.users ? await welcomeDraftSubs(db) : [],
     // The audit trail is fetched by the Activity screen, which owns its own
     // search and pages backwards. It used to ride along with every snapshot at
     // 120 rows - ~28 KB parsed on every load, for a list no screen drew from it.
