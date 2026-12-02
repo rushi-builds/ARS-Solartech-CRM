@@ -934,7 +934,7 @@ const S = {
     at: 0,
   },
   sessions: { rows: null, scope: 'own', loading: false, live: null, liveAt: 0 },
-  customers: { rows: null, missing: [], q: '', loading: false },
+  customers: { rows: null, missing: [], q: '', loading: false, fresh: false, failed: false },
   notes: { orderId: null, rows: null, loading: false, verdict: null },
   // Bulk selection on the orders table.
   picked: new Set(),
@@ -1983,10 +1983,13 @@ function render() {
     viewEl.classList.add('enter');
   }
 
+  healOverlays();
   paintDocMarks();
   docInlineRestore(draft);
   // The counters are already correct in the markup; this only makes them arrive.
-  countUpNumbers(viewEl);
+  // Walking onto a page starts them from zero; a repaint of the page already on
+  // screen carries each card on from where it was.
+  countUpNumbers(viewEl, changedView);
 
   if (S.open) openDrawer(S.open, true);
 }
@@ -2588,8 +2591,16 @@ function countLabel(value, dec = 0, suffix = '') {
 const COUNTED = new Map();
 
 /* Rise from zero, once, when a card appears - and from the old figure to the new
-   one when a live update changes it. Eased so the last numbers land softly. */
-function countUpNumbers(root) {
+ * one when a live update changes it. Eased so the last numbers land softly.
+ *
+ * `restart` is the difference between walking onto a screen and a background
+ * refresh of the one you are already on. Walking onto a page is a fresh look at
+ * the numbers, so they rise from zero; a poll or a delta is the same card
+ * changing, so it rises from the figure it was showing. Without the flag the
+ * second visit to a page showed every figure already finished, because the map
+ * below remembered the first visit - which read as the animation being broken.
+ */
+function countUpNumbers(root, restart = false) {
   if (!root || !root.querySelectorAll) return;
   const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null;
@@ -2599,7 +2610,7 @@ function countUpNumbers(root) {
     const dec = Number(el.dataset.countDec || 0) || 0;
     const suffix = el.dataset.countSuffix || '';
     const key = el.dataset.countKey || el.textContent;
-    const shown = COUNTED.has(key) ? COUNTED.get(key) : 0;
+    const shown = restart ? 0 : (COUNTED.has(key) ? COUNTED.get(key) : 0);
     COUNTED.set(key, to);
     if (calm || !raf || shown === to) {
       el.textContent = countText(to, dec) + suffix;
@@ -3940,7 +3951,14 @@ function openDrawer(id, silent) {
 
   patchHtml(host, html);
   refreshBlocks(html);
-  requestAnimationFrame(() => host.classList.add('open'));
+  // The class is added a frame later so the slide-in has something to move from.
+  // If the drawer is closed inside that frame - a click on the order, then the
+  // address bar, or a route change - the panel is already empty, and the late
+  // frame used to put `open` back on it: an invisible sheet over the whole
+  // window that swallowed every click until the page was reloaded.
+  requestAnimationFrame(() => {
+    if (host.innerHTML && S.open === id) host.classList.add('open');
+  });
   // The backdrop is replaced whenever anything above it changes, which takes
   // its listener with it - rebind every time rather than once.
   $$('[data-drawer-close]', host).forEach((el) => {
@@ -4288,6 +4306,40 @@ function closePicks() {
     if (btn) btn.setAttribute('aria-expanded', 'false');
   });
 }
+
+/**
+ * An open dialog host with nothing inside it covers the window and eats clicks.
+ *
+ * Both hosts are full-window boxes: while they carry `open`, every pointer down
+ * lands on them and nothing behind them can be pressed. Normally they are
+ * closed by their own button, but a late animation frame, a route change in the
+ * middle of opening, or an error between drawing and closing can leave one open
+ * and empty - the "nothing responds any more" state. This puts the window back:
+ * no handler, no dialog, no overlay.
+ */
+function healOverlays() {
+  const modalHost = $('#modal');
+  if (modalHost && modalHost.classList.contains('open') && !modalHost.querySelector('.modal, .check-panel')) {
+    modalHost.classList.remove('open');
+    modalHost.innerHTML = '';
+  }
+  const drawerHost = $('#drawer');
+  if (drawerHost && drawerHost.classList.contains('open') && !drawerHost.innerHTML.trim()) {
+    drawerHost.classList.remove('open');
+    S.open = null;
+    S.openStage = null;
+  }
+  // The search palette is a third full-window layer, and it closes by hiding
+  // itself. Hidden with nothing in it is the same trap.
+  const paletteHost = $('#palette');
+  if (paletteHost && paletteHost.hidden === false && !paletteHost.innerHTML.trim()) {
+    paletteHost.hidden = true;
+    if (typeof PALETTE !== 'undefined') PALETTE.open = false;
+  }
+}
+// Captured before the event reaches the overlay, so even the click that found
+// the page dead is the one that brings it back.
+document.addEventListener('pointerdown', healOverlays, true);
 
 function closeDrawer() {
   S.open = null;
@@ -4959,8 +5011,13 @@ async function loadCustomers() {
     const res = await api('/api/customers');
     S.customers.rows = res.customers || [];
     S.customers.missing = res.missing || [];
+    S.customers.fresh = true;
+    S.customers.failed = false;
   } catch (e) {
-    S.customers.rows = [];
+    // One refusal must not turn into a request on every repaint: the table is
+    // already drawn from the order book, so the page stays usable and the tile
+    // says the master was not read rather than pretending it is empty.
+    S.customers.failed = true;
     toast(e.message || 'Could not load customers', 'err');
   } finally {
     S.customers.loading = false;
@@ -4968,29 +5025,63 @@ async function loadCustomers() {
   if (S.view === 'customers' || S.view === 'report') render();
 }
 
+/**
+ * The customer list the order book already knows.
+ *
+ * Every name, its orders and its MT are in the snapshot this page boots from, so
+ * the table can be drawn before the server has joined the master to the order
+ * book. Contacts, GSTIN and the "not in the master" list are the only things
+ * that have to wait - and they arrive on top of this, a moment later.
+ */
+function customersFromOrders() {
+  const by = new Map();
+  for (const o of (S.d.orders || [])) {
+    const name = String(o.customer || '').trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    const row = by.get(key) || {
+      id: '', name, orders: 0, open_orders: 0, total_mt: 0, last_order_at: null, active: 1, estimate: true,
+    };
+    row.orders += 1;
+    if (o.status === 'open') row.open_orders += 1;
+    row.total_mt += Number(o.mt) || 0;
+    const at = String(o.created_at || o.conf_date || '');
+    if (at > String(row.last_order_at || '')) row.last_order_at = at;
+    by.set(key, row);
+  }
+  return [...by.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+}
+
 function viewCustomers() {
   const C = S.customers;
-  if (!C.rows && !C.loading) {
-    loadCustomers();
-    return `<div class="empty">Loading customers…</div>`;
-  }
+  // This page used to open on "Loading customers…" and stay there until the
+  // server had joined the master to the order book - the one screen that made
+  // you wait, while every other screen drew from the snapshot it already had.
+  // The names and their numbers are in that snapshot too, so the table is drawn
+  // from it at once and the master's contacts fill in behind.
+  if (!C.fresh && !C.loading && !C.failed) loadCustomers();
+  const source = C.rows || customersFromOrders();
   const q = C.q.trim().toLowerCase();
-  const rows = (C.rows || []).filter((c) => {
+  const rows = source.filter((c) => {
     if (!q) return true;
     return [c.name, c.contact, c.city, c.email, c.phone, c.gstin].filter(Boolean).join(' ').toLowerCase().includes(q);
   });
   const totalMt = rows.reduce((s, c) => s + (Number(c.total_mt) || 0), 0);
-  const active = (C.rows || []).filter((c) => c.active).length;
+  const active = source.filter((c) => c.active).length;
 
   return `
   <div class="grid cols-4">
-    ${kpiTile('Customers', (C.rows || []).length, `${active} active`, 'accent')}
+    ${kpiTile('Customers', source.length, `${active} active`, 'accent')}
     ${kpiTile('Order book', n1(totalMt) + ' MT', 'across the customers shown', 'blue')}
-    ${kpiTile('Repeat', (C.rows || []).filter((c) => c.orders > 1).length, 'with more than one order', 'green')}
-    ${kpiTile('Not in master', (C.missing || []).length, 'names found in the order book', (C.missing || []).length ? 'amber' : 'green')}
+    ${kpiTile('Repeat', source.filter((c) => c.orders > 1).length, 'with more than one order', 'green')}
+    ${C.fresh
+      ? kpiTile('Not in master', (C.missing || []).length, 'names found in the order book', (C.missing || []).length ? 'amber' : 'green')
+      : C.failed
+        ? kpiTile('Not in master', 'unknown', 'the master could not be read', 'amber')
+        : kpiTile('Not in master', 'checking', 'against the customer master', 'blue')}
   </div>
 
-  ${(C.missing || []).length ? `<div class="note" style="margin-top:14px">
+  ${C.fresh && (C.missing || []).length ? `<div class="note" style="margin-top:14px">
     <strong>${C.missing.length} customer name${C.missing.length === 1 ? '' : 's'} from the order book are not in the master yet.</strong>
     They are already on orders - adding them here just lets you keep contacts, GSTIN and history in one place.
     <div style="flex:1"></div>
@@ -5024,12 +5115,16 @@ function viewCustomers() {
             <td class="num">${n1(c.total_mt)}</td>
             <td>${c.last_order_at ? fmt(String(c.last_order_at).slice(0, 10)) : '-'}</td>
             <td class="num inline" style="justify-content:flex-end">
-              ${cap('order') || cap('send') ? `<a class="btn ghost small" href="#/statement/${encodeURIComponent(c.id)}"
+              ${c.id ? `${cap('order') || cap('send') ? `<a class="btn ghost small" href="#/statement/${encodeURIComponent(c.id)}"
                 title="Every invoice against this customer, and what is still to invoice">Statement</a>` : ''}
               ${cap('order') ? `<button class="btn ghost small" data-act="edit-customer" data-id="${esc(c.id)}">Edit</button>` : ''}
-              ${cap('delete') ? `<button class="icon-btn" data-act="del-customer" data-id="${esc(c.id)}" data-name="${esc(c.name)}" title="Delete">×</button>` : ''}
+              ${cap('delete') ? `<button class="icon-btn" data-act="del-customer" data-id="${esc(c.id)}" data-name="${esc(c.name)}" title="Delete">×</button>` : ''}`
+                // A row drawn from the order book has no master record yet, so
+                // there is nothing to open yet either: the actions arrive with
+                // the master, a moment later.
+                : '<span class="hint">reading…</span>'}
             </td>
-          </tr>`).join('') : `<tr><td colspan="8" class="empty">${C.rows && C.rows.length ? 'Nothing matches that search.' : 'No customers yet. Add one, or import the names already on your orders.'}</td></tr>`}
+          </tr>`).join('') : `<tr><td colspan="8" class="empty">${source.length ? 'Nothing matches that search.' : (C.fresh ? 'No customers yet. Add one, or import the names already on your orders.' : 'Reading the customer master…')}</td></tr>`}
         </tbody>
       </table>
     </div>

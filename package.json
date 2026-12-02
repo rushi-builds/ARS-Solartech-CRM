@@ -75,6 +75,7 @@
     "smoke:mail-ai": "node scripts/smoke-mail-ai.mjs",
     "smoke:coherence": "node scripts/smoke-coherence.mjs",
     "smoke:count-up": "node scripts/smoke-count-up.mjs",
+    "smoke:page-open": "node scripts/smoke-page-open.mjs",
     "smoke:welcome-hold": "node scripts/smoke-welcome-hold.mjs",
     "smoke:welcome-password": "node scripts/smoke-welcome-password.mjs",
     "smoke:backup": "node scripts/smoke-backup.mjs",
