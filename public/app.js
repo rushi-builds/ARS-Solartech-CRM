@@ -46,6 +46,21 @@ function addWorkingDays(from, n) {
   }
   return new Date(t).toISOString().slice(0, 10);
 }
+/**
+ * The password every account carries: first name, capital letter, @123.
+ *
+ * A copy of the Worker's rule for the one place the browser needs to say it out
+ * loud - the confirm before a welcome is sent. The Worker derives and sets the
+ * real one; nothing here is ever sent as a password.
+ */
+function standardPassword(name, email) {
+  const source = String(name || '').trim() || String(email || '').split('@')[0] || '';
+  const first = source.split(/[\s._-]+/).filter(Boolean)[0] || '';
+  const letters = first.replace(/[^A-Za-z0-9]/g, '');
+  const word = letters ? letters.charAt(0).toUpperCase() + letters.slice(1).toLowerCase() : 'User';
+  return `${word}@123`;
+}
+
 function n1(v) {
   const x = Number(v);
   if (!Number.isFinite(x)) return '-';
@@ -4471,29 +4486,6 @@ function viewUsers() {
   // hold, or the provider refused the mail. One send reaches exactly them, so
   // pressing it a second time mails nobody twice.
   const owed = users.filter((u) => u.welcome_pending && u.email && u.active);
-  // Drafted and waiting on the send button. A draft is the sender's desk, so it
-  // is shown with its own two buttons rather than mixed into "not been told yet".
-  const draftSubs = (S.d.welcomeDrafts || []).filter((sub) => users.some((u) => u.sub === sub));
-  const draftNames = draftSubs.map((sub) => {
-    const u = users.find((x) => x.sub === sub);
-    return u ? (u.name || u.email) : '';
-  }).filter(Boolean);
-  const draftStrip = canManage && draftSubs.length ? `
-  <div class="card welcome-owed drafts-ready" style="margin-bottom:14px">
-    <div class="lead">
-      <span class="head-ico">${icon('mail')}</span>
-      <div>
-        <p class="h-eyebrow">Drafted welcome mails</p>
-        <h3>${draftSubs.length} ready to send</h3>
-        <p class="sub-line" style="margin-top:4px">${esc(draftNames.slice(0, 3).join(', '))}${draftSubs.length > 3 ? ` +${draftSubs.length - 3} more` : ''} - each keeps its own password, sealed until it goes out.</p>
-      </div>
-    </div>
-    <div class="inline">
-      <button type="button" class="btn ghost small" data-act="welcome-drafts-clear">Throw away</button>
-      <button type="button" class="btn accept small" data-act="welcome-drafts-send">Send all ${draftSubs.length}</button>
-    </div>
-  </div>` : '';
-
   const owedStrip = canManage && owed.length ? `
   <div class="card welcome-owed" style="margin-bottom:14px">
     <div class="lead">
@@ -4515,7 +4507,6 @@ function viewUsers() {
     ${kpiTile('Work email off', mailOffCount, mailOffHint, mailOffCount ? 'amber' : 'green')}
   </div>
   ${owedStrip}
-  ${draftStrip}
 
   <div class="card flush" style="margin-bottom:14px">
     <div class="card-head">
@@ -5684,60 +5675,31 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
           <div>
             <b>Welcome mail</b>
             <p class="sub-line" style="margin-top:3px">
-              Goes out by itself the moment an account is created: who added them, what the CRM is for in
-              four lines, the credentials to sign in with, their role and department, and one button into
-              the dashboard. The office inbox gets a copy.
+              One mail per person: the logo header, their login, their password, the four things the
+              software does, and one button into it. The office inbox gets a copy.
             </p>
           </div>
           <span class="pill-time">Admin</span>
         </summary>
         <div class="mail-people-body">
           <label class="mail-feature">
-            <label class="switch small"><input type="checkbox" data-notify="welcomePassword" ${nfy.welcomePassword !== false ? 'checked' : ''} ${kidsDis} />
+            <label class="switch small"><input type="checkbox" data-notify="holdWelcome" data-notify-invert ${nfy.holdWelcome ? '' : 'checked'} ${kidsDis} />
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
-              <b>Carry the sign-in password</b>
-              <p>Only a brand new account can: the password exists in readable form for that one moment. Every other welcome offers a code to set a new password, because what the database keeps is scrambled.</p>
-            </div>
-            <span class="pill-time${nfy.welcomePassword !== false ? '' : ' is-off'}">${nfy.welcomePassword !== false ? 'Included' : 'Code only'}</span>
-          </label>
-          <label class="mail-feature">
-            <label class="switch small"><input type="checkbox" data-notify="holdWelcome" ${nfy.holdWelcome ? 'checked' : ''} ${kidsDis} />
-              <span class="switch-track"><span class="switch-dot"></span></span></label>
-            <div class="feature-main">
-              <b>Hold the welcome for now</b>
-              <p>Adding the team one by one? New accounts are created without mailing anybody, and each person is marked as still waiting. Send one welcome from Users when the list is complete - only the people who have not been told yet get it.</p>
+              <b>Mail a welcome to every new account</b>
+              <p>On: the mail goes by itself the moment an account is added, with the password already set.
+                 Off: accounts are added quietly and marked as waiting, and one send below reaches exactly them.</p>
             </div>
             <span class="pill-time${nfy.holdWelcome ? ' is-off' : ''}">${nfy.holdWelcome ? 'Held' : 'Sent at once'}</span>
           </label>
-          <div class="welcome-copy" style="margin-top:14px">
-            <label class="mail-feature" style="display:block">
-              <div class="feature-main" style="width:100%">
-                <b>The words of the welcome mail</b>
-                <p>Whatever you type here is what a new person reads. The placeholders are filled in per person - the ID and the password are printed by the mail itself, so nobody has to copy them by hand.</p>
-              </div>
-            </label>
-            <label class="field" style="margin-top:8px">
-              <span>Subject</span>
-              <input data-notify="welcomeSubject" maxlength="140" value="${esc(nfy.welcomeSubject || '')}"
-                     placeholder="Welcome to {{firm}} CRM - your account is ready" ${dis} />
-            </label>
-            <label class="field" style="margin-top:8px">
-              <span>Message</span>
-              <textarea data-notify="welcomeMessage" rows="10" maxlength="2000" ${dis}
-                        placeholder="Hello {{name}}, ...">${esc(nfy.welcomeMessage || '')}</textarea>
-            </label>
-            <div class="welcome-tokens">
-              ${['{{name}}', '{{first_name}}', '{{email}}', '{{password}}', '{{code}}', '{{role}}', '{{department}}', '{{workspace}}', '{{firm}}', '{{added_by}}']
-                .map((t) => `<code>${esc(t)}</code>`).join('')}
+          <div class="mail-feature">
+            <div class="feature-main">
+              <b>The password in every mail</b>
+              <p>First name, capital letter, then <code>@123</code> - <b>Amit@123</b> for Amit Pawar, <b>Ktm@123</b> for ktm.
+                 It is set on the account at the moment the mail goes, so what they read always opens the door.
+                 Nobody types a password anywhere.</p>
             </div>
-            <p class="hint" style="margin:8px 0 0">
-              A line starting with <b>-</b> becomes a bullet. If your words already show the password or the code, the block below them keeps only the warning and does not print it twice.
-            </p>
-            <div class="inline" style="gap:8px;margin-top:10px">
-              <button type="button" class="btn ghost small" data-act="welcome-preview">Preview this mail</button>
-              <button type="button" class="link-btn" data-act="welcome-reset">Reset to the default words</button>
-            </div>
+            <span class="pill-time">Automatic</span>
           </div>
           <div class="inline" style="gap:8px;margin-top:12px;align-items:flex-end">
             <label style="flex:1;min-width:200px">
@@ -5748,8 +5710,8 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
             <button type="button" class="btn primary small" data-act="welcome-all" ${dis}>Send a welcome to everyone</button>
           </div>
           <p class="hint" style="margin:8px 0 0">
-            One mail per person, each with their own role, department and a fresh code - for the accounts
-            created before this mail existed. Passwords cannot be resent by anybody, this screen included.
+            One mail per person, each with their own login and their own password. The owner's own account
+            keeps its password and is never mailed.
           </p>
         </div>
       </details>
@@ -6107,17 +6069,6 @@ function accessCardHtml(canEdit, canPower) {
  * "absent" must never mean "off": that is how a card that edits one thing wipes
  * another.
  */
-/* The words the app ships with, so Reset can put them back without a developer.
-   Kept in step with DEFAULT_SETTINGS.notify.welcomeMessage in src/plan.ts - the
-   server falls back to its own copy if this one ever drifts. */
-const DEFAULT_WELCOME_MESSAGE = [
-      'Hello {{name}},',
-      '',
-      'We have launched our new CRM software! - everything about an order (design, approval, material, production, QC and dispatch) now lives in one place, showing only the work that is yours. Your account is ready.',
-      '',
-      'Sign in with the details in this mail, and keep them somewhere safe. If anything looks wrong, tell the office.'
-].join('\n');
-
 function mailNotifyFromDom() {
   const stored = (S.d && S.d.settings && S.d.settings.notify) || {};
   const val = (k, fallback) => {
@@ -6126,6 +6077,9 @@ function mailNotifyFromDom() {
   };
   const chk = (k, absentOn = false) => {
     const el = $(`[data-notify="${k}"]`);
+    // A switch drawn from the other side ("mail new accounts" for a `hold` key)
+    // says its stored value inverted.
+    if (el && el.hasAttribute && el.hasAttribute('data-notify-invert')) return !el.checked;
     if (el) return !!el.checked;
     if (stored[k] === undefined || stored[k] === null) return absentOn;
     return !!stored[k];
@@ -6149,8 +6103,9 @@ function mailNotifyFromDom() {
     salesMail: chk('salesMail', true),
     turnMail: chk('turnMail', true),
     aiWording: chk('aiWording', true),
-    // Absent means on, and the copy address is a field, not a constant.
-    welcomePassword: chk('welcomePassword', true),
+    // The switch is gone: a welcome always carries its password now, so a value
+    // stored when it was still a choice must never be able to turn that off.
+    welcomePassword: true,
     holdWelcome: chk('holdWelcome', false),
     welcomeSubject: val('welcomeSubject', stored.welcomeSubject || ''),
     welcomeMessage: val('welcomeMessage', stored.welcomeMessage || ''),
@@ -7909,6 +7864,22 @@ function modal(opts) {
   </div>`;
   const form = $('#modalForm');
   wirePwMeters(host);
+  // The Add-user card shows the password it will set, following the name as it
+  // is typed: nobody types a password into a form any more.
+  const autoPw = form.querySelector('[data-auto-pw]');
+  if (autoPw) {
+    const nameField = form.querySelector('[name="name"]');
+    const emailField = form.querySelector('[name="email"]');
+    const paint = () => {
+      autoPw.textContent = standardPassword(
+        nameField ? nameField.value : '',
+        emailField ? emailField.value : '',
+      );
+    };
+    if (nameField) nameField.addEventListener('input', paint);
+    if (emailField) emailField.addEventListener('input', paint);
+    paint();
+  }
   // Only a click on the backdrop itself closes. `$$('[data-modal-close]')` would
   // also bind the form's children, because a click inside the form bubbles to
   // the backdrop - so Save, Cancel and every input would dismiss the dialog.
@@ -8194,9 +8165,9 @@ function addUserModal() {
     </label>
     <p class="sub-line wide" style="margin:0">Department <strong>Super Admin</strong> (preset or custom) opens advanced Settings, including <strong>Access control</strong>. Planning, alerts and teams stay available to other settings users. Creating an Admin, an Owner or a department super admin asks for <strong>your own password</strong>.</p>
     <label class="check wide"><input type="checkbox" name="dept_admin" value="1" /> Also mark as department super admin (optional)</label>
-    ${field('Temporary password *', 'password', '', 'password', 'required minlength="8"')}
   </div>
-  <p class="sub-line" style="margin-top:10px">Share this password with them directly. They can change it from <strong>Your access</strong> after signing in.</p>`;
+  <p class="sub-line" style="margin-top:10px">Password: <b data-auto-pw>User@123</b> - first name, capital letter, @123.
+    It is set on the account as the welcome mail goes, so there is nothing to type or pass on by hand.</p>`;
 
   modal({
     title: 'Add user',
@@ -8205,7 +8176,7 @@ function addUserModal() {
     submit: 'Create account',
     wide: true,
     async onSubmit(data) {
-      if (!data.email || !data.password) throw new Error('Email and password are required');
+      if (!data.email) throw new Error('An email address is required');
       const role = data.role === '__custom__' ? String(data.role_custom || '').trim() : data.role;
       const dept = data.dept === '__custom__' ? String(data.dept_custom || '').trim() : data.dept;
       if (!role) throw new Error('Type a role name');
@@ -14219,7 +14190,7 @@ const ACTIONS = {
   'welcome-all': async () => {
     const people = (S.d.users || []).filter((u) => u.email && u.active);
     if (!people.length) { toast('Nobody has an email address yet', 'warn'); return; }
-    if (!confirm(`Send a welcome mail to ${people.length} ${people.length === 1 ? 'person' : 'people'}?\n\nEach one gets their own role, their own department and their own code to set a password. Nobody receives anyone else's mail.`)) return;
+    if (!confirm(`Send a welcome mail to ${people.length} ${people.length === 1 ? 'person' : 'people'}?\n\nEach one gets their own login and their own password (first name, capital letter, @123). Nobody receives anyone else's mail.`)) return;
     const btn = document.querySelector('[data-act="welcome-all"]');
     if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
     try {
@@ -14235,48 +14206,12 @@ const ACTIONS = {
     }
   },
 
-  // See the mail before anybody receives it: the words as typed, a sample person,
-  // and the real button. No code is minted and nothing is logged.
-  'welcome-preview': async () => {
-    // Save first, so what is previewed is what a person would actually get.
-    const notify = mailNotifyFromDom();
-    try {
-      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
-      apply(res);
-    } catch (e) {
-      toast(e.message || 'Could not save the words first', 'err');
-      return;
-    }
-    try {
-      const r = await api('/api/mail/welcome/preview');
-      modal({
-        title: 'Welcome mail preview',
-        sub: 'A sample person, and the words exactly as they will go out',
-        body: `<p class="sub-line" style="margin-bottom:10px">Subject: <b>${esc(r.subject || '')}</b></p>
-               <iframe title="Welcome mail preview" style="width:100%;height:64vh;border:1px solid var(--line-2);border-radius:10px;background:#fff" sandbox srcdoc="${esc(r.html)}"></iframe>`,
-        actions: [{ label: 'Close', act: 'modal-close' }],
-      });
-    } catch (e) {
-      toast(e.message || 'Preview failed', 'err');
-    }
-  },
-
-  // The default words are the ones the app ships with, so a template that went
-  // wrong can be put back without a developer.
-  'welcome-reset': () => {
-    const box = document.querySelector('[data-notify="welcomeMessage"]');
-    if (!box) return;
-    if (!confirm('Replace the words with the default welcome?')) return;
-    box.value = DEFAULT_WELCOME_MESSAGE;
-    toast('Default words back - press Save to keep them', 'ok');
-  },
-
   // The batch: only the people who are still waiting. Pressing it again after
   // everybody has been told sends nothing, which is the point.
   'welcome-pending': async (el) => {
     const owed = (S.d.users || []).filter((u) => u.welcome_pending && u.email && u.active);
     if (!owed.length) { toast('Everybody has already been told', 'ok'); return; }
-    if (!confirm(`Send the welcome to ${owed.length} ${owed.length === 1 ? 'person' : 'people'}?\n\nEach one gets their own role, department and a code to set a password. Nobody who has already been welcomed is mailed again.`)) return;
+    if (!confirm(`Send the welcome to ${owed.length} ${owed.length === 1 ? 'person' : 'people'}?\n\nEach one gets their own login and their own password (first name, capital letter, @123). Nobody who has already been welcomed is mailed again.`)) return;
     el.disabled = true;
     const label = el.textContent;
     el.textContent = 'Sending…';
@@ -14299,104 +14234,28 @@ const ACTIONS = {
     }
   },
 
-  // One person, one mail.
-  //
-  // The account's own password is a hash, so the system cannot read it back -
-  // but the admin who set it has it in front of them. So the dialog asks for it:
-  // typed, it goes into that person's card and nowhere else, once. Left empty,
-  // the mail is the code shape and they choose their own password.
-  //
-  // Twenty people means twenty mails, and the shop wants to read them before any
-  // of them leaves: so there is Save draft too, and one button on Users sends
-  // the lot. A draft holds the sealed password in the Worker and nothing else.
-  'welcome-person': (el) => {
+  // One person, one mail. Nobody types a password: the mail carries the office
+  // rule (`Amit@123`), the Worker sets the account to the same word as it sends,
+  // and the button only has to say which person it is for.
+  'welcome-person': async (el) => {
     const id = el.getAttribute('data-id');
     const name = el.getAttribute('data-name') || 'this person';
     if (!id) return;
-    const drafted = (S.d.welcomeDrafts || []).includes(id);
-    modal({
-      title: 'Welcome mail',
-      sub: `To ${esc(name)} only - their own role, their own department, their own way in.`,
-      body: `<p class="sub-line" style="margin-bottom:12px">If you set the password for ${esc(name)} yourself, type it here and it goes in the mail once. Leave it empty and they get a code to set their own.</p>
-        <label class="field"><span>Password you set for them (optional)</span>
-          <input name="password" type="text" autocomplete="off" spellcheck="false"
-                 placeholder="name@123" />
-        </label>
-        <p class="sub-line" style="margin-top:8px">Nothing is shown back to you after saving or sending - the mail is the only copy.</p>
-        ${drafted ? '<p class="sub-line" style="margin-top:6px">A draft for this person is already saved. Saving again replaces it.</p>' : ''}
-        <div class="form-actions">
-          <button type="button" class="btn ghost" data-modal-close>Cancel</button>
-          <button type="button" class="btn" data-draft-save>Save draft</button>
-          <button type="submit" class="btn accept">Send now</button>
-        </div>`,
-      plain: true,
-      closeX: true,
-      async onSubmit(data) {
-        const pw = String(data.password || '').trim();
-        const r = await api(`/api/users/${encodeURIComponent(id)}/welcome`, 'POST', pw ? { password: pw } : {});
-        closeModal();
-        toast(r.status === 'sent'
-          ? (r.mode === 'password' ? `Mail sent to ${r.to} with the password` : `Mail sent to ${r.to} with a set-password code`)
-          : `Not sent: ${r.error || r.status}`,
+    const user = (S.d.users || []).find((u) => u.sub === id) || {};
+    const pw = standardPassword(user.name || name, user.email);
+    if (!confirm(`Send ${name} a welcome mail?\n\nTheir login: ${user.email || ''}\nPassword: ${pw}\n\nThe password is set on the account as this mail goes, so what they read works. It is the same rule for everybody - first name, capital letter, @123.`)) return;
+    el.disabled = true;
+    const label = el.textContent;
+    el.textContent = 'Sending…';
+    try {
+      const r = await api(`/api/users/${encodeURIComponent(id)}/welcome`, 'POST', {});
+      toast(r.status === 'sent' ? `Welcome sent to ${r.to}` : `Not sent: ${r.error || r.status}`,
         r.status === 'sent' ? 'ok' : 'err');
-      },
-    });
-    const save = $('#modal') && $('#modal').querySelector('[data-draft-save]');
-    if (save) {
-      save.addEventListener('click', async () => {
-        const field = $('#modal') && $('#modal').querySelector('input[name="password"]');
-        const pw = String(field ? field.value : '').trim();
-        save.disabled = true;
-        const label = save.textContent;
-        save.textContent = 'Saving…';
-        try {
-          const r = await api(`/api/users/${encodeURIComponent(id)}/welcome/draft`, 'POST', pw ? { password: pw } : {});
-          const list = (S.d.welcomeDrafts || []).filter((x) => x !== id);
-          list.push(id);
-          S.d.welcomeDrafts = list;
-          closeModal();
-          toast(`Draft saved for ${name} - ${r.drafted} ready to send`, 'ok', 'Not sent yet');
-          render();
-        } catch (e) {
-          toast(e.message || 'Could not save the draft', 'err');
-          save.disabled = false;
-          save.textContent = label;
-        }
-      });
-    }
-  },
-
-  // Every drafted welcome, in one go. Each person still gets their own mail with
-  // their own password; the send drops each draft as it goes, so pressing again
-  // never mails anybody twice.
-  'welcome-drafts-send': async () => {
-    const n = (S.d.welcomeDrafts || []).length;
-    if (!n) { toast('No drafts saved yet', 'warn'); return; }
-    if (!confirm(`Send the ${n} drafted welcome mail${n === 1 ? '' : 's'} now?\n\nEach person gets their own mail with their own password. Nobody receives anyone else's.`)) return;
-    const btn = document.querySelector('[data-act="welcome-drafts-send"]');
-    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
-    try {
-      const r = await api('/api/mail/welcome/drafts/send', 'POST', {});
-      const tail = r.failed ? ` · ${r.failed} failed, still drafted` : '';
-      toast(`Drafts sent: ${r.sent} of ${r.total}${tail}${r.skipped ? ` · ${r.skipped} skipped` : ''}`,
-        r.failed ? 'warn' : 'ok', r.failed ? 'Some inboxes did not get it' : 'Check the Dispatch logs');
-      await loadApp();
     } catch (e) {
-      toast(e.message || 'Could not send the drafts', 'err');
-      if (btn) { btn.disabled = false; btn.textContent = `Send all ${n}`; }
-    }
-  },
-
-  'welcome-drafts-clear': async () => {
-    const n = (S.d.welcomeDrafts || []).length;
-    if (!n) return;
-    if (!confirm(`Throw away ${n} drafted welcome mail${n === 1 ? '' : 's'}?\n\nNothing is sent, and the passwords you typed are gone with them.`)) return;
-    try {
-      await api('/api/mail/welcome/drafts', 'DELETE', {});
-      toast('Drafts thrown away', 'ok');
-      await loadApp();
-    } catch (e) {
-      toast(e.message || 'Could not clear the drafts', 'err');
+      toast(e.message || 'Could not send the welcome', 'err');
+    } finally {
+      el.disabled = false;
+      el.textContent = label;
     }
   },
 

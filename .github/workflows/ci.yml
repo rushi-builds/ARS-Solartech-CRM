@@ -72,14 +72,10 @@ jobs:
       # automatic, and a link that survives the sign-in gate.
       - name: Smoke-test the welcome mail and the links inside every mail
         run: npm run smoke:welcome
-      # One person's password, handed to their own mail by the admin who typed
-      # it - and never by anyone else's send.
-      - name: Smoke-test the welcome with a typed password
+      # The office rule - first name, capital letter, @123 - and the proof that
+      # every sender sets the account to the very word it prints.
+      - name: Smoke-test the welcome password
         run: npm run smoke:welcome-password
-      # Write the twenty mails first, send them in one press. The password a
-      # draft carries is sealed, and the row goes the moment the mail does.
-      - name: Smoke-test drafted welcomes
-        run: npm run smoke:welcome-drafts
       # The doors and the locks, tried the way a stranger would try them: no
       # session, a foreign Origin, a guessed password, a switched-off account, a
       # web page renamed .pdf, a walk out of the web root, a bad URL. Every one

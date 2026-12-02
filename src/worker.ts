@@ -17,6 +17,7 @@ import {
   hashPassword,
   newSessionToken,
   passwordProblem,
+  standardPassword,
   passwordScore,
   readSessionToken,
   sameOrigin,
@@ -32,6 +33,7 @@ import {
   buildEventMail,
   buildUrgentMail,
   buildWelcomeMail,
+  WELCOME_WORDS,
   type AdminFacts,
   type EventItem,
 } from './mail';
@@ -169,10 +171,6 @@ import {
   listUsers,
   getUser,
   setWelcomePending,
-  listWelcomeDrafts,
-  putWelcomeDraft,
-  dropWelcomeDraft,
-  clearWelcomeDrafts,
   logEvent,
   listUserSessions,
   listAllSessions,
@@ -1426,23 +1424,6 @@ function forClient(o: any) {
   return { ...o, live };
 }
 
-/**
- * The subs that have a welcome mail drafted, for the admin strip.
- *
- * A convenience list, deliberately kept from taking the workspace with it: this
- * line is inside the snapshot, so one unreadable table here is a 500 on every
- * boot and every save. The drafts screen would rather see an empty strip than
- * the shop sees a workspace that will not open.
- */
-async function welcomeDraftSubs(db: D1Database): Promise<string[]> {
-  try {
-    return (await listWelcomeDrafts(db)).map((d) => d.sub);
-  } catch (e) {
-    console.error('welcome_drafts unreadable', e);
-    return [];
-  }
-}
-
 async function snapshot(c: any) {
   const env = c.env as Env;
   // Load the caller fresh: a PATCH may have just changed this account's own
@@ -1491,9 +1472,6 @@ async function snapshot(c: any) {
     stakeholders,
     deptPeople: roster,
     users,
-    // Drafted welcomes, so the Users screen can say how many are waiting on the
-    // send button. Subs only - the sealed password never leaves the Worker.
-    welcomeDrafts: caps.users ? await welcomeDraftSubs(db) : [],
     // The audit trail is fetched by the Activity screen, which owns its own
     // search and pages backwards. It used to ride along with every snapshot at
     // 120 rows - ~28 KB parsed on every load, for a list no screen drew from it.
@@ -2523,6 +2501,10 @@ app.post('/api/users', async (c) => {
     if (deniedPw) return deniedPw;
   }
   const me: User = c.get('user');
+  // Nobody has to invent a password: the office rule gives the account its own
+  // (`Amit@123`), and the same word goes into the welcome mail two lines later.
+  const givenPassword = String(body.password || '').trim();
+  const password = givenPassword || standardPassword(name, email);
   const user = await createUser(c.env.DB, {
     sub: crypto.randomUUID(),
     email,
@@ -2531,7 +2513,7 @@ app.post('/api/users', async (c) => {
     phone,
     role,
     deptAdmin,
-    passHash: await hashPassword(String(body.password)),
+    passHash: await hashPassword(password),
   });
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', user.sub, 'create',
     `${name} added as ${role}${dept ? ' · ' + dept : ''}${deptAdmin ? ' · department super admin' : ''}`);
@@ -2547,7 +2529,7 @@ app.post('/api/users', async (c) => {
   const welcome = body.mail === false || held
     ? null
     : await sendWelcome(c.env, settings, user, {
-        password: String(body.password),
+        password,
         origin: mailOrigin(c.env, c),
         addedBy: me.name || me.email || '',
       });
@@ -3607,68 +3589,6 @@ async function sendMail(
 }
 
 /**
- * A draft welcome's password, sealed.
- *
- * Writing twenty mails before sending any of them means twenty passwords wait
- * somewhere. They are never stored as words: AES-GCM under a key derived from
- * the Worker's own mail secret, so the database on its own opens nothing - and
- * the row is dropped the moment that person's mail goes out. The salt is fixed
- * on purpose: a password already lives in the vault as a hash, and this is a
- * shorter-lived copy of the same class of secret.
- */
-const DRAFT_SALT = 'ars-welcome-draft-v1';
-
-async function draftKey(env: Env): Promise<CryptoKey | null> {
-  const secret = String((env as any).RESEND_API_KEY || '');
-  if (!secret) return null;
-  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt: new TextEncoder().encode(DRAFT_SALT), iterations: 100000, hash: 'SHA-256' },
-    base,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt'],
-  );
-}
-
-const b64 = (buf: ArrayBuffer | Uint8Array): string => {
-  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-  let out = '';
-  for (const b of bytes) out += String.fromCharCode(b);
-  return btoa(out);
-};
-
-const unb64 = (text: string): Uint8Array => {
-  const raw = atob(text);
-  const bytes = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-  return bytes;
-};
-
-async function sealDraftPassword(env: Env, password: string): Promise<string | null> {
-  const key = await draftKey(env);
-  if (!key) return null;
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(password));
-  return `v1.${b64(iv)}.${b64(ct)}`;
-}
-
-async function openDraftPassword(env: Env, sealed: string): Promise<string | null> {
-  try {
-    const [v, ivText, ctText] = String(sealed || '').split('.');
-    if (v !== 'v1' || !ivText || !ctText) return null;
-    const key = await draftKey(env);
-    if (!key) return null;
-    const plain = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: unb64(ivText) }, key, unb64(ctText),
-    );
-    return new TextDecoder().decode(plain);
-  } catch {
-    return null;
-  }
-}
-
-/**
  * The first mail a person gets, and the only one that carries credentials.
  *
  * The two shapes are decided here, once, so no caller can get it wrong: a brand
@@ -3735,7 +3655,10 @@ async function sendWelcome(
     addedBy: opts.addedBy || '',
     firm: settings.notify.fromName || 'ARS Solartech',
     subject: settings.notify.welcomeSubject,
-    message: settings.notify.welcomeMessage,
+    // The words are the product's own, from the one copy in mail.ts. The editor
+    // is gone from Settings, so a stored draft of old words must not win: what a
+    // person reads is what this release ships.
+    message: WELCOME_WORDS,
     day: todayISO(),
   });
   const today = todayISO();
@@ -5142,137 +5065,33 @@ app.post('/api/users/:sub/welcome', async (c) => {
   if (!target.active) {
     return c.json({ error: 'inactive', message: 'That account is switched off - switch it back on first' }, 409);
   }
+  // The owner's own account keeps its password: it is the one login that must
+  // never depend on a mailbox, and its holder already has it.
+  if (isRootAdmin(target, c.env)) {
+    return c.json({
+      error: 'protected_account',
+      message: 'That account keeps its own password. Sign in as it to change it.',
+    }, 403);
+  }
   const settings = await getSettings(c.env.DB);
   const me: User = c.get('user');
-  // The optional password is the one the admin set for this person and wants
-  // them to have in writing. It is posted, never printed back: the answer
-  // carries the status and the address, exactly like a code-shaped send.
-  const body = await jsonBody(c).catch(() => ({} as any));
-  const typed = typeof body?.password === 'string' ? body.password.trim() : '';
-  if (typed) {
-    const problem = passwordProblem(typed);
-    if (problem) return c.json({ error: 'weak_password', message: problem }, 400);
-  }
+  // The office rule, applied here so the mail and the door always agree: the
+  // password is set on the account and printed in the same breath.
+  const password = standardPassword(target.name, target.email);
+  await setPassword(c.env.DB, target.sub, await hashPassword(password));
   const r = await sendWelcome(c.env, settings, target, {
     origin: mailOrigin(c.env, c),
     addedBy: me.name || me.email || '',
     resend: true,
-    password: typed || null,
-    typedPassword: !!typed,
+    password,
+    typedPassword: true,
   });
   await setWelcomePending(c.env.DB, target.sub, r.status !== 'sent');
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', target.sub, 'welcome',
     r.status === 'sent'
-      ? `Welcome mail re-sent to ${target.email} (${r.mode === 'password' ? 'with the password the admin set' : 'with a set-password code'})`
+      ? `Welcome mail sent to ${target.email} with the standard password`
       : `Welcome mail to ${target.email} not sent: ${r.error || r.status}`);
-  // The code is for that person's inbox, never for the screen of whoever sent
-  // it: a code on a colleague's screen is a password they do not own.
   return c.json({ ok: r.status === 'sent', status: r.status, error: r.error, mode: r.mode, to: target.email });
-});
-
-/**
- * A welcome written now, sent later.
- *
- * The shop adds twenty people in an afternoon and wants to read all twenty
- * mails before any of them leaves. So the password that will go in each one is
- * sealed into `welcome_drafts` - typed by the admin, never read back to them,
- * deleted the moment that person's mail goes out. The words are not stored: the
- * mail is built at send time, so a template edited in between is honoured.
- */
-app.post('/api/users/:sub/welcome/draft', async (c) => {
-  const denied = guard(c, 'users');
-  if (denied) return denied;
-  const target = await getUser(c.env.DB, c.req.param('sub'));
-  if (!target) return c.json({ error: 'not_found' }, 404);
-  if (!target.email) return c.json({ error: 'no_email', message: 'That account has no email address' }, 400);
-  if (!target.active) {
-    return c.json({ error: 'inactive', message: 'That account is switched off - switch it back on first' }, 409);
-  }
-  const body = await jsonBody(c).catch(() => ({} as any));
-  const typed = typeof body?.password === 'string' ? body.password.trim() : '';
-  if (typed) {
-    const problem = passwordProblem(typed);
-    if (problem) return c.json({ error: 'weak_password', message: problem }, 400);
-  }
-  const sealed = typed ? await sealDraftPassword(c.env, typed) : 'code';
-  if (!sealed) {
-    return c.json({ error: 'no_key', message: 'RESEND_API_KEY is not set on the Worker, so a draft password cannot be sealed.' }, 400);
-  }
-  await putWelcomeDraft(c.env.DB, { sub: target.sub, sealed, madeBy: (c.get('user') as User).sub });
-  const count = (await listWelcomeDrafts(c.env.DB)).length;
-  return c.json({ ok: true, drafted: count, mode: typed ? 'password' : 'code', ...await receipt(c) });
-});
-
-app.delete('/api/users/:sub/welcome/draft', async (c) => {
-  const denied = guard(c, 'users');
-  if (denied) return denied;
-  await dropWelcomeDraft(c.env.DB, c.req.param('sub'));
-  return c.json({ ok: true, drafted: (await listWelcomeDrafts(c.env.DB)).length });
-});
-
-app.delete('/api/mail/welcome/drafts', async (c) => {
-  const denied = guard(c, 'users');
-  if (denied) return denied;
-  await clearWelcomeDrafts(c.env.DB);
-  const me: User = c.get('user');
-  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'notify', null, 'welcome-drafts',
-    'Drafted welcome mails thrown away');
-  return c.json({ ok: true, drafted: 0 });
-});
-
-/** Send every drafted welcome, one mail each, and drop the draft as it goes. */
-app.post('/api/mail/welcome/drafts/send', async (c) => {
-  const denied = guard(c, 'users');
-  if (denied) return denied;
-  const db = c.env.DB;
-  const settings = await getSettings(db);
-  if (!c.env.RESEND_API_KEY) {
-    return c.json({ error: 'no_key', message: 'RESEND_API_KEY is not set on the Worker - nothing can be mailed.' }, 400);
-  }
-  if (!settings.notify.email) {
-    return c.json({ error: 'mail_off', message: 'Email is switched off in Settings -> Email & AI Dispatch. Switch it on, then send.' }, 409);
-  }
-  const me: User = c.get('user');
-  const drafts = await listWelcomeDrafts(db);
-  const roster = await listUsers(db);
-  const bySub = new Map(roster.map((u) => [u.sub, u]));
-  const origin = mailOrigin(c.env, c);
-  let sent = 0;
-  let failed = 0;
-  let skipped = 0;
-  const people: { to: string; name: string; status: string; error?: string | null }[] = [];
-  for (const draft of drafts.slice(0, 100)) {
-    const user = bySub.get(draft.sub);
-    if (!user || !user.email || !user.active) {
-      await dropWelcomeDraft(db, draft.sub);
-      skipped += 1;
-      continue;
-    }
-    const password = draft.sealed === 'code' ? '' : (await openDraftPassword(c.env, draft.sealed)) || '';
-    const r = await sendWelcome(c.env, settings, user, {
-      origin,
-      addedBy: me.name || me.email || '',
-      resend: true,
-      password: password || null,
-      typedPassword: !!password,
-    });
-    if (r.status === 'sent') {
-      sent += 1;
-      await dropWelcomeDraft(db, draft.sub);
-      await setWelcomePending(db, user.sub, false);
-    } else {
-      failed += 1;
-    }
-    people.push({ to: user.email, name: user.name || '', status: r.status, error: r.error });
-  }
-  await logEvent(db, { sub: me.sub, name: me.name }, 'notify', null, 'welcome-drafts',
-    `Drafted welcome mails sent: ${sent} sent, ${failed} failed, ${skipped} skipped`);
-  return c.json({
-    ok: failed === 0, sent, failed, skipped, drafted: drafts.length - sent - skipped,
-    total: drafts.length,
-    people,
-    ...await receipt(c),
-  });
 });
 
 /**
@@ -5295,20 +5114,24 @@ app.get('/api/mail/welcome/preview', async (c) => {
     role: 'Editor',
     dept: 'Design',
     origin: mailOrigin(c.env, c),
-    password: 'Sample-Pass-2627',
+    password: standardPassword('Amit Pawar', 'amit.design@example.com'),
     cc: [],
     sentBy: `${sender.name} <${sender.email}>`,
     addedBy: me.name || me.email || '',
     firm: settings.notify.fromName || 'ARS Solartech',
     subject: settings.notify.welcomeSubject,
-    message: settings.notify.welcomeMessage,
+    message: WELCOME_WORDS,
     day: todayISO(),
   });
   return c.json({
     subject: payload.subject,
     html: payload.html,
     text: payload.text,
-    sample: { name: 'Amit Pawar', email: 'amit.design@example.com', password: 'Sample-Pass-2627' },
+    sample: {
+      name: 'Amit Pawar',
+      email: 'amit.design@example.com',
+      password: standardPassword('Amit Pawar', 'amit.design@example.com'),
+    },
   });
 });
 
@@ -5350,16 +5173,30 @@ app.post('/api/mail/welcome', async (c) => {
   const out: { to: string; name: string; status: string; error: string | null }[] = [];
   let sent = 0;
   let failed = 0;
+  let skipped = roster.filter((u) => !u.email || !u.active).length;
   for (const u of everyone.slice(0, 100)) {
+    // The owner's own account is left alone: that login must not depend on a
+    // mailbox, and its holder already knows the word.
+    if (isRootAdmin(u, c.env)) {
+      skipped += 1;
+      out.push({ to: u.email, name: u.name || '', status: 'skipped', error: 'keeps its own password' });
+      continue;
+    }
+    // One rule for everybody: first name, capital, @123. Set on the account and
+    // printed in the mail in the same breath, so what they read always opens the
+    // door - which is what "send the welcome to everyone" has to mean.
+    const password = standardPassword(u.name, u.email);
+    await setPassword(db, u.sub, await hashPassword(password));
     const r = await sendWelcome(c.env, settings, u, {
       origin,
       addedBy: me.name || me.email || '',
       resend: true,
+      password,
+      typedPassword: true,
     });
     if (r.status === 'sent') { sent += 1; await setWelcomePending(db, u.sub, false); } else { failed += 1; }
     out.push({ to: u.email, name: u.name || '', status: r.status, error: r.error });
   }
-  const skipped = roster.filter((u) => !u.email || !u.active).length;
   const waiting = pendingOnly ? Math.max(0, everyone.length - sent) : 0;
   await logEvent(db, { sub: me.sub, name: me.name }, 'notify', null, 'welcome-all',
     `Welcome mail to the team: ${sent} sent, ${failed} failed, ${skipped} skipped (no address or switched off)`);
