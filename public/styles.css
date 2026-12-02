@@ -262,6 +262,27 @@ small { font-size: 11.5px; }
 .gate-brand > * { position: relative; z-index: 1; }
 .gate-brand-top { display: flex; flex-direction: column; gap: 18px; }
 .gate-logo { display: block; width: min(390px, 100%); height: auto; aspect-ratio: 2048 / 1448; object-fit: contain; object-position: left center; image-rendering: auto; }
+/* ── first paint: never a white page ──────────────────────────────
+   The card lives in index.html and covers the screen until the app has
+   painted. Usually it is visible for a few hundred milliseconds; when boot
+   fails it stays, with the reason and a Reload, instead of an empty room. */
+.boot {
+  position: fixed; inset: 0; z-index: 60; display: grid; place-items: center;
+  padding: 24px; background: var(--bg); transition: opacity .2s ease;
+}
+.boot.gone { opacity: 0; pointer-events: none; }
+.boot-card { display: grid; justify-items: center; gap: 11px; text-align: center; max-width: 380px; }
+.boot-mark { width: 72px; height: auto; display: block; }
+.boot-ring {
+  width: 20px; height: 20px; border-radius: 50%;
+  border: 2.5px solid var(--line-2); border-top-color: var(--accent);
+  animation: imp-spin .8s linear infinite;
+}
+.boot-line { margin: 0; font-size: 12.5px; color: var(--text-3); letter-spacing: .01em; }
+.boot.failed .boot-line { font-size: 15px; font-weight: 600; color: var(--text); letter-spacing: -.01em; }
+.boot-why { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
+.boot-acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 4px; }
+
 .gate-wordmark strong { display: block; font-family: var(--display); font-size: 20px; font-weight: 600; letter-spacing: -0.03em; }
 .gate-wordmark span { display: block; margin-top: 3px; font-size: 10px; letter-spacing: .18em; text-transform: uppercase; color: var(--text-3); }
 .gate-panel { padding: 40px 36px; display: flex; flex-direction: column; justify-content: center; }
@@ -3282,6 +3303,20 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
   border-radius: 10px; border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--accent);
 }
 .imp-ico svg { width: 18px; height: 18px; }
+/* The dialog's head: the shop's tinted tile beside the title, and the one-line
+   promise under it. Master's wizard draws everything else; these two are the
+   parts the mock has and it did not. */
+.imp-head-row { display: flex; align-items: flex-start; gap: 12px; }
+.imp-head-ico {
+  display: grid; place-items: center; width: 44px; height: 44px; flex: none;
+  border-radius: 13px; color: var(--accent); border: 1px solid var(--accent-line); background: var(--accent-soft);
+}
+.imp-head-ico svg { width: 20px; height: 20px; }
+.imp-head-row h3 { margin: 0; }
+.imp-head-row .modal-sub { margin: 3px 0 0; }
+/* The import action is the soft green of the mock, in both palettes. */
+.btn.accept { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok-ink); }
+.btn.accept:hover { background: var(--ok-soft); filter: brightness(1.06); }
 .imp-ring {
   position: absolute; top: 50%; left: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px;
   border: 2.5px solid var(--line-2); border-top-color: var(--accent); border-radius: 50%;

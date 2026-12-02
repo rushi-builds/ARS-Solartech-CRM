@@ -1488,8 +1488,24 @@ function clearCache() {
   try { sessionStorage.removeItem(CACHE_KEY); } catch { /* ignore */ }
 }
 
+/**
+ * Take the first-paint card away.
+ *
+ * Everything the boot card promised - never a white page - ends the moment the
+ * app has something real on screen. Called from both places that reveal UI, so
+ * it cannot be forgotten by whichever path the visitor takes.
+ */
+function bootClear() {
+  window.__arsBootDone = true;
+  const card = document.getElementById('boot');
+  if (!card) return;
+  card.classList.add('gone');
+  setTimeout(() => { if (card.isConnected) card.remove(); }, 220);
+}
+
 function showGate(mode = 'login') {
   const setup = mode === 'setup';
+  bootClear();
   $('#gate').hidden = false;
   $('#shell').hidden = true;
   const loginForm = $('#loginForm');
@@ -1518,7 +1534,17 @@ async function loadApp(opts = {}) {
     render();
   } catch (e) {
     if (e.status === 401) { clearCache(); showGate(e.data && e.data.needsSetup ? 'setup' : 'login'); }
-    else toast(e.message || 'Could not load data', 'err');
+    else {
+      toast(e.message || 'Could not load data', 'err');
+      // Nothing has been painted yet, so the toast is the only thing on screen
+      // and the page reads as white. Put the reason on the boot card, which is
+      // already there, rather than leaving a blank room.
+      if (!S.d && typeof window.__arsBootFail === 'function') {
+        window.__arsBootFail(e.status
+          ? `The server answered ${e.status}${e.message ? ` - ${e.message}` : ''}.`
+          : 'The server could not be reached. Check the connection, then press Reload.');
+      }
+    }
   }
 }
 
@@ -1840,6 +1866,7 @@ function render() {
 
   $('#gate').hidden = true;
   $('#shell').hidden = false;
+  bootClear();
   $('#whoName').textContent = who;
   $('#whoRole').textContent = role;
   $('#acctName').textContent = who;
@@ -9729,8 +9756,8 @@ function orderImportBoxHtml(id) {
       <div class="imp-pane imp-pane-scan" id="${id}PaneScan">
         <div class="imp-box imp-upload" id="${id}Box" role="button" tabindex="0" aria-label="Choose a file to import">
           <span class="imp-ico">${icon('upload')}</span>
-          <strong>Upload an order</strong>
-          <small>Drag &amp; drop or click to browse</small>
+          <strong>Upload PDF, Excel, or Word file</strong>
+          <small>Drag &amp; drop here or click to browse (.pdf, .xlsx, .docx)</small>
           <span class="imp-formats"><i>PDF</i><i>XLSX</i><i>DOCX</i><i>CSV</i></span>
           <input type="file" id="${id}File" accept="${IMPORT_ACCEPT}" hidden />
         </div>
@@ -10404,10 +10431,19 @@ function importModal() {
   };
 
   modal({
-    title: 'Import orders',
-    sub: 'New orders only.',
+    // The shop's head: a tinted tile, the title, and the one line that says what
+    // the dialog will not do - "new orders only" is a promise, so it is spelled.
+    headHtml: `<div class="imp-head-row">
+      <span class="imp-head-ico">${icon('upload')}</span>
+      <div>
+        <h3>Import orders</h3>
+        <p class="modal-sub">Adds new orders only - existing ones stay untouched</p>
+      </div>
+    </div>`,
+    closeX: true,
     body,
     submit: 'Import orders',
+    submitClass: 'accept',
     wide: true,
     className: 'imp-modal',
     footNote: `${icon('shield')}<span>Your file is encrypted, safe, and private to your team.</span>`,
@@ -15398,10 +15434,16 @@ document.addEventListener('visibilitychange', () => {
 function routeFromHash() {
   const segs = (location.hash || '').replace(/^#\/?/, '').split('/');
   const h = segs[0];
+  // A bookmark with a stray % in it made decodeURIComponent throw, and because
+  // this runs before the gate or the shell is revealed, every reload of that
+  // address was a white page. A malformed segment reads as empty instead.
+  const dec = (v) => {
+    try { return decodeURIComponent(v || ''); } catch { return String(v || ''); }
+  };
   // The kit is a document, not a page: it carries which order and which lorry
   // load it is for, and it is reachable only by opening it from a dispatch.
   S.kit = h === 'kit'
-    ? { orderId: decodeURIComponent(segs[1] || ''), dispatchId: decodeURIComponent(segs[2] || '') }
+    ? { orderId: dec(segs[1] || ''), dispatchId: dec(segs[2] || '') }
     : null;
   // #/report/<kind>, and #/report/order/<id> for one order's own file.
   // #/report/order/<id> is the list of documents for one order, and
@@ -15410,12 +15452,12 @@ function routeFromHash() {
   S.report = h === 'report'
     ? {
       kind: decodeURIComponent(segs[1] || 'full'),
-      id: decodeURIComponent(segs[2] || ''),
-      part: decodeURIComponent(segs[3] || ''),
+      id: dec(segs[2] || ''),
+      part: dec(segs[3] || ''),
     }
     : null;
   // #/statement/<customerId> - one customer's statement of account.
-  S.statement = h === 'statement' ? { id: decodeURIComponent(segs[1] || '') } : null;
+  S.statement = h === 'statement' ? { id: dec(segs[1] || '') } : null;
   // #/orders/<id> - the orders screen with one order open. This is what every
   // link in a mail points at, so it has to work from a cold page: the hash is
   // read before the snapshot arrives, and the drawer opens when it does.
@@ -15536,4 +15578,12 @@ async function boot() {
   startSync();
 }
 
-if (typeof window !== 'undefined' && document.getElementById('shell')) boot();
+if (typeof window !== 'undefined' && document.getElementById('shell')) {
+  try {
+    boot().catch((e) => {
+      if (typeof window.__arsBootFail === 'function') window.__arsBootFail((e && e.message) || 'The app stopped while starting.');
+    });
+  } catch (e) {
+    if (typeof window.__arsBootFail === 'function') window.__arsBootFail((e && e.message) || 'The app stopped while starting.');
+  }
+}

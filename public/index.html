@@ -16,7 +16,14 @@
 <link rel="apple-touch-icon" sizes="512x512" href="favicon.png?v=20261125c" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@500;600;700&display=swap" />
+<!-- The font sheet is a third party. Loaded as a normal stylesheet it blocked
+     the first paint: on a slow or filtered network the page stayed white until
+     fonts.googleapis.com answered or timed out. media="print" downloads it
+     without blocking, and the onload swaps it to all - so the app paints at
+     once in the fallback face and the webfont arrives a moment later. -->
+<link rel="stylesheet" media="print" onload="this.media='all'"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@500;600;700&display=swap" />
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@500;600;700&display=swap" /></noscript>
 <script>
   /* Always opens light unless the person chose dark themselves.
      Nothing stored means they haven't chosen - light is the default.
@@ -35,6 +42,25 @@
 <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+
+<!-- ── first paint ──────────────────────────────────────────────────
+     The gate and the shell are both hidden until the app knows who is asking,
+     so anything that stopped the app from booting left a plain white page. This
+     card is in the HTML, so it is on screen before a single script runs: the app
+     removes it as soon as it paints something real, and the watchdog below turns
+     it into the actual reason plus a Reload if boot never finishes. -->
+<div id="boot" class="boot" role="status" aria-live="polite">
+  <div class="boot-card">
+    <img class="boot-mark" src="brand-mark.png" alt="" width="72" height="44" />
+    <span class="boot-ring" aria-hidden="true"></span>
+    <p class="boot-line" id="bootLine">Opening your workspace…</p>
+    <p class="boot-why" id="bootWhy" hidden></p>
+    <div class="boot-acts" id="bootActs" hidden>
+      <button class="btn primary" type="button" id="bootReload">Reload</button>
+      <button class="btn ghost" type="button" id="bootSignout">Sign out and start again</button>
+    </div>
+  </div>
+</div>
 
 <!-- ── signed-out gate ───────────────────────────────────────────── -->
 <div id="gate" class="gate" hidden>
@@ -230,6 +256,51 @@
   <div id="palette" class="palette-host" hidden></div>
 <div id="toasts" class="toasts"></div>
 
+<script>
+  /* The watchdog. If the app has not painted in twelve seconds, or a script
+     threw before it could, say so on the card instead of leaving the page
+     white. It never pretends to know more than it does: the message is the
+     real one, and Reload is the cure for the two common causes (a half-finished
+     deploy, a stale cached bundle). */
+  (function () {
+    var boot = document.getElementById('boot');
+    if (!boot) return;
+    window.__arsBootDone = false;
+    function fail(why) {
+      if (window.__arsBootDone || !boot.isConnected) return;
+      var line = document.getElementById('bootLine');
+      var box = document.getElementById('bootWhy');
+      var acts = document.getElementById('bootActs');
+      var ring = boot.querySelector('.boot-ring');
+      if (ring) ring.style.display = 'none';
+      if (line) line.textContent = 'The workspace did not open';
+      if (box) { box.hidden = false; box.textContent = why || 'Something went wrong while loading.'; }
+      if (acts) acts.hidden = false;
+      boot.classList.add('failed');
+    }
+    window.__arsBootFail = fail;
+    var reload = document.getElementById('bootReload');
+    if (reload) reload.addEventListener('click', function () { location.reload(); });
+    var out = document.getElementById('bootSignout');
+    if (out) out.addEventListener('click', function () {
+      try { localStorage.clear(); sessionStorage.clear(); } catch (e) {}
+      location.replace('/');
+    });
+    window.addEventListener('error', function (e) {
+      var t = e && e.target;
+      if (t && t.tagName === 'SCRIPT') { fail('app.js did not load. This is usually a deploy that is still finishing - press Reload in a moment.'); return; }
+      if (!window.__arsBootDone) fail((e && e.message) ? e.message : 'A script stopped while the app was starting.');
+    }, true);
+    window.addEventListener('unhandledrejection', function (e) {
+      if (window.__arsBootDone) return;
+      var r = e && e.reason;
+      fail((r && (r.message || r)) ? String(r.message || r) : 'The server did not answer.');
+    });
+    setTimeout(function () {
+      fail('The server is taking too long to answer. Check the connection, then press Reload.');
+    }, 12000);
+  })();
+</script>
 <script src="app.js"></script>
 </body>
 </html>
