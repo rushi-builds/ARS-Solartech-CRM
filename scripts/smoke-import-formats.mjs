@@ -467,6 +467,51 @@ console.log('\na table that is really missing something asks only for that');
   ok(body.rows.every((r) => r.po_date === null), 'and the dates that were skipped stay empty');
 }
 
+console.log('\nspacing is measured from the font, never guessed from the letters');
+{
+  // A PDF that draws one glyph at a time gives the position of every letter.
+  // These runs are what the reader sees, so the spacing it decides here is the
+  // spacing in the customer name.
+  const glyphs = (text, x0, adv, y = 700, size = 10) =>
+    [...text].map((ch, i) => ({ x: x0 + i * adv, y, size, text: ch, adv }));
+  const cell = (runs) => window.gridFromRuns(runs)[0].cells[0];
+
+  ok(cell(glyphs('Bramhashakti', 200, 5)) === 'Bramhashakti', 'letters drawn flush stay one word');
+  const spaced = [...glyphs('Bram', 200, 5), { x: 220, y: 700, size: 10, text: ' ', adv: 2.8 }, ...glyphs('hashakti', 222.8, 5)];
+  ok(cell(spaced) === 'Bram hashakti', 'a space the writer drew is kept', cell(spaced));
+  const gapped = [...glyphs('Bram', 200, 5), ...glyphs('hashakti', 223, 5)];
+  ok(cell(gapped) === 'Bram hashakti', 'a gap wider than the glyph is a space, even with no space character', cell(gapped));
+  // The bug this fixes: "m" is a wide letter, so the next glyph starts further
+  // along than the letters before it. That is not a space, and the advance says so.
+  const wide = [
+    { x: 200, y: 700, size: 10, text: 'a', adv: 5 },
+    { x: 205, y: 700, size: 10, text: 'm', adv: 8.4 },
+    { x: 213.4, y: 700, size: 10, text: 'h', adv: 5 },
+  ];
+  ok(cell(wide) === 'amh', 'a wide letter is not the end of a word', cell(wide));
+  const glued = [...glyphs('Solar', 200, 5), ...glyphs('Modules', 226, 5)];
+  ok(cell(glued) === 'SolarModules', 'two words drawn with no gap and no space stay exactly as drawn');
+}
+
+console.log('\na font named C2_0 is still a font');
+{
+  // Real generators name their fonts like this. Leaving the underscore out of
+  // the name pattern meant the page had no fonts at all, and every letter came
+  // back shifted, so a TDS read as "7+,6 '5$:,1*" instead of "THIS DRAWING".
+  const cmap = '<</CIDInit /ProcSet findresource begin 12 dict begin begincmap '
+    + '/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def '
+    + '1 begincodespacerange <0000> <FFFF> endcodespacerange '
+    + '1 beginbfchar <0041> <0053> endbfchar endcmap end end>>';
+  const objs = new Map([
+    [1, { dict: '<</Type /Font /Subtype /Type0 /Encoding /Identity-H /ToUnicode 2 0 R>>', data: null }],
+    [2, { dict: '<</Length 300>>', data: new TextEncoder().encode(cmap) }],
+  ]);
+  const fonts = window.pdfPageFonts('<</Resources<</Font<</C2_0 1 0 R>>>>>>', objs);
+  ok(fonts.size === 1, 'the font is found under its real name', String(fonts.size));
+  const decoded = window.pdfDecode(Uint8Array.from([0x00, 0x41]), fonts.get('C2_0'));
+  ok(decoded === 'S', 'and its own character map is used', JSON.stringify(decoded));
+}
+
 console.log('\nwhat cannot be read says so, in words a clerk can act on');
 {
   const bare = await scanPdf();
