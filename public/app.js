@@ -448,6 +448,7 @@ async function syncTick() {
     SYNC.timer = setTimeout(syncTick, Math.min(nextPollDelay(), SYNC_STUCK_MS));
     return;
   }
+  if (!S.d) { SYNC.timer = setTimeout(syncTick, nextPollDelay()); return; }
   if (SYNC.pending || S.d.__pending) {
     // A change is already known and only waited for the screen to be free.
     if (syncBusy()) { SYNC.timer = setTimeout(syncTick, 1200); return; }

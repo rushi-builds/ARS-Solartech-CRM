@@ -544,7 +544,7 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 19;
+export const SCHEMA_VERSION = 20;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
