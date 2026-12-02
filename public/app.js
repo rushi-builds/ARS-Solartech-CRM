@@ -14264,26 +14264,37 @@ const ACTIONS = {
     }
   },
 
-  // One person, a fresh welcome. Only ever the code shape: their old password
-  // is a hash, so there is nothing readable to resend.
-  'welcome-person': async (el) => {
+  // One person, one mail.
+  //
+  // The account's own password is a hash, so the system cannot read it back -
+  // but the admin who set it has it in front of them. So the dialog asks for it:
+  // typed, it goes into that person's card and nowhere else, once. Left empty,
+  // the mail is the code shape and they choose their own password.
+  'welcome-person': (el) => {
     const id = el.getAttribute('data-id');
     const name = el.getAttribute('data-name') || 'this person';
     if (!id) return;
-    if (!confirm(`Send ${name} a welcome mail?\n\nThey get their role, their department, a button into the dashboard and a code to set a new password.`)) return;
-    el.disabled = true;
-    const label = el.textContent;
-    el.textContent = 'Sending…';
-    try {
-      const r = await api(`/api/users/${encodeURIComponent(id)}/welcome`, 'POST', {});
-      toast(r.status === 'sent' ? `Welcome sent to ${r.to}` : `Not sent: ${r.error || r.status}`,
+    modal({
+      title: 'Send the welcome mail',
+      sub: `To ${name} only - their own role, their own department, their own way in.`,
+      body: `<p class="sub-line" style="margin-bottom:12px">If you set the password for ${esc(name)} yourself, type it here and it goes in the mail once. Leave it empty and they get a code to set their own.</p>
+        <label class="field"><span>Password you set for them (optional)</span>
+          <input name="password" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="name@123" />
+        </label>
+        <p class="sub-line" style="margin-top:8px">Nothing is shown back to you after sending - the mail is the only copy.</p>`,
+      submit: 'Send',
+      submitClass: 'accept',
+      async onSubmit(data) {
+        const pw = String(data.password || '').trim();
+        const r = await api(`/api/users/${encodeURIComponent(id)}/welcome`, 'POST', pw ? { password: pw } : {});
+        closeModal();
+        toast(r.status === 'sent'
+          ? (r.mode === 'password' ? `Mail sent to ${r.to} with the password` : `Mail sent to ${r.to} with a set-password code`)
+          : `Not sent: ${r.error || r.status}`,
         r.status === 'sent' ? 'ok' : 'err');
-    } catch (e) {
-      toast(e.message || 'Could not send the welcome', 'err');
-    } finally {
-      el.disabled = false;
-      el.textContent = label;
-    }
+      },
+    });
   },
 
   'mail-logs': async () => {
