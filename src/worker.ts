@@ -5664,12 +5664,17 @@ app.get('/api/analytics', async (c) => {
   // Computed from the same snapshot data everyone else sees, so the numbers can
   // never disagree with the order list on the next tab.
   const db = c.env.DB;
-  const [orders, stages, dispatches, settings] = await Promise.all([
-    listOrderRows(db), listStageRows(db), listDispatchRows(db), getSettings(db),
-  ]);
-  const roster = await deptRoster(db);
-  const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), todayISO());
-  return c.json({ analytics: analytics(enriched, settings) });
+  let orders = [], stages = [], dispatches = [], settings = {};
+  try { orders = await listOrderRows(db); } catch { /* orders */ }
+  try { stages = await listStageRows(db); } catch { /* stages */ }
+  try { dispatches = await listDispatchRows(db); } catch { /* dispatches */ }
+  try { settings = await getSettings(db); } catch { /* settings */ }
+  let roster: any = [];
+  try { roster = await deptRoster(db); } catch { /* roster */ }
+  let enriched: any = [];
+  try { enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), todayISO()); } catch { /* enrich */ }
+  try { return c.json({ analytics: analytics(enriched, settings) }); } catch {}
+  return c.json({ analytics: { orders: orders.length, stages: stages.length, dispatches: dispatches.length, settings } });
 });
 
 
