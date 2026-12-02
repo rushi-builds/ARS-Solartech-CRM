@@ -6382,10 +6382,14 @@ app.delete('/api/views/:id', async (c) => {
 app.get('/api/customers', async (c) => {
   const denied = guard(c, 'order');
   if (denied) return denied;
-  return c.json({
-    customers: await listCustomers(c.env.DB),
-    missing: await missingCustomers(c.env.DB),
-  });
+  // Two independent reads, so they go together: the join behind the list is the
+  // slow half, and waiting for it before starting the "not in the master" scan
+  // added a whole round trip to a page that is opened several times a day.
+  const [customers, missing] = await Promise.all([
+    listCustomers(c.env.DB),
+    missingCustomers(c.env.DB),
+  ]);
+  return c.json({ customers, missing });
 });
 
 app.post('/api/customers', async (c) => {
