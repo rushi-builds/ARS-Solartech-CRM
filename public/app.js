@@ -5696,13 +5696,6 @@ function refreshMailPeopleCount() {
     const row = b.closest('.mail-person');
     if (row) row.classList.toggle('is-off', !b.checked);
   }
-function refreshMailPeopleCount() {
-  for (const block of document.querySelectorAll('.mail-dept')) {
-    const list = Array.from(block.querySelectorAll('[data-mail-person]'));
-    const n = list.filter((b) => b.checked).length;
-    const counter = block.querySelector('.mail-dept-count');
-    if (counter) counter.textContent = `${n}/${list.length}`;
-  }
 }
 
 // Switching a whole department on or off in one click. It only touches the
