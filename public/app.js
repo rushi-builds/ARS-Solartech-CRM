@@ -1938,6 +1938,8 @@ function render() {
 
   paintDocMarks();
   docInlineRestore(draft);
+  // The counters are already correct in the markup; this only makes them arrive.
+  countUpNumbers(viewEl);
 
   if (S.open) openDrawer(S.open, true);
 }
@@ -2398,9 +2400,9 @@ function viewDashboard() {
   const top = stages.reduce((a, b) => (b.count > a.count ? b : a), stages[0] || { count: 0, stage: '-' });
   const peak = Math.max(1, ...stages.map((s) => s.count));
   const heroStats = [
-    ['Open orders', String(k.active)],
-    ['Balance', `${n1(k.balanceMt)} MT`],
-    ['Late stages', String(k.overdue)],
+    ['Open orders', k.active, 0, '', 'hero-open'],
+    ['Balance', k.balanceMt, 1, ' MT', 'hero-balance'],
+    ['Late stages', k.overdue, 0, '', 'hero-late'],
   ];
 
   return `
@@ -2411,7 +2413,7 @@ function viewDashboard() {
       <p class="h-sub">${k.active} live order${k.active === 1 ? '' : 's'} · bottleneck at <strong>${esc(top.stage || '-')}</strong> · ${n1(k.balanceMt)} MT still to dispatch</p>
     </div>
     <div class="h-stats">
-      ${heroStats.map(([l, v]) => `<div class="h-stat"><span>${esc(l)}</span><strong>${esc(v)}</strong></div>`).join('')}
+      ${heroStats.map(([l, v, dec, suffix, key]) => `<div class="h-stat"><span>${esc(l)}</span><strong${countAttrs(v, dec, key, suffix)}>${countLabel(v, dec, suffix)}</strong></div>`).join('')}
     </div>
   </section>
 
@@ -2504,10 +2506,85 @@ function viewDashboard() {
   </div>`;
 }
 
+/* A number that the page can count up to.
+ *
+ * The figure is written into the markup, not into the animation, so a tab that
+ * never runs a frame (background, reduced motion, an old browser) shows the real
+ * number and not a zero. The rise from zero is paint only.
+ *
+ * The attributes go on the element that already holds the figure. Wrapping the
+ * number in a span would pick up the unit styles - ".k-value span" and
+ * ".h-stat span" are small grey labels - and a 32px count would arrive at 12px.
+ */
+function countAttrs(value, dec = 0, key = '', suffix = '') {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '';
+  const decAttr = dec ? ` data-count-dec="${dec}"` : '';
+  const keyAttr = key ? ` data-count-key="${esc(key)}"` : '';
+  const suffixAttr = suffix ? ` data-count-suffix="${esc(suffix)}"` : '';
+  return ` data-count="${num}"${decAttr}${keyAttr}${suffixAttr}`;
+}
+
+function countText(value, dec) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '';
+  return dec ? num.toFixed(dec) : String(Math.round(num));
+}
+
+/* What the element says when it is not moving: the figure, and the unit. */
+function countLabel(value, dec = 0, suffix = '') {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return `${esc(String(value))}${esc(suffix)}`;
+  return `${countText(num, dec)}${esc(suffix)}`;
+}
+
+const COUNTED = new Map();
+
+/* Rise from zero, once, when a card appears - and from the old figure to the new
+   one when a live update changes it. Eased so the last numbers land softly. */
+function countUpNumbers(root) {
+  if (!root || !root.querySelectorAll) return;
+  const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null;
+  for (const el of root.querySelectorAll('[data-count]')) {
+    const to = Number(el.dataset.count);
+    if (!Number.isFinite(to)) continue;
+    const dec = Number(el.dataset.countDec || 0) || 0;
+    const suffix = el.dataset.countSuffix || '';
+    const key = el.dataset.countKey || el.textContent;
+    const shown = COUNTED.has(key) ? COUNTED.get(key) : 0;
+    COUNTED.set(key, to);
+    if (calm || !raf || shown === to) {
+      el.textContent = countText(to, dec) + suffix;
+      continue;
+    }
+    const duration = 620;
+    let start = null;
+    const tick = (now) => {
+      if (!el.isConnected) return;
+      const stamp = typeof now === 'number' ? now : Date.now();
+      if (start === null) start = stamp;
+      const t = Math.min(1, Math.max(0, (stamp - start) / duration));
+      const eased = 1 - (1 - t) ** 3;
+      el.textContent = countText(shown + (to - shown) * eased, dec) + suffix;
+      if (t < 1) raf(tick);
+      else el.textContent = countText(to, dec) + suffix;
+    };
+    el.textContent = countText(shown, dec) + suffix;
+    raf(tick);
+    // A background tab may never paint a frame. The figure is still the figure.
+    setTimeout(() => { if (el.isConnected) el.textContent = countText(to, dec) + suffix; }, duration + 400);
+  }
+}
+
 function kpiTile(label, value, foot, tone, hint) {
+  // Only a real number is counted. A figure that arrives already formatted
+  // ("3.4 MT", "97%", "12 d") is written exactly as it is: re-formatting it
+  // here would quietly change how it reads, and that is not this card's job.
+  const numeric = typeof value === 'number' && Number.isFinite(value);
   return `<div class="card kpi ${tone}">
     <div class="k-top"><span class="k-label">${esc(label)}</span><span class="k-dot"></span></div>
-    <div class="k-value">${value}</div>
+    <div class="k-value"${numeric ? countAttrs(value, 0, label) : ''}>${numeric ? countLabel(value, 0) : esc(String(value))}</div>
     <div class="k-foot">${esc(foot)}</div>
     ${hint ? `<span class="k-tag">${esc(hint)}</span>` : ''}
   </div>`;
