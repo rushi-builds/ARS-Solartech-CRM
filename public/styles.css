@@ -71,7 +71,7 @@ html[data-theme="dark"] {
   --ring: 0 0 0 3px rgba(245, 165, 36, 0.18);
 
   --switch-track: #2a2f3a;
-  --switch-track-checked: #f5a524;
+  --switch-track-checked: #3fbf7f;
 
   --radius: 18px;
   --radius-sm: 12px;
@@ -143,7 +143,7 @@ html[data-theme="light"] {
   --ring: 0 0 0 3px rgba(232, 148, 15, 0.2);
 
   --switch-track: #e7e3dc;
-  --switch-track-checked: #e8940f;
+  --switch-track-checked: #34a86c;
 
   /* Light-theme overrides for components that were hardcoded for dark.
      Without these they look like dark-theme stickers on a light page. */
@@ -1109,11 +1109,115 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-head span:last-child { text-align: right; }
 
 .stage-list { display: grid; gap: 8px; }
+/* ── Settings → Planning, as drawn ─────────────────────────────
+   Section eyebrows, a number with its unit inside the box, the working week as
+   seven chips, and the SOP column on the right. */
+.set-plan { align-items: start; }
+.set-col { display: grid; gap: 14px; min-width: 0; }
+.set-eyebrow {
+  margin: 0; font-size: 9.5px; font-weight: 750; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--text-3);
+}
+.set-eyebrow-gap { margin-top: 16px; }
+.set-h {
+  margin: 4px 0 0; font-family: var(--display); font-size: 17px;
+  font-weight: 750; letter-spacing: -0.01em; color: var(--text);
+}
+.set-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 14px; margin-top: 14px;
+}
+.set-field { display: grid; gap: 5px; min-width: 0; }
+.set-field > span { font-size: 11.5px; font-weight: 600; color: var(--text-2); }
+.set-unitbox {
+  display: flex; align-items: center; gap: 8px; padding: 0 10px 0 11px;
+  border: 1px solid var(--line-2); border-radius: 10px; background: var(--field);
+}
+.set-unitbox:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
+.set-unitbox input {
+  flex: 1 1 auto; min-width: 0; border: 0; background: none; padding: 9px 0;
+  font-size: 13px; font-weight: 600; color: var(--text);
+}
+.set-unitbox input:focus { outline: none; }
+.set-unitbox i { flex: none; font-style: normal; font-size: 11px; color: var(--text-3); }
+/* Capacity is the number the whole plan leans on, so it is tinted. */
+.set-field.focus .set-unitbox { background: var(--accent-soft); border-color: var(--accent-line); }
+.set-field.focus .set-unitbox i { color: var(--accent-text); font-weight: 650; }
+.set-note {
+  grid-column: 1 / -1; margin: 2px 0 0; padding: 10px 12px; border-radius: 10px;
+  background: var(--surface-3); font-size: 11.5px; line-height: 1.45; color: var(--text-2);
+}
+.set-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.set-card-tags { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.set-pill {
+  padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 650;
+  background: var(--ok-soft); border: 1px solid var(--ok-line); color: var(--ok-ink);
+}
+.set-hint { font-size: 11.5px; color: var(--text-3); }
+.set-days { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.set-day {
+  position: relative; display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 15px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--line-2); background: var(--panel);
+  font-size: 12.5px; font-weight: 650; color: var(--text-3);
+  transition: background .15s, border-color .15s, color .15s;
+}
+.set-day input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; inset: 0; cursor: pointer; }
+.set-day i { display: none; font-style: normal; font-size: 11px; }
+.set-day.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.set-day.on i { display: inline; }
+.set-day:has(input:focus-visible) { box-shadow: 0 0 0 3px var(--accent-soft); }
+/* Delivery: three boxes in one row, the note on the left of the save. */
+.del-grid {
+  display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 0.62fr);
+  gap: 12px; align-items: end;
+}
+.del-box {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 12px; border-radius: 11px; border: 1px solid var(--line);
+  background: var(--surface-2); cursor: pointer; min-height: 58px;
+}
+.del-box-txt { display: grid; gap: 2px; min-width: 0; }
+.del-box-txt b { font-size: 12.5px; color: var(--text); }
+.del-box-txt small { font-size: 11px; color: var(--text-3); }
+.del-grid .set-unitbox { background: var(--field); }
+.del-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.del-foot .sub-line { margin: 0; }
+.chan-tag {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 600; color: var(--text-2);
+  border: 1px solid var(--line-2); background: var(--surface-2);
+}
+@media (max-width: 1020px) {
+  .del-grid { grid-template-columns: minmax(0, 1fr); }
+  .set-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.set-savebar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 16px; padding: 12px 16px; border-radius: 14px;
+  border: 1px solid var(--line); background: var(--surface-2);
+}
 .sop-list { min-width: 0; }
 .sop-list .stage-row {
   grid-template-columns: 34px minmax(0, 1fr); column-gap: 10px; min-width: 0;
 }
 .sop-list .stage-row > div:last-child { min-width: 0; }
+/* Production is the long pole: the row that eats the calendar is the one the
+   eye should land on. */
+.sop-list .stage-row.on {
+  background: var(--warn-soft); border: 1px solid var(--warn-line);
+  border-radius: 10px; padding: 8px 10px; margin: 0 -10px;
+}
+.sop-base {
+  display: flex; align-items: center; gap: 8px; margin: 14px 0 0;
+  padding: 7px 11px; border-radius: 999px; width: fit-content;
+  background: var(--text); color: var(--panel); font-size: 11.5px; font-weight: 600;
+}
+.sop-base svg { width: 13px; height: 13px; }
 .stage-row {
   padding: 11px 14px; border: 1px solid var(--line); border-radius: 16px;
   background: var(--surface); transition: border-color .16s, background .16s;
@@ -2697,7 +2801,7 @@ kbd {
 /* The checkbox is the state, the span is the drawing. Same rule as the other
    switches, so a row that is off looks off at a glance. */
 .mail-person input { position: absolute; opacity: 0; pointer-events: none; }
-.mail-person input:checked + .switch-track { background: var(--accent); }
+.mail-person input:checked + .switch-track { background: var(--switch-track-checked); }
 .mail-person input:checked + .switch-track .switch-dot { transform: translateX(14px); }
 .mail-person.is-off .mail-person-name { color: var(--text-3); }
 .mail-person.is-off .mail-person-role { opacity: .5; }
@@ -2777,7 +2881,7 @@ kbd {
 .switch.small .switch-track { width: 36px; height: 21px; }
 .switch.small .switch-dot { width: 15px; height: 15px; }
 .switch.small input:checked + .switch-track .switch-dot { transform: translateX(15px); }
-.switch input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+.switch input:focus-visible + .switch-track { outline: 2px solid var(--ok-line); outline-offset: 2px; }
 
 /* ── settings tabs ────────────────────────────────────────────────
    Settings is the one screen a person opens to change one number and
@@ -3460,6 +3564,10 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 .imp-scan-stage .imp-chips-head { max-width: 420px; }
 .imp-chips-review { margin: 2px 0 12px; }
 .imp-btn-ring { width: 12px; height: 12px; border-width: 2px; margin-right: 7px; vertical-align: -2px; }
+.imp-btn-count {
+  font-style: normal; margin-left: 8px; padding: 2px 7px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 750; background: rgba(0, 0, 0, .08);
+}
 .btn[disabled] .imp-btn-ring { opacity: .8; }
 .imp-scroll { max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
 /* Inside the import dialog the review shares the screen with the questions, so
@@ -3514,15 +3622,8 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 /* The part that asks. It only appears when the file left something out, and
    every field in it may stay empty: an order with no due date is still an
    order, and nobody should be blocked at 9pm by a date they do not have. */
-.imp-ask {
-  margin-top: 10px; padding: 10px 12px; border-radius: 13px;
-  border: 1px solid var(--warn-line); background: var(--warn-soft);
-}
-.imp-ask-head { display: grid; gap: 2px; margin-bottom: 8px; }
-.imp-ask-head b { font-size: 12.5px; color: var(--warn-ink); }
-.imp-ask-head span { font-size: 11.5px; color: var(--text-2); line-height: 1.45; }
-.imp-ask-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 10px; }
-@media (max-width: 620px) { .imp-ask-grid { grid-template-columns: minmax(0, 1fr); } }
+.imp-ask { margin-top: 12px; }
+.imp-ask-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .imp-ask-field { display: grid; gap: 4px; min-width: 0; }
 .imp-ask-field > span { font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); }
 .imp-ask-field input {
@@ -3722,76 +3823,57 @@ html[data-theme="light"] .imp-modal .form-actions .btn.accept:hover { background
 .imp-scan-stage .imp-scan-top { justify-content: center; max-width: 100%; }
 .imp-scan-stage .imp-chips { justify-content: center; margin: 2px 0 0; }
 .imp-scan-stage .imp-bar { width: 100%; }
-/* Questions on the left, what the file gave on the right. Two columns is the
-   difference between a card that fits a laptop screen and one that needs a
-   scrollbar; on a phone they stack again. */
-.imp-review-cols {
-  display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
-  gap: 12px; align-items: start; margin-top: 10px;
-}
-.imp-review-cols.single { grid-template-columns: minmax(0, 1fr); }
-.imp-col { min-width: 0; display: grid; gap: 10px; }
-.imp-col .imp-ask { margin-top: 0; }
-.imp-col .imp-detected { margin: 0; }
-@media (max-width: 700px) {
-  .imp-review-cols { grid-template-columns: minmax(0, 1fr); }
-}
-.imp-review-top {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-}
-.imp-review-pill {
-  display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
-  border-radius: 999px; font-size: 11.5px; color: var(--warn-ink);
+/* The review, as drawn: one strip with the score and Skip all, an amber panel of
+   questions and a green panel of what the file gave. Stacked, not two columns -
+   this card is short enough that it never needs a scrollbar. */
+.imp-review-head {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-top: 4px; padding: 8px 12px; border-radius: 11px;
   border: 1px solid var(--warn-line); background: var(--warn-soft);
 }
-.imp-review-pill b { font-size: 12.5px; }
+.imp-review-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn-ink); }
+.imp-review-head b { font-size: 12.5px; font-weight: 750; color: var(--text); }
+.imp-review-sub { font-size: 12.5px; color: var(--text-2); }
 .imp-skipall {
-  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
-  padding: 5px 12px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
-  background: var(--surface); border: 1px solid var(--line-2); color: var(--text-2);
+  margin-left: auto; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  padding: 4px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 650;
+  background: var(--panel); border: 1px solid var(--warn-line); color: var(--warn-ink);
   transition: background .15s, border-color .15s, color .15s;
 }
-.imp-skipall:hover { background: var(--warn-soft); border-color: var(--warn-line); color: var(--warn-ink); }
-.imp-detected {
-  border: 1px solid var(--ok-line); background: var(--ok-soft);
-  border-radius: 12px; padding: 9px 12px; display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 18px;
+.imp-skipall:hover { background: var(--warn-soft); border-color: var(--warn-ink); }
+.imp-panel { margin-top: 12px; padding: 11px 12px; border-radius: 12px; border: 1px solid; }
+.imp-panel.warn { border-color: var(--warn-line); background: var(--warn-soft); }
+.imp-panel.ok { border-color: var(--ok-line); background: var(--ok-soft); }
+.imp-panel-cap {
+  margin: 0 0 9px; font-size: 9.5px; font-weight: 750; letter-spacing: .1em; text-transform: uppercase;
 }
-.imp-detected-cap { grid-column: 1 / -1; }
-.imp-detected-cap {
-  font-size: 9.5px; font-weight: 750; letter-spacing: .12em;
-  text-transform: uppercase; color: var(--ok-ink);
+.imp-panel.warn .imp-panel-cap { color: var(--warn-ink); }
+.imp-panel.ok .imp-panel-cap { color: var(--ok-ink); }
+.imp-auto { display: grid; gap: 6px; }
+.imp-auto-row {
+  display: grid; grid-template-columns: minmax(66px, 92px) minmax(0, 1fr);
+  gap: 8px; font-size: 12px; min-width: 0;
 }
-.imp-det-row {
-  display: grid; grid-template-columns: minmax(58px, 84px) minmax(0, 1fr);
-  gap: 8px; font-size: 11.5px; min-width: 0;
-}
-.imp-det-row span { color: var(--text-3); }
-.imp-det-row b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.imp-auto-row span { color: var(--text-3); }
+.imp-auto-row b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
 .imp-miss-row {
-  display: grid; grid-template-columns: 82px minmax(0, 1fr) 18px; align-items: center;
-  gap: 8px; padding: 6px 8px; border-radius: 10px;
-  border: 1px solid var(--warn-line); background: var(--surface);
+  display: grid; gap: 5px; padding: 9px 10px; border-radius: 11px;
+  border: 1px solid var(--warn-line); background: var(--panel);
 }
-/* The two questions that carry more than one box take the whole row. */
-.imp-miss-row.wide { grid-column: 1 / -1; }
-.imp-miss-label {
-  font-size: 9.5px; line-height: 1.25; letter-spacing: .04em; text-transform: uppercase;
-  color: var(--text-3); min-width: 0; overflow-wrap: anywhere;
-}
-.imp-miss-label .imp-sug { display: block; font-style: normal; font-size: 9px; letter-spacing: 0; text-transform: none; color: var(--ok-ink); }
-.imp-miss-body { min-width: 0; }
+.imp-miss-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.imp-miss-head > span { font-size: 12px; font-weight: 650; color: var(--text); min-width: 0; }
+.imp-miss-head .imp-sug { font-style: normal; font-weight: 500; font-size: 10.5px; color: var(--ok-ink); }
 .imp-miss-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .imp-miss-head > span {
   font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase;
   color: var(--text-3); min-width: 0;
 }
 .imp-skip {
-  display: grid; place-items: center; width: 18px; height: 18px; padding: 0;
-  background: none; border: 0; cursor: pointer; border-radius: 6px;
-  font-size: 14px; line-height: 1; color: var(--text-3);
+  flex: none; padding: 2px 9px; border-radius: 999px; cursor: pointer;
+  background: var(--panel); border: 1px solid var(--line-2);
+  font-size: 10.5px; font-weight: 650; color: var(--text-2);
 }
-.imp-skip:hover { background: var(--warn-soft); color: var(--warn-ink); }
+.imp-skip:hover { border-color: var(--warn-line); color: var(--warn-ink); }
 .imp-miss-row input, .imp-miss-row select {
   width: 100%; min-width: 0; height: 32px; padding: 5px 9px; border-radius: 8px; font-size: 12px;
   color: var(--text); background: var(--field); border: 1px solid var(--line-2);

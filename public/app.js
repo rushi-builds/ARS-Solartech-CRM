@@ -6704,12 +6704,13 @@ function sopCard(draft) {
       <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('gear')}</span><div><p class="h-eyebrow">Reference</p><h3>The SOP</h3></div></div></div>
       <div class="stage-list sop-list">
         <div class="stage-row"><div class="stage-no">1</div><div><div class="stage-name">Design &amp; BOM</div><div class="stage-meta">${s.dur.des} working days after confirmation</div></div></div>
-        <div class="stage-row"><div class="stage-no">2</div><div><div class="stage-name">Drawing approval + procurement</div><div class="stage-meta">parallel · approval ${s.dur.apr}d, materials ${s.dur.pro}d</div></div></div>
-        <div class="stage-row"><div class="stage-no">3</div><div><div class="stage-name">Production</div><div class="stage-meta">starts next working day · ${n1(s.cap)} MT/day</div></div></div>
+        <div class="stage-row"><div class="stage-no">2</div><div><div class="stage-name">Drawing approval + procurement</div><div class="stage-meta">parallel - approval ${s.dur.apr}d, materials ${s.dur.pro}d</div></div></div>
+        <div class="stage-row on"><div class="stage-no">3</div><div><div class="stage-name">Production</div><div class="stage-meta">starts next working day - ${n1(s.cap)} MT/day</div></div></div>
         <div class="stage-row"><div class="stage-no">4</div><div><div class="stage-name">QC inspection</div><div class="stage-meta">${s.dur.qc} working day</div></div></div>
         <div class="stage-row"><div class="stage-no">5</div><div><div class="stage-name">Packing &amp; dispatch</div><div class="stage-meta">${s.dur.dsp} working day</div></div></div>
       </div>
-      <p class="sub-line" style="margin-top:14px">Forecast dispatch = latest of approval/material + production days + QC + dispatch. Buffer compares it with the customer due date.</p>
+      <p class="sop-base"><span>${icon('clock')}</span>Base lead time: ${s.dur.des + Math.max(s.dur.apr, s.dur.pro) + s.dur.qc + s.dur.dsp} working days + Production</p>
+      <p class="sub-line" style="margin-top:12px">Forecast dispatch = latest of approval/material + production days + QC + dispatch. Buffer compares it with the customer due date.</p>
     </div>`;
 }
 
@@ -7498,41 +7499,57 @@ function viewSettings() {
   </div>
 
   ${panel('planning', `
-  <div class="split">
-    <div style="display:grid;gap:14px">
-      <div class="card">
-        <div class="form-grid">
-          ${numField('Design & BOM', 'dur_des', s.dur.des, canEdit)}
-          ${numField('Drawing approval', 'dur_apr', s.dur.apr, canEdit)}
-          ${numField('Material procurement', 'dur_pro', s.dur.pro, canEdit)}
-          ${numField('QC inspection', 'dur_qc', s.dur.qc, canEdit)}
-          ${numField('Packing & dispatch', 'dur_dsp', s.dur.dsp, canEdit)}
-          ${numField('Plant capacity (MT / working day)', 'cap', s.cap, canEdit, 0.1)}
-          ${numField('Tight buffer alert (days)', 'tight', s.tight, canEdit)}
+  <div class="split set-plan">
+    <div class="set-col">
+      <div class="card set-card">
+        <p class="set-eyebrow">Stage rules</p>
+        <h3 class="set-h">Lead Times &amp; Plant Capacity</h3>
+        <div class="set-grid">
+          ${unitField('Design &amp; BOM', 'dur_des', s.dur.des, 'days', canEdit)}
+          ${unitField('Drawing approval', 'dur_apr', s.dur.apr, 'days', canEdit)}
+          ${unitField('Material procurement', 'dur_pro', s.dur.pro, 'days', canEdit)}
+          ${unitField('QC inspection', 'dur_qc', s.dur.qc, 'day', canEdit)}
+          ${unitField('Packing &amp; dispatch', 'dur_dsp', s.dur.dsp, 'day', canEdit)}
+          ${unitField('Plant capacity (MT / working day)', 'cap', s.cap, 'MT / day', canEdit, 0.1, true)}
+          ${unitField('Tight buffer alert (days)', 'tight', s.tight, 'days', canEdit)}
+          <p class="set-note">Production days are calculated as ROUNDUP(MT ÷ capacity) unless an order overrides them.</p>
         </div>
-        <p class="sub-line" style="margin-top:12px">Production days are calculated as ROUNDUP(MT ÷ capacity) unless an order overrides them.</p>
       </div>
 
-      <div class="card">
-        <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('chart')}</span><div><p class="h-eyebrow">Calendar</p><h3>Working days</h3></div></div><span class="hint">excluded from every calculation</span></div>
-        <div class="check-row">
-          ${DAYS.map((d, i) => `<label class="check"><input type="checkbox" data-off="${i}" ${s.off.includes(i) ? 'checked' : ''} ${canEdit ? '' : 'disabled'} /> ${d}</label>`).join('')}
+      <div class="card set-card">
+        <div class="set-card-top">
+          <div>
+            <p class="set-eyebrow">Calendar / Working days</p>
+            <h3 class="set-h">Working Days</h3>
+          </div>
+          <div class="set-card-tags">
+            <span class="set-pill" data-workweek>${DAYS.length - s.off.length} working days / week</span>
+            <span class="set-hint">Unchecked days are treated as weekly off</span>
+          </div>
         </div>
-        <div class="section-title" style="margin:20px 0 10px">Holidays</div>
+        <div class="set-days">
+          ${DAYS.map((d, i) => `<label class="set-day${s.off.includes(i) ? '' : ' on'}">
+            <input type="checkbox" data-off="${i}" ${s.off.includes(i) ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
+            <i aria-hidden="true">&#10003;</i><span>${d}</span></label>`).join('')}
+        </div>
+        <p class="set-eyebrow set-eyebrow-gap">Holidays</p>
         <div class="inline">
           <input type="date" id="holidayDate" ${canEdit ? '' : 'disabled'} />
-          <button class="btn small" data-act="add-holiday" ${canEdit ? '' : 'disabled'}>Add holiday</button>
+          <button class="btn small ghost" data-act="add-holiday" ${canEdit ? '' : 'disabled'}>+ Add holiday</button>
         </div>
-        <div class="holiday-tags" id="holidayTags" style="margin-top:12px">
+        <div class="holiday-tags" id="holidayTags" style="margin-top:10px">
           ${s.holidays.length ? s.holidays.map((h) => `<span class="tag">${fmt(h)}<button data-act="del-holiday" data-date="${esc(h)}">×</button></span>`).join('') : '<span class="sub-line">No holidays added.</span>'}
         </div>
       </div>
-      ${canEdit ? `<div class="form-actions" style="justify-content:flex-start">
-        <button class="btn primary" data-act="save-settings">Save planning settings</button>
-      </div>` : `<p class="sub-line">Only an admin can change settings.</p>`}
     </div>
 
-        <div data-sop-ref>${sopCard()}</div>
+    <div data-sop-ref>${sopCard()}</div>
+  </div>
+
+  <div class="set-savebar">
+    <button class="btn ghost" data-act="reset-planning" ${canEdit ? '' : 'disabled'}>Reset defaults</button>
+    ${canEdit ? '<button class="btn primary" data-act="save-settings">Save planning settings</button>'
+      : '<span class="sub-line">Only an admin can change settings.</span>'}
   </div>
   `)}
 
@@ -7572,39 +7589,68 @@ function viewSettings() {
       <div class="inline">
         <span class="badge ${channels.email || channels.whatsapp || channels.webhook ? 'green' : 'grey'}">${channels.email || channels.whatsapp || channels.webhook ? 'Channel ready' : 'In-app only'}</span>
         ${canEdit ? '<button class="btn ghost small" data-act="test-alert">Send test alert</button>' : ''}
-        ${canEdit && (outbox || []).some((n) => n.status === 'failed') ? '<button class="btn ghost small" data-act="retry-alerts">Retry failed</button>' : ''}
-        ${canEdit ? '<button class="btn ghost small" data-act="run-sweep">Run daily sweep now</button>' : ''}
-        ${canEdit ? '<button class="btn ghost small" data-act="run-escalations">Run escalation now</button>' : ''}
+        ${canEdit ? '<button class="btn ghost small" data-act="run-sweep">Run daily sweep</button>' : ''}
+        ${canEdit ? '<button class="btn ghost small" data-act="run-escalations">Run escalation</button>' : ''}
       </div>
     </div>
-    <div class="form-grid">
-      <label class="check"><input type="checkbox" data-notify="whatsapp" ${nfy.whatsapp ? 'checked' : ''} ${canEdit ? '' : 'disabled'} /> WhatsApp to the account mobile</label>
-      <label class="field"><span>Automation webhook (optional)</span>
-        <input type="url" data-notify="webhook" value="${esc(nfy.webhook || '')}" placeholder="https://…" ${canEdit ? '' : 'disabled'} />
+    <div class="del-grid">
+      <label class="del-box">
+        <span class="del-box-txt"><b>WhatsApp to account mobile</b><small>Send alerts to your phone</small></span>
+        <span class="switch"><input type="checkbox" data-notify="whatsapp" ${nfy.whatsapp ? 'checked' : ''} ${canEdit ? '' : 'disabled'} /><span class="switch-track"><span class="switch-dot"></span></span></span>
       </label>
-      <label class="field"><span>Escalate after (days late)</span>
-        <input type="number" min="1" max="60" step="1" data-notify="escalate" value="${esc(nfy.escalate || 2)}" ${canEdit ? '' : 'disabled'} />
+      <label class="field"><span>Automation webhook (optional)</span>
+        <input type="url" data-notify="webhook" value="${esc(nfy.webhook || '')}" placeholder="https://api.yourdomain.com/webhook..." ${canEdit ? '' : 'disabled'} />
+      </label>
+      <label class="field"><span>Escalate after</span>
+        <span class="set-unitbox"><input type="number" min="1" max="60" step="1" data-notify="escalate" value="${esc(nfy.escalate || 2)}" ${canEdit ? '' : 'disabled'} /><i>days late</i></span>
       </label>
     </div>
-    ${canEdit ? '<div class="form-actions" style="justify-content:flex-start"><button class="btn primary" data-act="save-alerts">Save alert settings</button></div>' : ''}
-    <p class="sub-line" style="margin:0 18px 14px">The bell always works. Email is configured above; WhatsApp needs WHATSAPP_TOKEN and WHATSAPP_PHONE_ID on the Worker; the webhook receives JSON <span class="mono">{to, title, text}</span> for any SMS/WhatsApp gateway. Missing keys are recorded as a failed send, never a lost alert.</p>
+    <div class="del-foot">
+      <p class="sub-line">Missing API keys are logged as failed sends. The notification bell always works.</p>
+      ${canEdit ? '<button class="btn primary" data-act="save-alerts">Save alert settings</button>' : ''}
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="card-head">
+      <div class="lead">
+        <span class="head-ico grey">${icon('clock')}</span>
+        <div><p class="h-eyebrow">Logs</p><h3>Recent Alert Logs</h3></div>
+      </div>
+      <div class="inline">
+        <span class="badge grey">All channels · ${outbox.length} sent</span>
+        ${canEdit && (outbox || []).some((n) => n.status === 'failed') ? '<button class="btn ghost small" data-act="retry-alerts">Retry failed</button>' : ''}
+      </div>
+    </div>
     <div class="table-wrap">
       <table>
         <thead><tr><th>When</th><th>Channel</th><th>To</th><th>Alert</th><th>Status</th></tr></thead>
         <tbody>
           ${outbox.length ? outbox.slice(0, 12).map((n) => `<tr>
             <td class="mono">${esc(String(n.at).slice(0, 16).replace('T', ' '))}</td>
-            <td>${esc(n.channel)}</td>
+            <td><span class="chan-tag">${esc(n.channel)}</span></td>
             <td>${esc(n.target || '-')}</td>
             <td>${esc(n.title || '')}<small class="sub-line">${esc(n.body || '')}</small></td>
             <td><span class="badge ${n.status === 'sent' ? 'green' : n.status === 'failed' ? 'red' : 'grey'}" title="${esc(n.error || '')}">${esc(n.status)}</span></td>
-          </tr>`).join('') : '<tr><td colspan="5"><div class="empty">No outbox entries yet. Assign a stage or run an escalation.</div></td></tr>'}
+          </tr>`).join('') : '<tr><td colspan="5"><div class="empty">No alerts sent yet. Assign a stage or run an escalation.</div></td></tr>'}
         </tbody>
       </table>
     </div>
   </div>
   `)}
   `;
+}
+
+/* A number and its unit in one box: the unit is part of the question ("days",
+ * "MT / day"), and reading it inside the field is faster than a column header. */
+function unitField(label, name, value, unit, enabled, step, highlight) {
+  return `<label class="set-field${highlight ? ' focus' : ''}">
+    <span>${label}</span>
+    <span class="set-unitbox">
+      <input type="number" step="${step || 1}" min="0" data-set="${name}" value="${esc(value)}" ${enabled ? '' : 'disabled'} />
+      <i>${esc(unit)}</i>
+    </span>
+  </label>`;
 }
 
 function numField(label, name, value, enabled, step) {
@@ -9922,9 +9968,6 @@ function orderImportBoxHtml(id) {
           <div class="imp-chips" id="${id}Chips"></div>
           <span class="imp-bar"><i id="${id}Bar"></i></span>
           <p class="imp-step" id="${id}Step"></p>
-          <button type="button" class="btn light imp-next" id="${id}Next" hidden>
-            <span>Next</span><i id="${id}NextIn">5s</i>
-          </button>
         </div>
         <div class="imp-done" id="${id}Done" hidden></div>
       </div>
@@ -10054,8 +10097,6 @@ async function readIntoBox(id, file, build, opts = {}) {
       // It stays put, with a light Next that counts its own five seconds.
       done.hidden = true;
       if (scan) scan.hidden = false;
-      const nextBtn = $('#' + id + 'Next');
-      if (nextBtn) nextBtn.hidden = false;
       if (step) step.textContent = `All ${built.match ? built.match.total : 11} fields checked`;
     } else {
       done.hidden = false;
@@ -10404,19 +10445,18 @@ function askFieldsHtml(suggest, which, mode) {
     } else {
       body = askInputHtml(param.ask[0], param.type, value, param.hint);
     }
-    // One line per question: the label, its box, and a quiet x. Two of these
-    // side by side is what keeps five questions inside one screen.
-    const wide = param.type === 'capacity' || param.type === 'plan';
-    return `<div class="imp-miss-row${wide ? ' wide' : ''}" data-param="${param.key}">
-      <span class="imp-miss-label">${esc(param.label)}${value ? ' <i class="imp-sug">file</i>' : ''}</span>
-      <div class="imp-miss-body">${body}</div>
-      <button type="button" class="imp-skip" data-imp-skip title="Skip ${esc(param.label)}" aria-label="Skip ${esc(param.label)}">&times;</button>
+    return `<div class="imp-miss-row" data-param="${param.key}">
+      <div class="imp-miss-head">
+        <span>${esc(param.label)}${value ? ' <i class="imp-sug">from the file</i>' : ''}</span>
+        <button type="button" class="imp-skip" data-imp-skip>Skip</button>
+      </div>
+      ${body}
     </div>`;
   }).join('');
-  return `<div class="imp-ask">
-    <div class="imp-ask-head">
-      <b>${mode === 'manual' ? 'Order details' : `Missing details (${params.length})`}</b>
-    </div>
+  return `<div class="imp-panel warn">
+    <p class="imp-panel-cap">${mode === 'manual'
+      ? 'Order details - fill or skip'
+      : `Missing parameters (${params.length}) - fill or skip`}</p>
     <div class="imp-ask-grid">${rows}</div>
   </div>`;
 }
@@ -10568,9 +10608,12 @@ function detectedListHtml(row) {
   const rows = IMPORT_PARAMS.map((param) => {
     const value = paramValue(row, param);
     if (!value) return '';
-    return `<div class="imp-det-row"><span>${esc(param.label)}</span><b>${esc(value)}</b></div>`;
-  }).join('');
-  return `<div class="imp-detected"><div class="imp-detected-cap">Detected</div>${rows}</div>`;
+    return `<div class="imp-auto-row"><span>${esc(param.label)}:</span><b>${esc(value)}</b></div>`;
+  }).filter(Boolean);
+  return `<div class="imp-panel ok">
+    <p class="imp-panel-cap">Auto-detected from document (${rows.length})</p>
+    <div class="imp-auto">${rows.join('')}</div>
+  </div>`;
 }
 
 function previewHtml({ parsed, rows, mapped, fields, note, problems, detected = false, table = true, chips = true }) {
@@ -10583,11 +10626,16 @@ function previewHtml({ parsed, rows, mapped, fields, note, problems, detected = 
       <thead><tr>${fields.map(([, label]) => `<th>${esc(label)}</th>`).join('')}</tr></thead>
       <tbody>${show.map((r) => `<tr>${fields.map(([key]) => `<td>${esc(fmtCell(r[key]))}</td>`).join('')}</tr>`).join('')}</tbody>
     </table></div>`;
-  return `
-    <div class="imp-head">
-      <b>${rows.length} order${rows.length === 1 ? '' : 's'} ready</b>
+  // A single order is described by the green panel below it; the count line is
+  // for a sheet with many rows, where "how many" is the first thing to know.
+  const headHtml = rows.length > 1
+    ? `<div class="imp-head">
+      <b>${rows.length} orders ready</b>
       <span>${esc(parsed.kind)}${rows.length > show.length ? ` · first ${show.length} shown` : ''}</span>
-    </div>
+    </div>`
+    : '';
+  return `
+    ${headHtml}
     ${chips ? `<div class="imp-chips">${head}</div>` : ''}
     ${detected && rows.length === 1 ? detectedListHtml(rows[0]) : rows.length && table ? tableHtml : rows.length ? '' : '<p class="imp-bad">No row had a customer name in it.</p>'}
     ${note ? `<p class="sub-line">${esc(note)}</p>` : ''}
@@ -10646,11 +10694,22 @@ function importModal() {
     closeX: true,
     body,
     submit: 'Import orders',
-    submitClass: 'accept',
+    submitClass: 'primary',
     wide: true,
     className: 'imp-modal',
     footNote: `${icon('shield')}<span>Your file is encrypted, safe, and private to your team.</span>`,
     async onSubmit(data) {
+      // While the scan card is holding, the green button in the footer is that
+      // card's Next: it moves the dialog on, it does not import anything.
+      if (phase === 'hold') {
+        showReview();
+        // Enter on a field reaches this path, and the dialog's submit wrapper
+        // puts the button's old label back once we return. Undo that.
+        setTimeout(() => {
+          if (phase === 'ready' && submitBtn) submitBtn.textContent = 'Save & continue';
+        }, 0);
+        return;
+      }
       const text = String(data.csv || '').trim();
       const form = $('#modalForm');
       // Only the rows still on screen count: Skip removes a question, not a value.
@@ -10807,15 +10866,16 @@ function importModal() {
   wireSkip();
   if (done) done.addEventListener('input', updateSkipAll);
 
-  const nextBtn = $('#ordImpNext');
-  const nextIn = $('#ordImpNextIn');
   let nextTimer = null;
+  // idle -> scanning -> hold (the scan card is showing, the footer says Next)
+  // -> ready (the review is up and the footer saves).
+  let phase = 'idle';
 
   const clearNext = () => {
     if (nextTimer) clearInterval(nextTimer);
     nextTimer = null;
-    if (nextBtn) nextBtn.hidden = true;
   };
+  const countBadge = () => (submitBtn ? submitBtn.querySelector('.imp-btn-count') : null);
 
   /* Three states, and the footer button never lies about which one it is in. */
   const scanNote = (state) => {
@@ -10825,13 +10885,14 @@ function importModal() {
         ? 'Adds new orders only - existing ones stay untouched'
         : 'Analyzing file for required parameters';
     }
+    phase = state;
     if (!submitBtn) return;
-    submitBtn.disabled = state !== 'ready';
+    submitBtn.disabled = state === 'scanning';
+    submitBtn.classList.remove('accept');
     if (state === 'scanning') {
       submitBtn.innerHTML = '<span class="imp-ring imp-btnRing" aria-hidden="true"></span>Scanning document...';
-    } else if (state === 'hold') {
-      submitBtn.textContent = 'Next to review';
-    } else {
+    } else if (state !== 'hold') {
+      // 'hold' is painted by armNext, which owns the count on the button.
       submitBtn.textContent = 'Import orders';
     }
   };
@@ -10850,23 +10911,34 @@ function importModal() {
   };
 
   /* The walk costs about a second and a half, so the person can move on at once.
-   * If they would rather read the eleven points, the card takes them to the
-   * review by itself after five seconds, with the seconds on the button. */
+   * If they would rather read the eleven points, the button takes them to the
+   * review by itself after five seconds - the seconds sit on the button. */
   const armNext = (seconds = 5) => {
-    if (!nextBtn) return;
-    nextBtn.hidden = false;
-    nextBtn.disabled = false;
+    if (!submitBtn) return;
+    phase = 'hold';
     let left = seconds;
-    if (nextIn) nextIn.textContent = `${left}s`;
+    submitBtn.disabled = false;
+    submitBtn.classList.add('accept');
+    submitBtn.innerHTML = `Next <i class="imp-btn-count" aria-hidden="true">${left}s</i>`;
     if (nextTimer) clearInterval(nextTimer);
     nextTimer = setInterval(() => {
       left -= 1;
-      if (nextIn) nextIn.textContent = left > 0 ? `${left}s` : 'next';
+      const badge = countBadge();
+      if (badge) badge.textContent = left > 0 ? `${left}s` : 'now';
       if (left <= 0) showReview();
     }, 1000);
   };
 
-  if (nextBtn) nextBtn.addEventListener('click', showReview);
+  // The footer's Next is a submit button, so its click is taken here, before the
+  // form posts anything. The form's own handler would put this button's old
+  // label back after we had moved the dialog on.
+  if (submitBtn) {
+    submitBtn.addEventListener('click', (ev) => {
+      if (phase !== 'hold') return;
+      ev.preventDefault();
+      showReview();
+    }, true);
+  }
 
   wireImportBox('ordImp', async (file) => {
     importFile = file; // store for archiving on submit
@@ -10914,7 +10986,7 @@ function importModal() {
               total: score.total,
               checks: score.checks,
             },
-            html: reviewHeadHtml(score, asks.length) + reviewColumnsHtml(askFieldsHtml(doc.guess, asks, 'table'), previewHtml({
+            html: reviewHeadHtml(score, asks.length) + askFieldsHtml(doc.guess, asks, 'table') + previewHtml({
               parsed,
               rows: [doc.order],
               mapped: Object.fromEntries(rawFilled.map((key) => [key, true])),
@@ -10924,7 +10996,7 @@ function importModal() {
               chips: false,
               note: [`From ${file.name}`, lines, doc.ref ? `OC ${doc.ref}` : ''].filter(Boolean).join(' · '),
               problems: [],
-            })),
+            }),
           };
         }
         // Nothing at all came out of it: ask for the lot, with Skip allowed.
@@ -10961,7 +11033,7 @@ function importModal() {
           total: score.total,
           checks: score.checks,
         },
-        html: reviewHeadHtml(score, missing.length) + reviewColumnsHtml(askFieldsHtml(guess, missing, 'table'), previewHtml({
+        html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + previewHtml({
           parsed,
           rows,
           mapped: header.idx,
@@ -10971,7 +11043,7 @@ function importModal() {
           chips: false,
           note: `From ${file.name}`,
           problems,
-        })),
+        }),
       };
     }, { holdScan: true });
     if (built) {
@@ -10981,7 +11053,7 @@ function importModal() {
         reupload.type = 'button';
         reupload.id = 'impReupload';
         reupload.className = 'btn ghost small imp-reupload';
-        reupload.textContent = 'Re-upload file';
+        reupload.innerHTML = '&#8592; Re-upload file';
         reupload.addEventListener('click', resetToScan);
         actions.insertBefore(reupload, actions.firstChild);
       }
@@ -11049,22 +11121,13 @@ function importModal() {
 
 /* The badge above step two. The ring said the same number a moment ago; keeping
  * one function for both means they cannot drift apart. */
-/* The review's two columns: the questions on the left, what the file gave on
- * the right. Side by side is what keeps five questions and their answers inside
- * one screen - stacked, this card needed a scrollbar on a laptop. */
-function reviewColumnsHtml(askHtml, previewHtmlStr) {
-  const left = askHtml ? `<div class="imp-col">${askHtml}</div>` : '';
-  const right = previewHtmlStr ? `<div class="imp-col">${previewHtmlStr}</div>` : '';
-  if (!left && !right) return '';
-  return `<div class="imp-review-cols${left && right ? '' : ' single'}">${left}${right}</div>`;
-}
-
 function reviewHeadHtml(score, missingCount) {
-  // One line, and the same two facts the scan ended on. The eleven points are
-  // the scan card's job; the review has questions to fit on one screen, so what
-  // is left here is the score and the button that clears the questions.
-  return `<div class="imp-review-top">
-    <span class="imp-review-pill"><b>${score.percent}%</b> &middot; ${score.found.length} of ${score.total} fields found</span>
+  // The strip at the top of the review: a dot, the score, the count, and the one
+  // action that clears every question at once.
+  return `<div class="imp-review-head">
+    <span class="imp-review-dot" aria-hidden="true"></span>
+    <b>${score.percent}% Extracted</b>
+    <span class="imp-review-sub">- ${score.found.length} of ${score.total} fields found</span>
     ${missingCount ? '<button type="button" class="imp-skipall" data-imp-skipall>Skip all missing</button>' : ''}
   </div>`;
 }
@@ -14695,6 +14758,28 @@ const ACTIONS = {
     const again = document.querySelector(`.set-tab[data-tab="${tab}"]`);
     if (again) again.focus({ preventScroll: true });
   },
+  'reset-planning': () => {
+    // The form, not the server: nothing changes until Save planning settings is
+    // pressed, so a mis-click costs a look at the SOP and nothing else.
+    const DEFAULTS = { dur_des: 5, dur_apr: 2, dur_pro: 7, dur_qc: 1, dur_dsp: 1, cap: 8, tight: 3 };
+    for (const [name, value] of Object.entries(DEFAULTS)) {
+      const input = document.querySelector(`[data-set="${name}"]`);
+      if (input) input.value = String(value);
+    }
+    for (const box of document.querySelectorAll('[data-off]')) {
+      const off = Number(box.dataset.off) === 0;
+      box.checked = off;
+      const chip = box.closest('.set-day');
+      if (chip) chip.classList.toggle('on', !off);
+    }
+    paintWorkweek();
+    const dur = {};
+    for (const i of document.querySelectorAll('[data-set^="dur_"]')) dur[i.dataset.set.slice(4)] = Number(i.value);
+    const capEl = document.querySelector('[data-set="cap"]');
+    const cap = capEl ? Number(capEl.value) : undefined;
+    document.querySelectorAll('[data-sop-ref]').forEach((el) => { el.innerHTML = sopCard({ dur, cap }); });
+    toast('Defaults are back in the form - save to keep them', 'ok');
+  },
   'save-settings': async () => {
     const dur = {};
     $$('[data-set^="dur_"]').forEach((i) => { dur[i.dataset.set.slice(4)] = Number(i.value); });
@@ -15482,6 +15567,26 @@ document.addEventListener('change', (ev) => {
     const pill = document.querySelector('.pill-ai');
     if (pill) pill.textContent = t.checked ? 'AI Enabled' : 'Off';
   }
+});
+
+/* The week pill counts the boxes that are ticked as working days. Ticked means
+ * "weekly off" in the saved settings, so the count is the boxes left unticked -
+ * the same reading the server uses when it plans a date. */
+function paintWorkweek() {
+  const pill = document.querySelector('[data-workweek]');
+  if (!pill) return;
+  const boxes = [...document.querySelectorAll('[data-off]')];
+  if (!boxes.length) return;
+  const working = boxes.filter((b) => !b.checked).length;
+  pill.textContent = `${working} working day${working === 1 ? '' : 's'} / week`;
+}
+
+document.addEventListener('change', (ev) => {
+  const box = ev.target;
+  if (!box || !box.getAttribute || box.getAttribute('data-off') === null) return;
+  const chip = box.closest('.set-day');
+  if (chip) chip.classList.toggle('on', !box.checked);
+  paintWorkweek();
 });
 
 /**

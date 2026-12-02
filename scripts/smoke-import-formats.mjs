@@ -368,6 +368,17 @@ console.log('\nan OC is added up from its line items, not guessed');
     'the long form "Solar Modules Mounting Structure" is read as MMS', mms.order.structure_type);
 }
 
+/* Wait for the scan's Next, then take it: the card holds until then. */
+const toReview = async () => {
+  const btn = () => window.document.querySelector('#modalForm button[type="submit"]');
+  for (let i = 0; i < 80; i += 1) {
+    if (btn() && btn().classList.contains('accept')) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (btn() && btn().classList.contains('accept')) btn().click();
+  await new Promise((r) => setTimeout(r, 80));
+};
+
 console.log('\nthe dialog reads the OC and asks only for what is really missing');
 {
   window.importModal();
@@ -381,11 +392,13 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   input.dispatchEvent(new window.Event('change'));
   await new Promise((r) => setTimeout(r, 2400));
-  window.document.querySelector('#ordImpNext')?.click();
-  await new Promise((r) => setTimeout(r, 60));
+  // The footer's Next carries the scan card on; it is a light green submit, and
+  // it only wears that colour once the eleven points have finished.
+  await toReview();
 
   const done = window.document.querySelector('#ordImpDone');
-  ok(/1 order ready/.test(done.innerHTML), 'one order comes out of the OC', (done.innerHTML.match(/\d+ orders? ready/) || [''])[0]);
+  ok(/Auto-detected from document/.test(done.innerHTML), 'one order comes out of the OC',
+    (done.innerHTML.match(/Auto-detected from document \(\d+\)/) || [''])[0]);
   ok(/Bramhashakti Solar EPC (&amp;|&) Power Solutions/.test(done.innerHTML), 'with the customer the document names');
   ok(/500 kWp/.test(done.innerHTML), 'and the kWp it states');
   ok(/line item/.test(done.innerHTML), 'the line items it added up are mentioned', (done.innerHTML.match(/\d+ line items?[^.]*/) || [''])[0]);
@@ -455,8 +468,9 @@ console.log('\na table with a size is imported without being asked anything');
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   input.dispatchEvent(new window.Event('change'));
   await new Promise((r) => setTimeout(r, 2400));
-  window.document.querySelector('#ordImpNext')?.click();
-  await new Promise((r) => setTimeout(r, 60));
+  // The footer's Next carries the scan card on; it is a light green submit, and
+  // it only wears that colour once the eleven points have finished.
+  await toReview();
   const done = window.document.querySelector('#ordImpDone');
   ok(/2 orders ready/.test(done.innerHTML), 'the table is read as usual');
   const asks = [...window.document.querySelectorAll('[name^="ask_"]')].map((a) => a.name).sort();
@@ -489,12 +503,13 @@ console.log('\na table that is really missing something asks only for that');
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   input.dispatchEvent(new window.Event('change'));
   await new Promise((r) => setTimeout(r, 2400));
-  window.document.querySelector('#ordImpNext')?.click();
-  await new Promise((r) => setTimeout(r, 60));
+  // The footer's Next carries the scan card on; it is a light green submit, and
+  // it only wears that colour once the eleven points have finished.
+  await toReview();
   const names = [...window.document.querySelectorAll('[name^="ask_"]')].map((i) => i.name).sort();
   ok(names.join(',') === 'ask_conf_date,ask_due_date,ask_o_des,ask_o_prd,ask_o_pro,ask_po_date,ask_project,ask_remarks,ask_sales_owner,ask_structure_type',
     'every parameter the thin sheet left out is asked for, once', names.join(','));
-  ok(/Missing details/.test(window.document.querySelector('#ordImpDone').innerHTML), 'and the panel says so');
+  ok(/Missing parameters/.test(window.document.querySelector('#ordImpDone').innerHTML), 'and the panel says so');
 
   window.document.querySelector('[name="ask_project"]').value = 'Rooftop 500';
   const posted = [];
@@ -642,8 +657,9 @@ console.log('\nthe whole flow in the dialog: drop a file, see it, import it');
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   input.dispatchEvent(new window.Event('change'));
   await new Promise((r) => setTimeout(r, 2400));
-  window.document.querySelector('#ordImpNext')?.click();
-  await new Promise((r) => setTimeout(r, 60));
+  // The footer's Next carries the scan card on; it is a light green submit, and
+  // it only wears that colour once the eleven points have finished.
+  await toReview();
   const done = window.document.querySelector('#ordImpDone');
   ok(!!done && !done.hidden, 'the dialog shows the preview once the file has been read');
   const scanPanel = window.document.querySelector('#ordImpScan');
@@ -660,6 +676,7 @@ console.log('\nthe whole flow in the dialog: drop a file, see it, import it');
   dropped.dataTransfer = { files: [file] };
   panel.dispatchEvent(dropped);
   await new Promise((r) => setTimeout(r, 2400));
+  await toReview();
   ok(dropped.defaultPrevented, 'a drop inside the dialog is taken by the dialog, not the browser');
   ok(/2 orders ready/.test(window.document.querySelector('#ordImpDone').innerHTML),
     'and reading it again gives the same rows');
@@ -697,7 +714,7 @@ console.log('\nthe import dialog is drawn the way the shop drew it');
   ok(chips.join(' ') === 'PDF XLSX DOCX CSV', 'and the four format chips under it', chips.join(' '));
   ok(!!panel.querySelector('.imp-template') && /Download template/.test(panel.textContent), 'the template row');
   const submit = panel.querySelector('button[type="submit"]');
-  ok(!!submit && submit.classList.contains('accept'), 'the import button is the soft green one');
+  ok(!!submit && submit.classList.contains('primary'), 'the import button is the accent one, as drawn');
   ok(!!submit && /Import orders/.test(submit.textContent), 'and names the action');
   ok(/encrypted, safe, and private/.test(panel.textContent), 'the privacy promise sits in the footer');
   ok(!!panel.querySelector('.modal-x'), 'and the close cross, top right');

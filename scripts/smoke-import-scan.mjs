@@ -88,7 +88,7 @@ while (Date.now() - started < 6000) {
   chipCounts.push(d.querySelectorAll('#ordImpChips .imp-chip').length);
   const submit = d.querySelector('#modalForm button[type="submit"]');
   submitStates.push({ disabled: submit.disabled, text: submit.textContent.trim() });
-  if (!d.querySelector('#ordImpNext').hidden) break;
+  if (d.querySelector('#modalForm button[type="submit"].accept')) break;
   await wait(50);
 }
 const walkEndedAt = Date.now() - started;
@@ -122,39 +122,47 @@ console.log('\nthe scan card stays until the person moves on');
 {
   ok(!scan.hidden, 'the card is still on the screen');
   ok(done.hidden, 'and the review has not been pushed in front of it');
-  const next = d.querySelector('#ordImpNext');
-  ok(!next.hidden, 'a Next button is offered');
-  ok(/5s/.test(next.textContent), 'carrying its own countdown', next.textContent.trim());
+  const btn = d.querySelector('#modalForm button[type="submit"]');
+  ok(!btn.disabled && btn.classList.contains('accept'), 'the footer button is the light green Next', btn.className);
+  ok(/Next\s*5s/.test(btn.textContent.replace(/\s+/g, ' ')), 'carrying its own countdown', btn.textContent.trim());
+  ok(!d.querySelector('#ordImpNext'), 'and it is the only Next in the dialog');
   ok(walkEndedAt < 5000, 'the eleven points cost well under five seconds', `${walkEndedAt}ms`);
-  const held = submitStates.filter((s) => s.disabled && /Scanning document|Next to review/.test(s.text));
-  ok(held.length >= 2, 'while it holds, the footer button says where it is', submitStates[submitStates.length - 1].text);
+  const held = submitStates.filter((s) => s.disabled && /Scanning document/.test(s.text));
+  ok(held.length >= 1, 'while it reads, the same button is disabled and says so');
 }
 
 console.log('\nNext takes the person to the review');
 {
-  d.querySelector('#ordImpNext').click();
+  d.querySelector('#modalForm button[type="submit"]').click();
   await wait(60);
   ok(!done.hidden && scan.hidden, 'the review is up and the scan card has gone');
   const text = done.textContent.replace(/\s+/g, ' ');
-  ok(/% \u00b7 \d+ of 11 fields found/.test(text), 'the review opens with the same score line', (text.match(/\d+% \u00b7 \d+ of 11 fields found/) || [''])[0]);
-  ok(!done.querySelector('.imp-chips'), 'and does not repeat the eleven chips');
-  const skip = done.querySelector('[data-imp-skipall]');
-  ok(!!skip && /Skip all missing/.test(skip.textContent), 'Skip all is a button on that line', skip ? skip.textContent.trim() : 'missing');
+  ok(/\d+% Extracted/.test(text) && /\d+ of 11 fields found/.test(text), 'the strip says the score and the count', (text.match(/\d+% Extracted - \d+ of 11 fields found/) || [''])[0]);
+  const strip = done.querySelector('.imp-review-head');
+  const skip = strip && strip.querySelector('[data-imp-skipall]');
+  ok(!!skip && /Skip all missing/.test(skip.textContent), 'Skip all sits on that strip', skip ? skip.textContent.trim() : 'missing');
+  const warn = done.querySelector('.imp-panel.warn');
+  ok(!!warn && /Missing parameters \(\d+\) - fill or skip/i.test(warn.textContent), 'the amber panel names the questions',
+    warn ? (warn.querySelector('.imp-panel-cap') || {}).textContent : 'missing');
+  const okPanel = done.querySelector('.imp-panel.ok');
+  ok(!!okPanel && /Auto-detected from document \(\d+\)/i.test(okPanel.textContent), 'the green panel names what was found',
+    okPanel ? (okPanel.querySelector('.imp-panel-cap') || {}).textContent : 'missing');
+  const rows = [...warn.querySelectorAll('.imp-miss-row')];
+  ok(rows.length >= 3, 'one row per question', String(rows.length));
+  ok(rows.every((r) => r.querySelector('.imp-miss-head [data-imp-skip]')), 'each row carries its own Skip');
   const submits = d.querySelector('#modalForm button[type="submit"]');
   ok(!submits.disabled && /Save & continue/.test(submits.textContent), 'and the footer is ready to save', submits.textContent.trim());
-  ok(d.querySelectorAll('.imp-miss-row').length > 0, 'the questions are on the same card');
-  const cols = done.querySelector('.imp-review-cols');
-  ok(!!cols && cols.querySelectorAll('.imp-col').length === 2, 'questions left, what the file gave right - two columns, not a stack');
+  const reup = d.querySelector('#impReupload');
+  ok(!!reup && /Re-upload file/.test(reup.textContent), 'with a way back to the file');
 }
 
-console.log('\nno scroll: the review is built to fit one screen');
+console.log('\nthe review is compact enough to need no scroll');
 {
-  ok(/\.imp-ask-grid \{[^}]*grid-template-columns: repeat\(2/.test(css), 'the questions sit two to a row');
-  ok(/\.imp-done \.imp-scroll \{ max-height: 156px/.test(css), 'and a long table gets a shorter window inside the dialog');
-  ok(/\.imp-miss-row \{[^}]*grid-template-columns: 82px/.test(css), 'each question is one line: label, box, skip');
-  const rows = [...d.querySelectorAll('.imp-miss-row')];
-  ok(rows.every((r) => r.querySelector('.imp-miss-label') && r.querySelector('.imp-miss-body') && r.querySelector('[data-imp-skip]')),
-    'every question has its three parts', String(rows.length));
+  ok(/\.imp-panel\.warn \{[^}]*warn-line/.test(css) && /\.imp-panel\.ok \{[^}]*ok-line/.test(css),
+    'an amber panel and a green one, as drawn');
+  ok(/\.imp-done \.imp-scroll \{ max-height: 156px/.test(css), 'a long table gets a shorter window inside the dialog');
+  ok(/\.imp-ask-grid \{[^}]*grid-template-columns: minmax\(0, 1fr\)/.test(css), 'the questions are one to a line');
+  ok(/\.imp-auto-row \{[^}]*minmax\(66px, 92px\)/.test(css), 'the found values are label and value, one to a line');
 }
 
 console.log('\nthe card also moves on by itself after five seconds');
@@ -163,6 +171,8 @@ console.log('\nthe card also moves on by itself after five seconds');
   await drop(csv);
   // The walk plus a 5s countdown; nothing is clicked this time.
   while (Date.now() - t0 < 9000 && done.hidden) await wait(100);
+  ok(!d.querySelector('#modalForm button[type="submit"]').classList.contains('accept'),
+    'and the footer stops saying Next');
   const took = Date.now() - t0;
   ok(!done.hidden, 'the review arrived without a click', `${took}ms`);
   ok(took < 7600, 'and inside the five-second countdown plus the walk', `${took}ms`);
