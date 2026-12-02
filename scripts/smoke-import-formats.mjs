@@ -381,6 +381,8 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   input.dispatchEvent(new window.Event('change'));
   await new Promise((r) => setTimeout(r, 2400));
+  window.document.querySelector('#ordImpNext')?.click();
+  await new Promise((r) => setTimeout(r, 60));
 
   const done = window.document.querySelector('#ordImpDone');
   ok(/1 order ready/.test(done.innerHTML), 'one order comes out of the OC', (done.innerHTML.match(/\d+ orders? ready/) || [''])[0]);
@@ -453,6 +455,8 @@ console.log('\na table with a size is imported without being asked anything');
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   input.dispatchEvent(new window.Event('change'));
   await new Promise((r) => setTimeout(r, 2400));
+  window.document.querySelector('#ordImpNext')?.click();
+  await new Promise((r) => setTimeout(r, 60));
   const done = window.document.querySelector('#ordImpDone');
   ok(/2 orders ready/.test(done.innerHTML), 'the table is read as usual');
   const asks = [...window.document.querySelectorAll('[name^="ask_"]')].map((a) => a.name).sort();
@@ -485,6 +489,8 @@ console.log('\na table that is really missing something asks only for that');
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   input.dispatchEvent(new window.Event('change'));
   await new Promise((r) => setTimeout(r, 2400));
+  window.document.querySelector('#ordImpNext')?.click();
+  await new Promise((r) => setTimeout(r, 60));
   const names = [...window.document.querySelectorAll('[name^="ask_"]')].map((i) => i.name).sort();
   ok(names.join(',') === 'ask_conf_date,ask_due_date,ask_o_des,ask_o_prd,ask_o_pro,ask_po_date,ask_project,ask_remarks,ask_sales_owner,ask_structure_type',
     'every parameter the thin sheet left out is asked for, once', names.join(','));
@@ -636,6 +642,8 @@ console.log('\nthe whole flow in the dialog: drop a file, see it, import it');
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   input.dispatchEvent(new window.Event('change'));
   await new Promise((r) => setTimeout(r, 2400));
+  window.document.querySelector('#ordImpNext')?.click();
+  await new Promise((r) => setTimeout(r, 60));
   const done = window.document.querySelector('#ordImpDone');
   ok(!!done && !done.hidden, 'the dialog shows the preview once the file has been read');
   const scanPanel = window.document.querySelector('#ordImpScan');
@@ -707,8 +715,8 @@ console.log('\nthe import dialog is drawn the way the shop drew it');
   const card = cssRules('.imp-modal {');
   ok(/padding:\s*0/.test(card) && /width:\s*min\(720px/.test(card),
     'the card is the drawing\'s: 720 wide, no padding of its own');
-  ok(/width:\s*56px; height:\s*56px; border-radius:\s*50%/.test(cssRules('.imp-modal .imp-head-ico {')),
-    'a 56px round mark beside the title');
+  ok(/width:\s*46px; height:\s*46px; border-radius:\s*50%/.test(cssRules('.imp-modal .imp-head-ico {')),
+    'a round mark beside the title, sized to the two-line head');
   ok(/width:\s*68px; height:\s*68px/.test(cssRules('.imp-modal .imp-box.imp-upload .imp-ico {')),
     'a 68px round button in the middle of the field');
   ok(/\.imp-modal \.form-actions \{[^}]*border-top: 1px solid var\(--line\)/.test(css),

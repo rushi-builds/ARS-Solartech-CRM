@@ -1487,19 +1487,21 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 
 /* ── toasts ──────────────────────────────────────────────────── */
 .toasts { position: fixed; right: 150px; bottom: 20px; z-index: 100; display: grid; gap: 9px; }
+/* Light, not a black box: a toast is the app telling you one thing, and it
+   should read like a note on paper - soft green for done, soft red for failed. */
 .toast {
   display: flex; align-items: center; gap: 10px;
-  padding: 11px 12px 11px 13px; border-radius: 12px; font-size: 12.5px; font-weight: 500;
-  background: #1f2937; border: 1px solid #374151; color: #f9fafb;
+  padding: 11px 12px 11px 13px; border-radius: 13px; font-size: 12.5px; font-weight: 500;
+  background: var(--panel); border: 1px solid var(--line-2); color: var(--text);
   box-shadow: var(--shadow-lg); animation: pop .22s ease-out; max-width: 380px;
 }
-.toast.err { background: #7f1d1d; border-color: #991b1b; color: #fef2f2; }
-.toast.ok { background: #14532d; border-color: #166534; color: #f0fdf4; }
-.toast.warn { background: #78350f; border-color: #92400e; color: #fffbeb; }
+.toast.ok { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok-ink); }
+.toast.err { background: var(--bad-soft); border-color: var(--bad-line); color: var(--bad-ink); }
+.toast.warn { background: var(--warn-soft); border-color: var(--warn-line); color: var(--warn-ink); }
 .toast-mark {
-  flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
   font-size: 13px; font-weight: 800; line-height: 1;
-  background: rgba(255, 255, 255, .12); border: 1px solid rgba(255, 255, 255, .25);
+  background: rgba(127, 127, 127, .16); border: 1px solid rgba(127, 127, 127, .22);
 }
 .toast-body { display: grid; gap: 1px; min-width: 0; }
 .toast-body b { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; opacity: .85; }
@@ -1660,8 +1662,8 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .ob-tool .btn.ghost { color: var(--text-3); }
 
 /* the two colours the mock gives the actions */
-.btn.amber { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-text); }
-.btn.amber:hover { background: var(--accent-soft); filter: brightness(1.05); }
+.btn.amber, .btn.light { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-text); }
+.btn.amber:hover, .btn.light:hover { background: var(--accent-soft); filter: brightness(1.05); }
 
 .order-book { border-radius: 16px; }
 .order-book .ob-head { padding: 16px 20px; gap: 14px; }
@@ -3423,6 +3425,19 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 .imp-head b { font-size: 12.5px; color: var(--text); }
 .imp-head span { font-size: 11.5px; color: var(--text-3); }
 .imp-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 9px; }
+/* The scan card's own Next. Light, wide enough for a thumb, and carrying the
+   seconds left before it takes the person to the review by itself. */
+.imp-next {
+  justify-self: center; margin-top: 6px; min-width: 200px; height: 40px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  font-weight: 650;
+}
+.imp-next i {
+  font-style: normal; font-size: 11px; font-weight: 650; line-height: 1;
+  padding: 3px 8px; border-radius: 999px; min-width: 30px; text-align: center;
+  background: var(--panel); border: 1px solid var(--accent-line); color: var(--text-2);
+}
+
 /* Every point of the scan stays on screen: green with a tick for a field the
    file answered, amber with a mark for one it did not. The amber ones are the
    reason the review asks a question, so they are not hidden until later. */
@@ -3447,6 +3462,10 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 .imp-btn-ring { width: 12px; height: 12px; border-width: 2px; margin-right: 7px; vertical-align: -2px; }
 .btn[disabled] .imp-btn-ring { opacity: .8; }
 .imp-scroll { max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
+/* Inside the import dialog the review shares the screen with the questions, so
+   the table gets a shorter window and the whole card still fits without a
+   scrollbar of its own. */
+.imp-done .imp-scroll { max-height: 156px; }
 .imp-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .imp-table th {
   position: sticky; top: 0; z-index: 1; padding: 8px 10px; text-align: left; font-weight: 650;
@@ -3496,13 +3515,14 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
    every field in it may stay empty: an order with no due date is still an
    order, and nobody should be blocked at 9pm by a date they do not have. */
 .imp-ask {
-  margin-top: 12px; padding: 12px 13px; border-radius: 13px;
+  margin-top: 10px; padding: 10px 12px; border-radius: 13px;
   border: 1px solid var(--warn-line); background: var(--warn-soft);
 }
-.imp-ask-head { display: grid; gap: 2px; margin-bottom: 10px; }
+.imp-ask-head { display: grid; gap: 2px; margin-bottom: 8px; }
 .imp-ask-head b { font-size: 12.5px; color: var(--warn-ink); }
 .imp-ask-head span { font-size: 11.5px; color: var(--text-2); line-height: 1.45; }
-.imp-ask-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px 10px; }
+.imp-ask-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 10px; }
+@media (max-width: 620px) { .imp-ask-grid { grid-template-columns: minmax(0, 1fr); } }
 .imp-ask-field { display: grid; gap: 4px; min-width: 0; }
 .imp-ask-field > span { font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); }
 .imp-ask-field input {
@@ -3537,14 +3557,14 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
   border: 1px solid var(--line); overflow-x: hidden;
 }
 .imp-modal .imp-head-row {
-  align-items: center; gap: 16px; padding: 20px 26px 18px;
+  align-items: center; gap: 14px; padding: 15px 24px 13px;
   border-bottom: 1px solid var(--line);
 }
 .imp-modal .imp-head-ico {
-  width: 56px; height: 56px; border-radius: 50%; border: 0;
+  width: 46px; height: 46px; border-radius: 50%; border: 0;
   background: var(--accent-soft); color: var(--accent-text);
 }
-.imp-modal .imp-head-ico svg { width: 25px; height: 25px; stroke-width: 1.7; }
+.imp-modal .imp-head-ico svg { width: 21px; height: 21px; stroke-width: 1.7; }
 .imp-modal .imp-head-row h3 {
   font-size: 21px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.2;
 }
@@ -3598,8 +3618,9 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 
 /* The floor: the note on the left, Cancel and the mint Import on the right. */
 .imp-modal .form-actions {
-  margin: 20px 0 0; padding: 16px 26px 18px; gap: 10px; flex-wrap: wrap;
+  margin: 16px 0 0; padding: 14px 24px 16px; gap: 10px; flex-wrap: wrap;
   border-top: 1px solid var(--line); align-items: center;
+  position: sticky; bottom: 0; z-index: 3; background: var(--panel);
 }
 .imp-modal .form-foot-note {
   display: flex; align-items: center; gap: 9px; margin: 0;
@@ -3701,6 +3722,20 @@ html[data-theme="light"] .imp-modal .form-actions .btn.accept:hover { background
 .imp-scan-stage .imp-scan-top { justify-content: center; max-width: 100%; }
 .imp-scan-stage .imp-chips { justify-content: center; margin: 2px 0 0; }
 .imp-scan-stage .imp-bar { width: 100%; }
+/* Questions on the left, what the file gave on the right. Two columns is the
+   difference between a card that fits a laptop screen and one that needs a
+   scrollbar; on a phone they stack again. */
+.imp-review-cols {
+  display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 12px; align-items: start; margin-top: 10px;
+}
+.imp-review-cols.single { grid-template-columns: minmax(0, 1fr); }
+.imp-col { min-width: 0; display: grid; gap: 10px; }
+.imp-col .imp-ask { margin-top: 0; }
+.imp-col .imp-detected { margin: 0; }
+@media (max-width: 700px) {
+  .imp-review-cols { grid-template-columns: minmax(0, 1fr); }
+}
 .imp-review-top {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
 }
@@ -3711,40 +3746,54 @@ html[data-theme="light"] .imp-modal .form-actions .btn.accept:hover { background
 }
 .imp-review-pill b { font-size: 12.5px; }
 .imp-skipall {
-  background: none; border: 0; padding: 0; cursor: pointer; font-size: 12px;
-  color: var(--accent-text); font-weight: 600;
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  padding: 5px 12px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+  background: var(--surface); border: 1px solid var(--line-2); color: var(--text-2);
+  transition: background .15s, border-color .15s, color .15s;
 }
-.imp-skipall:hover { text-decoration: underline; }
+.imp-skipall:hover { background: var(--warn-soft); border-color: var(--warn-line); color: var(--warn-ink); }
 .imp-detected {
   border: 1px solid var(--ok-line); background: var(--ok-soft);
-  border-radius: 12px; padding: 11px 13px; display: grid; gap: 7px;
+  border-radius: 12px; padding: 9px 12px; display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 18px;
 }
+.imp-detected-cap { grid-column: 1 / -1; }
 .imp-detected-cap {
   font-size: 9.5px; font-weight: 750; letter-spacing: .12em;
   text-transform: uppercase; color: var(--ok-ink);
 }
 .imp-det-row {
-  display: grid; grid-template-columns: minmax(90px, 130px) minmax(0, 1fr);
-  gap: 10px; font-size: 12px;
+  display: grid; grid-template-columns: minmax(58px, 84px) minmax(0, 1fr);
+  gap: 8px; font-size: 11.5px; min-width: 0;
 }
 .imp-det-row span { color: var(--text-3); }
 .imp-det-row b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
 .imp-miss-row {
-  display: grid; gap: 5px; padding: 9px 10px; border-radius: 10px;
+  display: grid; grid-template-columns: 82px minmax(0, 1fr) 18px; align-items: center;
+  gap: 8px; padding: 6px 8px; border-radius: 10px;
   border: 1px solid var(--warn-line); background: var(--surface);
 }
+/* The two questions that carry more than one box take the whole row. */
+.imp-miss-row.wide { grid-column: 1 / -1; }
+.imp-miss-label {
+  font-size: 9.5px; line-height: 1.25; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--text-3); min-width: 0; overflow-wrap: anywhere;
+}
+.imp-miss-label .imp-sug { display: block; font-style: normal; font-size: 9px; letter-spacing: 0; text-transform: none; color: var(--ok-ink); }
+.imp-miss-body { min-width: 0; }
 .imp-miss-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .imp-miss-head > span {
   font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase;
   color: var(--text-3); min-width: 0;
 }
 .imp-skip {
-  background: none; border: 0; padding: 2px 4px; cursor: pointer;
-  font-size: 11px; color: var(--warn-ink); font-weight: 650; border-radius: 6px;
+  display: grid; place-items: center; width: 18px; height: 18px; padding: 0;
+  background: none; border: 0; cursor: pointer; border-radius: 6px;
+  font-size: 14px; line-height: 1; color: var(--text-3);
 }
-.imp-skip:hover { background: var(--warn-soft); }
+.imp-skip:hover { background: var(--warn-soft); color: var(--warn-ink); }
 .imp-miss-row input, .imp-miss-row select {
-  width: 100%; min-width: 0; padding: 8px 10px; border-radius: 9px; font-size: 12.5px;
+  width: 100%; min-width: 0; height: 32px; padding: 5px 9px; border-radius: 8px; font-size: 12px;
   color: var(--text); background: var(--field); border: 1px solid var(--line-2);
 }
 .imp-miss-row input:focus, .imp-miss-row select:focus {
@@ -3757,8 +3806,14 @@ html[data-theme="light"] .imp-modal .form-actions .btn.accept:hover { background
   font-size: 9.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3);
 }
 .imp-reupload { margin-right: auto; }
-.imp-success { padding: 8px 0 4px; }
-.imp-success-in { display: grid; justify-items: center; text-align: center; gap: 9px; }
+.imp-success { padding: 4px 0 2px; }
+.imp-success-in { display: grid; gap: 14px; }
+.imp-success-hero {
+  display: flex; align-items: center; gap: 14px; padding: 15px 18px;
+  border-radius: 16px; border: 1px solid var(--ok-line); background: var(--ok-soft);
+}
+.imp-success-hero h3 { margin: 0; font-family: var(--display); font-size: 18px; color: var(--text); }
+.imp-success-hero p { margin: 4px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--text-2); }
 .imp-success-ico {
   display: grid; place-items: center; width: 54px; height: 54px; border-radius: 50%;
   background: var(--ok-soft); color: var(--ok-ink); border: 1px solid var(--ok-line);
@@ -3771,14 +3826,14 @@ html[data-theme="light"] .imp-modal .form-actions .btn.accept:hover { background
 .imp-success-in h3 { margin: 2px 0 0; font-family: var(--display); font-size: 19px; color: var(--text); }
 .imp-success-in > p { margin: 0; font-size: 12.5px; color: var(--text-2); line-height: 1.5; max-width: 42ch; }
 .imp-success-card {
-  width: 100%; display: grid; gap: 7px; text-align: left;
-  padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line-2);
-  background: var(--surface-2); margin-top: 4px;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px;
+  padding: 13px 15px; border-radius: 13px; border: 1px solid var(--line-2);
+  background: var(--surface-2); text-align: left;
 }
-.imp-success-row { display: grid; grid-template-columns: minmax(90px, 120px) minmax(0, 1fr); gap: 10px; font-size: 12px; }
+.imp-success-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; font-size: 12px; }
 .imp-success-row span { color: var(--text-3); }
 .imp-success-row b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
-.imp-success-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
+.imp-success-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .imp-success-actions .btn.primary { display: inline-flex; align-items: center; gap: 7px; }
 .imp-success-actions .btn.primary svg { width: 14px; height: 14px; }
 @media (max-width: 520px) {

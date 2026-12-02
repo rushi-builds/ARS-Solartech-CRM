@@ -9922,6 +9922,9 @@ function orderImportBoxHtml(id) {
           <div class="imp-chips" id="${id}Chips"></div>
           <span class="imp-bar"><i id="${id}Bar"></i></span>
           <p class="imp-step" id="${id}Step"></p>
+          <button type="button" class="btn light imp-next" id="${id}Next" hidden>
+            <span>Next</span><i id="${id}NextIn">5s</i>
+          </button>
         </div>
         <div class="imp-done" id="${id}Done" hidden></div>
       </div>
@@ -9978,7 +9981,7 @@ function wireImportBox(id, onFile) {
   });
 }
 
-async function readIntoBox(id, file, build) {
+async function readIntoBox(id, file, build, opts = {}) {
   const box = $('#' + id + 'Box');
   const scan = $('#' + id + 'Scan');
   const ring = scan ? $('.imp-ring', scan) : null;
@@ -10045,8 +10048,19 @@ async function readIntoBox(id, file, build) {
     if (elapsed < 400) await new Promise((r) => setTimeout(r, 400 - elapsed));
     if (bar) bar.style.width = '100%';
     done.innerHTML = built.html;
-    done.hidden = false;
-    if (scan) scan.hidden = true;
+    if (opts.holdScan) {
+      // The card does not walk off on its own: the eleven points are the thing
+      // worth reading, and a panel that leaves in a second takes them with it.
+      // It stays put, with a light Next that counts its own five seconds.
+      done.hidden = true;
+      if (scan) scan.hidden = false;
+      const nextBtn = $('#' + id + 'Next');
+      if (nextBtn) nextBtn.hidden = false;
+      if (step) step.textContent = `All ${built.match ? built.match.total : 11} fields checked`;
+    } else {
+      done.hidden = false;
+      if (scan) scan.hidden = true;
+    }
     return built;
   } catch (err) {
     const message = err instanceof ImportError ? err.message : 'That file could not be read. Send it as Excel, PDF, Word or CSV.';
@@ -10390,12 +10404,13 @@ function askFieldsHtml(suggest, which, mode) {
     } else {
       body = askInputHtml(param.ask[0], param.type, value, param.hint);
     }
-    return `<div class="imp-miss-row" data-param="${param.key}">
-      <div class="imp-miss-head">
-        <span>${esc(param.label)}${value ? ' <i class="imp-sug">from the file</i>' : ''}</span>
-        <button type="button" class="imp-skip" data-imp-skip>Skip</button>
-      </div>
-      ${body}
+    // One line per question: the label, its box, and a quiet x. Two of these
+    // side by side is what keeps five questions inside one screen.
+    const wide = param.type === 'capacity' || param.type === 'plan';
+    return `<div class="imp-miss-row${wide ? ' wide' : ''}" data-param="${param.key}">
+      <span class="imp-miss-label">${esc(param.label)}${value ? ' <i class="imp-sug">file</i>' : ''}</span>
+      <div class="imp-miss-body">${body}</div>
+      <button type="button" class="imp-skip" data-imp-skip title="Skip ${esc(param.label)}" aria-label="Skip ${esc(param.label)}">&times;</button>
     </div>`;
   }).join('');
   return `<div class="imp-ask">
@@ -10678,18 +10693,15 @@ function importModal() {
       const res = await apiWithDelta('/api/import', 'POST', { rows });
       apply(res);
       render();
-      const done = [`${res.created} order${res.created === 1 ? '' : 's'} imported`];
-      if (res.skipped.length) done.push(`${res.skipped.length} skipped`);
-      toast(done.join(', '), res.created ? 'ok' : 'err');
+      const landed = `${res.created} order${res.created === 1 ? '' : 's'} added to the book${res.skipped.length ? `, ${res.skipped.length} skipped` : ''}`;
+      toast(landed, res.created ? 'ok' : 'err', res.created ? 'Order imported successfully' : 'Nothing was imported');
       if (!res.created) return;
       const fresh = ((S.d && S.d.orders) || []).filter((o) => !beforeIds.has(o.id));
       showImportSuccess(rows, fresh, res);
 
-      // Show a brief note if archive succeeded or failed
-      if (archiveRes.ok) {
-        toast(`File archived to Drive.`, 'ok');
-      } else {
-        toast(`File could not be archived: ${(archiveRes && archiveRes.message) || 'unknown'}`, 'warn');
+      // The copy on Drive is a bonus, so it is only worth a note when it failed.
+      if (!archiveRes.ok) {
+        toast(`The file could not be copied to Drive: ${(archiveRes && archiveRes.message) || 'unknown'}`, 'warn', 'Copy not saved');
       }
     },
   });
@@ -10718,6 +10730,7 @@ function importModal() {
 
   const resetToScan = () => {
     ready = null;
+    clearNext();
     importFile = null; // clear stored file
     if (box) box.hidden = false;
     if (scan) {
@@ -10741,6 +10754,7 @@ function importModal() {
       submitBtn.textContent = 'Import orders';
     }
     if (reupload) reupload.hidden = true;
+    scanNote('ready');
     if (count) count.textContent = 'Reading the document...';
     if (chips) chips.innerHTML = '';
     const chipsHead = $('#ordImpChipsHead');
@@ -10793,21 +10807,71 @@ function importModal() {
   wireSkip();
   if (done) done.addEventListener('input', updateSkipAll);
 
-  const scanNote = (busy) => {
-    const sub = $('.modal-sub', form);
-    if (sub) sub.textContent = busy ? 'Analyzing file for required parameters' : 'Adds new orders only - existing ones stay untouched';
-    if (!submitBtn) return;
-    // The dialog's own Import button is the one thing that must not be pressed
-    // while the file is still being read: it would post an empty order.
-    submitBtn.disabled = busy;
-    if (busy) submitBtn.innerHTML = '<span class="imp-ring imp-btn-ring" aria-hidden="true"></span>Scanning document...';
-    else submitBtn.textContent = 'Import orders';
+  const nextBtn = $('#ordImpNext');
+  const nextIn = $('#ordImpNextIn');
+  let nextTimer = null;
+
+  const clearNext = () => {
+    if (nextTimer) clearInterval(nextTimer);
+    nextTimer = null;
+    if (nextBtn) nextBtn.hidden = true;
   };
+
+  /* Three states, and the footer button never lies about which one it is in. */
+  const scanNote = (state) => {
+    const sub = $('.modal-sub', form);
+    if (sub) {
+      sub.textContent = state === 'ready'
+        ? 'Adds new orders only - existing ones stay untouched'
+        : 'Analyzing file for required parameters';
+    }
+    if (!submitBtn) return;
+    submitBtn.disabled = state !== 'ready';
+    if (state === 'scanning') {
+      submitBtn.innerHTML = '<span class="imp-ring imp-btnRing" aria-hidden="true"></span>Scanning document...';
+    } else if (state === 'hold') {
+      submitBtn.textContent = 'Next to review';
+    } else {
+      submitBtn.textContent = 'Import orders';
+    }
+  };
+
+  const showReview = () => {
+    // A dialog closed while the countdown ran must not keep a timer alive.
+    if (!ready || !done || !done.isConnected) { clearNext(); return; }
+    clearNext();
+    if (done && ready.html) done.innerHTML = ready.html;
+    if (done) done.hidden = false;
+    if (scan) scan.hidden = true;
+    scanNote('ready');
+    if (submitBtn) submitBtn.textContent = 'Save & continue';
+    if (reupload) reupload.hidden = false;
+    updateSkipAll();
+  };
+
+  /* The walk costs about a second and a half, so the person can move on at once.
+   * If they would rather read the eleven points, the card takes them to the
+   * review by itself after five seconds, with the seconds on the button. */
+  const armNext = (seconds = 5) => {
+    if (!nextBtn) return;
+    nextBtn.hidden = false;
+    nextBtn.disabled = false;
+    let left = seconds;
+    if (nextIn) nextIn.textContent = `${left}s`;
+    if (nextTimer) clearInterval(nextTimer);
+    nextTimer = setInterval(() => {
+      left -= 1;
+      if (nextIn) nextIn.textContent = left > 0 ? `${left}s` : 'next';
+      if (left <= 0) showReview();
+    }, 1000);
+  };
+
+  if (nextBtn) nextBtn.addEventListener('click', showReview);
 
   wireImportBox('ordImp', async (file) => {
     importFile = file; // store for archiving on submit
     resetToScan();
-    scanNote(true);
+    scanNote('scanning');
     if (template) template.hidden = true;
     if (recognised) recognised.hidden = true;
     const built = await readIntoBox('ordImp', file, (parsed) => {
@@ -10850,7 +10914,7 @@ function importModal() {
               total: score.total,
               checks: score.checks,
             },
-            html: reviewHeadHtml(score, asks.length) + askFieldsHtml(doc.guess, asks, 'table') + previewHtml({
+            html: reviewHeadHtml(score, asks.length) + reviewColumnsHtml(askFieldsHtml(doc.guess, asks, 'table'), previewHtml({
               parsed,
               rows: [doc.order],
               mapped: Object.fromEntries(rawFilled.map((key) => [key, true])),
@@ -10860,7 +10924,7 @@ function importModal() {
               chips: false,
               note: [`From ${file.name}`, lines, doc.ref ? `OC ${doc.ref}` : ''].filter(Boolean).join(' · '),
               problems: [],
-            }),
+            })),
           };
         }
         // Nothing at all came out of it: ask for the lot, with Skip allowed.
@@ -10897,7 +10961,7 @@ function importModal() {
           total: score.total,
           checks: score.checks,
         },
-        html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + previewHtml({
+        html: reviewHeadHtml(score, missing.length) + reviewColumnsHtml(askFieldsHtml(guess, missing, 'table'), previewHtml({
           parsed,
           rows,
           mapped: header.idx,
@@ -10907,13 +10971,11 @@ function importModal() {
           chips: false,
           note: `From ${file.name}`,
           problems,
-        }),
+        })),
       };
-    });
-    scanNote(false);
+    }, { holdScan: true });
     if (built) {
       ready = built;
-      if (submitBtn) submitBtn.textContent = 'Save & continue';
       if (actions && !reupload) {
         reupload = document.createElement('button');
         reupload.type = 'button';
@@ -10923,9 +10985,13 @@ function importModal() {
         reupload.addEventListener('click', resetToScan);
         actions.insertBefore(reupload, actions.firstChild);
       }
-      if (reupload) reupload.hidden = false;
-      updateSkipAll();
+      // The scan card holds the screen. Next, or five seconds, takes it to the
+      // review - whichever the person gets to first.
+      scanNote('hold');
+      armNext(5);
+      return;
     }
+    scanNote('ready');
   });
 
   function showImportSuccess(rows, fresh, res) {
@@ -10939,12 +11005,17 @@ function importModal() {
     pane.hidden = true;
     actions.hidden = true;
     success.hidden = false;
+    const more = created > 1 ? ` and ${created - 1} more order${created - 1 === 1 ? '' : 's'}` : '';
     success.innerHTML = `
       <div class="imp-success-in">
-        <span class="imp-success-ico">${icon('check')}</span>
-        ${id ? `<span class="imp-order-chip">${esc(id)}</span>` : ''}
-        <h3>Order${created > 1 ? 's' : ''} added successfully!</h3>
-        <p>${esc(first.customer || '')}${capacity ? ` (${esc(capacity)})` : ''} ${created > 1 ? `and ${created - 1} more order${created - 1 === 1 ? '' : 's'}` : 'has been added to your order book.'}</p>
+        <div class="imp-success-hero">
+          <span class="imp-success-ico">${icon('check')}</span>
+          <div>
+            <h3>Order${created > 1 ? 's' : ''} imported successfully</h3>
+            <p>${esc(first.customer || 'The order')}${capacity ? ` - ${esc(capacity)}` : ''}${more} ${created > 1 ? 'are' : 'is'} now in the order book.</p>
+            ${id ? `<span class="imp-order-chip">${esc(id)}</span>` : ''}
+          </div>
+        </div>
         <div class="imp-success-card">
           ${fact('Customer', first.customer)}
           ${fact('Project', first.project)}
@@ -10978,17 +11049,24 @@ function importModal() {
 
 /* The badge above step two. The ring said the same number a moment ago; keeping
  * one function for both means they cannot drift apart. */
+/* The review's two columns: the questions on the left, what the file gave on
+ * the right. Side by side is what keeps five questions and their answers inside
+ * one screen - stacked, this card needed a scrollbar on a laptop. */
+function reviewColumnsHtml(askHtml, previewHtmlStr) {
+  const left = askHtml ? `<div class="imp-col">${askHtml}</div>` : '';
+  const right = previewHtmlStr ? `<div class="imp-col">${previewHtmlStr}</div>` : '';
+  if (!left && !right) return '';
+  return `<div class="imp-review-cols${left && right ? '' : ' single'}">${left}${right}</div>`;
+}
+
 function reviewHeadHtml(score, missingCount) {
-  // The same eleven points the scan walked, kept on the review: which ones the
-  // file answered and which ones are being asked for below.
-  const chips = score && score.checks
-    ? `<div class="imp-chips imp-chips-review">${score.checks.map((c) => importChipHtml(c.label, c.found)).join('')}</div>`
-    : '';
+  // One line, and the same two facts the scan ended on. The eleven points are
+  // the scan card's job; the review has questions to fit on one screen, so what
+  // is left here is the score and the button that clears the questions.
   return `<div class="imp-review-top">
-    <span class="imp-review-pill"><b>${score.percent}%</b> extracted &middot; ${score.found.length} of ${score.total} fields found</span>
+    <span class="imp-review-pill"><b>${score.percent}%</b> &middot; ${score.found.length} of ${score.total} fields found</span>
     ${missingCount ? '<button type="button" class="imp-skipall" data-imp-skipall>Skip all missing</button>' : ''}
-  </div>
-  ${chips}`;
+  </div>`;
 }
 
 /* CSV parsing (also accepts Excel's "Save as CSV")
