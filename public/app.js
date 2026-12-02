@@ -4468,6 +4468,29 @@ function viewUsers() {
   // hold, or the provider refused the mail. One send reaches exactly them, so
   // pressing it a second time mails nobody twice.
   const owed = users.filter((u) => u.welcome_pending && u.email && u.active);
+  // Drafted and waiting on the send button. A draft is the sender's desk, so it
+  // is shown with its own two buttons rather than mixed into "not been told yet".
+  const draftSubs = (S.d.welcomeDrafts || []).filter((sub) => users.some((u) => u.sub === sub));
+  const draftNames = draftSubs.map((sub) => {
+    const u = users.find((x) => x.sub === sub);
+    return u ? (u.name || u.email) : '';
+  }).filter(Boolean);
+  const draftStrip = canManage && draftSubs.length ? `
+  <div class="card welcome-owed drafts-ready" style="margin-bottom:14px">
+    <div class="lead">
+      <span class="head-ico">${icon('mail')}</span>
+      <div>
+        <p class="h-eyebrow">Drafted welcome mails</p>
+        <h3>${draftSubs.length} ready to send</h3>
+        <p class="sub-line" style="margin-top:4px">${esc(draftNames.slice(0, 3).join(', '))}${draftSubs.length > 3 ? ` +${draftSubs.length - 3} more` : ''} - each keeps its own password, sealed until it goes out.</p>
+      </div>
+    </div>
+    <div class="inline">
+      <button type="button" class="btn ghost small" data-act="welcome-drafts-clear">Throw away</button>
+      <button type="button" class="btn accept small" data-act="welcome-drafts-send">Send all ${draftSubs.length}</button>
+    </div>
+  </div>` : '';
+
   const owedStrip = canManage && owed.length ? `
   <div class="card welcome-owed" style="margin-bottom:14px">
     <div class="lead">
@@ -4489,6 +4512,7 @@ function viewUsers() {
     ${kpiTile('Work email off', mailOffCount, mailOffHint, mailOffCount ? 'amber' : 'green')}
   </div>
   ${owedStrip}
+  ${draftStrip}
 
   <div class="card flush" style="margin-bottom:14px">
     <div class="card-head">
@@ -14270,21 +14294,32 @@ const ACTIONS = {
   // but the admin who set it has it in front of them. So the dialog asks for it:
   // typed, it goes into that person's card and nowhere else, once. Left empty,
   // the mail is the code shape and they choose their own password.
+  //
+  // Twenty people means twenty mails, and the shop wants to read them before any
+  // of them leaves: so there is Save draft too, and one button on Users sends
+  // the lot. A draft holds the sealed password in the Worker and nothing else.
   'welcome-person': (el) => {
     const id = el.getAttribute('data-id');
     const name = el.getAttribute('data-name') || 'this person';
     if (!id) return;
+    const drafted = (S.d.welcomeDrafts || []).includes(id);
     modal({
-      title: 'Send the welcome mail',
-      sub: `To ${name} only - their own role, their own department, their own way in.`,
+      title: 'Welcome mail',
+      sub: `To ${esc(name)} only - their own role, their own department, their own way in.`,
       body: `<p class="sub-line" style="margin-bottom:12px">If you set the password for ${esc(name)} yourself, type it here and it goes in the mail once. Leave it empty and they get a code to set their own.</p>
         <label class="field"><span>Password you set for them (optional)</span>
           <input name="password" type="text" autocomplete="off" spellcheck="false"
                  placeholder="name@123" />
         </label>
-        <p class="sub-line" style="margin-top:8px">Nothing is shown back to you after sending - the mail is the only copy.</p>`,
-      submit: 'Send',
-      submitClass: 'accept',
+        <p class="sub-line" style="margin-top:8px">Nothing is shown back to you after saving or sending - the mail is the only copy.</p>
+        ${drafted ? '<p class="sub-line" style="margin-top:6px">A draft for this person is already saved. Saving again replaces it.</p>' : ''}
+        <div class="form-actions">
+          <button type="button" class="btn ghost" data-modal-close>Cancel</button>
+          <button type="button" class="btn" data-draft-save>Save draft</button>
+          <button type="submit" class="btn accept">Send now</button>
+        </div>`,
+      plain: true,
+      closeX: true,
       async onSubmit(data) {
         const pw = String(data.password || '').trim();
         const r = await api(`/api/users/${encodeURIComponent(id)}/welcome`, 'POST', pw ? { password: pw } : {});
@@ -14295,6 +14330,63 @@ const ACTIONS = {
         r.status === 'sent' ? 'ok' : 'err');
       },
     });
+    const save = $('#modal') && $('#modal').querySelector('[data-draft-save]');
+    if (save) {
+      save.addEventListener('click', async () => {
+        const field = $('#modal') && $('#modal').querySelector('input[name="password"]');
+        const pw = String(field ? field.value : '').trim();
+        save.disabled = true;
+        const label = save.textContent;
+        save.textContent = 'Saving…';
+        try {
+          const r = await api(`/api/users/${encodeURIComponent(id)}/welcome/draft`, 'POST', pw ? { password: pw } : {});
+          const list = (S.d.welcomeDrafts || []).filter((x) => x !== id);
+          list.push(id);
+          S.d.welcomeDrafts = list;
+          closeModal();
+          toast(`Draft saved for ${name} - ${r.drafted} ready to send`, 'ok', 'Not sent yet');
+          render();
+        } catch (e) {
+          toast(e.message || 'Could not save the draft', 'err');
+          save.disabled = false;
+          save.textContent = label;
+        }
+      });
+    }
+  },
+
+  // Every drafted welcome, in one go. Each person still gets their own mail with
+  // their own password; the send drops each draft as it goes, so pressing again
+  // never mails anybody twice.
+  'welcome-drafts-send': async () => {
+    const n = (S.d.welcomeDrafts || []).length;
+    if (!n) { toast('No drafts saved yet', 'warn'); return; }
+    if (!confirm(`Send the ${n} drafted welcome mail${n === 1 ? '' : 's'} now?\n\nEach person gets their own mail with their own password. Nobody receives anyone else's.`)) return;
+    const btn = document.querySelector('[data-act="welcome-drafts-send"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+    try {
+      const r = await api('/api/mail/welcome/drafts/send', 'POST', {});
+      const tail = r.failed ? ` · ${r.failed} failed, still drafted` : '';
+      toast(`Drafts sent: ${r.sent} of ${r.total}${tail}${r.skipped ? ` · ${r.skipped} skipped` : ''}`,
+        r.failed ? 'warn' : 'ok', r.failed ? 'Some inboxes did not get it' : 'Check the Dispatch logs');
+      await loadApp();
+    } catch (e) {
+      toast(e.message || 'Could not send the drafts', 'err');
+      if (btn) { btn.disabled = false; btn.textContent = `Send all ${n}`; }
+    }
+  },
+
+  'welcome-drafts-clear': async () => {
+    const n = (S.d.welcomeDrafts || []).length;
+    if (!n) return;
+    if (!confirm(`Throw away ${n} drafted welcome mail${n === 1 ? '' : 's'}?\n\nNothing is sent, and the passwords you typed are gone with them.`)) return;
+    try {
+      await api('/api/mail/welcome/drafts', 'DELETE', {});
+      toast('Drafts thrown away', 'ok');
+      await loadApp();
+    } catch (e) {
+      toast(e.message || 'Could not clear the drafts', 'err');
+    }
   },
 
   'mail-logs': async () => {

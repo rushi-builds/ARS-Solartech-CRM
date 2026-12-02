@@ -76,6 +76,10 @@ jobs:
       # it - and never by anyone else's send.
       - name: Smoke-test the welcome with a typed password
         run: npm run smoke:welcome-password
+      # Write the twenty mails first, send them in one press. The password a
+      # draft carries is sealed, and the row goes the moment the mail does.
+      - name: Smoke-test drafted welcomes
+        run: npm run smoke:welcome-drafts
       # The doors and the locks, tried the way a stranger would try them: no
       # session, a foreign Origin, a guessed password, a switched-off account, a
       # web page renamed .pdf, a walk out of the web root, a bad URL. Every one

@@ -313,6 +313,34 @@ export async function setWelcomePending(db: D1Database, sub: string, pending: bo
     .run();
 }
 
+/** A welcome that was written and not sent: the person, and the sealed secret. */
+export type WelcomeDraft = { sub: string; sealed: string; made_by: string | null; made_at: string };
+
+export async function listWelcomeDrafts(db: D1Database): Promise<WelcomeDraft[]> {
+  const { results } = await db
+    .prepare('SELECT sub, sealed, made_by, made_at FROM welcome_drafts ORDER BY made_at')
+    .all<WelcomeDraft>();
+  return results || [];
+}
+
+export async function putWelcomeDraft(
+  db: D1Database, draft: { sub: string; sealed: string; madeBy?: string | null },
+): Promise<void> {
+  await db
+    .prepare('INSERT INTO welcome_drafts (sub, sealed, made_by, made_at) VALUES (?, ?, ?, ?) '
+      + 'ON CONFLICT(sub) DO UPDATE SET sealed = excluded.sealed, made_by = excluded.made_by, made_at = excluded.made_at')
+    .bind(draft.sub, draft.sealed, draft.madeBy || null, nowISO())
+    .run();
+}
+
+export async function dropWelcomeDraft(db: D1Database, sub: string): Promise<void> {
+  await db.prepare('DELETE FROM welcome_drafts WHERE sub = ?').bind(sub).run();
+}
+
+export async function clearWelcomeDrafts(db: D1Database): Promise<void> {
+  await db.prepare('DELETE FROM welcome_drafts').run();
+}
+
 /** Every super admin of one department, used for escalation alerts. */
 export async function listDeptAdmins(db: D1Database, dept: string): Promise<User[]> {
   // Matched on the folded name, not on the text: a department that was renamed

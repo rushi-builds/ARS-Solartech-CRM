@@ -1724,6 +1724,11 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .card.welcome-owed .lead { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .card.welcome-owed .lead h3 { font-family: var(--display); font-size: 13.5px; font-weight: 600; letter-spacing: -0.015em; }
 .card.welcome-owed .btn { flex: none; }
+/* The drafted welcomes: same shape as the owed strip, in the brand's own tone,
+   because a draft is somebody's work in progress rather than a thing forgotten. */
+.card.drafts-ready { border-color: var(--accent-line); background: var(--accent-soft); }
+.card.drafts-ready .head-ico { background: var(--surface); border-color: var(--accent-line); color: var(--accent-text); }
+.card.drafts-ready .inline { flex: none; }
 @media (max-width: 620px) {
   .card.welcome-owed { flex-direction: column; align-items: flex-start; }
 }
