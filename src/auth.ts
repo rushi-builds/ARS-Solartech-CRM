@@ -122,6 +122,29 @@ const WEAK_PASSWORDS = new Set([
   'india123', 'pune1234', 'sunshine1', 'football', 'baseball', 'superman',
 ]);
 
+/**
+ * The password every new account gets: first name, capital letter, @123.
+ *
+ * The shop's own rule, written down so nobody has to type a password into a
+ * mail again: `Amit@123` for Amit Pawar, `Ktm@123` for ktm. It is derived from
+ * the name the account already has, so it is the same word whichever screen or
+ * button sends the welcome - and it is set on the account at the same moment it
+ * is mailed, so the mail can never print a password that does not open the door.
+ *
+ * Deliberately not run through `passwordProblem`: the rule is the office's, and
+ * a three-letter name ("Ktm@123") is shorter than the eight a typed password
+ * would need to be.
+ */
+export function standardPassword(name?: string | null, email?: string | null): string {
+  const source = String(name || '').trim() || String(email || '').split('@')[0] || '';
+  const first = source.split(/[\s._-]+/).filter(Boolean)[0] || '';
+  const letters = first.replace(/[^A-Za-z0-9]/g, '');
+  const word = letters
+    ? letters.charAt(0).toUpperCase() + letters.slice(1).toLowerCase()
+    : 'User';
+  return `${word}@123`;
+}
+
 export function passwordProblem(pw: unknown): string | null {
   const s = String(pw ?? '');
   if (s.length < 8) return 'Password must be at least 8 characters';

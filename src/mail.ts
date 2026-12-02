@@ -155,14 +155,17 @@ export function screenLink(origin: string, path: string, label: string): MailLin
  * renders the same way.
  */
 /** The date a mail is signed with, in the shop's own numbers. */
-function mailDay(at?: string): string {
-  const iso = String(at || '').slice(0, 10);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
-    const [y, m, d] = iso.split('-');
-    return `${d}-${m}-${y}`;
-  }
-  const now = new Date();
-  return `${String(now.getDate()).padStart(2, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${now.getFullYear()}`;
+function mailDay(at?: string, iso = false): string {
+  const day = String(at || '').slice(0, 10);
+  const stamp = /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : (() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  })();
+  // The day-first form reads like a letter; the machine form is what the drawn
+  // welcome mail carries, so it asks for it by name.
+  if (iso) return stamp;
+  const [y, m, d] = stamp.split('-');
+  return `${d}-${m}-${y}`;
 }
 
 /**
@@ -174,7 +177,7 @@ function mailDay(at?: string): string {
  * known, a test harness), the firm name is printed instead - a broken image is
  * worse than a word.
  */
-export function mailHeader(o: { firm: string; origin?: string; label: string; when?: string }): string {
+export function mailHeader(o: { firm: string; origin?: string; label: string; when?: string; isoDay?: boolean }): string {
   const firm = esc(o.firm || 'ARS Solartech');
   const origin = String(o.origin || '').replace(/\/+$/, '');
   const mark = origin
@@ -184,13 +187,16 @@ export function mailHeader(o: { firm: string; origin?: string; label: string; wh
       <table role="presentation" cellpadding="0" cellspacing="0" width="100%"><tr>
         <td style="vertical-align:middle">${mark}</td>
         <td style="vertical-align:middle;padding-left:12px;font-size:12px;color:#6b7280">·&nbsp; ${esc(o.label)}</td>
-        <td align="right" style="vertical-align:middle;font-size:11.5px;color:#9aa1ab;white-space:nowrap">${esc(mailDay(o.when))} &nbsp;·&nbsp; ${firm}</td>
+        <td align="right" style="vertical-align:middle;font-size:11.5px;color:#9aa1ab;white-space:nowrap">${esc(mailDay(o.when, o.isoDay))} &nbsp;·&nbsp; ${firm}</td>
       </tr></table>
     </td></tr>`;
 }
 
-export function mailButton(link: MailLink | null): string {
+export function mailButton(link: MailLink | null, caption?: string): string {
   if (!link) return '';
+  const under = caption
+    ? `<div style="margin-top:11px;font-size:11.5px;line-height:1.5;color:#6b7280">${esc(caption)}</div>`
+    : '';
   // The gold of the app, not a grey box: this is the one thing in the mail a
   // person is meant to press, and a dark button next to dark text reads as a
   // footer. The address is not printed underneath any more - a raw URL is
@@ -202,9 +208,9 @@ export function mailButton(link: MailLink | null): string {
           <a href="${esc(link.url)}" style="display:inline-block;padding:13px 28px;font-size:14px;font-weight:700;letter-spacing:.01em;color:#231a06;text-decoration:none;border-radius:11px">${esc(link.label)}</a>
         </td>
       </tr></table>
-      <div style="margin-top:11px;font-size:11.5px;line-height:1.5;color:#9aa1ab">
+      ${under || `<div style="margin-top:11px;font-size:11.5px;line-height:1.5;color:#9aa1ab">
         Button not opening? <a href="${esc(link.url)}" style="color:#0e7a52;text-decoration:underline;font-weight:600">Click here to open it</a>.
-      </div>
+      </div>`}
     </td></tr>`;
 }
 
@@ -973,11 +979,10 @@ export type WelcomePayload = {
 };
 
 /* What the mail says when the office has not written its own words. */
-const DEFAULT_WORDS = `Hello {{name}},
+export const WELCOME_WORDS = `Good morning, {{name}}
 
-We have launched our new CRM software! - everything about an order (design, approval, material, production, QC and dispatch) now lives in one place, showing only the work that is yours. Your account is ready.
-
-Sign in with the details in this mail, and keep them somewhere safe. If anything looks wrong, tell the office.`;
+We have launched our new CRM software! - everything about an order (design, approval, material, production, QC and dispatch) now lives in one place, showing only the work that is yours. Your account is ready.`;
+const DEFAULT_WORDS = WELCOME_WORDS;
 
 export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
   const firm = String(input.firm || 'ARS Solartech').trim() || 'ARS Solartech';
@@ -1057,7 +1062,7 @@ export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
   // copy, which is the part that must not be lost.
   const repeatsCredential = /\{\{\s*(password|code)\s*\}\}/i.test(typedMessage);
   const link: MailLink | null = origin
-    ? { label: 'Open the dashboard', url: signIn, text: signIn }
+    ? { label: 'Log in to Software', url: signIn, text: signIn }
     : null;
 
   // The sign-in details, in the shape the shop drew: a labelled card, the ID and
@@ -1066,18 +1071,18 @@ export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
   // Whether the typed words already print these, so the box does not say it twice.
   const wordsHaveId = /\{\{\s*email\s*\}\}/i.test(typedMessage);
   const wordsHaveSecret = /\{\{\s*(password|code)\s*\}\}/i.test(typedMessage);
-  const noteLine = 'Save your credentials. You can change your password any time from your account menu.';
-  const idRow = `<tr><td style="padding:3px 0;font-size:13px;color:#374151;width:112px">Login ID</td>`
+  const noteLine = 'Keep your credentials safe. You can change your password on the login page anytime.';
+  const idRow = `<tr><td style="padding:3px 0;font-size:13px;color:#374151;width:96px">Login ID:</td>`
     + `<td style="padding:3px 0;font-size:13.5px;font-weight:700;color:#111827;word-break:break-all">${esc(input.email)}</td></tr>`;
   const secretRow = password
-    ? `<tr><td style="padding:3px 0;font-size:13px;color:#374151">Password</td>`
-      + `<td style="padding:3px 0"><span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14.5px;font-weight:700;letter-spacing:.02em;color:#111827;background:#ffffff;border:1px solid #dfe4ea;border-radius:6px;padding:2px 9px">${esc(password)}</span></td></tr>`
-    : `<tr><td style="padding:3px 0;font-size:13px;color:#374151">Set your own</td>`
+    ? `<tr><td style="padding:3px 0;font-size:13px;color:#374151">Password:</td>`
+      + `<td style="padding:3px 0;font-size:13.5px;font-weight:700;color:#111827">${esc(password)}</td></tr>`
+    : `<tr><td style="padding:3px 0;font-size:13px;color:#374151">Set your own:</td>`
       + `<td style="padding:3px 0"><span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:18px;font-weight:700;letter-spacing:.22em;color:#111827;background:#ffffff;border:1px solid #dfe4ea;border-radius:6px;padding:4px 10px">${esc(code)}</span></td></tr>`;
   const careLine = password
     ? (wordsHaveSecret
       ? noteLine
-      : `<b>Save your credentials.</b> This mail is the only copy of the password - the CRM stores it scrambled. You can change it any time from your account menu.`)
+      : `<b>Keep your credentials safe.</b> You can change your password on the login page anytime.`)
     : `<b>Save your credentials.</b> The CRM stores passwords scrambled, so an old one cannot be sent again. On the login page press <b>Forgot your password?</b>, enter your email, then this code and a new password. It works once, in the next ${minutes} minutes.`;
   const boxRows = `${wordsHaveId ? '' : idRow}${wordsHaveSecret ? '' : secretRow}`;
   const signInBox = boxRows
@@ -1095,7 +1100,7 @@ export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
   const wordsSaySave = /(save|keep)\s+(your|them|this)/i.test(typedMessage);
   const looseNote = !signInBox && !wordsSaySave
     ? `<p style="margin:14px 0 0;font-size:11.5px;line-height:1.55;color:#6b7280">${password
-      ? '<b>Save your credentials.</b> This mail is the only copy of the password - the CRM stores it scrambled.'
+      ? '<b>Keep your credentials safe.</b> You can change your password on the login page anytime.'
       : '<b>Save your credentials.</b> The CRM stores passwords scrambled, so an old one cannot be sent again.'}</p>`
     : '';
 
@@ -1106,17 +1111,14 @@ export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
     ['Orders', 'Every order with its stage, dates and owner.'],
     ['My work', "Today's steps assigned to you, with a live countdown."],
     ['Documents', 'Invoice, lorry kit and QC sheet, ready to print.'],
-    ['Daily briefing', 'One short morning email with only your work.'],
+    ['Daily briefing', 'One short morning email with only your work'],
   ];
 
   const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
   <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3e6ea;border-radius:10px">
-    ${mailHeader({ firm, origin, label: 'Welcome to software', when: input.day || '' })}
+    ${mailHeader({ firm, origin, label: 'Welcome to software', when: input.day || '', isoDay: true })}
     <tr><td style="padding:22px 22px 0">
-      <h1 style="margin:0 0 6px;font-size:22px;line-height:1.3;letter-spacing:-0.015em;color:#111827">${headline}</h1>
-      <p style="margin:0 0 2px;font-size:11.5px;color:#9aa1ab">
-        ${esc(role)}${dept ? ` &nbsp;·&nbsp; ${esc(dept)}` : ''}${addedBy ? ` &nbsp;·&nbsp; added by ${esc(addedBy)}` : ''}
-      </p>
+      <h1 style="margin:0 0 10px;font-size:22px;line-height:1.3;letter-spacing:-0.015em;color:#111827">${headline}</h1>
       ${wordBlocks}
     </td></tr>
     ${signInBox ? `<tr><td style="padding:18px 22px 0">${signInBox}</td></tr>` : ''}
@@ -1130,13 +1132,12 @@ export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
         </tr>`).join('')}
       </table>
     </td></tr>
-    ${mailButton(link)}
-    <tr><td style="padding:4px 22px 14px">
-      <p style="margin:0;font-size:12px;line-height:1.6;color:#6b7280">
-        If anything looks wrong, tell the office${cc.length ? ` (${esc(cc[0])})` : ''} - this mail was sent because an account was created for ${esc(input.email)}.
+    ${mailButton(link, 'Click the button above to open.')}
+    <tr><td style="padding:10px 22px 18px;border-top:1px solid #eef0f3">
+      <p style="margin:0;font-size:11.5px;line-height:1.6;color:#6b7280">
+        If anything looks wrong, reply to the office - this is an automatically generated email, please do not reply to it.
       </p>
     </td></tr>
-    ${mailFooterLines({ cc, sentBy: input.sentBy })}
   </table>
   </body></html>`;
 

@@ -172,13 +172,13 @@ console.log('\nSettings is where the hold is switched, and it saves');
   await wait(500);
   const box = d.querySelector('[data-notify="holdWelcome"]');
   ok(!!box, 'the switch is in the welcome card');
-  ok(box && !box.checked, 'off by default, because one new joiner is the usual case');
+  ok(box && box.checked, 'on by default: a person with an account is told how to sign in');
   const card = box ? box.closest('.mail-feature') : null;
-  ok(!!card && /Hold the welcome for now/.test(card.textContent), 'and it says what holding means');
-  ok(!!card && /only the people who have not been told yet/.test(card.textContent.replace(/\s+/g, ' ')),
-    'and promises that nobody is mailed twice');
+  ok(!!card && /Mail a welcome to every new account/.test(card.textContent), 'and the switch says what it does');
+  ok(!!card && /marked as waiting/.test(card.textContent.replace(/\s+/g, ' ')),
+    'and that switching it off only holds the mail, it does not lose it');
 
-  box.checked = true;
+  box.checked = false;
   box.dispatchEvent(new window.Event('change', { bubbles: true }));
   const save = d.querySelector('[data-act="mail-save"]');
   ok(!!save, 'the card still has its own Save');
@@ -221,8 +221,12 @@ console.log('\nadding somebody while the hold is on says so, instead of pretendi
   const form = d.querySelector('#modalForm');
   ok(!!form, 'the add form opened');
   form.querySelector('[name="name"]').value = 'New Person';
+  form.querySelector('[name="name"]').dispatchEvent(new window.Event('input', { bubbles: true }));
   form.querySelector('[name="email"]').value = 'new@ars.test';
-  form.querySelector('[name="password"]').value = 'Supplied#2026';
+  form.querySelector('[name="email"]').dispatchEvent(new window.Event('input', { bubbles: true }));
+  ok(!form.querySelector('[name="password"]'), 'there is no password to type: the rule sets it');
+  const auto = form.querySelector('[data-auto-pw]');
+  ok(auto && auto.textContent === 'New@123', 'and the form shows the word it will set', auto ? auto.textContent : '');
   form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await wait(700);
 
