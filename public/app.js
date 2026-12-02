@@ -8669,12 +8669,96 @@ function splitLoose(line) {
  * streams are usually compressed, so each one is inflated first.
  */
 
+/* How wide each code is, straight from the font's own /W table.
+ *
+ * This is the difference between reading and guessing: a PDF that draws letter
+ * by letter gives the position of every glyph, and the font says how far the
+ * pen should have moved. Where the pen moved further than the glyph is wide,
+ * that gap is a space - measured, not inferred from the letters around it.
+ */
+function pdfWidths(dict) {
+  const at = dict.search(/\/W\s*\[/);
+  if (at < 0) return null;
+  let i = dict.indexOf('[', at) + 1;
+  let depth = 1;
+  const from = i;
+  while (i < dict.length && depth > 0) {
+    const c = dict[i];
+    if (c === '[') depth++;
+    else if (c === ']') depth--;
+    i++;
+  }
+  const body = dict.slice(from, Math.max(from, i - 1));
+  const widths = new Map();
+  const rest = body.replace(/(\d+)\s*\[([^\]]*)\]/g, (whole, startCode, nums) => {
+    const first = Number(startCode);
+    nums.trim().split(/\s+/).filter(Boolean).forEach((n, idx) => {
+      const value = Number(n);
+      if (Number.isFinite(value)) widths.set(first + idx, value);
+    });
+    return ' ';
+  });
+  for (const range of rest.matchAll(/(\d+)\s+(\d+)\s+([\d.]+)/g)) {
+    const first = Number(range[1]);
+    const last = Math.min(Number(range[2]), first + 4096);
+    const value = Number(range[3]);
+    for (let code = first; code <= last; code++) widths.set(code, value);
+  }
+  return widths.size ? widths : null;
+}
+
+/* Type 3 and other simple fonts keep a plain /Widths array instead, measured in
+   glyph space, so the font's own /FontMatrix says how big one glyph unit is. */
+function pdfSimpleWidths(dict, objs) {
+  const first = /\/FirstChar\s+(\d+)/.exec(dict);
+  if (!first) return null;
+  let body = '';
+  const inline = /\/Widths\s*\[([\s\S]*?)\]/.exec(dict);
+  if (inline) body = inline[1];
+  else {
+    const ref = /\/Widths\s+(\d+)\s+\d+\s+R/.exec(dict);
+    const obj = ref && objs.get(Number(ref[1]));
+    if (!obj) return null;
+    const text = obj.data ? latin1(obj.data) : obj.dict;
+    const arr = /\[([\s\S]*?)\]/.exec(text);
+    if (!arr) return null;
+    body = arr[1];
+  }
+  const matrix = /\/FontMatrix\s*\[([\s\S]*?)\]/.exec(dict);
+  const scale = matrix ? Number(matrix[1].trim().split(/\s+/)[0]) || 0.001 : 0.001;
+  const widths = new Map();
+  body.trim().split(/\s+/).filter(Boolean).forEach((n, i) => {
+    const value = Number(n);
+    if (Number.isFinite(value)) widths.set(Number(first[1]) + i, value * scale * 1000);
+  });
+  return widths.size ? widths : null;
+}
+
 function pdfFontMap(dict, objs) {
-  const ref = /\/ToUnicode\s+(\d+)\s+\d+\s+R/.exec(dict);
-  if (!ref) return null;
-  const obj = objs.get(Number(ref[1]));
-  if (!obj || !obj.data) return null;
-  return parseCMap(latin1(obj.data));
+  const cmap = (() => {
+    const ref = /\/ToUnicode\s+(\d+)\s+\d+\s+R/.exec(dict);
+    const obj = ref && objs.get(Number(ref[1]));
+    return obj && obj.data ? parseCMap(latin1(obj.data)) : { map: new Map(), wide: false };
+  })();
+  const desc = /\/DescendantFonts\s*\[\s*(\d+)\s+\d+\s+R/.exec(dict);
+  const inner = desc && objs.get(Number(desc[1])) ? objs.get(Number(desc[1])).dict : dict;
+  cmap.widths = pdfWidths(inner) || pdfWidths(dict) || pdfSimpleWidths(dict, objs);
+  const dw = /\/DW\s+([\d.]+)/.exec(inner) || /\/DW\s+([\d.]+)/.exec(dict);
+  cmap.dw = dw ? Number(dw[1]) : 1000;
+  return cmap;
+}
+
+/* The advance of one drawn string, in the same units as x and y. */
+function pdfAdvance(bytes, font) {
+  if (!font || !font.widths) return 0;
+  const step = font.wide ? 2 : 1;
+  let total = 0;
+  for (let i = 0; i + step <= bytes.length; i += step) {
+    const code = step === 2 ? (bytes[i] << 8) | bytes[i + 1] : bytes[i];
+    const width = font.widths.get(code);
+    total += width === undefined ? font.dw || 1000 : width;
+  }
+  return total / 1000;
 }
 
 async function pdfObjectStreams(bytes) {
@@ -8862,7 +8946,10 @@ function pdfPageFonts(dict, objs) {
     const obj = objs.get(Number(fontDict[1]));
     if (obj) body = obj.dict;
   }
-  for (const m of body.matchAll(/\/([A-Za-z0-9+.-]+)\s+(\d+)\s+\d+\s+R/g)) {
+  // PDF names may hold almost anything but a delimiter, and generators do use
+  // them: "C2_0" is a font name, and an underscore left out of this class meant
+  // a whole document was read with no font at all, so its text came out shifted.
+  for (const m of body.matchAll(/\/([^\s/<>\[\]()]+)\s+(\d+)\s+\d+\s+R/g)) {
     const fontObj = objs.get(Number(m[2]));
     if (!fontObj) continue;
     fonts.set(m[1], pdfFontMap(fontObj.dict, objs));
@@ -8958,12 +9045,13 @@ function pdfPageStreams(page, objs) {
 /* A text position in the space the page is actually drawn in: the text matrix
    point put through the page's transform, with the font size scaled the same
    way so the gap thresholds still mean something. */
-function pdfSpot(x, y, size, ctm, text) {
+function pdfSpot(x, y, size, ctm, text, wide) {
   const px = x * ctm[0] + y * ctm[2] + ctm[4];
   const py = x * ctm[1] + y * ctm[3] + ctm[5];
   const sx = Math.hypot(ctm[0], ctm[1]) || 1;
   const sy = Math.hypot(ctm[2], ctm[3]) || 1;
-  return { x: px, y: py, size: Math.abs(size) * Math.min(sx, sy), text };
+  const scale = Math.min(sx, sy);
+  return { x: px, y: py, size: Math.abs(size) * scale, text, adv: wide ? Math.abs(size) * scale * wide : 0 };
 }
 
 function pdfRuns(objs) {
@@ -9087,7 +9175,7 @@ function pdfRuns(objs) {
           const raw = pdfDecode(last.bytes, font).replace(/\s+/g, ' ');
           // A space is often its own string, drawn to move the pen on. Dropping
           // it with the trim is what welded "SOLAR SOLUTIONS" into one word.
-          if (raw.trim()) runs.push(pdfSpot(x, y, size, ctm, raw.trim() + (/\s$/.test(raw) ? ' ' : '')));
+          if (raw.trim()) runs.push(pdfSpot(x, y, size, ctm, raw.trim() + (/\s$/.test(raw) ? ' ' : ''), pdfAdvance(last.bytes, font)));
           else if (raw) runs.push(pdfSpot(x, y, size, ctm, ' '));
         }
         stack = [];
@@ -9101,7 +9189,13 @@ function pdfRuns(objs) {
             if (item.t === 'str') text += pdfDecode(item.bytes, font);
             else if (item.t === 'num' && item.v < -180) text += ' ';
           }
-          if (text.trim()) runs.push(pdfSpot(x, y, size, ctm, text));
+          if (text.trim()) {
+            let advance = 0;
+            for (const item of arrTok.items) {
+              if (item.t === 'str') advance += pdfAdvance(item.bytes, font);
+            }
+            runs.push(pdfSpot(x, y, size, ctm, text, advance));
+          }
           else if (text) runs.push(pdfSpot(x, y, size, ctm, ' '));
         }
         stack = [];
@@ -9159,38 +9253,46 @@ function gridFromRuns(runs) {
       if (steps.length) letterStep = steps[Math.floor(steps.length / 2)];
     }
     let prev = null;
-    let pendingSpace = false;
+    let spaceAsked = false;
     for (const run of line.runs) {
       if (!run.text.trim()) {
-        pendingSpace = true;
+        // A space the writer drew on purpose. It used to be appended and then
+        // trimmed straight off again, which is what glued "SOLAR AND" into
+        // "SOLARAND" and "SOLAR SOLUTIONS" into "SOLARSOLUTIONS".
+        spaceAsked = true;
         continue;
       }
-      if (pendingSpace && cells.length) {
-        cells[cells.length - 1] = `${cells[cells.length - 1]} `.trimEnd();
-        pendingSpace = false;
-      }
+      // How far the pen actually travelled past the last glyph. When the font's
+      // own widths are known this is a measurement; it is what tells "Bram" and
+      // "hashakti" apart from "Bram hashakti" without a dictionary.
+      const measured = prev && prev.adv > 0 ? run.x - (prev.x + prev.adv) : null;
+      const rough = prev ? run.x - (prev.x + prev.text.length * prev.size * 0.5) : Infinity;
+      // Two texts drawn on top of each other - a generated PDF sometimes stamps
+      // one over the other - cannot be read as one word: interleaving their
+      // letters gives "TotGalS (TaIfNte: r2 7taBxX)G". They start a new cell
+      // instead, so both stay readable.
+      const stacked = measured !== null && measured < -1.2;
       // A word further than about one glyph from the last one is a new cell; a
       // word that follows closely is the same cell, wrapped by the exporter.
-      const gap = prev ? run.x - (prev.x + prev.text.length * prev.size * 0.5) : Infinity;
-      if (prev && gap < run.size * 0.9) {
-        // Most PDFs draw a word letter by letter, each glyph its own run with no
-        // gap at all. A space here would turn "Authorised" into "A u t h o r i s
-        // e d", so the space is only added when the gap is a real one.
+      if (prev && rough < run.size * 0.9 && !stacked) {
+        const step = run.x - prev.x;
+        let spaced;
+        if (spaceAsked) spaced = true;
+        else if (measured !== null) spaced = measured > Math.max(0.5, run.size * 0.11);
+        else if (letterStep) spaced = step > letterStep * 1.55;
+        else spaced = rough > run.size * 0.14;
+        // With no widths to measure by, the letters themselves are the last
+        // signal: lower case then upper case is two words however tight the gap.
+        if (!spaced && measured === null && /[a-z]$/.test(prev.text) && /^[A-Z]/.test(run.text)) spaced = true;
         const cellText = cells[cells.length - 1];
-        const step = prev ? run.x - prev.x : 0;
-        let spaced = letterStep ? step > letterStep * 1.55 : gap > run.size * 0.14;
-        // Where the width test is unsure, the letters themselves say it: a word
-        // ending in lower case followed by one starting in upper case is two
-        // words, however tight the gap ("hashaktiSolar" -> "hashakti Solar").
-        if (!spaced && /[a-z]$/.test(prev.text) && /^[A-Z]/.test(run.text)) spaced = true;
-        const carriesSpace = /\s$/.test(prev.text);
-        cells[cells.length - 1] = spaced || carriesSpace
+        cells[cells.length - 1] = spaced || /\s$/.test(prev.text)
           ? `${cellText.trimEnd()} ${run.text}`.trim()
           : `${cellText}${run.text}`;
       } else {
         cells.push(run.text);
         starts.push(Math.round(run.x));
       }
+      spaceAsked = false;
       prev = run;
     }
     rows.push({ y: line.y, cells, starts });
