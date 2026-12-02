@@ -2559,14 +2559,14 @@ function countUpNumbers(root) {
       el.textContent = countText(to, dec) + suffix;
       continue;
     }
-    const duration = 620;
+    const duration = 1000;
     let start = null;
     const tick = (now) => {
       if (!el.isConnected) return;
       const stamp = typeof now === 'number' ? now : Date.now();
       if (start === null) start = stamp;
       const t = Math.min(1, Math.max(0, (stamp - start) / duration));
-      const eased = 1 - (1 - t) ** 3;
+      const eased = 1 - Math.pow(1 - t, 4);
       el.textContent = countText(shown + (to - shown) * eased, dec) + suffix;
       if (t < 1) raf(tick);
       else el.textContent = countText(to, dec) + suffix;
