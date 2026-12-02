@@ -343,7 +343,7 @@ console.log('\nan OC is added up from its line items, not guessed');
   ok(doc.order.customer === 'Bramhashakti Solar EPC & Power Solutions', 'the buyer block is the customer');
   ok(doc.order.po_date === '2026-11-17' && doc.order.due_date === '2026-11-30', 'both dates come from the document');
   ok(doc.order.mt === null, 'MT stays empty, because this OC has no material weight');
-  ok(window.askWhich([doc.order]).join(',') === 'structure_type,conf_date,priority,sales_owner,plan,remarks',
+  ok(window.askWhich([doc.order]).join(',') === 'conf_date,priority,sales_owner,plan,remarks',
     'only the parameters the OC never named are asked for', window.askWhich([doc.order]).join(','));
 
   const kg = window.extractDocumentOrder([
@@ -355,8 +355,17 @@ console.log('\nan OC is added up from its line items, not guessed');
   ], 'JRP ENTERPRISES.pdf');
   ok(kg.order.mt === 3.4, 'a materials OC in Kg becomes 3.4 MT', String(kg.order.mt));
   ok(kg.order.kwp === null, 'and has no kWp, because a weight is not a capacity');
-  ok(window.askWhich([kg.order]).join(',') === 'structure_type,po_date,conf_date,priority,sales_owner,plan,remarks',
+  ok(window.askWhich([kg.order]).join(',') === 'po_date,conf_date,priority,sales_owner,plan,remarks',
     'the parameters the weight-only OC never named are asked for', window.askWhich([kg.order]).join(','));
+
+  const mms = window.extractDocumentOrder([
+    ['Name and Address of Buyer', 'Supplier'],
+    ['Sunrise Solar', 'EVSTRUCT'],
+    ['# Description', 'HSN/SAC', 'Quantity'],
+    ['1 Solar Modules Mounting Structure', '730890', '500 kWp'],
+  ], 'sunrise.pdf');
+  ok(mms.order.structure_type === 'MMS',
+    'the long form "Solar Modules Mounting Structure" is read as MMS', mms.order.structure_type);
 }
 
 console.log('\nthe dialog reads the OC and asks only for what is really missing');

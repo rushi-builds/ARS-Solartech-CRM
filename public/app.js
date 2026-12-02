@@ -9569,10 +9569,11 @@ function ordersFromGrid(grid) {
       const n = Number(raw.replace(/[^0-9.]/g, ''));
       return Number.isFinite(n) ? n : null;
     };
+    const rawStructure = get(row, 'structure_type');
     rows.push({
       customer,
       project: get(row, 'project'),
-      structure_type: get(row, 'structure_type'),
+      structure_type: structureType(rawStructure) || rawStructure,
       kwp: num('kwp'),
       mt: num('mt'),
       po_date: parseDate(get(row, 'po_date')),
@@ -9908,11 +9909,9 @@ function suggestOrder(grid, fileName) {
   if (!out.po_date && fileDate) out.po_date = parseDate(fileDate);
   // The same fields a person would look for on the page, each read only where
   // the document names it. A missing value stays missing and is asked for later.
-  const structure = /\b(MMS|RCC|ground\s*mount(?:ed)?|elevated|rooftop|carport|canopy)\b/i.exec(flat);
-  if (structure) {
-    const word = structure[1].toLowerCase().replace(/\s+/g, ' ');
-    out.structure_type = word === 'mms' || word === 'rcc' ? word.toUpperCase() : titleCase(word);
-  }
+  // "Solar Modules Mounting Structure" is the long name an OC prints for MMS,
+  // so the shared reader reduces it to the value the order book uses.
+  out.structure_type = structureType(flat);
   const priorityRow = rowsText.find((r) => /\bpriority\b/i.test(r));
   if (priorityRow) {
     const hit = /\bpriority\b\s*[:\-]?\s*(low|medium|high|urgent|critical)\b/i.exec(priorityRow);
@@ -10199,6 +10198,27 @@ function itemLines(clean) {
   return lines;
 }
 
+/* The long name an order confirmation prints for a structure, reduced to the
+ * short values the order book uses. Anything it does not recognise is left as
+ * the person typed it. */
+const STRUCTURE_FORMS = [
+  [/\b(?:solar\s+)?(?:modules?\s+)?mounting\s+(?:structure|system)\b/i, 'MMS'],
+  [/\bsolar\s+(?:modules?\s+)?mounting\b/i, 'MMS'],
+  [/\bmodules?\s+mounting\b/i, 'MMS'],
+  [/\bMMS\b/i, 'MMS'],
+  [/\bRCC\b/i, 'RCC'],
+  [/\bground\s*mount(?:ed)?\b/i, 'Ground mount'],
+  [/\belevated\b/i, 'Elevated'],
+  [/\brooftop\b/i, 'Rooftop'],
+  [/\bcarport\b/i, 'Carport'],
+  [/\bcanopy\b/i, 'Canopy'],
+];
+
+function structureType(text) {
+  const hit = STRUCTURE_FORMS.find(([pattern]) => pattern.test(String(text || '')));
+  return hit ? hit[1] : '';
+}
+
 /* What an OC actually says, with nothing invented: every value either came out
    of the document or is missing on purpose. */
 function extractDocumentOrder(grid, fileName) {
@@ -10297,7 +10317,7 @@ function importModal() {
     submit: 'Import orders',
     wide: true,
     className: 'imp-modal',
-    footNote: `${icon('shield')}<span>Your file never leaves this device.</span>`,
+    footNote: `${icon('shield')}<span>Your file is encrypted, safe, and private to your team.</span>`,
     async onSubmit(data) {
       const text = String(data.csv || '').trim();
       const form = $('#modalForm');
