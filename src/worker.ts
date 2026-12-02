@@ -2158,6 +2158,10 @@ function sanitizeSettings(raw: any): Settings {
       holdWelcome: raw?.notify?.holdWelcome === undefined
         ? DEFAULT_SETTINGS.notify.holdWelcome
         : !!raw.notify.holdWelcome,
+      // The office's own words for the welcome mail. Trimmed, capped, and falling
+      // back to the built-in copy rather than to an empty mail.
+      welcomeSubject: str(raw?.notify?.welcomeSubject, 140) || DEFAULT_SETTINGS.notify.welcomeSubject,
+      welcomeMessage: str(raw?.notify?.welcomeMessage, 2000) || DEFAULT_SETTINGS.notify.welcomeMessage,
     },
     company: sanitizeCompany(raw?.company),
   };
@@ -3628,6 +3632,8 @@ async function sendWelcome(
     sentBy: `${sender.name} <${sender.email}>`,
     addedBy: opts.addedBy || '',
     firm: settings.notify.fromName || 'ARS Solartech',
+    subject: settings.notify.welcomeSubject,
+    message: settings.notify.welcomeMessage,
   });
   const today = todayISO();
   const r = await sendMail(env, settings, payload, `welcome:${user.sub}:${Date.now()}`, `${sender.name} <${sender.email}>`, {
@@ -5048,6 +5054,42 @@ app.post('/api/users/:sub/welcome', async (c) => {
   // The code is for that person's inbox, never for the screen of whoever sent
   // it: a code on a colleague's screen is a password they do not own.
   return c.json({ ok: r.status === 'sent', status: r.status, error: r.error, mode: r.mode, to: target.email });
+});
+
+/**
+ * What the welcome mail will look like, with the words as they are typed.
+ *
+ * A preview, not a send: no code is minted, nothing is logged, and the sample
+ * person is clearly a sample. Without this the only way to see a template was to
+ * mail somebody and ask them to read it back.
+ */
+app.get('/api/mail/welcome/preview', async (c) => {
+  const denied = guard(c, 'users');
+  if (denied) return denied;
+  const settings = await getSettings(c.env.DB);
+  const me: User = c.get('user');
+  const sender = senderFor(c.env, settings, 'admin');
+  const payload = buildWelcomeMail({
+    to: 'amit.design@example.com',
+    name: 'Amit Pawar',
+    email: 'amit.design@example.com',
+    role: 'Editor',
+    dept: 'Design',
+    origin: mailOrigin(c.env, c),
+    password: 'Sample-Pass-2627',
+    cc: [],
+    sentBy: `${sender.name} <${sender.email}>`,
+    addedBy: me.name || me.email || '',
+    firm: settings.notify.fromName || 'ARS Solartech',
+    subject: settings.notify.welcomeSubject,
+    message: settings.notify.welcomeMessage,
+  });
+  return c.json({
+    subject: payload.subject,
+    html: payload.html,
+    text: payload.text,
+    sample: { name: 'Amit Pawar', email: 'amit.design@example.com', password: 'Sample-Pass-2627' },
+  });
 });
 
 /**
