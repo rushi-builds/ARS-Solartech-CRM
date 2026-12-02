@@ -1045,7 +1045,18 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }
 .form-grid .wide { grid-column: 1 / -1; }
 .form-actions { display: flex; gap: 9px; justify-content: flex-end; margin-top: 18px; }
-.inline { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
+/* A short reassurance on the left of a dialog's buttons, such as the import
+   footer that says the file stays on the device. */
+.form-foot-note {
+  display: flex; align-items: center; gap: 7px; min-width: 0;
+  margin: 0 auto 0 0; font-size: 11.5px; line-height: 1.35; color: var(--text-3);
+}
+.form-foot-note svg { width: 14px; height: 14px; flex: none; }
+.imp-modal .form-actions { flex-wrap: wrap; }
+.imp-modal .form-foot-note { flex: 1 1 160px; }
+@media (max-width: 520px) {
+  .imp-modal .form-foot-note { flex-basis: 100%; }
+}.inline { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
 .search { min-width: 230px; flex: 1 1 230px; }
 .holiday-tags { display: flex; flex-wrap: wrap; gap: 7px; }
 .check-row { display: flex; gap: 8px; flex-wrap: wrap; }

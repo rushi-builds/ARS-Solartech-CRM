@@ -7766,6 +7766,7 @@ function modal(opts) {
       ${opts.sub ? `<p class="modal-sub">${esc(opts.sub)}</p>` : ''}`}
       ${opts.body}
       ${opts.plain ? '' : `<div class="form-actions">
+        ${opts.footNote ? `<p class="form-foot-note">${opts.footNote}</p>` : ''}
         <button type="button" class="btn ghost" data-modal-close>Cancel</button>
         <button type="submit" class="btn ${opts.submitClass || 'primary'}">${opts.submitHtml || esc(opts.submit || 'Save')}</button>
       </div>`}
@@ -9680,7 +9681,6 @@ function orderImportBoxHtml(id) {
           <p class="imp-step" id="${id}Step"></p>
         </div>
         <div class="imp-done" id="${id}Done" hidden></div>
-        <p class="imp-local" id="${id}Local">${icon('shield')}<span>Processed on your device.</span></p>
       </div>
       <div class="imp-success" id="${id}Success" hidden></div>
     </div>`;
@@ -10010,7 +10010,7 @@ const IMPORT_PARAMS = [
   { key: 'conf_date', label: 'Confirmation date', type: 'date', ask: ['conf_date'] },
   { key: 'due_date', label: 'Due date', type: 'date', ask: ['due_date'] },
   { key: 'priority', label: 'Priority', type: 'select', ask: ['priority'], options: ['Low', 'Medium', 'High', 'Urgent'] },
-  { key: 'sales_owner', label: 'Sales owner', type: 'text', hint: 'e.g. Rushikesh Dhumal', ask: ['sales_owner'] },
+  { key: 'sales_owner', label: 'Sales owner', type: 'text', hint: 'e.g. Suraj Chaudhari', ask: ['sales_owner'] },
   { key: 'plan', label: 'Delivery plan', type: 'plan', ask: ['o_des', 'o_pro', 'o_prd'] },
   { key: 'remarks', label: 'Remarks', type: 'text', hint: 'Anything the team should know', ask: ['remarks'] },
 ];
@@ -10286,8 +10286,8 @@ function importModal() {
       </label>
     </details>
     <div class="imp-template" id="ordImpTemplate">
-      <span>${icon('file')} Column template</span>
-      <a class="btn ghost small" href="#" id="tplLink">Download</a>
+      <span>${icon('file')} Need the exact column format?</span>
+      <a class="btn ghost small" href="#" id="tplLink">Download template</a>
     </div>`;
 
   modal({
@@ -10296,6 +10296,8 @@ function importModal() {
     body,
     submit: 'Import orders',
     wide: true,
+    className: 'imp-modal',
+    footNote: `${icon('shield')}<span>Your file never leaves this device.</span>`,
     async onSubmit(data) {
       const text = String(data.csv || '').trim();
       const form = $('#modalForm');
