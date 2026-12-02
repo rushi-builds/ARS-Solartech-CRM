@@ -3634,6 +3634,7 @@ async function sendWelcome(
     firm: settings.notify.fromName || 'ARS Solartech',
     subject: settings.notify.welcomeSubject,
     message: settings.notify.welcomeMessage,
+    day: todayISO(),
   });
   const today = todayISO();
   const r = await sendMail(env, settings, payload, `welcome:${user.sub}:${Date.now()}`, `${sender.name} <${sender.email}>`, {
@@ -5083,6 +5084,7 @@ app.get('/api/mail/welcome/preview', async (c) => {
     firm: settings.notify.fromName || 'ARS Solartech',
     subject: settings.notify.welcomeSubject,
     message: settings.notify.welcomeMessage,
+    day: todayISO(),
   });
   return c.json({
     subject: payload.subject,
