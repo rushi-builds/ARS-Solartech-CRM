@@ -196,8 +196,7 @@ console.log('the drop box says what it takes, and shows the ring while it reads'
     'the file picker accepts every format the reader knows');
   ok(/class="imp-ring"/.test(box), 'there is a spinning ring, in the panel that reads the file');
   ok(/id="t1Step"/.test(box) && /id="t1Done"/.test(box), 'a step line and a preview area follow it');
-  ok(/\.pdf, \.xlsx, \.docx/.test(box) && /PDF<\/i><i>XLSX<\/i><i>DOCX<\/i><i>CSV/.test(box),
-    'the box spells out the formats instead of naming one');
+  ok(/Excel \.xlsx, Word \.docx, PDF, CSV/.test(box), 'the box spells out the formats instead of naming one');
   ok(/@keyframes imp-spin/.test(css) && /animation: imp-spin/.test(css), 'the ring actually turns');
   ok(/\.imp-box\.busy \.imp-ico/.test(css), 'and the box dims while a file is being read');
   ok(/\.imp-chip\.warn/.test(css), 'a column the reader could not match is flagged amber');
@@ -344,7 +343,8 @@ console.log('\nan OC is added up from its line items, not guessed');
   ok(doc.order.customer === 'Bramhashakti Solar EPC & Power Solutions', 'the buyer block is the customer');
   ok(doc.order.po_date === '2026-11-17' && doc.order.due_date === '2026-11-30', 'both dates come from the document');
   ok(doc.order.mt === null, 'MT stays empty, because this OC has no material weight');
-  ok(window.askWhich([doc.order]).length === 0, 'so nothing at all is asked');
+  ok(window.askWhich([doc.order]).join(',') === 'conf_date,priority,sales_owner,plan,remarks',
+    'only the parameters the OC never named are asked for', window.askWhich([doc.order]).join(','));
 
   const kg = window.extractDocumentOrder([
     ['Name and Address of Buyer', 'Supplier'],
@@ -355,7 +355,17 @@ console.log('\nan OC is added up from its line items, not guessed');
   ], 'JRP ENTERPRISES.pdf');
   ok(kg.order.mt === 3.4, 'a materials OC in Kg becomes 3.4 MT', String(kg.order.mt));
   ok(kg.order.kwp === null, 'and has no kWp, because a weight is not a capacity');
-  ok(window.askWhich([kg.order]).join(',') === 'po_date', 'the only thing asked for is the missing PO date');
+  ok(window.askWhich([kg.order]).join(',') === 'po_date,conf_date,priority,sales_owner,plan,remarks',
+    'the parameters the weight-only OC never named are asked for', window.askWhich([kg.order]).join(','));
+
+  const mms = window.extractDocumentOrder([
+    ['Name and Address of Buyer', 'Supplier'],
+    ['Sunrise Solar', 'EVSTRUCT'],
+    ['# Description', 'HSN/SAC', 'Quantity'],
+    ['1 Solar Modules Mounting Structure', '730890', '500 kWp'],
+  ], 'sunrise.pdf');
+  ok(mms.order.structure_type === 'MMS',
+    'the long form "Solar Modules Mounting Structure" is read as MMS', mms.order.structure_type);
 }
 
 console.log('\nthe dialog reads the OC and asks only for what is really missing');
@@ -375,12 +385,23 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   const done = window.document.querySelector('#ordImpDone');
   ok(/1 order ready/.test(done.innerHTML), 'one order comes out of the OC', (done.innerHTML.match(/\d+ orders? ready/) || [''])[0]);
   ok(/Bramhashakti Solar EPC (&amp;|&) Power Solutions/.test(done.innerHTML), 'with the customer the document names');
-  ok(/>500</.test(done.innerHTML), 'and the kWp it states');
+  ok(/500 kWp/.test(done.innerHTML), 'and the kWp it states');
   ok(/line item/.test(done.innerHTML), 'the line items it added up are mentioned', (done.innerHTML.match(/\d+ line items?[^.]*/) || [''])[0]);
-  const asks = [...window.document.querySelectorAll('[name^="ask_"]')];
-  ok(asks.length === 0, 'nothing is asked, because nothing is missing', asks.map((a) => a.name).join(','));
+  const asks = [...window.document.querySelectorAll('[name^="ask_"]')].map((a) => a.name).sort();
+  ok(asks.join(',') === 'ask_conf_date,ask_o_des,ask_o_prd,ask_o_pro,ask_priority,ask_remarks,ask_sales_owner',
+    'only the parameters the OC never named are asked for', asks.join(','));
   const panel = window.document.querySelector('#ordImpScan');
   ok(!!panel && panel.hidden, 'and the scan panel has gone, leaving the rows');
+
+  // Skip is honest: it hides the question, not the value, and can be undone.
+  const skipAll = window.document.querySelector('[data-imp-skipall]');
+  ok(!!skipAll && /Skip all missing/.test(skipAll.textContent), 'step two offers Skip all missing');
+  skipAll.click();
+  const missRows = [...window.document.querySelectorAll('.imp-miss-row')];
+  ok(missRows.length > 0 && missRows.every((row) => row.hidden), 'Skip all missing hides every question', String(missRows.length));
+  ok(/Fill missing again/.test(skipAll.textContent), 'and the same button brings them back');
+  skipAll.click();
+  ok(missRows.every((row) => !row.hidden), 'the questions come back when asked for');
 
   const posted = [];
   window.fetch = async (url, init) => {
@@ -395,6 +416,18 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   ok(body.rows.length === 1 && body.rows[0].kwp === 500, 'carrying the kWp read from the document', String(body.rows[0].kwp));
   ok(body.rows[0].customer === 'Bramhashakti Solar EPC & Power Solutions', 'and the customer it read');
   ok(body.rows[0].priority === 'Medium', 'and the defaults the book expects');
+
+  // Step three is a receipt, not a refreshed dialog: success, the order details,
+  // and the two things a clerk wants next.
+  const success = window.document.querySelector('#ordImpSuccess');
+  ok(!!success && !success.hidden, 'the dialog shows the success step');
+  ok(/successfully/i.test(success.innerHTML), 'and says the order was added', (success.innerHTML.match(/[^>]*successfully[^<]*/i) || [''])[0]);
+  ok(/Bramhashakti Solar EPC/.test(success.innerHTML), 'with the customer in the receipt');
+  ok(/500 kWp/.test(success.innerHTML), 'and the capacity in the receipt');
+  ok(!!success.querySelector('[data-imp-another]'), 'Import another order is offered');
+  const another = success.querySelector('[data-imp-another]');
+  another.click();
+  ok(success.hidden && !window.document.querySelector('#ordImpBox').hidden, 'Import another order returns to the upload box');
 }
 
 console.log('\nthe reading panel shows what it is doing');
@@ -423,7 +456,8 @@ console.log('\na table with a size is imported without being asked anything');
   const done = window.document.querySelector('#ordImpDone');
   ok(/2 orders ready/.test(done.innerHTML), 'the table is read as usual');
   const asks = [...window.document.querySelectorAll('[name^="ask_"]')].map((a) => a.name).sort();
-  ok(asks.join(',') === 'ask_due_date', 'only the due date is asked for: the sheet has no delivery date', asks.join(','));
+  ok(asks.join(',') === 'ask_conf_date,ask_due_date,ask_o_des,ask_o_prd,ask_o_pro,ask_remarks,ask_sales_owner',
+    'the columns the sheet never named are asked for, and the ones it did are not', asks.join(','));
 
   const posted = [];
   window.fetch = async (url, init) => {
@@ -452,8 +486,9 @@ console.log('\na table that is really missing something asks only for that');
   input.dispatchEvent(new window.Event('change'));
   await new Promise((r) => setTimeout(r, 900));
   const names = [...window.document.querySelectorAll('[name^="ask_"]')].map((i) => i.name).sort();
-  ok(names.join(',') === 'ask_due_date,ask_po_date,ask_project', 'only project and the two dates are asked for', names.join(','));
-  ok(/Some columns are empty/.test(window.document.querySelector('#ordImpDone').innerHTML), 'and the panel says so');
+  ok(names.join(',') === 'ask_conf_date,ask_due_date,ask_o_des,ask_o_prd,ask_o_pro,ask_po_date,ask_project,ask_remarks,ask_sales_owner,ask_structure_type',
+    'every parameter the thin sheet left out is asked for, once', names.join(','));
+  ok(/Missing details/.test(window.document.querySelector('#ordImpDone').innerHTML), 'and the panel says so');
 
   window.document.querySelector('[name="ask_project"]').value = 'Rooftop 500';
   const posted = [];
@@ -607,7 +642,7 @@ console.log('\nthe whole flow in the dialog: drop a file, see it, import it');
   ok(!!scanPanel && scanPanel.hidden, 'and the reading panel has gone away');
   ok(/2 orders ready/.test(done.innerHTML), 'the preview states the count', (done.innerHTML.match(/\d+ orders? ready/) || [''])[0]);
   ok(/Sunrise Solar Pvt Ltd/.test(done.innerHTML), 'and shows the customers it found');
-  ok(/class="imp-chip"/.test(done.innerHTML), 'with a chip per matched column');
+  ok(/<table class="imp-table">/.test(done.innerHTML), 'with the rows in a table');
 
   // A drop anywhere in the dialog counts, not only a drop on the dashed box: a
   // file that lands two pixels outside used to be the browser's and navigated
@@ -647,10 +682,12 @@ console.log('\nthe import dialog is drawn the way the shop drew it');
   ok(!!panel.querySelector('.imp-head-ico'), 'a tinted tile beside the title');
   ok(/Import orders/.test(panel.querySelector('h3').textContent), 'with the title the shop used');
   ok(/existing ones stay untouched/.test(panel.textContent), 'and the one-line promise under it');
-  ok(!!panel.querySelector('.imp-ico.imp-drop'), 'a gold disc in the middle of the box');
-  ok(/Upload PDF, Excel, or Word file/.test(panel.textContent), 'the heading on the box');
-  ok(/Drag & drop here or click to browse/.test(panel.textContent), 'how to use it, in the same words');
-  ok(!!panel.querySelector('.imp-tpl') && /Download template/.test(panel.textContent), 'the template row');
+  ok(!!panel.querySelector('.imp-box.imp-upload'), 'the dashed upload box');
+  ok(/Upload PDF, Excel, or Word file/.test(panel.textContent), 'the heading on the box, in the shop\'s words');
+  ok(/Drag & drop here or click to browse \(\.pdf, \.xlsx, \.docx\)/.test(panel.textContent), 'how to use it, with the formats spelled out');
+  const chips = [...panel.querySelectorAll('.imp-formats i')].map((c) => c.textContent);
+  ok(chips.join(' ') === 'PDF XLSX DOCX CSV', 'and the four format chips under it', chips.join(' '));
+  ok(!!panel.querySelector('.imp-template') && /Download template/.test(panel.textContent), 'the template row');
   const submit = panel.querySelector('button[type="submit"]');
   ok(!!submit && submit.classList.contains('accept'), 'the import button is the soft green one');
   ok(!!submit && /Import orders/.test(submit.textContent), 'and names the action');

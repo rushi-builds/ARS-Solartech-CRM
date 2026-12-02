@@ -7863,7 +7863,7 @@ function modal(opts) {
       ${opts.sub ? `<p class="modal-sub">${esc(opts.sub)}</p>` : ''}`}
       ${opts.body}
       ${opts.plain ? '' : `<div class="form-actions">
-        ${opts.footNote ? `<p class="form-note">${opts.footNote}</p>` : ''}
+        ${opts.footNote ? `<p class="form-foot-note">${opts.footNote}</p>` : ''}
         <button type="button" class="btn ghost" data-modal-close>Cancel</button>
         <button type="submit" class="btn ${opts.submitClass || 'primary'}">${opts.submitHtml || esc(opts.submit || 'Save')}</button>
       </div>`}
@@ -9668,10 +9668,11 @@ function ordersFromGrid(grid) {
       const n = Number(raw.replace(/[^0-9.]/g, ''));
       return Number.isFinite(n) ? n : null;
     };
+    const rawStructure = get(row, 'structure_type');
     rows.push({
       customer,
       project: get(row, 'project'),
-      structure_type: get(row, 'structure_type'),
+      structure_type: structureType(rawStructure) || rawStructure,
       kwp: num('kwp'),
       mt: num('mt'),
       po_date: parseDate(get(row, 'po_date')),
@@ -9730,10 +9731,9 @@ function dispatchesFromGrid(grid) {
 function importBoxHtml(id) {
   return `
     <div class="imp-box" id="${id}Box" role="button" tabindex="0" aria-label="Choose a file to import">
-      <span class="imp-ico imp-drop">${icon('upload')}</span>
-      <strong>Upload PDF, Excel, or Word file</strong>
-      <small>Drag &amp; drop here or click to browse (.pdf, .xlsx, .docx)</small>
-      <span class="imp-tags"><i>PDF</i><i>XLSX</i><i>DOCX</i><i>CSV</i></span>
+      <span class="imp-ico">${icon('upload')}</span>
+      <strong>Drop a file here, or click to choose</strong>
+      <small>Excel .xlsx, Word .docx, PDF, CSV or plain text - read on your own machine</small>
       <input type="file" id="${id}File" accept="${IMPORT_ACCEPT}" hidden />
     </div>
     <div class="imp-scan" id="${id}Scan" hidden>
@@ -9745,6 +9745,45 @@ function importBoxHtml(id) {
       <p class="imp-step" id="${id}Step"></p>
     </div>
     <div class="imp-done" id="${id}Done" hidden></div>`;
+}
+
+/* The order import is a three-step dialog: scan, review, done. The dispatch
+ * import keeps the simpler box above - its rows have no missing-parameter
+ * questions, and two different shapes for one job would be a lie. */
+function orderImportBoxHtml(id) {
+  return `
+    <div class="imp-wizard" id="${id}Wizard">
+      <div class="imp-pane imp-pane-scan" id="${id}PaneScan">
+        <div class="imp-box imp-upload" id="${id}Box" role="button" tabindex="0" aria-label="Choose a file to import">
+          <span class="imp-ico">${icon('upload')}</span>
+          <strong>Upload PDF, Excel, or Word file</strong>
+          <small>Drag &amp; drop here or click to browse (.pdf, .xlsx, .docx)</small>
+          <span class="imp-formats"><i>PDF</i><i>XLSX</i><i>DOCX</i><i>CSV</i></span>
+          <input type="file" id="${id}File" accept="${IMPORT_ACCEPT}" hidden />
+        </div>
+        <div class="imp-scan imp-scan-stage" id="${id}Scan" hidden>
+          <div class="imp-stage-tag">Step 1 · Scanning</div>
+          <div class="imp-dial-wrap">
+            <svg class="imp-dial" viewBox="0 0 128 128" role="img" aria-label="Document match">
+              <circle class="imp-dial-track" cx="64" cy="64" r="54"></circle>
+              <circle class="imp-dial-arc" id="${id}Arc" cx="64" cy="64" r="54"
+                stroke-dasharray="339.3" stroke-dashoffset="339.3"></circle>
+            </svg>
+            <div class="imp-dial-txt"><b id="${id}Pct">0%</b><span>Matched</span></div>
+          </div>
+          <p class="imp-dial-count" id="${id}Count">Reading the document...</p>
+          <div class="imp-scan-top">
+            <span class="imp-ring" aria-hidden="true"></span>
+            <span class="imp-scan-file" id="${id}ScanFile"></span>
+          </div>
+          <div class="imp-chips" id="${id}Chips"></div>
+          <span class="imp-bar"><i id="${id}Bar"></i></span>
+          <p class="imp-step" id="${id}Step"></p>
+        </div>
+        <div class="imp-done" id="${id}Done" hidden></div>
+      </div>
+      <div class="imp-success" id="${id}Success" hidden></div>
+    </div>`;
 }
 
 function wireImportBox(id, onFile) {
@@ -9804,19 +9843,33 @@ async function readIntoBox(id, file, build) {
   const name = $('#' + id + 'ScanFile');
   const step = $('#' + id + 'Step');
   const done = $('#' + id + 'Done');
+  const pct = $('#' + id + 'Pct');
+  const arc = $('#' + id + 'Arc');
+  const count = $('#' + id + 'Count');
+  const chips = $('#' + id + 'Chips');
+  const setDial = (percent) => {
+    const p = Math.max(0, Math.min(100, Math.round(percent)));
+    if (pct) pct.textContent = `${p}%`;
+    if (arc) arc.style.strokeDashoffset = String(339.3 - (339.3 * p) / 100);
+  };
   if (!step || !done) return null;
   const started = Date.now();
   const say = async (text, percent) => {
     step.className = 'imp-step';
     step.textContent = text;
     if (bar) bar.style.width = `${percent}%`;
+    setDial(percent);
     await nextFrame();
   };
   box.classList.add('busy');
+  if (box.classList.contains('imp-upload')) box.hidden = true;
   if (scan) scan.hidden = false;
   if (ring) ring.hidden = false;
   if (name) name.textContent = file.name;
   if (bar) bar.style.width = '8%';
+  if (count) count.textContent = 'Reading the document...';
+  if (chips) chips.innerHTML = '';
+  setDial(8);
   done.hidden = true;
   try {
     if (file.size > 25 * 1024 * 1024) throw new ImportError('That file is over 25 MB, which is not a sheet. Send the order sheet itself.');
@@ -9832,6 +9885,13 @@ async function readIntoBox(id, file, build) {
     const elapsed = Date.now() - started;
     if (elapsed < 650) await new Promise((r) => setTimeout(r, 650 - elapsed));
     if (bar) bar.style.width = '100%';
+    if (built.match) {
+      setDial(built.match.percent);
+      if (count) count.textContent = `${built.match.found} of ${built.match.total} fields found`;
+      if (chips) chips.innerHTML = built.match.chipsHtml || '';
+    } else {
+      setDial(100);
+    }
     done.innerHTML = built.html;
     done.hidden = false;
     if (scan) scan.hidden = true;
@@ -9840,6 +9900,7 @@ async function readIntoBox(id, file, build) {
     const message = err instanceof ImportError ? err.message : 'That file could not be read. Send it as Excel, PDF, Word or CSV.';
     if (scan) scan.classList.add('bad');
     if (bar) bar.style.width = '100%';
+    setDial(100);
     step.className = 'imp-step bad';
     step.innerHTML = `<span class="imp-bad">${esc(message)}</span>`;
     if (!(err instanceof ImportError)) console.warn('import read failed', err);
@@ -9926,10 +9987,18 @@ function suggestOrder(grid, fileName) {
   const out = {
     customer: buyerFromGrid(grid),
     project: '',
+    structure_type: '',
     kwp: null,
     mt: null,
     po_date: after(/OC\s*Date/i) || after(/\bPO\s*Date\b/i) || after(/Order\s*Date/i),
+    conf_date: after(/Confirmation\s*Date/i) || after(/Confirmed\s*(?:on|Date)/i),
     due_date: after(/Delivery\s*\/?\s*Dispatch/i) || after(/Dispatch\s*Date/i) || after(/Delivery\s*Date/i),
+    priority: '',
+    sales_owner: '',
+    o_des: null,
+    o_pro: null,
+    o_prd: null,
+    remarks: '',
     ref: '',
     from: [],
   };
@@ -9937,6 +10006,37 @@ function suggestOrder(grid, fileName) {
   if (refRow) out.ref = (/([A-Z]{2,}[\/.-][A-Z0-9\/.\-]{3,})/i.exec(refRow) || [])[1] || '';
   const fileDate = (/(\d{4}-\d{2}-\d{2})/.exec(String(fileName || '')) || [])[1];
   if (!out.po_date && fileDate) out.po_date = parseDate(fileDate);
+  // The same fields a person would look for on the page, each read only where
+  // the document names it. A missing value stays missing and is asked for later.
+  // "Solar Modules Mounting Structure" is the long name an OC prints for MMS,
+  // so the shared reader reduces it to the value the order book uses.
+  out.structure_type = structureType(flat);
+  const priorityRow = rowsText.find((r) => /\bpriority\b/i.test(r));
+  if (priorityRow) {
+    const hit = /\bpriority\b\s*[:\-]?\s*(low|medium|high|urgent|critical)\b/i.exec(priorityRow);
+    if (hit) out.priority = titleCase(hit[1].toLowerCase());
+  }
+  const salesRow = rowsText.find((r) => /sales\s*(?:owner|person|executive|manager|representative|rep)\b/i.test(r));
+  if (salesRow) {
+    const hit = /sales\s*(?:owner|person|executive|manager|representative|rep)\b\s*[:\-]?\s*([A-Za-z][A-Za-z .'&-]{1,48})/i.exec(salesRow);
+    if (hit) out.sales_owner = tidyWords(hit[1].replace(/\s*\|.*$/, '')).slice(0, 60);
+  }
+  const daysFor = (word) => {
+    const row = rowsText.find((r) => new RegExp(`${word}\\s*(?:days?)?`, 'i').test(r));
+    if (!row) return null;
+    const hit = new RegExp(`${word}\\s*(?:days?)?\\s*[:\\-]?\\s*(\\d{1,3})`, 'i').exec(row);
+    if (hit) return Number(hit[1]);
+    const any = /(\d{1,3})\s*(?:days?|d)\b/i.exec(row);
+    return any ? Number(any[1]) : null;
+  };
+  out.o_des = daysFor('design');
+  out.o_pro = daysFor('procurement');
+  out.o_prd = daysFor('production');
+  const remarkRow = rowsText.find((r) => /\bremarks?\b|\bnotes?\b/i.test(r));
+  if (remarkRow) {
+    const hit = /\b(?:remarks?|notes?)\b\s*[:\-]\s*(.{1,160})/i.exec(remarkRow);
+    if (hit) out.remarks = tidyWords(hit[1].replace(/\s*\|.*$/, '')).slice(0, 160);
+  }
   // Numbers, only where the document itself names the unit.
   const kwp = /(\d+(?:\.\d+)?)\s*k\s*w\s*p/i.exec(flat);
   if (kwp) out.kwp = Number(kwp[1]);
@@ -9982,61 +10082,153 @@ function suggestOrder(grid, fileName) {
   const spaces = (text) => (String(text).match(/ /g) || []).length;
   if (fromName && (!out.customer || spaces(fromName) > spaces(out.customer))) out.customer = fromName;
   if (out.customer) out.from.push('customer');
+  if (out.project) out.from.push('item');
+  if (out.structure_type) out.from.push('structure');
   if (out.po_date) out.from.push('OC date');
+  if (out.conf_date) out.from.push('confirmation date');
   if (out.due_date) out.from.push('dispatch date');
   if (out.kwp) out.from.push('kWp');
   if (out.mt) out.from.push('MT');
-  if (out.project) out.from.push('item');
+  if (out.priority) out.from.push('priority');
+  if (out.sales_owner) out.from.push('sales owner');
+  if (out.o_des || out.o_pro || out.o_prd) out.from.push('delivery plan');
+  if (out.remarks) out.from.push('remarks');
   return out;
 }
 
-const ASK_FIELDS = [
-  ['customer', 'Customer', 'text', 'The name this order is filed under'],
-  ['project', 'Project', 'text', 'Site or job name'],
-  ['kwp', 'kWp', 'number', ''],
-  ['mt', 'MT', 'number', ''],
-  ['po_date', 'PO date', 'date', ''],
-  ['due_date', 'Due date', 'date', ''],
+/* The eleven things an order sheet carries, and the names the office uses for
+ * them. The template CSV has these columns; a document may have only some, and
+ * the ones it has are shown back before anything is saved. */
+const IMPORT_PARAMS = [
+  { key: 'customer', label: 'Customer', type: 'text', hint: 'The name this order is filed under', ask: ['customer'] },
+  { key: 'project', label: 'Project', type: 'text', hint: 'Site or job name', ask: ['project'] },
+  { key: 'structure_type', label: 'Structure type', type: 'text', hint: 'MMS, RCC or rooftop', ask: ['structure_type'] },
+  { key: 'capacity', label: 'kWp / MT', type: 'capacity', ask: ['kwp', 'mt'] },
+  { key: 'po_date', label: 'PO date', type: 'date', ask: ['po_date'] },
+  { key: 'conf_date', label: 'Confirmation date', type: 'date', ask: ['conf_date'] },
+  { key: 'due_date', label: 'Due date', type: 'date', ask: ['due_date'] },
+  { key: 'priority', label: 'Priority', type: 'select', ask: ['priority'], options: ['Low', 'Medium', 'High', 'Urgent'] },
+  { key: 'sales_owner', label: 'Sales owner', type: 'text', hint: 'e.g. Suraj Chaudhari', ask: ['sales_owner'] },
+  { key: 'plan', label: 'Delivery plan', type: 'plan', ask: ['o_des', 'o_pro', 'o_prd'] },
+  { key: 'remarks', label: 'Remarks', type: 'text', hint: 'Anything the team should know', ask: ['remarks'] },
 ];
 
-/* The block that asks. Every field can be left empty; the note says so, so
-   nobody sits waiting for a value they do not have. */
+const hasValue = (value) => value !== null && value !== undefined && String(value).trim() !== '';
+
+/* Every field an order row carries. Used when a file's guess should fill the
+ * gaps in its rows, and when a person's answers fill the gaps before saving. */
+const ORDER_FILL_KEYS = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date',
+  'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks'];
+
+/* A parameter counts as found when the row holds it. Size is one idea: kWp for a
+ * roof, MT for material - a document that gives either has answered it. */
+function paramValue(row, param) {
+  if (!row) return '';
+  if (param.key === 'capacity') {
+    if (hasValue(row.kwp)) return `${row.kwp} kWp`;
+    if (hasValue(row.mt)) return `${row.mt} MT`;
+    return '';
+  }
+  if (param.key === 'plan') {
+    const parts = [];
+    if (hasValue(row.o_des)) parts.push(`Design ${row.o_des}d`);
+    if (hasValue(row.o_pro)) parts.push(`Procurement ${row.o_pro}d`);
+    if (hasValue(row.o_prd)) parts.push(`Production ${row.o_prd}d`);
+    return parts.join(' · ');
+  }
+  const value = hasValue(row[param.key]) ? String(row[param.key]) : '';
+  if (param.type === 'date' && value) return repDate(value);
+  return value;
+}
+
+/* What the file gave us, out of the eleven. The percentage on the ring and the
+ * badge in step two are the same number, so they can never disagree. */
+function importScore(rows) {
+  const first = rows && rows[0] ? rows[0] : {};
+  const found = IMPORT_PARAMS.filter((param) => paramValue(first, param));
+  return {
+    found,
+    missing: IMPORT_PARAMS.filter((param) => !paramValue(first, param)),
+    percent: Math.round((found.length / IMPORT_PARAMS.length) * 100),
+    total: IMPORT_PARAMS.length,
+  };
+}
+
+/* What is genuinely missing from the rows about to be imported. A parameter is
+ * asked for only when every row is missing it; one row that has a value is
+ * enough to answer it for the batch. */
+function askWhich(rows) {
+  return IMPORT_PARAMS
+    .filter((param) => rows.every((row) => !paramValue(row, param)))
+    .map((param) => param.key);
+}
+
+function askInputHtml(key, type, value, hint) {
+  const attrs = type === 'number' ? 'step="0.01" min="0" inputmode="decimal"' : '';
+  return `<input name="ask_${key}" type="${type === 'number' ? 'number' : type === 'date' ? 'date' : 'text'}"
+    value="${esc(value)}" ${attrs} placeholder="${hint ? esc(hint) : 'Leave empty to skip'}" />`;
+}
+
+/* The block that asks. Every field can be skipped; the note says so, so nobody
+ * sits waiting for a value they do not have. */
 function askFieldsHtml(suggest, which, mode) {
-  const fields = ASK_FIELDS.filter(([key]) => which.includes(key));
-  if (!fields.length) return '';
-  const rows = fields.map(([key, label, type, hint]) => {
-    const value = suggest && suggest[key] !== null && suggest[key] !== undefined && suggest[key] !== '' ? String(suggest[key]) : '';
-    return `<label class="imp-ask-field">
-      <span>${esc(label)}${value ? ' <i class="imp-sug">from the file</i>' : ''}</span>
-      <input name="ask_${key}" type="${type}" value="${esc(value)}" ${type === 'number' ? 'step="0.01" min="0"' : ''} placeholder="${hint ? esc(hint) : 'leave empty to skip'}" />
-    </label>`;
+  const params = IMPORT_PARAMS.filter((param) => which.includes(param.key));
+  if (!params.length) return '';
+  const rows = params.map((param) => {
+    const value = paramValue(suggest, param);
+    let body = '';
+    if (param.type === 'capacity') {
+      body = `<div class="imp-miss-two">
+        <label><span>kWp</span>${askInputHtml('kwp', 'number', suggest && suggest.kwp, 'e.g. 500')}</label>
+        <label><span>MT</span>${askInputHtml('mt', 'number', suggest && suggest.mt, 'e.g. 12.5')}</label>
+      </div>`;
+    } else if (param.type === 'plan') {
+      body = `<div class="imp-miss-three">
+        <label><span>Design</span>${askInputHtml('o_des', 'number', suggest && suggest.o_des, 'days')}</label>
+        <label><span>Procurement</span>${askInputHtml('o_pro', 'number', suggest && suggest.o_pro, 'days')}</label>
+        <label><span>Production</span>${askInputHtml('o_prd', 'number', suggest && suggest.o_prd, 'days')}</label>
+      </div>`;
+    } else if (param.type === 'select') {
+      body = `<select name="ask_${param.ask[0]}">
+        <option value="">Select priority...</option>
+        ${param.options.map((opt) => `<option value="${opt}" ${value === opt ? 'selected' : ''}>${opt}</option>`).join('')}
+      </select>`;
+    } else {
+      body = askInputHtml(param.ask[0], param.type, value, param.hint);
+    }
+    return `<div class="imp-miss-row" data-param="${param.key}">
+      <div class="imp-miss-head">
+        <span>${esc(param.label)}${value ? ' <i class="imp-sug">from the file</i>' : ''}</span>
+        <button type="button" class="imp-skip" data-imp-skip>Skip</button>
+      </div>
+      ${body}
+    </div>`;
   }).join('');
   return `<div class="imp-ask">
     <div class="imp-ask-head">
-      <b>${mode === 'manual' ? 'This file is not an order table' : 'Some columns are empty'}</b>
-      <span>${mode === 'manual'
-        ? 'I read the document but could not line it up as rows. Fill what you know and this becomes one order.'
-        : 'Values below are filled into every row that is missing them.'}</span>
+      <b>${mode === 'manual' ? 'Order details' : `Missing details (${params.length})`}</b>
     </div>
     <div class="imp-ask-grid">${rows}</div>
-    <p class="sub-line">Anything you leave empty stays empty - press Import and the order is made without it.${mode === 'manual' ? ' A customer name is the one thing needed to make the order.' : ''}</p>
   </div>`;
 }
 
 /* Reading one field off the form, as the type the order book stores. */
+function readNumber(raw) {
+  const num = Number(String(raw || '').replace(/[^0-9.]/g, ''));
+  return Number.isFinite(num) ? num : null;
+}
+
+const IMPORT_NUMBER_KEYS = ['kwp', 'mt', 'o_des', 'o_pro', 'o_prd'];
+const IMPORT_DATE_KEYS = ['po_date', 'conf_date', 'due_date'];
+
 function askValues(data, keys) {
   const out = {};
   for (const key of keys) {
-    const raw = String(data['ask_' + key] || '').trim();
+    const raw = String(data['ask_' + key] ?? '').trim();
     if (!raw) continue;
-    if (key === 'kwp' || key === 'mt') {
-      const num = Number(raw.replace(/[^0-9.]/g, ''));
-      if (Number.isFinite(num)) out[key] = num;
-    } else if (key === 'po_date' || key === 'due_date') {
-      out[key] = parseDate(raw);
-    } else {
-      out[key] = tidyWords(raw);
-    }
+    if (IMPORT_NUMBER_KEYS.includes(key)) out[key] = readNumber(raw);
+    else if (IMPORT_DATE_KEYS.includes(key)) out[key] = parseDate(raw);
+    else out[key] = tidyWords(raw);
   }
   return out;
 }
@@ -10045,37 +10237,19 @@ function blankOrder(fill) {
   return {
     customer: fill.customer || '',
     project: fill.project || '',
-    structure_type: '',
+    structure_type: fill.structure_type || '',
     kwp: fill.kwp === undefined ? null : fill.kwp,
     mt: fill.mt === undefined ? null : fill.mt,
     po_date: fill.po_date || null,
-    conf_date: null,
+    conf_date: fill.conf_date || null,
     due_date: fill.due_date || null,
-    priority: fill.priority || 'Medium',
+    priority: fill.priority || '',
     sales_owner: fill.sales_owner || '',
-    o_des: null,
-    o_pro: null,
-    o_prd: null,
+    o_des: fill.o_des === undefined ? null : fill.o_des,
+    o_pro: fill.o_pro === undefined ? null : fill.o_pro,
+    o_prd: fill.o_prd === undefined ? null : fill.o_prd,
     remarks: fill.remarks || '',
   };
-}
-
-/* What is genuinely missing from the rows about to be imported.
- *
- * The rule is about the book, not the document: every order needs a customer, a
- * size (kWp for a roof, MT for material) and a date. A size is asked for only
- * when neither kWp nor MT was found - a 3.4 MT materials OC has no kWp to give,
- * and asking for one every time is what made this dialog feel like paperwork.
- */
-function askWhich(rows) {
-  const empty = (key) => rows.every((r) => r[key] === null || r[key] === undefined || r[key] === '');
-  const out = [];
-  if (empty('customer')) out.push('customer');
-  if (empty('project')) out.push('project');
-  if (empty('kwp') && empty('mt')) out.push('kwp', 'mt');
-  if (empty('po_date')) out.push('po_date');
-  if (empty('due_date')) out.push('due_date');
-  return out;
 }
 
 /* ── reading an OC the way a person reads it ─────────────────────
@@ -10123,6 +10297,27 @@ function itemLines(clean) {
   return lines;
 }
 
+/* The long name an order confirmation prints for a structure, reduced to the
+ * short values the order book uses. Anything it does not recognise is left as
+ * the person typed it. */
+const STRUCTURE_FORMS = [
+  [/\b(?:solar\s+)?(?:modules?\s+)?mounting\s+(?:structure|system)\b/i, 'MMS'],
+  [/\bsolar\s+(?:modules?\s+)?mounting\b/i, 'MMS'],
+  [/\bmodules?\s+mounting\b/i, 'MMS'],
+  [/\bMMS\b/i, 'MMS'],
+  [/\bRCC\b/i, 'RCC'],
+  [/\bground\s*mount(?:ed)?\b/i, 'Ground mount'],
+  [/\belevated\b/i, 'Elevated'],
+  [/\brooftop\b/i, 'Rooftop'],
+  [/\bcarport\b/i, 'Carport'],
+  [/\bcanopy\b/i, 'Canopy'],
+];
+
+function structureType(text) {
+  const hit = STRUCTURE_FORMS.find(([pattern]) => pattern.test(String(text || '')));
+  return hit ? hit[1] : '';
+}
+
 /* What an OC actually says, with nothing invented: every value either came out
    of the document or is missing on purpose. */
 function extractDocumentOrder(grid, fileName) {
@@ -10143,36 +10338,49 @@ function extractDocumentOrder(grid, fileName) {
   const order = blankOrder({
     customer: guess.customer,
     project,
+    structure_type: guess.structure_type,
     kwp: kwp === null ? undefined : kwp,
     mt: mt === null ? undefined : mt,
     po_date: guess.po_date,
+    conf_date: guess.conf_date,
     due_date: guess.due_date,
+    priority: guess.priority,
+    sales_owner: guess.sales_owner,
+    o_des: guess.o_des === null ? undefined : guess.o_des,
+    o_pro: guess.o_pro === null ? undefined : guess.o_pro,
+    o_prd: guess.o_prd === null ? undefined : guess.o_prd,
+    remarks: [guess.ref ? `OC ${guess.ref}` : '', guess.remarks].filter(Boolean).join(' · '),
   });
-  order.remarks = guess.ref ? `OC ${guess.ref}` : '';
-  const filled = ['customer', 'project', 'kwp', 'mt', 'po_date', 'due_date'].filter((key) => {
-    const value = order[key];
-    return value !== null && value !== undefined && value !== '';
-  });
+  const filled = IMPORT_PARAMS.filter((param) => paramValue(order, param)).map((param) => param.key);
   return { order, guess, lines, filled, ref: guess.ref };
 }
 
-function previewHtml({ parsed, rows, mapped, fields, note, problems }) {
+function detectedListHtml(row) {
+  const rows = IMPORT_PARAMS.map((param) => {
+    const value = paramValue(row, param);
+    if (!value) return '';
+    return `<div class="imp-det-row"><span>${esc(param.label)}</span><b>${esc(value)}</b></div>`;
+  }).join('');
+  return `<div class="imp-detected"><div class="imp-detected-cap">Detected</div>${rows}</div>`;
+}
+
+function previewHtml({ parsed, rows, mapped, fields, note, problems, detected = false, table = true, chips = true }) {
   const head = fields.map(([key, label]) => {
-    const hit = mapped[key];
+    const hit = mapped[key] !== undefined && mapped[key] !== null;
     return `<span class="${hit ? 'imp-chip' : 'imp-chip warn'}">${esc(label)}${hit ? '' : ' ?'}</span>`;
   }).join('');
   const show = rows.slice(0, 6);
-  const table = `<div class="imp-scroll"><table class="imp-table">
+  const tableHtml = `<div class="imp-scroll"><table class="imp-table">
       <thead><tr>${fields.map(([, label]) => `<th>${esc(label)}</th>`).join('')}</tr></thead>
       <tbody>${show.map((r) => `<tr>${fields.map(([key]) => `<td>${esc(fmtCell(r[key]))}</td>`).join('')}</tr>`).join('')}</tbody>
     </table></div>`;
   return `
     <div class="imp-head">
-      <b>${esc(parsed.kind)}</b>
-      <span>${rows.length} order${rows.length === 1 ? '' : 's'} ready${rows.length > show.length ? `, first ${show.length} shown` : ''}</span>
+      <b>${rows.length} order${rows.length === 1 ? '' : 's'} ready</b>
+      <span>${esc(parsed.kind)}${rows.length > show.length ? ` · first ${show.length} shown` : ''}</span>
     </div>
-    <div class="imp-chips">${head}</div>
-    ${rows.length ? table : '<p class="imp-bad">No row had a customer name in it.</p>'}
+    ${chips ? `<div class="imp-chips">${head}</div>` : ''}
+    ${detected && rows.length === 1 ? detectedListHtml(rows[0]) : rows.length && table ? tableHtml : rows.length ? '' : '<p class="imp-bad">No row had a customer name in it.</p>'}
     ${note ? `<p class="sub-line">${esc(note)}</p>` : ''}
     ${problems && problems.length ? `<p class="imp-bad">${esc(problems.join(' '))}</p>` : ''}`;
 }
@@ -10184,27 +10392,47 @@ function fmtCell(v) {
 
 function importModal() {
   let ready = null;
-  const askKeys = ['customer', 'project', 'kwp', 'mt', 'po_date', 'due_date'];
   const fields = [
     ['customer', 'Customer'], ['project', 'Project'], ['kwp', 'kWp'], ['mt', 'MT'],
     ['po_date', 'PO date'], ['due_date', 'Due date'],
   ];
   const body = `
-    ${importBoxHtml('ordImp')}
-    <div class="imp-tpl">
-      <span class="imp-tpl-ico">${icon('file')}</span>
-      <b>Need the exact column format?</b>
-      <a class="btn small" href="#" id="tplLink">Download template</a>
-    </div>
-    <details class="imp-more">
+    ${orderImportBoxHtml('ordImp')}
+    <details class="imp-more" id="ordImpMore">
       <summary>Paste rows instead</summary>
       <label class="field"><span>Paste rows (first line = headers)</span>
         <textarea name="csv" style="min-height:150px" class="mono" placeholder="Customer,Project,kWp,MT,PO Date,Confirmation Date,Due Date,Priority,Sales Owner,Remarks"></textarea>
       </label>
     </details>
-    <p class="sub-line" style="margin-top:8px">Recognised columns: Customer, Project, Structure Type, kWp, MT, PO Date, Confirmation Date, Due Date, Priority, Sales Owner, Design days, Procurement days, Production days, Remarks. Excel, Word, PDF and CSV are all read here, in the browser; the file itself is never uploaded.</p>`;
+    <div class="imp-template" id="ordImpTemplate">
+      <span>${icon('file')} Need the exact column format?</span>
+      <a class="btn ghost small" href="#" id="tplLink">Download template</a>
+    </div>`;
+
+  let importFile = null;
+
+  const archiveImportFile = async (file) => {
+    importFile = file;
+    // Use raw fetch for FormData; the Worker's /api/import-files expects multipart/form-data.
+    const fd = new FormData();
+    fd.append('file', file);
+    try {
+      const res = await fetch('/api/import-files', {
+        method: 'POST',
+        credentials: 'same-origin',
+        body: fd,
+      });
+      const data = await res.json();
+      return { ok: res.ok, ...data, status: res.status };
+    } catch (e) {
+      // Archive failure is non-fatal; caller can decide.
+      return { ok: false, error: e?.message || String(e) };
+    }
+  };
 
   modal({
+    // The shop's head: a tinted tile, the title, and the one line that says what
+    // the dialog will not do - "new orders only" is a promise, so it is spelled.
     headHtml: `<div class="imp-head-row">
       <span class="imp-head-ico">${icon('upload')}</span>
       <div>
@@ -10216,11 +10444,19 @@ function importModal() {
     body,
     submit: 'Import orders',
     submitClass: 'accept',
-    footNote: `${icon('shield')}<span>Your file is encrypted, safe, and private to your team.</span>`,
     wide: true,
+    className: 'imp-modal',
+    footNote: `${icon('shield')}<span>Your file is encrypted, safe, and private to your team.</span>`,
     async onSubmit(data) {
       const text = String(data.csv || '').trim();
-      const fill = askValues(data, askKeys);
+      const form = $('#modalForm');
+      // Only the rows still on screen count: Skip removes a question, not a value.
+      const answers = {};
+      for (const input of $$('[name^="ask_"]', form)) {
+        const row = input.closest('.imp-miss-row');
+        if (row && (row.hidden || row.classList.contains('skipped'))) continue;
+        Object.assign(answers, askValues({ [input.name]: input.value }, [input.name.slice(4)]));
+      }
       let rows = ready && ready.rows && ready.rows.length ? ready.rows.map((r) => ({ ...r })) : [];
       if (!rows.length && text) {
         try {
@@ -10230,30 +10466,149 @@ function importModal() {
         }
       }
       if (!rows.length) {
-        if (!fill.customer) throw new Error('Type the customer name, drop a file with an order table, or paste rows');
-        rows = [blankOrder(fill)];
+        if (!answers.customer) throw new Error('Type the customer name, drop a file with an order table, or paste rows');
+        rows = [blankOrder(answers)];
       } else {
         // Whatever the file left empty, the answers fill - once, for every row.
         for (const row of rows) {
-          for (const key of ['project', 'kwp', 'mt', 'po_date', 'due_date']) {
-            const empty = row[key] === null || row[key] === undefined || row[key] === '';
-            if (empty && fill[key] !== undefined) row[key] = fill[key];
+          for (const key of ORDER_FILL_KEYS) {
+            if (!hasValue(row[key]) && answers[key] !== undefined) row[key] = answers[key];
           }
         }
       }
+      for (const row of rows) if (!hasValue(row.priority)) row.priority = 'Medium';
       const nameless = rows.filter((r) => !String(r.customer || '').trim()).length;
       if (nameless) throw new Error(`${nameless} row(s) have no customer name. Fill the customer field or drop a file that names one.`);
       if (rows.length > 500) throw new Error('Import up to 500 rows at a time');
+      const beforeIds = new Set(((S.d && S.d.orders) || []).map((o) => o.id));
+
+      // Upload the import file to Drive in parallel; do not fail the order if it fails.
+      let archiveRes = { ok: true };
+      if (importFile) {
+        archiveRes = await archiveImportFile(importFile);
+      }
       const res = await apiWithDelta('/api/import', 'POST', { rows });
       apply(res);
-      closeModal();
       render();
-      toast(`Imported ${res.created} order(s)${res.skipped.length ? `, skipped ${res.skipped.length}` : ''}`, res.created ? 'ok' : 'err');
+      const done = [`${res.created} order${res.created === 1 ? '' : 's'} imported`];
+      if (res.skipped.length) done.push(`${res.skipped.length} skipped`);
+      toast(done.join(', '), res.created ? 'ok' : 'err');
+      if (!res.created) return;
+      const fresh = ((S.d && S.d.orders) || []).filter((o) => !beforeIds.has(o.id));
+      showImportSuccess(rows, fresh, res);
+
+      // Show a brief note if archive succeeded or failed
+      if (archiveRes.ok) {
+        toast(`File archived to Drive.`, 'ok');
+      } else {
+        toast(`File could not be archived: ${(archiveRes && archiveRes.message) || 'unknown'}`, 'warn');
+      }
     },
   });
 
-  wireImportBox('ordImp', async (file) => {
+  const form = $('#modalForm');
+  const actions = $('.form-actions', form);
+  const submitBtn = actions ? actions.querySelector('button[type="submit"]') : null;
+  const more = $('#ordImpMore');
+  const template = $('#ordImpTemplate');
+  const recognised = $('#ordImpRecognised');
+  const box = $('#ordImpBox');
+  const scan = $('#ordImpScan');
+  const done = $('#ordImpDone');
+  const success = $('#ordImpSuccess');
+  const pane = $('#ordImpPaneScan');
+  const pct = $('#ordImpPct');
+  const arc = $('#ordImpArc');
+  const count = $('#ordImpCount');
+  const chips = $('#ordImpChips');
+  let reupload = null;
+
+  const setDial = (percent) => {
+    const p = Math.max(0, Math.min(100, Math.round(percent)));
+    if (pct) pct.textContent = `${p}%`;
+    if (arc) arc.style.strokeDashoffset = String(339.3 - (339.3 * p) / 100);
+  };
+
+  const resetToScan = () => {
     ready = null;
+    importFile = null; // clear stored file
+    if (box) box.hidden = false;
+    if (scan) {
+      scan.hidden = true;
+      scan.classList.remove('bad');
+    }
+    if (done) {
+      done.hidden = true;
+      done.innerHTML = '';
+    }
+    if (success) {
+      success.hidden = true;
+      success.innerHTML = '';
+    }
+    if (pane) pane.hidden = false;
+    if (more) more.hidden = false;
+    if (template) template.hidden = false;
+    if (recognised) recognised.hidden = false;
+    if (actions) actions.hidden = false;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Import orders';
+    }
+    if (reupload) reupload.hidden = true;
+    if (count) count.textContent = 'Reading the document...';
+    if (chips) chips.innerHTML = '';
+    setDial(0);
+  };
+
+  const wireSkip = () => {
+    if (!done) return;
+    done.addEventListener('click', (e) => {
+      const skip = e.target.closest('[data-imp-skip]');
+      if (skip) {
+        const row = skip.closest('.imp-miss-row');
+        if (row) {
+          row.hidden = true;
+          row.classList.add('skipped');
+          skip.setAttribute('aria-pressed', 'true');
+          updateSkipAll();
+        }
+        return;
+      }
+      const all = e.target.closest('[data-imp-skipall]');
+      if (all) {
+        const rows = [...done.querySelectorAll('.imp-miss-row')];
+        const anyShown = rows.some((row) => !row.hidden);
+        rows.forEach((row) => {
+          row.hidden = anyShown;
+          row.classList.toggle('skipped', anyShown);
+        });
+        all.textContent = anyShown ? 'Fill missing again' : 'Skip all missing';
+      }
+    });
+  };
+
+  const updateSkipAll = () => {
+    const all = done && done.querySelector('[data-imp-skipall]');
+    if (!all) return;
+    const rows = [...done.querySelectorAll('.imp-miss-row')];
+    if (!rows.length) {
+      all.hidden = true;
+      return;
+    }
+    all.hidden = false;
+    const anyShown = rows.some((row) => !row.hidden);
+    all.textContent = anyShown ? 'Skip all missing' : 'Fill missing again';
+  };
+
+  wireSkip();
+  if (done) done.addEventListener('input', updateSkipAll);
+
+  wireImportBox('ordImp', async (file) => {
+    importFile = file; // store for archiving on submit
+    resetToScan();
+    if (more) more.hidden = true;
+    if (template) template.hidden = true;
+    if (recognised) recognised.hidden = true;
     const built = await readIntoBox('ordImp', file, (parsed) => {
       const guess = suggestOrder(parsed.grid, file.name);
       let rows = [];
@@ -10280,49 +10635,133 @@ function importModal() {
           const lines = doc.lines.length
             ? `${doc.lines.length} line item${doc.lines.length === 1 ? '' : 's'}: ${doc.lines.map((l) => `${l.qty} ${unitName(l.unit)}`).join(', ')}`
             : '';
+          const score = importScore([doc.order]);
           const asks = askWhich([doc.order]);
+          const rawFilled = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date',
+            'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks']
+            .filter((key) => hasValue(doc.order[key]));
           return {
             rows: [doc.order],
             document: true,
-            html: previewHtml({
+            match: {
+              percent: score.percent,
+              found: score.found.length,
+              total: score.total,
+              chipsHtml: score.found.map((p) => `<span class="imp-chip">${esc(p.label)}</span>`).join(''),
+            },
+            html: reviewHeadHtml(score, asks.length) + askFieldsHtml(doc.guess, asks, 'table') + previewHtml({
               parsed,
               rows: [doc.order],
-              mapped: Object.fromEntries(doc.filled.map((key) => [key, true])),
+              mapped: Object.fromEntries(rawFilled.map((key) => [key, true])),
               fields,
-              note: [`Read from ${file.name}.`, lines, doc.ref ? `OC ${doc.ref}.` : '', 'Nothing is saved until you press Import.']
-                .filter(Boolean).join(' '),
+              detected: true,
+              table: false,
+              chips: false,
+              note: [`From ${file.name}`, lines, doc.ref ? `OC ${doc.ref}` : ''].filter(Boolean).join(' · '),
               problems: [],
-            }) + askFieldsHtml(doc.guess, asks, 'table'),
+            }),
           };
         }
         // Nothing at all came out of it: ask for the lot, with Skip allowed.
+        const allAsks = askWhich([{}]);
         return {
           rows: [],
           manual: true,
-          html: `${guess.ref ? `<div class="imp-head"><b>${esc(parsed.kind)}</b><span>${esc(guess.ref)}</span></div>` : ''}
-            <p class="sub-line">${esc(parsed.kind)} read: ${parsed.grid.length} line(s). ${esc(reason)}</p>
-            ${askFieldsHtml(guess, askKeys, 'manual')}`,
+          match: { percent: 0, found: 0, total: IMPORT_PARAMS.length, chipsHtml: '' },
+          html: reviewHeadHtml(importScore([]), allAsks.length) +
+            `${guess.ref ? `<div class="imp-head"><b>${esc(parsed.kind)}</b><span>${esc(guess.ref)}</span></div>` : ''}
+            <p class="sub-line">${esc(parsed.kind)}</p>
+            ${askFieldsHtml(guess, allAsks, 'manual')}`,
         };
       }
 
       const problems = [];
       if (header.score < 4) problems.push(`Only ${header.score} of the usual columns were named. Check the preview before importing.`);
       if (rows.length > 500) problems.push(`${rows.length} rows found; only 500 can be imported at a time.`);
+      // What the whole file suggested - a structure named in the project, a date
+      // in the filename - fills only the cells that are empty. Then the score
+      // and the questions describe the rows that will actually be saved.
+      for (const row of rows) {
+        for (const key of ORDER_FILL_KEYS) {
+          if (!hasValue(row[key]) && hasValue(guess[key])) row[key] = guess[key];
+        }
+      }
       const missing = askWhich(rows);
+      const score = importScore(rows);
       return {
         rows,
-        html: previewHtml({
+        match: {
+          percent: score.percent,
+          found: score.found.length,
+          total: score.total,
+          chipsHtml: score.found.map((p) => `<span class="imp-chip">${esc(p.label)}</span>`).join(''),
+        },
+        html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + previewHtml({
           parsed,
           rows,
           mapped: header.idx,
           fields,
-          note: `Read from ${file.name}. Nothing is saved until you press Import.`,
+          detected: rows.length === 1,
+          table: rows.length > 1,
+          chips: false,
+          note: `From ${file.name}`,
           problems,
-        }) + askFieldsHtml(guess, missing, 'table'),
+        }),
       };
     });
-    if (built) ready = built;
+    if (built) {
+      ready = built;
+      if (submitBtn) submitBtn.textContent = 'Save & continue';
+      if (actions && !reupload) {
+        reupload = document.createElement('button');
+        reupload.type = 'button';
+        reupload.id = 'impReupload';
+        reupload.className = 'btn ghost small imp-reupload';
+        reupload.textContent = 'Re-upload file';
+        reupload.addEventListener('click', resetToScan);
+        actions.insertBefore(reupload, actions.firstChild);
+      }
+      if (reupload) reupload.hidden = false;
+      updateSkipAll();
+    }
   });
+
+  function showImportSuccess(rows, fresh, res) {
+    if (!success || !pane || !actions) return;
+    const first = fresh[0] || rows[0] || {};
+    const created = res.created || rows.length;
+    const id = first.id || '';
+    const capacity = hasValue(first.kwp) ? `${first.kwp} kWp` : hasValue(first.mt) ? `${first.mt} MT` : '';
+    const fact = (label, value) => (hasValue(value)
+      ? `<div class="imp-success-row"><span>${esc(label)}</span><b>${esc(value)}</b></div>` : '');
+    pane.hidden = true;
+    actions.hidden = true;
+    success.hidden = false;
+    success.innerHTML = `
+      <div class="imp-success-in">
+        <span class="imp-success-ico">${icon('check')}</span>
+        ${id ? `<span class="imp-order-chip">${esc(id)}</span>` : ''}
+        <h3>Order${created > 1 ? 's' : ''} added successfully!</h3>
+        <p>${esc(first.customer || '')}${capacity ? ` (${esc(capacity)})` : ''} ${created > 1 ? `and ${created - 1} more order${created - 1 === 1 ? '' : 's'}` : 'has been added to your order book.'}</p>
+        <div class="imp-success-card">
+          ${fact('Customer', first.customer)}
+          ${fact('Project', first.project)}
+          ${fact('Capacity', capacity)}
+          ${fact('Order ID', id)}
+          ${fact('Date', first.po_date ? repDate(first.po_date) : '')}
+        </div>
+        <div class="imp-success-actions">
+          <button type="button" class="btn ghost" data-imp-another>Import another order</button>
+          ${id ? `<button type="button" class="btn primary" data-imp-view="${esc(id)}">View order ${icon('arrowRight')}</button>` : ''}
+        </div>
+      </div>`;
+    success.querySelector('[data-imp-another]')?.addEventListener('click', resetToScan);
+    success.querySelector('[data-imp-view]')?.addEventListener('click', (e) => {
+      const orderId = e.currentTarget.getAttribute('data-imp-view');
+      closeModal();
+      openDrawer(orderId);
+    });
+  }
 
   const tpl = $('#tplLink');
   if (tpl) {
@@ -10333,6 +10772,15 @@ function importModal() {
         'Example Solar Pvt Ltd,Rooftop 500kWp,MMS,500,12.5,2026-11-01,2026-11-05,2026-12-10,High,A. Sharma,,,,\n');
     });
   }
+}
+
+/* The badge above step two. The ring said the same number a moment ago; keeping
+ * one function for both means they cannot drift apart. */
+function reviewHeadHtml(score, missingCount) {
+  return `<div class="imp-review-top">
+    <span class="imp-review-pill"><b>${score.percent}%</b> extracted &middot; ${score.found.length} of ${score.total} fields found</span>
+    ${missingCount ? '<button type="button" class="imp-skipall" data-imp-skipall>Skip all missing</button>' : ''}
+  </div>`;
 }
 
 /* CSV parsing (also accepts Excel's "Save as CSV")
