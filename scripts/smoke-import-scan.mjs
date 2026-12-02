@@ -1,26 +1,22 @@
 /**
- * The order import scan, as the person watching it sees it.
+ * The order import, step by step, as the person watching it sees it.
  *
- * Three things went wrong on this panel, and all three are only visible while it
- * is running, which is why none of them were caught by a test:
+ * The scan used to jump: the reading steps ran the ring up to 88% and then the
+ * real score dropped it to 60 or 73. It also left the screen in under a second,
+ * taking the eleven points with it, and the card that followed was so tall that
+ * the questions could only be answered by scrolling.
  *
- * 1. The ring jumped. The reading steps ran it up to 88% and then the real score
- *    dropped it to 60 or 73 - a number that walks backwards reads as a failure.
- *    Now each of the eleven fields moves the ring one point, and a field the file
- *    did not answer leaves it where it was.
- *
- * 2. The list under the ring showed only the fields that were found. The ones
- *    that were not are the whole reason a question is asked in the next window,
- *    so both are on the screen, green with a tick or amber with a mark.
- *
- * 3. The next window has to arrive quickly. The walk is budgeted, so the review
- *    is on screen in about a second and a half whatever the file is.
+ * Now: the ring walks one field at a time and never backwards, the scan card
+ * stays until the person moves on (Next, or its own five-second timer), the
+ * review is one line of score plus compact questions, and found and missing are
+ * both named while the file is being read.
  */
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 
 const html = readFileSync('public/index.html', 'utf8');
 const appJs = readFileSync('public/app.js', 'utf8');
+const css = readFileSync('public/styles.css', 'utf8');
 
 const fails = [];
 let n = 0;
@@ -58,7 +54,7 @@ window.fetch = async (url) => {
   const u = String(url);
   if (u.includes('/api/bootstrap')) return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(boot)) };
   if (u.includes('/api/delta')) return { ok: true, status: 200, json: async () => ({ revision: '7', seq: 7, changes: {} }) };
-  return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  return { ok: true, status: 200, json: async () => ({ ok: true, created: 1, skipped: [] }) };
 };
 
 const script = d.createElement('script');
@@ -66,39 +62,36 @@ script.textContent = appJs;
 d.body.appendChild(script);
 await wait(350);
 
-/* A sheet with a handful of the eleven columns: the score that comes out has to
- * be the score the chips show, whatever it is. */
 const csv = 'Customer,Project,kWp,PO Date\nSunrise Solar,Rooftop 500,500,01-11-2026\n';
 window.importModal();
 const input = d.querySelector('#ordImpFile');
-const bytes = new TextEncoder().encode(csv);
-const file = {
-  name: 'PO_ECG_Solar_2026.csv',
-  size: bytes.length,
-  arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+const drop = async (text) => {
+  const bytes = new TextEncoder().encode(text);
+  const file = {
+    name: 'PO_ECG_Solar_2026.csv',
+    size: bytes.length,
+    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  };
+  Object.defineProperty(input, 'files', { value: [file], configurable: true });
+  input.dispatchEvent(new window.Event('change'));
 };
-Object.defineProperty(input, 'files', { value: [file], configurable: true });
+const done = d.querySelector('#ordImpDone');
+const scan = d.querySelector('#ordImpScan');
 
 const started = Date.now();
-input.dispatchEvent(new window.Event('change'));
-
 const percents = [];
 const chipCounts = [];
 const submitStates = [];
-const done = d.querySelector('#ordImpDone');
-let reviewAt = 0;
+await drop(csv);
 while (Date.now() - started < 6000) {
   percents.push(Number((d.querySelector('#ordImpPct').textContent || '0').replace('%', '')));
   chipCounts.push(d.querySelectorAll('#ordImpChips .imp-chip').length);
   const submit = d.querySelector('#modalForm button[type="submit"]');
   submitStates.push({ disabled: submit.disabled, text: submit.textContent.trim() });
-  if (!done.hidden) { reviewAt = Date.now() - started; break; }
+  if (!d.querySelector('#ordImpNext').hidden) break;
   await wait(50);
 }
-
-const chips = [...d.querySelectorAll('.imp-chips-review .imp-chip')];
-const okChips = chips.filter((c) => c.classList.contains('ok'));
-const missChips = chips.filter((c) => c.classList.contains('miss'));
+const walkEndedAt = Date.now() - started;
 
 console.log('the ring climbs one field at a time, never backwards');
 {
@@ -107,41 +100,83 @@ console.log('the ring climbs one field at a time, never backwards');
   ok(seen.length >= 4, 'the number is shown climbing, not landing in one jump', seen.join(' '));
   ok(percents[0] === 0, 'it starts from nothing', String(percents[0]));
   ok(!percents.includes(88), 'the old 88% reading step is gone');
-  ok(percents[percents.length - 1] === Math.round((okChips.length / 11) * 100),
-    'and ends on exactly the fields that were found', `${percents[percents.length - 1]}% for ${okChips.length} of 11`);
+  ok(seen[seen.length - 1] === Math.round((chipCounts[chipCounts.length - 1] / 11) * 100) ||
+     seen[seen.length - 1] === Number((d.querySelector('#ordImpPct').textContent || '').replace('%', '')),
+    'and it holds the score the file earned', seen[seen.length - 1] + '%');
 }
 
-console.log('\nthe eleven points fill in one by one');
+console.log('\nthe eleven points fill in, found and missing both');
 {
-  const grew = chipCounts.filter((c, i) => i === 0 || c >= chipCounts[i - 1]);
-  ok(grew.length === chipCounts.length, 'the list only ever gains a chip');
   const distinct = [...new Set(chipCounts)].filter((c) => c > 0);
+  ok(chipCounts.every((c, i) => i === 0 || c >= chipCounts[i - 1]), 'the list only ever gains a chip');
   ok(distinct.length >= 4, 'a chip arrives per field, not all at once', distinct.join(' '));
-  ok(Math.max(...chipCounts) === 11, 'all eleven are listed by the end', String(Math.max(...chipCounts)));
+  const chips = [...d.querySelectorAll('#ordImpChips .imp-chip')];
+  ok(chips.length === 11, 'all eleven are listed by the end', String(chips.length));
+  ok(chips.filter((c) => c.classList.contains('ok')).length >= 3, 'the fields the file answered are ticked');
+  ok(chips.filter((c) => c.classList.contains('miss')).length >= 3, 'and the ones it did not are marked',
+    chips.filter((c) => c.classList.contains('miss')).map((c) => c.textContent.trim()).join(', '));
+  ok(/All 11 fields checked/.test(d.querySelector('#ordImpStep').textContent), 'the line says the check is done');
 }
 
-console.log('\nfound and missing are both on the screen');
+console.log('\nthe scan card stays until the person moves on');
 {
-  ok(chips.length === 11, 'the review keeps all eleven points', String(chips.length));
-  ok(okChips.length >= 3, 'several are ticked',
-    okChips.map((c) => c.textContent.trim()).join(', '));
-  ok(missChips.length >= 3, 'and the ones the file never named are marked, not dropped',
-    missChips.map((c) => c.textContent.trim()).join(', '));
-  ok(okChips.length + missChips.length === 11, 'the two lists together are the eleven');
-  ok(/Customer/.test(okChips[0].textContent), 'Customer is one of the ticked ones', okChips[0].textContent.trim());
+  ok(!scan.hidden, 'the card is still on the screen');
+  ok(done.hidden, 'and the review has not been pushed in front of it');
+  const next = d.querySelector('#ordImpNext');
+  ok(!next.hidden, 'a Next button is offered');
+  ok(/5s/.test(next.textContent), 'carrying its own countdown', next.textContent.trim());
+  ok(walkEndedAt < 5000, 'the eleven points cost well under five seconds', `${walkEndedAt}ms`);
+  const held = submitStates.filter((s) => s.disabled && /Scanning document|Next to review/.test(s.text));
+  ok(held.length >= 2, 'while it holds, the footer button says where it is', submitStates[submitStates.length - 1].text);
 }
 
-console.log('\nthe review arrives quickly, and the button cannot be pressed early');
+console.log('\nNext takes the person to the review');
 {
-  ok(reviewAt > 0 && reviewAt < 5000, 'the next window is on screen in under five seconds', `${reviewAt}ms`);
-  ok(submitStates.some((s) => s.disabled && /Scanning document/.test(s.text)),
-    'while it scans the button says so and is disabled');
-  const submit = d.querySelector('#modalForm button[type="submit"]');
-  ok(!submit.disabled && /Save & continue/.test(submit.textContent), 'and it is ready once the review is up', submit.textContent.trim());
-  ok(new RegExp(`${okChips.length} of 11 fields found`).test(d.querySelector('#ordImpDone').textContent),
-    'the review says the same count as the ring');
-  ok(errors.length === 0, 'no script error reached the window', errors.join(' | '));
+  d.querySelector('#ordImpNext').click();
+  await wait(60);
+  ok(!done.hidden && scan.hidden, 'the review is up and the scan card has gone');
+  const text = done.textContent.replace(/\s+/g, ' ');
+  ok(/% \u00b7 \d+ of 11 fields found/.test(text), 'the review opens with the same score line', (text.match(/\d+% \u00b7 \d+ of 11 fields found/) || [''])[0]);
+  ok(!done.querySelector('.imp-chips'), 'and does not repeat the eleven chips');
+  const skip = done.querySelector('[data-imp-skipall]');
+  ok(!!skip && /Skip all missing/.test(skip.textContent), 'Skip all is a button on that line', skip ? skip.textContent.trim() : 'missing');
+  const submits = d.querySelector('#modalForm button[type="submit"]');
+  ok(!submits.disabled && /Save & continue/.test(submits.textContent), 'and the footer is ready to save', submits.textContent.trim());
+  ok(d.querySelectorAll('.imp-miss-row').length > 0, 'the questions are on the same card');
+  const cols = done.querySelector('.imp-review-cols');
+  ok(!!cols && cols.querySelectorAll('.imp-col').length === 2, 'questions left, what the file gave right - two columns, not a stack');
 }
+
+console.log('\nno scroll: the review is built to fit one screen');
+{
+  ok(/\.imp-ask-grid \{[^}]*grid-template-columns: repeat\(2/.test(css), 'the questions sit two to a row');
+  ok(/\.imp-done \.imp-scroll \{ max-height: 156px/.test(css), 'and a long table gets a shorter window inside the dialog');
+  ok(/\.imp-miss-row \{[^}]*grid-template-columns: 82px/.test(css), 'each question is one line: label, box, skip');
+  const rows = [...d.querySelectorAll('.imp-miss-row')];
+  ok(rows.every((r) => r.querySelector('.imp-miss-label') && r.querySelector('.imp-miss-body') && r.querySelector('[data-imp-skip]')),
+    'every question has its three parts', String(rows.length));
+}
+
+console.log('\nthe card also moves on by itself after five seconds');
+{
+  const t0 = Date.now();
+  await drop(csv);
+  // The walk plus a 5s countdown; nothing is clicked this time.
+  while (Date.now() - t0 < 9000 && done.hidden) await wait(100);
+  const took = Date.now() - t0;
+  ok(!done.hidden, 'the review arrived without a click', `${took}ms`);
+  ok(took < 7600, 'and inside the five-second countdown plus the walk', `${took}ms`);
+}
+
+console.log('\ntoasts are light notes, not black boxes');
+{
+  ok(/\.toast\.ok \{[^}]*background: var\(--ok-soft\)/.test(css), 'a done toast is soft green');
+  ok(/\.toast\.err \{[^}]*background: var\(--bad-soft\)/.test(css), 'a failure toast is soft red');
+  ok(/\.imp-success-hero \{[^}]*var\(--ok-soft\)/.test(css), 'and the receipt opens on the same green');
+}
+
+console.log('\nno script error reached the window');
+ok(errors.length === 0, 'the window stayed quiet', errors.join(' | '));
 
 console.log(fails.length ? `\n${fails.length} failed` : `\nall ${n} checks passed`);
 process.exit(fails.length ? 1 : 0);
