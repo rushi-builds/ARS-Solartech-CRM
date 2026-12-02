@@ -9680,7 +9680,7 @@ function orderImportBoxHtml(id) {
           <p class="imp-step" id="${id}Step"></p>
         </div>
         <div class="imp-done" id="${id}Done" hidden></div>
-        <p class="imp-local" id="${id}Local">${icon('shield')}<span>Files are processed locally on your device. Nothing is saved until you press Import.</span></p>
+        <p class="imp-local" id="${id}Local">${icon('shield')}<span>Files are processed locally on your device. Nothing is saved until you press Save &amp; continue.</span></p>
       </div>
       <div class="imp-success" id="${id}Success" hidden></div>
     </div>`;
