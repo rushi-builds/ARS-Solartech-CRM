@@ -206,6 +206,16 @@ export type NotifySettings = {
    * "I never got the mail" can be answered without a resend.
    */
   welcomeCc: string;
+  /**
+   * Hold the welcome mail for now.
+   *
+   * Adding eleven people in one afternoon should not mean eleven mails over
+   * eleven minutes, half of them landing while the admin is still typing the
+   * next account. While this is on, creating an account sends nothing and marks
+   * that person as still waiting; one send from Users afterwards tells everybody
+   * once. Off by default, because a single new joiner is the common case.
+   */
+  holdWelcome: boolean;
 };
 
 /**
@@ -324,6 +334,7 @@ export const DEFAULT_SETTINGS: Settings = {
     digestOnlyWithWork: true,
     welcomePassword: true,
     welcomeCc: 'info@arssolartech.co.in',
+    holdWelcome: false,
   },
   // Only the name is known. Everything a tax invoice would need - GSTIN,
   // address, state - starts empty and is filled in under Settings → Documents.
