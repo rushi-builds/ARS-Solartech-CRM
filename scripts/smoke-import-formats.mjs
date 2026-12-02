@@ -196,7 +196,8 @@ console.log('the drop box says what it takes, and shows the ring while it reads'
     'the file picker accepts every format the reader knows');
   ok(/class="imp-ring"/.test(box), 'there is a spinning ring, in the panel that reads the file');
   ok(/id="t1Step"/.test(box) && /id="t1Done"/.test(box), 'a step line and a preview area follow it');
-  ok(/Excel \.xlsx, Word \.docx, PDF, CSV/.test(box), 'the box spells out the formats instead of naming one');
+  ok(/\.pdf, \.xlsx, \.docx/.test(box) && /PDF<\/i><i>XLSX<\/i><i>DOCX<\/i><i>CSV/.test(box),
+    'the box spells out the formats instead of naming one');
   ok(/@keyframes imp-spin/.test(css) && /animation: imp-spin/.test(css), 'the ring actually turns');
   ok(/\.imp-box\.busy \.imp-ico/.test(css), 'and the box dims while a file is being read');
   ok(/\.imp-chip\.warn/.test(css), 'a column the reader could not match is flagged amber');
@@ -634,6 +635,28 @@ console.log('\nthe whole flow in the dialog: drop a file, see it, import it');
   ok(Array.isArray(body.rows) && body.rows.length === 2, 'two rows in the request', String(body.rows && body.rows.length));
   ok(body.rows && body.rows[0].customer === 'Sunrise Solar Pvt Ltd', 'and they are the rows the file held');
   ok(body.rows && body.rows[0].po_date === '2026-11-01', 'with the date already a date, not a serial');
+}
+
+console.log('\nthe import dialog is drawn the way the shop drew it');
+{
+  window.importModal();
+  await new Promise((r) => setTimeout(r, 60));
+  const d = window.document;
+  const panel = d.querySelector('#modal .modal');
+  ok(!!panel, 'the dialog opens');
+  ok(!!panel.querySelector('.imp-head-ico'), 'a tinted tile beside the title');
+  ok(/Import orders/.test(panel.querySelector('h3').textContent), 'with the title the shop used');
+  ok(/existing ones stay untouched/.test(panel.textContent), 'and the one-line promise under it');
+  ok(!!panel.querySelector('.imp-ico.imp-drop'), 'a gold disc in the middle of the box');
+  ok(/Upload PDF, Excel, or Word file/.test(panel.textContent), 'the heading on the box');
+  ok(/Drag & drop here or click to browse/.test(panel.textContent), 'how to use it, in the same words');
+  ok(!!panel.querySelector('.imp-tpl') && /Download template/.test(panel.textContent), 'the template row');
+  const submit = panel.querySelector('button[type="submit"]');
+  ok(!!submit && submit.classList.contains('accept'), 'the import button is the soft green one');
+  ok(!!submit && /Import orders/.test(submit.textContent), 'and names the action');
+  ok(/encrypted, safe, and private/.test(panel.textContent), 'the privacy promise sits in the footer');
+  ok(!!panel.querySelector('.modal-x'), 'and the close cross, top right');
+  window.closeModal();
 }
 
 console.log(`\n${fails.length ? `${fails.length} check(s) failed` : 'all checks passed'}`);

@@ -262,6 +262,27 @@ small { font-size: 11.5px; }
 .gate-brand > * { position: relative; z-index: 1; }
 .gate-brand-top { display: flex; flex-direction: column; gap: 18px; }
 .gate-logo { display: block; width: min(390px, 100%); height: auto; aspect-ratio: 2048 / 1448; object-fit: contain; object-position: left center; image-rendering: auto; }
+/* ── first paint: never a white page ──────────────────────────────
+   The card lives in index.html and covers the screen until the app has
+   painted. Usually it is visible for a few hundred milliseconds; when boot
+   fails it stays, with the reason and a Reload, instead of an empty room. */
+.boot {
+  position: fixed; inset: 0; z-index: 60; display: grid; place-items: center;
+  padding: 24px; background: var(--bg); transition: opacity .2s ease;
+}
+.boot.gone { opacity: 0; pointer-events: none; }
+.boot-card { display: grid; justify-items: center; gap: 11px; text-align: center; max-width: 380px; }
+.boot-mark { width: 72px; height: auto; display: block; }
+.boot-ring {
+  width: 20px; height: 20px; border-radius: 50%;
+  border: 2.5px solid var(--line-2); border-top-color: var(--accent);
+  animation: imp-spin .8s linear infinite;
+}
+.boot-line { margin: 0; font-size: 12.5px; color: var(--text-3); letter-spacing: .01em; }
+.boot.failed .boot-line { font-size: 15px; font-weight: 600; color: var(--text); letter-spacing: -.01em; }
+.boot-why { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
+.boot-acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 4px; }
+
 .gate-wordmark strong { display: block; font-family: var(--display); font-size: 20px; font-weight: 600; letter-spacing: -0.03em; }
 .gate-wordmark span { display: block; margin-top: 3px; font-size: 10px; letter-spacing: .18em; text-transform: uppercase; color: var(--text-3); }
 .gate-panel { padding: 40px 36px; display: flex; flex-direction: column; justify-content: center; }
@@ -3258,19 +3279,65 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
    below it shows the rows before anything is saved. */
 .imp-box {
   position: relative; display: grid; justify-items: center; gap: 5px; padding: 24px 18px;
-  border: 1.5px dashed var(--line-2); border-radius: 14px; background: var(--surface-2);
+  border: 1.5px dashed var(--accent-line); border-radius: 14px;
+  background: var(--accent-soft);
   cursor: pointer; text-align: center; transition: border-color .15s, background .15s;
 }
 .imp-box:hover, .imp-box.over { border-color: var(--accent-line); background: var(--accent-soft); }
 .imp-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .imp-box.busy { cursor: progress; }
-.imp-box strong { font-size: 13.5px; font-weight: 650; color: var(--text); }
-.imp-box small { font-size: 11.5px; color: var(--text-3); }
+.imp-box strong { font-size: 15px; font-weight: 650; color: var(--text); letter-spacing: -.01em; }
+.imp-box small { font-size: 12.5px; color: var(--text-2); }
 .imp-ico {
   display: grid; place-items: center; width: 34px; height: 34px; margin-bottom: 2px;
   border-radius: 10px; border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--accent);
 }
 .imp-ico svg { width: 18px; height: 18px; }
+/* The gold disc in the middle of the dashed box: the one thing in the dialog
+   that says "press me", and the same disc the shop drew. */
+.imp-ico.imp-drop {
+  width: 54px; height: 54px; margin: 2px 0 6px; border-radius: 50%; border: 0;
+  background: linear-gradient(160deg, #f7b73f, #e08d12); color: #fff;
+  box-shadow: 0 8px 18px -8px rgba(224, 141, 18, .75);
+}
+.imp-ico.imp-drop svg { width: 24px; height: 24px; stroke-width: 2.1; }
+.imp-tags { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 4px; }
+.imp-tags i {
+  font-style: normal; font-size: 10px; font-weight: 650; letter-spacing: .06em;
+  padding: 3px 9px; border-radius: 999px; color: var(--accent);
+  border: 1px solid var(--accent-line); background: var(--surface);
+}
+/* The template row: a question on the left, the answer on the right. */
+.imp-tpl {
+  display: flex; align-items: center; gap: 9px; margin-top: 12px; padding: 11px 13px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+}
+.imp-tpl-ico { display: grid; place-items: center; width: 22px; height: 22px; color: var(--text-3); flex: none; }
+.imp-tpl-ico svg { width: 15px; height: 15px; }
+.imp-tpl b { font-size: 12.5px; font-weight: 550; color: var(--text-2); flex: 1 1 auto; min-width: 0; }
+.imp-tpl .btn { flex: none; }
+/* The head of the dialog: a tile, the title, the one-line promise. */
+.imp-head-row { display: flex; align-items: flex-start; gap: 12px; }
+.imp-head-ico {
+  display: grid; place-items: center; width: 44px; height: 44px; flex: none;
+  border-radius: 13px; color: var(--accent); border: 1px solid var(--accent-line); background: var(--accent-soft);
+}
+.imp-head-ico svg { width: 20px; height: 20px; }
+.imp-head-row h3 { margin: 0; }
+/* The quiet promise in the footer, left of the buttons. */
+.form-actions .form-note {
+  display: flex; align-items: center; gap: 7px; margin: 0 auto 0 0;
+  font-size: 11.5px; color: var(--text-3); text-align: left;
+}
+.form-actions .form-note svg { width: 13px; height: 13px; flex: none; }
+.btn.accept {
+  background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok-ink);
+}
+.btn.accept:hover { background: var(--ok-soft); filter: brightness(1.06); }
+@media (max-width: 520px) {
+  .form-actions .form-note { display: none; }
+  .imp-tpl b { font-size: 12px; }
+}
 .imp-ring {
   position: absolute; top: 50%; left: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px;
   border: 2.5px solid var(--line-2); border-top-color: var(--accent); border-radius: 50%;
