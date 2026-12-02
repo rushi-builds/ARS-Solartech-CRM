@@ -216,6 +216,17 @@ export type NotifySettings = {
    * once. Off by default, because a single new joiner is the common case.
    */
   holdWelcome: boolean;
+  /**
+   * The subject and the words of the welcome mail, as the office types them.
+   *
+   * Placeholders are filled in per person: {{name}}, {{first_name}}, {{email}},
+   * {{role}}, {{department}}, {{workspace}}, {{firm}}, {{added_by}},
+   * {{password}}, {{code}}. The credentials are also printed in a fixed block
+   * below the words, so a template that forgets one still cannot lose somebody's
+   * way in.
+   */
+  welcomeSubject: string;
+  welcomeMessage: string;
 };
 
 /**
@@ -335,6 +346,16 @@ export const DEFAULT_SETTINGS: Settings = {
     welcomePassword: true,
     welcomeCc: 'info@arssolartech.co.in',
     holdWelcome: false,
+    welcomeSubject: 'Welcome to {{firm}} CRM - your account is ready',
+    // The words the office would write itself. Placeholders in double braces are
+    // filled in per person; a line starting with "- " becomes a bullet.
+    welcomeMessage: [
+      'Hello {{name}},',
+      '',
+      'We have launched our new CRM software! - everything about an order (design, approval, material, production, QC and dispatch) now lives in one place, showing only the work that is yours. Your account is ready.',
+      '',
+      'Sign in with the details in this mail, and keep them somewhere safe. If anything looks wrong, tell the office.',
+    ].join('\n'),
   },
   // Only the name is known. Everything a tax invoice would need - GSTIN,
   // address, state - starts empty and is filled in under Settings → Documents.

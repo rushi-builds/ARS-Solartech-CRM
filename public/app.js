@@ -46,6 +46,21 @@ function addWorkingDays(from, n) {
   }
   return new Date(t).toISOString().slice(0, 10);
 }
+/**
+ * The password every account carries: first name, capital letter, @123.
+ *
+ * A copy of the Worker's rule for the one place the browser needs to say it out
+ * loud - the confirm before a welcome is sent. The Worker derives and sets the
+ * real one; nothing here is ever sent as a password.
+ */
+function standardPassword(name, email) {
+  const source = String(name || '').trim() || String(email || '').split('@')[0] || '';
+  const first = source.split(/[\s._-]+/).filter(Boolean)[0] || '';
+  const letters = first.replace(/[^A-Za-z0-9]/g, '');
+  const word = letters ? letters.charAt(0).toUpperCase() + letters.slice(1).toLowerCase() : 'User';
+  return `${word}@123`;
+}
+
 function n1(v) {
   const x = Number(v);
   if (!Number.isFinite(x)) return '-';
@@ -823,6 +838,7 @@ const ICONS = {
   filter: '<path d="M3 5h18"/><path d="M6.5 12h11"/><path d="M10 19h4"/>',
   download: '<path d="M12 3v12"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M4 20h16"/>',
   upload: '<path d="M12 16V4"/><path d="M7.5 9.5L12 5l4.5 4.5"/><path d="M4 20h16"/>',
+  docUp: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 17v-4.5"/><path d="M9.8 14.7L12 12.5l2.2 2.2"/>',
   building: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2"/><path d="M10 21v-3h4v3"/>',
   tag: '<path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9z"/><circle cx="8" cy="8" r="1.4"/>',
   paperclip: '<path d="M20.5 11.6l-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/>',
@@ -1449,7 +1465,10 @@ function previewPatch(order, patch) {
    bytes), or the whole snapshot when the change list cannot describe it. Either
    way the screen gets the truth without being blank for the length of a full
    load. Every mutation still goes to the server, and so does every refresh. */
-const CACHE_KEY = 'ars-snapshot-v2';
+// v3: the snapshot now carries `analytics`. A v2 cache painted first and was
+// then only repaired by deltas, which never add that key - so the analytics tab
+// fell back to its own request every reload until a full snapshot arrived.
+const CACHE_KEY = 'ars-snapshot-v3';
 // How old a cached snapshot may be and still be painted first. The delta repairs
 // it, so the age only matters as a sanity bound: a week-old cache in a tab left
 // open over a holiday is better replaced than reconciled.
@@ -1489,8 +1508,24 @@ function clearCache() {
   try { sessionStorage.removeItem(CACHE_KEY); } catch { /* ignore */ }
 }
 
+/**
+ * Take the first-paint card away.
+ *
+ * Everything the boot card promised - never a white page - ends the moment the
+ * app has something real on screen. Called from both places that reveal UI, so
+ * it cannot be forgotten by whichever path the visitor takes.
+ */
+function bootClear() {
+  window.__arsBootDone = true;
+  const card = document.getElementById('boot');
+  if (!card) return;
+  card.classList.add('gone');
+  setTimeout(() => { if (card.isConnected) card.remove(); }, 220);
+}
+
 function showGate(mode = 'login') {
   const setup = mode === 'setup';
+  bootClear();
   $('#gate').hidden = false;
   $('#shell').hidden = true;
   const loginForm = $('#loginForm');
@@ -1519,7 +1554,17 @@ async function loadApp(opts = {}) {
     render();
   } catch (e) {
     if (e.status === 401) { clearCache(); showGate(e.data && e.data.needsSetup ? 'setup' : 'login'); }
-    else toast(e.message || 'Could not load data', 'err');
+    else {
+      toast(e.message || 'Could not load data', 'err');
+      // Nothing has been painted yet, so the toast is the only thing on screen
+      // and the page reads as white. Put the reason on the boot card, which is
+      // already there, rather than leaving a blank room.
+      if (!S.d && typeof window.__arsBootFail === 'function') {
+        window.__arsBootFail(e.status
+          ? `The server answered ${e.status}${e.message ? ` - ${e.message}` : ''}.`
+          : 'The server could not be reached. Check the connection, then press Reload.');
+      }
+    }
   }
 }
 
@@ -1841,6 +1886,7 @@ function render() {
 
   $('#gate').hidden = true;
   $('#shell').hidden = false;
+  bootClear();
   $('#whoName').textContent = who;
   $('#whoRole').textContent = role;
   $('#acctName').textContent = who;
@@ -2631,21 +2677,23 @@ function viewOrders() {
   const mt = open.reduce((s, o) => s + (o.mt || 0), 0);
 
   return `
-  <div class="card flush">
-    <div class="toolbar">
-    <input class="search" id="q" placeholder="Search customer, project, order no…" value="${esc(S.q)}" />
-    <select id="fStatus">
+  <div class="ob-tool">
+    <label class="ob-search">
+      ${icon('search')}
+      <input class="search" id="q" placeholder="Search customer, project, order no…" value="${esc(S.q)}" />
+    </label>
+    <select id="fStatus" class="ob-sel">
       ${opt('all', 'All status', S.status)}${opt('open', 'Open', S.status)}${opt('closed', 'Closed', S.status)}${opt('cancelled', 'Cancelled', S.status)}
     </select>
-    <select id="fRag">
+    <select id="fRag" class="ob-sel">
       ${opt('all', 'Any timeline', S.rag)}${opt('RED', 'Late', S.rag)}${opt('AMBER', 'At risk', S.rag)}${opt('GREEN', 'On track', S.rag)}${opt('CLOSED', 'Closed', S.rag)}
     </select>
-    <select id="fStage">
+    <select id="fStage" class="ob-sel">
       ${opt('all', 'Any stage', S.stage)}
       ${S.d.meta.stages.filter((s, i, a) => a.findIndex((x) => x.no === s.no) === i)
         .map((s) => opt(String(s.no), (s.no === 0 ? '0 · ' : s.no + ' · ') + (s.label || s.actual || ''), S.stage)).join('')}
     </select>
-    <span class="pill">${rows.length} shown</span>
+    <span class="pill ob-shown">${rows.length} shown</span>
     ${S.picked.size ? `<div class="bulk-bar">
       <b>${S.picked.size}</b> selected
       <select id="bulkAction">
@@ -2661,16 +2709,14 @@ function viewOrders() {
       </select>
       <button class="btn ghost small" data-act="bulk-clear">Clear</button>
     </div>` : ''}
-    <span style="flex:1"></span>
-    <button class="btn ghost small" data-act="save-view" title="Save these filters">Save view</button>
-    <a class="btn ghost small" href="#/report/orders" title="A4 register of every order - print or save as PDF">Report</a>
-    <button class="btn ghost small" data-act="import">Import</button>
-    <button class="btn ghost small" data-act="export">Export</button>
-    <button class="btn primary small" data-act="new-order" ${cap('order') ? '' : 'disabled'}>+ New order</button>
-    </div>
+    <span class="ob-gap"></span>
+    <button class="btn accept small" data-act="import" title="Read an order sheet into the book">${icon('upload')} Import order</button>
+    <button class="btn amber small" data-act="new-order" ${cap('order') ? '' : 'disabled'}>+ New order</button>
+  </div>
 
-    ${viewChips()}
-    <div class="card-head">
+  ${viewChips()}
+  <div class="card flush order-book">
+    <div class="card-head ob-head">
       <div class="lead">
         <span class="head-ico">${icon('box')}</span>
         <div>
@@ -2679,9 +2725,9 @@ function viewOrders() {
         </div>
       </div>
       <div class="strip">
-        <span><b>${n1(mt)}</b> MT to dispatch</span>
-        <span><b>${open.length}</b> open</span>
-        <span><b>${rows.filter((o) => o.live.rag === 'RED').length}</b> late</span>
+        <span class="stat"><b>${n1(mt)}</b>MT to dispatch</span>
+        <span class="stat"><b>${open.length}</b>open</span>
+        <span class="stat late"><b>${rows.filter((o) => o.live.rag === 'RED').length}</b>late</span>
       </div>
     </div>
     <div class="table-wrap">
@@ -2800,12 +2846,12 @@ function orderRow(o) {
   // on a phone: the head is gone there, and a number with no name is a riddle.
   return `<tr class="clickable ${S.picked.has(o.id) ? 'picked' : ''}" data-act="open-order" data-id="${esc(o.id)}">
     <td class="pick"><input type="checkbox" data-pick="${esc(o.id)}" ${S.picked.has(o.id) ? 'checked' : ''} /></td>
-    <td data-label="Order"><div class="cell-id"><span class="mono">${esc(o.id)}</span>${stageDots(o)}</div>
+    <td data-label="Order"><div class="cell-id"><span class="oid">${esc(o.id)}</span>${stageDots(o)}</div>
       ${(o.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
       ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</td>
     <td data-label="Customer"><span class="cust">${esc(o.customer || '-')}</span>
       <small class="sub-line">${esc(o.project || '')}${o.sales_owner ? (o.project ? ' · ' : '') + 'taken by ' + esc(o.sales_owner) : ''}</small></td>
-    <td class="num" data-label="MT">${n1(o.mt)}<small class="sub-line" style="text-align:right">${orderRate(o) === null ? 'MT' : inr(orderValue(o).basic)}</small></td>
+    <td class="num" data-label="MT">${n1(o.mt)}<small class="unit">MT</small>${orderRate(o) === null ? '' : `<small class="sub-line" style="text-align:right">${inr(orderValue(o).basic)}</small>`}</td>
     <td data-label="Confirmed">${fmt(o.conf_date)}</td>
     <td data-label="Due">${fmt(o.due_date)}</td>
     <td data-label="With whom"><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.dept)}${o.live.head ? ' · ' + esc(o.live.head) : ''}</small></td>
@@ -4452,7 +4498,7 @@ function viewUsers() {
       <div>
         <p class="h-eyebrow">Welcome mail</p>
         <h3>${owed.length} ${owed.length === 1 ? 'person has' : 'people have'} not been told yet</h3>
-        <p class="sub-line" style="margin-top:4px">${esc(owed.slice(0, 3).map((u) => u.name || u.email).join(', '))}${owed.length > 3 ? ` +${owed.length - 3} more` : ''} - each gets their own role, department and a code to set a password. Nobody is mailed twice.</p>
+        <p class="sub-line" style="margin-top:4px">${esc(owed.slice(0, 3).map((u) => u.name || u.email).join(', '))}${owed.length > 3 ? ` +${owed.length - 3} more` : ''} - each gets their own login and their own password (first name, capital letter, @123). Nobody is mailed twice.</p>
       </div>
     </div>
     <button type="button" class="btn primary small" data-act="welcome-pending">Send ${owed.length === 1 ? 'it' : 'them all'} now</button>
@@ -5126,6 +5172,14 @@ function bars(rows, pick, opts = {}) {
 
 function viewAnalytics() {
   const A = S.analytics;
+  // The snapshot already carries these numbers, so this tab paints in the same
+  // frame as every other one instead of waiting on a request of its own. The
+  // separate call still runs, but behind the paint: it refreshes what is on
+  // screen and never holds it.
+  if (!A.data && S.d && S.d.analytics) {
+    A.data = S.d.analytics;
+    if (!A.loading) loadAnalytics();
+  }
   if (!A.data && !A.loading) {
     loadAnalytics();
     return `<div class="empty">Loading analytics…</div>`;
@@ -5635,32 +5689,32 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
           <div>
             <b>Welcome mail</b>
             <p class="sub-line" style="margin-top:3px">
-              Goes out by itself the moment an account is created: who added them, what the CRM is for in
-              four lines, the credentials to sign in with, their role and department, and one button into
-              the dashboard. The office inbox gets a copy.
+              One mail per person: the logo header, their login, their password, the four things the
+              software does, and one button into it. The office inbox gets a copy.
             </p>
           </div>
           <span class="pill-time">Admin</span>
         </summary>
         <div class="mail-people-body">
           <label class="mail-feature">
-            <label class="switch small"><input type="checkbox" data-notify="welcomePassword" ${nfy.welcomePassword !== false ? 'checked' : ''} ${kidsDis} />
+            <label class="switch small"><input type="checkbox" data-notify="holdWelcome" data-notify-invert ${nfy.holdWelcome ? '' : 'checked'} ${kidsDis} />
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
-              <b>Carry the sign-in password</b>
-              <p>Only a brand new account can: the password exists in readable form for that one moment. Every other welcome offers a code to set a new password, because what the database keeps is scrambled.</p>
-            </div>
-            <span class="pill-time${nfy.welcomePassword !== false ? '' : ' is-off'}">${nfy.welcomePassword !== false ? 'Included' : 'Code only'}</span>
-          </label>
-          <label class="mail-feature">
-            <label class="switch small"><input type="checkbox" data-notify="holdWelcome" ${nfy.holdWelcome ? 'checked' : ''} ${kidsDis} />
-              <span class="switch-track"><span class="switch-dot"></span></span></label>
-            <div class="feature-main">
-              <b>Hold the welcome for now</b>
-              <p>Adding the team one by one? New accounts are created without mailing anybody, and each person is marked as still waiting. Send one welcome from Users when the list is complete - only the people who have not been told yet get it.</p>
+              <b>Mail a welcome to every new account</b>
+              <p>On: the mail goes by itself the moment an account is added, with the password already set.
+                 Off: accounts are added quietly and marked as waiting, and one send below reaches exactly them.</p>
             </div>
             <span class="pill-time${nfy.holdWelcome ? ' is-off' : ''}">${nfy.holdWelcome ? 'Held' : 'Sent at once'}</span>
           </label>
+          <div class="mail-feature">
+            <div class="feature-main">
+              <b>The password in every mail</b>
+              <p>First name, capital letter, then <code>@123</code> - <b>Amit@123</b> for Amit Pawar, <b>Ktm@123</b> for ktm.
+                 It is set on the account at the moment the mail goes, so what they read always opens the door.
+                 Nobody types a password anywhere.</p>
+            </div>
+            <span class="pill-time">Automatic</span>
+          </div>
           <div class="inline" style="gap:8px;margin-top:12px;align-items:flex-end">
             <label style="flex:1;min-width:200px">
               <span class="hint" style="display:block;margin-bottom:4px">Copy every welcome to</span>
@@ -5670,8 +5724,8 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
             <button type="button" class="btn primary small" data-act="welcome-all" ${dis}>Send a welcome to everyone</button>
           </div>
           <p class="hint" style="margin:8px 0 0">
-            One mail per person, each with their own role, department and a fresh code - for the accounts
-            created before this mail existed. Passwords cannot be resent by anybody, this screen included.
+            One mail per person, each with their own login and their own password. The owner's own account
+            keeps its password and is never mailed.
           </p>
         </div>
       </details>
@@ -6031,6 +6085,9 @@ function mailNotifyFromDom() {
   };
   const chk = (k, absentOn = false) => {
     const el = $(`[data-notify="${k}"]`);
+    // A switch drawn from the other side ("mail new accounts" for a `hold` key)
+    // says its stored value inverted.
+    if (el && el.hasAttribute && el.hasAttribute('data-notify-invert')) return !el.checked;
     if (el) return !!el.checked;
     if (stored[k] === undefined || stored[k] === null) return absentOn;
     return !!stored[k];
@@ -6054,9 +6111,12 @@ function mailNotifyFromDom() {
     salesMail: chk('salesMail', true),
     turnMail: chk('turnMail', true),
     aiWording: chk('aiWording', true),
-    // Absent means on, and the copy address is a field, not a constant.
-    welcomePassword: chk('welcomePassword', true),
+    // The switch is gone: a welcome always carries its password now, so a value
+    // stored when it was still a choice must never be able to turn that off.
+    welcomePassword: true,
     holdWelcome: chk('holdWelcome', false),
+    welcomeSubject: val('welcomeSubject', stored.welcomeSubject || ''),
+    welcomeMessage: val('welcomeMessage', stored.welcomeMessage || ''),
     welcomeCc: val('welcomeCc', stored.welcomeCc || 'info@arssolartech.co.in'),
     digestAt: val('digestAt', stored.digestAt || '09:00') || '09:00',
     mailLimit: chosen === 'custom'
@@ -7659,6 +7719,9 @@ function paletteItems(query) {
   if (cap('order')) out.push({ kind: 'Action', label: 'New customer', hint: 'Add to the customer master', run: () => customerModal(null) });
   if (cap('disp')) out.push({ kind: 'Action', label: 'Dispatch entry', hint: 'Record a batch, vehicle and invoice', run: () => dispatchModal(null) });
   out.push({ kind: 'Action', label: 'Export orders', hint: 'Download the order book as CSV', run: () => exportOrders() });
+  // The order book's toolbar is two buttons now, so the third tool it used to
+  // carry - save the current filters under a name - lives here instead.
+  out.push({ kind: 'Action', label: 'Save this view', hint: 'Keep the order book filters as a named view', run: () => saveViewModal() });
   // The paper is a command too: Cmd-K then "report" is how the office will use it.
   out.push({ kind: 'Action', label: 'The Whole Book', hint: 'Every register on A4, ready to print or save as PDF', run: () => { location.hash = '#/report/full'; } });
   out.push({ kind: 'Action', label: 'Order register', hint: 'A4 register of the order book', run: () => { location.hash = '#/report/orders'; } });
@@ -7809,6 +7872,22 @@ function modal(opts) {
   </div>`;
   const form = $('#modalForm');
   wirePwMeters(host);
+  // The Add-user card shows the password it will set, following the name as it
+  // is typed: nobody types a password into a form any more.
+  const autoPw = form.querySelector('[data-auto-pw]');
+  if (autoPw) {
+    const nameField = form.querySelector('[name="name"]');
+    const emailField = form.querySelector('[name="email"]');
+    const paint = () => {
+      autoPw.textContent = standardPassword(
+        nameField ? nameField.value : '',
+        emailField ? emailField.value : '',
+      );
+    };
+    if (nameField) nameField.addEventListener('input', paint);
+    if (emailField) emailField.addEventListener('input', paint);
+    paint();
+  }
   // Only a click on the backdrop itself closes. `$$('[data-modal-close]')` would
   // also bind the form's children, because a click inside the form bubbles to
   // the backdrop - so Save, Cancel and every input would dismiss the dialog.
@@ -8094,9 +8173,9 @@ function addUserModal() {
     </label>
     <p class="sub-line wide" style="margin:0">Department <strong>Super Admin</strong> (preset or custom) opens advanced Settings, including <strong>Access control</strong>. Planning, alerts and teams stay available to other settings users. Creating an Admin, an Owner or a department super admin asks for <strong>your own password</strong>.</p>
     <label class="check wide"><input type="checkbox" name="dept_admin" value="1" /> Also mark as department super admin (optional)</label>
-    ${field('Temporary password *', 'password', '', 'password', 'required minlength="8"')}
   </div>
-  <p class="sub-line" style="margin-top:10px">Share this password with them directly. They can change it from <strong>Your access</strong> after signing in.</p>`;
+  <p class="sub-line" style="margin-top:10px">Password: <b data-auto-pw>User@123</b> - first name, capital letter, @123.
+    It is set on the account as the welcome mail goes, so there is nothing to type or pass on by hand.</p>`;
 
   modal({
     title: 'Add user',
@@ -8105,7 +8184,7 @@ function addUserModal() {
     submit: 'Create account',
     wide: true,
     async onSubmit(data) {
-      if (!data.email || !data.password) throw new Error('Email and password are required');
+      if (!data.email) throw new Error('An email address is required');
       const role = data.role === '__custom__' ? String(data.role_custom || '').trim() : data.role;
       const dept = data.dept === '__custom__' ? String(data.dept_custom || '').trim() : data.dept;
       if (!role) throw new Error('Type a role name');
@@ -9694,8 +9773,8 @@ function orderImportBoxHtml(id) {
       <div class="imp-pane imp-pane-scan" id="${id}PaneScan">
         <div class="imp-box imp-upload" id="${id}Box" role="button" tabindex="0" aria-label="Choose a file to import">
           <span class="imp-ico">${icon('upload')}</span>
-          <strong>Upload an order</strong>
-          <small>Drag &amp; drop or click to browse</small>
+          <strong>Upload PDF, Excel, or Word file</strong>
+          <small>Drag &amp; drop here or click to browse (.pdf, .xlsx, .docx)</small>
           <span class="imp-formats"><i>PDF</i><i>XLSX</i><i>DOCX</i><i>CSV</i></span>
           <input type="file" id="${id}File" accept="${IMPORT_ACCEPT}" hidden />
         </div>
@@ -10336,12 +10415,6 @@ function importModal() {
   ];
   const body = `
     ${orderImportBoxHtml('ordImp')}
-    <details class="imp-more" id="ordImpMore">
-      <summary>Paste rows instead</summary>
-      <label class="field"><span>Paste rows (first line = headers)</span>
-        <textarea name="csv" style="min-height:150px" class="mono" placeholder="Customer,Project,kWp,MT,PO Date,Confirmation Date,Due Date,Priority,Sales Owner,Remarks"></textarea>
-      </label>
-    </details>
     <div class="imp-template" id="ordImpTemplate">
       <span>${icon('file')} Need the exact column format?</span>
       <a class="btn ghost small" href="#" id="tplLink">Download template</a>
@@ -10369,10 +10442,19 @@ function importModal() {
   };
 
   modal({
-    title: 'Import orders',
-    sub: 'New orders only.',
+    // The shop's head: a tinted tile, the title, and the one line that says what
+    // the dialog will not do - "new orders only" is a promise, so it is spelled.
+    headHtml: `<div class="imp-head-row">
+      <span class="imp-head-ico">${icon('docUp')}</span>
+      <div>
+        <h3>Import orders</h3>
+        <p class="modal-sub">Adds new orders only — existing ones stay untouched</p>
+      </div>
+    </div>`,
+    closeX: true,
     body,
     submit: 'Import orders',
+    submitClass: 'accept',
     wide: true,
     className: 'imp-modal',
     footNote: `${icon('shield')}<span>Your file is encrypted, safe, and private to your team.</span>`,
@@ -10438,7 +10520,6 @@ function importModal() {
   const form = $('#modalForm');
   const actions = $('.form-actions', form);
   const submitBtn = actions ? actions.querySelector('button[type="submit"]') : null;
-  const more = $('#ordImpMore');
   const template = $('#ordImpTemplate');
   const recognised = $('#ordImpRecognised');
   const box = $('#ordImpBox');
@@ -10475,7 +10556,6 @@ function importModal() {
       success.innerHTML = '';
     }
     if (pane) pane.hidden = false;
-    if (more) more.hidden = false;
     if (template) template.hidden = false;
     if (recognised) recognised.hidden = false;
     if (actions) actions.hidden = false;
@@ -10535,7 +10615,6 @@ function importModal() {
   wireImportBox('ordImp', async (file) => {
     importFile = file; // store for archiving on submit
     resetToScan();
-    if (more) more.hidden = true;
     if (template) template.hidden = true;
     if (recognised) recognised.hidden = true;
     const built = await readIntoBox('ordImp', file, (parsed) => {
@@ -14110,7 +14189,7 @@ const ACTIONS = {
   'welcome-all': async () => {
     const people = (S.d.users || []).filter((u) => u.email && u.active);
     if (!people.length) { toast('Nobody has an email address yet', 'warn'); return; }
-    if (!confirm(`Send a welcome mail to ${people.length} ${people.length === 1 ? 'person' : 'people'}?\n\nEach one gets their own role, their own department and their own code to set a password. Nobody receives anyone else's mail.`)) return;
+    if (!confirm(`Send a welcome mail to ${people.length} ${people.length === 1 ? 'person' : 'people'}?\n\nEach one gets their own login and their own password (first name, capital letter, @123). Nobody receives anyone else's mail.`)) return;
     const btn = document.querySelector('[data-act="welcome-all"]');
     if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
     try {
@@ -14131,7 +14210,7 @@ const ACTIONS = {
   'welcome-pending': async (el) => {
     const owed = (S.d.users || []).filter((u) => u.welcome_pending && u.email && u.active);
     if (!owed.length) { toast('Everybody has already been told', 'ok'); return; }
-    if (!confirm(`Send the welcome to ${owed.length} ${owed.length === 1 ? 'person' : 'people'}?\n\nEach one gets their own role, department and a code to set a password. Nobody who has already been welcomed is mailed again.`)) return;
+    if (!confirm(`Send the welcome to ${owed.length} ${owed.length === 1 ? 'person' : 'people'}?\n\nEach one gets their own login and their own password (first name, capital letter, @123). Nobody who has already been welcomed is mailed again.`)) return;
     el.disabled = true;
     const label = el.textContent;
     el.textContent = 'Sending…';
@@ -14154,13 +14233,16 @@ const ACTIONS = {
     }
   },
 
-  // One person, a fresh welcome. Only ever the code shape: their old password
-  // is a hash, so there is nothing readable to resend.
+  // One person, one mail. Nobody types a password: the mail carries the office
+  // rule (`Amit@123`), the Worker sets the account to the same word as it sends,
+  // and the button only has to say which person it is for.
   'welcome-person': async (el) => {
     const id = el.getAttribute('data-id');
     const name = el.getAttribute('data-name') || 'this person';
     if (!id) return;
-    if (!confirm(`Send ${name} a welcome mail?\n\nThey get their role, their department, a button into the dashboard and a code to set a new password.`)) return;
+    const user = (S.d.users || []).find((u) => u.sub === id) || {};
+    const pw = standardPassword(user.name || name, user.email);
+    if (!confirm(`Send ${name} a welcome mail?\n\nTheir login: ${user.email || ''}\nPassword: ${pw}\n\nThe password is set on the account as this mail goes, so what they read works. It is the same rule for everybody - first name, capital letter, @123.`)) return;
     el.disabled = true;
     const label = el.textContent;
     el.textContent = 'Sending…';
@@ -15327,10 +15409,16 @@ document.addEventListener('visibilitychange', () => {
 function routeFromHash() {
   const segs = (location.hash || '').replace(/^#\/?/, '').split('/');
   const h = segs[0];
+  // A bookmark with a stray % in it made decodeURIComponent throw, and because
+  // this runs before the gate or the shell is revealed, every reload of that
+  // address was a white page. A malformed segment reads as empty instead.
+  const dec = (v) => {
+    try { return decodeURIComponent(v || ''); } catch { return String(v || ''); }
+  };
   // The kit is a document, not a page: it carries which order and which lorry
   // load it is for, and it is reachable only by opening it from a dispatch.
   S.kit = h === 'kit'
-    ? { orderId: decodeURIComponent(segs[1] || ''), dispatchId: decodeURIComponent(segs[2] || '') }
+    ? { orderId: dec(segs[1] || ''), dispatchId: dec(segs[2] || '') }
     : null;
   // #/report/<kind>, and #/report/order/<id> for one order's own file.
   // #/report/order/<id> is the list of documents for one order, and
@@ -15339,12 +15427,12 @@ function routeFromHash() {
   S.report = h === 'report'
     ? {
       kind: decodeURIComponent(segs[1] || 'full'),
-      id: decodeURIComponent(segs[2] || ''),
-      part: decodeURIComponent(segs[3] || ''),
+      id: dec(segs[2] || ''),
+      part: dec(segs[3] || ''),
     }
     : null;
   // #/statement/<customerId> - one customer's statement of account.
-  S.statement = h === 'statement' ? { id: decodeURIComponent(segs[1] || '') } : null;
+  S.statement = h === 'statement' ? { id: dec(segs[1] || '') } : null;
   // #/orders/<id> - the orders screen with one order open. This is what every
   // link in a mail points at, so it has to work from a cold page: the hash is
   // read before the snapshot arrives, and the drawer opens when it does.
@@ -15465,4 +15553,12 @@ async function boot() {
   startSync();
 }
 
-if (typeof window !== 'undefined' && document.getElementById('shell')) boot();
+if (typeof window !== 'undefined' && document.getElementById('shell')) {
+  try {
+    boot().catch((e) => {
+      if (typeof window.__arsBootFail === 'function') window.__arsBootFail((e && e.message) || 'The app stopped while starting.');
+    });
+  } catch (e) {
+    if (typeof window.__arsBootFail === 'function') window.__arsBootFail((e && e.message) || 'The app stopped while starting.');
+  }
+}

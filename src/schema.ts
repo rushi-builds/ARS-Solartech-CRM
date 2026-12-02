@@ -544,7 +544,12 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 20;
+// 20: `welcome_drafts` - welcome mails written before they are sent.
+// 21: the drafts are gone. A welcome is written and sent in one act now, so the
+// table is never read; the version stays at 21 so a workspace already repaired
+// here keeps the same fast path, and one left holding the old table simply never
+// looks at it.
+export const SCHEMA_VERSION = 21;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

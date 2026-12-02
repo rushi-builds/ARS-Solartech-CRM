@@ -672,5 +672,51 @@ console.log('\nthe whole flow in the dialog: drop a file, see it, import it');
   ok(body.rows && body.rows[0].po_date === '2026-11-01', 'with the date already a date, not a serial');
 }
 
+console.log('\nthe import dialog is drawn the way the shop drew it');
+{
+  window.importModal();
+  await new Promise((r) => setTimeout(r, 60));
+  const d = window.document;
+  const panel = d.querySelector('#modal .modal');
+  ok(!!panel, 'the dialog opens');
+  ok(!!panel.querySelector('.imp-head-ico'), 'a tinted tile beside the title');
+  ok(/Import orders/.test(panel.querySelector('h3').textContent), 'with the title the shop used');
+  ok(/existing ones stay untouched/.test(panel.textContent), 'and the one-line promise under it');
+  ok(!!panel.querySelector('.imp-box.imp-upload'), 'the dashed upload box');
+  ok(/Upload PDF, Excel, or Word file/.test(panel.textContent), 'the heading on the box, in the shop\'s words');
+  ok(/Drag & drop here or click to browse \(\.pdf, \.xlsx, \.docx\)/.test(panel.textContent), 'how to use it, with the formats spelled out');
+  const chips = [...panel.querySelectorAll('.imp-formats i')].map((c) => c.textContent);
+  ok(chips.join(' ') === 'PDF XLSX DOCX CSV', 'and the four format chips under it', chips.join(' '));
+  ok(!!panel.querySelector('.imp-template') && /Download template/.test(panel.textContent), 'the template row');
+  const submit = panel.querySelector('button[type="submit"]');
+  ok(!!submit && submit.classList.contains('accept'), 'the import button is the soft green one');
+  ok(!!submit && /Import orders/.test(submit.textContent), 'and names the action');
+  ok(/encrypted, safe, and private/.test(panel.textContent), 'the privacy promise sits in the footer');
+  ok(!!panel.querySelector('.modal-x'), 'and the close cross, top right');
+  // The drawing, not just the words: a round document mark in the head, one
+  // cream field, a quiet template row, and the mint button on the floor. A file
+  // is the only way in, so the paste box that used to sit under the box is gone.
+  ok(/M14 3H7a2 2 0 0 0-2 2v14/.test(panel.querySelector('.imp-head-ico').innerHTML),
+    'the head mark is the document with the arrow, as drawn');
+  ok(!panel.querySelector('textarea[name="csv"]') && !/Paste rows instead/.test(panel.textContent),
+    'and there is no second way in: no paste box under the field');
+  const cssRules = (sel) => {
+    const at = css.indexOf(sel);
+    return at < 0 ? '' : css.slice(at, css.indexOf('}', at) + 1);
+  };
+  const card = cssRules('.imp-modal {');
+  ok(/padding:\s*0/.test(card) && /width:\s*min\(720px/.test(card),
+    'the card is the drawing\'s: 720 wide, no padding of its own');
+  ok(/width:\s*56px; height:\s*56px; border-radius:\s*50%/.test(cssRules('.imp-modal .imp-head-ico {')),
+    'a 56px round mark beside the title');
+  ok(/width:\s*68px; height:\s*68px/.test(cssRules('.imp-modal .imp-box.imp-upload .imp-ico {')),
+    'a 68px round button in the middle of the field');
+  ok(/\.imp-modal \.form-actions \{[^}]*border-top: 1px solid var\(--line\)/.test(css),
+    'and the floor of the card is divided by a hairline');
+  ok(/#c9f6da/.test(css) && /html\[data-theme="light"\] \.imp-modal \.form-actions \.btn\.accept/.test(css),
+    'the light palette gets the drawing\'s mint import button');
+  window.closeModal();
+}
+
 console.log(`\n${fails.length ? `${fails.length} check(s) failed` : 'all checks passed'}`);
 process.exit(fails.length ? 1 : 0);

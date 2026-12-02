@@ -1,0 +1,125 @@
+#!/usr/bin/env node
+/**
+ * The password in a welcome mail, and the one rule behind it.
+ *
+ * The shop's rule is a single line - first name, capital letter, `@123` - and it
+ * is the whole reason nobody types a password anywhere any more. For the rule to
+ * be worth printing it has to be the password the account actually carries, so
+ * what this file proves is the agreement between the two:
+ *
+ *   · the rule itself, on real names (and on a name that is missing);
+ *   · the mail prints that word beside the login id, once, with the keep-safe line;
+ *   · every sender - one person, the batch, a fresh account - sets the account to
+ *     the same word it mails, in that order, so the mail can never lie;
+ *   · the owner's own account is left alone;
+ *   · the answer to the sender carries the status, never another person's word.
+ */
+import { build } from 'esbuild';
+import { readFileSync } from 'node:fs';
+
+const appJs = readFileSync('public/app.js', 'utf8');
+const worker = readFileSync('src/worker.ts', 'utf8');
+
+const fails = [];
+const ok = (cond, label, extra = '') => {
+  console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${label}${extra ? '  ' + extra : ''}`);
+  if (!cond) fails.push(label);
+};
+
+const load = async (entry) => {
+  const out = await build({
+    entryPoints: [entry], bundle: true, write: false, format: 'esm',
+    platform: 'neutral', logLevel: 'silent',
+  });
+  return import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
+};
+
+/* ── 1. the rule ───────────────────────────────────────────────────────── */
+console.log('one rule, and it reads the name the shop already writes');
+const { standardPassword } = await load('src/auth.ts');
+{
+  ok(standardPassword('Amit Pawar') === 'Amit@123', 'first name, capital letter, @123', standardPassword('Amit Pawar'));
+  ok(standardPassword('ktm') === 'Ktm@123', 'a name typed in lower case is tidied, not copied', standardPassword('ktm'));
+  ok(standardPassword('RUSHIKESH') === 'Rushikesh@123', 'and so is one typed in capitals', standardPassword('RUSHIKESH'));
+  ok(standardPassword('Rahul-sharma') === 'Rahul@123', 'a hyphenated name gives the first word', standardPassword('Rahul-sharma'));
+  ok(standardPassword('', 'info@arssolartech.co.in') === 'Info@123',
+    'no name: the address in front of the @ does the job', standardPassword('', 'info@arssolartech.co.in'));
+  ok(standardPassword('', '') === 'User@123', 'and with neither, a word that cannot crash the create', standardPassword('', ''));
+  ok(standardPassword('  ', '  ') === 'User@123', 'blank whitespace is not a name', standardPassword('  ', '  '));
+  ok(/^[A-Z]/.test(standardPassword('amit pawar')), 'always a capital at the front, so the mail reads like a name');
+  ok(standardPassword('Amit').endsWith('@123'), 'and always the same tail, so one line explains every account');
+}
+
+/* ── 2. the mail prints the word it was handed ─────────────────────────── */
+console.log('\nthe mail carries one password, beside the login it belongs to');
+const { buildWelcomeMail } = await load('src/mail.ts');
+{
+  const m = buildWelcomeMail({
+    to: 'amit@arssolartech.com', name: 'Amit Pawar', email: 'amit@arssolartech.com',
+    role: 'editor', dept: 'Design', origin: 'https://cloud.arssolartech.co.in',
+    password: 'Amit@123', code: null, codeMinutes: 30, cc: '',
+    sentBy: 'ARS Solartech <noreply@arssolartech.co.in>', addedBy: 'Rushikesh',
+    firm: 'ARS Solartech', day: '2026-11-21',
+  });
+  ok(m.html.includes('Amit@123'), 'the word is in the card');
+  ok((m.html.match(/Amit@123/g) || []).length === 1, 'exactly once, so it cannot be scraped twice',
+    String((m.html.match(/Amit@123/g) || []).length));
+  ok(m.html.includes('amit@arssolartech.com'), 'and the login id is right beside it');
+  ok(/Keep your credentials safe/.test(m.html), 'with the line that says what to do with it');
+  ok(!/\{\{/.test(m.html), 'no unfilled placeholder survived into the mail');
+  ok(m.text.includes('Amit@123'), 'the plain-text copy carries it too, for a client that hides HTML');
+  ok(m.text.includes('amit@arssolartech.com'), 'and the login id beside it');
+
+  // The owner's own account is never handed a password by a batch.
+  const batchWords = worker.slice(worker.indexOf("app.post('/api/mail/welcome'"));
+  ok(/isRootAdmin\(u, c\.env\)/.test(batchWords), 'the batch names the owner account and steps around it');
+}
+
+/* ── 3. every sender sets the account before it mails ──────────────────── */
+console.log('\nthe account is set to the word the mail prints, in that order');
+{
+  const route = worker.slice(worker.indexOf("app.post('/api/users/:sub/welcome'"), worker.indexOf("app.get('/api/mail/welcome/preview'"));
+  const set = route.indexOf('await setPassword(');
+  const mail = route.indexOf('await sendWelcome(');
+  ok(set > -1 && mail > -1 && set < mail, 'one person: the password is set first, then mailed',
+    `set@${set} mail@${mail}`);
+  ok(/const password = standardPassword\(target\.name, target\.email\)/.test(route),
+    'and it is the rule, from the one place the rule lives');
+  ok(/password,/.test(route) && /typedPassword: true/.test(route),
+    'the builder is told a real word is being carried, not a code');
+  ok(/protected_account/.test(route) && /403/.test(route), 'the owner account is refused, by name');
+  ok(!/welcomeDraft|sealed/.test(route), 'and nothing is written down to be sent later');
+
+  const batch = worker.slice(worker.indexOf("app.post('/api/mail/welcome'"));
+  const bSet = batch.indexOf('await setPassword(db, u.sub');
+  const bMail = batch.indexOf('await sendWelcome(');
+  ok(bSet > -1 && bMail > -1 && bSet < bMail, 'the batch: set first, mailed second, per person', `set@${bSet} mail@${bMail}`);
+  ok(/standardPassword\(u\.name, u\.email\)/.test(batch), 'through the same rule, so nobody gets a second pattern');
+  ok(/skipped \+= 1/.test(batch), 'the owner is counted as skipped, not as a failure');
+
+  const create = worker.slice(worker.indexOf("app.post('/api/users'"), worker.indexOf("app.patch('/api/users/:sub'"));
+  ok(/standardPassword\(/.test(create), 'a new account gets the rule when no password is typed');
+  ok(/const password = givenPassword \|\| standardPassword\(name, email\)/.test(create),
+    'and a password typed on purpose still wins, so an admin is not boxed in');
+}
+
+/* ── 4. the screen asks for nothing ────────────────────────────────────── */
+console.log('\nnothing on the screen asks a human to invent a password');
+{
+  ok(!/name="password"[^>]*required minlength/.test(appJs), 'the Add-user form has no password field');
+  ok(/data-auto-pw/.test(appJs), 'it shows the word it will set instead, beside the name');
+  ok(/function standardPassword\(/.test(appJs), 'the screen can say the rule before the send');
+  const person = appJs.slice(appJs.indexOf("'welcome-person'"), appJs.indexOf("'mail-logs'"));
+  ok(!/password.*required/.test(person), 'the per-person button asks for no password');
+  ok(!/modal\(/.test(person), 'and does not open a form at all: the rule already knows the word');
+  ok(/\/welcome`/.test(person), 'it still posts to that person, and only that person');
+  ok(/data-act="welcome-all"/.test(appJs), 'the batch has one button of its own');
+  ok(/data-notify="holdWelcome"/.test(appJs), 'and one switch decides whether new accounts are mailed at once');
+  ok(!/welcomeMessage/.test(appJs) || !/data-notify="welcomeMessage"/.test(appJs),
+    'the words are not editable on the screen any more');
+  const fromDom = appJs.slice(appJs.indexOf('function mailNotifyFromDom'), appJs.indexOf('const MAIL_TOGGLES'));
+  ok(/welcomePassword: true/.test(fromDom), 'and the password can never be switched out of a welcome by a stored setting');
+}
+
+console.log(`\n${fails.length ? `${fails.length} check(s) failed` : 'all checks passed'}`);
+process.exit(fails.length ? 1 : 0);

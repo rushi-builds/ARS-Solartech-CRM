@@ -17,6 +17,7 @@ import {
   hashPassword,
   newSessionToken,
   passwordProblem,
+  standardPassword,
   passwordScore,
   readSessionToken,
   sameOrigin,
@@ -32,6 +33,7 @@ import {
   buildEventMail,
   buildUrgentMail,
   buildWelcomeMail,
+  WELCOME_WORDS,
   type AdminFacts,
   type EventItem,
 } from './mail';
@@ -1476,6 +1478,10 @@ async function snapshot(c: any) {
     // Who may read it at all is still decided here, by the route that serves it.
     activity: [],
     dashboard: dash,
+    // The analytics tab draws from this, so opening it is a paint and not a
+    // second round trip. Same pure function the /api/analytics route serves, on
+    // the same enriched rows - the two can never disagree.
+    analytics: analytics(enriched, settings),
     accessRequests,
     workload: loads,
     escalations: escalationList,
@@ -2158,6 +2164,10 @@ function sanitizeSettings(raw: any): Settings {
       holdWelcome: raw?.notify?.holdWelcome === undefined
         ? DEFAULT_SETTINGS.notify.holdWelcome
         : !!raw.notify.holdWelcome,
+      // The office's own words for the welcome mail. Trimmed, capped, and falling
+      // back to the built-in copy rather than to an empty mail.
+      welcomeSubject: str(raw?.notify?.welcomeSubject, 140) || DEFAULT_SETTINGS.notify.welcomeSubject,
+      welcomeMessage: str(raw?.notify?.welcomeMessage, 2000) || DEFAULT_SETTINGS.notify.welcomeMessage,
     },
     company: sanitizeCompany(raw?.company),
   };
@@ -2491,6 +2501,10 @@ app.post('/api/users', async (c) => {
     if (deniedPw) return deniedPw;
   }
   const me: User = c.get('user');
+  // Nobody has to invent a password: the office rule gives the account its own
+  // (`Amit@123`), and the same word goes into the welcome mail two lines later.
+  const givenPassword = String(body.password || '').trim();
+  const password = givenPassword || standardPassword(name, email);
   const user = await createUser(c.env.DB, {
     sub: crypto.randomUUID(),
     email,
@@ -2499,7 +2513,7 @@ app.post('/api/users', async (c) => {
     phone,
     role,
     deptAdmin,
-    passHash: await hashPassword(String(body.password)),
+    passHash: await hashPassword(password),
   });
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', user.sub, 'create',
     `${name} added as ${role}${dept ? ' · ' + dept : ''}${deptAdmin ? ' · department super admin' : ''}`);
@@ -2515,7 +2529,7 @@ app.post('/api/users', async (c) => {
   const welcome = body.mail === false || held
     ? null
     : await sendWelcome(c.env, settings, user, {
-        password: String(body.password),
+        password,
         origin: mailOrigin(c.env, c),
         addedBy: me.name || me.email || '',
       });
@@ -3636,7 +3650,17 @@ async function sendWelcome(
   env: Env,
   settings: Settings,
   user: { sub: string; email: string; name?: string | null; role: string; dept?: string | null },
-  opts: { password?: string | null; origin: string; addedBy?: string; resend?: boolean },
+  opts: {
+    password?: string | null; origin: string; addedBy?: string; resend?: boolean;
+    /**
+     * An admin who typed the password themselves, on purpose, for an account
+     * that already exists. A re-send never guesses a password, but this is not a
+     * guess: somebody wrote down the word they set and asked for it to be posted.
+     * It is still decided here, so a caller cannot make the mail lie about what
+     * it is carrying.
+     */
+    typedPassword?: boolean;
+  },
 ): Promise<{ status: 'sent' | 'failed' | 'off'; error: string | null; mode: 'password' | 'code'; code?: string }> {
   const db = env.DB;
   // Nothing is minted, and no code row is written, when there is no way to send:
@@ -3651,7 +3675,9 @@ async function sendWelcome(
     };
   }
   const typed = String(opts.password || '');
-  const withPassword = !!typed && !opts.resend && settings.notify.welcomePassword !== false;
+  const withPassword = !!typed
+    && settings.notify.welcomePassword !== false
+    && (!opts.resend || opts.typedPassword === true);
   let code: string | undefined;
   if (!withPassword) {
     code = await issueResetCode(db, user.sub);
@@ -3674,6 +3700,12 @@ async function sendWelcome(
     sentBy: `${sender.name} <${sender.email}>`,
     addedBy: opts.addedBy || '',
     firm: settings.notify.fromName || 'ARS Solartech',
+    subject: settings.notify.welcomeSubject,
+    // The words are the product's own, from the one copy in mail.ts. The editor
+    // is gone from Settings, so a stored draft of old words must not win: what a
+    // person reads is what this release ships.
+    message: WELCOME_WORDS,
+    day: todayISO(),
   });
   const today = todayISO();
   const r = await sendMail(env, settings, payload, `welcome:${user.sub}:${Date.now()}`, `${sender.name} <${sender.email}>`, {
@@ -5079,21 +5111,74 @@ app.post('/api/users/:sub/welcome', async (c) => {
   if (!target.active) {
     return c.json({ error: 'inactive', message: 'That account is switched off - switch it back on first' }, 409);
   }
+  // The owner's own account keeps its password: it is the one login that must
+  // never depend on a mailbox, and its holder already has it.
+  if (isRootAdmin(target, c.env)) {
+    return c.json({
+      error: 'protected_account',
+      message: 'That account keeps its own password. Sign in as it to change it.',
+    }, 403);
+  }
   const settings = await getSettings(c.env.DB);
   const me: User = c.get('user');
+  // The office rule, applied here so the mail and the door always agree: the
+  // password is set on the account and printed in the same breath.
+  const password = standardPassword(target.name, target.email);
+  await setPassword(c.env.DB, target.sub, await hashPassword(password));
   const r = await sendWelcome(c.env, settings, target, {
     origin: mailOrigin(c.env, c),
     addedBy: me.name || me.email || '',
     resend: true,
+    password,
+    typedPassword: true,
   });
   await setWelcomePending(c.env.DB, target.sub, r.status !== 'sent');
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', target.sub, 'welcome',
     r.status === 'sent'
-      ? `Welcome mail re-sent to ${target.email}`
+      ? `Welcome mail sent to ${target.email} with the standard password`
       : `Welcome mail to ${target.email} not sent: ${r.error || r.status}`);
-  // The code is for that person's inbox, never for the screen of whoever sent
-  // it: a code on a colleague's screen is a password they do not own.
   return c.json({ ok: r.status === 'sent', status: r.status, error: r.error, mode: r.mode, to: target.email });
+});
+
+/**
+ * What the welcome mail will look like, with the words as they are typed.
+ *
+ * A preview, not a send: no code is minted, nothing is logged, and the sample
+ * person is clearly a sample. Without this the only way to see a template was to
+ * mail somebody and ask them to read it back.
+ */
+app.get('/api/mail/welcome/preview', async (c) => {
+  const denied = guard(c, 'users');
+  if (denied) return denied;
+  const settings = await getSettings(c.env.DB);
+  const me: User = c.get('user');
+  const sender = senderFor(c.env, settings, 'admin');
+  const payload = buildWelcomeMail({
+    to: 'amit.design@example.com',
+    name: 'Amit Pawar',
+    email: 'amit.design@example.com',
+    role: 'Editor',
+    dept: 'Design',
+    origin: mailOrigin(c.env, c),
+    password: standardPassword('Amit Pawar', 'amit.design@example.com'),
+    cc: [],
+    sentBy: `${sender.name} <${sender.email}>`,
+    addedBy: me.name || me.email || '',
+    firm: settings.notify.fromName || 'ARS Solartech',
+    subject: settings.notify.welcomeSubject,
+    message: WELCOME_WORDS,
+    day: todayISO(),
+  });
+  return c.json({
+    subject: payload.subject,
+    html: payload.html,
+    text: payload.text,
+    sample: {
+      name: 'Amit Pawar',
+      email: 'amit.design@example.com',
+      password: standardPassword('Amit Pawar', 'amit.design@example.com'),
+    },
+  });
 });
 
 /**
@@ -5134,16 +5219,30 @@ app.post('/api/mail/welcome', async (c) => {
   const out: { to: string; name: string; status: string; error: string | null }[] = [];
   let sent = 0;
   let failed = 0;
+  let skipped = roster.filter((u) => !u.email || !u.active).length;
   for (const u of everyone.slice(0, 100)) {
+    // The owner's own account is left alone: that login must not depend on a
+    // mailbox, and its holder already knows the word.
+    if (isRootAdmin(u, c.env)) {
+      skipped += 1;
+      out.push({ to: u.email, name: u.name || '', status: 'skipped', error: 'keeps its own password' });
+      continue;
+    }
+    // One rule for everybody: first name, capital, @123. Set on the account and
+    // printed in the mail in the same breath, so what they read always opens the
+    // door - which is what "send the welcome to everyone" has to mean.
+    const password = standardPassword(u.name, u.email);
+    await setPassword(db, u.sub, await hashPassword(password));
     const r = await sendWelcome(c.env, settings, u, {
       origin,
       addedBy: me.name || me.email || '',
       resend: true,
+      password,
+      typedPassword: true,
     });
     if (r.status === 'sent') { sent += 1; await setWelcomePending(db, u.sub, false); } else { failed += 1; }
     out.push({ to: u.email, name: u.name || '', status: r.status, error: r.error });
   }
-  const skipped = roster.filter((u) => !u.email || !u.active).length;
   const waiting = pendingOnly ? Math.max(0, everyone.length - sent) : 0;
   await logEvent(db, { sub: me.sub, name: me.name }, 'notify', null, 'welcome-all',
     `Welcome mail to the team: ${sent} sent, ${failed} failed, ${skipped} skipped (no address or switched off)`);

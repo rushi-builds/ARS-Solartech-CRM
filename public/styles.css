@@ -262,6 +262,27 @@ small { font-size: 11.5px; }
 .gate-brand > * { position: relative; z-index: 1; }
 .gate-brand-top { display: flex; flex-direction: column; gap: 18px; }
 .gate-logo { display: block; width: min(390px, 100%); height: auto; aspect-ratio: 2048 / 1448; object-fit: contain; object-position: left center; image-rendering: auto; }
+/* ── first paint: never a white page ──────────────────────────────
+   The card lives in index.html and covers the screen until the app has
+   painted. Usually it is visible for a few hundred milliseconds; when boot
+   fails it stays, with the reason and a Reload, instead of an empty room. */
+.boot {
+  position: fixed; inset: 0; z-index: 60; display: grid; place-items: center;
+  padding: 24px; background: var(--bg); transition: opacity .2s ease;
+}
+.boot.gone { opacity: 0; pointer-events: none; }
+.boot-card { display: grid; justify-items: center; gap: 11px; text-align: center; max-width: 380px; }
+.boot-mark { width: 72px; height: auto; display: block; }
+.boot-ring {
+  width: 20px; height: 20px; border-radius: 50%;
+  border: 2.5px solid var(--line-2); border-top-color: var(--accent);
+  animation: imp-spin .8s linear infinite;
+}
+.boot-line { margin: 0; font-size: 12.5px; color: var(--text-3); letter-spacing: .01em; }
+.boot.failed .boot-line { font-size: 15px; font-weight: 600; color: var(--text); letter-spacing: -.01em; }
+.boot-why { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
+.boot-acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 4px; }
+
 .gate-wordmark strong { display: block; font-family: var(--display); font-size: 20px; font-weight: 600; letter-spacing: -0.03em; }
 .gate-wordmark span { display: block; margin-top: 3px; font-size: 10px; letter-spacing: .18em; text-transform: uppercase; color: var(--text-3); }
 .gate-panel { padding: 40px 36px; display: flex; flex-direction: column; justify-content: center; }
@@ -1052,7 +1073,6 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   margin: 0 auto 0 0; font-size: 11.5px; line-height: 1.35; color: var(--text-3);
 }
 .form-foot-note svg { width: 14px; height: 14px; flex: none; }
-.imp-modal .form-actions { flex-wrap: wrap; }
 .imp-modal .form-foot-note { flex: 1 1 160px; }
 @media (max-width: 520px) {
   .imp-modal .form-foot-note { flex-basis: 100%; }
@@ -1614,6 +1634,86 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .head-ico.grey { background: var(--surface-3); color: var(--text-2); border-color: var(--line-2); }
 .head-ico.amber { background: var(--warn-soft); color: var(--warn-ink); border-color: var(--warn-line); }
 
+/* ── the order book, drawn like the shop's mock ─────────────────
+   The toolbar floats on the page (filters as pills, the two actions on the
+   right in their own colours), and the card below holds only the head and the
+   rows. Everything here is scoped to .ob-* / .order-book so the other tables
+   keep their own rhythm. */
+.ob-tool { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; margin-bottom: 14px; }
+.ob-gap { flex: 1 1 auto; }
+.ob-search { position: relative; display: flex; align-items: center; min-width: 240px; flex: 1 1 240px; max-width: 340px; }
+.ob-search > svg {
+  position: absolute; left: 13px; width: 14px; height: 14px; color: var(--text-3);
+  pointer-events: none; z-index: 1;
+}
+.ob-search input.search {
+  width: 100%; padding: 9px 14px 9px 34px; border-radius: 999px; background: var(--surface);
+  border-color: var(--line); min-width: 0;
+}
+.ob-tool .ob-sel {
+  height: 34px; padding: 0 32px 0 14px; border-radius: 999px; background-color: var(--surface);
+  border-color: var(--line); font-size: 12px; color: var(--text);
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394a0b3' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
+  background-repeat: no-repeat; background-position: right 11px center; background-size: 12px 12px;
+}
+.ob-tool .ob-shown { background: var(--surface); border-color: var(--line); color: var(--text-3); padding: 6px 11px; }
+.ob-tool .btn.ghost { color: var(--text-3); }
+
+/* the two colours the mock gives the actions */
+.btn.amber { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-text); }
+.btn.amber:hover { background: var(--accent-soft); filter: brightness(1.05); }
+
+.order-book { border-radius: 16px; }
+.order-book .ob-head { padding: 16px 20px; gap: 14px; }
+.order-book .ob-head .head-ico {
+  width: 40px; height: 40px; border-radius: 12px;
+  background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-text);
+}
+.order-book .ob-head .head-ico svg { width: 18px; height: 18px; }
+.order-book .ob-head .h-eyebrow { font-size: 9.5px; letter-spacing: .14em; color: var(--text-3); }
+.order-book .ob-head h3 { font-size: 16.5px; font-weight: 650; letter-spacing: -.025em; color: var(--text); }
+.order-book .strip { gap: 0; align-items: center; }
+.order-book .strip .stat {
+  padding: 0 20px; text-align: left; border-left: 1px solid var(--line);
+  display: grid; gap: 2px; font-size: 11px; color: var(--text-3);
+}
+.order-book .strip .stat:first-child { border-left: 0; }
+.order-book .strip .stat b {
+  font-family: var(--display); font-size: 19px; font-weight: 650; line-height: 1;
+  color: var(--text); letter-spacing: -.03em; margin: 0;
+}
+.order-book .strip .stat.late b { color: var(--bad-ink); }
+
+/* the sheet itself: hairlines, calm caps, no zebra */
+.order-book .table-wrap th {
+  font-size: 9.5px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--text-3); padding: 11px 12px; background: var(--surface); border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.order-book tbody tr { background: none; }
+.order-book .table-wrap td { padding: 16px 12px; vertical-align: middle; border-bottom: 1px solid var(--line-3); }
+.order-book tbody tr:last-child td { border-bottom: 0; }
+.order-book tbody tr:nth-child(even) { background: none; }
+.order-book tbody tr:hover { background: var(--hover); }
+.order-book .oid { font-size: 12.5px; font-weight: 650; color: var(--text); letter-spacing: -.005em; }
+.order-book .cell-id { gap: 6px; }
+.order-book .dots { gap: 4px; }
+.order-book .dots i { width: 6px; height: 6px; }
+.order-book .cust { font-size: 12.5px; font-weight: 550; }
+.order-book .num { font-variant-numeric: tabular-nums; }
+.order-book .unit { font-size: 11px; color: var(--text-3); margin-left: 3px; font-weight: 500; }
+.order-book .prog .bar { width: 74px; height: 5px; }
+.order-book .prog > b { font-size: 11px; color: var(--text-2); }
+.order-book .badge { padding: 4px 10px; font-size: 10.5px; }
+.order-book .badge.grey { color: var(--text-2); background: var(--surface-2); border-color: var(--line-2); }
+.order-book .dleft { display: block; margin-top: 3px; }
+.order-book .tag { font-size: 10px; }
+@media (max-width: 760px) {
+  .ob-search { max-width: none; }
+  .order-book .strip .stat { padding: 0 12px; }
+  .order-book .strip .stat b { font-size: 16px; }
+}
+
 /* The strip on Users that says the welcomes are still owed. It sits above the
    tables because it is a job with a button, not a statistic. */
 .card.welcome-owed {
@@ -1623,6 +1723,11 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .card.welcome-owed .lead { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .card.welcome-owed .lead h3 { font-family: var(--display); font-size: 13.5px; font-weight: 600; letter-spacing: -0.015em; }
 .card.welcome-owed .btn { flex: none; }
+/* The drafted welcomes: same shape as the owed strip, in the brand's own tone,
+   because a draft is somebody's work in progress rather than a thing forgotten. */
+.card.drafts-ready { border-color: var(--accent-line); background: var(--accent-soft); }
+.card.drafts-ready .head-ico { background: var(--surface); border-color: var(--accent-line); color: var(--accent-text); }
+.card.drafts-ready .inline { flex: none; }
 @media (max-width: 620px) {
   .card.welcome-owed { flex-direction: column; align-items: flex-start; }
 }
@@ -2442,6 +2547,19 @@ kbd {
 /* The three switches are one list, not three floating cards. */
 .mail-features { display: grid; gap: 8px; }
 .mail-features .mail-feature { margin: 0; }
+
+/* The welcome words: a real textarea, and the placeholders as chips you can
+   read at a glance rather than a legend in a hint line. */
+.welcome-copy textarea {
+  width: 100%; min-height: 168px; resize: vertical; line-height: 1.6;
+  font-size: 12.5px; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--line-2); background: var(--bg-raise); color: var(--text);
+}
+.welcome-tokens { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.welcome-tokens code {
+  font-size: 10.5px; padding: 3px 7px; border-radius: 6px;
+  border: 1px solid var(--line-2); background: var(--surface-3); color: var(--text-2);
+}
 
 .input-affix {
   display: flex; align-items: center; gap: 0;
@@ -3269,6 +3387,20 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
   border-radius: 10px; border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--accent);
 }
 .imp-ico svg { width: 18px; height: 18px; }
+/* The dialog's head: the shop's tinted tile beside the title, and the one-line
+   promise under it. Master's wizard draws everything else; these two are the
+   parts the mock has and it did not. */
+.imp-head-row { display: flex; align-items: flex-start; gap: 12px; }
+.imp-head-ico {
+  display: grid; place-items: center; width: 44px; height: 44px; flex: none;
+  border-radius: 13px; color: var(--accent); border: 1px solid var(--accent-line); background: var(--accent-soft);
+}
+.imp-head-ico svg { width: 20px; height: 20px; }
+.imp-head-row h3 { margin: 0; }
+.imp-head-row .modal-sub { margin: 3px 0 0; }
+/* The import action is the soft green of the mock, in both palettes. */
+.btn.accept { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok-ink); }
+.btn.accept:hover { background: var(--ok-soft); filter: brightness(1.06); }
 .imp-ring {
   position: absolute; top: 50%; left: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px;
   border: 2.5px solid var(--line-2); border-top-color: var(--accent); border-radius: 50%;
@@ -3372,6 +3504,124 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 }
 .imp-more summary:hover { color: var(--text-2); }
 .imp-more .field { margin-top: 8px; }
+
+/* ── the import dialog, drawn by the shop ──────────────────────
+   One card, two hairlines and a lot of air: the round mark and the promise at
+   the top, the drop zone in the middle of a cream field, the template row, then
+   the note and the two buttons on the floor of the card. The card itself has no
+   padding, because the rules have to touch both of its edges.
+
+   Every measurement below is the drawing's, in the order the eye reads it: a
+   mark big enough to be the title's partner, type that steps down 21, 18, 13,
+   and gaps that keep the drop zone the tallest thing on the card. */
+.imp-modal {
+  padding: 0; width: min(720px, 100%); border-radius: 18px;
+  border: 1px solid var(--line); overflow-x: hidden;
+}
+.imp-modal .imp-head-row {
+  align-items: center; gap: 16px; padding: 20px 26px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.imp-modal .imp-head-ico {
+  width: 56px; height: 56px; border-radius: 50%; border: 0;
+  background: var(--accent-soft); color: var(--accent-text);
+}
+.imp-modal .imp-head-ico svg { width: 25px; height: 25px; stroke-width: 1.7; }
+.imp-modal .imp-head-row h3 {
+  font-size: 21px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.2;
+}
+.imp-modal .imp-head-row .modal-sub {
+  margin: 5px 0 0; font-size: 13.5px; line-height: 1.45; color: var(--text-2);
+}
+.imp-modal .modal-x { top: 16px; right: 16px; font-size: 22px; color: var(--text-3); }
+
+/* The cream field: dashed amber around it, the round button in the middle. */
+.imp-modal .imp-wizard { padding: 20px 26px 0; }
+.imp-modal .imp-pane { gap: 16px; }
+.imp-modal .imp-box.imp-upload {
+  padding: 38px 20px 32px; gap: 9px; border-radius: 14px;
+  border: 1.5px dashed var(--accent-line);
+  background: linear-gradient(180deg, var(--accent-soft), var(--panel) 72%);
+}
+.imp-modal .imp-box.imp-upload:hover,
+.imp-modal .imp-box.imp-upload.over {
+  border-color: var(--accent); background: linear-gradient(180deg, var(--accent-soft), var(--panel) 60%);
+}
+.imp-modal .imp-box.imp-upload .imp-ico {
+  width: 68px; height: 68px; margin-bottom: 8px; border: 0; border-radius: 50%;
+  background: linear-gradient(180deg, #f4ad42, #e08c12); color: #fff;
+  box-shadow: 0 12px 24px -14px rgba(224, 140, 18, 0.85);
+}
+.imp-modal .imp-box.imp-upload .imp-ico svg { width: 30px; height: 30px; stroke-width: 2; }
+.imp-modal .imp-box.imp-upload strong {
+  font-size: 18px; font-weight: 700; letter-spacing: -0.01em; color: var(--text);
+}
+.imp-modal .imp-box.imp-upload small { font-size: 13px; color: var(--text-2); }
+.imp-modal .imp-formats { margin-top: 12px; gap: 8px; }
+.imp-modal .imp-formats i {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.06em; padding: 5px 13px;
+  border-radius: 999px; color: var(--accent-text);
+  border: 1px solid var(--accent-line); background: var(--accent-soft);
+}
+
+/* The template row: a quiet card, the question in normal type, one bordered
+   button on the right - the only thing in the row that does anything. */
+.imp-modal .imp-template {
+  margin: 16px 26px 0; padding: 13px 16px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--surface-2);
+  font-size: 13.5px; color: var(--text);
+}
+.imp-modal .imp-template svg { width: 17px; height: 17px; color: var(--accent-text); }
+.imp-modal .imp-template .btn {
+  padding: 7px 15px; background: var(--panel); border: 1px solid var(--line-2);
+  color: var(--text); font-size: 12.5px; font-weight: 550; box-shadow: var(--shadow-sm);
+}
+.imp-modal .imp-template .btn:hover { background: var(--panel); border-color: var(--text-3); transform: none; }
+
+/* The floor: the note on the left, Cancel and the mint Import on the right. */
+.imp-modal .form-actions {
+  margin: 20px 0 0; padding: 16px 26px 18px; gap: 10px; flex-wrap: wrap;
+  border-top: 1px solid var(--line); align-items: center;
+}
+.imp-modal .form-foot-note {
+  display: flex; align-items: center; gap: 9px; margin: 0;
+  font-size: 12.5px; line-height: 1.45; color: var(--text-2);
+}
+.imp-modal .form-foot-note svg { width: 17px; height: 17px; color: var(--text-3); }
+.imp-modal .form-actions .btn { padding: 8px 18px; font-size: 13px; }
+.imp-modal .form-actions .btn.ghost {
+  background: var(--panel); border: 1px solid var(--line-2); color: var(--text); font-weight: 550;
+}
+.imp-modal .form-actions .btn.ghost:hover { background: var(--surface-2); border-color: var(--text-3); transform: none; }
+.imp-modal .form-actions .btn.accept {
+  background: var(--ok-soft); border: 1px solid var(--ok-line); color: var(--ok-ink); font-weight: 650;
+}
+.imp-modal .form-actions .btn.accept:hover { background: var(--ok-soft); filter: brightness(1.04); }
+
+/* The drawing is a paper-coloured card, so the light palette gets the drawing's
+   own cream and mint rather than the tokens' much quieter tints. */
+html[data-theme="light"] .imp-modal .imp-box.imp-upload {
+  border-color: rgba(199, 141, 32, 0.45);
+  background: linear-gradient(180deg, #fdf6e9, #fffdfa 78%);
+}
+html[data-theme="light"] .imp-modal .imp-formats i {
+  border-color: rgba(199, 141, 32, 0.32); background: rgba(240, 176, 76, 0.14);
+}
+html[data-theme="light"] .imp-modal .form-actions .btn.accept {
+  background: #c9f6da; border-color: #96e2b3; color: #0b6b43;
+}
+html[data-theme="light"] .imp-modal .form-actions .btn.accept:hover { background: #bdf0d1; }
+
+@media (max-width: 620px) {
+  .imp-modal .imp-head-row { padding: 16px 18px 14px; gap: 12px; }
+  .imp-modal .imp-head-ico { width: 46px; height: 46px; }
+  .imp-modal .imp-head-row h3 { font-size: 19px; }
+  .imp-modal .imp-wizard { padding: 16px 18px 0; }
+  .imp-modal .imp-box.imp-upload { padding: 30px 16px 26px; }
+  .imp-modal .imp-box.imp-upload strong { font-size: 16px; }
+  .imp-modal .imp-template { margin: 14px 18px 0; flex-wrap: wrap; }
+  .imp-modal .form-actions { padding: 14px 18px 16px; }
+}
 
 /* ── the three-step order import ────────────────────────────────
    One dialog, three honest states: the ring while the file is read, the sheet

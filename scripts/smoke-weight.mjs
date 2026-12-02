@@ -136,6 +136,10 @@ try {
   console.log('\na reload paints what it already has, then asks what changed');
   {
     const app = readFileSync('public/app.js', 'utf8');
+    // The cache key the app actually reads, so a version bump in app.js can
+    // never leave this test seeding a key nobody looks at.
+    const cacheKey = (/const CACHE_KEY = '([^']+)'/.exec(app) || [])[1];
+    if (!cacheKey) throw new Error('public/app.js does not declare CACHE_KEY');
     const bootSrc = app.slice(app.indexOf('async function boot()'), app.indexOf('async function boot()') + 1600);
     ok(/paint|render\(\)/.test(bootSrc), 'boot paints from the cache it already holds');
     ok(/syncPull\(\)/.test(bootSrc) && !/CACHE_TTL/.test(app),
@@ -159,7 +163,7 @@ try {
       activity: [], meta: { stages: [], depts: [], roles: [], channels: {} }, unreadAlerts: 0,
     });
     // Three hours old: under the old rule this asked for the whole snapshot.
-    window.sessionStorage.setItem('ars-snapshot-v2', JSON.stringify({
+    window.sessionStorage.setItem(cacheKey, JSON.stringify({
       at: Date.now() - 3 * 60 * 60_000, snap: snapFor('Cached Owner'), rev: 'r-old', seq: 9,
     }));
     const asked = [];

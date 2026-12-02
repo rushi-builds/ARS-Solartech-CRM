@@ -20,7 +20,12 @@ const ok = (cond, label, extra = '') => {
   if (!cond) fail.push(label);
 };
 
-const CACHE_KEY = 'ars-snapshot-v2';
+// Read the key out of the app rather than repeating it. The last cache-version
+// bump moved the app to a new key while this file still seeded the old one, so
+// the test failed for a reason that had nothing to do with reloads.
+const APP = readFileSync('public/app.js', 'utf8');
+const CACHE_KEY = (/const CACHE_KEY = '([^']+)'/.exec(APP) || [])[1];
+if (!CACHE_KEY) throw new Error('public/app.js does not declare CACHE_KEY');
 const snap = {
   me: { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Super Admin', email: 'owner@ars.test', active: 1 },
   today: '2026-11-25', revision: 'r1', seq: 1,
@@ -70,7 +75,7 @@ window.fetch = async (p, opts = {}) => {
 };
 
 const script = d.createElement('script');
-script.textContent = readFileSync('public/app.js', 'utf8');
+script.textContent = APP;
 d.body.appendChild(script);
 await new Promise((r) => setTimeout(r, 500));
 

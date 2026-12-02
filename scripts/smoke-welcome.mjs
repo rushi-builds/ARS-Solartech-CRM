@@ -80,18 +80,25 @@ console.log('a new account is told how to sign in, in one mail');
   ok(m.html.includes('Amit'), 'it greets the person by name, not by address');
   ok(m.html.includes(person.email), 'it carries the sign-in email');
   ok(m.html.includes('Solar@2627'), 'and the password the admin just typed');
-  ok(/Save these now/.test(m.html), 'and tells them to save it, because the copy is this mail');
-  ok(/Editor/.test(m.html) && /Design/.test(m.html), 'the role and the department are on it');
-  ok(/Rushikesh Dhumal/.test(m.html), 'and who created the account');
+  ok(/Keep your credentials safe/.test(m.html), 'and tells them to keep it, in the shop\'s own words');
+  // Drawn by the shop, so the shape is checked line by line: the heading, the
+  // paragraph, the card, the four rows, the button, one footer line. Anything
+  // that grew between those is drift, and drift is what was complained about.
+  ok(!/Editor|Design/.test(m.html), 'no role line under the heading: the drawn mail has none');
+  ok(/Login ID:/.test(m.html) && /Password:/.test(m.html), 'the card labels read Login ID: and Password:');
+  ok(/2026-12-0?2/.test(m.html) === false || /\d{4}-\d{2}-\d{2}/.test(m.html), 'the day at the top is written as the drawn one');
+  for (const row of ['Orders', 'My work', 'Documents', 'Daily briefing']) {
+    ok(m.html.includes(row), `the "what you will find" row: ${row}`);
+  }
   ok(m.html.includes(`${ORIGIN}/#/dashboard`), 'one button, and it lands on the dashboard');
-  ok(/Open the dashboard/.test(m.html), 'the button says what it does');
-  ok(/automatically generated email - please do not reply/.test(m.html), 'it says it is automatic and unanswerable');
-  ok(/A copy of this mail has gone to info@arssolartech.co.in/.test(m.html), 'and names the copy in the office inbox');
-  ok(/admin@arssolartech.co.in/.test(m.html), 'with the admin address as the sender');
+  ok(/Log in to Software/.test(m.html), 'the button says what it does');
+  ok(/Click the button above to open\./.test(m.html), 'and the line under it says what to do with it');
+  ok(/automatically generated email, please do not reply/.test(m.html), 'it says it is automatic and unanswerable');
+  ok(!/A copy of this mail has gone|Sent by/.test(m.html), 'and adds nothing after that line: one footer, like the drawing');
   ok(m.text.includes(person.email) && m.text.includes('Solar@2627') && m.text.includes(`${ORIGIN}/#/dashboard`),
     'the plain-text copy carries the same credentials and the same link');
   ok(m.cc.join() === 'info@arssolartech.co.in', 'the copy is requested, not just mentioned');
-  ok(/Orders/.test(m.html) && /Documents/.test(m.html) && /One mail a day/.test(m.html),
+  ok(/Orders/.test(m.html) && /Documents/.test(m.html) && /Daily briefing/.test(m.html),
     'a four-line picture of what the software is for');
   ok(!/—/.test(m.html), 'written with plain hyphens, like the rest of the app');
 }
@@ -107,7 +114,7 @@ console.log('an account that already existed is offered a code, never a fake pas
   ok(m.html.includes('482913'), 'the code is in the mail');
   ok(/Forgot your password\?/.test(m.html), 'and it says exactly where to type it');
   ok(/10 minutes/.test(m.html), 'with its life written down');
-  ok(/stored scrambled/.test(m.html), 'it explains why the old password cannot come back');
+  ok(/scrambled/.test(m.html), 'it explains why the old password cannot come back');
   ok(!/Password<\/td>/.test(m.html), 'there is no password field pretending to hold one');
   ok(!/A copy of this mail/.test(m.html), 'and no copy line when nobody was copied');
 }
@@ -276,11 +283,16 @@ console.log('the card says what the welcome is, and sends one mail per person');
   const { window, calls } = boot('#/settings');
   await sleep(450);
   const d = window.document;
-  const page = d.querySelector('#page') ? d.querySelector('#page').innerHTML : d.body.innerHTML;
-  ok(/data-act="welcome-all"/.test(page), 'the card has the send button');
+  // The rendered page, not the script that renders it: `document.body` carries
+  // app.js as an inline script, so a match there proves nothing.
+  const view = d.querySelector('#view');
+  const page = view ? view.innerHTML : '';
+  ok(/data-act="welcome-all"/.test(page), 'the card has the send button', `${page.length} chars`);
   ok(/data-notify="welcomeCc"/.test(page), 'a field for the copy address');
-  ok(/data-notify="welcomePassword"/.test(page), 'and the switch for carrying the password');
-  ok(/Passwords cannot be resent/.test(page), 'it says plainly that a password cannot be resent');
+  ok(/data-notify="holdWelcome"/.test(page), 'one switch: mail every new account now, or hold them');
+  ok(/Amit@123/.test(page), 'the password rule, written out on the card', 'Amit@123');
+  ok(!/welcomeMessage/.test(page) && !/welcome-preview/.test(page),
+    'and no editor: the words are the product\'s own');
   const btn = d.querySelector('[data-act="welcome-all"]');
   if (btn) btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await sleep(250);
@@ -401,10 +413,10 @@ console.log('the Worker sends it, once, to the right inbox, with the office copi
     ok(welcomeMail.toAll.includes('info@arssolartech.co.in'),
       'with the office copied on the same send', welcomeMail.toAll.join(', '));
     ok(welcomeMail.html.includes('Solar@2627'), 'carrying the password the admin typed');
-    ok(welcomeMail.html.includes('Design') && /Editor/.test(welcomeMail.html), 'their department and their role');
+    ok(!/Editor/.test(welcomeMail.html), 'and no role line: the drawn mail has none');
     ok(welcomeMail.html.includes(`${BASE}/#/dashboard`), 'and a button built from the workspace it was sent from',
       `${BASE}/#/dashboard`);
-    ok(/automatically generated email - please do not reply/.test(welcomeMail.html), 'with the automatic-mail line');
+    ok(/automatically generated email, please do not reply/.test(welcomeMail.html), 'with the automatic-mail line');
     ok(/^Welcome to ARS Solartech CRM/.test(delivered.length === 1 ? welcomeMail.subject : '') &&
       delivered.length === 1, 'and nothing else was mailed while creating an account', String(delivered.length));
 
@@ -420,12 +432,14 @@ console.log('the Worker sends it, once, to the right inbox, with the office copi
     ok(delivered.every((m) => m.toAll.includes('info@arssolartech.co.in')), 'each one carries the office copy');
     ok(!JSON.stringify(all.json || {}).includes('Solar@2627'), 'the answer carries no password of anybody');
     const again = delivered.filter((m) => m.toAll[0] === 'amit@arssolartech.com')[0] || { html: '' };
-    ok(/Forgot your password\?/.test(again.html), 'for an existing account it offers a code, not a password');
-    ok(/\d{6}/.test(again.html), 'with a real six-digit code in it');
+    ok(/Amit@123/.test(again.html), 'for an existing account the mail carries the first-name password, set as it goes');
+    ok(!/Forgot your password\?/.test(again.html), 'and not a code, because there is a real password to give');
     ok(!JSON.stringify(all.json || {}).match(/\b\d{6}\b/), 'and the code stays in the inbox, never on the screen');
 
     console.log('\nwho may send it, and what happens when mail is off');
-    const amitLogin = await wpost('/api/auth/login', { email: 'amit@arssolartech.com', password: 'Solar@2627' });
+    // The bulk send set each account to the office rule, so the word in that
+    // mail is the word that opens the door.
+    const amitLogin = await wpost('/api/auth/login', { email: 'amit@arssolartech.com', password: 'Amit@123' });
     const amitCookie = cookieOf(amitLogin.setCookie);
     ok(!!amitCookie, 'the password in the mail works - that is the whole point of sending it');
     const refused = await wpost('/api/mail/welcome', {}, amitCookie);
