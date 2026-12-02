@@ -75,7 +75,10 @@ class FakeSocket {
 const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously', pretendToBeVisual: true });
 const { window } = dom;
 window.WebSocket = FakeSocket;
-window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+/* Frames arrive with a stamp that moves 200ms per frame, so a one-second count
+ * finishes in five frames instead of one second of the test's own wall clock. */
+let frameClock = Date.now();
+window.requestAnimationFrame = (cb) => setTimeout(() => { frameClock += 200; cb(frameClock); }, 0);
 window.open = () => ({});
 
 window.fetch = async (path, opts = {}) => {

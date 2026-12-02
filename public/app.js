@@ -941,7 +941,7 @@ const S = {
   // "Who does what next" answers two questions with one list: what the plant has
   // to do, and what *I* have to do. The scope is the switch between them.
   todayScope: 'all',
-  analytics: { data: null, loading: false, lastFetch: 0 },
+  analytics: { data: null, loading: false, lastFetch: 0, failedAt: 0, error: '' },
   files: { orderId: null, rows: null, loading: false, maxBytes: 10 * 1024 * 1024, archive: 'd1' },
   // The QC sheet for the order in the drawer: its lines, its photos, and whether
   // this person may tick them (the server's answer, not a guess).
@@ -5235,23 +5235,36 @@ function describeFilters(f) {
 /* ── analytics ─────────────────────────────────────────────── */
 const ANALYTICS_TTL_MS = 5 * 60 * 1000; // 5 minutes fresh enough
 
-async function loadAnalytics() {
-  if (S.analytics.loading) return;
+/* How long a failed analytics read is left alone before trying again. */
+const ANALYTICS_RETRY_MS = 20000;
+
+async function loadAnalytics(force = false) {
+  const A = S.analytics;
+  if (A.loading) return;
   const now = Date.now();
+  // A read that failed is remembered. The tab asks again on every repaint while
+  // it has no data, so without this a server that keeps refusing turned the
+  // screen into a request per frame - a tab that looks frozen and answers no
+  // clicks. Twenty seconds, or the Try again button, is the whole backoff.
+  if (!force && A.failedAt && now - A.failedAt < ANALYTICS_RETRY_MS) return;
   // If we have fresh data (within TTL), skip the fetch and just render
-  if (S.analytics.data && now - S.analytics.lastFetch < ANALYTICS_TTL_MS) {
+  if (A.data && now - A.lastFetch < ANALYTICS_TTL_MS) {
     if (S.view === 'analytics') render();
     return;
   }
-  S.analytics.loading = true;
+  A.loading = true;
   try {
     const res = await api('/api/analytics');
-    S.analytics.data = res.analytics;
-    S.analytics.lastFetch = now;
+    A.data = res.analytics;
+    A.lastFetch = now;
+    A.failedAt = 0;
+    A.error = '';
   } catch (e) {
-    toast(e.message || 'Could not load analytics', 'err');
+    A.failedAt = now;
+    A.error = e.message || 'Could not load analytics';
+    toast(A.error, 'err');
   } finally {
-    S.analytics.loading = false;
+    A.loading = false;
   }
   if (S.view === 'analytics') render();
 }
@@ -5281,11 +5294,21 @@ function viewAnalytics() {
     A.data = S.d.analytics;
     if (!A.loading) loadAnalytics();
   }
+  if (!A.data && A.failedAt) {
+    // An honest box with a way forward, instead of a spinner that never ends.
+    return `<div class="card"><div class="empty" style="padding:26px 18px;gap:10px">
+      <div class="empty-ico">${icon('chart')}</div>
+      <div><b>Analytics could not be read.</b><br>${esc(A.error || 'The server did not answer.')}</div>
+      <button type="button" class="btn primary small" data-act="analytics-retry">Try again</button>
+    </div></div>`;
+  }
   if (!A.data && !A.loading) {
     loadAnalytics();
     return `<div class="empty">Loading analytics…</div>`;
   }
-  const d = A.data || { months: [], cycle: [], load: [], delivery: {} };
+  // Whatever the server sent, the shape below has a month list, a cycle list and
+  // a load list: an empty answer must draw an empty chart, not throw.
+  const d = { months: [], cycle: [], load: [], delivery: {}, ...(A.data || {}) };
   const del = d.delivery || {};
   const peak = d.months.reduce((m, x) => (x.mt > (m.mt || 0) ? x : m), { mt: 0 });
 
@@ -14080,6 +14103,7 @@ const ACTIONS = {
   // moved; this is for the person who does not want to take that on trust.
   'audit-refresh': () => { S.activity.dirty = true; render(); },
   'sessions-refresh': () => loadSessions(),
+  'analytics-retry': () => { S.analytics.failedAt = 0; loadAnalytics(true); },
   // A row in the live panel: who opened what, on which device, and what they
   // changed last.
   'live-person': (el) => { livePersonModal(el.dataset.sub); },
