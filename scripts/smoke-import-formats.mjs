@@ -479,7 +479,7 @@ console.log('\na table that is really missing something asks only for that');
   const names = [...window.document.querySelectorAll('[name^="ask_"]')].map((i) => i.name).sort();
   ok(names.join(',') === 'ask_conf_date,ask_due_date,ask_o_des,ask_o_prd,ask_o_pro,ask_po_date,ask_project,ask_remarks,ask_sales_owner,ask_structure_type',
     'every parameter the thin sheet left out is asked for, once', names.join(','));
-  ok(/Some columns are empty/.test(window.document.querySelector('#ordImpDone').innerHTML), 'and the panel says so');
+  ok(/Missing details/.test(window.document.querySelector('#ordImpDone').innerHTML), 'and the panel says so');
 
   window.document.querySelector('[name="ask_project"]').value = 'Rooftop 500';
   const posted = [];
@@ -633,7 +633,7 @@ console.log('\nthe whole flow in the dialog: drop a file, see it, import it');
   ok(!!scanPanel && scanPanel.hidden, 'and the reading panel has gone away');
   ok(/2 orders ready/.test(done.innerHTML), 'the preview states the count', (done.innerHTML.match(/\d+ orders? ready/) || [''])[0]);
   ok(/Sunrise Solar Pvt Ltd/.test(done.innerHTML), 'and shows the customers it found');
-  ok(/class="imp-chip"/.test(done.innerHTML), 'with a chip per matched column');
+  ok(/<table class="imp-table">/.test(done.innerHTML), 'with the rows in a table');
 
   // A drop anywhere in the dialog counts, not only a drop on the dashed box: a
   // file that lands two pixels outside used to be the browser's and navigated

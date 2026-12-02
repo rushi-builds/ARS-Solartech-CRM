@@ -9655,8 +9655,8 @@ function orderImportBoxHtml(id) {
       <div class="imp-pane imp-pane-scan" id="${id}PaneScan">
         <div class="imp-box imp-upload" id="${id}Box" role="button" tabindex="0" aria-label="Choose a file to import">
           <span class="imp-ico">${icon('upload')}</span>
-          <strong>Upload PDF, Excel, or Word file</strong>
-          <small>Drag &amp; drop here or click to browse (.pdf, .xlsx, .docx)</small>
+          <strong>Upload an order</strong>
+          <small>Drag &amp; drop or click to browse</small>
           <span class="imp-formats"><i>PDF</i><i>XLSX</i><i>DOCX</i><i>CSV</i></span>
           <input type="file" id="${id}File" accept="${IMPORT_ACCEPT}" hidden />
         </div>
@@ -9680,7 +9680,7 @@ function orderImportBoxHtml(id) {
           <p class="imp-step" id="${id}Step"></p>
         </div>
         <div class="imp-done" id="${id}Done" hidden></div>
-        <p class="imp-local" id="${id}Local">${icon('shield')}<span>Files are processed locally on your device. Nothing is saved until you press Save &amp; continue.</span></p>
+        <p class="imp-local" id="${id}Local">${icon('shield')}<span>Processed on your device.</span></p>
       </div>
       <div class="imp-success" id="${id}Success" hidden></div>
     </div>`;
@@ -10038,7 +10038,9 @@ function paramValue(row, param) {
     if (hasValue(row.o_prd)) parts.push(`Production ${row.o_prd}d`);
     return parts.join(' · ');
   }
-  return hasValue(row[param.key]) ? String(row[param.key]) : '';
+  const value = hasValue(row[param.key]) ? String(row[param.key]) : '';
+  if (param.type === 'date' && value) return repDate(value);
+  return value;
 }
 
 /* What the file gave us, out of the eleven. The percentage on the ring and the
@@ -10106,15 +10108,9 @@ function askFieldsHtml(suggest, which, mode) {
   }).join('');
   return `<div class="imp-ask">
     <div class="imp-ask-head">
-      <b>${mode === 'manual'
-        ? `Fill or skip - ${params.length} parameter${params.length === 1 ? '' : 's'}`
-        : `Missing parameters (${params.length}) - fill or skip`}</b>
-      <span>${mode === 'manual'
-        ? 'I read the document but could not line it up as rows. Fill what you know and this becomes one order.'
-        : 'Values below are filled into every row that is missing them. Some columns are empty - skip anything you do not have.'}</span>
+      <b>${mode === 'manual' ? 'Order details' : `Missing details (${params.length})`}</b>
     </div>
     <div class="imp-ask-grid">${rows}</div>
-    <p class="sub-line">Anything you leave empty stays empty - press Save &amp; continue and the order is made without it.${mode === 'manual' ? ' A customer name is the one thing needed to make the order.' : ''}</p>
   </div>`;
 }
 
@@ -10246,10 +10242,10 @@ function detectedListHtml(row) {
     if (!value) return '';
     return `<div class="imp-det-row"><span>${esc(param.label)}</span><b>${esc(value)}</b></div>`;
   }).join('');
-  return `<div class="imp-detected"><div class="imp-detected-cap">Auto-detected from the document</div>${rows}</div>`;
+  return `<div class="imp-detected"><div class="imp-detected-cap">Detected</div>${rows}</div>`;
 }
 
-function previewHtml({ parsed, rows, mapped, fields, note, problems, detected = false, table = true }) {
+function previewHtml({ parsed, rows, mapped, fields, note, problems, detected = false, table = true, chips = true }) {
   const head = fields.map(([key, label]) => {
     const hit = mapped[key] !== undefined && mapped[key] !== null;
     return `<span class="${hit ? 'imp-chip' : 'imp-chip warn'}">${esc(label)}${hit ? '' : ' ?'}</span>`;
@@ -10264,7 +10260,7 @@ function previewHtml({ parsed, rows, mapped, fields, note, problems, detected = 
       <b>${rows.length} order${rows.length === 1 ? '' : 's'} ready</b>
       <span>${esc(parsed.kind)}${rows.length > show.length ? ` · first ${show.length} shown` : ''}</span>
     </div>
-    <div class="imp-chips">${head}</div>
+    ${chips ? `<div class="imp-chips">${head}</div>` : ''}
     ${detected && rows.length === 1 ? detectedListHtml(rows[0]) : rows.length && table ? tableHtml : rows.length ? '' : '<p class="imp-bad">No row had a customer name in it.</p>'}
     ${note ? `<p class="sub-line">${esc(note)}</p>` : ''}
     ${problems && problems.length ? `<p class="imp-bad">${esc(problems.join(' '))}</p>` : ''}`;
@@ -10290,14 +10286,13 @@ function importModal() {
       </label>
     </details>
     <div class="imp-template" id="ordImpTemplate">
-      <span>${icon('file')} Need the exact column format?</span>
-      <a class="btn ghost small" href="#" id="tplLink">Download template</a>
-    </div>
-    <p class="sub-line imp-recognised" id="ordImpRecognised">Recognised columns: Customer, Project, Structure Type, kWp, MT, PO Date, Confirmation Date, Due Date, Priority, Sales Owner, Design days, Procurement days, Production days, Remarks. Excel, Word, PDF and CSV are all read here, in the browser; the file itself is never uploaded.</p>`;
+      <span>${icon('file')} Column template</span>
+      <a class="btn ghost small" href="#" id="tplLink">Download</a>
+    </div>`;
 
   modal({
     title: 'Import orders',
-    sub: 'Adds new orders only - existing ones stay untouched.',
+    sub: 'New orders only.',
     body,
     submit: 'Import orders',
     wide: true,
@@ -10495,8 +10490,8 @@ function importModal() {
               fields,
               detected: true,
               table: false,
-              note: [`Read from ${file.name}.`, lines, doc.ref ? `OC ${doc.ref}.` : '', 'Nothing is saved until you press Save & continue.']
-                .filter(Boolean).join(' '),
+              chips: false,
+              note: [`From ${file.name}`, lines, doc.ref ? `OC ${doc.ref}` : ''].filter(Boolean).join(' · '),
               problems: [],
             }),
           };
@@ -10509,7 +10504,7 @@ function importModal() {
           match: { percent: 0, found: 0, total: IMPORT_PARAMS.length, chipsHtml: '' },
           html: reviewHeadHtml(importScore([]), allAsks.length) +
             `${guess.ref ? `<div class="imp-head"><b>${esc(parsed.kind)}</b><span>${esc(guess.ref)}</span></div>` : ''}
-            <p class="sub-line">${esc(parsed.kind)} read: ${parsed.grid.length} line(s). ${esc(reason)}</p>
+            <p class="sub-line">${esc(parsed.kind)}</p>
             ${askFieldsHtml(guess, allAsks, 'manual')}`,
         };
       }
@@ -10540,8 +10535,10 @@ function importModal() {
           rows,
           mapped: header.idx,
           fields,
+          detected: rows.length === 1,
           table: rows.length > 1,
-          note: `Read from ${file.name}. Nothing is saved until you press Save & continue.`,
+          chips: false,
+          note: `From ${file.name}`,
           problems,
         }),
       };
