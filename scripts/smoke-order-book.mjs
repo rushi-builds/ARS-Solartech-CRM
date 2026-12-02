@@ -52,6 +52,7 @@ window.eval(`
     me: { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Management' },
     orders: ${JSON.stringify([order({}), order({ id: 'ARS-2627-004', customer: 'ktm', project: '', mt: 0, live: { rag: 'CLOSED', stage: 'Closed', dept: 'Dispatched', stageNo: 7, progress: 100, daysLeft: null, bufferDays: null, forecastDispatch: '', plan: {} } })])},
     meta: { stages: [{ no: 0, label: 'Sales handover' }, { no: 1, label: 'Sales order' }, { no: 7, label: 'Dispatch' }] },
+    capabilities: { order: true, disp: true, dsp: true, qc: true, settings: true, users: true, delete: true },
     settings: { tight: 3 }, users: [], notices: [], alerts: [],
   };
 `);
@@ -78,8 +79,21 @@ console.log('the toolbar is the mock: pills on the page, two colours on the righ
   const amber = tool.querySelector('.btn.amber');
   ok(!!amber && /New order/.test(amber.textContent), '+ New order is the soft amber button');
   ok(!!amber && /data-act="new-order"/.test(amber.outerHTML), 'and still opens the new-order form');
-  ok(/Save view/.test(tool.textContent) && /Report/.test(tool.textContent) && /Export/.test(tool.textContent),
-    'the three quiet tools are still there, uncoloured');
+  // Exactly the mock: nothing else in the toolbar.
+  const labels = [...tool.querySelectorAll('button, a')].map((b) => b.textContent.replace(/\s+/g, ' ').trim());
+  ok(labels.join(' | ') === 'Import order | + New order',
+    'and the toolbar carries nothing but those two', labels.join(' | '));
+  ok(!/Save view|\bReport\b|\bExport\b/.test(tool.textContent),
+    'no Save view, Report or Export beside them');
+}
+
+console.log('\nthe three tools the mock drops are still reachable, in the palette');
+{
+  const find = (q) => window.eval(`paletteItems(${JSON.stringify(q)}).map((i) => i.label)`);
+  ok(find('export').includes('Export orders'), 'Export orders is a command');
+  ok(find('register').includes('Order register'), 'the A4 order register is a command');
+  ok(find('save').includes('Save this view'), 'and saving the current filters is one too');
+  ok(find('new order').includes('New order'), 'creating an order keeps its command as well');
 }
 
 console.log('\nthe head says the book, the count and the three figures');

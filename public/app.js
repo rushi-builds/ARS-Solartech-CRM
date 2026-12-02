@@ -2687,9 +2687,6 @@ function viewOrders() {
       <button class="btn ghost small" data-act="bulk-clear">Clear</button>
     </div>` : ''}
     <span class="ob-gap"></span>
-    <button class="btn ghost small" data-act="save-view" title="Save these filters">Save view</button>
-    <a class="btn ghost small" href="#/report/orders" title="A4 register of every order - print or save as PDF">Report</a>
-    <button class="btn ghost small" data-act="export">Export</button>
     <button class="btn accept small" data-act="import" title="Read an order sheet into the book">${icon('upload')} Import order</button>
     <button class="btn amber small" data-act="new-order" ${cap('order') ? '' : 'disabled'}>+ New order</button>
   </div>
@@ -7724,6 +7721,9 @@ function paletteItems(query) {
   if (cap('order')) out.push({ kind: 'Action', label: 'New customer', hint: 'Add to the customer master', run: () => customerModal(null) });
   if (cap('disp')) out.push({ kind: 'Action', label: 'Dispatch entry', hint: 'Record a batch, vehicle and invoice', run: () => dispatchModal(null) });
   out.push({ kind: 'Action', label: 'Export orders', hint: 'Download the order book as CSV', run: () => exportOrders() });
+  // The order book's toolbar is two buttons now, so the third tool it used to
+  // carry - save the current filters under a name - lives here instead.
+  out.push({ kind: 'Action', label: 'Save this view', hint: 'Keep the order book filters as a named view', run: () => saveViewModal() });
   // The paper is a command too: Cmd-K then "report" is how the office will use it.
   out.push({ kind: 'Action', label: 'The Whole Book', hint: 'Every register on A4, ready to print or save as PDF', run: () => { location.hash = '#/report/full'; } });
   out.push({ kind: 'Action', label: 'Order register', hint: 'A4 register of the order book', run: () => { location.hash = '#/report/orders'; } });
