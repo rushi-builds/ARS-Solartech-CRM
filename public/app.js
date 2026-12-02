@@ -925,7 +925,7 @@ const S = {
   // "Who does what next" answers two questions with one list: what the plant has
   // to do, and what *I* have to do. The scope is the switch between them.
   todayScope: 'all',
-  analytics: { data: null, loading: false },
+  analytics: { data: null, loading: false, lastFetch: 0 },
   files: { orderId: null, rows: null, loading: false, maxBytes: 10 * 1024 * 1024, archive: 'd1' },
   // The QC sheet for the order in the drawer: its lines, its photos, and whether
   // this person may tick them (the server's answer, not a guess).
@@ -5086,12 +5086,21 @@ function describeFilters(f) {
 }
 
 /* ── analytics ─────────────────────────────────────────────── */
+const ANALYTICS_TTL_MS = 5 * 60 * 1000; // 5 minutes fresh enough
+
 async function loadAnalytics() {
   if (S.analytics.loading) return;
+  const now = Date.now();
+  // If we have fresh data (within TTL), skip the fetch and just render
+  if (S.analytics.data && now - S.analytics.lastFetch < ANALYTICS_TTL_MS) {
+    if (S.view === 'analytics') render();
+    return;
+  }
   S.analytics.loading = true;
   try {
     const res = await api('/api/analytics');
     S.analytics.data = res.analytics;
+    S.analytics.lastFetch = now;
   } catch (e) {
     toast(e.message || 'Could not load analytics', 'err');
   } finally {
