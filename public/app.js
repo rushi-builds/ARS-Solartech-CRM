@@ -2654,21 +2654,23 @@ function viewOrders() {
   const mt = open.reduce((s, o) => s + (o.mt || 0), 0);
 
   return `
-  <div class="card flush">
-    <div class="toolbar">
-    <input class="search" id="q" placeholder="Search customer, project, order no…" value="${esc(S.q)}" />
-    <select id="fStatus">
+  <div class="ob-tool">
+    <label class="ob-search">
+      ${icon('search')}
+      <input class="search" id="q" placeholder="Search customer, project, order no…" value="${esc(S.q)}" />
+    </label>
+    <select id="fStatus" class="ob-sel">
       ${opt('all', 'All status', S.status)}${opt('open', 'Open', S.status)}${opt('closed', 'Closed', S.status)}${opt('cancelled', 'Cancelled', S.status)}
     </select>
-    <select id="fRag">
+    <select id="fRag" class="ob-sel">
       ${opt('all', 'Any timeline', S.rag)}${opt('RED', 'Late', S.rag)}${opt('AMBER', 'At risk', S.rag)}${opt('GREEN', 'On track', S.rag)}${opt('CLOSED', 'Closed', S.rag)}
     </select>
-    <select id="fStage">
+    <select id="fStage" class="ob-sel">
       ${opt('all', 'Any stage', S.stage)}
       ${S.d.meta.stages.filter((s, i, a) => a.findIndex((x) => x.no === s.no) === i)
         .map((s) => opt(String(s.no), (s.no === 0 ? '0 · ' : s.no + ' · ') + (s.label || s.actual || ''), S.stage)).join('')}
     </select>
-    <span class="pill">${rows.length} shown</span>
+    <span class="pill ob-shown">${rows.length} shown</span>
     ${S.picked.size ? `<div class="bulk-bar">
       <b>${S.picked.size}</b> selected
       <select id="bulkAction">
@@ -2684,16 +2686,17 @@ function viewOrders() {
       </select>
       <button class="btn ghost small" data-act="bulk-clear">Clear</button>
     </div>` : ''}
-    <span style="flex:1"></span>
+    <span class="ob-gap"></span>
     <button class="btn ghost small" data-act="save-view" title="Save these filters">Save view</button>
     <a class="btn ghost small" href="#/report/orders" title="A4 register of every order - print or save as PDF">Report</a>
-    <button class="btn ghost small" data-act="import">Import</button>
     <button class="btn ghost small" data-act="export">Export</button>
-    <button class="btn primary small" data-act="new-order" ${cap('order') ? '' : 'disabled'}>+ New order</button>
-    </div>
+    <button class="btn accept small" data-act="import" title="Read an order sheet into the book">${icon('upload')} Import order</button>
+    <button class="btn amber small" data-act="new-order" ${cap('order') ? '' : 'disabled'}>+ New order</button>
+  </div>
 
-    ${viewChips()}
-    <div class="card-head">
+  ${viewChips()}
+  <div class="card flush order-book">
+    <div class="card-head ob-head">
       <div class="lead">
         <span class="head-ico">${icon('box')}</span>
         <div>
@@ -2702,9 +2705,9 @@ function viewOrders() {
         </div>
       </div>
       <div class="strip">
-        <span><b>${n1(mt)}</b> MT to dispatch</span>
-        <span><b>${open.length}</b> open</span>
-        <span><b>${rows.filter((o) => o.live.rag === 'RED').length}</b> late</span>
+        <span class="stat"><b>${n1(mt)}</b>MT to dispatch</span>
+        <span class="stat"><b>${open.length}</b>open</span>
+        <span class="stat late"><b>${rows.filter((o) => o.live.rag === 'RED').length}</b>late</span>
       </div>
     </div>
     <div class="table-wrap">
@@ -2823,12 +2826,12 @@ function orderRow(o) {
   // on a phone: the head is gone there, and a number with no name is a riddle.
   return `<tr class="clickable ${S.picked.has(o.id) ? 'picked' : ''}" data-act="open-order" data-id="${esc(o.id)}">
     <td class="pick"><input type="checkbox" data-pick="${esc(o.id)}" ${S.picked.has(o.id) ? 'checked' : ''} /></td>
-    <td data-label="Order"><div class="cell-id"><span class="mono">${esc(o.id)}</span>${stageDots(o)}</div>
+    <td data-label="Order"><div class="cell-id"><span class="oid">${esc(o.id)}</span>${stageDots(o)}</div>
       ${(o.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
       ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</td>
     <td data-label="Customer"><span class="cust">${esc(o.customer || '-')}</span>
       <small class="sub-line">${esc(o.project || '')}${o.sales_owner ? (o.project ? ' · ' : '') + 'taken by ' + esc(o.sales_owner) : ''}</small></td>
-    <td class="num" data-label="MT">${n1(o.mt)}<small class="sub-line" style="text-align:right">${orderRate(o) === null ? 'MT' : inr(orderValue(o).basic)}</small></td>
+    <td class="num" data-label="MT">${n1(o.mt)}<small class="unit">MT</small>${orderRate(o) === null ? '' : `<small class="sub-line" style="text-align:right">${inr(orderValue(o).basic)}</small>`}</td>
     <td data-label="Confirmed">${fmt(o.conf_date)}</td>
     <td data-label="Due">${fmt(o.due_date)}</td>
     <td data-label="With whom"><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.dept)}${o.live.head ? ' · ' + esc(o.live.head) : ''}</small></td>
