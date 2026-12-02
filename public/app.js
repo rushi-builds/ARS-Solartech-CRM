@@ -2579,10 +2579,13 @@ function countUpNumbers(root) {
 }
 
 function kpiTile(label, value, foot, tone, hint) {
-  // Only a real number is counted. A figure that arrives already formatted
-  // ("3.4 MT", "97%", "12 d") is written exactly as it is: re-formatting it
-  // here would quietly change how it reads, and that is not this card's job.
-  const numeric = typeof value === 'number' && Number.isFinite(value);
+  // A real number is counted. A bare number that arrives as text ("576", "12.5")
+  // is the same figure and counts too - only a figure that already carries a unit
+  // or a percent ("3.4 MT", "97%", "12 d") is written as it is.
+  const numVal = Number(value);
+  const numeric = typeof value === 'number'
+    ? Number.isFinite(value)
+    : (typeof value === 'string' && value.trim() !== '' && Number.isFinite(numVal) && /^[0-9]*\.?[0-9]+$/.test(value.trim()));
   return `<div class="card kpi ${tone}">
     <div class="k-top"><span class="k-label">${esc(label)}</span><span class="k-dot"></span></div>
     <div class="k-value"${numeric ? countAttrs(value, 0, label) : ''}>${numeric ? countLabel(value, 0) : esc(String(value))}</div>
