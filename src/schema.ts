@@ -422,6 +422,21 @@ export const ALTERS: string[] = [
     model TEXT,
     at TEXT NOT NULL
   )`,
+  // Welcome mails that were written but not sent: one row per person.
+  //
+  // The shop adds twenty people and wants to look at all twenty mails before any
+  // of them leaves. So the password it will carry is kept here - never in a
+  // column anybody can read: `sealed` is AES-GCM ciphertext under a key derived
+  // from the Worker's own mail secret, so a copy of the database alone opens
+  // nothing. The row is deleted the moment the mail goes out.
+  // Deliberately not in REVISION_TABLES: a draft is the sender's desk, not
+  // workspace state every open tab has to re-read.
+  `CREATE TABLE IF NOT EXISTS welcome_drafts (
+    sub TEXT PRIMARY KEY,
+    sealed TEXT NOT NULL,
+    made_by TEXT,
+    made_at TEXT NOT NULL
+  )`,
   // A heart on a profile card: one row per (viewer, profile) pair, so the count
   // is honest without a counter column that could drift, and taking the like
   // back is a delete rather than a second number to keep in step. Deliberately
@@ -544,7 +559,8 @@ const REVISION_TABLES = [
  * it is the difference between a schema that repairs itself and one that has to
  * be rebuilt by hand.
  */
-export const SCHEMA_VERSION = 19;
+// 20: `welcome_drafts` - welcome mails written before they are sent.
+export const SCHEMA_VERSION = 20;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
