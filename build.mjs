@@ -44,7 +44,7 @@ for (const name of assets) {
   const bytes = await readFile(`dist/public/${name}`);
   // Hash the text with one line ending. A Windows checkout writes CRLF and a
   // Linux build writes LF for the same file, so a raw byte hash gave the same
-  // code two different fingerprints — and then "is the live build the one I just
+  // code two different fingerprints - and then "is the live build the one I just
   // made?" could not be answered by comparing them.
   const normalised = bytes.toString('utf8').replace(/\r\n/g, '\n');
   hashes[name] = createHash('sha256').update(normalised).digest('hex').slice(0, 10);
@@ -87,7 +87,7 @@ await writeFile('dist/public/index.html', stamped);
 await writeFile('dist/public/version.json', JSON.stringify(version, null, 2) + '\n');
 
 console.log('assets stamped: ' + Object.entries(hashes).map(([n, h]) => `${n}?v=${h}`).join(' '));
-console.log(`build: ${version.sha}${version.dirty ? ' (uncommitted changes)' : ''} on ${version.branch} — ${version.subject}`);
+console.log(`build: ${version.sha}${version.dirty ? ' (uncommitted changes)' : ''} on ${version.branch} - ${version.subject}`);
 
 await writeFile(
   'dist/manifest.json',

@@ -10448,7 +10448,7 @@ function importModal() {
       <span class="imp-head-ico">${icon('docUp')}</span>
       <div>
         <h3>Import orders</h3>
-        <p class="modal-sub">Adds new orders only — existing ones stay untouched</p>
+        <p class="modal-sub">Adds new orders only - existing ones stay untouched</p>
       </div>
     </div>`,
     closeX: true,
