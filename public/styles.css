@@ -1635,6 +1635,86 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .head-ico.grey { background: var(--surface-3); color: var(--text-2); border-color: var(--line-2); }
 .head-ico.amber { background: var(--warn-soft); color: var(--warn-ink); border-color: var(--warn-line); }
 
+/* ── the order book, drawn like the shop's mock ─────────────────
+   The toolbar floats on the page (filters as pills, the two actions on the
+   right in their own colours), and the card below holds only the head and the
+   rows. Everything here is scoped to .ob-* / .order-book so the other tables
+   keep their own rhythm. */
+.ob-tool { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; margin-bottom: 14px; }
+.ob-gap { flex: 1 1 auto; }
+.ob-search { position: relative; display: flex; align-items: center; min-width: 240px; flex: 1 1 240px; max-width: 340px; }
+.ob-search > svg {
+  position: absolute; left: 13px; width: 14px; height: 14px; color: var(--text-3);
+  pointer-events: none; z-index: 1;
+}
+.ob-search input.search {
+  width: 100%; padding: 9px 14px 9px 34px; border-radius: 999px; background: var(--surface);
+  border-color: var(--line); min-width: 0;
+}
+.ob-tool .ob-sel {
+  height: 34px; padding: 0 32px 0 14px; border-radius: 999px; background-color: var(--surface);
+  border-color: var(--line); font-size: 12px; color: var(--text);
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394a0b3' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
+  background-repeat: no-repeat; background-position: right 11px center; background-size: 12px 12px;
+}
+.ob-tool .ob-shown { background: var(--surface); border-color: var(--line); color: var(--text-3); padding: 6px 11px; }
+.ob-tool .btn.ghost { color: var(--text-3); }
+
+/* the two colours the mock gives the actions */
+.btn.amber { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-text); }
+.btn.amber:hover { background: var(--accent-soft); filter: brightness(1.05); }
+
+.order-book { border-radius: 16px; }
+.order-book .ob-head { padding: 16px 20px; gap: 14px; }
+.order-book .ob-head .head-ico {
+  width: 40px; height: 40px; border-radius: 12px;
+  background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-text);
+}
+.order-book .ob-head .head-ico svg { width: 18px; height: 18px; }
+.order-book .ob-head .h-eyebrow { font-size: 9.5px; letter-spacing: .14em; color: var(--text-3); }
+.order-book .ob-head h3 { font-size: 16.5px; font-weight: 650; letter-spacing: -.025em; color: var(--text); }
+.order-book .strip { gap: 0; align-items: center; }
+.order-book .strip .stat {
+  padding: 0 20px; text-align: left; border-left: 1px solid var(--line);
+  display: grid; gap: 2px; font-size: 11px; color: var(--text-3);
+}
+.order-book .strip .stat:first-child { border-left: 0; }
+.order-book .strip .stat b {
+  font-family: var(--display); font-size: 19px; font-weight: 650; line-height: 1;
+  color: var(--text); letter-spacing: -.03em; margin: 0;
+}
+.order-book .strip .stat.late b { color: var(--bad-ink); }
+
+/* the sheet itself: hairlines, calm caps, no zebra */
+.order-book .table-wrap th {
+  font-size: 9.5px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--text-3); padding: 11px 12px; background: var(--surface); border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.order-book tbody tr { background: none; }
+.order-book .table-wrap td { padding: 16px 12px; vertical-align: middle; border-bottom: 1px solid var(--line-3); }
+.order-book tbody tr:last-child td { border-bottom: 0; }
+.order-book tbody tr:nth-child(even) { background: none; }
+.order-book tbody tr:hover { background: var(--hover); }
+.order-book .oid { font-size: 12.5px; font-weight: 650; color: var(--text); letter-spacing: -.005em; }
+.order-book .cell-id { gap: 6px; }
+.order-book .dots { gap: 4px; }
+.order-book .dots i { width: 6px; height: 6px; }
+.order-book .cust { font-size: 12.5px; font-weight: 550; }
+.order-book .num { font-variant-numeric: tabular-nums; }
+.order-book .unit { font-size: 11px; color: var(--text-3); margin-left: 3px; font-weight: 500; }
+.order-book .prog .bar { width: 74px; height: 5px; }
+.order-book .prog > b { font-size: 11px; color: var(--text-2); }
+.order-book .badge { padding: 4px 10px; font-size: 10.5px; }
+.order-book .badge.grey { color: var(--text-2); background: var(--surface-2); border-color: var(--line-2); }
+.order-book .dleft { display: block; margin-top: 3px; }
+.order-book .tag { font-size: 10px; }
+@media (max-width: 760px) {
+  .ob-search { max-width: none; }
+  .order-book .strip .stat { padding: 0 12px; }
+  .order-book .strip .stat b { font-size: 16px; }
+}
+
 /* The strip on Users that says the welcomes are still owed. It sits above the
    tables because it is a job with a button, not a statistic. */
 .card.welcome-owed {
