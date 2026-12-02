@@ -1601,6 +1601,20 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .head-ico svg { width: 15px; height: 15px; }
 .head-ico.grey { background: var(--surface-3); color: var(--text-2); border-color: var(--line-2); }
+.head-ico.amber { background: var(--warn-soft); color: var(--warn-ink); border-color: var(--warn-line); }
+
+/* The strip on Users that says the welcomes are still owed. It sits above the
+   tables because it is a job with a button, not a statistic. */
+.card.welcome-owed {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 13px 16px; border-color: var(--warn-line); background: var(--warn-soft);
+}
+.card.welcome-owed .lead { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.card.welcome-owed .lead h3 { font-family: var(--display); font-size: 13.5px; font-weight: 600; letter-spacing: -0.015em; }
+.card.welcome-owed .btn { flex: none; }
+@media (max-width: 620px) {
+  .card.welcome-owed { flex-direction: column; align-items: flex-start; }
+}
 
 /* ── KPI tiles ───────────────────────────────────────────────── */
 .kpi .k-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }

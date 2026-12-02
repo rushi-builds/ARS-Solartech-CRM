@@ -4437,6 +4437,23 @@ function viewUsers() {
 
   const load = S.d.workload || { rows: [], unassigned: 0 };
 
+  // People who exist but have never been told: added while the welcome was on
+  // hold, or the provider refused the mail. One send reaches exactly them, so
+  // pressing it a second time mails nobody twice.
+  const owed = users.filter((u) => u.welcome_pending && u.email && u.active);
+  const owedStrip = canManage && owed.length ? `
+  <div class="card welcome-owed" style="margin-bottom:14px">
+    <div class="lead">
+      <span class="head-ico amber">${icon('mail')}</span>
+      <div>
+        <p class="h-eyebrow">Welcome mail</p>
+        <h3>${owed.length} ${owed.length === 1 ? 'person has' : 'people have'} not been told yet</h3>
+        <p class="sub-line" style="margin-top:4px">${esc(owed.slice(0, 3).map((u) => u.name || u.email).join(', '))}${owed.length > 3 ? ` +${owed.length - 3} more` : ''} - each gets their own role, department and a code to set a password. Nobody is mailed twice.</p>
+      </div>
+    </div>
+    <button type="button" class="btn primary small" data-act="welcome-pending">Send ${owed.length === 1 ? 'it' : 'them all'} now</button>
+  </div>` : '';
+
   return `
   <div class="grid cols-4 team-kpis">
     ${kpiTile('Team members', users.length, `${activeCount} active account${activeCount === 1 ? '' : 's'}`, 'accent')}
@@ -4444,6 +4461,7 @@ function viewUsers() {
     ${kpiTile('Departments', depts.length, 'each with its own access matrix', 'blue')}
     ${kpiTile('Work email off', mailOffCount, mailOffHint, mailOffCount ? 'amber' : 'green')}
   </div>
+  ${owedStrip}
 
   <div class="card flush" style="margin-bottom:14px">
     <div class="card-head">
@@ -5621,6 +5639,15 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
             </div>
             <span class="pill-time${nfy.welcomePassword !== false ? '' : ' is-off'}">${nfy.welcomePassword !== false ? 'Included' : 'Code only'}</span>
           </label>
+          <label class="mail-feature">
+            <label class="switch small"><input type="checkbox" data-notify="holdWelcome" ${nfy.holdWelcome ? 'checked' : ''} ${kidsDis} />
+              <span class="switch-track"><span class="switch-dot"></span></span></label>
+            <div class="feature-main">
+              <b>Hold the welcome for now</b>
+              <p>Adding the team one by one? New accounts are created without mailing anybody, and each person is marked as still waiting. Send one welcome from Users when the list is complete - only the people who have not been told yet get it.</p>
+            </div>
+            <span class="pill-time${nfy.holdWelcome ? ' is-off' : ''}">${nfy.holdWelcome ? 'Held' : 'Sent at once'}</span>
+          </label>
           <div class="inline" style="gap:8px;margin-top:12px;align-items:flex-end">
             <label style="flex:1;min-width:200px">
               <span class="hint" style="display:block;margin-bottom:4px">Copy every welcome to</span>
@@ -6022,6 +6049,7 @@ function mailNotifyFromDom() {
     aiWording: chk('aiWording', true),
     // Absent means on, and the copy address is a field, not a constant.
     welcomePassword: chk('welcomePassword', true),
+    holdWelcome: chk('holdWelcome', false),
     welcomeCc: val('welcomeCc', stored.welcomeCc || 'info@arssolartech.co.in'),
     digestAt: val('digestAt', stored.digestAt || '09:00') || '09:00',
     mailLimit: chosen === 'custom'
@@ -8085,11 +8113,13 @@ function addUserModal() {
         confirmPw = asked.confirm;
       }
       const res = await apiWithDelta('/api/users', 'POST', { ...data, role, dept, ...(confirmPw ? { confirm: confirmPw } : {}) });
+      const held = res.held === true;
       patchUserLocal(res.user);
       apply(res);
       closeModal();
       render();
-      toast(`${res.user?.name || data.email} added as ${roleLabel(role)}`, 'ok');
+      toast(`${res.user?.name || data.email} added as ${roleLabel(role)}`
+        + (res.held ? ' - welcome mail held, send it from Users when the team is complete' : ''), 'ok');
     },
   });
 }
@@ -13635,6 +13665,34 @@ const ACTIONS = {
     } finally {
       const again = document.querySelector('[data-act="welcome-all"]');
       if (again) { again.disabled = false; again.textContent = 'Send a welcome to everyone'; }
+    }
+  },
+
+  // The batch: only the people who are still waiting. Pressing it again after
+  // everybody has been told sends nothing, which is the point.
+  'welcome-pending': async (el) => {
+    const owed = (S.d.users || []).filter((u) => u.welcome_pending && u.email && u.active);
+    if (!owed.length) { toast('Everybody has already been told', 'ok'); return; }
+    if (!confirm(`Send the welcome to ${owed.length} ${owed.length === 1 ? 'person' : 'people'}?\n\nEach one gets their own role, department and a code to set a password. Nobody who has already been welcomed is mailed again.`)) return;
+    el.disabled = true;
+    const label = el.textContent;
+    el.textContent = 'Sending…';
+    try {
+      const r = await api('/api/mail/welcome', 'POST', { pending: true });
+      const tail = r.failed ? ` · ${r.failed} failed` : '';
+      toast(`Welcome sent: ${r.sent} of ${r.total}${tail}`, r.failed ? 'warn' : 'ok',
+        r.pending ? `${r.pending} still waiting` : 'Nobody is left waiting');
+      // Only the people the server says it actually sent to stop waiting.
+      const told = new Set((r.people || []).filter((p) => p.status === 'sent')
+        .map((p) => String(p.to || '').toLowerCase()));
+      S.d.users = (S.d.users || []).map((u) => (told.has(String(u.email || '').toLowerCase())
+        ? { ...u, welcome_pending: 0 } : u));
+      render();
+    } catch (e) {
+      toast(e.message || 'Could not send the welcome mails', 'err');
+    } finally {
+      el.disabled = false;
+      el.textContent = label;
     }
   },
 

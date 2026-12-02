@@ -145,6 +145,11 @@ export const ALTERS: string[] = [
   // devices. Two columns written once per sign-in cost one row a day and keep
   // the answer for as long as the account exists.
   `ALTER TABLE users ADD COLUMN first_login_at TEXT`,
+  // A welcome that has not been told yet. Set when an account is created while
+  // the welcome mail is held, or when the send failed, and cleared the moment one
+  // goes out. It is what lets "send the welcomes" mean the people still waiting
+  // rather than the whole team a second time.
+  `ALTER TABLE users ADD COLUMN welcome_pending INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE users ADD COLUMN last_login_at TEXT`,
   // Not every request a person sends is for a role: switching their own mail
   // off also goes to an admin, and it has to be told apart from an access ask

@@ -388,7 +388,9 @@ ok(/ALTER TABLE users ADD COLUMN job_title TEXT/.test(schemaSrc)
   && /ALTER TABLE users ADD COLUMN instagram TEXT/.test(schemaSrc)
   && /ALTER TABLE users ADD COLUMN linkedin TEXT/.test(schemaSrc),
   'and so are the profile fields');
-ok(/first_login_at, last_login_at'/.test(dbSrc) && /created_at, first_login_at/.test(dbSrc),
+// The select list may grow after these (welcome_pending did), so the check is
+// that the card's own columns travel together, not that they are last.
+ok(/created_at, first_login_at, last_login_at/.test(dbSrc),
   'the row carries them to the card without a second request');
 
 console.log('\nthe server owns what may be edited');
