@@ -217,6 +217,8 @@ console.log('\nUsers & roles: the numbers first');
   const { window } = await buildPage(OWNER, { users: true, settings: true });
   await wait(150);
   await go(window, '#/users');
+  // The tiles count up to their figure, so let them land before reading them.
+  await wait(700);
   const doc = window.document;
   const view = doc.querySelector('#view').textContent;
   const tiles = [...doc.querySelectorAll('.kpi')];

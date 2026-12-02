@@ -109,6 +109,8 @@ await wait(200);
 console.log('the directory keeps the count, and the way in');
 {
   await go(window, '#/users');
+  // The tiles count up to their figure, so let them land before reading them.
+  await wait(700);
   const doc = window.document;
   const tiles = [...doc.querySelectorAll('.kpi')];
   const tile = tiles.find((t) => /Work email off/i.test(t.textContent));
