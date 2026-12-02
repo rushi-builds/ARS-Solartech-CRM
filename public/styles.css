@@ -3327,7 +3327,7 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 .imp-ask-head { display: grid; gap: 2px; margin-bottom: 10px; }
 .imp-ask-head b { font-size: 12.5px; color: var(--warn-ink); }
 .imp-ask-head span { font-size: 11.5px; color: var(--text-2); line-height: 1.45; }
-.imp-ask-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 10px; }
+.imp-ask-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px 10px; }
 .imp-ask-field { display: grid; gap: 4px; min-width: 0; }
 .imp-ask-field > span { font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); }
 .imp-ask-field input {
@@ -3347,6 +3347,156 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 }
 .imp-more summary:hover { color: var(--text-2); }
 .imp-more .field { margin-top: 8px; }
+
+/* ── the three-step order import ────────────────────────────────
+   One dialog, three honest states: the ring while the file is read, the sheet
+   of what was found with the gaps to fill, and the receipt when the order is in
+   the book. The same numbers drive the ring and the badge, so they never
+   disagree. */
+.imp-wizard { display: grid; gap: 14px; }
+.imp-pane { display: grid; gap: 13px; }
+.imp-box.imp-upload {
+  padding: 30px 18px 26px; gap: 7px; border-radius: 16px;
+  border-color: var(--accent-line);
+  background: linear-gradient(180deg, var(--accent-soft), var(--surface-2));
+}
+.imp-box.imp-upload .imp-ico {
+  width: 52px; height: 52px; border-radius: 50%; margin-bottom: 4px;
+  background: var(--accent); color: #fff; border-color: var(--accent);
+  box-shadow: 0 8px 20px -10px var(--accent);
+}
+.imp-box.imp-upload .imp-ico svg { width: 24px; height: 24px; }
+.imp-box.imp-upload strong { font-size: 15px; }
+.imp-box.imp-upload small { font-size: 12px; }
+.imp-formats { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; margin-top: 7px; }
+.imp-formats i {
+  font-style: normal; font-size: 10px; letter-spacing: .06em; font-weight: 700;
+  padding: 3px 9px; border-radius: 999px; color: var(--accent-text);
+  border: 1px solid var(--accent-line); background: var(--surface);
+}
+.imp-template {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 11px 13px; border: 1px solid var(--line-2); border-radius: 12px;
+  background: var(--surface-2); font-size: 12.5px; color: var(--text-2);
+}
+.imp-template > span { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.imp-template svg { width: 15px; height: 15px; flex: none; color: var(--text-3); }
+.imp-recognised { margin-top: 0; }
+.imp-local {
+  display: flex; align-items: center; gap: 8px; margin: 0;
+  font-size: 11.5px; color: var(--text-3);
+}
+.imp-local svg { width: 14px; height: 14px; flex: none; }
+.imp-stage-tag {
+  justify-self: start; font-size: 9.5px; font-weight: 750; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--text-3);
+  padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line-2);
+  background: var(--surface);
+}
+.imp-scan-stage { justify-items: center; text-align: center; padding: 18px 16px; }
+.imp-dial-wrap { position: relative; display: grid; place-items: center; width: 154px; height: 154px; }
+.imp-dial { width: 154px; height: 154px; transform: rotate(-90deg); }
+.imp-dial-track { fill: none; stroke: var(--line); stroke-width: 10; }
+.imp-dial-arc {
+  fill: none; stroke: var(--accent); stroke-width: 10; stroke-linecap: round;
+  transition: stroke-dashoffset .45s cubic-bezier(.4, 0, .2, 1);
+}
+.imp-dial-txt { position: absolute; display: grid; gap: 2px; text-align: center; }
+.imp-dial-txt b { font-family: var(--display); font-size: 25px; line-height: 1; color: var(--text); }
+.imp-dial-txt span { font-size: 11px; color: var(--text-3); }
+.imp-dial-count { margin: -2px 0 0; font-size: 12.5px; color: var(--text-2); }
+.imp-scan-stage .imp-scan-top { justify-content: center; max-width: 100%; }
+.imp-scan-stage .imp-chips { justify-content: center; margin: 2px 0 0; }
+.imp-scan-stage .imp-bar { width: 100%; }
+.imp-review-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+}
+.imp-review-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+  border-radius: 999px; font-size: 11.5px; color: var(--warn-ink);
+  border: 1px solid var(--warn-line); background: var(--warn-soft);
+}
+.imp-review-pill b { font-size: 12.5px; }
+.imp-skipall {
+  background: none; border: 0; padding: 0; cursor: pointer; font-size: 12px;
+  color: var(--accent-text); font-weight: 600;
+}
+.imp-skipall:hover { text-decoration: underline; }
+.imp-detected {
+  border: 1px solid var(--ok-line); background: var(--ok-soft);
+  border-radius: 12px; padding: 11px 13px; display: grid; gap: 7px;
+}
+.imp-detected-cap {
+  font-size: 9.5px; font-weight: 750; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--ok-ink);
+}
+.imp-det-row {
+  display: grid; grid-template-columns: minmax(90px, 130px) minmax(0, 1fr);
+  gap: 10px; font-size: 12px;
+}
+.imp-det-row span { color: var(--text-3); }
+.imp-det-row b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.imp-miss-row {
+  display: grid; gap: 5px; padding: 9px 10px; border-radius: 10px;
+  border: 1px solid var(--warn-line); background: var(--surface);
+}
+.imp-miss-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.imp-miss-head > span {
+  font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--text-3); min-width: 0;
+}
+.imp-skip {
+  background: none; border: 0; padding: 2px 4px; cursor: pointer;
+  font-size: 11px; color: var(--warn-ink); font-weight: 650; border-radius: 6px;
+}
+.imp-skip:hover { background: var(--warn-soft); }
+.imp-miss-row input, .imp-miss-row select {
+  width: 100%; min-width: 0; padding: 8px 10px; border-radius: 9px; font-size: 12.5px;
+  color: var(--text); background: var(--field); border: 1px solid var(--line-2);
+}
+.imp-miss-row input:focus, .imp-miss-row select:focus {
+  outline: none; border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.imp-miss-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.imp-miss-three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.imp-miss-two label, .imp-miss-three label { display: grid; gap: 3px; min-width: 0; }
+.imp-miss-two label > span, .imp-miss-three label > span {
+  font-size: 9.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3);
+}
+.imp-reupload { margin-right: auto; }
+.imp-success { padding: 8px 0 4px; }
+.imp-success-in { display: grid; justify-items: center; text-align: center; gap: 9px; }
+.imp-success-ico {
+  display: grid; place-items: center; width: 54px; height: 54px; border-radius: 50%;
+  background: var(--ok-soft); color: var(--ok-ink); border: 1px solid var(--ok-line);
+}
+.imp-success-ico svg { width: 26px; height: 26px; }
+.imp-order-chip {
+  padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  color: var(--ok-ink); background: var(--ok-soft); border: 1px solid var(--ok-line);
+}
+.imp-success-in h3 { margin: 2px 0 0; font-family: var(--display); font-size: 19px; color: var(--text); }
+.imp-success-in > p { margin: 0; font-size: 12.5px; color: var(--text-2); line-height: 1.5; max-width: 42ch; }
+.imp-success-card {
+  width: 100%; display: grid; gap: 7px; text-align: left;
+  padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line-2);
+  background: var(--surface-2); margin-top: 4px;
+}
+.imp-success-row { display: grid; grid-template-columns: minmax(90px, 120px) minmax(0, 1fr); gap: 10px; font-size: 12px; }
+.imp-success-row span { color: var(--text-3); }
+.imp-success-row b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.imp-success-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
+.imp-success-actions .btn.primary { display: inline-flex; align-items: center; gap: 7px; }
+.imp-success-actions .btn.primary svg { width: 14px; height: 14px; }
+@media (max-width: 520px) {
+  .imp-box.imp-upload { padding: 24px 14px 22px; }
+  .imp-dial-wrap, .imp-dial { width: 132px; height: 132px; }
+  .imp-dial-txt b { font-size: 22px; }
+  .imp-miss-three { grid-template-columns: 1fr 1fr; }
+  .imp-miss-three label:last-child { grid-column: 1 / -1; }
+  .imp-template { align-items: flex-start; }
+}
+
 .dsp-problems { display: grid; gap: 6px; max-height: 340px; overflow-y: auto; }
 .dsp-problem {
   display: grid; grid-template-columns: 62px minmax(0, 160px) minmax(0, 1fr);

@@ -343,7 +343,8 @@ console.log('\nan OC is added up from its line items, not guessed');
   ok(doc.order.customer === 'Bramhashakti Solar EPC & Power Solutions', 'the buyer block is the customer');
   ok(doc.order.po_date === '2026-11-17' && doc.order.due_date === '2026-11-30', 'both dates come from the document');
   ok(doc.order.mt === null, 'MT stays empty, because this OC has no material weight');
-  ok(window.askWhich([doc.order]).length === 0, 'so nothing at all is asked');
+  ok(window.askWhich([doc.order]).join(',') === 'structure_type,conf_date,priority,sales_owner,plan,remarks',
+    'only the parameters the OC never named are asked for', window.askWhich([doc.order]).join(','));
 
   const kg = window.extractDocumentOrder([
     ['Name and Address of Buyer', 'Supplier'],
@@ -354,7 +355,8 @@ console.log('\nan OC is added up from its line items, not guessed');
   ], 'JRP ENTERPRISES.pdf');
   ok(kg.order.mt === 3.4, 'a materials OC in Kg becomes 3.4 MT', String(kg.order.mt));
   ok(kg.order.kwp === null, 'and has no kWp, because a weight is not a capacity');
-  ok(window.askWhich([kg.order]).join(',') === 'po_date', 'the only thing asked for is the missing PO date');
+  ok(window.askWhich([kg.order]).join(',') === 'structure_type,po_date,conf_date,priority,sales_owner,plan,remarks',
+    'the parameters the weight-only OC never named are asked for', window.askWhich([kg.order]).join(','));
 }
 
 console.log('\nthe dialog reads the OC and asks only for what is really missing');
@@ -374,12 +376,23 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   const done = window.document.querySelector('#ordImpDone');
   ok(/1 order ready/.test(done.innerHTML), 'one order comes out of the OC', (done.innerHTML.match(/\d+ orders? ready/) || [''])[0]);
   ok(/Bramhashakti Solar EPC (&amp;|&) Power Solutions/.test(done.innerHTML), 'with the customer the document names');
-  ok(/>500</.test(done.innerHTML), 'and the kWp it states');
+  ok(/500 kWp/.test(done.innerHTML), 'and the kWp it states');
   ok(/line item/.test(done.innerHTML), 'the line items it added up are mentioned', (done.innerHTML.match(/\d+ line items?[^.]*/) || [''])[0]);
-  const asks = [...window.document.querySelectorAll('[name^="ask_"]')];
-  ok(asks.length === 0, 'nothing is asked, because nothing is missing', asks.map((a) => a.name).join(','));
+  const asks = [...window.document.querySelectorAll('[name^="ask_"]')].map((a) => a.name).sort();
+  ok(asks.join(',') === 'ask_conf_date,ask_o_des,ask_o_prd,ask_o_pro,ask_priority,ask_remarks,ask_sales_owner',
+    'only the parameters the OC never named are asked for', asks.join(','));
   const panel = window.document.querySelector('#ordImpScan');
   ok(!!panel && panel.hidden, 'and the scan panel has gone, leaving the rows');
+
+  // Skip is honest: it hides the question, not the value, and can be undone.
+  const skipAll = window.document.querySelector('[data-imp-skipall]');
+  ok(!!skipAll && /Skip all missing/.test(skipAll.textContent), 'step two offers Skip all missing');
+  skipAll.click();
+  const missRows = [...window.document.querySelectorAll('.imp-miss-row')];
+  ok(missRows.length > 0 && missRows.every((row) => row.hidden), 'Skip all missing hides every question', String(missRows.length));
+  ok(/Fill missing again/.test(skipAll.textContent), 'and the same button brings them back');
+  skipAll.click();
+  ok(missRows.every((row) => !row.hidden), 'the questions come back when asked for');
 
   const posted = [];
   window.fetch = async (url, init) => {
@@ -394,6 +407,18 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   ok(body.rows.length === 1 && body.rows[0].kwp === 500, 'carrying the kWp read from the document', String(body.rows[0].kwp));
   ok(body.rows[0].customer === 'Bramhashakti Solar EPC & Power Solutions', 'and the customer it read');
   ok(body.rows[0].priority === 'Medium', 'and the defaults the book expects');
+
+  // Step three is a receipt, not a refreshed dialog: success, the order details,
+  // and the two things a clerk wants next.
+  const success = window.document.querySelector('#ordImpSuccess');
+  ok(!!success && !success.hidden, 'the dialog shows the success step');
+  ok(/successfully/i.test(success.innerHTML), 'and says the order was added', (success.innerHTML.match(/[^>]*successfully[^<]*/i) || [''])[0]);
+  ok(/Bramhashakti Solar EPC/.test(success.innerHTML), 'with the customer in the receipt');
+  ok(/500 kWp/.test(success.innerHTML), 'and the capacity in the receipt');
+  ok(!!success.querySelector('[data-imp-another]'), 'Import another order is offered');
+  const another = success.querySelector('[data-imp-another]');
+  another.click();
+  ok(success.hidden && !window.document.querySelector('#ordImpBox').hidden, 'Import another order returns to the upload box');
 }
 
 console.log('\nthe reading panel shows what it is doing');
@@ -422,7 +447,8 @@ console.log('\na table with a size is imported without being asked anything');
   const done = window.document.querySelector('#ordImpDone');
   ok(/2 orders ready/.test(done.innerHTML), 'the table is read as usual');
   const asks = [...window.document.querySelectorAll('[name^="ask_"]')].map((a) => a.name).sort();
-  ok(asks.join(',') === 'ask_due_date', 'only the due date is asked for: the sheet has no delivery date', asks.join(','));
+  ok(asks.join(',') === 'ask_conf_date,ask_due_date,ask_o_des,ask_o_prd,ask_o_pro,ask_remarks,ask_sales_owner',
+    'the columns the sheet never named are asked for, and the ones it did are not', asks.join(','));
 
   const posted = [];
   window.fetch = async (url, init) => {
@@ -451,7 +477,8 @@ console.log('\na table that is really missing something asks only for that');
   input.dispatchEvent(new window.Event('change'));
   await new Promise((r) => setTimeout(r, 900));
   const names = [...window.document.querySelectorAll('[name^="ask_"]')].map((i) => i.name).sort();
-  ok(names.join(',') === 'ask_due_date,ask_po_date,ask_project', 'only project and the two dates are asked for', names.join(','));
+  ok(names.join(',') === 'ask_conf_date,ask_due_date,ask_o_des,ask_o_prd,ask_o_pro,ask_po_date,ask_project,ask_remarks,ask_sales_owner,ask_structure_type',
+    'every parameter the thin sheet left out is asked for, once', names.join(','));
   ok(/Some columns are empty/.test(window.document.querySelector('#ordImpDone').innerHTML), 'and the panel says so');
 
   window.document.querySelector('[name="ask_project"]').value = 'Rooftop 500';
