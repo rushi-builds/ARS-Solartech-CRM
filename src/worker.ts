@@ -168,6 +168,7 @@ import {
   setPhoto,
   listUsers,
   getUser,
+  setWelcomePending,
   logEvent,
   listUserSessions,
   listAllSessions,
@@ -2151,6 +2152,12 @@ function sanitizeSettings(raw: any): Settings {
       welcomeCc: raw?.notify?.welcomeCc === undefined
         ? DEFAULT_SETTINGS.notify.welcomeCc
         : addr(raw.notify.welcomeCc),
+      // While this is on, creating an account mails nobody and the person is
+      // marked as still waiting. Adding eleven people in one sitting then costs
+      // one honest batch instead of eleven mails in eleven minutes.
+      holdWelcome: raw?.notify?.holdWelcome === undefined
+        ? DEFAULT_SETTINGS.notify.holdWelcome
+        : !!raw.notify.holdWelcome,
     },
     company: sanitizeCompany(raw?.company),
   };
@@ -2502,20 +2509,31 @@ app.post('/api/users', async (c) => {
   // it (rather than firing and forgetting) means the answer carries the truth -
   // sent, failed with the provider's reason, or off because mail is off.
   const settings = await getSettings(c.env.DB);
-  const welcome = body.mail === false
+  // Held: the account exists, nobody is mailed, and the person is written down
+  // as still waiting so one send from Users afterwards reaches exactly them.
+  const held = body.mail !== false && settings.notify.holdWelcome === true;
+  const welcome = body.mail === false || held
     ? null
     : await sendWelcome(c.env, settings, user, {
         password: String(body.password),
         origin: mailOrigin(c.env, c),
         addedBy: me.name || me.email || '',
       });
-  if (welcome) {
+  // A welcome that went out is not owed; one that was held, or that the provider
+  // refused, still is.
+  const owesWelcome = body.mail !== false && (!welcome || welcome.status !== 'sent');
+  if (owesWelcome) await setWelcomePending(c.env.DB, user.sub, true);
+  if (held) {
+    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', user.sub, 'welcome',
+      `Welcome mail to ${email} held with the rest of the batch`);
+  } else if (welcome) {
     await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', user.sub, 'welcome',
       welcome.status === 'sent'
         ? `Welcome mail sent to ${email} (${welcome.mode === 'password' ? 'with the password' : 'with a set-password code'})`
         : `Welcome mail to ${email} not sent: ${welcome.error || welcome.status}`);
   }
-  return c.json({ ok: true, user, welcome, ...await receipt(c) });
+  const userOut = owesWelcome ? { ...user, welcome_pending: 1 } : user;
+  return c.json({ ok: true, user: userOut, welcome, held, ...await receipt(c) });
 });
 
 app.patch('/api/users/:sub', async (c) => {
@@ -5022,6 +5040,7 @@ app.post('/api/users/:sub/welcome', async (c) => {
     addedBy: me.name || me.email || '',
     resend: true,
   });
+  await setWelcomePending(c.env.DB, target.sub, r.status !== 'sent');
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', target.sub, 'welcome',
     r.status === 'sent'
       ? `Welcome mail re-sent to ${target.email}`
@@ -5057,9 +5076,14 @@ app.post('/api/mail/welcome', async (c) => {
   }
   const body = await jsonBody(c).catch(() => ({} as any));
   const only = Array.isArray(body?.subs) ? new Set(body.subs.map((v: any) => String(v))) : null;
-  const everyone = (await listUsers(db))
+  // `pending` is the honest batch: only the people who have not been told yet,
+  // so pressing it twice does not mail the same person twice.
+  const pendingOnly = body?.pending === true;
+  const roster = await listUsers(db);
+  const everyone = roster
     .filter((u) => u.email && u.active)
-    .filter((u) => !only || only.has(u.sub));
+    .filter((u) => !only || only.has(u.sub))
+    .filter((u) => !pendingOnly || !!u.welcome_pending);
   const origin = mailOrigin(c.env, c);
   const out: { to: string; name: string; status: string; error: string | null }[] = [];
   let sent = 0;
@@ -5070,15 +5094,17 @@ app.post('/api/mail/welcome', async (c) => {
       addedBy: me.name || me.email || '',
       resend: true,
     });
-    if (r.status === 'sent') sent += 1; else failed += 1;
+    if (r.status === 'sent') { sent += 1; await setWelcomePending(db, u.sub, false); } else { failed += 1; }
     out.push({ to: u.email, name: u.name || '', status: r.status, error: r.error });
   }
-  const skipped = (await listUsers(db)).filter((u) => !u.email || !u.active).length;
+  const skipped = roster.filter((u) => !u.email || !u.active).length;
+  const waiting = pendingOnly ? Math.max(0, everyone.length - sent) : 0;
   await logEvent(db, { sub: me.sub, name: me.name }, 'notify', null, 'welcome-all',
     `Welcome mail to the team: ${sent} sent, ${failed} failed, ${skipped} skipped (no address or switched off)`);
   return c.json({
     ok: failed === 0,
     sent, failed, skipped,
+    pending: waiting,
     total: everyone.length,
     // No codes and no passwords in this answer - it lands on an admin's screen,
     // and a credential that leaves one inbox belongs to nobody.

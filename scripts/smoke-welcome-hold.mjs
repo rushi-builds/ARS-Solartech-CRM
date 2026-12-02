@@ -1,0 +1,236 @@
+/**
+ * Held welcomes: add the team now, tell them once.
+ *
+ * The shop adds people one at a time, and a welcome per person meant the mail
+ * arrived while they were still typing the next account - and eleven people in
+ * an afternoon meant eleven separate mails. So the mail can be held:
+ *
+ *   · while it is held, creating an account sends nothing and marks that person
+ *     as still waiting (`users.welcome_pending`);
+ *   · one send from Users afterwards reaches exactly the people who are still
+ *     waiting - not the team a second time, and not the people who were added
+ *     and welcomed long ago;
+ *   · a send that fails leaves the person waiting, so nothing is quietly lost.
+ *
+ * What this file proves: the column exists in the repair list, the creation route
+ * reads the hold switch, the batch route filters on the flag and clears it only
+ * on a send that worked, and the two screens behave - the strip on Users with a
+ * count and a button, and the switch in Settings that saves.
+ */
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+
+const html = readFileSync('public/index.html', 'utf8');
+const appJs = readFileSync('public/app.js', 'utf8');
+const worker = readFileSync('src/worker.ts', 'utf8');
+const db = readFileSync('src/db.ts', 'utf8');
+const schema = readFileSync('src/schema.ts', 'utf8');
+const plan = readFileSync('src/plan.ts', 'utf8');
+
+const fails = [];
+let n = 0;
+const ok = (cond, label, extra = '') => {
+  n += 1;
+  console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${label}${extra ? '  ' + extra : ''}`);
+  if (!cond) fails.push(label);
+};
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+console.log('the server keeps a list of who is still waiting');
+{
+  ok(/ALTER TABLE users ADD COLUMN welcome_pending INTEGER NOT NULL DEFAULT 0/.test(schema),
+    'the column is in the repair list, so a live database gets it');
+  ok(/welcome_pending/.test(db.split('const USER_COLS')[1].split(';')[0]),
+    'it travels with every user row the client reads');
+  ok(/export async function setWelcomePending/.test(db), 'and there is one way to write it');
+  ok(/holdWelcome: false/.test(plan), 'the hold starts off: one new joiner is the common case');
+  ok(/holdWelcome/.test(worker), 'the worker reads the switch back');
+}
+
+console.log('\ncreating an account while held mails nobody, and says it is owed');
+{
+  const route = worker.slice(worker.indexOf("app.post('/api/users'"), worker.indexOf("app.patch('/api/users/:sub'"));
+  ok(/settings\.notify\.holdWelcome === true/.test(route), 'the creation route asks the hold switch');
+  ok(/const held = body\.mail !== false && settings\.notify\.holdWelcome === true/.test(route),
+    'and a held account is a deliberate state, not a failed send');
+  ok(/if \(owesWelcome\) await setWelcomePending\(c\.env\.DB, user\.sub, true\)/.test(route),
+    'the person is written down as still waiting');
+  ok(/held, \.\.\.await receipt\(c\)/.test(route), 'and the answer tells the screen it was held');
+  ok(!/if \(held\) await sendWelcome/.test(route), 'nothing is sent while it is held');
+}
+
+console.log('\nthe batch reaches the people who are waiting, and nobody else');
+{
+  const route = worker.slice(worker.indexOf("app.post('/api/mail/welcome'"), worker.indexOf("app.post('/api/notifications/retry'"));
+  ok(/const pendingOnly = body\?\.pending === true/.test(route), 'the batch can be asked for the waiting ones only');
+  ok(/\.filter\(\(u\) => !pendingOnly \|\| !!u\.welcome_pending\)/.test(route), 'and filters on the flag');
+  ok(/if \(r\.status === 'sent'\) \{ sent \+= 1; await setWelcomePending\(db, u\.sub, false\); \}/.test(route),
+    'a send that worked clears the flag');
+  ok(/else \{ failed \+= 1; \}/.test(route), 'a send that failed leaves the person waiting');
+  ok(/pending: waiting/.test(route), 'and the answer carries how many are still owed');
+  ok(/out\.push\(\{ to: u\.email, name: u\.name \|\| '', status: r\.status, error: r\.error \}\)/.test(route),
+    'and the answer names people, never a code or a password');
+  const one = worker.slice(worker.indexOf("app.post('/api/users/:sub/welcome'"), worker.indexOf("app.post('/api/mail/welcome'"));
+  ok(/setWelcomePending\(c\.env\.DB, target\.sub, r\.status !== 'sent'\)/.test(one),
+    'sending one person a welcome settles their flag too');
+}
+
+const users = [
+  { sub: 'u1', name: 'Amol Sonar', role: 'owner', dept: 'Management', email: 'amol@ars.test', active: 1 },
+  { sub: 'u2', name: 'Ravi Kumar', role: 'editor', dept: 'Sales', email: 'ravi@ars.test', active: 1 },
+  { sub: 'u3', name: 'Ketan Patil', role: 'manager', dept: 'Sales', email: 'ketan@ars.test', active: 1, welcome_pending: 1 },
+  { sub: 'u4', name: 'Priya Nair', role: 'editor', dept: 'Design', email: 'priya@ars.test', active: 1, welcome_pending: 1 },
+  { sub: 'u5', name: 'Sana Shaikh', role: 'viewer', dept: 'Production', email: '', active: 1, welcome_pending: 1 },
+];
+
+const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously', pretendToBeVisual: true });
+const { window } = dom;
+const d = window.document;
+window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+window.open = () => ({});
+window.confirm = () => true;
+
+const calls = [];
+const state = {
+  settings: {
+    dur: { des: 5, apr: 3, pro: 10, qc: 2, dsp: 2 }, cap: 12, tight: 3, off: [0], holidays: [],
+    access: { owner: [], admin: [], manager: [], editor: [], viewer: [] },
+    notify: {
+      email: true, digest: true, urgent: true, digestAt: '09:00', tz: 'Asia/Kolkata', fromEmail: 'alerts@ars.test',
+      welcomePassword: true, welcomeCc: 'info@ars.test', holdWelcome: false,
+    },
+  },
+};
+const base = {
+  today: '2026-11-27', orders: [], stages: [], dispatches: [], notifications: [], alerts: [],
+  accessRequests: [], deptPeople: [], roster: [],
+  meta: { channels: { email: true }, depts: ['Management', 'Sales', 'Design', 'Production'] },
+  dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [] },
+  workload: { rows: [], unassigned: 0 },
+};
+window.fetch = async (path, opts = {}) => {
+  const url = String(path);
+  const method = (opts.method || 'GET').toUpperCase();
+  const body = opts.body ? JSON.parse(opts.body) : null;
+  calls.push({ url, method, body });
+  if (url.includes('/api/bootstrap')) {
+    return { ok: true, status: 200, json: async () => ({ ...base, users, me: users[0], settings: state.settings, capabilities: { users: true, settings: true } }) };
+  }
+  if (url.includes('/api/delta')) return { ok: true, status: 200, json: async () => ({ revision: '9', seq: 9, changes: {} }) };
+  if (url.includes('/api/mail/welcome')) {
+    return {
+      ok: true, status: 200,
+      json: async () => ({
+        ok: true, sent: 2, failed: 0, skipped: 0, pending: 0, total: 2,
+        people: [{ to: 'ketan@ars.test', status: 'sent' }, { to: 'priya@ars.test', status: 'sent' }],
+      }),
+    };
+  }
+  if (method === 'PUT' && url.includes('/api/settings')) {
+    state.settings = { ...state.settings, notify: body.notify };
+    return { ok: true, status: 200, json: async () => ({ revision: '10', seq: 10, changes: { settings: true }, settings: state.settings }) };
+  }
+  return { ok: true, status: 200, json: async () => ({ ok: true }) };
+};
+
+const script = d.createElement('script');
+script.textContent = appJs;
+d.body.appendChild(script);
+await wait(400);
+
+const go = async (hash) => {
+  window.location.hash = hash;
+  window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+  await wait(400);
+};
+
+console.log('\nUsers says who is still waiting, with the button next to it');
+{
+  await go('#/users');
+  await wait(700);
+  const strip = d.querySelector('.welcome-owed');
+  ok(!!strip, 'the strip is on the page');
+  ok(/2 people have not been told yet/.test(strip.textContent.replace(/\s+/g, ' ')), 'it counts the waiting people',
+    (strip.textContent.replace(/\s+/g, ' ').match(/\d+ people[^.]*/) || [''])[0]);
+  ok(/Ketan Patil/.test(strip.textContent) && /Priya Nair/.test(strip.textContent), 'and names them');
+  ok(!/Sana Shaikh/.test(strip.textContent), 'a person with no address is not counted as waiting for a mail');
+  const btn = strip.querySelector('[data-act="welcome-pending"]');
+  ok(!!btn && /Send them all now/.test(btn.textContent), 'the button says what it does', btn ? btn.textContent : '');
+
+  btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(500);
+  const call = calls.filter((c) => c.url.includes('/api/mail/welcome')).pop();
+  ok(!!call, 'clicking it sends the batch');
+  ok(call.body && call.body.pending === true, 'asking for the waiting ones only, not the whole team',
+    JSON.stringify(call.body));
+  ok(!d.querySelector('.welcome-owed'), 'and the strip is gone once everybody has been told');
+}
+
+console.log('\nSettings is where the hold is switched, and it saves');
+{
+  await go('#/settings');
+  await wait(500);
+  const box = d.querySelector('[data-notify="holdWelcome"]');
+  ok(!!box, 'the switch is in the welcome card');
+  ok(box && !box.checked, 'off by default, because one new joiner is the usual case');
+  const card = box ? box.closest('.mail-feature') : null;
+  ok(!!card && /Hold the welcome for now/.test(card.textContent), 'and it says what holding means');
+  ok(!!card && /only the people who have not been told yet/.test(card.textContent.replace(/\s+/g, ' ')),
+    'and promises that nobody is mailed twice');
+
+  box.checked = true;
+  box.dispatchEvent(new window.Event('change', { bubbles: true }));
+  const save = d.querySelector('[data-act="mail-save"]');
+  ok(!!save, 'the card still has its own Save');
+  save.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(400);
+  const put = calls.filter((c) => c.method === 'PUT' && c.url.includes('/api/settings')).pop();
+  ok(!!put, 'saving writes the settings');
+  ok(put.body && put.body.notify && put.body.notify.holdWelcome === true,
+    'and the hold travels with it', JSON.stringify(put.body && put.body.notify && put.body.notify.holdWelcome));
+  ok(put.body && put.body.notify.welcomePassword === true && put.body.notify.welcomeCc === 'info@ars.test',
+    'without dropping the rest of the welcome settings');
+}
+
+console.log('\nadding somebody while the hold is on says so, instead of pretending it sent');
+{
+  await go('#/users');
+  await wait(700);
+  const add = d.querySelector('[data-act="add-user"]');
+  ok(!!add, 'the Add person button is where it was');
+  add.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(200);
+
+  // The server answers "held", which is what the screen has to repeat.
+  const answered = window.fetch;
+  window.fetch = async (path, opts = {}) => {
+    const url = String(path);
+    if (url.includes('/api/users') && (opts.method || '').toUpperCase() === 'POST') {
+      calls.push({ url, method: 'POST', body: opts.body ? JSON.parse(opts.body) : null });
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          ok: true, held: true, welcome: null,
+          user: { sub: 'u9', name: 'New Person', email: 'new@ars.test', role: 'viewer', dept: 'Design', active: 1, welcome_pending: 1 },
+        }),
+      };
+    }
+    return answered(path, opts);
+  };
+
+  const form = d.querySelector('#modalForm');
+  ok(!!form, 'the add form opened');
+  form.querySelector('[name="name"]').value = 'New Person';
+  form.querySelector('[name="email"]').value = 'new@ars.test';
+  form.querySelector('[name="password"]').value = 'Supplied#2026';
+  form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await wait(700);
+
+  const toasts = d.querySelector('#toasts').textContent.replace(/\s+/g, ' ');
+  ok(/New Person added/.test(toasts), 'the account is confirmed as created', toasts.slice(0, 90));
+  ok(/welcome mail held/.test(toasts), 'and the screen says the mail was held, not sent');
+  ok(/send it from Users when the team is complete/.test(toasts), 'with the one place to send it from');
+}
+
+console.log(`\n${fails.length ? `${fails.length} check(s) failed` : 'all checks passed'}`);
+process.exit(fails.length ? 1 : 0);

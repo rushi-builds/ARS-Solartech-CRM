@@ -51,6 +51,13 @@ export type User = {
   theme?: string | null;
   /** When the photo last changed. Null means there is no photo. */
   photo_at?: string | null;
+  /**
+   * One when this person has not been sent a welcome yet - because the mail was
+   * held while the accounts were being added, or because the send failed.
+   * Cleared the moment one goes out. A person who has already been welcomed is
+   * never mailed again by the bulk send.
+   */
+  welcome_pending?: number;
   /** Free text job title, e.g. "Store Keeper". Shown on the profile card. */
   job_title?: string | null;
   /** Instagram, LinkedIn and Teams, as typed - a handle or a full URL both work. */
@@ -70,7 +77,7 @@ export type User = {
 // `created_at`, `first_login_at` and `last_login_at` travel with the row so the
 // profile card has its dates without a second request; they are three short
 // strings per person, not three photographs.
-const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, photo_at, theme, job_title, instagram, linkedin, teams, custom_label, custom_url, created_at, first_login_at, last_login_at';
+const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, photo_at, theme, job_title, instagram, linkedin, teams, custom_label, custom_url, created_at, first_login_at, last_login_at, welcome_pending';
 
 // Department -> what they are allowed to touch.
 const DEPT_ACTIONS: Record<string, string[]> = {
@@ -296,6 +303,14 @@ export async function listUsers(db: D1Database): Promise<User[]> {
 
 export async function getUser(db: D1Database, sub: string): Promise<User | null> {
   return await db.prepare(`SELECT ${USER_COLS} FROM users WHERE sub = ?`).bind(sub).first<User>();
+}
+
+/** Whether somebody is still owed a welcome, and the moment one is sent. */
+export async function setWelcomePending(db: D1Database, sub: string, pending: boolean): Promise<void> {
+  await db
+    .prepare('UPDATE users SET welcome_pending = ?, updated_at = ? WHERE sub = ?')
+    .bind(pending ? 1 : 0, nowISO(), sub)
+    .run();
 }
 
 /** Every super admin of one department, used for escalation alerts. */
