@@ -156,9 +156,20 @@ export function screenLink(origin: string, path: string, label: string): MailLin
  */
 export function mailButton(link: MailLink | null): string {
   if (!link) return '';
-  return `<tr><td style="padding:16px 22px 4px">
-      <a href="${esc(link.url)}" style="display:inline-block;background:#111827;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:11px 18px;border-radius:8px">${esc(link.label)}</a>
-      <div style="margin-top:9px;font-size:11.5px;line-height:1.5;color:#9aa1ab;word-break:break-all">${esc(link.text)}</div>
+  // The gold of the app, not a grey box: this is the one thing in the mail a
+  // person is meant to press, and a dark button next to dark text reads as a
+  // footer. The address is not printed underneath any more - a raw URL is
+  // noise, and a button already says "press me" - but there is still a plain
+  // link for anyone whose client blocks buttons, in words rather than in a URL.
+  return `<tr><td style="padding:20px 22px 6px">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+        <td align="center" bgcolor="#f2a51a" style="border-radius:11px;background-image:linear-gradient(135deg,#ffd479 0%,#f5a524 52%,#e08d0c 100%);box-shadow:0 2px 6px rgba(224,141,12,.28)">
+          <a href="${esc(link.url)}" style="display:inline-block;padding:13px 28px;font-size:14px;font-weight:700;letter-spacing:.01em;color:#231a06;text-decoration:none;border-radius:11px">${esc(link.label)}</a>
+        </td>
+      </tr></table>
+      <div style="margin-top:11px;font-size:11.5px;line-height:1.5;color:#9aa1ab">
+        Button not opening? <a href="${esc(link.url)}" style="color:#0e7a52;text-decoration:underline;font-weight:600">Click here to open it</a>.
+      </div>
     </td></tr>`;
 }
 
@@ -899,7 +910,25 @@ export type WelcomeInput = {
   /** Who created the account, in words. */
   addedBy?: string;
   firm?: string;
+  /** The subject as the office typed it, with {{placeholders}}. */
+  subject?: string | null;
+  /** The words as the office typed them, with {{placeholders}}. */
+  message?: string | null;
 };
+
+/**
+ * Fill a typed template in for one person.
+ *
+ * Values are escaped where they land in HTML, and a value that does not exist
+ * here is replaced with words rather than left as a placeholder: "Password:
+ * {{password}}" must never reach an inbox with the braces still in it.
+ */
+function fillTemplate(text: string, values: Record<string, string>): string {
+  return String(text || '').replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, (_all, key: string) => {
+    const value = values[String(key).toLowerCase()];
+    return value === undefined ? '' : value;
+  });
+}
 
 export type WelcomePayload = {
   to: string;
@@ -908,6 +937,19 @@ export type WelcomePayload = {
   text: string;
   cc: string[];
 };
+
+/* What the mail says when the office has not written its own words. */
+const DEFAULT_WORDS = `Hello {{name}},
+
+Welcome aboard. Your account in the {{firm}} CRM is ready.
+
+What is in it
+- Orders: every order with its stage, its planned dates and the person holding it.
+- Your work: the steps that are yours today, each with a countdown.
+- Documents: the invoice, the lorry kit and the QC sheet, ready to print.
+- One mail a day: a short morning briefing with only your work.
+
+Sign in with the details below, and save them somewhere safe.`;
 
 export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
   const firm = String(input.firm || 'ARS Solartech').trim() || 'ARS Solartech';
@@ -927,20 +969,59 @@ export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
   const cc = (input.cc || []).filter(Boolean);
   const addedBy = String(input.addedBy || '').trim();
 
-  const subject = `Welcome to ${firm} CRM - your account is ready`;
+  const values: Record<string, string> = {
+    name: full || 'there',
+    first_name: first,
+    email: esc(input.email),
+    role: esc(role),
+    department: esc(dept || 'not set yet'),
+    workspace: esc(origin || 'ask the office'),
+    firm: brand,
+    added_by: esc(addedBy || 'The office'),
+    // A template that says "Password: {{password}}" must read as a sentence in
+    // both shapes: the typed password if this is the moment it exists, and the
+    // truth if it does not.
+    password: password ? esc(password) : 'set your own with the code below',
+    code: code ? esc(code) : '',
+    sign_in: esc(signIn),
+  };
+  const subject = fillTemplate(
+    String(input.subject || '').trim() || `Welcome to {{firm}} CRM - your account is ready`,
+    { ...values, name: full, first_name: first, email: String(input.email), firm },
+  ).replace(/\s+/g, ' ').trim() || `Welcome to ${firm} CRM - your account is ready`;
+
+  // The words. A typed template replaces the built-in paragraph; the facts, the
+  // credentials and the button stay, because those are the way in, not copy.
+  const typedMessage = String(input.message || '').trim();
+  const words = typedMessage
+    ? fillTemplate(esc(typedMessage), values)
+    : fillTemplate(esc(DEFAULT_WORDS), values);
+  const wordBlocks = words.split(/\n\s*\n/).map((block) => {
+    const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return '';
+    if (lines.every((l) => l.startsWith('- '))) {
+      return `<ul style="margin:10px 0 0;padding-left:18px">${lines
+        .map((l) => `<li style="margin:4px 0;font-size:13px;line-height:1.6;color:#374151">${l.slice(2)}</li>`)
+        .join('')}</ul>`;
+    }
+    // A block that mixes a heading line with bullets keeps the heading on its own.
+    const head = lines.filter((l) => !l.startsWith('- '));
+    const bullets = lines.filter((l) => l.startsWith('- '));
+    return `${head.length ? `<p style="margin:10px 0 0;font-size:13.5px;line-height:1.65;color:#374151">${head.join('<br>')}</p>` : ''}${
+      bullets.length ? `<ul style="margin:8px 0 0;padding-left:18px">${bullets
+        .map((l) => `<li style="margin:4px 0;font-size:13px;line-height:1.6;color:#374151">${l.slice(2)}</li>`)
+        .join('')}</ul>` : ''}`;
+  }).filter(Boolean).join('\n');
+  // If the template already shows the password or the code, the block below does
+  // not print it a second time - it keeps only the warning that this is the one
+  // copy, which is the part that must not be lost.
+  const repeatsCredential = /\{\{\s*(password|code)\s*\}\}/i.test(typedMessage);
   const link: MailLink | null = origin
     ? { label: 'Open the dashboard', url: signIn, text: signIn }
     : null;
 
-  const what = [
-    ['Orders', 'Every order with its stage, its planned dates and the person holding it.'],
-    ['Your work', "The steps that are yours today, each with a countdown, so nothing is chased by memory."],
-    ['Documents', 'The invoice, the lorry kit and the QC sheet - ready to print or save as PDF.'],
-    ['One mail a day', 'A short morning briefing with only your work and your department.'],
-  ];
-
   const credBlock = password
-    ? `<div style="margin:6px 0 0;padding:14px 16px;border:1px solid #d9e2ec;border-radius:9px;background:#f7f9fc">
+    ? `<div style="margin:14px 0 0;padding:14px 16px;border:1px solid #d9e2ec;border-radius:9px;background:#f7f9fc">
         <div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#6b7280;font-weight:700">Your credentials</div>
         <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin-top:9px">
           <tr><td style="font-size:13px;color:#6b7280;padding:3px 0;width:120px">Sign-in email</td><td style="font-size:13.5px;color:#111827;font-weight:600;padding:3px 0;word-break:break-all">${esc(input.email)}</td></tr>
@@ -950,7 +1031,7 @@ export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
           <b>Save these now - this mail is the only copy.</b> The CRM stores the password scrambled, so nobody, not even an Admin, can read it back for you later. Change it any time from your account menu.
         </p>
       </div>`
-    : `<div style="margin:6px 0 0;padding:14px 16px;border:1px solid #d9e2ec;border-radius:9px;background:#f7f9fc">
+    : `<div style="margin:14px 0 0;padding:14px 16px;border:1px solid #d9e2ec;border-radius:9px;background:#f7f9fc">
         <div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#6b7280;font-weight:700">Set your password</div>
         <p style="margin:8px 0 0;font-size:13px;line-height:1.6;color:#374151">
           Your sign-in email is <b>${esc(input.email)}</b>. Passwords are stored scrambled, so this mail cannot resend the one you had - set a new one with the code below.
@@ -961,10 +1042,22 @@ export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
         </p>
       </div>`;
 
+  // The typed words may already show the password or the code. When they do, the
+  // block below keeps only the warning - the part that must never be lost - and
+  // does not print the same value twice in one mail.
+  const credFinal = repeatsCredential
+    ? `<div style="margin:14px 0 0;padding:12px 14px;border:1px solid #e9e3d5;border-radius:9px;background:#fdf9ef">
+        <p style="margin:0;font-size:12px;line-height:1.6;color:#6b7280">${password
+          ? '<b>Save these now - this mail is the only copy.</b> The CRM stores the password scrambled, so nobody, not even an Admin, can read it back for you later. Change it any time from your account menu.'
+          : `Press <b>Forgot your password?</b> on the sign-in screen and use the code above. It works once, in the next ${minutes} minutes.`}</p>
+      </div>`
+    : credBlock;
+
+  // No workspace row: the address is what the button is for, and printing it a
+  // second time as text is the bare URL this mail just stopped showing.
   const facts = [
     ['Role', role],
     ['Department', dept || 'Not set yet - an Admin can add it'],
-    ['Workspace', origin || 'Ask the office for the address'],
   ];
 
   const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
@@ -973,20 +1066,12 @@ export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
       <span style="font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#111827;font-weight:800">${brand}</span>
       <span style="font-size:12px;color:#9aa1ab"> &nbsp;·&nbsp; Order to Dispatch</span>
     </td></tr>
-    <tr><td style="padding:22px 22px 4px">
-      <h1 style="margin:0 0 8px;font-size:20px;line-height:1.3;color:#111827">Welcome, ${esc(first)}</h1>
-      <p style="margin:0;font-size:13.5px;line-height:1.65;color:#374151">
+    <tr><td style="padding:22px 22px 0">
+      <h1 style="margin:0 0 6px;font-size:21px;line-height:1.3;letter-spacing:-0.01em;color:#111827">Welcome, ${esc(first)}</h1>
+      <p style="margin:0;font-size:12.5px;line-height:1.6;color:#9aa1ab">
         ${addedBy ? `${esc(addedBy)} created your account` : 'Your account is ready'} in the ${brand} CRM today.
-        From now on an order is not a folder of files on somebody's laptop - it is one record that moves: Sales handover, Design, Drawing approval, Material, Production, QC and Dispatch.
       </p>
-    </td></tr>
-    <tr><td style="padding:14px 22px 0">
-      <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:#fbfcfd;border:1px solid #eef0f3;border-radius:9px">
-        ${what.map(([head, line]) => `<tr><td style="padding:9px 13px;border-bottom:1px solid #f1f3f6">
-          <div style="font-size:12.5px;font-weight:700;color:#111827">${esc(head)}</div>
-          <div style="font-size:12px;line-height:1.55;color:#6b7280;margin-top:1px">${esc(line)}</div>
-        </td></tr>`).join('')}
-      </table>
+      ${wordBlocks}
     </td></tr>
     <tr><td style="padding:16px 22px 0">
       <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
@@ -995,7 +1080,7 @@ export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
           <td style="padding:3px 0;font-size:13px;color:#111827;font-weight:600">${esc(v)}</td>
         </tr>`).join('')}
       </table>
-      ${credBlock}
+      ${credFinal}
     </td></tr>
     ${mailButton(link)}
     <tr><td style="padding:12px 22px 8px">
@@ -1007,18 +1092,20 @@ export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
   </table>
   </body></html>`;
 
+  const plainWords = fillTemplate(String(typedMessage || DEFAULT_WORDS)
+    .replace(/\{\{\s*password\s*\}\}/gi, password || 'set your own with the code below')
+    .replace(/\{\{\s*code\s*\}\}/gi, code || ''),
+  { ...values, name: full, first_name: first, email: String(input.email), role, department: dept || 'not set yet', workspace: origin || 'ask the office', firm, added_by: addedBy || 'The office', password: password || 'set your own with the code below', code: code || '' })
+    .replace(/\{\{[^}]*\}\}/g, '')
+    .trim();
   const text = [
-    `Welcome, ${first}`,
-    '',
-    `${addedBy ? addedBy + ' created your account' : 'Your account is ready'} in the ${firm} CRM.`,
-    'One record per order, moving through Sales handover, Design, Drawing approval, Material, Production, QC and Dispatch.',
-    '',
-    'WHAT IS IN IT',
-    ...what.map(([head, line]) => `  ${head}: ${line}`),
+    plainWords || `Welcome, ${first}`,
     '',
     'YOUR ACCOUNT',
     `  Email:      ${input.email}`,
-    password ? `  Password:   ${password}` : '  Password:   set a new one with the code below',
+    // The same rule as the HTML: a value the words already print is not printed
+    // a second time two lines later.
+    ...(repeatsCredential ? [] : [password ? `  Password:   ${password}` : '  Password:   set a new one with the code below']),
     `  Role:       ${role}`,
     `  Department: ${dept || 'not set yet'}`,
     `  Workspace:  ${origin || 'ask the office'}`,

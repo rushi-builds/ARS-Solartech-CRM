@@ -5648,6 +5648,35 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
             </div>
             <span class="pill-time${nfy.holdWelcome ? ' is-off' : ''}">${nfy.holdWelcome ? 'Held' : 'Sent at once'}</span>
           </label>
+          <div class="welcome-copy" style="margin-top:14px">
+            <label class="mail-feature" style="display:block">
+              <div class="feature-main" style="width:100%">
+                <b>The words of the welcome mail</b>
+                <p>Whatever you type here is what a new person reads. The placeholders are filled in per person - the ID and the password are printed by the mail itself, so nobody has to copy them by hand.</p>
+              </div>
+            </label>
+            <label class="field" style="margin-top:8px">
+              <span>Subject</span>
+              <input data-notify="welcomeSubject" maxlength="140" value="${esc(nfy.welcomeSubject || '')}"
+                     placeholder="Welcome to {{firm}} CRM - your account is ready" ${dis} />
+            </label>
+            <label class="field" style="margin-top:8px">
+              <span>Message</span>
+              <textarea data-notify="welcomeMessage" rows="10" maxlength="2000" ${dis}
+                        placeholder="Hello {{name}}, ...">${esc(nfy.welcomeMessage || '')}</textarea>
+            </label>
+            <div class="welcome-tokens">
+              ${['{{name}}', '{{first_name}}', '{{email}}', '{{password}}', '{{code}}', '{{role}}', '{{department}}', '{{workspace}}', '{{firm}}', '{{added_by}}']
+                .map((t) => `<code>${esc(t)}</code>`).join('')}
+            </div>
+            <p class="hint" style="margin:8px 0 0">
+              A line starting with <b>-</b> becomes a bullet. If your words already show the password or the code, the block below them keeps only the warning and does not print it twice.
+            </p>
+            <div class="inline" style="gap:8px;margin-top:10px">
+              <button type="button" class="btn ghost small" data-act="welcome-preview">Preview this mail</button>
+              <button type="button" class="link-btn" data-act="welcome-reset">Reset to the default words</button>
+            </div>
+          </div>
           <div class="inline" style="gap:8px;margin-top:12px;align-items:flex-end">
             <label style="flex:1;min-width:200px">
               <span class="hint" style="display:block;margin-bottom:4px">Copy every welcome to</span>
@@ -6016,6 +6045,23 @@ function accessCardHtml(canEdit, canPower) {
  * "absent" must never mean "off": that is how a card that edits one thing wipes
  * another.
  */
+/* The words the app ships with, so Reset can put them back without a developer.
+   Kept in step with DEFAULT_SETTINGS.notify.welcomeMessage in src/plan.ts - the
+   server falls back to its own copy if this one ever drifts. */
+const DEFAULT_WELCOME_MESSAGE = [
+  'Hello {{name}},',
+  '',
+  'Welcome aboard. Your account in the {{firm}} CRM is ready, and from today every order you touch is one record that moves instead of a folder of files on somebody\'s laptop.',
+  '',
+  'What is in it',
+  '- Orders: every order with its stage, its planned dates and the person holding it.',
+  '- Your work: the steps that are yours today, each with a countdown.',
+  '- Documents: the invoice, the lorry kit and the QC sheet, ready to print.',
+  '- One mail a day: a short morning briefing with only your work.',
+  '',
+  'Sign in with the details below, and save them somewhere safe.',
+].join('\n');
+
 function mailNotifyFromDom() {
   const stored = (S.d && S.d.settings && S.d.settings.notify) || {};
   const val = (k, fallback) => {
@@ -6050,6 +6096,8 @@ function mailNotifyFromDom() {
     // Absent means on, and the copy address is a field, not a constant.
     welcomePassword: chk('welcomePassword', true),
     holdWelcome: chk('holdWelcome', false),
+    welcomeSubject: val('welcomeSubject', stored.welcomeSubject || ''),
+    welcomeMessage: val('welcomeMessage', stored.welcomeMessage || ''),
     welcomeCc: val('welcomeCc', stored.welcomeCc || 'info@arssolartech.co.in'),
     digestAt: val('digestAt', stored.digestAt || '09:00') || '09:00',
     mailLimit: chosen === 'custom'
@@ -13666,6 +13714,42 @@ const ACTIONS = {
       const again = document.querySelector('[data-act="welcome-all"]');
       if (again) { again.disabled = false; again.textContent = 'Send a welcome to everyone'; }
     }
+  },
+
+  // See the mail before anybody receives it: the words as typed, a sample person,
+  // and the real button. No code is minted and nothing is logged.
+  'welcome-preview': async () => {
+    // Save first, so what is previewed is what a person would actually get.
+    const notify = mailNotifyFromDom();
+    try {
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
+      apply(res);
+    } catch (e) {
+      toast(e.message || 'Could not save the words first', 'err');
+      return;
+    }
+    try {
+      const r = await api('/api/mail/welcome/preview');
+      modal({
+        title: 'Welcome mail preview',
+        sub: 'A sample person, and the words exactly as they will go out',
+        body: `<p class="sub-line" style="margin-bottom:10px">Subject: <b>${esc(r.subject || '')}</b></p>
+               <iframe title="Welcome mail preview" style="width:100%;height:64vh;border:1px solid var(--line-2);border-radius:10px;background:#fff" sandbox srcdoc="${esc(r.html)}"></iframe>`,
+        actions: [{ label: 'Close', act: 'modal-close' }],
+      });
+    } catch (e) {
+      toast(e.message || 'Preview failed', 'err');
+    }
+  },
+
+  // The default words are the ones the app ships with, so a template that went
+  // wrong can be put back without a developer.
+  'welcome-reset': () => {
+    const box = document.querySelector('[data-notify="welcomeMessage"]');
+    if (!box) return;
+    if (!confirm('Replace the words with the default welcome?')) return;
+    box.value = DEFAULT_WELCOME_MESSAGE;
+    toast('Default words back - press Save to keep them', 'ok');
   },
 
   // The batch: only the people who are still waiting. Pressing it again after

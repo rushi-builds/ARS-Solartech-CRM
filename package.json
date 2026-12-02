@@ -74,6 +74,7 @@
     "smoke:coherence": "node scripts/smoke-coherence.mjs",
     "smoke:count-up": "node scripts/smoke-count-up.mjs",
     "smoke:welcome-hold": "node scripts/smoke-welcome-hold.mjs",
+    "smoke:welcome-editor": "node scripts/smoke-welcome-editor.mjs",
     "smoke:backup": "node scripts/smoke-backup.mjs",
     "smoke:viewer-writes": "node scripts/smoke-viewer-writes.mjs",
     "smoke:statement": "node scripts/smoke-statement.mjs",

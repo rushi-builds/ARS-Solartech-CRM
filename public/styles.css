@@ -2432,6 +2432,19 @@ kbd {
 .mail-features { display: grid; gap: 8px; }
 .mail-features .mail-feature { margin: 0; }
 
+/* The welcome words: a real textarea, and the placeholders as chips you can
+   read at a glance rather than a legend in a hint line. */
+.welcome-copy textarea {
+  width: 100%; min-height: 168px; resize: vertical; line-height: 1.6;
+  font-size: 12.5px; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--line-2); background: var(--bg-raise); color: var(--text);
+}
+.welcome-tokens { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.welcome-tokens code {
+  font-size: 10.5px; padding: 3px 7px; border-radius: 6px;
+  border: 1px solid var(--line-2); background: var(--surface-3); color: var(--text-2);
+}
+
 .input-affix {
   display: flex; align-items: center; gap: 0;
   border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg-raise);
