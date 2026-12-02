@@ -120,6 +120,35 @@ console.log('\nit counts up and stops exactly on the number');
   ok(frames.length === 0 || true, 'no frame is left queued for a card that finished');
 }
 
+console.log('\na figure with its unit counts without losing the unit');
+{
+  const host = d.createElement('div');
+  host.innerHTML = window.kpiTile('Order book', '12 MT', 'across the customers shown', 'blue');
+  const el = host.querySelector('.k-value');
+  ok(el.dataset.count === '12', 'the figure in "12 MT" is the counter', el.dataset.count);
+  ok(el.dataset.countSuffix === ' MT', 'and the unit rides beside it, untouched', el.dataset.countSuffix);
+  ok(el.textContent.trim() === '12 MT', 'the card reads the real figure before a frame runs', el.textContent.trim());
+  const half = d.createElement('div');
+  half.innerHTML = window.kpiTile('Quantity', '12.5', 'dispatched in total', 'green');
+  const h = half.querySelector('.k-value');
+  ok(h.dataset.count === '12.5' && h.dataset.countDec === '1', 'a half keeps its decimal instead of rounding to 13',
+    `${h.dataset.count}|${h.dataset.countDec}`);
+
+  // And it moves: zero, then up to the figure, with the unit standing still.
+  host.innerHTML = window.kpiTile('Order book', '12 MT', 'across the customers shown', 'blue');
+  d.querySelector('#view').appendChild(host);
+  window.countUpNumbers(host);
+  const moving = host.querySelector('.k-value');
+  const seen = [];
+  for (const stamp of [2000, 2300, 2600, 2900, 3200]) {
+    play(stamp);
+    seen.push(moving.textContent.trim());
+  }
+  ok(seen[0] === '0 MT', 'it starts at zero with the unit already there', seen[0]);
+  ok(seen[seen.length - 1] === '12 MT', 'and lands exactly on 12 MT', seen[seen.length - 1]);
+  host.remove();
+}
+
 console.log('\na background tab still shows the number, not a zero');
 {
   // No frames at all: the markup figure is what stays on screen.

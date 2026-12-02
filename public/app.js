@@ -2625,16 +2625,22 @@ function countUpNumbers(root) {
 }
 
 function kpiTile(label, value, foot, tone, hint) {
-  // A real number is counted. A bare number that arrives as text ("576", "12.5")
-  // is the same figure and counts too - only a figure that already carries a unit
-  // or a percent ("3.4 MT", "97%", "12 d") is written as it is.
-  const numVal = Number(value);
-  const numeric = typeof value === 'number'
-    ? Number.isFinite(value)
-    : (typeof value === 'string' && value.trim() !== '' && Number.isFinite(numVal) && /^[0-9]*\.?[0-9]+$/.test(value.trim()));
+  // A figure counts even when it arrives with its unit beside it: "12 MT" rises
+  // as 12 with the unit standing still, and "12.5" keeps its half instead of
+  // rounding to 13. What is written straight through is a figure the app has
+  // already formatted with its unit attached - "97%", "3.4MT" - and a word like
+  // "Active": the counter goes on a number, never on somebody's label.
+  const raw = value === null || value === undefined ? '' : String(value).trim();
+  const big = raw.match(/^(-?\d+(?:\.\d+)?)\s+([A-Za-z%][A-Za-z%]*)$/);
+  const plain = raw.match(/^(-?\d+(?:\.\d+)?)$/);
+  const figure = big ? big[1] : (plain ? plain[1] : null);
+  const num = figure === null ? NaN : Number(figure);
+  const unit = big ? ` ${big[2]}` : '';
+  const dec = figure && figure.includes('.') ? figure.split('.')[1].length : 0;
+  const numeric = Number.isFinite(num);
   return `<div class="card kpi ${tone}">
     <div class="k-top"><span class="k-label">${esc(label)}</span><span class="k-dot"></span></div>
-    <div class="k-value"${numeric ? countAttrs(value, 0, label) : ''}>${numeric ? countLabel(value, 0) : esc(String(value))}</div>
+    <div class="k-value"${numeric ? countAttrs(num, dec, label, unit) : ''}>${numeric ? countLabel(num, dec, unit) : esc(raw)}</div>
     <div class="k-foot">${esc(foot)}</div>
     ${hint ? `<span class="k-tag">${esc(hint)}</span>` : ''}
   </div>`;
