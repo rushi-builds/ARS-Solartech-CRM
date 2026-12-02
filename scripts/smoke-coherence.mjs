@@ -411,6 +411,21 @@ try {
   console.log(log.slice(-1500));
 }
 
+/* ── the house hyphen ────────────────────────────────────────────
+   The long dashes are the tell of a machine-written line, and the shop asked
+   for the short one everywhere it reads. So nothing a person can see carries
+   one: the page, the styles, the mails and the Worker's own copy. */
+console.log('\nnothing a person reads carries a long dash');
+{
+  const files = ['public/app.js', 'public/index.html', 'public/styles.css', 'src/mail.ts', 'src/worker.ts', 'src/docs.ts', 'src/docpdf.ts'];
+  for (const f of files) {
+    let text = '';
+    try { text = readFileSync(f, 'utf8'); } catch { continue; }
+    const found = (text.match(/[\u2013\u2014\u2015]/g) || []).length;
+    ok(found === 0, `${f} uses the short hyphen`, found ? `${found} long dash(es)` : '');
+  }
+}
+
 console.log(`\n${n} checks, ${fails.length} failed`);
 if (fails.length) {
   for (const f of fails) console.log('  ✗ ' + f);
