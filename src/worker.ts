@@ -3594,7 +3594,17 @@ async function sendWelcome(
   env: Env,
   settings: Settings,
   user: { sub: string; email: string; name?: string | null; role: string; dept?: string | null },
-  opts: { password?: string | null; origin: string; addedBy?: string; resend?: boolean },
+  opts: {
+    password?: string | null; origin: string; addedBy?: string; resend?: boolean;
+    /**
+     * An admin who typed the password themselves, on purpose, for an account
+     * that already exists. A re-send never guesses a password, but this is not a
+     * guess: somebody wrote down the word they set and asked for it to be posted.
+     * It is still decided here, so a caller cannot make the mail lie about what
+     * it is carrying.
+     */
+    typedPassword?: boolean;
+  },
 ): Promise<{ status: 'sent' | 'failed' | 'off'; error: string | null; mode: 'password' | 'code'; code?: string }> {
   const db = env.DB;
   // Nothing is minted, and no code row is written, when there is no way to send:
@@ -3609,7 +3619,9 @@ async function sendWelcome(
     };
   }
   const typed = String(opts.password || '');
-  const withPassword = !!typed && !opts.resend && settings.notify.welcomePassword !== false;
+  const withPassword = !!typed
+    && settings.notify.welcomePassword !== false
+    && (!opts.resend || opts.typedPassword === true);
   let code: string | undefined;
   if (!withPassword) {
     code = await issueResetCode(db, user.sub);
@@ -5042,15 +5054,26 @@ app.post('/api/users/:sub/welcome', async (c) => {
   }
   const settings = await getSettings(c.env.DB);
   const me: User = c.get('user');
+  // The optional password is the one the admin set for this person and wants
+  // them to have in writing. It is posted, never printed back: the answer
+  // carries the status and the address, exactly like a code-shaped send.
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const typed = typeof body?.password === 'string' ? body.password.trim() : '';
+  if (typed) {
+    const problem = passwordProblem(typed);
+    if (problem) return c.json({ error: 'weak_password', message: problem }, 400);
+  }
   const r = await sendWelcome(c.env, settings, target, {
     origin: mailOrigin(c.env, c),
     addedBy: me.name || me.email || '',
     resend: true,
+    password: typed || null,
+    typedPassword: !!typed,
   });
   await setWelcomePending(c.env.DB, target.sub, r.status !== 'sent');
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', target.sub, 'welcome',
     r.status === 'sent'
-      ? `Welcome mail re-sent to ${target.email}`
+      ? `Welcome mail re-sent to ${target.email} (${r.mode === 'password' ? 'with the password the admin set' : 'with a set-password code'})`
       : `Welcome mail to ${target.email} not sent: ${r.error || r.status}`);
   // The code is for that person's inbox, never for the screen of whoever sent
   // it: a code on a colleague's screen is a password they do not own.
