@@ -6756,8 +6756,24 @@ app.get('/api/docs/:kind/:id/pdf', async (c) => {
   });
   if (!out) return c.json({ error: 'not_found', message: 'That document could not be built' }, 404);
   // `?download=1` is the same bytes with a save dialog instead of a tab: the
-  // sheet's Download button asks for it, the customer's link does not.
+  // sheet's Download button asks for it, the customer's link does not. A
+  // download is a person's "keep this", so the paper joins the archive under
+  // the Reports folder - one subfolder per kind - with the day it was printed.
   const save = new URL(c.req.url).searchParams.has('download');
+  if (save) {
+    const day = new Date().toISOString().slice(0, 10);
+    try {
+      const sent = await driveUpload(c.env, {
+        base64: base64Of(out.bytes),
+        fileName: `${day} - ${out.filename}`,
+        mimeType: 'application/pdf',
+        folder: `Reports/${kind}`,
+      });
+      if (!sent.ok) console.error('drive archive failed', sent.message || 'unknown');
+    } catch (e) {
+      console.error('drive archive threw', e);
+    }
+  }
   return new Response(out.bytes as unknown as BodyInit, {
     headers: {
       'content-type': 'application/pdf',
@@ -6801,6 +6817,20 @@ app.get('/api/statement/:customerId/pdf', async (c) => {
   });
   if (!out) return c.json({ error: 'not_found', message: 'That customer could not be found' }, 404);
   const save = new URL(c.req.url).searchParams.has('download');
+  if (save) {
+    const day = new Date().toISOString().slice(0, 10);
+    try {
+      const sent = await driveUpload(c.env, {
+        base64: base64Of(out.bytes),
+        fileName: `${day} - ${out.filename}`,
+        mimeType: 'application/pdf',
+        folder: 'Reports/statement',
+      });
+      if (!sent.ok) console.error('drive archive failed', sent.message || 'unknown');
+    } catch (e) {
+      console.error('drive archive threw', e);
+    }
+  }
   return new Response(out.bytes as unknown as BodyInit, {
     headers: {
       'content-type': 'application/pdf',
