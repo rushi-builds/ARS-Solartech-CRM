@@ -1448,7 +1448,10 @@ function previewPatch(order, patch) {
    bytes), or the whole snapshot when the change list cannot describe it. Either
    way the screen gets the truth without being blank for the length of a full
    load. Every mutation still goes to the server, and so does every refresh. */
-const CACHE_KEY = 'ars-snapshot-v2';
+// v3: the snapshot now carries `analytics`. A v2 cache painted first and was
+// then only repaired by deltas, which never add that key - so the analytics tab
+// fell back to its own request every reload until a full snapshot arrived.
+const CACHE_KEY = 'ars-snapshot-v3';
 // How old a cached snapshot may be and still be painted first. The delta repairs
 // it, so the age only matters as a sanity bound: a week-old cache in a tab left
 // open over a holiday is better replaced than reconciled.
@@ -5164,6 +5167,14 @@ function bars(rows, pick, opts = {}) {
 
 function viewAnalytics() {
   const A = S.analytics;
+  // The snapshot already carries these numbers, so this tab paints in the same
+  // frame as every other one instead of waiting on a request of its own. The
+  // separate call still runs, but behind the paint: it refreshes what is on
+  // screen and never holds it.
+  if (!A.data && S.d && S.d.analytics) {
+    A.data = S.d.analytics;
+    if (!A.loading) loadAnalytics();
+  }
   if (!A.data && !A.loading) {
     loadAnalytics();
     return `<div class="empty">Loading analytics…</div>`;

@@ -1483,6 +1483,10 @@ async function snapshot(c: any) {
     // Who may read it at all is still decided here, by the route that serves it.
     activity: [],
     dashboard: dash,
+    // The analytics tab draws from this, so opening it is a paint and not a
+    // second round trip. Same pure function the /api/analytics route serves, on
+    // the same enriched rows - the two can never disagree.
+    analytics: analytics(enriched, settings),
     accessRequests,
     workload: loads,
     escalations: escalationList,
