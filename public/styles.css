@@ -1073,7 +1073,6 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   margin: 0 auto 0 0; font-size: 11.5px; line-height: 1.35; color: var(--text-3);
 }
 .form-foot-note svg { width: 14px; height: 14px; flex: none; }
-.imp-modal .form-actions { flex-wrap: wrap; }
 .imp-modal .form-foot-note { flex: 1 1 160px; }
 @media (max-width: 520px) {
   .imp-modal .form-foot-note { flex-basis: 100%; }
@@ -3505,6 +3504,124 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 }
 .imp-more summary:hover { color: var(--text-2); }
 .imp-more .field { margin-top: 8px; }
+
+/* ── the import dialog, drawn by the shop ──────────────────────
+   One card, two hairlines and a lot of air: the round mark and the promise at
+   the top, the drop zone in the middle of a cream field, the template row, then
+   the note and the two buttons on the floor of the card. The card itself has no
+   padding, because the rules have to touch both of its edges.
+
+   Every measurement below is the drawing's, in the order the eye reads it: a
+   mark big enough to be the title's partner, type that steps down 21, 18, 13,
+   and gaps that keep the drop zone the tallest thing on the card. */
+.imp-modal {
+  padding: 0; width: min(720px, 100%); border-radius: 18px;
+  border: 1px solid var(--line); overflow-x: hidden;
+}
+.imp-modal .imp-head-row {
+  align-items: center; gap: 16px; padding: 20px 26px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.imp-modal .imp-head-ico {
+  width: 56px; height: 56px; border-radius: 50%; border: 0;
+  background: var(--accent-soft); color: var(--accent-text);
+}
+.imp-modal .imp-head-ico svg { width: 25px; height: 25px; stroke-width: 1.7; }
+.imp-modal .imp-head-row h3 {
+  font-size: 21px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.2;
+}
+.imp-modal .imp-head-row .modal-sub {
+  margin: 5px 0 0; font-size: 13.5px; line-height: 1.45; color: var(--text-2);
+}
+.imp-modal .modal-x { top: 16px; right: 16px; font-size: 22px; color: var(--text-3); }
+
+/* The cream field: dashed amber around it, the round button in the middle. */
+.imp-modal .imp-wizard { padding: 20px 26px 0; }
+.imp-modal .imp-pane { gap: 16px; }
+.imp-modal .imp-box.imp-upload {
+  padding: 38px 20px 32px; gap: 9px; border-radius: 14px;
+  border: 1.5px dashed var(--accent-line);
+  background: linear-gradient(180deg, var(--accent-soft), var(--panel) 72%);
+}
+.imp-modal .imp-box.imp-upload:hover,
+.imp-modal .imp-box.imp-upload.over {
+  border-color: var(--accent); background: linear-gradient(180deg, var(--accent-soft), var(--panel) 60%);
+}
+.imp-modal .imp-box.imp-upload .imp-ico {
+  width: 68px; height: 68px; margin-bottom: 8px; border: 0; border-radius: 50%;
+  background: linear-gradient(180deg, #f4ad42, #e08c12); color: #fff;
+  box-shadow: 0 12px 24px -14px rgba(224, 140, 18, 0.85);
+}
+.imp-modal .imp-box.imp-upload .imp-ico svg { width: 30px; height: 30px; stroke-width: 2; }
+.imp-modal .imp-box.imp-upload strong {
+  font-size: 18px; font-weight: 700; letter-spacing: -0.01em; color: var(--text);
+}
+.imp-modal .imp-box.imp-upload small { font-size: 13px; color: var(--text-2); }
+.imp-modal .imp-formats { margin-top: 12px; gap: 8px; }
+.imp-modal .imp-formats i {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.06em; padding: 5px 13px;
+  border-radius: 999px; color: var(--accent-text);
+  border: 1px solid var(--accent-line); background: var(--accent-soft);
+}
+
+/* The template row: a quiet card, the question in normal type, one bordered
+   button on the right - the only thing in the row that does anything. */
+.imp-modal .imp-template {
+  margin: 16px 26px 0; padding: 13px 16px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--surface-2);
+  font-size: 13.5px; color: var(--text);
+}
+.imp-modal .imp-template svg { width: 17px; height: 17px; color: var(--accent-text); }
+.imp-modal .imp-template .btn {
+  padding: 7px 15px; background: var(--panel); border: 1px solid var(--line-2);
+  color: var(--text); font-size: 12.5px; font-weight: 550; box-shadow: var(--shadow-sm);
+}
+.imp-modal .imp-template .btn:hover { background: var(--panel); border-color: var(--text-3); transform: none; }
+
+/* The floor: the note on the left, Cancel and the mint Import on the right. */
+.imp-modal .form-actions {
+  margin: 20px 0 0; padding: 16px 26px 18px; gap: 10px; flex-wrap: wrap;
+  border-top: 1px solid var(--line); align-items: center;
+}
+.imp-modal .form-foot-note {
+  display: flex; align-items: center; gap: 9px; margin: 0;
+  font-size: 12.5px; line-height: 1.45; color: var(--text-2);
+}
+.imp-modal .form-foot-note svg { width: 17px; height: 17px; color: var(--text-3); }
+.imp-modal .form-actions .btn { padding: 8px 18px; font-size: 13px; }
+.imp-modal .form-actions .btn.ghost {
+  background: var(--panel); border: 1px solid var(--line-2); color: var(--text); font-weight: 550;
+}
+.imp-modal .form-actions .btn.ghost:hover { background: var(--surface-2); border-color: var(--text-3); transform: none; }
+.imp-modal .form-actions .btn.accept {
+  background: var(--ok-soft); border: 1px solid var(--ok-line); color: var(--ok-ink); font-weight: 650;
+}
+.imp-modal .form-actions .btn.accept:hover { background: var(--ok-soft); filter: brightness(1.04); }
+
+/* The drawing is a paper-coloured card, so the light palette gets the drawing's
+   own cream and mint rather than the tokens' much quieter tints. */
+html[data-theme="light"] .imp-modal .imp-box.imp-upload {
+  border-color: rgba(199, 141, 32, 0.45);
+  background: linear-gradient(180deg, #fdf6e9, #fffdfa 78%);
+}
+html[data-theme="light"] .imp-modal .imp-formats i {
+  border-color: rgba(199, 141, 32, 0.32); background: rgba(240, 176, 76, 0.14);
+}
+html[data-theme="light"] .imp-modal .form-actions .btn.accept {
+  background: #c9f6da; border-color: #96e2b3; color: #0b6b43;
+}
+html[data-theme="light"] .imp-modal .form-actions .btn.accept:hover { background: #bdf0d1; }
+
+@media (max-width: 620px) {
+  .imp-modal .imp-head-row { padding: 16px 18px 14px; gap: 12px; }
+  .imp-modal .imp-head-ico { width: 46px; height: 46px; }
+  .imp-modal .imp-head-row h3 { font-size: 19px; }
+  .imp-modal .imp-wizard { padding: 16px 18px 0; }
+  .imp-modal .imp-box.imp-upload { padding: 30px 16px 26px; }
+  .imp-modal .imp-box.imp-upload strong { font-size: 16px; }
+  .imp-modal .imp-template { margin: 14px 18px 0; flex-wrap: wrap; }
+  .imp-modal .form-actions { padding: 14px 18px 16px; }
+}
 
 /* ── the three-step order import ────────────────────────────────
    One dialog, three honest states: the ring while the file is read, the sheet
