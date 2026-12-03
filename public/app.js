@@ -1256,8 +1256,9 @@ function canWriteBook() {
  * empty table.
  */
 function canSeeActivity() {
-  const me = (S.d && S.d.me) || null;
-  return !!me && me.active !== 0 && (me.role === 'owner' || me.role === 'admin');
+  // The activity trail is a screen like any other now: ticked in Access control,
+  // and the Worker answers the same question before it sends a single row.
+  return canPage('activity');
 }
 
 /**
@@ -1934,10 +1935,18 @@ function render() {
   // The hash is read before the snapshot arrives (the shell paints first), so a
   // hand-typed #/activity has to be turned away here as well, once we know who
   // is signed in.
-  if (S.view === 'activity' && !canSeeActivity()) {
-    S.view = 'dashboard';
-    if (location.hash && location.hash !== '#/dashboard') history.replaceState(null, '', '#/dashboard');
-    toast('The activity log is for the owner and admins', 'warn', 'Not for you');
+  if (!canPage(S.view)) {
+    // A hand-typed hash, or a tick the admin took away while this tab was open.
+    // Nothing behind it is drawn, and nothing is fetched for it.
+    const was = VIEWS[S.view] ? VIEWS[S.view].title : 'That screen';
+    const fallback = ['dashboard', 'orders', 'dispatch', 'reports', 'customers',
+      'capacity', 'analytics', 'users', 'settings', 'activity', 'sessions']
+      .find((v) => canPage(v));
+    if (fallback) {
+      S.view = fallback;
+      if (location.hash && location.hash !== `#/${fallback}`) history.replaceState(null, '', `#/${fallback}`);
+      toast(`${was} is not one of your pages`, 'warn', 'Not for you');
+    }
   }
   const me = S.d.me;
   const who = me.name || me.email || 'Signed in';
@@ -1967,14 +1976,15 @@ function render() {
     chip.setAttribute('aria-label', `Your account - ${who}`);
   }
   paintToday();
-  const canUsers = cap('users') || cap('settings');
-  $('#menuUsers').hidden = !canUsers;
+  // The account menu mirrors the sidebar: a link is drawn only if the screen
+  // behind it was ticked for this account.
+  $('#menuUsers').hidden = !canPage('users');
   // The two "Activity log" links live in index.html (the account menu and the
   // notifications footer), so they are hidden here rather than deleted - an id
   // on each would be two more ids to keep in step with the markup.
   const audit = canSeeActivity();
   $$('a[href="#/activity"]').forEach((a) => { a.hidden = !audit; });
-  $('#menuSettings').hidden = false;   // your account lives there for everybody
+  $('#menuSettings').hidden = !canPage('settings');   // your account lives there
   const menuAccess = $('#menuAccess');
   if (menuAccess) menuAccess.hidden = cap('users');
   renderNotifs();
@@ -2279,21 +2289,30 @@ function reqAsk(r) {
 }
 
 function renderNav() {
+  // Every link is a page tick in Access control (`canPage`), so the sidebar is
+  // exactly the list the admin handed this account - nothing is drawn that the
+  // screen behind it would refuse to open.
   const items = [
     { id: 'dashboard' }, { id: 'orders' }, { id: 'dispatch' }, { id: 'reports' }, { id: 'customers' },
     { id: 'capacity' }, { id: 'analytics' },
     { sep: 'Administration' },
-    { id: 'users', hide: !cap('users') && !cap('settings') },
+    { id: 'users' },
     // Settings now opens on your own account, so it is not an admin screen any
     // more: the workspace cards inside it are what the matrix gates.
     { id: 'settings' },
-    { id: 'activity', hide: !canSeeActivity() },
+    { id: 'activity' },
     { id: 'sessions' },
   ];
+  // A group heading over an empty group is a menu with nothing under it.
+  const sep = items.find((it) => it.sep);
+  const adminShown = items.some((it) => !it.sep && it.id !== 'dashboard'
+    && ['users', 'settings', 'activity', 'sessions'].includes(it.id) && canPage(it.id));
+  if (sep) sep.hide = !adminShown;
   $('#nav').innerHTML = items.map((it) => {
-    if (it.sep) return `<div class="nav-sep">${esc(it.sep)}</div>`;
+    if (it.sep) return `<div class="nav-sep" ${it.hide ? 'hidden' : ''}>${esc(it.sep)}</div>`;
     const v = VIEWS[it.id];
-    return `<a href="#/${it.id}" class="${S.view === it.id ? 'active' : ''}" ${it.hide ? 'hidden' : ''}>
+    const show = canPage(it.id);
+    return `<a href="#/${it.id}" class="${S.view === it.id ? 'active' : ''}" ${show ? '' : 'hidden'}>
       ${icon(v.icon)}<span class="lbl">${esc(v.title)}</span></a>`;
   }).join('');
 }
@@ -6088,6 +6107,48 @@ const ACCESS_BASE = [
   ['settings', 'Settings'], ['approve', 'Final approval'], ['delete', 'Delete'],
 ];
 const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
+
+/**
+ * The screens, as ticks - the same keys the Worker answers (`PAGE_ACTIONS`).
+ *
+ * Deciding what a person may *do* is not the same as deciding what they may
+ * *see*: Activity and Sessions are the admin's own work, and an owner reading
+ * them is reading over a shoulder. Grouped the way the sidebar groups them, so
+ * the box and the menu say the same words.
+ */
+const ACCESS_PAGES = [
+  ['page_dashboard', 'Dashboard', 'Work pages'],
+  ['page_orders', 'Orders', 'Work pages'],
+  ['page_dispatch', 'Dispatch log', 'Work pages'],
+  ['page_reports', 'Reports', 'Work pages'],
+  ['page_customers', 'Customers', 'Work pages'],
+  ['page_capacity', 'Capacity plan', 'Work pages'],
+  ['page_analytics', 'Analytics', 'Work pages'],
+  ['page_users', 'Users & roles', 'Administration'],
+  ['page_settings', 'Settings', 'Administration'],
+  ['page_activity', 'Activity', 'Administration'],
+  ['page_sessions', 'Sessions & devices', 'Administration'],
+];
+const PAGE_OF_VIEW = {
+  dashboard: 'page_dashboard', orders: 'page_orders', dispatch: 'page_dispatch',
+  reports: 'page_reports', report: 'page_reports', customers: 'page_customers',
+  capacity: 'page_capacity', analytics: 'page_analytics', users: 'page_users',
+  settings: 'page_settings', activity: 'page_activity', sessions: 'page_sessions',
+  kit: 'page_dispatch',
+};
+const isPageKey = (key) => String(key).startsWith('page_');
+/** May this account open that screen? The Worker answered it for everybody. */
+function canPage(view) {
+  const key = PAGE_OF_VIEW[view];
+  if (!key) return true;          // the order drawer, a document: not screens
+  const caps = (S.d && S.d.capabilities) || {};
+  // A build of the Worker that has never heard of page ticks sends no such key,
+  // and a tab newer than the Worker must not lock itself out of every screen
+  // while the deploy lands: a key that is absent means "no opinion, show it".
+  // An explicit false - the server's own answer - is what hides a page.
+  if (!(key in caps)) return true;
+  return !!caps[key];
+}
 const ACCESS_PRESET_ROLES = ['owner', 'admin', 'manager', 'editor', 'viewer'];
 
 /** Everything tickable: the built-ins, then whatever the admin invented. */
@@ -6115,6 +6176,11 @@ function matrixGrantedFor(person, key) {
 function accessCatalogue() {
   const defs = (S.d && S.d.settings && Array.isArray(S.d.settings.accessCustom)) ? S.d.settings.accessCustom : [];
   return [...ACCESS_BASE, ...defs.map((d) => [d.key, d.label])];
+}
+
+/** Every key the card can save: the actions, then the screens. */
+function accessKeys() {
+  return [...accessCatalogue().map(([k]) => k), ...ACCESS_PAGES.map(([k]) => k)];
 }
 
 function accessRoles() {
@@ -6255,7 +6321,7 @@ function accessSelKey(ui) {
 
 function accessTicked(ui) {
   const s = (S.d && S.d.settings) || {};
-  const cat = accessCatalogue().map(([k]) => k);
+  const cat = accessKeys();
   const sel = accessSelKey(ui);
   if (S.accessUI && S.accessUI.draft && S.accessUI.draft.sel === sel) return S.accessUI.draft.keys.slice();
   if (!ui.sub) {
@@ -6348,19 +6414,26 @@ function accessCardHtml(canEdit, canPower) {
         <span><b>All of ${esc(ui.dept)}</b>
         <small class="sub-line">${people.length} active ${people.length === 1 ? 'person' : 'people'}${deptRule ? ' · department rule' : ' · no department rule yet - everyone here follows their role'}</small></span></span>`;
 
-  const ticks = cat.map(([key, label]) => {
+  const tickBox = (key, label) => {
     // For an owner, the Users box shows the truth about this screen rather than
     // the role's preset - otherwise it would read "ticked" for every owner while
     // none of them could open it.
     const on = ownerSel && key === 'users' ? matrixGrantedFor(person, 'users') : body.includes(key);
-    const off = locked || roleLocked || (!canPower && ACCESS_POWER.includes(key)) || (ownerSel && key !== 'users');
+    // What an owner may *do* is full by role, so those boxes stay locked. Which
+    // screens it may *open* is exactly what an admin decides here, so the page
+    // boxes - and the Users box, which is this screen - stay live.
+    const off = locked || roleLocked || (!canPower && ACCESS_POWER.includes(key))
+      || (ownerSel && key !== 'users' && !isPageKey(key));
     const custom = customKeys.has(key);
     return `<label class="access-tick${on ? ' on' : ''}${custom ? ' custom' : ''}">
       <input type="checkbox" data-access-tick="${esc(key)}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''} />
       <span>${esc(label)}</span>
       ${custom && canEdit ? `<button type="button" class="access-x" data-act="del-access-key" data-key="${esc(key)}" title="Remove this access control">×</button>` : ''}
     </label>`;
-  }).join('');
+  };
+  const ticks = cat.map(([key, label]) => tickBox(key, label)).join('');
+  const pageGroup = (group) => ACCESS_PAGES.filter((p) => p[2] === group)
+    .map(([key, label]) => tickBox(key, label)).join('');
 
   return `
     <div class="card-head">
@@ -6391,6 +6464,12 @@ function accessCardHtml(canEdit, canPower) {
         <input class="role-input" data-access-new maxlength="40" autocomplete="off" placeholder="New access, e.g. Login" ${canEdit ? '' : 'disabled'} />
         <button class="btn ghost small" data-act="add-access-key" ${canEdit ? '' : 'disabled'}>+ Add access</button>
       </div>
+    </div>
+    <div class="access-pages">
+      <p class="access-group">Work pages <span>what they see on the sidebar</span></p>
+      <div class="access-ticks">${pageGroup('Work pages')}</div>
+      <p class="access-group">Administration <span>your backend - given only when you tick it</span></p>
+      <div class="access-ticks">${pageGroup('Administration')}</div>
     </div>`;
 }
 
@@ -15234,7 +15313,7 @@ const ACTIONS = {
     const ui = accessUi();
     const sel = accessSelKey(ui);
     const draft = S.accessUI && S.accessUI.draft && S.accessUI.draft.sel === sel ? S.accessUI.draft.keys : null;
-    const cat = accessCatalogue().map(([k]) => k);
+    const cat = accessKeys();
     const fromDom = Array.from(document.querySelectorAll('[data-access-tick]'))
       .filter((b) => b.checked).map((b) => b.dataset.accessTick);
     const keys = (draft || fromDom).filter((k) => cat.includes(k));
@@ -15258,19 +15337,14 @@ const ACTIONS = {
       const personDept = foldDeptUi(person.dept) || ui.dept;
       const ruleKey = Object.keys(s0.accessDept || {})
         .find((k) => foldDeptUi(k).toLowerCase() === String(personDept).toLowerCase());
-      const roleKeys = ownRole === 'owner' ? cat
-        : (ruleKey && Array.isArray(s0.accessDept[ruleKey]) ? s0.accessDept[ruleKey] : ((s0.access || {})[ownRole] || []));
+      // What they would have without a list of their own, for anybody - the owner
+      // included, because its screens are ticks like everybody else's now.
+      const roleKeys = ruleKey && Array.isArray(s0.accessDept[ruleKey])
+        ? s0.accessDept[ruleKey] : ((s0.access || {})[ownRole] || []);
       const same = keys.length === roleKeys.length && keys.every((k) => roleKeys.includes(k));
-      // An Owner is full access by role, so the only thing worth storing for them
-      // is whether they may open this screen. Writing their whole preview down
-      // would freeze a copy of the role that means nothing.
-      if (ownRole === 'owner') {
-        if (keys.includes('users')) accessPeople[ui.sub] = ['users'];
-        else delete accessPeople[ui.sub];
-      }
       // Matching their role means "no list of my own", so a person needs no setup
       // at all and an account can never be stranded on an old list.
-      else if (same) delete accessPeople[ui.sub];
+      if (same) delete accessPeople[ui.sub];
       else accessPeople[ui.sub] = keys;
     }
     try {
@@ -16271,11 +16345,17 @@ function routeFromHash() {
   // read before the snapshot arrives, and the drawer opens when it does.
   if (h === 'orders' && segs[1]) S.openIntent = decodeURIComponent(segs[1]);
   const want = VIEWS[h] ? h : 'dashboard';
-  if (want === 'activity' && S.d && !canSeeActivity()) {
-    S.view = 'dashboard';
-    if (location.hash && location.hash !== '#/dashboard') {
-      history.replaceState(null, '', '#/dashboard');
-      toast('The activity log is for the owner and admins', 'warn', 'Not for you');
+  // Any screen this account was not given is turned away here, before its view
+  // is even asked for. `render` checks again, because a tick can be taken away
+  // while a tab is open.
+  if (S.d && !canPage(want)) {
+    const fallback = ['dashboard', 'orders', 'dispatch', 'reports', 'customers',
+      'capacity', 'analytics', 'users', 'settings', 'activity', 'sessions']
+      .find((v) => canPage(v)) || 'dashboard';
+    S.view = fallback;
+    if (location.hash && location.hash !== `#/${fallback}`) {
+      history.replaceState(null, '', `#/${fallback}`);
+      toast(`${VIEWS[want] ? VIEWS[want].title : 'That screen'} is not one of your pages`, 'warn', 'Not for you');
     }
     return;
   }

@@ -115,9 +115,18 @@ function bootstrapFor(me) {
       ],
       depts: ['Purchase', 'Sales / Coordination'], roles: ['owner', 'admin', 'editor'], channels: {},
     },
-    capabilities: me.role === 'editor'
-      ? { order: true, mat: true, sal: true }
-      : { order: true, mat: true, sal: true, settings: true, users: true, delete: true, approve: true },
+    // The screens are ticks now (`page_*`) and the trail is one of them: the
+    // Activity page belongs to the admin and the owner only, which is what the
+    // checks below are about.
+    capabilities: {
+      order: true, mat: true, sal: true,
+      ...(me.role === 'editor' ? {} : { settings: true, users: true, delete: true, approve: true }),
+      page_dashboard: true, page_orders: true, page_dispatch: true, page_reports: true,
+      page_customers: true, page_capacity: true, page_analytics: true, page_settings: true,
+      page_users: me.role !== 'editor',
+      page_activity: me.role === 'owner' || me.role === 'admin',
+      page_sessions: me.role === 'owner' || me.role === 'admin',
+    },
   };
 }
 

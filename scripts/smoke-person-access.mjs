@@ -39,7 +39,12 @@ rmSync(dir, { recursive: true, force: true });
 
 const A = DEFAULT_ACCESS;
 const user = (role, dept, sub = 'u1') => ({ sub, email: null, name: null, dept, role, active: 1 });
-const eachAction = (caps) => Object.values(caps).every((v) => v === false);
+// `capabilities` now also answers for the screens (`page_*`), which are a
+// different question from "what may this account do". These checks are about the
+// actions, so they look at those alone.
+const actionsOnly = (caps) => Object.fromEntries(
+  Object.entries(caps).filter(([k]) => !k.startsWith('page_')));
+const eachAction = (caps) => Object.values(actionsOnly(caps)).every((v) => v === false);
 
 console.log('the department decides an editor');
 ok(can(user('editor', 'Sales / Coordination'), 'order', A) === true, 'an editor in Sales raises orders');
@@ -50,7 +55,7 @@ ok(can(user('editor', 'Marketing'), 'ps', A) === false, 'a department with no st
 ok(can(user('editor', 'Production'), 'ps', A) === true, 'an editor in Production works production');
 ok(eachAction(capabilities(user('editor', null), A)), 'no department is no access, not every access');
 ok(eachAction(capabilities(user('viewer', 'Design'), A)), 'a viewer may do nothing');
-ok(Object.values(capabilities(user('manager', 'Design'), A)).every(Boolean), 'a manager still holds every action');
+ok(Object.values(actionsOnly(capabilities(user('manager', 'Design'), A))).every(Boolean), 'a manager still holds every action');
 
 console.log('one person can differ from their role');
 const people = { u1: ['mat'] };
@@ -58,7 +63,18 @@ const mine = capabilities(user('editor', 'Design'), A, people);
 ok(mine.mat === true && mine.des === false && mine.order === false, 'the personal list is the whole answer for that account');
 ok(can(user('editor', 'Design', 'u2'), 'des', A, people) === true, 'the next editor still follows the role');
 ok(eachAction(capabilities(user('editor', 'Design'), A, { u1: [] })), 'an empty personal list is read-only, not "use the role"');
-ok(Object.values(capabilities(user('owner', null), A, { u1: [] })).every(Boolean), 'the owner is never limited');
+ok(Object.values(actionsOnly(capabilities(user('owner', null), A, { u1: [] }))).every(Boolean), 'the owner is never limited');
+
+console.log('the screens are a different question, and the owner is not exempt');
+ok(can(user('owner', null), 'page_dashboard', A) === true, 'an owner sees the work pages its role holds');
+ok(can(user('owner', null), 'page_activity', A) === false, 'but not the activity trail, which is the admin\'s');
+ok(can(user('admin', null), 'page_activity', A) === true, 'the admin always keeps its own Administration screens');
+ok(can(user('admin', null), 'page_activity', { admin: [] }) === true,
+  'even against a matrix that ticks nothing for it: the keys cannot lock themselves out');
+ok(can(user('owner', null), 'page_activity', A, { u1: ['page_activity'] }) === true,
+  'and an owner is given a screen the way anybody is: its own list first');
+ok(can(user('owner', null), 'page_orders', A, { u1: ['page_activity'] }) === false,
+  'a list of its own is the whole answer, so taking one screen away takes it');
 
 console.log('a department rule speaks for everyone in it');
 const deptRule = (dept, keys) => ({ [dept]: keys });
@@ -355,8 +371,9 @@ console.log('\nthe owner in the list can be given this screen, and only that');
   const body = puts[puts.length - 1] || {};
   ok(Array.isArray(body.accessPeople?.['u6']) && body.accessPeople['u6'].includes('users'),
     'saving writes exactly that one key for the owner', JSON.stringify(body.accessPeople?.['u6']));
-  ok((body.accessPeople?.['u6'] || []).length === 1,
-    'not a frozen copy of the whole role', JSON.stringify(body.accessPeople?.['u6']));
+  ok(!(body.accessPeople?.['u6'] || []).some((k) => k.startsWith('page_')),
+    'and not a frozen copy of every screen it can open',
+    JSON.stringify(body.accessPeople?.['u6']));
 
   // Your own account is the one thing nobody edits here: an owner cannot hand
   // themselves this screen, which is exactly why an admin has to.

@@ -13,6 +13,25 @@ export const ACCESS_ACTIONS = [
   'send',
 ] as const;
 export type AccessAction = (typeof ACCESS_ACTIONS)[number];
+
+/**
+ * The screens themselves, ticked one by one.
+ *
+ * Deciding what a person may *do* is not the same as deciding what they may
+ * *see*: an owner may be trusted with every order in the plant and still have no
+ * business reading the admin's activity trail or signing out the admin's
+ * devices. So the screens are their own set of ticks, kept out of
+ * `ACCESS_ACTIONS` on purpose - `guardWrite` asks "does this account work here at
+ * all", and a page tick must never answer yes to that.
+ */
+export const WORK_PAGES = [
+  'page_dashboard', 'page_orders', 'page_dispatch', 'page_reports',
+  'page_customers', 'page_capacity', 'page_analytics',
+] as const;
+export const ADMIN_PAGES = [
+  'page_users', 'page_settings', 'page_activity', 'page_sessions',
+] as const;
+export const PAGE_ACTIONS = [...WORK_PAGES, ...ADMIN_PAGES] as const;
 export type AccessMap = Record<string, string[]>;
 
 /**
@@ -35,15 +54,25 @@ export type PeopleAccess = Record<string, string[]>;
 export type AccessDef = { key: string; label: string };
 
 // Presets. Owner is never limited; custom roles follow their department.
+// The work screens plus Settings, which is where a person changes their own
+// password and mail - the one Administration page everybody needs.
+const STAFF_PAGES = [...WORK_PAGES, 'page_settings'];
 export const DEFAULT_ACCESS: AccessMap = {
-  owner: [...ACCESS_ACTIONS],
-  admin: [...ACCESS_ACTIONS],
-  manager: [...ACCESS_ACTIONS],
+  // Administration is the admin's: Users & roles, Activity and Sessions are not
+  // handed out by role. An owner who needs them is ticked in Access control, one
+  // person at a time - and the admin keeps its own screens whatever the matrix
+  // says, so the account that hands out access cannot take its tools away.
+  // Users & roles stays with the owner: running the shop means running its team.
+  // Activity and Sessions do not - those are the admin's own work, and an owner
+  // watching them is reading over a shoulder. The admin can grant either.
+  owner: [...ACCESS_ACTIONS, ...STAFF_PAGES, 'page_users'],
+  admin: [...ACCESS_ACTIONS, ...PAGE_ACTIONS],
+  manager: [...ACCESS_ACTIONS, ...STAFF_PAGES],
   // `order` is listed even though the department also has to allow it: the tick
   // is what an admin unticks to take order entry away, and a default that leaves
   // it out would show the box empty while every Sales editor raised orders.
-  editor: ['order', 'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'],
-  viewer: [],
+  editor: ['order', 'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp', ...STAFF_PAGES],
+  viewer: [...STAFF_PAGES],
 };
 
 /**
@@ -56,11 +85,21 @@ export const DEFAULT_ACCESS: AccessMap = {
  * to gain the tick the role already had, or the upgrade itself would take order
  * entry away from every Sales editor - the opposite of a fix.
  */
-export const ACCESS_VERSION = 2;
+export const ACCESS_VERSION = 3;
 
-/** Bring a stored settings row up to the Access rules in this build. */
+/**
+ * Bring a stored settings row up to the Access rules in this build.
+ *
+ * v2 → v3 adds the page ticks, which did not exist. Every stored role gains the
+ * pages that role already saw on screen, so an upgrade changes nobody's view by
+ * itself: what the shop then takes away is its own decision, made on a screen
+ * that finally has a box for it. The one deliberate change is Administration:
+ * Activity and Sessions were open to every account before there was a tick for
+ * them, and they are the admin's now.
+ */
 export function withAccessVersion<S extends { access?: AccessMap; accessVersion?: number }>(s: S): S {
   if (Number(s.accessVersion || 0) >= ACCESS_VERSION) return s;
+  const from = Number(s.accessVersion || 0);
   const access: AccessMap = {};
   for (const [role, list] of Object.entries(s.access || {})) {
     access[role] = Array.isArray(list) ? [...list] : [];
@@ -70,6 +109,14 @@ export function withAccessVersion<S extends { access?: AccessMap; accessVersion?
     if (!access.editor.includes('order')) access.editor = ['order', ...access.editor];
   } else {
     access.editor = [...DEFAULT_ACCESS.editor];
+  }
+  if (from < 3) {
+    for (const role of new Set([...Object.keys(access), ...Object.keys(DEFAULT_ACCESS)])) {
+      const pages = role === 'admin' ? PAGE_ACTIONS : STAFF_PAGES;
+      const list = access[role] ? [...access[role]] : [...(role === 'editor' ? DEFAULT_ACCESS.editor : [])];
+      for (const key of pages) if (!list.includes(key)) list.push(key);
+      access[role] = list;
+    }
   }
   return { ...s, access, accessVersion: ACCESS_VERSION };
 }

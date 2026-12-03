@@ -59,6 +59,7 @@ import { aiFocus, aiNoticeIdeas, aiReady, checkLine, type AiEnv } from './wordin
 import { buildDelta, revisionValue, newestSeq } from './delta';
 import {
   ACCESS_ACTIONS,
+  PAGE_ACTIONS,
   DEFAULT_ACCESS,
   DEFAULT_SETTINGS,
   DEPTS,
@@ -1933,6 +1934,9 @@ function sanitizeAccessCustom(raw: any): { key: string; label: string }[] {
     // A built-in action cannot be redefined from here, and two controls cannot
     // share a key: the second one could never be ticked.
     if ((ACCESS_ACTIONS as readonly string[]).includes(key)) continue;
+    // Nor can an invented control take the name of a screen: those keys are the
+    // app's own, and a second meaning for one of them could never be enforced.
+    if ((PAGE_ACTIONS as readonly string[]).includes(key)) continue;
     if (out.some((d) => d.key === key)) continue;
     out.push({ key, label });
     if (out.length >= 12) break;
@@ -2035,7 +2039,8 @@ function sanitizeSettings(raw: any): Settings {
   // Invented controls are validated first: the two lists below have to accept
   // their keys, or every custom tick would be wiped on the next save.
   const customKeys = sanitizeAccessCustom(raw?.accessCustom);
-  const allowed = [...(ACCESS_ACTIONS as readonly string[]), ...customKeys.map((d) => d.key)];
+  const allowed = [...(ACCESS_ACTIONS as readonly string[]), ...(PAGE_ACTIONS as readonly string[]),
+    ...customKeys.map((d) => d.key)];
   // A tab opened before this build sends the matrix it was written under: its
   // Editor list has no `order` because the tick never governed order back then.
   // Upgrading the *incoming* list, not just the stored one, is what keeps that
@@ -2225,7 +2230,7 @@ function sanitizeNotices(raw: any) {
  * Who may do what. Owner stays full; a role missing from the payload keeps its
  * default. Any extra key is a custom role added from the matrix.
  */
-function sanitizeAccess(raw: any, allowed: string[] = [...ACCESS_ACTIONS]): Record<string, string[]> {
+function sanitizeAccess(raw: any, allowed: string[] = [...ACCESS_ACTIONS, ...(PAGE_ACTIONS as readonly string[])]): Record<string, string[]> {
   const roles = new Set(['owner', 'admin', 'manager', 'editor', 'viewer']);
   if (raw && typeof raw === 'object') {
     for (const key of Object.keys(raw)) {
@@ -2239,7 +2244,12 @@ function sanitizeAccess(raw: any, allowed: string[] = [...ACCESS_ACTIONS]): Reco
     const list = given || (DEFAULT_SETTINGS.access as any)[role] || [];
     out[role] = allowed.filter((a) => list.includes(a));
   }
-  out.owner = [...ACCESS_ACTIONS];
+  // The owner's *actions* are not limited (see `can`), but its screens are ticked
+  // by hand in Access control, so its stored list is kept rather than replaced
+  // with every action - otherwise the page ticks would be wiped on every save.
+  const givenOwner = raw && Array.isArray(raw.owner) ? raw.owner.map(String) : null;
+  const ownerList = givenOwner || (DEFAULT_SETTINGS.access as any).owner || [...ACCESS_ACTIONS];
+  out.owner = allowed.filter((a) => ownerList.includes(a));
   return out;
 }
 
@@ -2322,7 +2332,9 @@ function restrictAccess(before: Record<string, string[]>, next: Record<string, s
     // Powerful actions only survive if they were already there.
     out[role] = list.filter((a) => !POWER_ACTIONS.includes(a) || beforeList.includes(a));
   }
-  out.owner = [...ACCESS_ACTIONS];
+  // The owner's list is not this caller's to touch - it holds the screens an
+  // admin ticked for that owner, and the one key that opens Access control.
+  out.owner = [...(before.owner || ACCESS_ACTIONS)];
   return out;
 }
 
@@ -4480,8 +4492,12 @@ app.get('/api/backup', async (c) => {
   const u: User = c.get('user');
   // The same people who may read the activity log: a backup is the whole
   // workspace, including who did what, so it belongs to the owner and admins.
-  if (!canSeeActivity(u)) {
-    return c.json({ error: 'forbidden', message: 'A backup is the whole workspace: only the owner and admins can take one.' }, 403);
+  // A backup is the whole workspace, the audit trail included, so it goes to
+  // whoever may read that trail - the Admin login, or the person an admin
+  // ticked Activity for. Nothing wider.
+  const caps = (c.get('caps') || {}) as Record<string, boolean>;
+  if (!caps.page_activity) {
+    return c.json({ error: 'forbidden', message: 'A backup is the whole workspace: it needs the Activity screen.' }, 403);
   }
   const db = c.env.DB;
   const data: Record<string, Array<Record<string, unknown>>> = {};
@@ -4838,7 +4854,8 @@ async function expandDelta(c: any, changes: Record<string, any>) {
   // Only the activity rows this client has not seen - and only for the people
   // allowed to read them, so the live sync cannot become a side door into the
   // audit trail the snapshot withholds.
-  if (Array.isArray(changes.eventIds) && changes.eventIds.length && canSeeActivity(user)) {
+  if (Array.isArray(changes.eventIds) && changes.eventIds.length
+    && canSeeActivity(user, settings.access, settings.accessPeople, settings.accessDept)) {
     const ids = changes.eventIds.map(Number).filter(Number.isFinite);
     if (ids.length) {
       const { results } = await db
@@ -5754,9 +5771,9 @@ function dayOrUndefined(v: string | undefined): string | undefined {
 }
 
 app.get('/api/activity', async (c) => {
-  const u: User = c.get('user');
-  if (!canSeeActivity(u)) {
-    return c.json({ error: 'forbidden', message: 'The activity log is for the owner and admins.' }, 403);
+  const caps = (c.get('caps') || {}) as Record<string, boolean>;
+  if (!caps.page_activity) {
+    return c.json({ error: 'forbidden', message: 'The activity log is not one of your screens.' }, 403);
   }
   const limit = Math.min(500, Math.max(1, Number(c.req.query('limit')) || 200));
   // The audit trail is the first place anyone looks after a mistake, so it can

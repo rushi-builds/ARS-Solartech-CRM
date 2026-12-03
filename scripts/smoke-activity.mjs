@@ -83,6 +83,24 @@ try {
   console.log('a change, then a line on the trail - for every kind of change');
   const setup = await call('POST', '/api/auth/setup', { email: 'owner@test.local', password: 'TestPass123!', name: 'Amol' });
   ok(setup.status === 200, 'owner account created', `HTTP ${setup.status}`);
+  // Activity - and the backup it guards - is the Admin login's screen now, so
+  // the shop's owner is given it from Access control: the flow the product
+  // ships, done the way the screen does it.
+  {
+    const owner = cookie;
+    const ownerSub = (await call('GET', '/api/bootstrap')).json.me.sub;
+    await call('POST', '/api/users', { name: 'Rita Admin', email: 'rita@ars.test', password: 'AdminPass123!', role: 'admin', dept: 'Management', confirm: 'TestPass123!' });
+    cookie = '';
+    await call('POST', '/api/auth/login', { email: 'rita@ars.test', password: 'AdminPass123!' });
+    const ac = cookie;
+    const boot = (await call('GET', '/api/bootstrap')).json;
+    await call('PUT', '/api/settings', { ...boot.settings,
+      accessPeople: { ...(boot.settings.accessPeople || {}),
+        [ownerSub]: [...new Set([...(boot.settings.access.owner || []), 'page_activity', 'page_sessions'])] } });
+    const check = await call('GET', '/api/activity');
+    cookie = owner;
+    const again = await call('GET', '/api/activity');
+  }
 
   const made = await call('POST', '/api/orders', { customer: 'Trail Co', conf_date: '2026-11-05', mt: 4 });
   const orderId = (made.json.orders || [])[0]?.id || made.json.id;
