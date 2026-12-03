@@ -2048,10 +2048,47 @@ function render() {
 const ALERT_TONE = { overdue: 'red', file_sent_back: 'red', due_today: 'amber', handoff: 'amber' };
 function alertTone(kind) { return ALERT_TONE[String(kind || '')] || 'blue'; }
 
+/**
+ * The headline figures, counted from the order book in front of us.
+ *
+ * The dashboard block is computed on the server for every order, and a delta
+ * patches rows without re-summing it - so a tab could show "Active orders 1"
+ * over an empty book, which is the one number a shop trusts before anything
+ * else. These are the same rules the server uses (`dashboard()` in db.ts), run
+ * over the rows the screen already has, so the tile can never disagree with the
+ * list behind it. The server's block still supplies the stage board, the
+ * attention list and the capacity plan.
+ */
+function liveKpis() {
+  const server = (S.d && S.d.dashboard && S.d.dashboard.kpis) || {};
+  const orders = (S.d && S.d.orders) || [];
+  if (!orders.length) {
+    // An empty book is zero, whatever a cached summary says.
+    return { ...server, active: 0, red: 0, amber: 0, green: 0, overdue: 0, closed: 0, activeMt: 0, balanceMt: 0, sopAlerts: 0 };
+  }
+  const live = (o) => (o && o.live) || {};
+  const active = orders.filter((o) => live(o).rag !== 'CLOSED' && o.status === 'open');
+  const closed = orders.filter((o) => live(o).rag === 'CLOSED' || o.status === 'closed');
+  const count = (rag) => active.filter((o) => live(o).rag === rag).length;
+  const sum = (list, pick) => Math.round(list.reduce((t, o) => t + (Number(pick(o)) || 0), 0) * 10) / 10;
+  return {
+    ...server,
+    active: active.length,
+    closed: closed.length,
+    red: count('RED'),
+    amber: count('AMBER'),
+    green: count('GREEN'),
+    activeMt: sum(active, (o) => o.mt),
+    balanceMt: sum(active, (o) => live(o).balanceMt),
+    sopAlerts: active.filter((o) => live(o).sopFlag).length,
+    overdue: active.filter((o) => Number(live(o).daysOverdue) > 0).length,
+  };
+}
+
 function renderNotifs() {
   const list = $('#notifList');
   if (!list) return;
-  const k = S.d.dashboard.kpis;
+  const k = liveKpis();
   const attention = (S.d.dashboard.attention || []).slice(0, 6);
   const reqs = S.d.accessRequests || [];
   const pending = reqs.filter((r) => r.status === 'pending');
@@ -2481,7 +2518,8 @@ function todayBoard() {
 
 function viewDashboard() {
   const d = S.d;
-  const k = d.dashboard.kpis;
+  // Counted here, from the rows, so the tile and the table tell one story.
+  const k = liveKpis();
   const cap8 = d.dashboard.capacity.slice(0, 8);
   const stages = d.dashboard.byStage;
   const attention = d.dashboard.attention;
@@ -2729,6 +2767,14 @@ function filteredOrders() {
 
 function viewOrders() {
   const rows = filteredOrders();
+  // An empty table means two different things, and the old line said the same
+  // sentence for both: "no orders match this filter" over a book that has one
+  // order looked exactly like an empty book - which is how "dashboard me 1 aur
+  // orders me 0" became a mystery.
+  const total = (S.d.orders || []).length;
+  const emptyMsg = total === 0
+    ? 'No orders yet. Import a PO or press New order.'
+    : `No orders match this filter - ${total} order${total === 1 ? '' : 's'} in the book.`;
   const open = rows.filter((o) => o.live.rag !== 'CLOSED');
   const mt = open.reduce((s, o) => s + (o.mt || 0), 0);
 
@@ -2794,7 +2840,8 @@ function viewOrders() {
           <th>With whom</th><th>Forecast dispatch</th><th class="num">Buffer</th><th>Progress</th><th>Status</th>
         </tr></thead>
         <tbody>
-          ${rows.length ? rows.map(orderRow).join('') : `<tr><td colspan="11" class="empty">No orders match this filter.</td></tr>`}
+          ${rows.length ? rows.map(orderRow).join('') : `<tr><td colspan="11" class="empty">${esc(emptyMsg)}${
+            total ? ' <button type="button" class="link-btn small" data-act="orders-clear">Show everything</button>' : ''}</td></tr>`}
         </tbody>
       </table>
     </div>
@@ -14580,6 +14627,15 @@ const ACTIONS = {
   'edit-order': (el) => {
     const o = S.d.orders.find((x) => x.id === el.dataset.id);
     if (o) orderModal(o);
+  },
+  // Every filter off, in one press: the count in the header and the dashboard
+  // tile should point at the same list.
+  'orders-clear': () => {
+    S.q = '';
+    S.status = 'all';
+    S.rag = 'all';
+    S.stage = 'all';
+    render();
   },
   'delete-order': async (el) => {
     const o = S.d.orders.find((x) => x.id === el.dataset.id);

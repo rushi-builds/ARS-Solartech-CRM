@@ -224,6 +224,60 @@ console.log('\nthe SOP card is the drawing');
   ok(/\.sop-list \.stage-row\.on \{[^}]*background: var\(--warn-soft\)/.test(css), 'and Production is the amber row');
 }
 
+console.log('\nthe tiles are counted from the rows, not from a cached summary');
+{
+  // A snapshot whose summary says "1 active" over an empty book: the tile is the
+  // number the shop trusts, so it must come from the rows.
+  const stale = JSON.parse(JSON.stringify(boot));
+  stale.orders = [];
+  stale.dashboard = { kpis: { active: 1, red: 0, overdue: 0, green: 1, closed: 0, activeMt: 0, balanceMt: 0 }, attention: [], pipeline: [], capacity: [], byStage: [] };
+  window.eval('S.d = ' + JSON.stringify(stale));
+  window.location.hash = '#/dashboard';
+  window.routeFromHash();
+  window.render();
+  await wait(60);
+  const tiles = [...d.querySelectorAll('.kpi')].map((t) => [
+    t.querySelector('.k-label').textContent, t.querySelector('.k-value').textContent,
+  ]);
+  const active = tiles.find(([l]) => /Active orders/.test(l));
+  ok(!!active && active[1].trim() === '0', 'an empty book shows 0 active orders', JSON.stringify(active));
+  ok(/0 live orders/.test(d.querySelector('.h-sub').textContent), 'and the hero says the same');
+
+  // And the reverse: one open order in the rows is one, whatever the summary said.
+  const one = JSON.parse(JSON.stringify(boot));
+  one.orders = [boot.orders[0]];
+  one.dashboard = { kpis: { active: 0, red: 0, overdue: 0, green: 0, closed: 0, activeMt: 0, balanceMt: 0 }, attention: [], pipeline: [], capacity: [], byStage: [] };
+  window.eval('S.d = ' + JSON.stringify(one));
+  window.render();
+  await wait(60);
+  const again = [...d.querySelectorAll('.kpi')].find((t) => /Active orders/.test(t.querySelector('.k-label').textContent));
+  // The figure rises from zero, so the markup carries the answer, not a frame
+  // caught halfway.
+  ok(again && again.querySelector('.k-value').dataset.count === '1', 'one order in the book shows 1',
+    again && again.querySelector('.k-value').dataset.count);
+}
+
+console.log('\nan empty table says which kind of empty it is');
+{
+  window.eval('S.d = ' + JSON.stringify(JSON.parse(JSON.stringify(boot))));
+  window.location.hash = '#/orders';
+  window.routeFromHash();
+  window.render();
+  await wait(60);
+  const total = window.eval('S.d.orders.length');
+  ok(!/No orders/.test(d.querySelector('#view').textContent),
+    'the plain list does not claim a filter hid anything');
+  window.eval("S.q = 'zzz-no-such-order'");
+  window.render();
+  await wait(40);
+  ok(new RegExp(`No orders match this filter - ${total} order`).test(d.querySelector('#view').textContent),
+    'a hidden order is named as hidden, with the count', d.querySelector('#view .empty')?.textContent);
+  d.querySelector('[data-act="orders-clear"]').click();
+  await wait(60);
+  ok(d.querySelectorAll('#view [data-act="open-order"]').length === total, 'and one press shows everything again',
+    String(d.querySelectorAll('#view [data-act="open-order"]').length));
+}
+
 console.log('\nthe dashboard follows the order book');
 {
   // The bug: delete every order and the "Active orders" tile keeps its number

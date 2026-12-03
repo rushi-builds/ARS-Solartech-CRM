@@ -47,6 +47,31 @@ const boot = {
   capabilities: { users: true, settings: true },
 };
 
+/* The book behind the numbers. The counters are read from these rows now - the
+ * server's summary is only the stage board - so the fixture carries the orders
+ * and not just the totals: 12 open (2 late, 3 at risk, 7 on track), 5 closed,
+ * 20.5 MT in the pipeline and 3.4 MT still to dispatch. */
+const mkOrder = (i, rag, mt, extra = {}) => ({
+  id: `ARS-2627-${String(i).padStart(3, '0')}`, ref: `OC/26-27/${200 + i}`, customer: `Customer ${i}`,
+  project: `Project ${i}`, mt, status: rag === 'CLOSED' ? 'closed' : 'open', due_date: '2026-12-20',
+  sales_owner: 'Amol Sonar', priority: 'Normal', remarks: '',
+  live: {
+    rag, ragLabel: rag, stage: 'Design', stageNo: 1, dept: 'Design', head: 'Amol Sonar',
+    daysOverdue: 0, balanceMt: 0, forecastDispatch: '2026-12-18', dueDate: '2026-12-20',
+    progress: 30, bufferDays: 4, sopFlag: false, ...(extra.live || {}),
+  },
+  ...(extra.top || {}),
+});
+boot.orders = [
+  mkOrder(1, 'RED', 2, { live: { daysOverdue: 5, balanceMt: 3.4 } }),
+  mkOrder(2, 'RED', 2, { live: { daysOverdue: 3 } }),
+  mkOrder(3, 'AMBER', 2, { live: { daysOverdue: 1 } }),
+  mkOrder(4, 'AMBER', 2), mkOrder(5, 'AMBER', 2),
+  mkOrder(6, 'GREEN', 2), mkOrder(7, 'GREEN', 2), mkOrder(8, 'GREEN', 2), mkOrder(9, 'GREEN', 2),
+  mkOrder(10, 'GREEN', 2), mkOrder(11, 'GREEN', 2), mkOrder(12, 'GREEN', 0.5),
+  ...[13, 14, 15, 16, 17].map((i) => mkOrder(i, 'CLOSED', 1)),
+];
+
 class FakeSocket {
   constructor() { this.readyState = 1; setTimeout(() => this.onopen && this.onopen(), 0); }
   send() {}
