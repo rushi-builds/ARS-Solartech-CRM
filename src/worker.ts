@@ -190,7 +190,15 @@ import {
   setStage,
   updateUser,
   workload,
+  assignStage,
+  createStageRequests,
+  decideStageRequest,
+  getStageRequest,
+  listStageRequests,
+  readAssignees,
   type Action,
+  type StageAssignee,
+  type StageRequestKind,
   type EnrichedOrder,
   type Role,
   type User,
@@ -1462,6 +1470,9 @@ async function snapshot(c: any) {
   const outbox = await listNotifications(db, 40, caps.users ? undefined : user.sub);
   const myAlerts = await listAlerts(db, user.sub, 40);
   const myReads = await readNotificationIds(db, user.sub);
+  // Offers of work waiting on an answer. A few rows at most, and the whole team
+  // needs to see who is being asked, not only the person asked.
+  const stageRequests = await listStageRequests(db, null, 200);
   // `seq` travels with the snapshot so the first poll after a load is a delta.
   // Without it the client had no cursor, asked without one, and was handed the
   // whole workspace a second time - one extra full read per page load, for
@@ -1486,6 +1497,7 @@ async function snapshot(c: any) {
     dispatches,
     stakeholders,
     deptPeople: roster,
+    stageRequests,
     users,
     // The audit trail is fetched by the Activity screen, which owns its own
     // search and pages backwards. It used to ride along with every snapshot at
@@ -1577,6 +1589,46 @@ app.get('/avatar/:sub', async (c) => {
   return c.body(bytes);
 });
 
+/**
+ * Sales is done the moment the order exists.
+ *
+ * The order taker used to create the order and then tick their own handover on
+ * a screen that said "who works this?" - a step nobody else could ever tick and
+ * that was true from the first second. Their name goes on it now, with today's
+ * date, and the team's first chore is gone.
+ */
+async function openSalesHandover(db: D1Database, id: string, u: User) {
+  const order = await db
+    .prepare('SELECT conf_date FROM orders WHERE id = ?')
+    .bind(id)
+    .first<{ conf_date: string | null }>();
+  const already = await db
+    .prepare("SELECT actual_date FROM order_stages WHERE order_id = ? AND stage = 'sal'")
+    .bind(id)
+    .first<{ actual_date: string | null }>();
+  if (already && already.actual_date) return;
+  // The hand-over is planned for the confirmation date, exactly as the drawer
+  // shows it; measured from today it would read as late on a fresh order.
+  await setStage(db, id, 'sal', todayISO(), order?.conf_date || null, u.sub, u.name || u.email || null);
+}
+
+/** The designers picked at intake, on the Design step before anyone is asked. */
+async function seedStageTeam(db: D1Database, id: string, stage: StageKey, subs: any, by: User) {
+  const wanted = (Array.isArray(subs) ? subs : [])
+    .map((s: any) => String(s || '').trim())
+    .filter(Boolean)
+    .slice(0, 8);
+  if (!wanted.length) return;
+  const people: StageAssignee[] = [];
+  for (const sub of wanted) {
+    const p = await getUser(db, sub);
+    // A stale account in a saved form is dropped, not fatal: the order still
+    // has to exist even if one of the names has since been deactivated.
+    if (p && p.active) people.push({ sub: p.sub, name: p.name || p.email || null });
+  }
+  if (people.length) await assignStage(db, id, stage, people, by.sub);
+}
+
 // ---------------------------------------------------------------- orders
 app.post('/api/orders', async (c) => {
   const denied = guard(c, 'order');
@@ -1590,6 +1642,8 @@ app.post('/api/orders', async (c) => {
   const u: User = c.get('user');
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'create',
     `${u.name || u.email || 'user'} created order ${id} for ${str(body.customer) || 'customer'}`);
+  await openSalesHandover(c.env.DB, id, u);
+  await seedStageTeam(c.env.DB, id, 'des', body.designers, u);
   return c.json({ ok: true, id, ...await receipt(c) });
 });
 
@@ -1640,12 +1694,15 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
 
   const u: User = c.get('user');
   const full = u.role === 'owner' || u.role === 'admin' || u.role === 'manager';
-  const assigned = await c.env.DB
-    .prepare('SELECT assigned_sub, assigned_name FROM order_stages WHERE order_id = ? AND stage = ?')
+  const assignedRow = await c.env.DB
+    .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
     .bind(id, stage)
-    .first<{ assigned_sub: string | null; assigned_name: string | null }>();
-  if (d && assigned?.assigned_sub && assigned.assigned_sub !== u.sub && !full) {
-    return c.json({ error: 'not_assigned', message: `${assigned.assigned_name || 'Someone else'} is handling this stage` }, 403);
+    .first<any>();
+  const onStage = readAssignees(assignedRow);
+  // Anybody on the step may close it; the list is the team, not a queue.
+  if (d && onStage.length && !onStage.some((p) => p.sub === u.sub) && !full) {
+    const who = onStage.map((p) => p.name || p.sub).join(', ');
+    return c.json({ error: 'not_assigned', message: `${who} ${onStage.length > 1 ? 'are' : 'is'} handling this stage` }, 403);
   }
 
   await setStage(c.env.DB, id, stage, d, planned ?? null, u.sub, u.name);
@@ -1671,28 +1728,176 @@ app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
 
   const me: User = c.get('user');
   const body = await jsonBody(c);
-  const sub = str(body.sub, 60);
   const full = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
-  let name: string | null = null;
-  let target: User | null = null;
-  if (sub) {
-    target = await getUser(c.env.DB, sub);
+  const row = await c.env.DB
+    .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+    .bind(id, stage)
+    .first<any>();
+  const current = readAssignees(row);
+
+  // Four ways to say the same thing, because three screens say it differently:
+  // `subs` replaces the team, `add`/`remove` move one name, and `sub` is the
+  // single-pick call an already-open tab still sends.
+  let wanted: string[];
+  if (Array.isArray(body.subs)) {
+    wanted = body.subs.map((s: any) => String(s || '').trim()).filter(Boolean);
+  } else if (body.add !== undefined) {
+    const add = str(body.add, 60);
+    wanted = [...current.map((p) => p.sub), ...(add ? [add] : [])];
+  } else if (body.remove !== undefined) {
+    const drop = str(body.remove, 60);
+    wanted = current.map((p) => p.sub).filter((s) => s !== drop);
+  } else if (body.sub !== undefined) {
+    const one = str(body.sub, 60);
+    wanted = one ? [one] : [];
+  } else {
+    wanted = current.map((p) => p.sub);
+  }
+
+  const next: StageAssignee[] = [];
+  for (const sub of [...new Set(wanted)].slice(0, 12)) {
+    const target = await getUser(c.env.DB, sub);
     if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
     if (!full && !sameDept(target.dept, me.dept)) {
       return c.json({ error: 'wrong_dept', message: 'You can only assign people from your own department' }, 400);
     }
-    name = target.name || target.email;
+    next.push({ sub: target.sub, name: target.name || target.email || null });
   }
 
-  await assignStage(c.env.DB, id, stage, sub, name);
+  await assignStage(c.env.DB, id, stage, next, me.sub);
   const label = STAGE_META.find((m) => m.key === stage)?.label || stage;
+  const names = next.map((p) => p.name || p.sub);
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'assign',
-    `${label}: ${name || 'unassigned'}`);
-  if (target) {
-    await notifyUser(c, target, `Task assigned: ${label}`, `${id} · ${label} is now on you. Open the CRM for the planned date.`, id);
+    `${label}: ${names.length ? names.join(', ') : 'unassigned'}`);
+  // Only the people who were just added hear about it: re-saving the same team
+  // must not page everybody again.
+  const before = new Set(current.map((p) => p.sub));
+  for (const p of next) {
+    if (before.has(p.sub)) continue;
+    const target = await getUser(c.env.DB, p.sub);
+    if (target) {
+      await notifyUser(c, target, `Task assigned: ${label}`, `${id} · ${label} is now on you. Open the CRM for the planned date.`, id);
+    }
   }
   return c.json({ ok: true, ...await receipt(c) });
 });
+
+/**
+ * Offer a step instead of putting it on somebody.
+ *
+ * The step stays with whoever has it until the person asked says yes; a
+ * `transfer` also names who is handing the work on, so accepting moves it rather
+ * than adding a second name to the same job.
+ */
+app.post('/api/orders/:id/stages/:stage/request', async (c) => {
+  const stage = c.req.param('stage') as StageKey;
+  if (!(STAGES as readonly string[]).includes(stage)) return c.json({ error: 'bad_stage' }, 400);
+  const me: User = c.get('user');
+  const settings = await getSettings(c.env.DB);
+  const caps = capabilities(me, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept);
+  const full = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
+  // Asking for work is for the department that owns the step and for whoever can
+  // place orders: sales asks Design, a designer asks a colleague to take it on.
+  if (!full && !caps.order && !caps[stage as Action]) {
+    return c.json({ error: 'forbidden', message: 'You cannot ask for this stage' }, 403);
+  }
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+
+  const body = await jsonBody(c);
+  const kind: StageRequestKind = body.kind === 'transfer' ? 'transfer' : 'assign';
+  const row = await c.env.DB
+    .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+    .bind(id, stage)
+    .first<any>();
+  const onStage = readAssignees(row);
+
+  const wanted = (Array.isArray(body.subs) ? body.subs : body.sub ? [body.sub] : [])
+    .map((s: any) => String(s || '').trim())
+    .filter(Boolean);
+  const targets: StageAssignee[] = [];
+  for (const sub of [...new Set(wanted)].slice(0, 8)) {
+    if (onStage.some((p) => p.sub === sub)) continue;
+    const target = await getUser(c.env.DB, sub);
+    if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
+    if (!full && !sameDept(target.dept, me.dept)) {
+      return c.json({ error: 'wrong_dept', message: 'You can only ask people from your own department' }, 400);
+    }
+    targets.push({ sub: target.sub, name: target.name || target.email || null });
+  }
+  if (!targets.length) {
+    return c.json({ error: 'nobody_to_ask', message: 'Pick somebody who is not already on this step' }, 400);
+  }
+
+  // A transfer names the hand that lets go: the caller's own name when they are
+  // on the step, otherwise the whole team, so accepting moves it off all of them.
+  const from = kind === 'transfer' ? (onStage.some((p) => p.sub === me.sub) ? onStage.filter((p) => p.sub === me.sub) : onStage) : [];
+  const { created, skipped } = await createStageRequests(c.env.DB, id, stage, kind, from, targets, me);
+  const label = STAGE_META.find((m) => m.key === stage)?.label || stage;
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'stage_request',
+    `${label}: asked ${targets.map((p) => p.name || p.sub).join(', ')} to ${kind === 'transfer' ? 'take it over' : 'take it on'}`);
+  for (const t of targets) {
+    if (skipped.includes(t.sub)) continue;
+    const target = await getUser(c.env.DB, t.sub);
+    if (!target) continue;
+    await notifyUser(
+      c,
+      target,
+      kind === 'transfer' ? `Work transfer: ${label}` : `Work request: ${label}`,
+      `${id} · ${me.name || 'Someone'} ${kind === 'transfer' ? 'wants to hand this over to you' : 'asked you to take this on'}. Accept it in the CRM.`,
+      id,
+    );
+  }
+  return c.json({ ok: true, requested: created.length, waiting: skipped.length, ...await receipt(c) });
+});
+
+/** Accept or decline an offer of work. Only the person it was sent to can answer. */
+async function answerStageRequest(c: any, yes: boolean) {
+  const me: User = c.get('user');
+  const req = await getStageRequest(c.env.DB, c.req.param('id'));
+  if (!req) return c.json({ error: 'not_found' }, 404);
+  if (req.status !== 'pending') {
+    return c.json({ error: 'already_decided', message: 'This request was already answered' }, 409);
+  }
+  const full = me.role === 'owner' || me.role === 'admin';
+  if (req.to_sub !== me.sub && !full) {
+    return c.json({ error: 'not_yours', message: 'This request is not addressed to you' }, 403);
+  }
+  const label = STAGE_META.find((m) => m.key === req.stage)?.label || req.stage;
+
+  if (yes) {
+    const row = await c.env.DB
+      .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+      .bind(req.order_id, req.stage)
+      .first<any>();
+    let list = readAssignees(row);
+    // A transfer moves the work: the hand that let go is taken off the step.
+    if (req.kind === 'transfer' && req.from_sub) list = list.filter((p) => p.sub !== req.from_sub);
+    if (!list.some((p) => p.sub === req.to_sub)) list.push({ sub: req.to_sub, name: req.to_name || me.name || null });
+    await assignStage(c.env.DB, req.order_id, req.stage, list, me.sub);
+  }
+
+  await decideStageRequest(c.env.DB, req.id, yes ? 'accepted' : 'declined', me.sub);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', req.order_id,
+    yes ? 'stage_accept' : 'stage_decline',
+    `${label}: ${me.name || me.email || 'user'} ${yes ? 'accepted the work' : 'declined the work'}`);
+  if (req.created_by && req.created_by !== me.sub) {
+    const asker = await getUser(c.env.DB, req.created_by);
+    if (asker) {
+      await notifyUser(
+        c,
+        asker,
+        `${label} ${yes ? 'accepted' : 'declined'}`,
+        `${req.order_id} · ${me.name || me.email || 'Someone'} ${yes ? 'took' : 'turned down'} ${label}.`,
+        req.order_id,
+      );
+    }
+  }
+  return c.json({ ok: true, ...await receipt(c) });
+}
+app.post('/api/stage-requests/:id/accept', (c) => answerStageRequest(c, true));
+app.post('/api/stage-requests/:id/decline', (c) => answerStageRequest(c, false));
 
 // Final sign-off from Admin / Manager once every department is finished.
 app.post('/api/orders/:id/approval', async (c) => {
@@ -3278,6 +3483,9 @@ app.post('/api/import', async (c) => {
         u.sub,
         true,
       );
+      // An imported order was taken by the person who imported it, so the
+      // hand-over is done on arrival here too - same rule as the form.
+      await openSalesHandover(c.env.DB, id, u);
       created++;
     } catch (err) {
       // A row that fails to save must say why. "1 skipped" with no reason sent
@@ -4853,6 +5061,10 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     // this, an admin who ticked a box kept the old buttons until a reload.
     out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept);
   }
+  // Work requests are a handful of rows and they change whenever a step changes
+  // hands, so they ride along with every delta instead of needing a signal of
+  // their own. A closed tab that reconnects sees the offers it missed.
+  out.stageRequests = await listStageRequests(db, null, 200);
   if (Array.isArray(changes.users) && changes.users.length) {
     const subs = changes.users.map(String);
     const all = await users();
@@ -5606,12 +5818,14 @@ app.post('/api/ai/act', async (c) => {
         const plan: any = enriched.live.plan;
         const planned = plan ? plan[stage] : null;
         const full = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
-        const assigned = await c.env.DB
-          .prepare('SELECT assigned_sub, assigned_name FROM order_stages WHERE order_id = ? AND stage = ?')
-          .bind(id, stage)
-          .first<{ assigned_sub: string | null; assigned_name: string | null }>();
-        if (d && assigned?.assigned_sub && assigned.assigned_sub !== me.sub && !full) {
-          throw new Error(`${assigned.assigned_name || 'Someone else'} is handling this stage`);
+        const onIt = readAssignees(
+          await c.env.DB
+            .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+            .bind(id, stage)
+            .first<any>(),
+        );
+        if (d && onIt.length && !onIt.some((p) => p.sub === me.sub) && !full) {
+          throw new Error(`${onIt.map((p) => p.name || p.sub).join(', ')} is handling this stage`);
         }
         await setStage(c.env.DB, id, stage, d, planned ?? null, me.sub, me.name);
         await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, d ? 'stage_done' : 'stage_reopen', desc || `AI set stage ${stage}`);
