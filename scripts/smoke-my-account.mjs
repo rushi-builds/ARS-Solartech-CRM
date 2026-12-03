@@ -91,7 +91,7 @@ const ok = (cond, label, extra = '') => {
 };
 
 const VIEWER = { sub: 'u2', name: 'Ravi', role: 'editor', dept: 'Sales', email: 'ravi@ars.test', active: 1 };
-const OWNER = { sub: 'u1', name: 'Rushi', role: 'owner', dept: 'Admin', email: 'owner@ars.test', active: 1 };
+const OWNER = { sub: 'u1', name: 'Rushi', role: 'owner', dept: 'Admin', email: 'owner@ars.test', active: 1, accessControl: true };
 const NOTHING = { order: false, settings: false, users: false, delete: false, approve: false };
 const EVERYTHING = {
   order: true, sal: true, des: true, apr: true, mat: true, ps: true, pf: true,

@@ -34,7 +34,9 @@ const settings = {
 // Shape matters: the app reads `me` (not `user`), `today`, and
 // `meta.depts` - a fixture that disagrees renders the page half-built.
 const bootstrap = {
-  me: { sub: 'u1', name: 'Rushi', role: 'owner', dept: 'Admin', email: 'owner@arssolartech.com', active: true },
+  // The mail server, the digest time and the switches are the Admin login's
+  // panel now, so this fixture reads it as that login does.
+  me: { sub: 'u1', name: 'Rushi', role: 'owner', dept: 'Admin', email: 'owner@arssolartech.com', active: true, accessControl: true },
   today: '2026-11-22',
   settings,
   users: [{ sub: 'u1', name: 'Rushi', role: 'owner', dept: 'Admin', email: 'owner@arssolartech.com', active: true }],

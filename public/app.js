@@ -6823,17 +6823,34 @@ function myMailRow() {
   const title = m.off
     ? (m.adminMuted ? 'Ask an admin to switch it back on' : 'Turn email back on')
     : 'Turn email off - an admin is told';
+  const mode = String((S.d.me && S.d.me.mail_mode) || 'all') === 'digest' ? 'digest' : 'all';
   return `
-        <div class="me-mail">
-          <div class="me-mail-txt">
-            <b>Work email</b>
-            <small>The daily briefing, tasks assigned to you and slip alerts.${m.off ? ' Password-reset codes still arrive - those are security mail.' : ''}</small>
-            ${tail}
+        <div class="me-mail${m.off ? ' is-off' : ''}">
+          <div class="me-mail-row">
+            <div class="me-mail-txt">
+              <b>Incoming mails</b>
+              <small>The daily briefing, tasks assigned to you and slip alerts.${m.off ? ' Password-reset codes still arrive - those are security mail.' : ''}</small>
+              ${tail}
+            </div>
+            <label class="switch small" title="${title}">
+              <input type="checkbox" data-mail-self aria-label="Incoming mails" ${m.off ? '' : 'checked'} />
+              <span class="switch-track"><span class="switch-dot"></span></span>
+            </label>
           </div>
-          <label class="switch small" title="${title}">
-            <input type="checkbox" data-mail-self aria-label="Work email" ${m.off ? '' : 'checked'} />
-            <span class="switch-track"><span class="switch-dot"></span></span>
-          </label>
+          <div class="me-mail-row me-mail-mode">
+            <div class="me-mail-txt">
+              <b>Delivery frequency</b>
+              <small>${mode === 'digest'
+                ? 'One mail each morning. Nothing is sent to you during the day.'
+                : 'Everything as it happens, plus the morning briefing.'}</small>
+            </div>
+            <span class="me-mail-pick">
+              <select data-mail-mode aria-label="Delivery frequency" ${m.off ? 'disabled' : ''}>
+                <option value="all"${mode === 'all' ? ' selected' : ''}>All mails</option>
+                <option value="digest"${mode === 'digest' ? ' selected' : ''}>Daily morning mail</option>
+              </select>
+            </span>
+          </div>
         </div>`;
 }
 
@@ -6907,6 +6924,7 @@ function accountCard() {
           <div><span>Department</span><b>${esc(me.dept || 'not set')}</b></div>
           <div><span>First signed in</span><b>${me.first_login_at ? esc(stampLong(me.first_login_at)) : '-'}</b></div>
         </div>
+        ${myMailRow()}
         <div class="me-actions">
           <button class="btn small" data-act="edit-profile">Edit profile</button>
           <button class="btn ghost small" data-act="change-my-password">Change password</button>
@@ -7780,131 +7798,40 @@ function viewSettings() {
   // disabled inputs.
   if (!canEdit && !canAccess && !canPower) return mySettingsPage();
 
-  // Settings used to be one long page: planning numbers, the calendar, the team,
-  // access control, mail, alerts and an outbox, all in one scroll. Most of that is
-  // read once a month, so it is three tabs - and the tab you were on is the tab you
-  // come back to, because the one you actually use should not need hunting.
-  // Planning is the shop's own numbers: lead times, plant capacity, the working
-  // week. Everybody who runs the plant needs it - an owner above all.
+  // Three tabs, in the order a shop uses them: the plan it runs on, the people
+  // it runs with, and the one mail it sends to all of them. Nothing else belongs
+  // on a shopkeeper's screen - the mail server, the roster buttons and the
+  // backup are the Admin login's, and they are not here to be looked at and not
+  // touched.
   //
-  // The other three are the back office: the team roster, who may hand out
-  // access, the mail server, the firm's letterhead. Those are the same tick that
-  // opens Users & roles, so a shop that wants them on a manager or on one owner
-  // ticks that screen for them; nothing here is decided by a role name alone.
+  // The letterhead (Documents) is the one exception: it prints on every invoice,
+  // so the account that runs the documents keeps it - that is the Admin, or
+  // whoever an admin has ticked Access control for.
   //
-  // An owner's Settings is therefore one tab - Planning - because the owner is
-  // the owner, not a second admin. Give them more and they get a mail server and
-  // a password-reset button they never asked for.
-  // ...and, until the shop has an Admin account, the owner *is* the admin: the
-  // first account must be able to set the firm's letterhead and its mail server,
-  // or a fresh workspace would have a Settings screen nobody could finish. The
-  // Worker applies the same rule to the API, so the two cannot disagree.
+  // A workspace with no Admin yet has nobody else to finish the setup, so the
+  // owner keeps Documents until one exists. The Worker applies the same rule to
+  // the API, so a hidden tab is a closed door and not just a hidden tab.
   const hasAdmin = (S.d.users || []).some((x) => x.active && String(x.role || '') === 'admin');
-  const backOffice = canPage('users') || !hasAdmin;
+  const backOffice = canAccess || !hasAdmin;
   const ALL_TABS = [
     { id: 'planning', label: 'Planning', icon: 'chart' },
-    { id: 'people', label: 'People', icon: 'users' },
-    { id: 'mail', label: 'Mail & alerts', icon: 'send' },
+    { id: 'team', label: 'Team', icon: 'users' },
+    { id: 'mail', label: 'Mail', icon: 'send' },
     // The firm's own letterhead: what every invoice and challan prints at the
     // top. It lives in Settings because it changes once and then applies to
     // every document, not per order.
     { id: 'documents', label: 'Documents', icon: 'file' },
   ];
-  const TABS = ALL_TABS.filter((t) => t.id === 'planning' || backOffice);
+  const TABS = ALL_TABS.filter((t) => {
+    if (t.id === 'documents') return backOffice;
+    // Mail to the whole team is the Settings power, which is what sends it.
+    if (t.id === 'mail') return canEdit;
+    return true;
+  });
   const tab = TABS.some((t) => t.id === S.settingsTab) ? S.settingsTab : 'planning';
   const panel = (id, html) => `<div class="set-panel" data-set-panel="${id}"${tab === id ? '' : ' hidden'}>${html}</div>`;
 
-  return `
-  <div class="set-tabs" role="tablist" aria-label="Settings">
-    ${TABS.map((t) => `<button type="button" role="tab" aria-selected="${tab === t.id}"
-      class="set-tab${tab === t.id ? ' on' : ''}" data-act="set-tab" data-tab="${t.id}">
-      ${icon(t.icon)}<span>${esc(t.label)}</span></button>`).join('')}
-  </div>
-
-  ${panel('planning', `
-  ${backOffice ? '' : `<div style="margin-bottom:14px">${accountCard()}</div>`}
-  <div class="split set-plan">
-    <div class="set-col">
-      <div class="card set-card">
-        <p class="set-eyebrow">Stage rules</p>
-        <h3 class="set-h">Lead Times &amp; Plant Capacity</h3>
-        <div class="set-grid">
-          ${unitField('Design &amp; BOM', 'dur_des', s.dur.des, 'days', canEdit)}
-          ${unitField('Drawing approval', 'dur_apr', s.dur.apr, 'days', canEdit)}
-          ${unitField('Material procurement', 'dur_pro', s.dur.pro, 'days', canEdit)}
-          ${unitField('QC inspection', 'dur_qc', s.dur.qc, 'day', canEdit)}
-          ${unitField('Packing &amp; dispatch', 'dur_dsp', s.dur.dsp, 'day', canEdit)}
-          ${unitField('Plant capacity (MT / working day)', 'cap', s.cap, 'MT / day', canEdit, 0.1, true)}
-          ${unitField('Tight buffer alert (days)', 'tight', s.tight, 'days', canEdit)}
-          <p class="set-note">Production days are calculated as ROUNDUP(MT ÷ capacity) unless an order overrides them.</p>
-        </div>
-      </div>
-
-      <div class="card set-card">
-        <div class="set-card-top">
-          <div>
-            <p class="set-eyebrow">Calendar / Working days</p>
-            <h3 class="set-h">Working Days</h3>
-          </div>
-          <div class="set-card-tags">
-            <span class="set-pill" data-workweek>${DAYS.length - s.off.length} working days / week</span>
-            <span class="set-hint">Unchecked days are treated as weekly off</span>
-          </div>
-        </div>
-        <div class="set-days">
-          ${DAYS.map((d, i) => `<label class="set-day${s.off.includes(i) ? '' : ' on'}">
-            <input type="checkbox" data-off="${i}" ${s.off.includes(i) ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
-            <i aria-hidden="true">&#10003;</i><span>${d}</span></label>`).join('')}
-        </div>
-        <p class="set-eyebrow set-eyebrow-gap">Holidays</p>
-        <div class="inline">
-          <input type="date" id="holidayDate" ${canEdit ? '' : 'disabled'} />
-          <button class="btn small ghost" data-act="add-holiday" ${canEdit ? '' : 'disabled'}>+ Add holiday</button>
-        </div>
-        <div class="holiday-tags" id="holidayTags" style="margin-top:10px">
-          ${s.holidays.length ? s.holidays.map((h) => `<span class="tag">${fmt(h)}<button data-act="del-holiday" data-date="${esc(h)}">×</button></span>`).join('') : '<span class="sub-line">No holidays added.</span>'}
-        </div>
-      </div>
-    </div>
-
-    <div data-sop-ref>${sopCard()}</div>
-  </div>
-
-  <div class="set-savebar">
-    <button class="btn ghost" data-act="reset-planning" ${canEdit ? '' : 'disabled'}>Reset defaults</button>
-    ${canEdit ? '<button class="btn primary" data-act="save-settings">Save planning settings</button>'
-      : '<span class="sub-line">Only an admin can change settings.</span>'}
-  </div>
-  `)}
-
-  ${panel('people', `
-  <div style="display:grid;gap:14px">
-      ${accountCard()}
-            ${teamSummaryCard(roster)}
-      ${canPower ? `<div class="card">
-        <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('box')}</span><div><p class="h-eyebrow">Data</p><h3>Backup &amp; import</h3></div></div><span class="badge grey">admin only</span></div>
-        <div class="inline">
-          <a class="btn small" href="/api/backup" download>Download full backup</a>
-          <button class="btn ghost small" data-act="export">Export orders CSV</button>
-          <button class="btn ghost small" data-act="import" ${cap('order') ? '' : 'disabled'}>Import orders</button>
-        </div>
-        <p class="sub-line" style="margin-top:10px">The backup is every table in the workspace as a zip - the order book, the notes, the invoices and who did what - with an Excel copy of each list. Passwords and photographs stay on the server. Export before a bulk import: imports always create new orders.</p>
-      </div>` : ''}
-  </div>
-  ${canAccess ? `<div class="card flush access-card" style="margin-top:14px" data-access-card>
-    ${accessCardHtml(canEdit, canPower)}
-  </div>` : `<p class="sub-line access-note" style="margin-top:14px">
-    <b>Access control</b> - who may do what, department by department - is edited by the Admin login.
-    An owner can be given it from there, one person at a time, by ticking <b>Users</b> for them.
-    ${(S.d.users || []).some((u) => u.active && String(u.role || '') === 'admin')
-      ? ''
-      : 'This workspace has no Admin account yet: add one from Users (Add user, role Admin), and that login holds Access control.'}
-  </p>`}
-  `)}
-
-  ${panel('documents', documentsPanel(canEdit))}
-
-  ${panel('mail', `
+  const mailFull = `
   ${mailPrefCard()}
     ${mailDispatchCard(s, nfy, canEdit, tzNow, channels)}
   <div class="card" style="margin-top:14px">
@@ -7964,7 +7891,118 @@ function viewSettings() {
       </table>
     </div>
   </div>
+`;
+
+  const broadcastCard = `
+      <div class="card">
+        <div class="card-head">
+          <div class="lead"><span class="head-ico grey">${icon('send')}</span>
+            <div><p class="h-eyebrow">Mail</p><h3>Mail everyone</h3></div></div>
+          <span class="badge grey">${(S.d.users || []).filter((u) => u.active && u.email).length} on the list</span>
+        </div>
+        <label class="field"><span>Subject</span>
+          <input data-bc2-subject maxlength="110" placeholder="A message from the office" ${canEdit ? '' : 'disabled'} /></label>
+        <label class="field" style="margin-top:10px"><span>Message</span>
+          <textarea data-bc2-message rows="5" maxlength="1500" ${canEdit ? '' : 'disabled'}
+            placeholder="What do you want the team to know? One or two sentences is usually enough."
+            style="width:100%;resize:vertical"></textarea></label>
+        <div class="inline" style="margin-top:12px">
+          ${canEdit ? '<button type="button" class="btn primary" data-act="broadcast-all">Send to everyone</button>' : ''}
+          <span class="hint">One mail, once, to every active account with an address. Somebody who switched mail off is skipped.</span>
+        </div>
+      </div>`;
+
+  return `
+  <div class="me-wrap">${accountCard()}</div>
+  <div class="set-tabs" role="tablist" aria-label="Settings">
+    ${TABS.map((t) => `<button type="button" role="tab" aria-selected="${tab === t.id}"
+      class="set-tab${tab === t.id ? ' on' : ''}" data-act="set-tab" data-tab="${t.id}">
+      ${icon(t.icon)}<span>${esc(t.label)}</span></button>`).join('')}
+  </div>
+
+  ${panel('planning', `
+  <div class="split set-plan">
+    <div class="set-col">
+      <div class="card set-card">
+        <p class="set-eyebrow">Stage rules</p>
+        <h3 class="set-h">Lead Times &amp; Plant Capacity</h3>
+        <div class="set-grid">
+          ${unitField('Design &amp; BOM', 'dur_des', s.dur.des, 'days', canEdit)}
+          ${unitField('Drawing approval', 'dur_apr', s.dur.apr, 'days', canEdit)}
+          ${unitField('Material procurement', 'dur_pro', s.dur.pro, 'days', canEdit)}
+          ${unitField('QC inspection', 'dur_qc', s.dur.qc, 'day', canEdit)}
+          ${unitField('Packing &amp; dispatch', 'dur_dsp', s.dur.dsp, 'day', canEdit)}
+          ${unitField('Plant capacity (MT / working day)', 'cap', s.cap, 'MT / day', canEdit, 0.1, true)}
+          ${unitField('Tight buffer alert (days)', 'tight', s.tight, 'days', canEdit)}
+          <p class="set-note">Production days are calculated as ROUNDUP(MT ÷ capacity) unless an order overrides them.</p>
+        </div>
+      </div>
+
+      <div class="card set-card">
+        <div class="set-card-top">
+          <div>
+            <p class="set-eyebrow">Calendar / Working days</p>
+            <h3 class="set-h">Working Days</h3>
+          </div>
+          <div class="set-card-tags">
+            <span class="set-pill" data-workweek>${DAYS.length - s.off.length} working days / week</span>
+            <span class="set-hint">Unchecked days are treated as weekly off</span>
+          </div>
+        </div>
+        <div class="set-days">
+          ${DAYS.map((d, i) => `<label class="set-day${s.off.includes(i) ? '' : ' on'}">
+            <input type="checkbox" data-off="${i}" ${s.off.includes(i) ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
+            <i aria-hidden="true">&#10003;</i><span>${d}</span></label>`).join('')}
+        </div>
+        <p class="set-eyebrow set-eyebrow-gap">Holidays</p>
+        <div class="inline">
+          <input type="date" id="holidayDate" ${canEdit ? '' : 'disabled'} />
+          <button class="btn small ghost" data-act="add-holiday" ${canEdit ? '' : 'disabled'}>+ Add holiday</button>
+        </div>
+        <div class="holiday-tags" id="holidayTags" style="margin-top:10px">
+          ${s.holidays.length ? s.holidays.map((h) => `<span class="tag">${fmt(h)}<button data-act="del-holiday" data-date="${esc(h)}">×</button></span>`).join('') : '<span class="sub-line">No holidays added.</span>'}
+        </div>
+      </div>
+    </div>
+
+    <div data-sop-ref>${sopCard()}</div>
+  </div>
+
+  <div class="set-savebar">
+    <button class="btn ghost" data-act="reset-planning" ${canEdit ? '' : 'disabled'}>Reset defaults</button>
+    ${canEdit ? '<button class="btn primary" data-act="save-settings">Save planning settings</button>'
+      : '<span class="sub-line">Read-only: an admin holds this form.</span>'}
+  </div>
+  <div data-sop-ref style="margin-top:14px">${sopCard()}</div>
   `)}
+
+  ${panel('team', `
+  <div style="display:grid;gap:14px">
+      ${teamSummaryCard(roster)}
+      ${canAccess ? `<div class="card">
+        <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('box')}</span><div><p class="h-eyebrow">Data</p><h3>Backup &amp; import</h3></div></div></div>
+        <div class="inline">
+          <a class="btn small" href="/api/backup" download>Download full backup</a>
+          <button class="btn ghost small" data-act="export">Export orders CSV</button>
+          <button class="btn ghost small" data-act="import" ${cap('order') ? '' : 'disabled'}>Import orders</button>
+        </div>
+        <p class="sub-line" style="margin-top:10px">The backup is every table in the workspace as a zip - the order book, the notes, the invoices and who did what - with an Excel copy of each list. Passwords and photographs stay on the server. Export before a bulk import: imports always create new orders.</p>
+      </div>` : ''}
+      ${myAccessCard()}
+  </div>
+  ${canAccess ? `<div class="card flush access-card" style="margin-top:14px" data-access-card>
+    ${accessCardHtml(canEdit, canPower)}
+  </div>` : `<p class="sub-line access-note" style="margin-top:14px">
+    <b>Access control</b> - who may do what, department by department - is edited by the Admin login.
+    An owner can be given it from there, one person at a time, by ticking <b>Users</b> for them.
+    ${hasAdmin ? '' : 'This workspace has no Admin account yet: add one from Users (Add user, role Admin), and that login holds Access control.'}
+  </p>`}
+  `)}
+
+  ${panel('documents', documentsPanel(canEdit))}
+
+  ${panel('mail', `${broadcastCard}${canAccess ? mailFull : ''}`)}
+
   `;
 }
 
@@ -14534,6 +14572,33 @@ const ACTIONS = {
    * mail in every inbox at once: the dialog names the audience and the number of
    * people before anything is sent.
    */
+  'broadcast-all': async () => {
+    const subjectEl = $('[data-bc2-subject]');
+    const msgEl = $('[data-bc2-message]');
+    const subject = String((subjectEl && subjectEl.value) || '').trim();
+    const message = String((msgEl && msgEl.value) || '').trim();
+    if (message.length < 5) { if (msgEl) msgEl.focus(); toast('Write the message first', 'warn'); return; }
+    const people = (S.d.users || []).filter((u) => u.active && u.email).length;
+    modal({
+      title: 'Mail everyone?',
+      sub: `${people} ${people === 1 ? 'person' : 'people'} will get this from the office address. It cannot be unsent.`,
+      body: `<div class="bc-preview">
+        <b>${esc(subject || 'A message from the office')}</b>
+        <p>${esc(message)}</p>
+      </div>`,
+      submit: 'Send it',
+      submitClass: 'primary',
+      centerTitle: false,
+      async onSubmit() {
+        const res = await api('/api/mail/broadcast', 'POST', { dept: '', subject, message });
+        closeModal();
+        if (subjectEl) subjectEl.value = '';
+        if (msgEl) msgEl.value = '';
+        toast(`${res.sent} sent${res.skipped ? ` · ${res.skipped} already had it` : ''}${res.failed ? ` · ${res.failed} failed` : ''}`, res.failed ? 'warn' : 'ok', 'Message');
+      },
+    });
+  },
+
   'mail-broadcast': async () => {
     const deptEl = $('[data-bc-dept]');
     const subjectEl = $('[data-bc-subject]');
@@ -16001,6 +16066,23 @@ document.addEventListener('change', async (ev) => {
     try { await saveMyMail(true); } catch (e) { toast(e.message, 'err'); }
     return;
   }
+  // How often mail arrives. Two real answers, saved on the person's own row:
+  // 'All mails' is everything as it happens plus the briefing, 'Daily morning
+  // mail' is the briefing and the slip alerts only.
+  const modeSel = ev.target.closest('[data-mail-mode]');
+  if (modeSel) {
+    const want = String(modeSel.value) === 'digest' ? 'digest' : 'all';
+    try {
+      await apiWithDelta('/api/me', 'PATCH', { mailMode: want });
+      if (S.d.me) S.d.me.mail_mode = want;
+      toast(want === 'digest' ? 'One mail each morning.' : 'Every mail as it happens.', 'ok', 'Mail');
+      render();
+    } catch (e) {
+      toast(e.message || 'Could not save that', 'err');
+    }
+    return;
+  }
+
   const asgSel = ev.target.closest('[data-assign-stage]');
   if (asgSel) {
     try {

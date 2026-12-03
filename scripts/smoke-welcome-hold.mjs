@@ -77,7 +77,7 @@ console.log('\nthe batch reaches the people who are waiting, and nobody else');
 }
 
 const users = [
-  { sub: 'u1', name: 'Amol Sonar', role: 'owner', dept: 'Management', email: 'amol@ars.test', active: 1 },
+  { sub: 'u1', name: 'Amol Sonar', role: 'owner', dept: 'Management', email: 'amol@ars.test', active: 1, accessControl: true },
   { sub: 'u2', name: 'Ravi Kumar', role: 'editor', dept: 'Sales', email: 'ravi@ars.test', active: 1 },
   { sub: 'u3', name: 'Ketan Patil', role: 'manager', dept: 'Sales', email: 'ketan@ars.test', active: 1, welcome_pending: 1 },
   { sub: 'u4', name: 'Priya Nair', role: 'editor', dept: 'Design', email: 'priya@ars.test', active: 1, welcome_pending: 1 },

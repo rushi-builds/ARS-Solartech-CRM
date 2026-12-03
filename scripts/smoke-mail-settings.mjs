@@ -24,7 +24,7 @@ const ok = (cond, label, extra = '') => {
 // The view is rendered by a template function; pulling it out and running it is
 // the only way to see duplicates the user would actually get.
 const bootstrap = {
-  me: { sub: 'u1', name: 'R', role: 'owner', dept: 'Super Admin', email: 'a@b.c', active: true },
+  me: { sub: 'u1', name: 'R', role: 'owner', dept: 'Super Admin', email: 'a@b.c', active: true, accessControl: true },
   today: '2026-11-23', revision: '1',
   settings: {
     dur: { des: 5, apr: 3, pro: 10, qc: 2, dsp: 2 }, cap: 12, tight: 3, off: [0], holidays: [],

@@ -1306,8 +1306,13 @@ async function deliverOne(
  * their own screen. Read through one function so the briefing, the alert sweep
  * and the per-person delivery log cannot disagree about who is on.
  */
-function mailSilent(settings: Settings, u: User): boolean {
+function mailSilent(settings: Settings, u: User, when: 'instant' | 'daily' = 'daily'): boolean {
   if (u.mail_off) return true;
+  // 'Daily morning mail' is a real choice, not a decoration: the person still
+  // gets the briefing and the slip alerts (kind 'daily'), and no copy of every
+  // event as it happens (kind 'instant'). Somebody who wants one mail a morning
+  // should not have to switch mail off completely to get it.
+  if (when === 'instant' && String(u.mail_mode || '') === 'digest') return true;
   return (settings.notify.mailMute || []).some((x) => String(x) === String(u.sub));
 }
 
@@ -1374,8 +1379,9 @@ async function notifyUser(
   // the escalation path, manual nudge - and missing one is how somebody who
   // asked for silence keeps getting mail.
   const muted = mailSilent(settings, target);
+  const quietInstant = mailSilent(settings, target, 'instant');
   const channels: { channel: string; target: string | null }[] = [];
-  if (!muted && settings.notify.email && target.email) channels.push({ channel: 'email', target: target.email });
+  if (!muted && !quietInstant && settings.notify.email && target.email) channels.push({ channel: 'email', target: target.email });
   if (settings.notify.whatsapp && target.phone) channels.push({ channel: 'whatsapp', target: target.phone });
   if (settings.notify.webhook) channels.push({ channel: 'webhook', target: target.phone || target.email || null });
   for (const ch of channels) {
@@ -3071,6 +3077,15 @@ app.patch('/api/me', async (c) => {
   // turning mail off is not sending an empty form.
   let mailGiven = false;
   let mailChanged: boolean | null = null;
+  // 'all' or 'digest'. Bounded here so nothing else can land in the column, and
+  // kept separate from `mailOff` because they answer two different questions.
+  let modeGiven = false;
+  if (body.mailMode !== undefined) {
+    modeGiven = true;
+    const mode = String(body.mailMode || '') === 'digest' ? 'digest' : 'all';
+    await c.env.DB.prepare('UPDATE users SET mail_mode = ?, updated_at = ? WHERE sub = ?')
+      .bind(mode, new Date().toISOString(), me.sub).run();
+  }
   if (body.mailOff !== undefined) {
     mailGiven = true;
     const off = body.mailOff === true || body.mailOff === 1 || body.mailOff === '1' || body.mailOff === 'on';
@@ -3181,7 +3196,7 @@ app.patch('/api/me', async (c) => {
   if (!cols.length) {
     // Only a request that carried nothing at all is a bad request: "mail is
     // already off, leave it off" is a real answer, not an error.
-    if (!mailGiven && !photoGiven) return c.json({ error: 'bad_request', message: 'Nothing to change' }, 400);
+    if (!mailGiven && !photoGiven && !modeGiven) return c.json({ error: 'bad_request', message: 'Nothing to change' }, 400);
     if (photoGiven) {
       await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', me.sub, 'photo',
         `${me.name || me.email || 'Someone'} ${photoSet ? 'added a profile photo' : 'removed their profile photo'}`);

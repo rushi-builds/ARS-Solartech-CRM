@@ -105,13 +105,13 @@ console.log('\nthe upgrade adds the ticks instead of taking screens away');
 console.log('\nthe sidebar is the list of ticks, and nothing else');
 {
   const ADMIN_ROW = { sub: 'u2', name: 'Rita Admin', role: 'admin', dept: 'Management', email: 'r@ars.test', active: 1 };
-  const boot = (caps, hash = '#/dashboard', users = null) => {
+  const boot = (caps, hash = '#/dashboard', users = null, role = 'owner') => {
     const dom = new JSDOM(html, { url: 'https://crm.test/' + hash, runScripts: 'dangerously', pretendToBeVisual: true });
     const { window } = dom;
     window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
     window.open = () => ({});
     window.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} };
-    const me = { sub: 'u1', name: 'Amol Sonar', role: 'owner', dept: 'Management', email: 'a@ars.test', active: 1 };
+    const me = { sub: 'u1', name: 'Amol Sonar', role, dept: 'Management', email: 'a@ars.test', active: 1 };
     const snapshot = {
       me, today: '2026-12-03', revision: '1', seq: 1,
       settings: {
@@ -154,6 +154,7 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   const shown = links(w);
   ok(shown.includes('#/orders') && shown.includes('#/settings'), 'an owner sees the work and Settings', shown.join(' '));
   ok(!shown.includes('#/users'), 'and not Users & roles');
+  ok(!shown.includes('#/activity'), 'nor Activity');
   ok(!shown.includes('#/activity'), 'and no Activity link');
   ok(!shown.includes('#/sessions'), 'and no Sessions link');
 
@@ -165,43 +166,51 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   ok(shown2.includes('#/activity') && shown2.includes('#/sessions'),
     'ticking them puts both back on the sidebar', shown2.join(' '));
 
-  // The owner's Settings is the plan, and nothing else: no roster, no mail
-  // server, no letterhead. A shop that has an Admin is the case that counts -
-  // from the moment that account exists, the back office is theirs.
+  // The owner's Settings is three tabs: the plan, the people, and one mail to
+  // all of them. The letterhead and the mail server are the Admin login's, and
+  // a shop that has an Admin is the case that counts.
   const ownerRow = { sub: 'u1', name: 'Amol Sonar', role: 'owner', dept: 'Management', email: 'a@ars.test', active: 1 };
   const tiles = (w) => [...w.document.querySelectorAll('.set-tab')].map((b) => b.dataset.tab);
   const wS = boot(ownerCaps, '#/settings', [ownerRow, ADMIN_ROW]);
   await wait(500);
   const ownerTabs = tiles(wS);
-  ok(ownerTabs.length === 1 && ownerTabs[0] === 'planning', 'an owner\'s Settings has one tab: Planning', ownerTabs.join(' '));
+  ok(ownerTabs.join(' ') === 'planning team mail', 'an owner\'s Settings has Planning, Team and Mail', ownerTabs.join(' '));
   const ownerSettingsHtml = wS.document.querySelector('#view').innerHTML;
   ok(/Lead Times &amp; Plant Capacity|Lead Times & Plant Capacity/.test(ownerSettingsHtml),
-    'the tab that is there is the planning control');
-  ok(!/mail server|Mail &amp; alerts/i.test(ownerSettingsHtml.split('set-tabs')[1].split('set-panel')[0]),
-    'and no mail tab is offered beside it');
-  // Their own account - password, profile - must still be reachable from there.
+    'Planning is the planning control');
+  ok(/Mail everyone/.test(ownerSettingsHtml) && !!wS.document.querySelector('[data-bc2-subject]'),
+    'Mail is one card that mails everybody: a subject and a message');
+  ok(!/Mail &amp; alerts/.test(ownerSettingsHtml), 'and the admin\'s mail server is not on it');
+  ok(!/data-access-card/.test(ownerSettingsHtml), 'nor Access control');
+  ok(!/Backup &amp; import/.test(ownerSettingsHtml), 'nor the backup');
+  // Their own account - password, profile, how often mail arrives.
   ok(/change-my-password/.test(ownerSettingsHtml), 'the owner can still change their own password');
+  const freq = wS.document.querySelector('[data-mail-mode]');
+  ok(!!freq && [...freq.options].map((o) => o.textContent.trim()).join('|') === 'All mails|Daily morning mail',
+    'and pick how often mail arrives', freq ? [...freq.options].map((o) => o.textContent.trim()).join(' / ') : 'missing');
 
   // A manager holds no roster tick either, so the back office stays shut.
   const managerCaps = { settings: true, order: true, users: false, page_settings: true, page_dashboard: true, page_users: false };
   const wm = boot(managerCaps, '#/settings', [ownerRow, ADMIN_ROW]);
   await wait(400);
   const managerTabs = tiles(wm);
-  ok(managerTabs.length === 1 && managerTabs[0] === 'planning', 'a manager\'s Settings is the plan too', managerTabs.join(' '));
+  ok(managerTabs.join(' ') === 'planning team mail', 'a manager gets the same three - no Documents', managerTabs.join(' '));
+  ok(/data-access-card/.test(wm.document.querySelector('#view').innerHTML) === false,
+    'and no Access control card');
 
   // The admin keeps all four.
   const adminCaps = { settings: true, users: true, page_settings: true, page_users: true, page_dashboard: true };
-  const wa = boot(adminCaps, '#/settings', [ownerRow, ADMIN_ROW]);
+  const wa = boot(adminCaps, '#/settings', [ownerRow, ADMIN_ROW], 'admin');
   await wait(400);
   const adminTabs = tiles(wa);
-  ok(adminTabs.join(' ') === 'planning people mail documents', 'the admin keeps all four tabs', adminTabs.join(' '));
+  ok(adminTabs.join(' ') === 'planning team mail documents', 'the admin keeps the letterhead too', adminTabs.join(' '));
 
   // A fresh workspace has no Admin yet, and then the owner must be able to
   // finish the setup - letterhead, mail server - or nothing could ever be set.
   const wFresh = boot(ownerCaps, '#/settings');
   await wait(400);
   const freshTabs = tiles(wFresh);
-  ok(freshTabs.join(' ') === 'planning people mail documents',
+  ok(freshTabs.join(' ') === 'planning team mail documents',
     'with no Admin account yet, the owner can still finish the setup', freshTabs.join(' '));
 
   // A hand-typed address is turned away before the screen is drawn.

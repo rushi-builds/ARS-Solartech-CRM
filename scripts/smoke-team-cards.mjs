@@ -164,8 +164,10 @@ console.log('Settings: the team is a summary, not a second directory');
   // Nothing that worked may regress.
   ok(!!doc.querySelector('[data-set="dur_des"]'), 'planning inputs are still editable');
   ok(/Working days/.test(view), 'the calendar is still there');
-  ok(/Backup & import/.test(view), 'an admin still has backup');
-  ok(/WhatsApp, webhook/.test(view), 'and delivery');
+  // A backup is the whole workspace - who did what included - and the mail
+  // server underneath it is plumbing. Both belong to the Admin login now.
+  ok(!/Backup & import/.test(view), 'the backup card is the Admin login\'s, not an owner\'s');
+  ok(!/WhatsApp, webhook/.test(view), 'and so is the mail server');
   // An owner does not get the matrix, whether or not the shop has an Admin
   // account: the keys live with the Admin login, and an owner is given them from
   // there if the shop wants that.
@@ -177,8 +179,10 @@ console.log('Settings: the team is a summary, not a second directory');
   // invoice needed a letterhead to print.
   const tabs = [...doc.querySelectorAll('.set-tab')];
   const labels = tabs.map((t) => t.textContent.trim());
-  ok(tabs.length === 4 && labels.join('|') === 'Planning|People|Mail & alerts|Documents',
-    'Settings is four tabs, and no more', labels.join(' / '));
+  // Three tabs for a shop, plus the letterhead while no Admin account exists to
+  // own it. Planning, the people, and one mail to all of them.
+  ok(tabs.length === 4 && labels.join('|') === 'Planning|Team|Mail|Documents',
+    'Settings is Planning, Team, Mail - and Documents until an Admin exists', labels.join(' / '));
   ok(tabs[0] && tabs[0].classList.contains('on'), 'Planning is the one open');
   const shown = () => [...window.document.querySelectorAll('[data-set-panel]')].filter((x) => !x.hidden);
   ok(shown().length === 1 && shown()[0].dataset.setPanel === 'planning',
@@ -188,18 +192,22 @@ console.log('Settings: the team is a summary, not a second directory');
 
   tabs[1].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(140);
-  ok(shown().length === 1 && shown()[0].dataset.setPanel === 'people',
-    'People opens on its own panel', shown().map((x) => x.dataset.setPanel).join(','));
+  ok(shown().length === 1 && shown()[0].dataset.setPanel === 'team',
+    'Team opens on its own panel', shown().map((x) => x.dataset.setPanel).join(','));
   ok(/5 people in 5 departments/.test(shown()[0].textContent), 'with the team in it');
   ok(!shown()[0].querySelector('[data-access-card]'), 'and no access control card in it, for an owner');
-  ok(!!shown()[0].querySelector('.me-card'), 'and the account card');
+  ok(!!doc.querySelector('.me-card'), 'and the account card leads the page, above the tabs');
 
   [...window.document.querySelectorAll('.set-tab')][2]
     .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(140);
   ok(shown().length === 1 && shown()[0].dataset.setPanel === 'mail',
-    'Mail & alerts opens its own panel', shown().map((x) => x.dataset.setPanel).join(','));
-  ok(/WhatsApp, webhook/.test(shown()[0].textContent), 'with delivery, escalation and the outbox in it');
+    'Mail opens on its own panel', shown().map((x) => x.dataset.setPanel).join(','));
+  // An owner sends the team one mail: subject and message. The server, the
+  // senders and the outbox are the Admin login's, and are not on this tab.
+  ok(/Mail everyone/.test(shown()[0].textContent) && !!shown()[0].querySelector('[data-bc2-subject]'),
+    'with the one card that mails everybody');
+  ok(!/WhatsApp, webhook/.test(shown()[0].textContent), 'and none of the mail server, which is the admin\'s');
   ok(window.eval('S.settingsTab') === 'mail', 'and the tab is remembered for the next repaint');
 }
 
@@ -242,7 +250,10 @@ console.log('\nAccess control: the Admin login holds it, an owner only by an adm
     await wait(150);
     await go(window, '#/settings');
     const doc = window.document;
+    const view = doc.querySelector('#view').textContent;
     ok(!!doc.querySelector('[data-access-card]'), 'the Admin login gets it, whatever their department');
+    ok(/Backup & import/.test(view) && /WhatsApp, webhook/.test(view),
+      'with the backup and the mail server, which are that login\'s own tools');
   }
 
   // The one way an owner may have it: the admin ticks Users for that person.
