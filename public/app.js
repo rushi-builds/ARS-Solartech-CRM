@@ -5601,7 +5601,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
             <span class="pill-time${mailOn && nfy.adminReport ? '' : ' is-off'}">${esc(adminAt)}</span>
           </div>
 
-          <label class="mail-feature">
+          <div class="mail-feature">
             <label class="switch small"><input type="checkbox" data-notify="digestOnlyWithWork" ${mailOn && nfy.digestOnlyWithWork !== false ? 'checked' : ''} ${kidsDis} />
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
@@ -5609,7 +5609,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
               <p>Nothing of their own and nothing waiting in their department - no mail that morning.</p>
             </div>
             <span class="pill-time${mailOn ? '' : ' is-off'}">${mailOn && nfy.digestOnlyWithWork !== false ? 'Quiet' : 'Everyone'}</span>
-          </label>
+          </div>
 
           <div class="mail-feat-head">
             <b>Event mail</b>
@@ -5657,8 +5657,8 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
         <div>
           <b>Who gets the morning briefing</b>
           <p class="sub-line" style="margin-top:3px">
-            Everyone with an address, by department. A new joiner is added automatically - switch off
-            only the people who should <b>not</b> get mail.
+            Everyone with an address, by department. New joiners are added by themselves - switch off only
+            the people who should <b>not</b> get mail.
           </p>
         </div>
         <span class="pill-status ${mutedCount ? 'off' : 'on'}" data-mute-count>
@@ -5712,7 +5712,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
                <span class="badge amber">Off · they asked</span>
              </div>`).join('')}
              <p class="sub-line" style="margin-top:7px;font-size:11.5px">
-               They switched their own work email off${selfOff.length === 1 ? '' : ''} - only they can switch it back on, from their own card.
+               They switched their own work email off - only they can switch it back on, from their own card.
              </p>
            </div>`
         : ''}
@@ -5725,11 +5725,11 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
           <div>
             <b>Sending addresses</b>
             <p class="sub-line" style="margin-top:3px">
-              Four kinds of mail, four senders. The domain of every address here must be verified
-              with the mail provider - Resend refuses the rest, and a refusal is reported here.
+              Four kinds of mail, four senders. Every domain here must be verified with the mail provider -
+              a refusal shows up in the alert log.
             </p>
           </div>
-          <span class="pill-time">${esc((routes.briefing || {}).from || 'not set')}</span>
+          <span class="pill-time">${['briefing', 'alert', 'admin', 'accounts'].filter((k) => (routes[k] || {}).from).length} of 4 set</span>
         </summary>
         <div class="mail-people-body">
           <div class="mail-routes">${routeRows}</div>
@@ -5746,8 +5746,8 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
           <div>
             <b>Notices &amp; light lines</b>
             <p class="sub-line" style="margin-top:3px">
-              Up to one line a day, at the foot of the briefing: a reminder, a thank-you, a Friday note.
-              Rides inside a mail people already open - never a separate envelope.
+              Up to one line a day at the foot of the briefing - a reminder, a thank-you, a Friday note.
+              Never a separate envelope.
             </p>
           </div>
           <span class="pill-status ${notices.some((n) => n.on) ? 'on' : 'off'}">
@@ -5777,7 +5777,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
               <span class="hint">${noticeDaySummary(S.noticeDays)}</span>
             </div>
           </div>
-          <label class="mail-feature" style="margin-top:10px">
+          <div class="mail-feature" style="margin-top:10px">
             <label class="switch small"><input type="checkbox" data-notify="aiWording" ${nfy.aiWording !== false ? 'checked' : ''} ${kidsDis} />
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
@@ -5785,8 +5785,8 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
               <p>The opening line of the briefing and the suggestion button. It may reword a line; it never supplies a date, an amount or a name.</p>
             </div>
             <span class="pill-time${nfy.aiWording !== false ? '' : ' is-off'}">${nfy.aiWording !== false ? 'Words only' : 'Off'}</span>
-          </label>
-          <label class="mail-feature" style="margin-top:12px">
+          </div>
+          <div class="mail-feature" style="margin-top:12px">
             <label class="switch small"><input type="checkbox" data-notify="noticeAuto" ${nfy.noticeAuto ? 'checked' : ''} ${kidsDis} />
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
@@ -5794,7 +5794,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
               <p>Only on a Friday, only when you have not written one yourself.</p>
             </div>
             <span class="pill-time">Fridays</span>
-          </label>
+          </div>
         </div>
       </details>
 
@@ -5804,8 +5804,8 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
           <div>
             <b>Message everyone</b>
             <p class="sub-line" style="margin-top:3px">
-              One mail from the admin address to the whole team, or to one department.
-              Somebody who switched mail off does not get it.
+              One mail from the admin address to the team, or to one department. Somebody who switched
+              mail off does not get it.
             </p>
           </div>
           <span class="pill-time">Admin</span>
@@ -5834,14 +5834,14 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
           <div>
             <b>Welcome mail</b>
             <p class="sub-line" style="margin-top:3px">
-              One mail per person: the logo header, their login, their password, the four things the
-              software does, and one button into it. The office inbox gets a copy.
+              One mail per person in the approved letterhead: their login, their password, the four things
+              the software does, and one button into it. The office inbox gets a copy.
             </p>
           </div>
           <span class="pill-time">Admin</span>
         </summary>
         <div class="mail-people-body">
-          <label class="mail-feature">
+          <div class="mail-feature">
             <label class="switch small"><input type="checkbox" data-notify="holdWelcome" data-notify-invert ${nfy.holdWelcome ? '' : 'checked'} ${kidsDis} />
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
@@ -5850,7 +5850,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
                  Off: accounts are added quietly and marked as waiting, and one send below reaches exactly them.</p>
             </div>
             <span class="pill-time${nfy.holdWelcome ? ' is-off' : ''}">${nfy.holdWelcome ? 'Held' : 'Sent at once'}</span>
-          </label>
+          </div>
           <div class="mail-feature">
             <div class="feature-main">
               <b>The password in every mail</b>
@@ -7614,15 +7614,10 @@ function viewSettings() {
   <div class="card" style="margin-top:14px">
     <div class="card-head">
       <div class="lead">
-        <span class="head-ico grey">${icon('clock')}</span>
+        <span class="head-ico grey">${icon('phone')}</span>
         <div><p class="h-eyebrow">Delivery</p><h3>WhatsApp, webhook &amp; escalation</h3></div>
       </div>
-      <div class="inline">
-        <span class="badge ${channels.email || channels.whatsapp || channels.webhook ? 'green' : 'grey'}">${channels.email || channels.whatsapp || channels.webhook ? 'Channel ready' : 'In-app only'}</span>
-        ${canEdit ? '<button class="btn ghost small" data-act="test-alert">Send test alert</button>' : ''}
-        ${canEdit ? '<button class="btn ghost small" data-act="run-sweep">Run daily sweep</button>' : ''}
-        ${canEdit ? '<button class="btn ghost small" data-act="run-escalations">Run escalation</button>' : ''}
-      </div>
+      <span class="badge ${channels.email || channels.whatsapp || channels.webhook ? 'green' : 'grey'}">${channels.email || channels.whatsapp || channels.webhook ? 'Channel ready' : 'In-app only'}</span>
     </div>
     <div class="del-grid">
       <label class="del-box">
@@ -7637,8 +7632,13 @@ function viewSettings() {
       </label>
     </div>
     <div class="del-foot">
-      <p class="sub-line">Missing API keys are logged as failed sends. The notification bell always works.</p>
-      ${canEdit ? '<button class="btn primary" data-act="save-alerts">Save alert settings</button>' : ''}
+      <p class="sub-line">Missing API keys are logged as failed sends. The bell in the app always works.</p>
+      <div class="inline">
+        ${canEdit ? '<button class="btn ghost small" data-act="test-alert">Send test alert</button>' : ''}
+        ${canEdit ? '<button class="btn ghost small" data-act="run-sweep">Run daily sweep</button>' : ''}
+        ${canEdit ? '<button class="btn ghost small" data-act="run-escalations">Run escalation</button>' : ''}
+        ${canEdit ? '<button class="btn primary" data-act="save-alerts">Save delivery settings</button>' : ''}
+      </div>
     </div>
   </div>
 
@@ -7646,7 +7646,7 @@ function viewSettings() {
     <div class="card-head">
       <div class="lead">
         <span class="head-ico grey">${icon('clock')}</span>
-        <div><p class="h-eyebrow">Logs</p><h3>Recent Alert Logs</h3></div>
+        <div><p class="h-eyebrow">Logs</p><h3>Recent alert logs</h3></div>
       </div>
       <div class="inline">
         <span class="badge grey">All channels · ${outbox.length} sent</span>
