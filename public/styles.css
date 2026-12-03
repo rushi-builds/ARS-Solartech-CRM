@@ -3909,6 +3909,12 @@ html[data-theme="light"] .imp-modal .form-actions .btn.accept:hover { background
 }
 .imp-miss-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .imp-miss-three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+/* Under each plan box, one grey line saying what Settings has it at - so the
+   person can see the days this order will run on without opening Settings. */
+.imp-miss-row i.imp-plan-note {
+  font-style: normal; display: block; margin-top: 4px;
+  font-size: 10.5px; letter-spacing: .01em; color: var(--text-3, #7d8798);
+}
 .imp-miss-two label, .imp-miss-three label { display: grid; gap: 3px; min-width: 0; }
 .imp-miss-two label > span, .imp-miss-three label > span {
   font-size: 9.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3);
