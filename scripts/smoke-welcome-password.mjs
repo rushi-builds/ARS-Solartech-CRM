@@ -36,7 +36,7 @@ const load = async (entry) => {
 
 /* ── 1. the rule ───────────────────────────────────────────────────────── */
 console.log('one rule, and it reads the name the shop already writes');
-const { standardPassword } = await load('src/auth.ts');
+const { standardPassword, typedPasswordProblem, passwordProblem } = await load('src/auth.ts');
 {
   ok(standardPassword('Amit Pawar') === 'Amit@123', 'first name, capital letter, @123', standardPassword('Amit Pawar'));
   ok(standardPassword('ktm') === 'Ktm@123', 'a name typed in lower case is tidied, not copied', standardPassword('ktm'));
@@ -101,6 +101,27 @@ console.log('\nthe account is set to the word the mail prints, in that order');
   ok(/standardPassword\(/.test(create), 'a new account gets the rule when no password is typed');
   ok(/const password = givenPassword \|\| standardPassword\(name, email\)/.test(create),
     'and a password typed on purpose still wins, so an admin is not boxed in');
+
+  // The account that could not be created, with eleven characters in the field
+  // that said "at least 8": the browser left the rule's own word to the server,
+  // and the server measured the empty request instead of the rule.
+  ok(passwordProblem(undefined) === 'Password must be at least 8 characters',
+    'measuring an absent password is what said "at least 8 characters"');
+  ok(typedPasswordProblem(undefined) === null, 'an absent password is not a weak one');
+  ok(typedPasswordProblem('') === null && typedPasswordProblem('   ') === null, 'nor is a blank one');
+  ok(typedPasswordProblem('Vishal@123') === null, 'and the word the rule fills in passes when it is typed');
+  ok(typedPasswordProblem('abc') === 'Password must be at least 8 characters',
+    'a typed password that is really short is still refused');
+  ok(/typedPasswordProblem\(givenPassword\)/.test(create),
+    'the create route measures only a password that was given');
+
+  // The whole case from the screenshot, in one line: the field shows the rule's
+  // word for Vishal Patil, the browser sends no password, and the server accepts
+  // the request and sets exactly the word that was on screen.
+  ok(standardPassword('Vishal Patil', 'support@arsolartech.com') === 'Vishal@123',
+    'Vishal Patil reads Vishal@123 in the field', standardPassword('Vishal Patil'));
+  ok(typedPasswordProblem(undefined) === null && standardPassword('Vishal Patil') === 'Vishal@123',
+    'so leaving it alone creates the account with that word, instead of a password error');
 }
 
 /* ── 4. the screen asks for nothing ────────────────────────────────────── */

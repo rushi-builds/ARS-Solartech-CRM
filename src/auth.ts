@@ -157,6 +157,23 @@ export function passwordProblem(pw: unknown): string | null {
 }
 
 /** 0-4, for the strength meter in the UI. Length matters more than symbols. */
+/**
+ * The check for a password somebody *typed*, on the one route that does not
+ * need one.
+ *
+ * An account is created with the office rule when no password is given, so "no
+ * password" is not a short password - it is the normal case. `passwordProblem`
+ * reads `undefined` as `''` and calls it too short, which is how "Vishal@123",
+ * eight-plus characters visible in the field, came back as "Password must be at
+ * least 8 characters": the field held the rule's own word, the browser left it to
+ * the server exactly as designed, and the server measured the empty string that
+ * arrived instead of the rule it was about to apply.
+ */
+export function typedPasswordProblem(pw: unknown): string | null {
+  const s = String(pw ?? '').trim();
+  return s ? passwordProblem(s) : null;
+}
+
 export function passwordScore(pw: unknown): number {
   const s = String(pw ?? '');
   if (!s) return 0;
