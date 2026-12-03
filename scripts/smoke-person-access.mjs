@@ -99,7 +99,10 @@ ok(loginAllowed(null, A, {}, LOGIN) === false, 'a stranger is still a stranger')
 const appJs = readFileSync('public/app.js', 'utf8');
 const EIGHT = ['Sales', 'Design', 'Purchase', 'Store', 'Production', 'QA / QC', 'Dispatch', 'Management'];
 const bootstrap = {
-  me: { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Super Admin', email: 'o@ars.test', active: true },
+  // Access control is the Admin login's. This shop has given it to this owner
+  // from the matrix itself, which is the one way an owner gets it - the Worker
+  // says so in `accessControl`, and the card follows that answer.
+  me: { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Super Admin', email: 'o@ars.test', active: true, accessControl: true },
   today: '2026-11-23', revision: '1',
   settings: {
     dur: { des: 5, apr: 3, pro: 10, qc: 2, dsp: 2 }, cap: 12, tight: 3, off: [0], holidays: [],

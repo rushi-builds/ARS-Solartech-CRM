@@ -127,6 +127,57 @@ const STAGE_DEPT: Record<string, string> = {
 /** Departments that never had a preset keep the stage-level default. */
 const STAGE_ACTIONS: Action[] = ['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'];
 
+/**
+ * The matrix's own answer to "does it hand this person `action` on purpose?".
+ *
+ * Deliberately not `can()`: `can()` answers what a person may do, and an Owner
+ * answers yes to everything by role - including the preset lists, which ship
+ * with `users` on. This reads only the two places an admin actually chooses: the
+ * person's own list, and the rule for their department. That is what lets one
+ * owner be given Access control without every owner inheriting it.
+ */
+export function matrixGranted(
+  u: { sub?: string | null; dept?: string | null; active?: number } | null,
+  action: Action | string,
+  people?: PeopleAccess,
+  deptAccess?: Record<string, string[]>,
+): boolean {
+  if (!u || u.active === 0) return false;
+  const mine = people && u.sub ? people[u.sub] : undefined;
+  if (Array.isArray(mine)) return mine.includes(action);
+  const deptKey = departmentOf(u as User);
+  if (!deptKey || !deptAccess) return false;
+  for (const [name, list] of Object.entries(deptAccess)) {
+    if (sameDept(name, deptKey) && Array.isArray(list)) return list.includes(action);
+  }
+  return false;
+}
+
+/**
+ * Who may edit the access matrix itself: the Admin login, and anybody an admin
+ * has since ticked `users` for, one person at a time or for their department.
+ *
+ * Owners do not get it by role - "who may hand out keys" is the one thing the
+ * shop keeps to the Admin account. The designated root admin (ROOT_ADMIN_EMAIL)
+ * is the exception, so a shop can never lock itself out of its own matrix.
+ */
+export function canEditAccess(
+  u: User | null,
+  people?: PeopleAccess,
+  deptAccess?: Record<string, string[]>,
+  env?: { ROOT_ADMIN_EMAIL?: string },
+  adminExists = true,
+): boolean {
+  if (!u || !u.active) return false;
+  if (String(u.role || '') === 'admin') return true;
+  if (isRootAdmin(u, env)) return true;
+  if (matrixGranted(u, 'users', people, deptAccess)) return true;
+  // Nobody left to hold the keys: before the shop has an Admin account the
+  // Owners keep them, which is how the account that created the workspace has
+  // always worked. Without this a shop with no Admin could never set one up.
+  return !adminExists && String(u.role || '') === 'owner';
+}
+
 export function departmentOf(u: User | null): string | null {
   const d = String(u?.dept || '').trim();
   return d ? foldDept(d) : null;
@@ -142,8 +193,10 @@ export function can(
   if (!u || !u.active) return false;
   // The owner is never limited, whatever the matrix says.
   if (u.role === 'owner') return true;
-  // A department super admin opens the advanced backend settings (planning,
-  // working days, teams, alerts and the access matrix).
+  // Legacy: an account whose department was named "Super Admin" (or ticked
+  // dept_admin before roles did this job) still opens the backend Settings, so
+  // nobody loses a page they were using. It does NOT open Access control - that
+  // is `users`, and `users` is owners, admins and whoever they tick.
   if (isDeptSuperAdmin(u) && action === 'settings') return true;
   // One person's own list, when an admin has set one, beats their role. This
   // is the whole point of the per-person block in Access control: it decides

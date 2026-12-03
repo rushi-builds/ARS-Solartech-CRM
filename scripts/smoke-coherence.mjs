@@ -201,11 +201,13 @@ try {
     ok(before.order === true, 'a Sales editor may raise an order to begin with');
     const settings = (await api('/api/bootstrap', {}, owner)).json.settings;
     const theirSub = people.sales.sub;
+    // Access control is the Admin login's now, so the matrix is edited from the
+    // admin's tab - but it is the same tab, and the effect is what is being read.
     const saved = await put('/api/settings', {
       ...settings,
       accessPeople: { ...(settings.accessPeople || {}), [theirSub]: [] },
-    }, owner);
-    ok(saved.status === 200, 'the owner takes every power off that one account', saved.text.slice(0, 120));
+    }, jar.admin);
+    ok(saved.status === 200, 'the admin takes every power off that one account', saved.text.slice(0, 120));
     const after = await capsOf(jar.sales);
     ok(after.order === false, 'their own tab says so on its next request, with no sign-out');
     const tryOrder = await post('/api/orders', { customer: 'Should Not Exist' }, jar.sales);
@@ -214,7 +216,7 @@ try {
 
     const back = await put('/api/settings', {
       ...settings, accessPeople: settings.accessPeople || {},
-    }, owner);
+    }, jar.admin);
     ok(back.status === 200, 'putting them back is one save');
     ok((await capsOf(jar.sales)).order === true, 'and the power is theirs again with no reload');
   }
@@ -234,8 +236,8 @@ try {
     const saved = await put('/api/settings', {
       ...settings,
       accessPeople: { ...(settings.accessPeople || {}), [qcSub]: ['des'] },
-    }, owner);
-    ok(saved.status === 200, 'the owner gives the QC reviewer one extra power', saved.text.slice(0, 120));
+    }, jar.admin);
+    ok(saved.status === 200, 'the admin gives the QC reviewer one extra power', saved.text.slice(0, 120));
     const moved = await api(`/api/delta?rev=${encodeURIComponent(rev)}&seq=${seq}`, {}, jar.qc);
     ok(moved.json?.note === 'delta' && Object.keys(moved.json?.changes || {}).length > 0,
       'the next poll on their tab carries the change, without a reload', JSON.stringify(moved.json?.changes));
@@ -252,12 +254,21 @@ try {
     // other, which is how a Save can look applied and be dropped.
     const app = readFileSync('public/app.js', 'utf8');
     const workerSrc = readFileSync('src/worker.ts', 'utf8');
-    ok(/canAccess\s*=\s*isDeptSuper\(S\.d\.me\)\s*\|\|\s*cap\('users'\)/.test(app),
-      'the card is drawn for a super admin or for anyone who may hand out access',
+    const dbSrc = readFileSync('src/db.ts', 'utf8');
+    // Access control is the Admin login's - not an owner's by role, not a
+    // department's by name. An owner only sees it once an admin ticks Users for
+    // them in the matrix itself.
+    ok(/const canAccess = canEditAccess\(S\.d && S\.d\.me\);/.test(app),
+      'the card follows the server\'s answer, not the role',
       (app.match(/const canAccess = [^;]+;/) || [''])[0]);
-    ok(/mayEditMatrix\s*=\s*isDeptSuperAdmin\(u\)\s*\|\|\s*u\.role === 'owner'[\s\S]{0,160}?can\(u, 'users'/.test(workerSrc),
-      'and the server accepts the matrix from the same people',
-      (workerSrc.match(/const mayEditMatrix =[\s\S]{0,200}/) || [''])[0].split('\n').slice(0, 3).join(' '));
+    ok(!/canAccess\s*=\s*(cap\('users'\)|isDeptSuper)/.test(app),
+      'and neither the admin power nor a department name opens it by itself');
+    ok(/if \(String\(u\.role \|\| ''\) === 'admin'\) return true;/.test(dbSrc),
+      'the Worker keeps the keys with the Admin role',
+      (dbSrc.match(/export function canEditAccess[\s\S]{0,320}/) || [''])[0].split('\n')[2] || '');
+    ok(/const mayEditMatrix = canEditAccess\(/.test(workerSrc),
+      'and the matrix save asks the same question',
+      (workerSrc.match(/const mayEditMatrix = [^;]+;/) || [''])[0]);
 
     const settings = (await api('/api/bootstrap', {}, owner)).json.settings;
     // A real change, not an empty list over an absent one: absent and empty both

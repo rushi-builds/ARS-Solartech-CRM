@@ -102,6 +102,7 @@ import {
   getAccessRequest,
   isDeptSuperAdmin,
   isRootAdmin,
+  canEditAccess,
   listAccessRequests,
   noUsersYet,
   purgeSessions,
@@ -1464,7 +1465,14 @@ async function snapshot(c: any) {
   return {
     revision,
     seq,
-    me: user,
+    // `accessControl` travels with the account: it is the server's answer to
+    // "may they edit the matrix", and the card is drawn from it rather than
+    // from a rule the page works out for itself.
+    me: {
+      ...user,
+      accessControl: canEditAccess(user, settings.accessPeople, settings.accessDept, c.env,
+        users.some((x) => x.active && String(x.role || '') === 'admin')),
+    },
     capabilities: caps,
     settings,
     orders: enriched.map((o) => ({ ...forClient(o), tags: tags[o.id] || [], qc: qc[o.id] || null })),
@@ -2369,8 +2377,12 @@ app.put('/api/settings', async (c) => {
   // produced the worst kind of screen - a tick that saves, shows, and changes
   // nothing for the people it was meant for. Anyone who may hand out access may
   // say what that access is.
-  const mayEditMatrix = isDeptSuperAdmin(u) || u.role === 'owner'
-    || can(u, 'users', before.access, before.accessPeople, before.accessDept);
+  // Access control is the Admin login's, plus anybody an admin has ticked the
+  // Users power for. An Owner does not get it by role any more - and a
+  // department name is a place in the plant, not a set of keys.
+  const staff = await listUsers(c.env.DB);
+  const adminExists = staff.some((x) => x.active && String(x.role || '') === 'admin');
+  const mayEditMatrix = canEditAccess(u, before.accessPeople, before.accessDept, c.env, adminExists);
   if (!mayEditMatrix) {
     s.access = before.access;
     s.accessPeople = before.accessPeople;
