@@ -11,7 +11,7 @@
  *   · the mail prints that word beside the login id, once, with the keep-safe line;
  *   · every sender - one person, the batch, a fresh account - sets the account to
  *     the same word it mails, in that order, so the mail can never lie;
- *   · the owner's own account is left alone;
+ *   · the owner's own account is mailed too, with a code instead of a password;
  *   · the answer to the sender carries the status, never another person's word.
  */
 import { build } from 'esbuild';
@@ -70,9 +70,16 @@ const { buildWelcomeMail } = await load('src/mail.ts');
   ok(m.text.includes('Amit@123'), 'the plain-text copy carries it too, for a client that hides HTML');
   ok(m.text.includes('amit@arssolartech.com'), 'and the login id beside it');
 
-  // The owner's own account is never handed a password by a batch.
+  // The owner's own account gets its welcome like everybody else - it is just
+  // never handed a password by a batch, because that login must not depend on a
+  // mailbox. It is the shape of the way in that changes, not whether it is mailed.
   const batchWords = worker.slice(worker.indexOf("app.post('/api/mail/welcome'"));
-  ok(/isRootAdmin\(u, c\.env\)/.test(batchWords), 'the batch names the owner account and steps around it');
+  ok(/const root = isRootAdmin\(u, c\.env\)/.test(batchWords), 'the batch names the owner account');
+  ok(/if \(!root\) await setPassword\(db, u\.sub/.test(batchWords),
+    'and leaves its stored password alone');
+  ok(!/keeps its own password|status: 'skipped'/.test(batchWords),
+    'no account is stepped past for being the owner');
+  ok(/status: r\.status/.test(batchWords), 'everyone on the list is mailed, and reported per person');
 }
 
 /* ── 3. every sender sets the account before it mails ──────────────────── */
@@ -83,11 +90,12 @@ console.log('\nthe account is set to the word the mail prints, in that order');
   const mail = route.indexOf('await sendWelcome(');
   ok(set > -1 && mail > -1 && set < mail, 'one person: the password is set first, then mailed',
     `set@${set} mail@${mail}`);
-  ok(/const password = standardPassword\(target\.name, target\.email\)/.test(route),
+  ok(/const password = root \? '' : standardPassword\(target\.name, target\.email\)/.test(route),
     'and it is the rule, from the one place the rule lives');
-  ok(/password,/.test(route) && /typedPassword: true/.test(route),
-    'the builder is told a real word is being carried, not a code');
-  ok(/protected_account/.test(route) && /403/.test(route), 'the owner account is refused, by name');
+  ok(/password,/.test(route) && /typedPassword: !root/.test(route),
+    'the builder is told a real word is being carried - except for the owner, who gets a code');
+  ok(!/protected_account/.test(route) && !/keeps its own password/.test(route),
+    'the owner account is no longer refused its welcome');
   ok(!/welcomeDraft|sealed/.test(route), 'and nothing is written down to be sent later');
 
   const batch = worker.slice(worker.indexOf("app.post('/api/mail/welcome'"));
@@ -95,7 +103,8 @@ console.log('\nthe account is set to the word the mail prints, in that order');
   const bMail = batch.indexOf('await sendWelcome(');
   ok(bSet > -1 && bMail > -1 && bSet < bMail, 'the batch: set first, mailed second, per person', `set@${bSet} mail@${bMail}`);
   ok(/standardPassword\(u\.name, u\.email\)/.test(batch), 'through the same rule, so nobody gets a second pattern');
-  ok(/skipped \+= 1/.test(batch), 'the owner is counted as skipped, not as a failure');
+  ok(/setWelcomePending\(db, u\.sub, true\)/.test(batch),
+    'a refused send stays owed, so the strip on Users still names that person');
 
   const create = worker.slice(worker.indexOf("app.post('/api/users'"), worker.indexOf("app.patch('/api/users/:sub'"));
   ok(/standardPassword\(/.test(create), 'a new account gets the rule when no password is typed');

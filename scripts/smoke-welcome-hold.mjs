@@ -66,7 +66,8 @@ console.log('\nthe batch reaches the people who are waiting, and nobody else');
   ok(/\.filter\(\(u\) => !pendingOnly \|\| !!u\.welcome_pending\)/.test(route), 'and filters on the flag');
   ok(/if \(r\.status === 'sent'\) \{ sent \+= 1; await setWelcomePending\(db, u\.sub, false\); \}/.test(route),
     'a send that worked clears the flag');
-  ok(/else \{ failed \+= 1; \}/.test(route), 'a send that failed leaves the person waiting');
+  ok(/else \{[\s\S]{0,220}?failed \+= 1;[\s\S]{0,200}?setWelcomePending\(db, u\.sub, true\)/.test(route),
+    'a send that failed leaves the person waiting');
   ok(/pending: waiting/.test(route), 'and the answer carries how many are still owed');
   ok(/out\.push\(\{ to: u\.email, name: u\.name \|\| '', status: r\.status, error: r\.error \}\)/.test(route),
     'and the answer names people, never a code or a password');
@@ -156,6 +157,14 @@ console.log('\nUsers says who is still waiting, with the button next to it');
   ok(!/Sana Shaikh/.test(strip.textContent), 'a person with no address is not counted as waiting for a mail');
   const btn = strip.querySelector('[data-act="welcome-pending"]');
   ok(!!btn && /Send them all now/.test(btn.textContent), 'the button says what it does', btn ? btn.textContent : '');
+
+  // The row says it too, so one person can be found without reading the
+  // paragraph - and a person who was told carries no mark.
+  const rows = [...d.querySelectorAll('tbody tr')];
+  const rowOf = (name) => (rows.find((r) => new RegExp(name).test(r.textContent)) || {}).textContent || '';
+  ok(/welcome pending/.test(rowOf('Ketan Patil')), 'the waiting person is marked in their own row');
+  ok(!/welcome pending/.test(rowOf('Ravi Kumar')), 'and somebody who has been told is not');
+  ok(!/welcome pending/.test(rowOf('Sana Shaikh')), 'and neither is a person with no address to mail');
 
   btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(500);
