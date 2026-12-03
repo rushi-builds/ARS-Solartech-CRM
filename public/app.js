@@ -4589,7 +4589,7 @@ function viewUsers() {
   const owner = users.find((u) => u.role === 'owner');
   // The four an admin hands out; an account that is already the owner keeps
   // reading Owner, but Owner is not offered as a choice here.
-  const presets = ['admin', 'manager', 'editor', 'viewer'];
+  const presets = ['owner', 'admin', 'manager', 'editor', 'viewer'];
   const customs = [...new Set(users.map((u) => u.role))]
     .filter((r) => r && r !== 'owner' && !presets.includes(r));
   const reqs = S.d.accessRequests || [];
@@ -4651,8 +4651,9 @@ function viewUsers() {
   </div>`;
 
   const roleList = (current) => {
-    // An existing owner keeps the value it has, so the row still says Owner.
-    const list = current === 'owner' ? ['owner', ...presets] : presets.slice();
+    // Owner is in every row's list, so a second or third owner is a dropdown
+    // away - and the change asks for the actor's own password (see data-user-role).
+    const list = presets.slice();
     for (const r of customs) if (!list.includes(r)) list.push(r);
     if (current && !list.includes(current)) list.push(current);
     return list.map((r) => `<option value="${esc(r)}" ${r === current ? 'selected' : ''}>${esc(roleOptionLabel(r))}</option>`).join('')
@@ -8486,10 +8487,12 @@ function dispatchModal(orderId) {
 }
 
 function roleChoices(current) {
-  // The four an admin hands out. Owner is deliberately absent: the first account
-  // already is one, and handing full control to a second person is not a thing a
-  // dropdown should make one click away. An existing owner still shows as owner.
-  const list = ['admin', 'manager', 'editor', 'viewer'];
+  // Owner is a role you can hand out - a plant has three or four people who own
+  // the business, and locking the dropdown to one of them made the second owner
+  // impossible to create. What keeps it safe is not hiding it: every grant of
+  // Owner (or Admin) asks the person doing it for their own password, and the
+  // server refuses to demote the last active one.
+  const list = ['owner', 'admin', 'manager', 'editor', 'viewer'];
   if (current === 'owner') list.unshift('owner');
   for (const r of S.d.meta.customRoles || []) if (r !== 'owner' && !list.includes(r)) list.push(r);
   // An account that is already the owner does not put Owner back on the menu for
@@ -8610,7 +8613,8 @@ function customRoleModal(sub, name, current) {
       </datalist>
     </label>
   </div>
-  <p class="sub-line" style="margin-top:10px">Type any job title - it is saved exactly as written and shown across the app. Access is Editor-level inside the person's department.</p>`;
+  <p class="sub-line" style="margin-top:10px">Type any job title - it is saved exactly as written and shown across the app. Access is Editor-level inside the person's department.
+    <b>Owner</b> and <b>Admin</b> are real roles: typing one here grants it, and asks for your own password first.</p>`;
 
   modal({
     title: `Custom role - ${name || 'user'}`,
@@ -8620,7 +8624,19 @@ function customRoleModal(sub, name, current) {
     async onSubmit(data) {
       const role = String(data.role || '').trim();
       if (!role) throw new Error('Type a role name');
-      if (role.toLowerCase() === 'owner') throw new Error('That name is reserved');
+      // Owner written here is the same promotion the Role list does, so it takes
+      // the same password: "That name is reserved" was a dead end, not a rule.
+      if (role.toLowerCase() === 'owner') {
+        const asked = await askPromotionPassword('the Owner');
+        if (asked.cancelled) return;
+        const owner = await apiWithDelta('/api/users/' + encodeURIComponent(sub), 'PATCH',
+          { role: 'owner', confirm: asked.confirm });
+        apply(owner);
+        closeModal();
+        render();
+        toast(`Role set to ${roleLabel('owner')}`, 'ok');
+        return;
+      }
       const res = await apiWithDelta('/api/users/' + encodeURIComponent(sub), 'PATCH', { role });
       apply(res);
       closeModal();

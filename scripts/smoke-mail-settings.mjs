@@ -188,14 +188,16 @@ const chip = q('[data-mail-person="u1"]');
 const chipRole = chip ? chip.closest('.mail-person').querySelector('.mail-person-role') : null;
 ok(chipRole && /Owner/i.test(chipRole.textContent), 'a person chip shows Owner for the owner');
 ok(!chipRole || !/Admin/.test(chipRole.textContent), 'and never Admin');
-// The picker offers the four an admin hands out. Owner is not one of them: the
-// first account already is one, and full control should not be one dropdown
-// click away. An account that *is* the owner still reads Owner.
-ok(/const list = \['admin', 'manager', 'editor', 'viewer'\];/.test(appJs),
-  'the role picker offers Admin, Manager, Editor and Viewer');
-ok(!/const list = \['owner', 'admin'/.test(appJs), 'and does not offer Owner as a choice');
-ok(/current === 'owner' \? \['owner', \.\.\.presets\] : presets\.slice\(\)/.test(appJs),
-  'while an existing owner still reads Owner');
+// A plant has three or four owners, so Owner is a choice like any other - what
+// keeps it safe is the password the grant asks for, not hiding it from the list.
+ok(/const list = \['owner', 'admin', 'manager', 'editor', 'viewer'\];/.test(appJs),
+  'the role picker offers Owner, Admin, Manager, Editor and Viewer');
+ok(/const presets = \['owner', 'admin', 'manager', 'editor', 'viewer'\];/.test(appJs),
+  'and every row in the users table offers the same five');
+ok(!/throw new Error\('That name is reserved'\)/.test(appJs),
+  'typing Owner in the custom-role dialog is no longer a dead end');
+ok(/role\.toLowerCase\(\) === 'owner'[\s\S]{0,320}askPromotionPassword\(/.test(appJs),
+  'it takes the same password as the dropdown does');
 
 console.log(fail.length ? `\n${fail.length} check(s) failed` : '\nall checks passed');
 window.close();
