@@ -8159,21 +8159,26 @@ function modal(opts) {
   </div>`;
   const form = $('#modalForm');
   wirePwMeters(host);
-  // The Add-user card shows the password it will set, following the name as it
-  // is typed: nobody types a password into a form any more.
-  const autoPw = form.querySelector('[data-auto-pw]');
-  if (autoPw) {
+  // The Add-user card carries the password it will set, in a field, following the
+  // name as it is typed. The field is there to be read and copied before the mail
+  // goes - and to be typed over, which is what "password dalne ka option hi nahi
+  // hai" was asking for. Once somebody touches it, it stops following: a typed
+  // password is theirs, not the office rule's.
+  const autoPwField = form.querySelector('[data-auto-pw-input]');
+  if (autoPwField) {
     const nameField = form.querySelector('[name="name"]');
     const emailField = form.querySelector('[name="email"]');
-    const paint = () => {
-      autoPw.textContent = standardPassword(
+    const follow = () => {
+      if (autoPwField.dataset.touched === '1') return;
+      autoPwField.value = standardPassword(
         nameField ? nameField.value : '',
         emailField ? emailField.value : '',
       );
     };
-    if (nameField) nameField.addEventListener('input', paint);
-    if (emailField) emailField.addEventListener('input', paint);
-    paint();
+    autoPwField.addEventListener('input', () => { autoPwField.dataset.touched = '1'; });
+    if (nameField) nameField.addEventListener('input', follow);
+    if (emailField) emailField.addEventListener('input', follow);
+    follow();
   }
   // Only a click on the backdrop itself closes. `$$('[data-modal-close]')` would
   // also bind the form's children, because a click inside the form bubbles to
@@ -8502,9 +8507,13 @@ function addUserModal() {
     </label>
     <p class="sub-line wide" style="margin:0">Department <strong>Super Admin</strong> (preset or custom) opens advanced Settings, including <strong>Access control</strong>. Planning, alerts and teams stay available to other settings users. Creating an Admin, an Owner or a department super admin asks for <strong>your own password</strong>.</p>
     <label class="check wide"><input type="checkbox" name="dept_admin" value="1" /> Also mark as department super admin (optional)</label>
+    <label class="field wide"><span>Password</span>
+      <input name="password" value="User@123" autocomplete="new-password" spellcheck="false"
+             data-auto-pw-input placeholder="Amit@123" />
+    </label>
   </div>
-  <p class="sub-line" style="margin-top:10px">Password: <b data-auto-pw>User@123</b> - first name, capital letter, @123.
-    It is set on the account as the welcome mail goes, so there is nothing to type or pass on by hand.</p>`;
+  <p class="sub-line" style="margin-top:10px">Starts as the office rule - <b>first name, capital letter, @123</b>: <b>Amit@123</b> for Amit Pawar, <b>Ktm@123</b> for ktm.
+    It follows the name as you type, and you can type your own instead (8 characters or more). What is here is set on the account and printed in the welcome mail, so the person can sign in with it straight away.</p>`;
 
   modal({
     title: 'Add user',
@@ -8528,7 +8537,22 @@ function addUserModal() {
         if (asked.cancelled) return;
         confirmPw = asked.confirm;
       }
-      const res = await apiWithDelta('/api/users', 'POST', { ...data, role, dept, ...(confirmPw ? { confirm: confirmPw } : {}) });
+      // The field starts on the office rule, and the rule is the server's job:
+      // it derives the same word and sets it as the welcome goes. So the rule's
+      // own word is not sent - a short first name makes a short password ("Jo@123"),
+      // and a *typed* password has to be eight characters. Sending the rule's word
+      // back would have the API check it as if somebody had invented it and refuse
+      // a name it would otherwise accept. Only a password somebody typed travels.
+      const { password: shownPw, ...rest } = data;
+      const rule = standardPassword(data.name, data.email);
+      const typedPw = String(shownPw || '').trim();
+      const chosenPw = typedPw && typedPw !== rule ? typedPw : '';
+      if (chosenPw && chosenPw.length < 8) throw new Error('A password needs at least 8 characters');
+      const res = await apiWithDelta('/api/users', 'POST', {
+        ...rest, role, dept,
+        ...(chosenPw ? { password: chosenPw } : {}),
+        ...(confirmPw ? { confirm: confirmPw } : {}),
+      });
       const held = res.held === true;
       patchUserLocal(res.user);
       apply(res);
