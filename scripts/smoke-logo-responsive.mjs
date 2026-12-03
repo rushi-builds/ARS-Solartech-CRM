@@ -82,7 +82,12 @@ console.log('the brand is a mark and a name, not a picture of a name');
   // to 46px, which is what "the logo looks small now" was reporting.
   const oldLockupMark = Math.round((68 * (222 - 4)) / 239);
   ok(oldLockupMark === 62, 'the baked lockup really did show the mark at 62px', oldLockupMark + 'px');
-  ok(/\.brand\s*\{[^}]*height:\s*88px/s.test(css), 'so the desktop strip grew to give it that room');
+  // One number for both headers now: the brand block and the topbar are the two
+  // halves of the same line across the top of the app, so they share a height.
+  ok(/--head-h:\s*88px/.test(css), 'the header height is one number', (css.match(/--head-h:\s*([\w.]+)/) || [])[1]);
+  ok(/\.brand\s*\{[^}]*height:\s*var\(--head-h\)/s.test(css), 'so the desktop strip takes that height');
+  ok(/\.topbar\s*\{[^}]*height:\s*var\(--head-h\)/s.test(css),
+    'and the topbar takes the same one, so the two hairlines meet instead of stepping');
   const sunAt = [
     [/@media\s*\(max-width:\s*900px\)\s*\{([\s\S]*?)\n\}/, 44],
     [/@media\s*\(max-width:\s*520px\)\s*\{([\s\S]*?)\n\}/, 33],
@@ -119,7 +124,7 @@ console.log('\nthe name takes its colour from the theme');
 {
   ok(/\.brand-words b\s*\{[^}]*color:\s*var\(--text\)/s.test(css), 'the name is --text');
   ok(/\.brand-words small\s*\{[^}]*color:\s*var\(--text-2\)/s.test(css), 'the line under it is --text-2');
-  ok(/height:\s*88px/.test(css), 'the desktop strip still has its 88px');
+  ok(/--head-h:\s*88px/.test(css), 'the desktop strip still has its 88px');
 }
 
 console.log('\nand it is readable on both sidebars, by the numbers');
