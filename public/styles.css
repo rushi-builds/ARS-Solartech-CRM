@@ -1625,31 +1625,53 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 
 /* ── toasts ──────────────────────────────────────────────────── */
-.toasts { position: fixed; right: 150px; bottom: 20px; z-index: 100; display: grid; gap: 9px; }
-/* Light, not a black box: a toast is the app telling you one thing, and it
-   should read like a note on paper - soft green for done, soft red for failed. */
+/* Toasts: one piece of news, on a card you can actually read.
+ *
+ * They were tinted glass - rgba(58, 211, 156, .12) laid over whatever happened
+ * to be behind them - so over the Users table the rows and their "Change
+ * password" buttons read straight through the green box, and a long sentence
+ * looked like it had fallen out of it. The card is opaque now: the surface, a
+ * tone stripe down the left edge, and the tone kept for the mark and the label
+ * instead of for the whole panel.
+ *
+ * It also sits above the assistant button rather than beside it, so nothing is
+ * covered at the bottom of the page.
+ */
+.toasts {
+  position: fixed; right: 20px; bottom: 78px; z-index: 100;
+  display: grid; gap: 9px; justify-items: end;
+  max-width: min(420px, calc(100vw - 32px));
+}
 .toast {
-  display: flex; align-items: center; gap: 10px;
-  padding: 11px 12px 11px 13px; border-radius: 13px; font-size: 12.5px; font-weight: 500;
-  background: var(--panel); border: 1px solid var(--line-2); color: var(--text);
-  box-shadow: var(--shadow-lg); animation: pop .22s ease-out; max-width: 380px;
+  --tone: var(--text-3);
+  --tone-soft: rgba(127, 127, 127, .16);
+  --tone-line: var(--line-2);
+  --tone-ink: var(--text-2);
+  display: grid; grid-template-columns: 26px minmax(0, 1fr) 20px; align-items: start; gap: 10px;
+  width: 100%; min-width: 0; max-width: 100%;
+  padding: 11px 11px 11px 12px; border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-2); border-left: 3px solid var(--tone);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .16);
+  color: var(--text); font-size: 12.5px; font-weight: 500; line-height: 1.45;
+  animation: pop .22s ease-out; overflow: hidden;
 }
-.toast.ok { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok-ink); }
-.toast.err { background: var(--bad-soft); border-color: var(--bad-line); color: var(--bad-ink); }
-.toast.warn { background: var(--warn-soft); border-color: var(--warn-line); color: var(--warn-ink); }
+.toast.ok { --tone: var(--ok); --tone-soft: var(--ok-soft); --tone-line: var(--ok-line); --tone-ink: var(--ok-ink); }
+.toast.err { --tone: var(--bad); --tone-soft: var(--bad-soft); --tone-line: var(--bad-line); --tone-ink: var(--bad-ink); }
+.toast.warn { --tone: var(--warn); --tone-soft: var(--warn-soft); --tone-line: var(--warn-line); --tone-ink: var(--warn-ink); }
 .toast-mark {
-  flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
-  font-size: 13px; font-weight: 800; line-height: 1;
-  background: rgba(127, 127, 127, .16); border: 1px solid rgba(127, 127, 127, .22);
+  width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 13px; font-weight: 800; line-height: 1; margin-top: -1px;
+  background: var(--tone-soft); border: 1px solid var(--tone-line); color: var(--tone-ink);
 }
-.toast-body { display: grid; gap: 1px; min-width: 0; }
-.toast-body b { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; opacity: .85; }
-.toast-body span { overflow-wrap: anywhere; }
+.toast-body { display: grid; gap: 2px; min-width: 0; padding-top: 2px; }
+.toast-body b { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--tone-ink); }
+.toast-body span { display: block; min-width: 0; overflow-wrap: anywhere; }
 .toast-x {
-  flex: none; margin: -2px -2px 0 2px; padding: 0 3px; background: transparent; border: 0;
-  color: inherit; opacity: .55; font-size: 16px; line-height: 1; cursor: pointer; border-radius: 6px;
+  margin: -3px -3px 0 0; padding: 2px 3px; background: transparent; border: 0;
+  color: var(--text-3); font-size: 15px; line-height: 1; cursor: pointer; border-radius: 6px;
 }
-.toast-x:hover { opacity: 1; }
+.toast-x:hover { color: var(--text); background: var(--hover); }
 @keyframes pop { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 
 /* ── activity feed ───────────────────────────────────────────── */
@@ -2216,6 +2238,8 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .ai-form input:focus { outline: none; border-color: var(--accent-line); }
 @media (max-width: 640px) {
   .ai-widget { right: 12px; bottom: 12px; }
+  /* The assistant is a 46px circle here, so the cards clear it by a little more. */
+  .toasts { right: 12px; bottom: 70px; max-width: calc(100vw - 24px); }
   .ai-fab span { display: none; }
   .ai-fab { width: 46px; height: 46px; padding: 0; justify-content: center; }
   .ai-panel { width: calc(100vw - 24px); height: min(70vh, 520px); }

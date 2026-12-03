@@ -178,11 +178,21 @@ console.log('\nthe card also moves on by itself after five seconds');
   ok(took < 7600, 'and inside the five-second countdown plus the walk', `${took}ms`);
 }
 
-console.log('\ntoasts are light notes, not black boxes');
+console.log('\ntoasts are readable cards, not tinted glass');
 {
-  ok(/\.toast\.ok \{[^}]*background: var\(--ok-soft\)/.test(css), 'a done toast is soft green');
-  ok(/\.toast\.err \{[^}]*background: var\(--bad-soft\)/.test(css), 'a failure toast is soft red');
-  ok(/\.imp-success-hero \{[^}]*var\(--ok-soft\)/.test(css), 'and the receipt opens on the same green');
+  // tinted glass over a table: the rows and their buttons read straight through
+  // the green box, and a long sentence looked like it had fallen out of it.
+  ok(/\.toast \{[^}]*background: var\(--surface-2\)/.test(css), 'a toast sits on an opaque surface');
+  ok(!/\.toast\.(ok|err|warn) \{[^}]*background: var\(--(ok|bad|warn)-soft\)/.test(css),
+    'and no longer paints itself in a 12% tint');
+  ok(/\.toast\.ok \{[^}]*--tone: var\(--ok\)/.test(css), 'a done toast carries the green as its tone');
+  ok(/\.toast\.err \{[^}]*--tone: var\(--bad\)/.test(css), 'a failure carries red');
+  ok(/border-left: 3px solid var\(--tone\)/.test(css), 'with one stripe on the edge instead of a whole tint');
+  ok(/\.toast \{[^}]*grid-template-columns: 26px minmax\(0, 1fr\) 20px/.test(css),
+    'and a text column that cannot push past the card');
+  ok(/\.toast \{[^}]*overflow: hidden/.test(css), 'nothing can spill out of the rounded edge');
+  ok(/\.toasts \{[^}]*bottom: 78px/.test(css), 'the stack clears the assistant button');
+  ok(/\.imp-success-hero \{[^}]*var\(--ok-soft\)/.test(css), 'the receipt still opens on the soft green');
 }
 
 console.log('\nno script error reached the window');

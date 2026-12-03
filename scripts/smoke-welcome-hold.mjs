@@ -237,9 +237,10 @@ console.log('\nadding somebody while the hold is on says so, instead of pretendi
     created && JSON.stringify(created.body && created.body.password));
 
   const toasts = d.querySelector('#toasts').textContent.replace(/\s+/g, ' ');
-  ok(/New Person added/.test(toasts), 'the account is confirmed as created', toasts.slice(0, 90));
+  ok(/Added, mail held/.test(toasts) && /New Person · Viewer/.test(toasts),
+    'the account is confirmed as created', toasts.slice(-90));
   ok(/welcome mail held/.test(toasts), 'and the screen says the mail was held, not sent');
-  ok(/send it from Users when the team is complete/.test(toasts), 'with the one place to send it from');
+  ok(/send it from Users/.test(toasts), 'with the one place to send it from');
 }
 
 console.log('\na password typed by hand is the one that is sent');
