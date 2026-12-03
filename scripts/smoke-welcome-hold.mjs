@@ -243,6 +243,37 @@ console.log('\nadding somebody while the hold is on says so, instead of pretendi
   ok(/send it from Users/.test(toasts), 'with the one place to send it from');
 }
 
+console.log('\npeople are listed owners first, then A to Z');
+{
+  window.eval('S.d.workload = ' + JSON.stringify({
+    unassigned: 1,
+    rows: [
+      { sub: 'u4', name: 'Priya Nair', role: 'editor', dept: 'Design', open: 2, late: 0, done: 1 },
+      { sub: 'u1', name: 'Amol Sonar', role: 'owner', dept: 'Management', open: 1, late: 0, done: 0 },
+      { sub: 'u3', name: 'ketan Patil', role: 'manager', dept: 'Sales', open: 0, late: 0, done: 3 },
+      { sub: 'u9', name: 'Zubin Mehta', role: 'owner', dept: 'Management', open: 0, late: 0, done: 0 },
+      { sub: 'u2', name: 'Ravi Kumar', role: 'editor', dept: 'Sales', open: 4, late: 1, done: 0 },
+    ],
+  }));
+  await go('#/users');
+  await wait(400);
+  const card = [...d.querySelectorAll('.card')].find((c) => /Who is carrying what/.test(c.textContent));
+  ok(!!card, 'the workload table is on the page');
+  const names = card ? [...card.querySelectorAll('.who .cust')].map((x) => x.textContent.trim()) : [];
+  ok(names.join(' | ') === 'Amol Sonar | Zubin Mehta | ketan Patil | Priya Nair | Ravi Kumar',
+    'owners first, then everybody else A to Z', names.join(' | '));
+
+  // And the directory under it answers in the same order.
+  const rows = [...d.querySelectorAll('tr')].filter((tr) => tr.querySelector('[data-user-role]'));
+  const dir = rows.map((tr) => (tr.querySelector('.who .cust') || {}).textContent || '')
+    .map((t) => t.replace(/you|Dept super admin|mail off/g, '').trim());
+  ok(/^(Amol Sonar|Ravi Kumar|Ketan Patil|Priya Nair|Sana Shaikh)$/.test(dir[0] || ''),
+    'the directory starts with the owner', dir.slice(0, 3).join(' | '));
+  const others = dir.slice(1);
+  const alphabetical = others.every((name, i) => i === 0 || name.toLowerCase() >= others[i - 1].toLowerCase());
+  ok(alphabetical, 'and the rest read A to Z', others.join(' | '));
+}
+
 console.log('\nevery row can hand out Owner, because a shop has several owners');
 {
   await go('#/users');

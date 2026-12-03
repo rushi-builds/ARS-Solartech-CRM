@@ -2296,6 +2296,24 @@ function roleOptionLabel(role) {
   return roleLabel(role);
 }
 
+/**
+ * People in the order the office reads a list: the owners first, then everybody
+ * else, each group A to Z by name - the same order in Teams, in the users table
+ * and in the workload table, so a person is in the same place on every screen.
+ * Case is ignored, and a name with a number in it sorts like a person would read
+ * it (`Ketan 2` after `Ketan 1`, not before it).
+ */
+function byOwnerThenName(a, b) {
+  const ownerRank = (p) => (p && p.role === 'owner' ? 0 : 1);
+  const rank = ownerRank(a) - ownerRank(b);
+  if (rank) return rank;
+  const nameOf = (p) => String((p && (p.name || p.email)) || '').trim();
+  return nameOf(a).localeCompare(nameOf(b), 'en', { sensitivity: 'base', numeric: true });
+}
+function peopleSorted(list) {
+  return [...(list || [])].sort(byOwnerThenName);
+}
+
 /* Department "Super Admin" (preset or typed by hand) opens advanced Settings. */
 const SUPER_ADMIN_DEPT = /^super[\s_-]*admin$/i;
 function isDeptSuper(u) {
@@ -4583,12 +4601,13 @@ function viewCapacity() {
 
 /* ── users ─────────────────────────────────────────────────── */
 function viewUsers() {
-  const users = S.d.users;
+  // Owners first, then A to Z - a directory is read by name, not by creation.
+  const users = peopleSorted(S.d.users);
   const canManage = cap('users');
   const depts = S.d.meta.depts;
-  const owner = users.find((u) => u.role === 'owner');
-  // The four an admin hands out; an account that is already the owner keeps
-  // reading Owner, but Owner is not offered as a choice here.
+  const owners = users.filter((u) => u.role === 'owner');
+  // The five roles, Owner included: a shop has several owners, and the grant is
+  // guarded by the actor's password rather than by leaving it off the list.
   const presets = ['owner', 'admin', 'manager', 'editor', 'viewer'];
   const customs = [...new Set(users.map((u) => u.role))]
     .filter((r) => r && r !== 'owner' && !presets.includes(r));
@@ -4661,6 +4680,8 @@ function viewUsers() {
   };
 
   const load = S.d.workload || { rows: [], unassigned: 0 };
+  // Same order as the directory: owners first, then A to Z.
+  const loadRows = peopleSorted(load.rows);
 
   // People who exist but have never been told: added while the welcome was on
   // hold, or the provider refused the mail. One send reaches exactly them, so
@@ -4700,7 +4721,7 @@ function viewUsers() {
       <table>
         <thead><tr><th>Person</th><th>Department</th><th class="num">Open</th><th class="num">Late</th><th class="num">Done · 30d</th></tr></thead>
         <tbody>
-          ${load.rows.length ? load.rows.map((r) => `<tr>
+          ${loadRows.length ? loadRows.map((r) => `<tr>
             <td>
               <div class="who">
                 ${avatarOf(r.sub, r.name, r.email, 'team-ava')}
@@ -4742,7 +4763,11 @@ function viewUsers() {
         <div><p class="h-eyebrow">Directory</p><h3>Accounts</h3></div>
       </div>
       <div class="inline">
-        <span class="hint">${owner ? 'Owner: ' + esc(owner.name || owner.email || owner.sub) : 'No owner account'}</span>
+        <span class="hint">${owners.length
+          ? (owners.length === 1 ? 'Owner: ' : 'Owners: ')
+            + esc(owners.slice(0, 3).map((u) => u.name || u.email || u.sub).join(', '))
+            + (owners.length > 3 ? ` +${owners.length - 3}` : '')
+          : 'No owner account'}</span>
         <a class="btn small ghost" href="#/settings" title="Work email switches live in Settings → Email & AI Dispatch">Mail settings</a>
         ${canManage ? '<button class="btn primary small" data-act="add-user">+ Add user</button>' : ''}
       </div>
@@ -7398,9 +7423,7 @@ function teamSummaryCard(roster) {
   const me = S.d.me || {};
   const key = (d) => String(d || '').trim().toLowerCase();
 
-  const order = [...users].sort((a, b) =>
-    Number(b.role === 'owner') - Number(a.role === 'owner')
-    || String(a.name || a.email || '').localeCompare(String(b.name || b.email || '')));
+  const order = peopleSorted(users);
   const contactRows = roster
     .filter((p) => p && !p.account)
     .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
