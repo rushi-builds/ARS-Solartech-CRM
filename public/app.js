@@ -6826,17 +6826,6 @@ function myMailRow() {
   const mode = String((S.d.me && S.d.me.mail_mode) || 'all') === 'digest' ? 'digest' : 'all';
   return `
         <div class="me-mail${m.off ? ' is-off' : ''}">
-          <div class="me-mail-row">
-            <div class="me-mail-txt">
-              <b>Incoming mails</b>
-              <small>The daily briefing, tasks assigned to you and slip alerts.${m.off ? ' Password-reset codes still arrive - those are security mail.' : ''}</small>
-              ${tail}
-            </div>
-            <label class="switch small" title="${title}">
-              <input type="checkbox" data-mail-self aria-label="Incoming mails" ${m.off ? '' : 'checked'} />
-              <span class="switch-track"><span class="switch-dot"></span></span>
-            </label>
-          </div>
           <div class="me-mail-row me-mail-mode">
             <div class="me-mail-txt">
               <b>Delivery frequency</b>
@@ -6850,6 +6839,17 @@ function myMailRow() {
                 <option value="digest"${mode === 'digest' ? ' selected' : ''}>Daily morning mail</option>
               </select>
             </span>
+          </div>
+          <div class="me-mail-row me-mail-offrow">
+            <div class="me-mail-txt">
+              <b>Incoming mails</b>
+              <small>The daily briefing, tasks assigned to you and slip alerts.${m.off ? ' Password-reset codes still arrive - those are security mail.' : ''}</small>
+              ${tail}
+            </div>
+            <label class="switch small" title="${title}">
+              <input type="checkbox" data-mail-self aria-label="Incoming mails" ${m.off ? '' : 'checked'} />
+              <span class="switch-track"><span class="switch-dot"></span></span>
+            </label>
           </div>
         </div>`;
 }
@@ -7913,7 +7913,6 @@ function viewSettings() {
       </div>`;
 
   return `
-  <div class="me-wrap">${accountCard()}</div>
   <div class="set-tabs" role="tablist" aria-label="Settings">
     ${TABS.map((t) => `<button type="button" role="tab" aria-selected="${tab === t.id}"
       class="set-tab${tab === t.id ? ' on' : ''}" data-act="set-tab" data-tab="${t.id}">
@@ -7978,6 +7977,7 @@ function viewSettings() {
 
   ${panel('team', `
   <div style="display:grid;gap:14px">
+      ${accountCard()}
       ${teamSummaryCard(roster)}
       ${canAccess ? `<div class="card">
         <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('box')}</span><div><p class="h-eyebrow">Data</p><h3>Backup &amp; import</h3></div></div></div>
