@@ -2684,7 +2684,7 @@ function filteredOrders() {
     if (S.rag !== 'all' && o.live.rag !== S.rag) return false;
     if (S.stage !== 'all' && String(o.live.stageNo) !== S.stage) return false;
     if (!q) return true;
-    return [o.id, o.customer, o.project, o.sales_owner, o.remarks].filter(Boolean).join(' ').toLowerCase().includes(q);
+    return [o.id, o.ref, o.customer, o.project, o.sales_owner, o.remarks].filter(Boolean).join(' ').toLowerCase().includes(q);
   });
 }
 
@@ -2857,13 +2857,25 @@ function lateProductionTag(o, size) {
     + `<i></i>Production late<small>${late.days}d</small></span>`;
 }
 
+/* What the office calls this order.
+ *
+ * Our own id (ARS-2627-001) is the one in every link, report and Drive folder,
+ * but nobody says it out loud: they say "OC /26-27/231". When the vendor's
+ * number is on the record, that is the number on the screen, and our id sits
+ * underneath it so it can still be found and quoted.
+ */
+function orderNo(o) {
+  return String((o && (o.ref || o.id)) || '');
+}
+
 function orderRow(o) {
   const pct = clampPct(o.live.progress);
   // `data-label` is what the row calls each cell when the table folds into cards
   // on a phone: the head is gone there, and a number with no name is a riddle.
   return `<tr class="clickable ${S.picked.has(o.id) ? 'picked' : ''}" data-act="open-order" data-id="${esc(o.id)}">
     <td class="pick"><input type="checkbox" data-pick="${esc(o.id)}" ${S.picked.has(o.id) ? 'checked' : ''} /></td>
-    <td data-label="Order"><div class="cell-id"><span class="oid">${esc(o.id)}</span>${stageDots(o)}</div>
+    <td data-label="Order"><div class="cell-id"><span class="oid">${esc(orderNo(o))}</span>${stageDots(o)}</div>
+      ${o.ref ? `<small class="sub-line mono">${esc(o.id)}</small>` : ''}
       ${(o.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
       ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</td>
     <td data-label="Customer"><span class="cust">${esc(o.customer || '-')}</span>
@@ -3776,7 +3788,7 @@ function openDrawer(id, silent) {
     <div class="drawer-head">
       <div>
         <h3>${esc(o.customer || o.id)}</h3>
-        <p class="sub"><span class="mono">${esc(o.id)}</span> · ${esc(o.project || 'No project')} ${S.d.meta ? '' : ''}</p>
+        <p class="sub"><span class="mono">${esc(orderNo(o))}</span>${o.ref ? ` · ${esc(o.id)}` : ''} · ${esc(o.project || 'No project')} ${S.d.meta ? '' : ''}</p>
       </div>
       <button class="icon-btn" data-act="close-drawer" title="Close">×</button>
     </div>
@@ -8264,6 +8276,7 @@ function orderModal(existing) {
   const body = `<div class="form-grid">
     ${field('Customer *', 'customer', o.customer)}
     ${field('Project / site', 'project', o.project)}
+    ${field('OC / PO number', 'ref', o.ref, 'text', 'placeholder="OC/26-27/231"')}
     ${field('Structure type', 'structure_type', o.structure_type)}
     ${field('kWp', 'kwp', o.kwp, 'number', 'step="0.01" min="0"')}
     ${field('Quantity (MT) *', 'mt', o.mt, 'number', 'step="0.001" min="0"')}
@@ -10276,8 +10289,11 @@ function suggestOrder(grid, fileName) {
     taxable: null,
     from: [],
   };
-  const refRow = rowsText.find((r) => /OC\s*(Number|No)/i.test(r));
-  if (refRow) out.ref = (/([A-Z]{2,}[\/.-][A-Z0-9\/.\-]{3,})/i.exec(refRow) || [])[1] || '';
+  // The vendor's own number: "OC /26-27/231" on the confirmation, sometimes as
+  // its own cell under a label. It is taken as printed - one space around the
+  // slash tidied up, nothing else - because the office quotes it back to the
+  // customer and the plant writes it on the file.
+  out.ref = readOcNumber(rowsText);
   const fileDate = (/(\d{4}-\d{2}-\d{2})/.exec(String(fileName || '')) || [])[1];
   if (!out.po_date && fileDate) out.po_date = parseDate(fileDate);
   // The same fields a person would look for on the page, each read only where
@@ -10413,7 +10429,7 @@ const hasValue = (value) => value !== null && value !== undefined && String(valu
  * gaps in its rows, and when a person's answers fill the gaps before saving. */
 const ORDER_FILL_KEYS = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date',
   'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks',
-  'rate', 'gst', 'taxable'];
+  'rate', 'gst', 'taxable', 'ref'];
 
 /* A parameter counts as found when the row holds it. Size is one idea: kWp for a
  * roof, MT for material - a document that gives either has answered it. */
@@ -10601,6 +10617,8 @@ function blankOrder(fill) {
     rate: fill.rate === undefined ? null : fill.rate,
     gst: fill.gst === undefined ? null : fill.gst,
     taxable: fill.taxable === undefined ? null : fill.taxable,
+    // The vendor's OC / PO number, printed on the order confirmation.
+    ref: fill.ref || '',
   };
 }
 
@@ -10672,6 +10690,32 @@ function structureType(text) {
 
 /* What an OC actually says, with nothing invented: every value either came out
    of the document or is missing on purpose. */
+/* The OC / PO number off a page, verbatim.
+ *
+ * "Order Confirmation | OC /26-27/221 | 2026-11-17" carries the number in the
+ * middle cell; a labelled table carries it in the cell after "OC Number". Both
+ * are read, and the prefix is kept, because "OC/26-27/221" is what a person
+ * says and what the customer's file says.
+ */
+function readOcNumber(rows) {
+  for (const row of rows || []) {
+    const cells = String(row || '').split(/[|,;]/).map((c) => c.trim()).filter(Boolean);
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells[i];
+      if (!/\b(OC|PO)\b/i.test(cell)) continue;
+      const prefix = /^\s*PO\b/i.test(cell) ? 'PO' : 'OC';
+      const rest = cell.replace(/^.*?\b(?:OC|PO)\b\s*(?:Number|No\.?)?\s*[:\-]?\s*/i, '');
+      const pick = /\d[\d\/.\- ]{1,}/.test(rest) ? rest : (cells[i + 1] || '');
+      const hit = /\d[\d\/.\- ]{1,}/.exec(pick);
+      if (!hit) continue;
+      const body = hit[0].trim().replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ');
+      if (body.replace(/[^\d]/g, '').length < 4) continue;
+      return `${prefix}/${body}`.replace(/\/{2,}/g, '/');
+    }
+  }
+  return '';
+}
+
 function extractDocumentOrder(grid, fileName) {
   const clean = grid.map((row) => row.map((c) => tidyWords(c)));
   const guess = suggestOrder(grid, fileName);
@@ -10704,7 +10748,8 @@ function extractDocumentOrder(grid, fileName) {
     o_des: guess.o_des === null ? undefined : guess.o_des,
     o_pro: guess.o_pro === null ? undefined : guess.o_pro,
     o_prd: guess.o_prd === null ? undefined : guess.o_prd,
-    remarks: [guess.ref ? `OC ${guess.ref}` : '', guess.remarks].filter(Boolean).join(' · '),
+    ref: guess.ref || '',
+    remarks: guess.remarks,
     rate: rate === null ? undefined : rate,
     taxable: guess.taxable,
   });
@@ -11320,6 +11365,7 @@ const COLUMN_ALIASES = {
   o_pro: ['procurementdays', 'procurementdaysoverride', 'procurementoverride', 'prodays'],
   o_prd: ['productiondays', 'productiondaysoverride', 'productionoverride'],
   remarks: ['remarks', 'notes', 'comment', 'comments'],
+  ref: ['oc', 'ocno', 'ocnumber', 'pono', 'ponumber', 'orderno', 'ordernumber', 'vendorno', 'reference'],
 };
 
 function parseOrderCsv(text) {
@@ -12466,7 +12512,7 @@ function repPickRows() {
   const byStatus = status
     ? all.filter((o) => String((o.live && o.live.stage) || 'not started') === status)
     : all;
-  const hit = !q ? byStatus : byStatus.filter((o) => [o.id, o.customer, o.project, o.structure_type, o.sales_owner]
+  const hit = !q ? byStatus : byStatus.filter((o) => [o.id, o.ref, o.customer, o.project, o.structure_type, o.sales_owner]
     .some((v) => String(v || '').toLowerCase().includes(q)));
   if (!hit.length) {
     const why = status ? ` in “${esc(status)}”` : '';
@@ -13903,7 +13949,7 @@ function exportOrders() {
   const lines = [head.map(csvCell).join(',')];
   for (const o of S.d.orders) {
     lines.push([
-      o.id, o.customer, o.project, o.structure_type, o.kwp, o.mt, o.po_date, o.conf_date, o.due_date,
+      o.id, o.ref, o.customer, o.project, o.structure_type, o.kwp, o.mt, o.po_date, o.conf_date, o.due_date,
       o.live.stage, o.live.dept, o.live.head, o.live.forecastDispatch, o.live.plannedDispatch,
       o.live.bufferDays, o.live.rag, o.live.progress, o.live.dispatchedMt, o.live.balanceMt,
       o.priority, o.sales_owner, o.remarks,

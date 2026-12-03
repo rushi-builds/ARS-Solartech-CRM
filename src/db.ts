@@ -755,6 +755,8 @@ export type OrderRow = {
   o_pro: number | null;
   o_prd: number | null;
   remarks: string | null;
+  /** The vendor's OC / PO number, as printed. See schema.ts. */
+  ref?: string | null;
   status: string;
   approval?: string | null;
   approved_by?: string | null;
@@ -979,7 +981,7 @@ export async function saveOrder(db: D1Database, id: string, body: Record<string,
     if (k === 'po_date' || k === 'conf_date' || k === 'due_date') return validDate(String(v));
     return String(v);
   };
-  const cols = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'rate', 'gst', 'po_date', 'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks', 'status'];
+  const cols = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'rate', 'gst', 'po_date', 'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks', 'ref', 'status'];
   if (isNew) {
     const vals = cols.map((c) => (f(c) === undefined ? null : f(c)));
     await db

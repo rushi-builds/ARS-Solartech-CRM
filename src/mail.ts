@@ -158,6 +158,22 @@ export function screenLink(origin: string, path: string, label: string): MailLin
  * with `display:inline-block` - which every client that reads mail at all
  * renders the same way.
  */
+/**
+ * The envelope every mail in this shop wears.
+ *
+ * One card, one width, one grey page behind it - the welcome mail the office
+ * signed off, in the drawing they sent. What changes from mail to mail is only
+ * the words inside: a briefing lists work, an alert lists one order, a welcome
+ * lists the way in. Two mails from this CRM must never look like they came from
+ * two different companies, so the frame lives here once.
+ */
+const MAIL_PAGE_OPEN = (max = 600) => `<!doctype html><html><head><meta charset="utf-8">`
+  + `<meta name="viewport" content="width=device-width,initial-scale=1"></head>`
+  + `<body style="margin:0;padding:24px 12px;background:#eff1f4;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased">`
+  + `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" `
+  + `style="max-width:${max}px;margin:0 auto;background:#ffffff;border:1px solid #e3e6ea;border-radius:12px;overflow:hidden">`;
+const MAIL_PAGE_CLOSE = `</table></body></html>`;
+
 /** The date a mail is signed with, in the shop's own numbers. */
 function mailDay(at?: string, iso = false): string {
   const day = String(at || '').slice(0, 10);
@@ -184,14 +200,17 @@ function mailDay(at?: string, iso = false): string {
 export function mailHeader(o: { firm: string; origin?: string; label: string; when?: string; isoDay?: boolean }): string {
   const firm = esc(o.firm || 'ARS Solartech');
   const origin = String(o.origin || '').replace(/\/+$/, '');
+  // The mark is the site's own image, so a mail and the app cannot drift apart.
+  // Where there is no address to load it from, the firm's name is printed
+  // instead - a broken image is worse than a word.
   const mark = origin
-    ? `<img src="${esc(origin)}/brand-mark.png" alt="${firm}" height="34" style="height:34px;width:auto;display:block;border:0;outline:none">`
-    : `<span style="font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:#111827;font-weight:800">${firm}</span>`;
-  return `<tr><td style="padding:16px 22px;border-bottom:1px solid #eef0f3">
+    ? `<img src="${esc(origin)}/brand-mark.png" alt="${firm}" height="44" style="height:44px;width:auto;display:block;border:0;outline:none">`
+    : `<span style="font-size:14px;letter-spacing:.12em;text-transform:uppercase;color:#111827;font-weight:800">${firm}</span>`;
+  return `<tr><td style="padding:16px 26px;border-bottom:1px solid #eef1f4">
       <table role="presentation" cellpadding="0" cellspacing="0" width="100%"><tr>
-        <td style="vertical-align:middle">${mark}</td>
-        <td style="vertical-align:middle;padding-left:12px;font-size:12px;color:#6b7280">·&nbsp; ${esc(o.label)}</td>
-        <td align="right" style="vertical-align:middle;font-size:11.5px;color:#9aa1ab;white-space:nowrap">${esc(mailDay(o.when, o.isoDay))} &nbsp;·&nbsp; ${firm}</td>
+        <td style="vertical-align:middle;width:1%">${mark}</td>
+        <td style="vertical-align:middle;padding-left:12px;font-size:13px;color:#6b7280">·&nbsp; ${esc(o.label)}</td>
+        <td align="right" style="vertical-align:middle;font-size:12px;color:#9aa1ab;white-space:nowrap">${esc(mailDay(o.when, o.isoDay))} &nbsp;·&nbsp; ${firm}</td>
       </tr></table>
     </td></tr>`;
 }
@@ -199,22 +218,20 @@ export function mailHeader(o: { firm: string; origin?: string; label: string; wh
 export function mailButton(link: MailLink | null, caption?: string): string {
   if (!link) return '';
   const under = caption
-    ? `<div style="margin-top:11px;font-size:11.5px;line-height:1.5;color:#6b7280">${esc(caption)}</div>`
-    : '';
-  // The gold of the app, not a grey box: this is the one thing in the mail a
-  // person is meant to press, and a dark button next to dark text reads as a
-  // footer. The address is not printed underneath any more - a raw URL is
-  // noise, and a button already says "press me" - but there is still a plain
-  // link for anyone whose client blocks buttons, in words rather than in a URL.
-  return `<tr><td style="padding:20px 22px 6px">
+    ? `<div style="margin-top:12px;font-size:12px;line-height:1.5;color:#6b7280">${esc(caption)}</div>`
+    : `<div style="margin-top:12px;font-size:12px;line-height:1.5;color:#9aa1ab">
+        Button not opening? <a href="${esc(link.url)}" style="color:#0e7a52;text-decoration:underline;font-weight:600">Click here to open it</a>.
+      </div>`;
+  // The drawing's key: a pale card with a hairline, dark words, and an arrow.
+  // Loud colour belongs to the app, where a button competes with the page; in a
+  // mail the only thing next to it is white paper.
+  return `<tr><td style="padding:22px 26px 6px">
       <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-        <td align="center" bgcolor="#f2a51a" style="border-radius:11px;background-image:linear-gradient(135deg,#ffd479 0%,#f5a524 52%,#e08d0c 100%);box-shadow:0 2px 6px rgba(224,141,12,.28)">
-          <a href="${esc(link.url)}" style="display:inline-block;padding:13px 28px;font-size:14px;font-weight:700;letter-spacing:.01em;color:#231a06;text-decoration:none;border-radius:11px">${esc(link.label)}</a>
+        <td align="center" bgcolor="#eef1f5" style="border:1px solid #d8dee6;border-radius:9px">
+          <a href="${esc(link.url)}" style="display:inline-block;padding:14px 26px;font-size:15px;font-weight:600;color:#111827;text-decoration:none;border-radius:9px">${esc(link.label)} &rarr;</a>
         </td>
       </tr></table>
-      ${under || `<div style="margin-top:11px;font-size:11.5px;line-height:1.5;color:#9aa1ab">
-        Button not opening? <a href="${esc(link.url)}" style="color:#0e7a52;text-decoration:underline;font-weight:600">Click here to open it</a>.
-      </div>`}
+      ${under}
     </td></tr>`;
 }
 
@@ -228,12 +245,12 @@ export function mailButton(link: MailLink | null, caption?: string): string {
  */
 export function mailFooterLines(o: { cc?: string[]; sentBy?: string } = {}): string {
   const cc = (o.cc || []).filter(Boolean);
-  return `<tr><td style="padding:12px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
-      <div style="font-size:11.5px;line-height:1.6;color:#6b7280">
-        <b>This is an automatically generated email - please do not reply to it.</b>
+  return `<tr><td style="padding:14px 26px;border-top:1px solid #eef1f4;background:#fafbfc">
+      <p style="margin:0;font-size:12px;line-height:1.6;color:#6b7280">
+        If anything looks wrong, reply to the office - this is an automatically generated email, please do not reply to it.
         ${cc.length ? `<br>A copy of this mail has gone to ${esc(cc.join(', '))}.` : ''}
         ${o.sentBy ? `<br>Sent by ${esc(o.sentBy)}.` : ''}
-      </div>
+      </p>
     </td></tr>`;
 }
 
@@ -440,8 +457,7 @@ export function buildDigest(
   const th = (label: string, align: 'left' | 'right' = 'left') =>
     `<th align="${align}" style="padding:0 10px 6px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#9aa1ab;font-weight:600;text-align:${align}">${esc(label)}</th>`;
 
-  const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
-  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #e3e6ea;border-radius:10px">
+  const html = `${MAIL_PAGE_OPEN()}
     ${mailHeader({ firm: settings.notify.fromName || 'ARS Solartech', origin: opts.origin || '', label: `Daily briefing · ${deptLabel}`, when: today })}
     <tr><td style="padding:20px 22px 6px">
       <h1 style="margin:0 0 6px;font-size:18px;line-height:1.3;color:#111827">Good morning, ${esc(name)}</h1>
@@ -478,8 +494,7 @@ export function buildDigest(
       <span style="font-size:12px;color:#6b7280">This is the daily briefing - one a day, at ${esc(settings.notify.digestAt || '09:00')} ${esc(settings.notify.tz || 'Asia/Kolkata')}. Open the CRM for the full order, comments and files.
         <br><b>This is an automatically generated email - please do not reply to it.</b></span>
     </td></tr>
-  </table>
-  </body></html>`;
+  </table>${MAIL_PAGE_CLOSE}`;
 
   // ── plain text ────────────────────────────────────────────────────────
   const pad = (s: string, n: number) => (s.length >= n ? s.slice(0, n - 1) + '…' : s.padEnd(n));
@@ -578,23 +593,21 @@ export function buildUrgentMail(
   const late = typeof days === 'number' && days < 0 ? Math.abs(days) : 0;
   const subject = kind === 'overdue' && late > 1 ? `${label} ${late} days: ${clean}` : `${label}: ${clean}`;
   const name = (user.name || user.email || 'there').split(/[\s@]/)[0];
-  const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
-  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e3e6ea;border-radius:10px">
-    <tr><td style="padding:16px 22px;border-bottom:1px solid #eef0f3">
-      <span style="font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#6b7280;font-weight:700">${esc(settings.notify.fromName || 'ARS Solartech')}</span>
-      <span style="font-size:12px;color:#9aa1ab"> &nbsp;·&nbsp; ${esc(label)}</span>
-    </td></tr>
-    <tr><td style="padding:20px 22px">
-      <h1 style="margin:0 0 8px;font-size:17px;line-height:1.35;color:#111827">${esc(title)}</h1>
-      <p style="margin:0;font-size:13px;line-height:1.6;color:#4b5563">${esc(body)}</p>
+  const html = `${MAIL_PAGE_OPEN()}
+    ${mailHeader({
+      firm: settings.notify.fromName || 'ARS Solartech',
+      origin: origin || '',
+      label: label + (kind === 'overdue' && late > 1 ? ` · ${late} days late` : ''),
+      when: '',
+    })}
+    <tr><td style="padding:22px 26px 0">
+      <h1 style="margin:0 0 10px;font-size:22px;line-height:1.3;letter-spacing:-0.01em;color:#111827">${esc(title)}</h1>
+      <p style="margin:0;font-size:14px;line-height:1.65;color:#374151">${esc(body)}</p>
+      <p style="margin:12px 0 0;font-size:13px;line-height:1.6;color:#6b7280">${name}, open the CRM to act on this.${kind === 'overdue' ? ' You will not get another mail about it this week.' : ''}</p>
     </td></tr>
     ${mailButton(orderLink(origin || '', orderId) || screenLink(origin || '', '/dashboard', 'Open the dashboard'))}
-    <tr><td style="padding:13px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
-      <span style="font-size:12px;color:#6b7280">${name}, open the CRM to act on this.${kind === 'overdue' ? ' You will not get another mail about it this week.' : ''}
-        <br><b>This is an automatically generated email - please do not reply to it.</b></span>
-    </td></tr>
-  </table>
-  </body></html>`;
+    ${mailFooterLines()}
+  </table>${MAIL_PAGE_CLOSE}`;
   return {
     to: user.email,
     name: user.name || user.email,
@@ -640,21 +653,12 @@ export type EventMailInput = {
   origin?: string;
 };
 
-const EVENT_TONE: Record<EventMailInput['kind'], { ink: string; edge: string }> = {
-  security: { ink: '#7f1d1d', edge: '#f1d5d5' },
-  sales: { ink: '#14532d', edge: '#d5e8da' },
-  turn: { ink: '#1e3a8a', edge: '#d6deef' },
-  message: { ink: '#374151', edge: '#e8ebef' },
-};
-
 export function buildEventMail(
   user: User,
   settings: Settings,
   input: EventMailInput,
 ): DigestPayload | null {
   if (!user.email) return null;
-  const tone = EVENT_TONE[input.kind];
-  const brand = esc(settings.notify.fromName || 'ARS Solartech');
   const name = (user.name || user.email || 'there').split(/[\s@]/)[0];
   const items = (input.items || []).filter((i) => i && i.head).slice(0, 12);
   const note = input.note ? String(input.note) : '';
@@ -666,26 +670,18 @@ export function buildEventMail(
         ${i.sub ? `<div style="font-size:12.5px;line-height:1.5;color:#6b7280;margin-top:2px">${esc(i.sub)}</div>` : ''}
       </td></tr>`).join('');
 
-  const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
-  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e3e6ea;border-radius:10px">
-    <tr><td style="padding:14px 22px;border-bottom:1px solid #eef0f3">
-      <span style="font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#6b7280;font-weight:700">${brand}</span>
-      <span style="font-size:12px;color:${tone.ink};background:${tone.edge};border-radius:4px;padding:1px 7px;margin-left:8px;font-weight:600">${esc(input.label)}</span>
-    </td></tr>
-    <tr><td style="padding:18px 22px 6px">
-      <h1 style="margin:0 0 12px;font-size:17px;line-height:1.35;color:#111827">${esc(input.title)}</h1>
+  const html = `${MAIL_PAGE_OPEN()}
+    ${mailHeader({ firm: settings.notify.fromName || 'ARS Solartech', origin: input.origin || '', label: input.label, when: '' })}
+    <tr><td style="padding:22px 26px 6px">
+      <h1 style="margin:0 0 12px;font-size:21px;line-height:1.32;letter-spacing:-0.01em;color:#111827">${esc(input.title)}</h1>
       <table role="presentation" cellpadding="0" cellspacing="0" width="100%">${itemHtml}</table>
     </td></tr>
-    ${note ? `<tr><td style="padding:2px 22px 16px">
-      <p style="margin:0;font-size:13px;line-height:1.6;color:#4b5563">${esc(note)}</p>
+    ${note ? `<tr><td style="padding:2px 26px 16px">
+      <p style="margin:0;font-size:14px;line-height:1.65;color:#374151">${esc(note)}</p>
     </td></tr>` : ''}
     ${mailButton(orderLink(input.origin || '', input.orderId) || screenLink(input.origin || '', '/dashboard', 'Open the dashboard'))}
-    <tr><td style="padding:12px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
-      <span style="font-size:12px;color:#6b7280">${esc(name)}, this is in the CRM.${foot ? ' ' + esc(foot) : ''}
-        <br><b>This is an automatically generated email - please do not reply to it.</b></span>
-    </td></tr>
-  </table>
-  </body></html>`;
+    ${mailFooterLines({ sentBy: foot || undefined })}
+  </table>${MAIL_PAGE_CLOSE}`;
 
   const text = [
     input.title,
@@ -824,12 +820,8 @@ export function buildAdminReport(
     ? gaps.map((g) => row([`<b>${esc(g.label)}</b>`, `${g.n}`, '<span style="font-size:12px;color:#6b7280">a record that cannot print correctly yet</span>'])).join('')
     : quiet('No gaps in the data.');
 
-  const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
-  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:660px;margin:0 auto;background:#ffffff;border:1px solid #e3e6ea;border-radius:10px">
-    <tr><td style="padding:18px 22px;border-bottom:1px solid #eef0f3">
-      <span style="font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#6b7280;font-weight:700">${esc(firm)}</span>
-      <span style="font-size:12px;color:#9aa1ab"> &nbsp;·&nbsp; ${esc(today)} · admin</span>
-    </td></tr>
+  const html = `${MAIL_PAGE_OPEN(640)}
+    ${mailHeader({ firm, origin, label: 'Admin report', when: today })}
     <tr><td style="padding:20px 22px 6px">
       <h1 style="margin:0 0 6px;font-size:18px;line-height:1.3;color:#111827">System report</h1>
       <p style="margin:0;font-size:13px;line-height:1.6;color:#4b5563">
@@ -879,12 +871,11 @@ export function buildAdminReport(
       </table>
     </td></tr>
     ${mailButton(screenLink(origin, '/activity', 'Open the activity log'))}
-    <tr><td style="padding:14px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
-      <span style="font-size:12px;color:#6b7280">One report a day, to the people who run the workspace. Cloudflare plan usage and billing live in the Cloudflare dashboard - this mail only reports what the app itself can see.
-        <br><b>This is an automatically generated email - please do not reply to it.</b></span>
+    <tr><td style="padding:0 26px 4px">
+      <p style="margin:0;font-size:12px;line-height:1.6;color:#6b7280">One report a day, to the people who run the workspace. Cloudflare plan usage and billing live in the Cloudflare dashboard - this mail only reports what the app itself can see.</p>
     </td></tr>
-  </table>
-  </body></html>`;
+    ${mailFooterLines()}
+  </table>${MAIL_PAGE_CLOSE}`;
 
   const pad = (s: string, n: number) => (s.length >= n ? s.slice(0, n - 1) + '…' : s.padEnd(n));
   const text = [
@@ -1118,8 +1109,7 @@ export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
     ['Daily briefing', 'One short morning email with only your work'],
   ];
 
-  const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
-  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3e6ea;border-radius:10px">
+  const html = `${MAIL_PAGE_OPEN()}
     ${mailHeader({ firm, origin, label: 'Welcome to software', when: input.day || '', isoDay: true })}
     <tr><td style="padding:22px 22px 0">
       <h1 style="margin:0 0 10px;font-size:22px;line-height:1.3;letter-spacing:-0.015em;color:#111827">${headline}</h1>
@@ -1137,13 +1127,8 @@ export function buildWelcomeMail(input: WelcomeInput): WelcomePayload {
       </table>
     </td></tr>
     ${mailButton(link, 'Click the button above to open.')}
-    <tr><td style="padding:10px 22px 18px;border-top:1px solid #eef0f3">
-      <p style="margin:0;font-size:11.5px;line-height:1.6;color:#6b7280">
-        If anything looks wrong, reply to the office - this is an automatically generated email, please do not reply to it.
-      </p>
-    </td></tr>
-  </table>
-  </body></html>`;
+    ${mailFooterLines()}
+  </table>${MAIL_PAGE_CLOSE}`;
 
   const plainWords = fillTemplate(String(typedMessage || DEFAULT_WORDS)
     .replace(/\{\{\s*password\s*\}\}/gi, password || 'set your own with the code below')

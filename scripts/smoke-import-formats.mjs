@@ -512,6 +512,7 @@ console.log('\nthe value on the file is the value of the order, and owners are s
   ok(doc.order.mt === 12.5, 'the weight is read', String(doc.order.mt));
   ok(doc.order.taxable === 562000, 'the taxable amount is read', String(doc.order.taxable));
   ok(doc.order.rate === 44960, 'and turned into a rate per MT', String(doc.order.rate));
+  ok(doc.order.ref === 'OC/26-27/231', 'the OC number is kept exactly as printed', doc.order.ref);
   ok(doc.order.conf_date === '2026-12-02', 'the dispatch date is the confirmation date', doc.order.conf_date);
   ok(doc.order.due_date === null, 'and the customer due date is still ours to type', String(doc.order.due_date));
 
