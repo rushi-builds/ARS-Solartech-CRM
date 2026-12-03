@@ -84,7 +84,11 @@ console.log('the brand is a mark and a name, not a picture of a name');
   ok(oldLockupMark === 62, 'the baked lockup really did show the mark at 62px', oldLockupMark + 'px');
   // One number for both headers now: the brand block and the topbar are the two
   // halves of the same line across the top of the app, so they share a height.
-  ok(/--head-h:\s*88px/.test(css), 'the header height is one number', (css.match(/--head-h:\s*([\w.]+)/) || [])[1]);
+  // 76px: the 62px mark plus its padding, and no more. 88px was a strip that read
+  // as a banner rather than a header ("strip size height zyada badi ho gayi").
+
+  const head = css.match(/--head-h:\s*(\d+)px/);
+  ok(head && Number(head[1]) === 76, 'the header height is one number, and it is 76px', head && head[1]);
   ok(/\.brand\s*\{[^}]*height:\s*var\(--head-h\)/s.test(css), 'so the desktop strip takes that height');
   ok(/\.topbar\s*\{[^}]*height:\s*var\(--head-h\)/s.test(css),
     'and the topbar takes the same one, so the two hairlines meet instead of stepping');
@@ -124,7 +128,7 @@ console.log('\nthe name takes its colour from the theme');
 {
   ok(/\.brand-words b\s*\{[^}]*color:\s*var\(--text\)/s.test(css), 'the name is --text');
   ok(/\.brand-words small\s*\{[^}]*color:\s*var\(--text-2\)/s.test(css), 'the line under it is --text-2');
-  ok(/--head-h:\s*88px/.test(css), 'the desktop strip still has its 88px');
+  ok(/--head-h:\s*76px/.test(css), 'the desktop strip is 76px - the mark plus 6px of air');
 }
 
 console.log('\nand it is readable on both sidebars, by the numbers');

@@ -15,7 +15,7 @@ html[data-theme="dark"] {
      the sidebar's brand block and the topbar. They were 88px and 78px, so the
      two hairlines crossed rather than met - a 10px step right where the eye
      lands first. One number, both sides. */
-  --head-h: 88px;
+  --head-h: 76px;
 
   --bg: #08090c;
   --bg-deep: #06070a;
@@ -318,7 +318,7 @@ small { font-size: 11.5px; }
 }
 .brand {
   position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 12px;
-  height: var(--head-h); flex: none; padding: 10px 12px 10px; border-bottom: 1px solid var(--line);
+  height: var(--head-h); flex: none; padding: 6px 12px; border-bottom: 1px solid var(--line);
   background: radial-gradient(ellipse at 50% 0%, rgba(245, 165, 36, .09), transparent 72%), linear-gradient(180deg, rgba(255, 255, 255, .018), transparent);
 }
 /* The mark is a picture; the name is text, so it can be white on a dark sidebar
@@ -555,16 +555,13 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .pop-foot a:hover { text-decoration: underline; }
 
 .account-chip {
-  display: flex; align-items: center; gap: 9px; padding: 4px 8px 4px 5px;
+  display: flex; align-items: center; padding: 3px;
   background: var(--surface-2); border: 1px solid var(--line); border-radius: 13px;
   cursor: pointer; color: var(--text); font: inherit;
   transition: background .16s, border-color .16s;
 }
 .account-chip:hover { background: var(--surface-3); border-color: var(--line-2); }
-.acct-txt { display: grid; line-height: 1.3; text-align: left; max-width: 138px; }
-.acct-txt strong { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.acct-txt small { font-size: 10.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.account-chip .chev { width: 14px; height: 14px; color: var(--text-3); flex: none; }
+.account-chip .avatar { border-radius: 10px; }
 .avatar {
   width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center;
   background: linear-gradient(160deg, rgba(106, 168, 255, .22), rgba(106, 168, 255, .06));
@@ -579,7 +576,19 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .avatar.ava-img img, .team-ava.ava-img img {
   width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit;
 }
-.acct-head { display: flex; align-items: center; gap: 11px; padding: 15px; border-bottom: 1px solid var(--line); }
+.acct-head { display: flex; align-items: center; gap: 11px; padding: 14px 15px; }
+/* Department and role, small and in their own colour, directly under the name -
+   the two facts that answer "who is this" before the address does. */
+.acct-id .acct-dept { color: var(--accent); font-weight: 600; letter-spacing: .01em; }
+/* "Aaj tak kitne likes mile." One number, in the menu, next to the heart it
+   counts. Quiet when it is zero. */
+.acct-likes {
+  display: flex; align-items: center; gap: 7px; padding: 0 15px 12px;
+  font-size: 11.5px; color: var(--text-3);
+}
+.acct-likes .acct-heart { font-size: 13px; color: var(--text-3); line-height: 1; }
+.acct-likes #acctLikes.on { color: var(--text-2); font-weight: 550; }
+.acct-likes:has(#acctLikes.on) .acct-heart { color: var(--bad, #f87171); }
 
 /* Your account card - the one part of Settings that belongs to the person
    looking at it, rather than to whoever runs the plant. */
@@ -1713,8 +1722,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   .sidebar { gap: 7px; padding-right: 8px; padding-left: 8px; }
   .brand { padding-right: 1px; }
   .nav { min-width: 0; }
-  .acct-txt, .account-chip .chev { display: none; }
-  .account-chip { padding: 4px; }
+  .account-chip { padding: 3px; }
   .notif-pop { width: min(340px, calc(100vw - 32px)); }
   .acct-pop { width: min(280px, calc(100vw - 32px)); }
   .form-grid, .kv, .field-row { grid-template-columns: minmax(0, 1fr); }

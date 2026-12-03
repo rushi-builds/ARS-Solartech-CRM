@@ -196,24 +196,28 @@
         </div>
 
         <div class="menu-wrap">
-          <button class="account-chip" data-act="account" aria-haspopup="true">
+          <!-- Just the initials in the corner. Who you are belongs behind this
+               button, not printed across the top of the screen - the strip is
+               for the page you are on. Inside: your profile, your password,
+               and how many likes your profile has collected. -->
+          <button class="account-chip" data-act="account" aria-haspopup="true" title="Your account" aria-label="Your account">
             <span class="avatar" id="avatar">?</span>
-            <span class="acct-txt">
-              <strong id="acctName">-</strong>
-              <small id="acctRole">-</small>
-            </span>
-            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
           </button>
           <div class="popover acct-pop" id="accountMenu" hidden>
             <div class="acct-head">
               <span class="avatar lg" id="acctAvatar">?</span>
               <div class="acct-id">
                 <strong id="whoName">-</strong>
+                <small class="acct-dept" id="acctDept">-</small>
                 <small id="acctEmail">-</small>
               </div>
             </div>
-            <div class="acct-meta"><span class="badge grey" id="whoRole">-</span></div>
+            <div class="acct-likes"><span class="acct-heart">&#9829;</span><span id="acctLikes">No likes yet</span></div>
             <div class="pop-list">
+              <button class="pop-item" data-act="my-profile" type="button">Your profile</button>
+              <button class="pop-item" data-act="my-profile-edit" type="button">Edit profile</button>
+              <button class="pop-item" data-act="change-password" type="button">Change password</button>
+              <div class="pop-sep"></div>
               <a class="pop-item" id="menuUsers" href="#/users" data-act="close-panels">Users &amp; roles</a>
               <a class="pop-item" id="menuSettings" href="#/settings" data-act="close-panels">Settings</a>
               <a class="pop-item" href="#/activity" data-act="close-panels">Activity log</a>
