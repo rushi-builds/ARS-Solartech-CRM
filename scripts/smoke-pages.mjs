@@ -185,6 +185,17 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   ok(!/Backup &amp; import/.test(ownerSettingsHtml), 'nor the backup');
   // Their own account - password, profile, how often mail arrives.
   ok(/change-my-password/.test(ownerSettingsHtml), 'the owner can still change their own password');
+  // The card belongs at the top of Team - not pinned above the tab strip, where
+  // it pushed the plan down the page and read like a header nobody asked for.
+  const teamPanel = wS.document.querySelector('[data-set-panel="team"]');
+  ok(!!teamPanel && !!teamPanel.querySelector('.me-card'), 'the account card sits at the top of Team');
+  const aboveTabs = [...wS.document.querySelector('#view').children]
+    .filter((el) => !el.classList.contains('set-tabs') && !el.classList.contains('set-panel'));
+  ok(aboveTabs.length === 0, 'and nothing of it is left above the tabs', String(aboveTabs.length));
+  const rows = [...teamPanel.querySelectorAll('.me-mail-row')];
+  ok(/Delivery frequency/.test(rows[0]?.textContent || ''), 'frequency is the first question');
+  ok(/Incoming mails/.test(rows[1]?.textContent || ''), 'and the switch sits under it');
+
   const freq = wS.document.querySelector('[data-mail-mode]');
   ok(!!freq && [...freq.options].map((o) => o.textContent.trim()).join('|') === 'All mails|Daily morning mail',
     'and pick how often mail arrives', freq ? [...freq.options].map((o) => o.textContent.trim()).join(' / ') : 'missing');
