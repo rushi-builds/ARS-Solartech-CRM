@@ -5138,31 +5138,27 @@ app.post('/api/users/:sub/welcome', async (c) => {
   if (!target.active) {
     return c.json({ error: 'inactive', message: 'That account is switched off - switch it back on first' }, 409);
   }
-  // The owner's own account keeps its password: it is the one login that must
-  // never depend on a mailbox, and its holder already has it.
-  if (isRootAdmin(target, c.env)) {
-    return c.json({
-      error: 'protected_account',
-      message: 'That account keeps its own password. Sign in as it to change it.',
-    }, 403);
-  }
   const settings = await getSettings(c.env.DB);
   const me: User = c.get('user');
-  // The office rule, applied here so the mail and the door always agree: the
-  // password is set on the account and printed in the same breath.
-  const password = standardPassword(target.name, target.email);
-  await setPassword(c.env.DB, target.sub, await hashPassword(password));
+  // Every account gets its welcome, the owner's included - "send them a
+  // welcome" is a promise about the person, not about their role. The one
+  // difference is the shape of the way in: the owner's login must not depend on
+  // a mailbox, so its stored password is left exactly as it is and the mail
+  // carries a set-password code instead of the office word.
+  const root = isRootAdmin(target, c.env);
+  const password = root ? '' : standardPassword(target.name, target.email);
+  if (!root) await setPassword(c.env.DB, target.sub, await hashPassword(password));
   const r = await sendWelcome(c.env, settings, target, {
     origin: mailOrigin(c.env, c),
     addedBy: me.name || me.email || '',
     resend: true,
     password,
-    typedPassword: true,
+    typedPassword: !root,
   });
   await setWelcomePending(c.env.DB, target.sub, r.status !== 'sent');
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', target.sub, 'welcome',
     r.status === 'sent'
-      ? `Welcome mail sent to ${target.email} with the standard password`
+      ? `Welcome mail sent to ${target.email} with ${root ? 'a set-password code' : 'the standard password'}`
       : `Welcome mail to ${target.email} not sent: ${r.error || r.status}`);
   return c.json({ ok: r.status === 'sent', status: r.status, error: r.error, mode: r.mode, to: target.email });
 });
@@ -5248,26 +5244,27 @@ app.post('/api/mail/welcome', async (c) => {
   let failed = 0;
   let skipped = roster.filter((u) => !u.email || !u.active).length;
   for (const u of everyone.slice(0, 100)) {
-    // The owner's own account is left alone: that login must not depend on a
-    // mailbox, and its holder already knows the word.
-    if (isRootAdmin(u, c.env)) {
-      skipped += 1;
-      out.push({ to: u.email, name: u.name || '', status: 'skipped', error: 'keeps its own password' });
-      continue;
-    }
-    // One rule for everybody: first name, capital, @123. Set on the account and
-    // printed in the mail in the same breath, so what they read always opens the
-    // door - which is what "send the welcome to everyone" has to mean.
-    const password = standardPassword(u.name, u.email);
-    await setPassword(db, u.sub, await hashPassword(password));
+    // Everybody on the list is mailed, the owner's account included: "send the
+    // welcome to everyone" cannot quietly mean "except him". The owner's stored
+    // password is not touched - that login must not depend on a mailbox - so its
+    // mail carries a set-password code instead of the office word.
+    const root = isRootAdmin(u, c.env);
+    const password = root ? '' : standardPassword(u.name, u.email);
+    if (!root) await setPassword(db, u.sub, await hashPassword(password));
     const r = await sendWelcome(c.env, settings, u, {
       origin,
       addedBy: me.name || me.email || '',
       resend: true,
       password,
-      typedPassword: true,
+      typedPassword: !root,
     });
-    if (r.status === 'sent') { sent += 1; await setWelcomePending(db, u.sub, false); } else { failed += 1; }
+    if (r.status === 'sent') { sent += 1; await setWelcomePending(db, u.sub, false); }
+    else {
+      // Refused sends stay owed, so the strip on Users still names them and one
+      // press reaches exactly those people.
+      failed += 1;
+      await setWelcomePending(db, u.sub, true);
+    }
     out.push({ to: u.email, name: u.name || '', status: r.status, error: r.error });
   }
   const waiting = pendingOnly ? Math.max(0, everyone.length - sent) : 0;

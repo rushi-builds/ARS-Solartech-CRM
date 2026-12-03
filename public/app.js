@@ -4807,7 +4807,7 @@ function viewUsers() {
                 <div class="who">
                   ${avatarFor(u, 'team-ava')}
                   <span>
-                    <span class="cust">${esc(u.name || 'Unnamed')}${u.sub === S.d.me.sub ? ' <span class="badge blue">you</span>' : ''}${u.mail_off ? ` <span class="badge grey" title="They switched work email off themselves${u.mail_off_note ? ': ' + esc(u.mail_off_note) : ''}. Their request is in the list above.">mail off</span>` : ''}</span>
+                    <span class="cust">${esc(u.name || 'Unnamed')}${u.sub === S.d.me.sub ? ' <span class="badge blue">you</span>' : ''}${u.mail_off ? ` <span class="badge grey" title="They switched work email off themselves${u.mail_off_note ? ': ' + esc(u.mail_off_note) : ''}. Their request is in the list above.">mail off</span>` : ''}${u.welcome_pending && u.email && u.active ? ` <span class="badge amber" title="No welcome mail has reached them yet. Send welcome tries again, and Dispatch logs says what the provider answered.">welcome pending</span>` : ''}</span>
                     <small class="sub-line">${esc(u.email || 'no email on account')}${u.phone ? ' · ' + esc(u.phone) : ''}</small>
                   </span>
                 </div>
@@ -7129,7 +7129,12 @@ function personCardModal(u) {
     row('First sign-in', u.first_login_at ? esc(stampLong(u.first_login_at)) : 'never', !u.first_login_at),
   ];
   // Department first, then role - the order the card reads in.
-  const meta = [u.dept, roleLabel(u.role), u.active ? '' : 'Disabled'].filter(Boolean).join(' · ');
+  // "Welcome pending" belongs on this line with the rest of the facts about the
+  // account: a person whose mail never arrived looks identical to one who was
+  // told, until somebody opens the log.
+  const meta = [u.dept, roleLabel(u.role), u.active ? '' : 'Disabled',
+    u.welcome_pending && u.email && u.active ? 'welcome mail pending' : '']
+    .filter(Boolean).join(' · ');
   const lastSeen = u.last_login_at ? esc(stampLong(u.last_login_at)) : 'never';
   // The heart is a shape, not a paragraph: filled when it is on, an outline when
   // it is not, and the number beside it is the whole count. Nothing flies out of
@@ -14916,7 +14921,7 @@ const ACTIONS = {
   'welcome-all': async () => {
     const people = (S.d.users || []).filter((u) => u.email && u.active);
     if (!people.length) { toast('Nobody has an email address yet', 'warn'); return; }
-    if (!confirm(`Send a welcome mail to ${people.length} ${people.length === 1 ? 'person' : 'people'}?\n\nEach one gets their own login and their own password (first name, capital letter, @123). Nobody receives anyone else's mail.`)) return;
+    if (!confirm(`Send a welcome mail to ${people.length} ${people.length === 1 ? 'person' : 'people'}?\n\nEach one gets their own login and their own way in - the office password (first name, capital letter, @123), or a set-password code for an Owner's own login, which keeps the password it has. Nobody receives anyone else's mail.`)) return;
     const btn = document.querySelector('[data-act="welcome-all"]');
     if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
     try {
@@ -14937,7 +14942,7 @@ const ACTIONS = {
   'welcome-pending': async (el) => {
     const owed = (S.d.users || []).filter((u) => u.welcome_pending && u.email && u.active);
     if (!owed.length) { toast('Everybody has already been told', 'ok'); return; }
-    if (!confirm(`Send the welcome to ${owed.length} ${owed.length === 1 ? 'person' : 'people'}?\n\nEach one gets their own login and their own password (first name, capital letter, @123). Nobody who has already been welcomed is mailed again.`)) return;
+    if (!confirm(`Send the welcome to ${owed.length} ${owed.length === 1 ? 'person' : 'people'}?\n\nEach one gets their own login and their own way in - the office password (first name, capital letter, @123), or a set-password code for an Owner's own login, which keeps the password it has. Nobody who has already been welcomed is mailed again.`)) return;
     el.disabled = true;
     const label = el.textContent;
     el.textContent = 'Sending…';
@@ -14962,20 +14967,24 @@ const ACTIONS = {
 
   // One person, one mail. Nobody types a password: the mail carries the office
   // rule (`Amit@123`), the Worker sets the account to the same word as it sends,
-  // and the button only has to say which person it is for.
+  // and the button only has to say which person it is for. The one exception is
+  // the owner's own login, which keeps its password - that mail carries a
+  // set-password code instead, so the account never depends on a mailbox.
   'welcome-person': async (el) => {
     const id = el.getAttribute('data-id');
     const name = el.getAttribute('data-name') || 'this person';
     if (!id) return;
     const user = (S.d.users || []).find((u) => u.sub === id) || {};
     const pw = standardPassword(user.name || name, user.email);
-    if (!confirm(`Send ${name} a welcome mail?\n\nTheir login: ${user.email || ''}\nPassword: ${pw}\n\nThe password is set on the account as this mail goes, so what they read works. It is the same rule for everybody - first name, capital letter, @123.`)) return;
+    if (!confirm(`Send ${name} a welcome mail?\n\nTheir login: ${user.email || ''}\nPassword: ${pw}\n\nThe password is set on the account as this mail goes, so what they read works. It is the same rule for everybody - first name, capital letter, @123. An Owner's own login is the one exception: it keeps the password it has, and the mail carries a set-password code instead.`)) return;
     el.disabled = true;
     const label = el.textContent;
     el.textContent = 'Sending…';
     try {
       const r = await api(`/api/users/${encodeURIComponent(id)}/welcome`, 'POST', {});
-      toast(r.status === 'sent' ? `Welcome sent to ${r.to}` : `Not sent: ${r.error || r.status}`,
+      toast(r.status === 'sent'
+        ? `Welcome sent to ${r.to}${r.mode === 'code' ? ' \u00b7 with a set-password code' : ''}`
+        : `Not sent: ${r.error || r.status}`,
         r.status === 'sent' ? 'ok' : 'err');
     } catch (e) {
       toast(e.message || 'Could not send the welcome', 'err');

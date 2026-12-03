@@ -24,6 +24,7 @@ const buildWelcomeMail = await load('src/mail.ts', 'buildWelcomeMail');
 const buildUrgentMail = await load('src/mail.ts', 'buildUrgentMail');
 const buildEventMail = await load('src/mail.ts', 'buildEventMail');
 const buildAdminReport = await load('src/mail.ts', 'buildAdminReport');
+const greetingAt = await load('src/mail.ts', 'greetingAt');
 
 const fails = [];
 let n = 0;
@@ -93,7 +94,13 @@ console.log('\nthe welcome mail is the drawing itself');
     email: 'ravi@ars.test', name: 'Ravi Patil', role: 'editor', dept: 'Sales', origin,
     password: 'Sunrise-2026', day: '2026-12-02',
   }).html;
-  ok(/Good morning, Ravi Patil/.test(html), 'the greeting heads the mail');
+  // A welcome goes out when the account is made, so its greeting cannot name a
+  // time of day: "Good morning" at four in the afternoon is the first thing the
+  // person reads and the last thing they believe.
+  ok(/Hello, Ravi Patil/.test(html), 'a time-neutral greeting heads the mail',
+    (html.match(/<h1[^>]*>([^<]{0,60})/) || ['', ''])[1]);
+  ok(!/Good morning|Good afternoon|Good evening/.test(html),
+    'and no half of the day is named anywhere in it');
   ok(/YOUR SIGN-IN DETAILS|Your sign-in details/i.test(html), 'the sign-in card is there');
   ok(/Login ID:/.test(html) && /Password:/.test(html), 'with the ID and the password');
   ok(/WHAT YOU WILL FIND|What you will find/i.test(html), 'the "what you will find" block is there');
@@ -101,6 +108,18 @@ console.log('\nthe welcome mail is the drawing itself');
     'all four lines of it');
   ok(/Click the button above to open\./.test(html), 'and the line under the key');
   ok(/2026-12-02/.test(html), 'the day sits in the header');
+}
+
+console.log('\nthe briefing greets the hour it was written for, not the clock that ran it');
+{
+  // The sweep can fire in any isolate at any minute; what decides the greeting
+  // is the hour the office picked for the briefing.
+  ok(greetingAt('09:00') === 'Good morning', 'a nine o clock briefing says good morning', greetingAt('09:00'));
+  ok(greetingAt('14:30') === 'Good afternoon', 'a two thirty one says good afternoon', greetingAt('14:30'));
+  ok(greetingAt('19:00') === 'Good evening', 'and a seven o clock one says good evening', greetingAt('19:00'));
+  ok(greetingAt('') === 'Good morning' && greetingAt(null) === 'Good morning',
+    'an unset hour falls back to the morning');
+  ok(greetingAt('nonsense') === 'Good morning', 'and so does a value that is not a time');
 }
 
 console.log(`\n${fails.length ? `${fails.length} check(s) failed` : 'all checks passed'}`);

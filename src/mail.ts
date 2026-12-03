@@ -257,6 +257,23 @@ export function mailFooterLines(o: { cc?: string[]; sentBy?: string } = {}): str
 }
 
 /**
+ * The line a mail opens with, for the hour it was written for.
+ *
+ * The briefing is scheduled (`digestAt`), so its greeting follows that hour
+ * rather than the clock of whichever isolate ran the sweep. Anything not tied to
+ * an hour - a welcome, an alert - says "Hello" instead, because a greeting that
+ * names the wrong half of the day is the first thing a person reads and the last
+ * thing they believe.
+ */
+export function greetingAt(at?: string | null): string {
+  const hour = Number(String(at || '').split(':')[0]);
+  const h = Number.isFinite(hour) ? Math.min(23, Math.max(0, Math.floor(hour))) : 9;
+  if (h < 12) return 'Good morning';
+  if (h < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+/**
  * Works out what one person needs to see, from data the sweep already has.
  *
  * "Mine" is the step the order is actually sitting on, if it is assigned to me.
@@ -462,7 +479,7 @@ export function buildDigest(
   const html = `${MAIL_PAGE_OPEN()}
     ${mailHeader({ firm: settings.notify.fromName || 'ARS Solartech', origin: opts.origin || '', label: `Daily briefing · ${deptLabel}`, when: today })}
     <tr><td style="padding:20px 22px 6px">
-      <h1 style="margin:0 0 6px;font-size:18px;line-height:1.3;color:#111827">Good morning, ${esc(name)}</h1>
+      <h1 style="margin:0 0 6px;font-size:18px;line-height:1.3;color:#111827">${esc(greetingAt(settings.notify.digestAt))}, ${esc(name)}</h1>
       <p style="margin:0;font-size:13px;line-height:1.6;color:#4b5563">
         ${mine.length
           ? `<b>${mine.length}</b> task${mine.length === 1 ? '' : 's'} on you${late ? ` · <b style="color:#b42318">${late} late</b>` : ''}${dueToday ? ` · <b style="color:#b54708">${dueToday} due today</b>` : ''}.`
@@ -502,7 +519,7 @@ export function buildDigest(
   const pad = (s: string, n: number) => (s.length >= n ? s.slice(0, n - 1) + '…' : s.padEnd(n));
   const line = (a: string, b: string, c: string) => `  ${pad(a, 26)} ${pad(b, 20)} ${c}`;
   const text = [
-    `Good morning, ${name}`,
+    `${greetingAt(settings.notify.digestAt)}, ${name}`,
     `${today} · ${deptLabel}`,
     ...(opts.notice ? ['', opts.notice] : []),
     ...(opts.first && !mine.length ? ['This is your first briefing - you will get one every working morning.'] : []),
@@ -975,8 +992,15 @@ export type WelcomePayload = {
   cc: string[];
 };
 
-/* What the mail says when the office has not written its own words. */
-export const WELCOME_WORDS = `Good morning, {{name}}
+/**
+ * What the mail says when the office has not written its own words.
+ *
+ * "Hello", never "Good morning": a welcome goes out when an account is made,
+ * which is as often three in the afternoon as nine in the morning - and a
+ * greeting that names the wrong half of the day is the first thing a person
+ * reads.
+ */
+export const WELCOME_WORDS = `Hello, {{name}}
 
 We have launched our new CRM software! - everything about an order (design, approval, material, production, QC and dispatch) now lives in one place, showing only the work that is yours. Your account is ready.`;
 const DEFAULT_WORDS = WELCOME_WORDS;
