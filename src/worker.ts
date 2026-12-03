@@ -17,6 +17,7 @@ import {
   hashPassword,
   newSessionToken,
   passwordProblem,
+  typedPasswordProblem,
   standardPassword,
   passwordScore,
   readSessionToken,
@@ -2479,7 +2480,12 @@ app.post('/api/users', async (c) => {
   const body = await jsonBody(c);
   const email = validEmail(body.email);
   if (!email) return c.json({ error: 'bad_email', message: 'Enter a valid email address' }, 400);
-  const problem = passwordProblem(body.password);
+  // Only a password that was actually typed is measured. No password is the
+  // normal case on this route: the office rule (`Amit@123`) gives the account its
+  // word, and measuring the empty request instead of that rule refused every
+  // account created without one.
+  const givenPassword = String(body.password ?? '').trim();
+  const problem = typedPasswordProblem(givenPassword);
   if (problem) return c.json({ error: 'weak_password', message: problem }, 400);
   if (await findUserByEmail(c.env.DB, email)) {
     return c.json({ error: 'email_taken', message: `${email} already has an account` }, 409);
@@ -2503,7 +2509,6 @@ app.post('/api/users', async (c) => {
   const me: User = c.get('user');
   // Nobody has to invent a password: the office rule gives the account its own
   // (`Amit@123`), and the same word goes into the welcome mail two lines later.
-  const givenPassword = String(body.password || '').trim();
   const password = givenPassword || standardPassword(name, email);
   const user = await createUser(c.env.DB, {
     sub: crypto.randomUUID(),
