@@ -2314,16 +2314,40 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 
 /* ── password strength ───────────────────────────────────────── */
-.pw-meter { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 8px; }
-.pw-meter i { height: 4px; border-radius: 999px; background: var(--line-2, rgba(255,255,255,.09)); transition: background .18s ease; }
+.pw-meter { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 10px; }
+.pw-meter i { height: 5px; border-radius: 999px; background: var(--line-2, rgba(255,255,255,.09)); transition: background .18s ease; }
 .pw-meter i.on { background: var(--red, #f87171); }
-.pw-meter[data-score="2"] i.on { background: var(--amber, #fbbf24); }
-.pw-meter[data-score="3"] i.on { background: #60a5fa; }
-.pw-meter[data-score="4"] i.on { background: var(--ok); }
-.pw-hint { display: block; margin-top: 6px; font-size: 11px; color: var(--text-3); }
-.pw-hint[data-score="2"] { color: var(--amber, #fbbf24); }
-.pw-hint[data-score="3"] { color: #60a5fa; }
-.pw-hint[data-score="4"] { color: var(--ok); }
+.pw-meter[data-score="2"] i.on { background: #e0a52a; }
+.pw-meter[data-score="3"] i.on { background: #6aa557; }
+.pw-meter[data-score="4"] i.on { background: #2f9e5b; }
+.pw-hint { display: block; margin-top: 8px; font-size: 11.5px; color: var(--text-3); }
+.pw-hint [data-pw-word]:empty { display: none; }
+.pw-hint [data-pw-word]::before { content: ' · '; }
+.pw-hint[data-score="2"] [data-pw-word] { color: #b8860b; }
+.pw-hint[data-score="3"] [data-pw-word] { color: #4d7c42; }
+.pw-hint[data-score="4"] [data-pw-word] { color: #227a45; }
+.pw-hint.ok { color: var(--text-3); }
+.pw-hint.bad { color: var(--red, #f87171); }
+
+/* ── the change-password card ─────────────────────────────────────────
+ * Three fields, an eye on each, and the escape hatch on the first label:
+ * "Forgot password? Reset via email" mails a code to the same address. The
+ * note under them says what a hash means and what happens to the other
+ * devices, because those are the two questions this card gets asked.
+ */
+.pw-form { display: grid; gap: 14px; }
+.pw-label { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.pw-forgot { background: none; border: 0; padding: 0; font: inherit; font-size: 12px; color: var(--text-3); cursor: pointer; }
+.pw-forgot b { color: var(--accent); font-weight: 650; }
+.pw-forgot:hover { color: var(--text); }
+.pw-forgot:hover b { text-decoration: underline; }
+.pw-note {
+  display: flex; align-items: flex-start; gap: 9px; margin-top: 16px;
+  padding: 11px 13px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--surface-2); color: var(--text-3); font-size: 12px; line-height: 1.5;
+}
+.pw-note svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+.pw-note b { color: var(--text); font-weight: 650; }
 
 /* ── devices ─────────────────────────────────────────────────── */
 .dev-ico {
