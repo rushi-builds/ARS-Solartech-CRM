@@ -1926,11 +1926,20 @@ function render() {
   $('#gate').hidden = true;
   $('#shell').hidden = false;
   bootClear();
-  $('#whoName').textContent = who;
-  $('#whoRole').textContent = role;
-  $('#acctName').textContent = who;
-  $('#acctRole').textContent = role;
-  $('#acctEmail').textContent = me.email || '';
+  // Who you are lives behind the corner button now: the name, then the
+  // department and role in their own colour, then the address you sign in with.
+  // Nothing here is printed across the topbar.
+  const line = (sel, text) => { const el = $(sel); if (el) el.textContent = text; };
+  // Department first, then the role inside it - the order the person cards read in.
+  const deptLine = [me.dept, roleLabel(me.role)].filter(Boolean).join(' · ');
+  line('#whoName', who);
+  line('#acctDept', deptLine || role);
+  line('#acctEmail', me.email || '');
+  const chip = $('.account-chip');
+  if (chip) {
+    chip.title = `${who} - ${role}`;
+    chip.setAttribute('aria-label', `Your account - ${who}`);
+  }
   paintToday();
   const canUsers = cap('users') || cap('settings');
   $('#menuUsers').hidden = !canUsers;
@@ -7111,6 +7120,25 @@ function personCardModal(u) {
     onSubmit() { closeModal(); },
   });
   wirePersonLikes(u.sub);
+}
+
+/**
+ * "Aaj tak kitne likes mile" - the count on your own profile, read when the
+ * account menu opens.
+ *
+ * It sits in the menu rather than on a screen of its own because it is one
+ * number, and the heart on the card it belongs to already shows the same one.
+ */
+async function refreshMyLikes() {
+  const me = (S.d && S.d.me) || {};
+  const out = $('#acctLikes');
+  if (!me.sub || !out) return;
+  try {
+    const r = await api('/api/users/' + encodeURIComponent(me.sub) + '/likes');
+    const n = Number((r && r.likes) || 0) || 0;
+    out.textContent = n > 0 ? `${n} like${n === 1 ? '' : 's'} till date` : 'No likes yet';
+    out.classList.toggle('on', n > 0);
+  } catch { /* the menu works without the number */ }
 }
 
 /**
@@ -15369,7 +15397,30 @@ const ACTIONS = {
     } catch (e) { toast(e.message, 'err'); el.disabled = false; }
   },
   notif: () => togglePanel('#notifPanel'),
-  account: () => togglePanel('#accountMenu'),
+  // The menu is also the only place the like count is read, so it is read when
+  // the menu opens and not on a poll: a heart count is not worth a query a
+  // minute for a panel nobody has open.
+  account: () => {
+    const wasClosed = !!($('#accountMenu') || {}).hidden;
+    togglePanel('#accountMenu');
+    if (wasClosed) refreshMyLikes();
+  },
+  'my-profile': () => {
+    closePanels();
+    const me = S.d.me || {};
+    personCardModal((S.d.users || []).find((u) => String(u.sub) === String(me.sub)) || me);
+  },
+  'my-profile-edit': () => {
+    closePanels();
+    const me = S.d.me || {};
+    editPersonModal((S.d.users || []).find((u) => String(u.sub) === String(me.sub)) || me);
+  },
+  // A password is changed through a mailed code, the same door "Forgot your
+  // password?" opens - one path to a new password, wherever you start from.
+  'change-password': () => {
+    closePanels();
+    forgotPasswordFlow((S.d.me && S.d.me.email) || '');
+  },
   theme: () => toggleTheme(),
   'close-panels': () => closePanels(),
   'add-user': () => addUserModal(),

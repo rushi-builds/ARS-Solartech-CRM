@@ -203,6 +203,58 @@ console.log('\nthe owner keeps the workspace, and gains the account card');
   ok(!/Request more access/.test(text), 'an owner is not offered a request for more access');
 }
 
+/* ── the corner button ─────────────────────────────────────────────────── */
+console.log('\nthe corner is the initials, and who you are is behind it');
+{
+  const { window } = await buildPage(bootstrapFor(OWNER, EVERYTHING));
+  await wait(200);
+  const q = (sel) => window.document.querySelector(sel);
+  const chip = q('.account-chip');
+  ok(!!chip, 'the topbar has the account button');
+  ok(chip && !/Rushi|owner|Admin/i.test(chip.textContent), 'and it prints no name, role or department',
+    chip && chip.textContent.trim());
+  ok(chip && !q('.acct-txt') && !q('.account-chip .chev'), 'no name block, no chevron');
+  ok(chip && /Rushi/.test(chip.getAttribute('aria-label') || ''), 'the name is still said out loud for a screen reader',
+    chip && chip.getAttribute('aria-label'));
+
+  // The menu: identity, the like count, and the three things you do for yourself.
+  const likesCalls = [];
+  const before = window.fetch;
+  window.fetch = async (path, opts = {}) => {
+    const url = String(path);
+    if (url.includes('/likes')) {
+      likesCalls.push(url);
+      return { ok: true, status: 200, json: async () => ({ likes: 4, liked: false }) };
+    }
+    return before(path, opts);
+  };
+  chip.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(200);
+  const menu = q('#accountMenu');
+  ok(menu && !menu.hidden, 'clicking it opens the account menu');
+  ok(/Rushi/.test(q('#whoName').textContent), 'with the name');
+  ok(/Admin · Owner/.test(q('#acctDept').textContent), 'and department · role right under it in its own line',
+    q('#acctDept').textContent);
+  ok(/owner@ars.test/.test(q('#acctEmail').textContent), 'and the address');
+  ok(likesCalls.some((u) => /\/api\/users\/u1\/likes/.test(u)), 'the like count is read when the menu opens');
+  await wait(120);
+  ok(/4 likes till date/.test(q('#acctLikes').textContent), 'and it says how many have come in', q('#acctLikes').textContent);
+  const acts = [...menu.querySelectorAll('.pop-item')].map((b) => b.getAttribute('data-act') || b.getAttribute('href'));
+  ok(acts.includes('my-profile'), 'Your profile is in the menu');
+  ok(acts.includes('my-profile-edit'), 'Edit profile is in the menu');
+  ok(acts.includes('change-password'), 'Change password is in the menu');
+  ok(acts.includes('signout'), 'and signing out is still the last thing');
+
+  // "Your profile" opens the card that already exists - the one with the heart
+  // and the eye/pencil tools - rather than a second profile screen.
+  q('[data-act="my-profile"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(200);
+  ok(!!q('#modalForm .prof2'), 'Your profile opens the person card');
+  ok(!!q('#modalForm [data-act="like-person"]'), 'with the heart on it');
+  ok(/Admin/.test(q('#modalForm').textContent) && /Owner/.test(q('#modalForm').textContent)
+    || /Admin · Owner/.test(q('#modalForm').textContent), 'and department and role on the card');
+}
+
 if (fails.length) {
   console.error(`\n${fails.length} check(s) failed`);
   process.exit(1);
