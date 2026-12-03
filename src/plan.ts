@@ -59,13 +59,15 @@ export type AccessDef = { key: string; label: string };
 const STAFF_PAGES = [...WORK_PAGES, 'page_settings'];
 export const DEFAULT_ACCESS: AccessMap = {
   // Administration is the admin's: Users & roles, Activity and Sessions are not
-  // handed out by role. An owner who needs them is ticked in Access control, one
+  // handed out by role. An owner who needs one is ticked in Access control, one
   // person at a time - and the admin keeps its own screens whatever the matrix
   // says, so the account that hands out access cannot take its tools away.
-  // Users & roles stays with the owner: running the shop means running its team.
-  // Activity and Sessions do not - those are the admin's own work, and an owner
-  // watching them is reading over a shoulder. The admin can grant either.
-  owner: [...ACCESS_ACTIONS, ...STAFF_PAGES, 'page_users'],
+  // Owner is the owner: the shop's own numbers, not the admin's plumbing. Their
+  // Settings is the Planning tab - lead times, plant capacity, working days - and
+  // nothing else: no mail server, no team roster, no letterhead. Users & roles is
+  // the admin's screen now, so the tick for it is not here either. An admin can
+  // still hand any of it to an owner, one tick at a time.
+  owner: [...ACCESS_ACTIONS, ...WORK_PAGES, 'page_settings'],
   admin: [...ACCESS_ACTIONS, ...PAGE_ACTIONS],
   manager: [...ACCESS_ACTIONS, ...STAFF_PAGES],
   // `order` is listed even though the department also has to allow it: the tick
@@ -85,7 +87,7 @@ export const DEFAULT_ACCESS: AccessMap = {
  * to gain the tick the role already had, or the upgrade itself would take order
  * entry away from every Sales editor - the opposite of a fix.
  */
-export const ACCESS_VERSION = 3;
+export const ACCESS_VERSION = 4;
 
 /**
  * Bring a stored settings row up to the Access rules in this build.
@@ -96,6 +98,13 @@ export const ACCESS_VERSION = 3;
  * that finally has a box for it. The one deliberate change is Administration:
  * Activity and Sessions were open to every account before there was a tick for
  * them, and they are the admin's now.
+ *
+ * v3 → v4 takes the roster away from the owner's role. v3 shipped with
+ * `page_users` on the owner, which put Users & roles - and, with it, the team
+ * roster, the backup card and the mail plumbing - in front of the shop's owner.
+ * The owner runs the plant, not the back office: their Settings is Planning and
+ * nothing else. Only the role list moves, so an owner an admin has ticked
+ * something for keeps it: a personal grant is a decision, not a default.
  */
 export function withAccessVersion<S extends { access?: AccessMap; accessVersion?: number }>(s: S): S {
   if (Number(s.accessVersion || 0) >= ACCESS_VERSION) return s;
@@ -117,6 +126,9 @@ export function withAccessVersion<S extends { access?: AccessMap; accessVersion?
       for (const key of pages) if (!list.includes(key)) list.push(key);
       access[role] = list;
     }
+  }
+  if (from < 4 && access.owner) {
+    access.owner = access.owner.filter((k) => k !== 'page_users');
   }
   return { ...s, access, accessVersion: ACCESS_VERSION };
 }

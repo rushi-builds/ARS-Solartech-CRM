@@ -62,10 +62,13 @@ console.log('\nAdministration starts with the admin');
   ok(DEFAULT_ACCESS.admin.filter((k) => k.startsWith('page_')).length === PAGE_ACTIONS.length,
     'the admin holds every screen');
   const ownerPages = DEFAULT_ACCESS.owner.filter((k) => k.startsWith('page_'));
-  ok(ownerPages.includes('page_dashboard') && ownerPages.includes('page_users'),
-    'an owner holds the work pages and the team', ownerPages.join(', '));
-  ok(!ownerPages.includes('page_activity'), 'but not the activity trail');
+  ok(ownerPages.includes('page_dashboard') && ownerPages.includes('page_settings'),
+    'an owner holds the work pages and Settings', ownerPages.join(', '));
+  ok(!ownerPages.includes('page_users'), 'and not the roster: the owner is the owner, not a second admin');
+  ok(!ownerPages.includes('page_activity'), 'nor the activity trail');
   ok(!ownerPages.includes('page_sessions'), 'nor the signed-in devices');
+  const ownerOnly = ownerPages.filter((k) => !WORK_PAGES.includes(k) && k !== 'page_settings');
+  ok(ownerOnly.length === 0, 'nothing from Administration beyond Settings itself', ownerOnly.join(', '));
   ok(!DEFAULT_ACCESS.manager.filter((k) => k.startsWith('page_')).includes('page_activity'),
     'and a manager does not either');
   ok(DEFAULT_ACCESS.viewer.filter((k) => k === 'page_settings').length === 1,
@@ -74,18 +77,21 @@ console.log('\nAdministration starts with the admin');
 
 console.log('\nthe upgrade adds the ticks instead of taking screens away');
 {
-  ok(ACCESS_VERSION === 3, 'the matrix rules are on version 3', String(ACCESS_VERSION));
+  ok(ACCESS_VERSION === 4, 'the matrix rules are on version 4', String(ACCESS_VERSION));
   const old = withAccessVersion({
-    access: { owner: ['order'], admin: ['order'], manager: ['order'], editor: ['order', 'des'], viewer: [] },
+    access: { owner: ['order', 'page_users'], admin: ['order'], manager: ['order'], editor: ['order', 'des'], viewer: [] },
     accessVersion: 2,
   });
-  ok(old.accessVersion === 3, 'a stored v2 row comes back as v3');
+  ok(old.accessVersion === 4, 'a stored v2 row comes back as v4');
   ok(old.access.owner.includes('order') && old.access.editor.includes('des'),
     'and keeps every tick the shop had put there itself');
   ok(old.access.owner.includes('page_dashboard') && old.access.owner.includes('page_settings'),
     'gaining the screens it was already seeing');
   ok(!old.access.owner.includes('page_activity'),
     'and not the ones Administration keeps for the admin');
+  ok(!old.access.owner.includes('page_users'),
+    'and the roster is taken back from the owner\'s role, which v3 had left there');
+  ok(old.access.manager.includes('page_dashboard'), 'a manager keeps the work pages it had');
   const again = withAccessVersion(old);
   ok(again.access.owner.filter((k) => k === 'page_dashboard').length === 1,
     'running it twice does not tick anything twice');
@@ -98,7 +104,8 @@ console.log('\nthe upgrade adds the ticks instead of taking screens away');
 
 console.log('\nthe sidebar is the list of ticks, and nothing else');
 {
-  const boot = (caps, hash = '#/dashboard') => {
+  const ADMIN_ROW = { sub: 'u2', name: 'Rita Admin', role: 'admin', dept: 'Management', email: 'r@ars.test', active: 1 };
+  const boot = (caps, hash = '#/dashboard', users = null) => {
     const dom = new JSDOM(html, { url: 'https://crm.test/' + hash, runScripts: 'dangerously', pretendToBeVisual: true });
     const { window } = dom;
     window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
@@ -114,7 +121,7 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
           tz: 'Asia/Kolkata', urgent: false, leadership: ['owner'], fromName: 'A', fromEmail: '', alertFromEmail: '',
           replyTo: '', testRecipient: '', mailLimit: 3, digestDays: [false, false, false, false, false, false, false] },
       },
-      users: [me], orders: [], stages: [], dispatches: [], notifications: [], alerts: [],
+      users: users || [me], orders: [], stages: [], dispatches: [], notifications: [], alerts: [],
       dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [], sopAlerts: 0, red: 0 },
       accessRequests: [], deptPeople: [], stakeholders: [], workload: { rows: [], unassigned: 0 },
       escalations: [], activity: [], tags: [], unreadAlerts: 0,
@@ -138,14 +145,15 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   const ownerCaps = { settings: true, users: true, order: true };
   for (const p of WORK_PAGES) ownerCaps[p] = true;
   ownerCaps.page_settings = true;
-  ownerCaps.page_users = true;
+  ownerCaps.page_users = false;
   ownerCaps.page_activity = false;
   ownerCaps.page_sessions = false;
 
   const w = boot(ownerCaps);
   await wait(400);
   const shown = links(w);
-  ok(shown.includes('#/orders') && shown.includes('#/users'), 'an owner sees the work and the team', shown.join(' '));
+  ok(shown.includes('#/orders') && shown.includes('#/settings'), 'an owner sees the work and Settings', shown.join(' '));
+  ok(!shown.includes('#/users'), 'and not Users & roles');
   ok(!shown.includes('#/activity'), 'and no Activity link');
   ok(!shown.includes('#/sessions'), 'and no Sessions link');
 
@@ -156,6 +164,45 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   const shown2 = links(w2);
   ok(shown2.includes('#/activity') && shown2.includes('#/sessions'),
     'ticking them puts both back on the sidebar', shown2.join(' '));
+
+  // The owner's Settings is the plan, and nothing else: no roster, no mail
+  // server, no letterhead. A shop that has an Admin is the case that counts -
+  // from the moment that account exists, the back office is theirs.
+  const ownerRow = { sub: 'u1', name: 'Amol Sonar', role: 'owner', dept: 'Management', email: 'a@ars.test', active: 1 };
+  const tiles = (w) => [...w.document.querySelectorAll('.set-tab')].map((b) => b.dataset.tab);
+  const wS = boot(ownerCaps, '#/settings', [ownerRow, ADMIN_ROW]);
+  await wait(500);
+  const ownerTabs = tiles(wS);
+  ok(ownerTabs.length === 1 && ownerTabs[0] === 'planning', 'an owner\'s Settings has one tab: Planning', ownerTabs.join(' '));
+  const ownerSettingsHtml = wS.document.querySelector('#view').innerHTML;
+  ok(/Lead Times &amp; Plant Capacity|Lead Times & Plant Capacity/.test(ownerSettingsHtml),
+    'the tab that is there is the planning control');
+  ok(!/mail server|Mail &amp; alerts/i.test(ownerSettingsHtml.split('set-tabs')[1].split('set-panel')[0]),
+    'and no mail tab is offered beside it');
+  // Their own account - password, profile - must still be reachable from there.
+  ok(/change-my-password/.test(ownerSettingsHtml), 'the owner can still change their own password');
+
+  // A manager holds no roster tick either, so the back office stays shut.
+  const managerCaps = { settings: true, order: true, users: false, page_settings: true, page_dashboard: true, page_users: false };
+  const wm = boot(managerCaps, '#/settings', [ownerRow, ADMIN_ROW]);
+  await wait(400);
+  const managerTabs = tiles(wm);
+  ok(managerTabs.length === 1 && managerTabs[0] === 'planning', 'a manager\'s Settings is the plan too', managerTabs.join(' '));
+
+  // The admin keeps all four.
+  const adminCaps = { settings: true, users: true, page_settings: true, page_users: true, page_dashboard: true };
+  const wa = boot(adminCaps, '#/settings', [ownerRow, ADMIN_ROW]);
+  await wait(400);
+  const adminTabs = tiles(wa);
+  ok(adminTabs.join(' ') === 'planning people mail documents', 'the admin keeps all four tabs', adminTabs.join(' '));
+
+  // A fresh workspace has no Admin yet, and then the owner must be able to
+  // finish the setup - letterhead, mail server - or nothing could ever be set.
+  const wFresh = boot(ownerCaps, '#/settings');
+  await wait(400);
+  const freshTabs = tiles(wFresh);
+  ok(freshTabs.join(' ') === 'planning people mail documents',
+    'with no Admin account yet, the owner can still finish the setup', freshTabs.join(' '));
 
   // A hand-typed address is turned away before the screen is drawn.
   const w3 = boot(ownerCaps, '#/activity');
