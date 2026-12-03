@@ -243,6 +243,19 @@ console.log('\nadding somebody while the hold is on says so, instead of pretendi
   ok(/send it from Users/.test(toasts), 'with the one place to send it from');
 }
 
+console.log('\nevery row can hand out Owner, because a shop has several owners');
+{
+  await go('#/users');
+  await wait(400);
+  const rows = [...d.querySelectorAll('[data-user-role]')];
+  ok(rows.length > 0, 'the users table has a role picker per person', String(rows.length));
+  const other = rows.find((sel) => sel.dataset.current !== 'owner');
+  const values = other ? [...other.options].map((o) => o.value) : [];
+  ok(values.includes('owner'), 'Owner is one of the choices on somebody else\'s row', values.slice(0, 6).join(','));
+  ok(!values.includes('__custom__') || values[values.length - 1] === '__custom__',
+    'with + Custom role… still last');
+}
+
 console.log('\na password typed by hand is the one that is sent');
 {
   await go('#/users');

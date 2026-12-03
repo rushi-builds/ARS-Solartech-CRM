@@ -200,8 +200,8 @@ const roleSel = modal ? [...modal.querySelectorAll('select')].find((x) => [...x.
 ok(!!deptSel, 'the add-user form has a department picker');
 if (roleSel) {
   const roles = [...roleSel.options].map((o) => o.value);
-  ok(['admin', 'manager', 'editor', 'viewer'].every((r) => roles.includes(r)), 'and offers the four roles', roles.join(' · '));
-  ok(!roles.includes('owner'), 'without Owner in the list');
+  ok(['owner', 'admin', 'manager', 'editor', 'viewer'].every((r) => roles.includes(r)),
+    'and offers all five roles, Owner included', roles.join(' · '));
   ok([...roleSel.options][[...roleSel.options].length - 1].value === '__custom__', 'with + Custom role… last');
 } else {
   ok(false, 'the add-user form has a role picker');
@@ -214,6 +214,59 @@ if (deptSel) {
   ok(!opts.includes('Super Admin'), 'and not Super Admin');
 } else {
   ok(false, 'a department picker is on screen');
+}
+
+/* ── three or four owners ──────────────────────────────────────────────
+ * A plant is owned by three or four people, so Owner is a role like the others -
+ * what keeps it safe is that granting it asks the actor for their own password,
+ * and that the last active owner can never be demoted. */
+console.log('\nthe shop can have more than one owner');
+{
+  const makeUser = (body) => fetch(`${BASE}/api/users`, { method: 'POST', headers: { ...H, cookie: oc },
+    body: JSON.stringify(body) });
+  const owners = async () => (await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: oc } })).json())
+    .users.filter((u) => u.role === 'owner');
+
+  const noPw = await makeUser({ name: 'Amit Owner', email: 'amit.owner@ars.test', password: 'OwnerPass123!', role: 'owner' });
+  const noPwBody = await noPw.json();
+  ok(noPw.status === 400 && noPwBody.error === 'password_required',
+    'making somebody an Owner asks the actor for their own password', String(noPw.status));
+
+  const second = await makeUser({ name: 'Amit Owner', email: 'amit.owner@ars.test', password: 'OwnerPass123!',
+    role: 'owner', confirm: 'OwnerPass123!' });
+  const secondBody = await second.json();
+  ok(second.status === 200 && secondBody.user && secondBody.user.role === 'owner',
+    'with it, a second Owner account is created', `${second.status} ${secondBody.user && secondBody.user.role}`);
+  ok((await owners()).length === 2, 'and there are two active owners');
+
+  const ownerCookie = cookieOf(await fetch(`${BASE}/api/auth/login`, { method: 'POST', headers: H,
+    body: JSON.stringify({ email: 'amit.owner@ars.test', password: 'OwnerPass123!' }) }));
+  const ownerCaps = await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: ownerCookie } })).json();
+  ok(ownerCaps.capabilities.users === true && ownerCaps.capabilities.settings === true,
+    'the second owner has the keys too', JSON.stringify(ownerCaps.capabilities).slice(0, 80));
+  ok((await fetch(`${BASE}/api/users`, { method: 'POST', headers: { ...H, cookie: ownerCookie },
+    body: JSON.stringify({ name: 'Third Owner', email: 'third.owner@ars.test', password: 'ThirdPass123!',
+      role: 'owner', confirm: 'OwnerPass123!' }) })).status === 200,
+    'and can hand out a third one');
+  ok((await owners()).length === 3, 'three owners, which is what a family business looks like');
+
+  // Stepping down touches the same key as stepping up, so it takes the same
+  // password: the drop to Admin is asked for its confirm.
+  const demote = (sub, role) => fetch(`${BASE}/api/users/${sub}`, { method: 'PATCH',
+    headers: { ...H, cookie: oc }, body: JSON.stringify({ role, confirm: 'OwnerPass123!' }) });
+  const third = (await owners()).find((u) => u.email === 'third.owner@ars.test');
+  ok((await demote(third.sub, 'admin')).status === 200, 'one of three owners can step down to Admin');
+  const rest = (await owners()).filter((u) => u.email !== 'owner@ars.test');
+  for (const u of rest) await demote(u.sub, 'admin');
+  const last = await owners();
+  ok(last.length === 1, 'until one owner is left', String(last.length));
+  // Whichever guard answers - "the super admin stays Owner" or "there must always
+  // be one active Owner" - the last one is refused by the server, not by a
+  // checkbox somebody could click around.
+  const refused = await demote(last[0].sub, 'editor');
+  const refusedBody = await refused.json();
+  ok(refused.status === 400 && ['last_owner', 'protected_account'].includes(refusedBody.error),
+    'and the last owner cannot be demoted', `${refused.status} ${refusedBody.error}`);
 }
 
 if (fail.length) {
