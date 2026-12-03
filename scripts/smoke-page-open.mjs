@@ -33,7 +33,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const me = { sub: 'u1', name: 'Amol Sonar', role: 'owner', dept: 'Management', email: 'amol@ars.test', active: 1 };
 const orders = [
-  { id: 'ARS-2627-001', customer: 'Sunrise Solar', mt: 12, status: 'open', created_at: '2026-11-20',
+  { id: 'ARS-2627-001', customer: 'Sunrise Solar', mt: 12, status: 'open', created_at: '2026-11-20', ref: 'OC/26-27/231',
     a: { sal: '2026-11-20' }, asg: {}, verif: {}, tags: [], live: { stageNo: 4, stage: 'Production', rag: 'OPEN', countdown: { pro: 6 } } },
   { id: 'ARS-2627-002', customer: 'Sunrise Solar', mt: 8, status: 'open', created_at: '2026-11-18',
     a: { sal: '2026-11-18' }, asg: {}, verif: {}, tags: [], live: { stageNo: 4, stage: 'Production', rag: 'OPEN', countdown: { pro: 3 } } },
@@ -192,6 +192,32 @@ console.log('\nthe same order opens again after it was closed');
   ok(drawer.classList.contains('open'), 'and the panel is visible');
   window.closeDrawer();
   play(55_000);
+}
+
+console.log('\nthe order is called by the number the office quotes');
+{
+  window.location.hash = '#/orders';
+  window.routeFromHash();
+  window.render();
+  await wait(30);
+  const row = d.querySelector('#view [data-act="open-order"]');
+  ok(/OC\/26-27\/231/.test(row.textContent), 'the list shows the OC number', row.textContent.trim().slice(0, 40));
+  ok(/ARS-2627-001/.test(row.textContent), 'with our own id underneath it, so it is still findable');
+  window.openDrawer('ARS-2627-001');
+  play(56_000);
+  const head = d.querySelector('#drawer .drawer-head');
+  ok(/OC\/26-27\/231/.test(head.textContent), 'the drawer heads the record with it too');
+  ok(/ARS-2627-001/.test(head.textContent), 'and keeps the id beside it');
+  window.closeDrawer();
+  play(57_000);
+}
+
+console.log('\nthe SOP card is the drawing');
+{
+  const css = readFileSync('public/styles.css', 'utf8');
+  ok(/background: #253349/.test(css), 'the base lead time sits in the drawing\'s navy pill');
+  ok(/\.sop-list \.stage-row:not\(:last-child\)::before/.test(css), 'the numbered steps hang on one rail');
+  ok(/\.sop-list \.stage-row\.on \{[^}]*background: var\(--warn-soft\)/.test(css), 'and Production is the amber row');
 }
 
 console.log('\nthe build line stays on the screen at every width');

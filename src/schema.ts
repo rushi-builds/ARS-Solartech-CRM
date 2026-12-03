@@ -229,6 +229,11 @@ export const ALTERS: string[] = [
   // boxes to fill is a form, and a form gets filled in with dashes. What a shop
   // actually needs is the one sentence the inspector would say out loud.
   `ALTER TABLE orders ADD COLUMN qc_note TEXT`,
+  // The vendor's own number for the order - the "OC /26-27/231" printed on the
+  // confirmation. Kept beside our own id rather than replacing it: the id is in
+  // every link, report and Drive folder already, but the office reads, searches
+  // and argues in the OC number, so that is the number on the screen.
+  `ALTER TABLE orders ADD COLUMN ref TEXT`,
   // A person's own link - a portfolio, a shop page, a folder of drawings. Label
   // and URL, because "https://…" on a card tells nobody what is on the other
   // side of it.

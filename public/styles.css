@@ -1202,20 +1202,40 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   border: 1px solid var(--line); background: var(--surface-2);
 }
 .sop-list { min-width: 0; }
+/* One rail, not five cards: the steps are a sequence, and a vertical line
+   between the numbers is what says so. */
 .sop-list .stage-row {
-  grid-template-columns: 34px minmax(0, 1fr); column-gap: 10px; min-width: 0;
+  grid-template-columns: 34px minmax(0, 1fr); column-gap: 12px; min-width: 0;
+  position: relative; padding: 0 0 16px; border: 0; border-radius: 0;
+  background: none;
+}
+.sop-list .stage-row:hover { border-color: transparent; }
+.sop-list .stage-row:last-child { padding-bottom: 0; }
+.sop-list .stage-row:not(:last-child)::before {
+  content: ""; position: absolute; left: 16px; top: 36px; bottom: 4px;
+  width: 1px; background: var(--line-2);
+}
+.sop-list .stage-no {
+  width: 34px; height: 34px; border-radius: 50%;
+  background: var(--panel-2); border: 1px solid var(--line-2);
+  color: var(--text-2); font-size: 12px; font-weight: 650;
 }
 .sop-list .stage-row > div:last-child { min-width: 0; }
 /* Production is the long pole: the row that eats the calendar is the one the
    eye should land on. */
 .sop-list .stage-row.on {
   background: var(--warn-soft); border: 1px solid var(--warn-line);
-  border-radius: 10px; padding: 8px 10px; margin: 0 -10px;
+  border-radius: 12px; padding: 9px 12px; margin: 0 0 16px;
 }
+.sop-list .stage-row.on::before { left: 28px; top: 45px; bottom: 6px; }
+/* The reference card in the drawing: five numbered steps on one rail, and the
+   base lead time in a navy pill at the foot of it. The pill used to be `--text`,
+   which is near-black in the light theme - a hard black bar across a pale card. */
 .sop-base {
-  display: flex; align-items: center; gap: 8px; margin: 14px 0 0;
-  padding: 7px 11px; border-radius: 999px; width: fit-content;
-  background: var(--text); color: var(--panel); font-size: 11.5px; font-weight: 600;
+  display: inline-flex; align-items: center; gap: 8px; margin: 16px 0 0;
+  padding: 7px 13px; border-radius: 8px; width: fit-content;
+  background: #253349; color: #ffffff; font-size: 11.5px; font-weight: 600;
+  letter-spacing: .01em;
 }
 .sop-base svg { width: 13px; height: 13px; }
 .stage-row {
