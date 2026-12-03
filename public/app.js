@@ -1207,6 +1207,35 @@ function cap(action) {
 }
 
 /**
+ * May this account edit the access matrix - the card in Settings and the screen
+ * that decides what everybody else may do?
+ *
+ * The Admin login, and nobody else, except the people an admin has since ticked
+ * "Users" for: one person at a time, or a whole department. Owners do not get
+ * it by role - that is the point of keeping the keys with the Admin account.
+ * The Worker answers this itself (`canEditAccess`) and sends the answer with
+ * `me.accessControl`; the mirror below is for a page that has no fresh
+ * snapshot yet, and it reads only the two places an admin actually chooses.
+ */
+function canEditAccess(u) {
+  const me = u || (S.d && S.d.me) || {};
+  if (typeof me.accessControl === 'boolean') return me.accessControl;
+  if (String(me.role || '') === 'admin') return true;
+  const st = (S.d && S.d.settings) || {};
+  const mine = (st.accessPeople || {})[me.sub];
+  if (Array.isArray(mine)) return mine.includes('users');
+  // No Admin account in the shop yet: the Owners keep the keys until one is made.
+  const anyAdmin = (S.d.users || []).some((x) => x && x.active && String(x.role || '') === 'admin');
+  if (!anyAdmin && String(me.role || '') === 'owner') return true;
+  const dept = foldDeptUi(me.dept);
+  if (!dept) return false;
+  for (const [k, list] of Object.entries(st.accessDept || {})) {
+    if (foldDeptUi(k) === dept && Array.isArray(list)) return list.includes('users');
+  }
+  return false;
+}
+
+/**
  * Does this account work here at all?
  *
  * Notes and tags are writes into a live order, and a Viewer's role is the
@@ -1962,7 +1991,7 @@ function render() {
   // Settings is one page with two audiences: the account you signed in with,
   // and the workspace. The static subtitle described the admin half to people
   // who only get the other one.
-  const staffSettings = cap('settings') || cap('users') || isDeptSuper(me);
+  const staffSettings = cap('settings') || cap('users');
   $('#pageSub').textContent = S.view === 'settings' && !staffSettings
     ? 'Your account, your password and the devices you are signed in on'
     : meta.sub;
@@ -2314,11 +2343,6 @@ function peopleSorted(list) {
   return [...(list || [])].sort(byOwnerThenName);
 }
 
-/* Department "Super Admin" (preset or typed by hand) opens advanced Settings. */
-const SUPER_ADMIN_DEPT = /^super[\s_-]*admin$/i;
-function isDeptSuper(u) {
-  return !!(u && (u.dept_admin || SUPER_ADMIN_DEPT.test(String(u.dept || '').trim())));
-}
 
 function greeting() {
   const me = (S.d && S.d.me) || {};
@@ -4783,7 +4807,7 @@ function viewUsers() {
                 <div class="who">
                   ${avatarFor(u, 'team-ava')}
                   <span>
-                    <span class="cust">${esc(u.name || 'Unnamed')}${u.sub === S.d.me.sub ? ' <span class="badge blue">you</span>' : ''}${isDeptSuper(u) ? ' <span class="badge amber">Dept super admin</span>' : ''}${u.mail_off ? ` <span class="badge grey" title="They switched work email off themselves${u.mail_off_note ? ': ' + esc(u.mail_off_note) : ''}. Their request is in the list above.">mail off</span>` : ''}</span>
+                    <span class="cust">${esc(u.name || 'Unnamed')}${u.sub === S.d.me.sub ? ' <span class="badge blue">you</span>' : ''}${u.mail_off ? ` <span class="badge grey" title="They switched work email off themselves${u.mail_off_note ? ': ' + esc(u.mail_off_note) : ''}. Their request is in the list above.">mail off</span>` : ''}</span>
                     <small class="sub-line">${esc(u.email || 'no email on account')}${u.phone ? ' · ' + esc(u.phone) : ''}</small>
                   </span>
                 </div>
@@ -4818,8 +4842,8 @@ function viewUsers() {
     <div style="padding:13px 18px;border-top:1px solid var(--line);background:var(--surface-2)">
       <p class="sub-line" style="margin:0">
         Department mapping: ${S.d.meta.depts.map((d) => esc(d)).join(' · ')}.
-        A custom role keeps Editor-level access inside that department.
-        A department super admin gets advanced Settings, and Access control is edited here per department.
+        A custom role keeps Editor-level access inside that department. Access control is edited per department,
+        and only an Owner or an Admin can change it.
       </p>
     </div>
   </div>`;
@@ -6125,10 +6149,10 @@ function accessDepts() {
   for (const d of [...DEPT_BUILTINS, ...meta, ...used, ...rules]) {
     const f = foldDeptUi(d);
     if (!f) continue;
-    // "Super Admin" is a permission an account carries, not a place people work,
-    // so it is not offered as a department any more. Those accounts still get
-    // their powers from the flag; nothing about them is edited here.
-    if (SUPER_ADMIN_DEPT.test(f)) continue;
+    // A department is a place in the plant. An old account may still carry a
+    // department called "Super Admin" from before roles did this job; it is not
+    // offered as one, and nothing about it is edited here.
+    if (/^super[\s_-]*admin$/i.test(f)) continue;
     const k = f.toLowerCase();
     if (seen.has(k)) continue;
     seen.add(k);
@@ -6633,7 +6657,7 @@ function mailTodayChip(sub) {
   if (r.status === 'sending') return '<span class="mail-sent" title="A send is in flight right now">… sending</span>';
   if (r.status === 'quiet') return '<span class="mail-sent quiet" title="Nothing assigned to them and nothing waiting in their department - so no mail today. Turn off “Skip people who have nothing to read” above to mail everyone regardless.">· skipped</span>';
   if (r.status === 'muted') return '<span class="mail-sent none" title="Switched off above: gets no mail at all, on any channel.">off</span>';
-  if (r.status === 'self') return '<span class="mail-sent none" title="They switched their own work email off from their settings, and an admin was told. Nothing to do unless you disagree - turn it back on from Access control.">off · their call</span>';
+  if (r.status === 'self') return '<span class="mail-sent none" title="They switched their own work email off from their settings, and an admin was told. Nothing to do unless you disagree - an admin can turn it back on.">off · their call</span>';
   if (r.status === 'pending') return '<span class="mail-sent" title="No mail yet today. The briefing has not run at their hour yet, or the run is still going.">… not sent yet</span>';
   return `<span class="mail-sent">${esc(r.status)}</span>`;
 }
@@ -7096,7 +7120,7 @@ function personCardModal(u) {
   // a third answer to "what do they do", usually blank, so it is gone.
   const row = (label, value, muted) =>
     `<div class="prof-row"><span>${esc(label)}</span><b${muted ? ' class="muted"' : ''}>${value}</b></div>`;
-  const roleCell = `${esc(roleLabel(u.role))}${isDeptSuper(u) ? ' <span class="badge amber">Dept super admin</span>' : ''}`;
+  const roleCell = esc(roleLabel(u.role));
   const rows = [
     row('Email', u.email ? esc(u.email) : 'not set', !u.email),
     row('Contact number', u.phone ? esc(u.phone) : 'not set', !u.phone),
@@ -7388,7 +7412,7 @@ function departmentContactModal(p) {
         ${links.length ? `<div class="prof-links">${links.join('')}</div>` : ''}
         <div class="prof-rows prof2-fields">${rows.join('')}</div>
         <p class="prof2-note">A contact has no login and gets no mail. Their name, number and department live in
-          <a href="#/settings" data-modal-close>Settings → Access control</a>.</p>
+          <a href="#/settings" data-modal-close>Settings → People</a>.</p>
       </div>`,
     onSubmit() { closeModal(); },
   });
@@ -7622,12 +7646,12 @@ function noticeDaySummary(days) {
 function viewSettings() {
   const s = S.d.settings;
   const canEdit = cap('settings');
-  // Access control is the admin-only part of Settings: the Super Admin
-  // department, or any account that may hand out access in the first place -
-  // the server applies the same rule, which is the only way the card can be
-  // trusted. Planning, calendar, teams and alerts stay open to everyone with the
-  // Settings power.
-  const canAccess = isDeptSuper(S.d.me) || cap('users');
+  // Access control belongs to the Admin login, and to the one person or one
+  // department an admin has ticked the Users power for. Not to Owners, and not
+  // to a department name: the Worker applies the same rule (`canEditAccess`),
+  // which is the only way the card can be trusted. Planning, calendar, teams and
+  // alerts stay open to everyone with the Settings power.
+  const canAccess = canEditAccess(S.d && S.d.me);
   const canPower = cap('users');
   // The access card reads the same lists through accessCatalogue().
   const roster = S.d.deptPeople || [];
@@ -7736,9 +7760,6 @@ function viewSettings() {
         <p class="sub-line" style="margin-top:10px">The backup is every table in the workspace as a zip - the order book, the notes, the invoices and who did what - with an Excel copy of each list. Passwords and photographs stay on the server. Export before a bulk import: imports always create new orders.</p>
       </div>` : ''}
   </div>
-  ${canAccess ? '' : `<div class="note" style="margin-top:14px">
-    <strong>Access control is locked.</strong>
-  </div>`}
   ${canAccess ? `<div class="card flush access-card" style="margin-top:14px" data-access-card>
     ${accessCardHtml(canEdit, canPower)}
   </div>` : ''}
@@ -8165,8 +8186,7 @@ let pendingPasswordResolve = null;
 /**
  * The password that is checked before a key changes hands.
  *
- * Granting Owner or Admin, or marking somebody a department super admin, asks
- * the person doing it for **their own** password. It is sent as `confirm` and
+ * Granting Owner or Admin asks the person doing it for **their own** password. It is sent as `confirm` and
  * verified on the server (see `confirmPromotion` in the Worker) - the check
  * cannot live in this file, because this file is served to every browser. The
  * old gate was exactly that: a constant inside the app, compared in the page,
@@ -8557,10 +8577,9 @@ function addUserModal() {
       </select>
     </label>
     <label class="field" data-custom-for="dept" hidden><span>Custom department name</span>
-      <input name="dept_custom" autocomplete="off" placeholder="e.g. Super Admin" />
+      <input name="dept_custom" autocomplete="off" placeholder="e.g. Store Keeper" />
     </label>
-    <p class="sub-line wide" style="margin:0">Department <strong>Super Admin</strong> (preset or custom) opens advanced Settings, including <strong>Access control</strong>. Planning, alerts and teams stay available to other settings users. Creating an Admin, an Owner or a department super admin asks for <strong>your own password</strong>.</p>
-    <label class="check wide"><input type="checkbox" name="dept_admin" value="1" /> Also mark as department super admin (optional)</label>
+    <p class="sub-line wide" style="margin:0">An <strong>Owner</strong> or an <strong>Admin</strong> can open every part of the workspace. For anybody else, what they may do is ticked by hand in <strong>Access control</strong>, under Settings &rarr; People. Creating an Admin or an Owner asks for <strong>your own password</strong>.</p>
     <label class="field wide"><span>Password</span>
       <input name="password" value="User@123" autocomplete="new-password" spellcheck="false"
              data-auto-pw-input placeholder="Amit@123" />
@@ -8583,11 +8602,10 @@ function addUserModal() {
       // An account created with the keys in its hand is the same promotion as one
       // moved into them later, and the server asks the actor for their password
       // either way.
-      const grantsKeys = role === 'admin' || role === 'owner'
-        || isDeptSuper({ dept, dept_admin: data.dept_admin === '1' || data.dept_admin === true ? 1 : 0 });
+      const grantsKeys = role === 'admin' || role === 'owner';
       let confirmPw = null;
       if (grantsKeys) {
-        const asked = await askPromotionPassword(role === 'owner' ? 'the Owner' : role === 'admin' ? 'an Admin' : 'a department super admin');
+        const asked = await askPromotionPassword(role === 'owner' ? 'the Owner' : 'an Admin');
         if (asked.cancelled) return;
         confirmPw = asked.confirm;
       }
@@ -8675,7 +8693,7 @@ function customDeptModal(sub, name, current) {
       <input name="dept" value="${esc(current)}" autocomplete="off" placeholder="e.g. Fabrication" required />
     </label>
   </div>
-  <p class="sub-line" style="margin-top:10px">Type any department name - it is saved as written and appears in every department list. Name it <strong>Super Admin</strong> to open the advanced Settings page (Access control, planning, alerts and teams) for this account.</p>`;
+  <p class="sub-line" style="margin-top:10px">Type any department name - it is saved as written and appears in every department list. What the person may do is set by their role, and by the ticks an admin gives them in <strong>Access control</strong>.</p>`;
 
   modal({
     title: `Department - ${name || 'user'}`,
@@ -14814,21 +14832,6 @@ const ACTIONS = {
       patchUserLocal(res.user); apply(res); render(); toast(active ? 'Account disabled' : 'Account enabled', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   },
-  'toggle-dept-admin': async (el) => {
-    const on = el.dataset.active === '1';
-    let confirmPw = null;
-    if (!on) {
-      const asked = await askPromotionPassword('a department super admin');
-      if (asked.cancelled) return;
-      confirmPw = asked.confirm;
-    }
-    try {
-      const res = await apiWithDelta('/api/users/' + encodeURIComponent(el.dataset.id), 'PATCH',
-        { dept_admin: on ? 0 : 1, ...(confirmPw ? { confirm: confirmPw } : {}) });
-      apply(res); render();
-      toast(on ? 'Department super admin removed' : 'Department super admin set - advanced Settings is now open for them', 'ok');
-    } catch (e) { toast(e.message, 'err'); }
-  },
   'add-access-role': () => accessRoleModal(),
   'add-access-role-inline': async () => {
     const input = $('#newAccessRole');
@@ -15916,17 +15919,10 @@ document.addEventListener('change', async (ev) => {
       customDeptModal(deptSel.dataset.userDept, u.name || u.email || '', current);
       return;
     }
-    // Naming a department "Super Admin" opens the advanced Settings for that
-    // account, so it is the same grant as the tick beside it - and the server
-    // asks the same question for both.
+    // A department is a place in the plant, not a set of keys: moving somebody
+    // between departments is an ordinary edit now.
     const chosen = deptSel.value || '';
-    const person = (S.d.users || []).find((x) => x.sub === deptSel.dataset.userDept) || {};
-    let deptPw = null;
-    if (!isDeptSuper(person) && isDeptSuper({ ...person, dept: chosen })) {
-      const asked = await askPromotionPassword('a department super admin');
-      if (asked.cancelled) { deptSel.value = deptSel.dataset.current || ''; return; }
-      deptPw = asked.confirm;
-    }
+    const deptPw = null;
     try {
       const res = await apiWithDelta('/api/users/' + encodeURIComponent(deptSel.dataset.userDept), 'PATCH',
         { dept: chosen || null, ...(deptPw ? { confirm: deptPw } : {}) });

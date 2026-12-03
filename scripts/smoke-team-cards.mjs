@@ -69,7 +69,7 @@ const ok = (cond, label, extra = '') => {
   if (!cond) fails.push(label);
 };
 
-async function buildPage(me, capabilities) {
+async function buildPage(me, capabilities, over = {}) {
   const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously', pretendToBeVisual: true });
   const { window } = dom;
   window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
@@ -77,7 +77,7 @@ async function buildPage(me, capabilities) {
   window.fetch = async (path, opts = {}) => {
     const url = String(path);
     const method = (opts.method || 'GET').toUpperCase();
-    if (url.includes('/api/bootstrap')) return { ok: true, status: 200, json: async () => ({ ...base, me, users: USERS, capabilities, accessRequests: [REQ] }) };
+    if (url.includes('/api/bootstrap')) return { ok: true, status: 200, json: async () => ({ ...base, me, users: USERS, capabilities, accessRequests: [REQ], ...over }) };
     if (url.includes('/api/delta')) return { ok: true, status: 200, json: async () => ({ note: 'delta', revision: '9', seq: 9, today: '2026-11-22', changes: {} }) };
     if (method !== 'GET') return { ok: true, status: 200, json: async () => ({ ok: true, revision: '10' }) };
     return { ok: true, status: 200, json: async () => ({ ok: true }) };
@@ -165,7 +165,10 @@ console.log('Settings: the team is a summary, not a second directory');
   ok(/Working days/.test(view), 'the calendar is still there');
   ok(/Backup & import/.test(view), 'an admin still has backup');
   ok(/WhatsApp, webhook/.test(view), 'and delivery');
-  ok(!!doc.querySelector('[data-access-card]'), 'and Access control');
+  // These fixtures have no Admin account, and a shop with nobody in that role
+  // would otherwise have nobody to edit the matrix - so the owner keeps the keys
+  // until one is made. The next blocks are the shop that does have an Admin.
+  ok(!!doc.querySelector('[data-access-card]'), 'and Access control, until the shop has an Admin');
 
   // One screen, four tabs: the long scroll is split, and only one panel is on
   // screen at a time - but nothing is unmounted, so a hidden panel's inputs
@@ -187,7 +190,7 @@ console.log('Settings: the team is a summary, not a second directory');
   ok(shown().length === 1 && shown()[0].dataset.setPanel === 'people',
     'People opens on its own panel', shown().map((x) => x.dataset.setPanel).join(','));
   ok(/5 people in 5 departments/.test(shown()[0].textContent), 'with the team in it');
-  ok(!!shown()[0].querySelector('[data-access-card]'), 'and access control');
+  ok(!!shown()[0].querySelector('[data-access-card]'), 'and access control (still no Admin account here)');
   ok(!!shown()[0].querySelector('.me-card'), 'and the account card');
 
   [...window.document.querySelectorAll('.set-tab')][2]
@@ -210,6 +213,44 @@ console.log('\nSettings: a settings power without the admin power is not an admi
   ok(!/Backup & import/.test(view), 'but the backup card is not theirs');
   ok(!!doc.querySelector('.person-tile'), 'the team is still readable');
   ok(!doc.querySelector('[data-access-card]'), 'and Access control is still an admin-only screen');
+}
+
+console.log('\nAccess control: the Admin login holds it, an owner only by an admin\'s grant');
+{
+  const ADMIN = { sub: 'u9', name: 'Amit', role: 'admin', dept: 'Admin', email: 'amit@ars.test', active: 1 };
+  const shop = { users: [...USERS, ADMIN] };
+
+  // An owner in a shop that has an Admin: the card is not theirs, and nothing
+  // on the screen tells them to go and make themselves a department.
+  {
+    const { window } = await buildPage({ ...OWNER, accessControl: false }, { users: true, settings: true, order: true }, shop);
+    await wait(150);
+    await go(window, '#/settings');
+    const doc = window.document;
+    const view = doc.querySelector('#view').textContent;
+    ok(!doc.querySelector('[data-access-card]'), 'an owner does not get the Access control card');
+    ok(!/Access control is locked/.test(view), 'and no line telling them it is locked');
+    ok(!/[Ss]uper [Aa]dmin/.test(view), 'and no hint about a Super Admin department anywhere on the page');
+    ok(!!doc.querySelector('[data-set="dur_des"]'), 'the rest of the plan is still theirs to edit');
+  }
+
+  // The Admin login: the card, without being in any special department.
+  {
+    const { window } = await buildPage(ADMIN, { users: true, settings: true }, shop);
+    await wait(150);
+    await go(window, '#/settings');
+    const doc = window.document;
+    ok(!!doc.querySelector('[data-access-card]'), 'the Admin login gets it, whatever their department');
+  }
+
+  // The one way an owner may have it: the admin ticks Users for that person.
+  {
+    const { window } = await buildPage({ ...OWNER, accessControl: true }, { users: true, settings: true, order: true }, shop);
+    await wait(150);
+    await go(window, '#/settings');
+    const doc = window.document;
+    ok(!!doc.querySelector('[data-access-card]'), 'and an owner an admin has ticked Users for gets it too');
+  }
 }
 
 console.log('\nUsers & roles: the numbers first');
