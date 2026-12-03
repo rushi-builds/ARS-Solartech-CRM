@@ -213,10 +213,13 @@ try {
     digestDays: [true, true, true, true, true, true, true],
     digestAt: new Date().toISOString().slice(11, 16), tz: 'UTC', aiWording: true, mailLimit: 0,
   };
+  // No Admin exists yet at this point, so the owner may still set the mail up.
   await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(settings) }, cookie);
 
   const admin = await addUser('Rita Admin', 'rita@x.com', 'Management', 'admin');
   ok(!!admin?.sub && admin.role === 'admin', 'an admin exists to receive security mail', admin?.role);
+  // The mail server is the Admin login's now: these saves are the admin's.
+  const ac = cookieOf((await post('/api/auth/login', { email: 'rita@x.com', password: 'Passw0rd!aa' }, '')).setCookie);
 
   /**
    * A person with one task of their own, created just before the scenario that
@@ -286,7 +289,7 @@ try {
   {
     const s2 = (await api('/api/bootstrap', {}, cookie)).json.settings;
     s2.notify = { ...s2.notify, aiWording: false };
-    await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s2) }, cookie);
+    await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s2) }, ac);
     delivered = [];
     await newWorker('Off Switch', 'off@x.com');
     const before = await aiCalls();
@@ -298,14 +301,14 @@ try {
     ok(!!mail && /Start with Off Switch Solar/.test(mail?.text || ''), 'and the mail is written plainly');
     const s3 = (await api('/api/bootstrap', {}, cookie)).json.settings;
     s3.notify = { ...s3.notify, aiWording: true };
-    await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s3) }, cookie);
+    await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s3) }, ac);
   }
 
   console.log('\nnotice suggestions are filtered before anybody sees them');
   {
     const s4 = (await api('/api/bootstrap', {}, cookie)).json.settings;
     s4.notify = { ...s4.notify, notices: [{ id: 'n1', text: 'The machine waits for nobody. Eat something.', days: [1], on: true }] };
-    await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s4) }, cookie);
+    await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s4) }, ac);
 
     await setMode('good');
     const res = (await post('/api/ai/notices', { theme: 'lunch' })).json;

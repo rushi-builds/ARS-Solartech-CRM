@@ -315,7 +315,8 @@ try {
   console.log('\nmail reads the setting at the moment it sends, not at boot');
   {
     const settings = (await api('/api/bootstrap', {}, owner)).json.settings;
-    await put('/api/settings', { ...settings, notify: { ...(settings.notify || {}), salesMail: false } }, owner);
+    // The mail server is the Admin login's now, so the tab - and this save - is theirs.
+    await put('/api/settings', { ...settings, notify: { ...(settings.notify || {}), salesMail: false } }, jar.admin);
     const off = (await post('/api/mail/events/run', {})).json;
     ok(off?.sales === 0, 'with the new-order mail switched off the sweep sends none', String(off?.sales));
     await post('/api/orders', { customer: 'After The Switch', mt: 1, conf_date: day(8), due_date: day(30),
@@ -413,7 +414,9 @@ try {
       email: 'office@arsprobe.test', terms: 'Payment within 30 days',
       declaration: 'Goods once sold are not taken back',
       bank: { name: 'HDFC', account: '501000123456', ifsc: 'HDFC0000123', branch: 'Baner', upi: 'ars@hdfc' } };
-    const saved = await put('/api/settings', want, owner);
+    // Letterhead and senders are the admin's plumbing (see Settings: the owner's
+    // one tab is Planning), so the round-trip is written from that tab.
+    const saved = await put('/api/settings', want, jar.admin);
     ok(saved.status === 200 && (saved.json?.warnings || []).length === 0, 'the save is accepted with no warnings',
       JSON.stringify(saved.json?.warnings || []));
     const back = (await api('/api/bootstrap', {}, owner)).json.settings;

@@ -114,6 +114,12 @@ try {
     }, owner);
   }
 
+  // The mail server is the Admin login's now, so the tab - and these saves - are
+  // the admin's. The owner still runs the shop; the admin runs the plumbing.
+  const ac = (await api('/api/auth/login', {
+    method: 'POST', body: JSON.stringify({ email: 'admin@ars.test', password: 'Passw0rd!aa' }),
+  })).cookie;
+
   await api('/api/customers', {
     method: 'POST', body: JSON.stringify({ name: 'ECG Solar', state: 'Maharashtra', email: 'buy@ecg.test' }),
   }, owner);
@@ -145,7 +151,7 @@ try {
     ],
     noticeAuto: false,
   };
-  const saved = await api('/api/settings', { method: 'PUT', body: JSON.stringify(settings) }, owner);
+  const saved = await api('/api/settings', { method: 'PUT', body: JSON.stringify(settings) }, ac);
   ok(saved.status === 200, 'the routing table saves');
 
   const back = (await api('/api/bootstrap', {}, owner)).json.settings.notify;
@@ -155,13 +161,13 @@ try {
   const badSave = await api('/api/settings', {
     method: 'PUT',
     body: JSON.stringify({ ...settings, notify: { ...settings.notify, routes: { ...settings.notify.routes, admin: { from: 'not-an-address', replyTo: '' } } } }),
-  }, owner);
+  }, ac);
   const afterBad = (await api('/api/bootstrap', {}, owner)).json.settings.notify;
   ok(badSave.status === 200 && afterBad.routes.admin.from === 'admin@arssolartech.co.in',
     'an unparseable address falls back to the default', afterBad.routes.admin.from);
 
   // put the good table back
-  await api('/api/settings', { method: 'PUT', body: JSON.stringify({ ...settings, notify: settings.notify }) }, owner);
+  await api('/api/settings', { method: 'PUT', body: JSON.stringify({ ...settings, notify: settings.notify }) }, ac);
 
   delivered = [];
   const first = await tick();
@@ -216,7 +222,7 @@ try {
   console.log('\nswitching the report off really switches it off');
   const off = { ...(await api('/api/bootstrap', {}, owner)).json.settings };
   off.notify = { ...off.notify, adminReport: false };
-  await api('/api/settings', { method: 'PUT', body: JSON.stringify(off) }, owner);
+  await api('/api/settings', { method: 'PUT', body: JSON.stringify(off) }, ac);
   // A fresh day would be needed for a real send; instead check the switch is stored.
   const offBack = (await api('/api/bootstrap', {}, owner)).json.settings.notify;
   ok(offBack.adminReport === false, 'the switch is remembered');

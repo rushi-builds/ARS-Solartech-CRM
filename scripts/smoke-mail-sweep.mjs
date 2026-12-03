@@ -114,6 +114,8 @@ try {
   const design = await addUser('Ravi Design', 'editor', 'Design', 'ravi@arssolartech.com');
   ok(!!admin?.sub && !!sales?.sub && !!design?.sub, 'an admin, a salesman and a designer exist');
 
+  const ac = cookieOf((await post('/api/auth/login',
+    { email: 'rita@arssolartech.com', password: 'Passw0rd!aa' }, '')).setCookie);
   const boot = await api('/api/bootstrap', {}, cookie);
   const settings = boot.json.settings;
   settings.notify = {
@@ -129,7 +131,20 @@ try {
       accounts: { from: 'accounts@arssolartech.co.in', replyTo: '' },
     },
   };
-  await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(settings) }, cookie);
+  // The mail server, the senders and the letterhead are the Admin login's
+  // plumbing: an owner's Settings no longer has a tab for them, and a hand-made
+  // request must not do more than the tab could.
+  const tryOwn = await api('/api/settings', { method: 'PUT', headers: JSONH,
+    body: JSON.stringify({ ...settings, notify: { ...settings.notify, fromEmail: 'hijack@evil.test' } }) }, cookie);
+  const afterOwn = (await api('/api/bootstrap', {}, cookie)).json.settings.notify.fromEmail;
+  ok(tryOwn.status === 200 && afterOwn !== 'hijack@evil.test',
+    'an owner cannot repoint the shop\'s mail', String(afterOwn));
+
+  // The admin can, and that is what the rest of this file needs.
+  const putAdmin = await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(settings) }, ac);
+  const afterAdmin = (await api('/api/bootstrap', {}, cookie)).json.settings.notify;
+  ok(putAdmin.status === 200 && afterAdmin.email === true,
+    'the admin saves the mail settings the shop runs on');
 
   console.log('\na fresh deployment mails no history');
   delivered = [];
@@ -223,7 +238,7 @@ try {
   {
     const s2 = (await api('/api/bootstrap', {}, cookie)).json.settings;
     s2.notify = { ...s2.notify, adminInstant: false };
-    await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s2) }, cookie);
+    await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s2) }, ac);
 
     delivered = [];
     await addUser('Quiet One', 'editor', 'Design', 'quiet@arssolartech.com');
@@ -236,7 +251,7 @@ try {
 
     const s3 = (await api('/api/bootstrap', {}, cookie)).json.settings;
     s3.notify = { ...s3.notify, adminInstant: true };
-    await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s3) }, cookie);
+    await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s3) }, ac);
     delivered = [];
     const back = (await post('/api/mail/events/run', {})).json;
     // Turning it back on is itself an audit write (settings, then the switch),
@@ -252,7 +267,7 @@ try {
   {
     const s4 = (await api('/api/bootstrap', {}, cookie)).json.settings;
     s4.notify = { ...s4.notify, mailLimit: 1 };
-    await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s4) }, cookie);
+    await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s4) }, ac);
 
     delivered = [];
     await post('/api/orders', { customer: 'Ceiling Test', mt: 2, conf_date: day(12), due_date: day(50), sales_owner: 'Deepak Sales' });
@@ -273,7 +288,7 @@ try {
     const s5 = (await api('/api/bootstrap', {}, cookie)).json.settings;
     // One person who switched mail off: "off" has to mean off everywhere.
     s5.notify = { ...s5.notify, mailLimit: 0, mailMute: [design.sub] };
-    await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s5) }, cookie);
+    await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(s5) }, ac);
 
     delivered = [];
     const first = (await post('/api/mail/broadcast', {

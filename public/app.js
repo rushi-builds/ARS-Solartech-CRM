@@ -6910,11 +6910,13 @@ function accountCard() {
         <div class="me-actions">
           <button class="btn small" data-act="edit-profile">Edit profile</button>
           <button class="btn ghost small" data-act="change-my-password">Change password</button>
-          <a class="btn ghost small" href="#/sessions">My devices</a>
+          ${canPage('sessions') ? '<a class="btn ghost small" href="#/sessions">My devices</a>' : ''}
           ${full ? '' : '<button class="btn ghost small" data-act="request-access">Request more access</button>'}
         </div>
         <p class="sub-line" style="margin-top:12px">${full
-          ? 'Full control · roles and departments are set from <a href="#/users">Users &amp; roles</a>.'
+          ? (canPage('users')
+            ? 'Full control · roles and departments are set from <a href="#/users">Users &amp; roles</a>.'
+            : 'Full control.' )
           : 'Your role and department are an admin&rsquo;s call - ask for what you need, and it lands with them.'}</p>
       </div>`;
 }
@@ -7782,8 +7784,24 @@ function viewSettings() {
   // access control, mail, alerts and an outbox, all in one scroll. Most of that is
   // read once a month, so it is three tabs - and the tab you were on is the tab you
   // come back to, because the one you actually use should not need hunting.
-  const tab = ['people', 'mail', 'documents'].includes(S.settingsTab) ? S.settingsTab : 'planning';
-  const TABS = [
+  // Planning is the shop's own numbers: lead times, plant capacity, the working
+  // week. Everybody who runs the plant needs it - an owner above all.
+  //
+  // The other three are the back office: the team roster, who may hand out
+  // access, the mail server, the firm's letterhead. Those are the same tick that
+  // opens Users & roles, so a shop that wants them on a manager or on one owner
+  // ticks that screen for them; nothing here is decided by a role name alone.
+  //
+  // An owner's Settings is therefore one tab - Planning - because the owner is
+  // the owner, not a second admin. Give them more and they get a mail server and
+  // a password-reset button they never asked for.
+  // ...and, until the shop has an Admin account, the owner *is* the admin: the
+  // first account must be able to set the firm's letterhead and its mail server,
+  // or a fresh workspace would have a Settings screen nobody could finish. The
+  // Worker applies the same rule to the API, so the two cannot disagree.
+  const hasAdmin = (S.d.users || []).some((x) => x.active && String(x.role || '') === 'admin');
+  const backOffice = canPage('users') || !hasAdmin;
+  const ALL_TABS = [
     { id: 'planning', label: 'Planning', icon: 'chart' },
     { id: 'people', label: 'People', icon: 'users' },
     { id: 'mail', label: 'Mail & alerts', icon: 'send' },
@@ -7792,6 +7810,8 @@ function viewSettings() {
     // every document, not per order.
     { id: 'documents', label: 'Documents', icon: 'file' },
   ];
+  const TABS = ALL_TABS.filter((t) => t.id === 'planning' || backOffice);
+  const tab = TABS.some((t) => t.id === S.settingsTab) ? S.settingsTab : 'planning';
   const panel = (id, html) => `<div class="set-panel" data-set-panel="${id}"${tab === id ? '' : ' hidden'}>${html}</div>`;
 
   return `
@@ -7802,6 +7822,7 @@ function viewSettings() {
   </div>
 
   ${panel('planning', `
+  ${backOffice ? '' : `<div style="margin-bottom:14px">${accountCard()}</div>`}
   <div class="split set-plan">
     <div class="set-col">
       <div class="card set-card">

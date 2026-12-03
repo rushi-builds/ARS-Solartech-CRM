@@ -2361,6 +2361,20 @@ app.put('/api/settings', async (c) => {
   // Without the Users power (a department super admin on a lower role) the
   // access matrix cannot move Users/Settings/Delete/Approval or the top roles.
   const before = await getSettings(c.env.DB);
+  // The mail server, the senders, the letterhead and the firm's own details are
+  // the Admin login's plumbing - the same people Access control belongs to. The
+  // planning form does not show them to an owner any more, and hiding a tab is
+  // not a permission: without this, an owner's tab could still be pointed at
+  // another server through the API with one hand-made request.
+  // A workspace with no Admin account yet has nobody else to set the mail up:
+  // the account that ran the setup is an owner, and it must be able to configure
+  // its own shop. From the day an Admin exists, the plumbing is the admin's.
+  const admins = (await listUsers(c.env.DB)).filter((x) => x.active && String(x.role) === 'admin').length;
+  const canPlumb = canEditAccess(u, before.accessPeople, before.accessDept) || admins === 0;
+  if (!canPlumb) {
+    s.notify = before.notify;
+    s.company = before.company;
+  }
   // An older tab, or a card that only edits the plan, does not send this key at
   // all. Treating "absent" as "empty" would wipe every personal list on an
   // unrelated save, so only an explicit value replaces what is stored.
