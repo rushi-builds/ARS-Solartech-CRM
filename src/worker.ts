@@ -5694,12 +5694,15 @@ app.post('/api/ai/act', async (c) => {
         if (problem) throw new Error(problem);
         if (await findUserByEmail(c.env.DB, email)) throw new Error('Email already has an account');
         const role: Role = roleValue(p.role) || 'viewer';
-        const dept = deptName(p.dept);
+        const wanted = cleanDeptList(p.depts !== undefined ? p.depts : p.dept);
+        const dept = wanted.length ? wanted[0] : deptName(p.dept);
+        const depts = wanted.length ? wanted : (dept ? [dept] : []);
         const user = await createUser(c.env.DB, {
           sub: crypto.randomUUID(),
           email,
           name: str(p.name, 80) || email.split('@')[0],
           dept,
+          depts,
           phone: str(p.phone, 30) || null,
           role,
           passHash: await hashPassword(String(p.password)),
@@ -5713,8 +5716,18 @@ app.post('/api/ai/act', async (c) => {
         if (!sub) throw new Error('User id required');
         const target = await getUser(c.env.DB, sub);
         if (!target) throw new Error('User not found');
-        const patch: { dept?: string | null; role?: Role; active?: number; phone?: string | null; deptAdmin?: number } = {};
-        if (p.dept !== undefined) patch.dept = deptName(p.dept);
+        const patch: { dept?: string | null; depts?: string[] | null; role?: Role; active?: number; phone?: string | null; deptAdmin?: number } = {};
+        // An automation that names a department is changing the primary, not the
+        // whole story: the floors the person also works stay on the card.
+        if (p.depts !== undefined) {
+          patch.depts = cleanDeptList(p.depts);
+          patch.dept = patch.depts[0] ?? null;
+        } else if (p.dept !== undefined) {
+          const one = deptName(p.dept);
+          const rest = departmentsOf(target).filter((d) => !one || !sameDept(d, one));
+          patch.dept = one;
+          patch.depts = one ? [one, ...rest] : [];
+        }
         if (p.role !== undefined) patch.role = roleValue(p.role);
         if (p.active !== undefined) patch.active = p.active ? 1 : 0;
         if (p.phone !== undefined) patch.phone = str(p.phone, 30) || null;
