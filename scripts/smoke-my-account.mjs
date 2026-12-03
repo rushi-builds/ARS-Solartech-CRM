@@ -156,6 +156,11 @@ console.log('a person with no workspace powers sees their own account');
   ok(!!pwForm.querySelector('[name="current"]'), 'with a current-password field');
   ok(!!pwForm.querySelector('[name="next"]'), 'a new password field');
   ok(!!pwForm.querySelector('[name="confirm"]'), 'and a confirmation');
+  ok(pwForm.querySelectorAll('.pw-eye').length === 3, 'an eye on each of the three fields',
+    String(pwForm.querySelectorAll('.pw-eye').length));
+  ok(pwForm.querySelectorAll('.pw-meter i').length === 5, 'a five-bar strength meter');
+  ok(!!pwForm.querySelector('[data-act="reset-via-email"]'), 'and the way out: a forgotten password is reset by email');
+  ok(/cannot be read back/.test(pwForm.textContent), 'with the note about the hash and the signed-out devices');
   pwForm.querySelector('[name="current"]').value = 'OldPass123';
   pwForm.querySelector('[name="next"]').value = 'NewPass1234';
   pwForm.querySelector('[name="confirm"]').value = 'NewPass1234';
@@ -166,6 +171,26 @@ console.log('a person with no workspace powers sees their own account');
   ok(pw && pw.body.current === 'OldPass123' && pw.body.next === 'NewPass1234',
     'with the current and the new password', JSON.stringify(pw && pw.body));
   ok(/2 other devices signed out/.test(toasts()), 'and reports the devices it signed out');
+}
+
+console.log('\nforgotten: the code is mailed to the account, and the six boxes take it');
+{
+  const { window, sent } = await buildPage(bootstrapFor(VIEWER, NOTHING));
+  await wait(150);
+  window.location.hash = '#/settings';
+  window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+  await wait(200);
+  const doc = window.document;
+  doc.querySelector('[data-act="change-my-password"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(80);
+  doc.querySelector('[data-act="reset-via-email"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(250);
+  const forgot = sent.find((r) => r.url.includes('/api/auth/forgot'));
+  ok(!!forgot, 'the reset mail is asked for');
+  ok(forgot && forgot.body.email === 'ravi@ars.test', 'for the address on this account', forgot && forgot.body.email);
+  const otp = doc.querySelectorAll('[data-otp] input');
+  ok(otp.length === 6, 'and the six-box code card opens on top of it', String(otp.length));
+  ok(!doc.querySelector('#modalForm [name="current"]'), 'the old password is not asked for again');
 }
 
 console.log('\na mismatch in the confirmation never reaches the server');

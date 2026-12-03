@@ -875,6 +875,7 @@ const ICONS = {
   key: '<circle cx="7.8" cy="12" r="4.3"/><path d="M12.1 12H21"/><path d="M17.6 12v3.1"/><path d="M20.4 12v2.2"/>',
   arrowRight: '<path d="M4 12h14.5"/><path d="M12.8 6.3L19 12l-6.2 5.7"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11.2v5"/><path d="M12 7.9h.01"/>',
+  lock: '<rect x="4.5" y="10.4" width="15" height="10.1" rx="2.4"/><path d="M8.3 10.4V7.6a3.7 3.7 0 0 1 7.4 0v2.8"/>',
 };
 ICONS.pencil = '<path d="M16.9 3.1a2.2 2.2 0 0 1 3.1 3.1L8 18.2 4 19.5l1.3-4z"/><path d="M14.6 5.4l3.1 3.1"/>';
 const MISSING_ICON = '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M10 10a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5"/><path d="M12 16.4h.01"/>';
@@ -7107,19 +7108,42 @@ function profileModal() {
  * not mean two different things on two screens.
  */
 function myPasswordModal() {
+  /**
+   * Three fields, each readable through its own eye, and the way out on the
+   * label itself: "Forgot password? Reset via email" mails a 6-digit code to
+   * the address on the account, which is the same code card the sign-in screen
+   * opens. The note under them says the two things people ask - that a hash
+   * cannot be read back, and that the other devices are signed out.
+   */
+  const eye = `<button type="button" class="pw-eye" data-act="pw-eye" title="View password" aria-label="View password">${icon('eye')}</button>`;
   modal({
     title: 'Change your password',
     sub: 'Your current password, then the new one twice. Every other device is signed out.',
-    body: `<div class="form-grid">
-      <label class="field"><span>Current password</span>
-        <input name="current" type="password" autocomplete="current-password" required autofocus />
+    body: `<div class="pw-form">
+      <label class="field pw-field">
+        <span class="pw-label">Current password
+          <button type="button" class="pw-forgot" data-act="reset-via-email">
+            Forgot password? <b>Reset via email</b>
+          </button>
+        </span>
+        <span class="pw-wrap">
+          <input name="current" type="password" autocomplete="current-password" required autofocus />
+          ${eye}
+        </span>
       </label>
       ${pwField('New password', 'next', 'required minlength="8"')}
-      <label class="field"><span>New password again</span>
-        <input name="confirm" type="password" autocomplete="new-password" required minlength="8" />
+      <label class="field pw-field">
+        <span>Confirm new password</span>
+        <span class="pw-wrap">
+          <input name="confirm" type="password" autocomplete="new-password" required minlength="8" />
+          ${eye}
+        </span>
       </label>
     </div>
-    <p class="sub-line" style="margin-top:10px">A saved password cannot be read back - it is stored as a hash, not as text. If you have forgotten this one, ask an admin to reset it.</p>`,
+    <div class="pw-note">${icon('lock')}
+      <span><b>A saved password cannot be read back</b> - it is stored as a hash. Every other device will be signed out.</span>
+    </div>`,
+    submitClass: 'primary pw-submit',
     submit: 'Change password',
     async onSubmit(data) {
       const next = String(data.next || '');
@@ -8526,8 +8550,8 @@ function pwField(label, name, extra = '') {
       <input name="${name}" type="password" autocomplete="new-password" data-pw-meter="${name}" ${extra} />
       <button type="button" class="pw-eye" data-act="pw-eye" title="View password" aria-label="View password">${icon('eye')}</button>
     </span>
-    <div class="pw-meter" data-pw-bar="${name}" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-    <small class="pw-hint" data-pw-hint="${name}">At least 8 characters</small>
+    <div class="pw-meter" data-pw-bar="${name}" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+    <small class="pw-hint" data-pw-hint="${name}"><span>At least 8 characters</span><em data-pw-word="${name}"></em></small>
   </label>`;
 }
 
@@ -8541,10 +8565,21 @@ function wirePwMeters(root = document) {
       const score = pwScore(input.value);
       if (bar) {
         bar.dataset.score = String(score);
-        $$('i', bar).forEach((seg, i) => seg.classList.toggle('on', i < score && input.value.length > 0));
+        // Five segments, so the steepest step is visible: a password that is
+        // merely long enough fills two bars, a strong one fills the row.
+        const filled = !input.value ? 0 : Math.min(5, score + 1);
+        $$('i', bar).forEach((seg, i) => seg.classList.toggle('on', i < filled));
       }
       if (hint) {
-        hint.textContent = input.value ? WORDS[score] || '' : 'At least 8 characters';
+        // The rule stays on the left and the verdict appears beside it:
+        // "At least 8 characters · Strong", the way the card reads.
+        const own = hint.querySelector('[data-pw-word]');
+        if (own) {
+          own.textContent = input.value ? (WORDS[score] || '') : '';
+          own.dataset.score = String(score);
+        } else {
+          hint.textContent = input.value ? WORDS[score] || '' : 'At least 8 characters';
+        }
         hint.dataset.score = String(score);
       }
       // The same reading, placed on the other side of the bar: the reset dialog
@@ -15879,6 +15914,30 @@ const ACTIONS = {
       toast(e.message || 'Could not resend the code', 'err');
     } finally {
       el.disabled = false;
+    }
+  },
+
+  // "Forgot password? Reset via email" - on the card, where the person who has
+  // forgotten it is standing. The code goes to their own address, and the six
+  // boxes that take it are the same card the sign-in screen opens.
+  'reset-via-email': async () => {
+    const email = String((S.d.me && S.d.me.email) || '').trim();
+    closeModal();
+    if (!email) {
+      toast('This account has no email on it - ask an admin to reset your password', 'warn', 'No address');
+      forgotPasswordFlow('');
+      return;
+    }
+    try {
+      const res = await api('/api/auth/forgot', 'POST', { email });
+      if (res && res.mail === 'off') {
+        toast('This workspace cannot send mail - ask an admin to reset your password', 'warn', 'No mail');
+        return;
+      }
+      toast(`A 6-digit code is on its way to ${email}`, 'ok', 'Check your inbox');
+      resetPasswordFlow(email);
+    } catch (e) {
+      toast(e.message || 'Could not send the code', 'err');
     }
   },
 
