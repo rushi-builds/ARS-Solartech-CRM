@@ -6828,10 +6828,7 @@ function myMailRow() {
         <div class="me-mail${m.off ? ' is-off' : ''}">
           <div class="me-mail-row me-mail-mode">
             <div class="me-mail-txt">
-              <b>Delivery frequency</b>
-              <small>${mode === 'digest'
-                ? 'One mail each morning. Nothing is sent to you during the day.'
-                : 'Everything as it happens, plus the morning briefing.'}</small>
+              <b class="me-mail-label">Delivery frequency: <span>${mode === 'digest' ? 'Daily morning mail' : 'All mails'}</span></b>
             </div>
             <span class="me-mail-pick">
               <select data-mail-mode aria-label="Delivery frequency" ${m.off ? 'disabled' : ''}>
@@ -6842,8 +6839,10 @@ function myMailRow() {
           </div>
           <div class="me-mail-row me-mail-offrow">
             <div class="me-mail-txt">
-              <b>Incoming mails</b>
-              <small>The daily briefing, tasks assigned to you and slip alerts.${m.off ? ' Password-reset codes still arrive - those are security mail.' : ''}</small>
+              <b class="me-mail-title"><span class="me-mail-ico">${icon('mail')}</span>Incoming mails</b>
+              <small>${mode === 'digest'
+                ? 'The morning briefing and slip alerts. Nothing during the day.'
+                : 'The daily briefing, tasks assigned to you and slip alerts.'}${m.off ? ' Password-reset codes still arrive - those are security mail.' : ''}</small>
               ${tail}
             </div>
             <label class="switch small" title="${title}">
@@ -6918,7 +6917,7 @@ function accountCard() {
             <h3>${esc(me.name || me.email || 'Signed in')}</h3>
             <p class="sub-line">${esc(me.email || '')}</p>
           </div>
-          <span class="badge blue">${esc(roleLabel(me.role))}</span>
+          <span class="badge blue role-pill"><i aria-hidden="true"></i>${esc(roleLabel(me.role))}</span>
         </div>
         <div class="me-facts">
           <div><span>Department</span><b>${esc(me.dept || 'not set')}</b></div>
