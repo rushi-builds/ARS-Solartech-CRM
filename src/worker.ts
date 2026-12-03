@@ -1470,8 +1470,7 @@ async function snapshot(c: any) {
     // from a rule the page works out for itself.
     me: {
       ...user,
-      accessControl: canEditAccess(user, settings.accessPeople, settings.accessDept, c.env,
-        users.some((x) => x.active && String(x.role || '') === 'admin')),
+      accessControl: canEditAccess(user, settings.accessPeople, settings.accessDept),
     },
     capabilities: caps,
     settings,
@@ -2380,9 +2379,7 @@ app.put('/api/settings', async (c) => {
   // Access control is the Admin login's, plus anybody an admin has ticked the
   // Users power for. An Owner does not get it by role any more - and a
   // department name is a place in the plant, not a set of keys.
-  const staff = await listUsers(c.env.DB);
-  const adminExists = staff.some((x) => x.active && String(x.role || '') === 'admin');
-  const mayEditMatrix = canEditAccess(u, before.accessPeople, before.accessDept, c.env, adminExists);
+  const mayEditMatrix = canEditAccess(u, before.accessPeople, before.accessDept);
   if (!mayEditMatrix) {
     s.access = before.access;
     s.accessPeople = before.accessPeople;

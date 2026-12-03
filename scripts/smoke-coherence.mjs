@@ -283,6 +283,33 @@ try {
       accessPeople: { ...(settings.accessPeople || {}), [people.design.sub]: ['order', 'users'] },
     }, jar.design);
     ok(asEditor.status === 403, 'a designer cannot, even with the settings tick', String(asEditor.status));
+    // The keys are the Admin login's. An Owner is not one, and gets no exception.
+    const ownerSub = (await api('/api/bootstrap', {}, owner)).json.me.sub;
+    const asOwner = await put('/api/settings', { ...settings,
+      accessPeople: { ...(settings.accessPeople || {}), [people.viewer.sub]: ['order'] },
+    }, owner);
+    ok(asOwner.status === 403, 'an owner without the grant cannot change the matrix either',
+      `${asOwner.status} ${asOwner.text.slice(0, 90)}`);
+    // And the one way an owner may have it: the admin ticks Users for that person.
+    const withOwner = await api('/api/bootstrap', {}, owner);
+    const grant = await put('/api/settings', {
+      ...withOwner.json.settings,
+      accessPeople: { ...(withOwner.json.settings.accessPeople || {}), [ownerSub]: ['users'] },
+    }, jar.admin);
+    ok(grant.status === 200, 'the admin can give it to that owner', grant.text.slice(0, 90));
+    const afterGrant = await api('/api/bootstrap', {}, owner);
+    ok(afterGrant.json?.me?.accessControl === true, 'and their own tab says they have it now',
+      String(afterGrant.json?.me?.accessControl));
+    const asOwnerNow = await put('/api/settings', {
+      ...afterGrant.json.settings,
+      accessPeople: { ...(afterGrant.json.settings.accessPeople || {}), [people.viewer.sub]: ['order'] },
+    }, owner);
+    ok(asOwnerNow.status === 200, 'so the screen works for them, and only from then on',
+      String(asOwnerNow.status));
+    // Put it back, so the rest of this file sees the shop as it found it.
+    const tidy = await api('/api/bootstrap', {}, owner);
+    const { [ownerSub]: _kept, ...restPeople } = tidy.json.settings.accessPeople || {};
+    await put('/api/settings', { ...tidy.json.settings, accessPeople: restPeople }, jar.admin);
   }
 
   console.log('\nmail reads the setting at the moment it sends, not at boot');

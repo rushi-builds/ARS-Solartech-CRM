@@ -154,28 +154,25 @@ export function matrixGranted(
 }
 
 /**
- * Who may edit the access matrix itself: the Admin login, and anybody an admin
- * has since ticked `users` for, one person at a time or for their department.
+ * Who may edit the access matrix itself.
  *
- * Owners do not get it by role - "who may hand out keys" is the one thing the
- * shop keeps to the Admin account. The designated root admin (ROOT_ADMIN_EMAIL)
- * is the exception, so a shop can never lock itself out of its own matrix.
+ * That is the Admin login, and nothing else - except the people an admin has
+ * deliberately ticked `users` for: one person at a time (Department → Members →
+ * that person) or a whole department. So an owner sees this screen only when an
+ * admin has given it to that owner, and the admin decides which owner that is.
+ *
+ * Owners do not get it by role, a department name means nothing, and there is no
+ * exception for the first account: creating an Admin does not need this screen,
+ * so a shop can always make the account that holds it.
  */
 export function canEditAccess(
   u: User | null,
   people?: PeopleAccess,
   deptAccess?: Record<string, string[]>,
-  env?: { ROOT_ADMIN_EMAIL?: string },
-  adminExists = true,
 ): boolean {
   if (!u || !u.active) return false;
   if (String(u.role || '') === 'admin') return true;
-  if (isRootAdmin(u, env)) return true;
-  if (matrixGranted(u, 'users', people, deptAccess)) return true;
-  // Nobody left to hold the keys: before the shop has an Admin account the
-  // Owners keep them, which is how the account that created the workspace has
-  // always worked. Without this a shop with no Admin could never set one up.
-  return !adminExists && String(u.role || '') === 'owner';
+  return matrixGranted(u, 'users', people, deptAccess);
 }
 
 export function departmentOf(u: User | null): string | null {

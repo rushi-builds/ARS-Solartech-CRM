@@ -1224,9 +1224,6 @@ function canEditAccess(u) {
   const st = (S.d && S.d.settings) || {};
   const mine = (st.accessPeople || {})[me.sub];
   if (Array.isArray(mine)) return mine.includes('users');
-  // No Admin account in the shop yet: the Owners keep the keys until one is made.
-  const anyAdmin = (S.d.users || []).some((x) => x && x.active && String(x.role || '') === 'admin');
-  if (!anyAdmin && String(me.role || '') === 'owner') return true;
   const dept = foldDeptUi(me.dept);
   if (!dept) return false;
   for (const [k, list] of Object.entries(st.accessDept || {})) {
@@ -6094,6 +6091,27 @@ const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
 const ACCESS_PRESET_ROLES = ['owner', 'admin', 'manager', 'editor', 'viewer'];
 
 /** Everything tickable: the built-ins, then whatever the admin invented. */
+/**
+ * Does the matrix hand `key` to this person on purpose?
+ *
+ * The same order the server reads (`matrixGranted` in db.ts): their own list
+ * first, then the rule for their department. A role's preset is not an answer
+ * here - every preset ships with `users` on, and "the default" is the thing this
+ * screen exists to overrule.
+ */
+function matrixGrantedFor(person, key) {
+  if (!person) return false;
+  const s = (S.d && S.d.settings) || {};
+  const own = (s.accessPeople || {})[person.sub];
+  if (Array.isArray(own)) return own.includes(key);
+  const dept = foldDeptUi(person.dept);
+  if (!dept) return false;
+  for (const [name, list] of Object.entries(s.accessDept || {})) {
+    if (foldDeptUi(name) === dept && Array.isArray(list)) return list.includes(key);
+  }
+  return false;
+}
+
 function accessCatalogue() {
   const defs = (S.d && S.d.settings && Array.isArray(S.d.settings.accessCustom)) ? S.d.settings.accessCustom : [];
   return [...ACCESS_BASE, ...defs.map((d) => [d.key, d.label])];
@@ -6301,7 +6319,11 @@ function accessCardHtml(canEdit, canPower) {
   const deptRule = ruleKey ? deptRules[ruleKey] : null;
   // Owner is full by definition, and nobody may edit their own ticks - the one
   // account you can lock out of the access screen is your own.
-  const locked = !canEdit || isMe || (!!person && person.role === 'owner');
+  // An Owner is full access by role, so their list of ticks means nothing - with
+  // one exception, and it is the reason this screen exists: the Users tick is what
+  // lets that owner open this screen. That one box stays live for an admin to set.
+  const ownerSel = !!(person && person.role === 'owner');
+  const locked = !canEdit || isMe;
   const roleLocked = !canPower && (!!person && (person.role === 'admin' || person.role === 'manager'));
   const customKeys = new Set(((s.accessCustom) || []).map((d) => d.key));
 
@@ -6321,14 +6343,17 @@ function accessCardHtml(canEdit, canPower) {
   const who = person
     ? `<span class="access-who"><span class="team-ava">${esc(initials(person.name, person.email))}</span>
         <span><b>${esc(person.name || person.email || 'Unnamed')}</b>${isMe ? ' <span class="badge blue">you</span>' : ''}
-        <small class="sub-line">${esc(roleLabel(person.role))} · ${esc(foldDeptUi(person.dept) || 'no department')}${ownList ? ' · own list' : (deptRule ? ' · follows the department' : ' · follows the role')}</small></span></span>`
+        <small class="sub-line">${esc(roleLabel(person.role))} · ${esc(foldDeptUi(person.dept) || 'no department')}${person.role === 'owner' ? ' · full access by role' : (ownList ? ' · own list' : (deptRule ? ' · follows the department' : ' · follows the role'))}</small></span></span>`
     : `<span class="access-who"><span class="team-ava">${esc(initials(ui.dept, ''))}</span>
         <span><b>All of ${esc(ui.dept)}</b>
         <small class="sub-line">${people.length} active ${people.length === 1 ? 'person' : 'people'}${deptRule ? ' · department rule' : ' · no department rule yet - everyone here follows their role'}</small></span></span>`;
 
   const ticks = cat.map(([key, label]) => {
-    const on = body.includes(key);
-    const off = locked || roleLocked || (!canPower && ACCESS_POWER.includes(key)) || (!!person && person.role === 'owner');
+    // For an owner, the Users box shows the truth about this screen rather than
+    // the role's preset - otherwise it would read "ticked" for every owner while
+    // none of them could open it.
+    const on = ownerSel && key === 'users' ? matrixGrantedFor(person, 'users') : body.includes(key);
+    const off = locked || roleLocked || (!canPower && ACCESS_POWER.includes(key)) || (ownerSel && key !== 'users');
     const custom = customKeys.has(key);
     return `<label class="access-tick${on ? ' on' : ''}${custom ? ' custom' : ''}">
       <input type="checkbox" data-access-tick="${esc(key)}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''} />
@@ -6360,6 +6385,7 @@ function accessCardHtml(canEdit, canPower) {
       ${person && ownList && !isMe && canEdit ? `<button class="link-btn access-default" data-act="reset-person-access" data-sub="${esc(person.sub)}" data-role="${esc(accessDefaultLabel(person.role))}" aria-label="Use ${esc(accessDefaultLabel(person.role))} role default">Default-${esc(accessDefaultLabel(person.role))}</button>` : ''}
     </div>
     <div class="access-person">${who}</div>
+    ${ownerSel ? `<p class="sub-line access-owner-note" style="margin:2px 0 0">An Owner has full access by role, so the other boxes change nothing for them. <b>Users</b> is the one that does: ticked, that owner opens this screen for themselves; unticked, this screen belongs to the Admin login alone.</p>` : ''}
     <div class="access-ticks">${ticks}
       <div class="access-add">
         <input class="role-input" data-access-new maxlength="40" autocomplete="off" placeholder="New access, e.g. Login" ${canEdit ? '' : 'disabled'} />
@@ -7767,7 +7793,13 @@ function viewSettings() {
   </div>
   ${canAccess ? `<div class="card flush access-card" style="margin-top:14px" data-access-card>
     ${accessCardHtml(canEdit, canPower)}
-  </div>` : ''}
+  </div>` : `<p class="sub-line access-note" style="margin-top:14px">
+    <b>Access control</b> - who may do what, department by department - is edited by the Admin login.
+    An owner can be given it from there, one person at a time, by ticking <b>Users</b> for them.
+    ${(S.d.users || []).some((u) => u.active && String(u.role || '') === 'admin')
+      ? ''
+      : 'This workspace has no Admin account yet: add one from Users (Add user, role Admin), and that login holds Access control.'}
+  </p>`}
   `)}
 
   ${panel('documents', documentsPanel(canEdit))}
@@ -15229,9 +15261,16 @@ const ACTIONS = {
       const roleKeys = ownRole === 'owner' ? cat
         : (ruleKey && Array.isArray(s0.accessDept[ruleKey]) ? s0.accessDept[ruleKey] : ((s0.access || {})[ownRole] || []));
       const same = keys.length === roleKeys.length && keys.every((k) => roleKeys.includes(k));
+      // An Owner is full access by role, so the only thing worth storing for them
+      // is whether they may open this screen. Writing their whole preview down
+      // would freeze a copy of the role that means nothing.
+      if (ownRole === 'owner') {
+        if (keys.includes('users')) accessPeople[ui.sub] = ['users'];
+        else delete accessPeople[ui.sub];
+      }
       // Matching their role means "no list of my own", so a person needs no setup
       // at all and an account can never be stranded on an old list.
-      if (same || ownRole === 'owner') delete accessPeople[ui.sub];
+      else if (same) delete accessPeople[ui.sub];
       else accessPeople[ui.sub] = keys;
     }
     try {

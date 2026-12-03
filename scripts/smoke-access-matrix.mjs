@@ -85,6 +85,17 @@ const login = async (email) => {
 const sc = await login('ravi@ars.test');
 const dc = await login('priya@ars.test');
 const bootOf = async (c) => (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: c } })).json();
+
+// Access control belongs to the Admin login now, so this file works as one: the
+// first-run owner makes an Admin, and that account is the one that edits the
+// matrix. The owner keeps everything else it had.
+const makeAdmin = await fetch(`${BASE}/api/users`, { method: 'POST', headers: { ...H, cookie: oc },
+  body: JSON.stringify({ name: 'Rita Admin', email: 'rita@ars.test', password: 'AdminPass123!',
+    role: 'admin', dept: 'Management', confirm: 'OwnerPass123!' }) });
+ok(makeAdmin.status === 200, 'the owner makes an Admin account', String(makeAdmin.status));
+const ac = cookieOf(await fetch(`${BASE}/api/auth/login`, { method: 'POST', headers: H,
+  body: JSON.stringify({ email: 'rita@ars.test', password: 'AdminPass123!' }) }));
+ok(!!ac, 'and it can sign in');
 const tryOrder = async (c) => (await fetch(`${BASE}/api/orders`, { method: 'POST', headers: { ...H, cookie: c },
   body: JSON.stringify({ customer: 'Test', qty: 10 }) })).status;
 
@@ -102,12 +113,12 @@ ok(cursor0.note === 'full' && !!cursor0.snapshot, 'a first pull is the whole sna
 
 console.log('\nthe admin unticks New order for the Editor role');
 const full = ob.settings;
-const putSettings = (patch) => fetch(`${BASE}/api/settings`, { method: 'PUT', headers: { ...H, cookie: oc },
+const putSettings = (patch) => fetch(`${BASE}/api/settings`, { method: 'PUT', headers: { ...H, cookie: ac },
   body: JSON.stringify({ ...full, ...patch }) });
 const unticked = { ...full.access, editor: (full.access.editor || []).filter((a) => a !== 'order') };
 const saved = await putSettings({ access: unticked, accessVersion: 2 });
 const savedBody = await saved.json();
-ok(saved.status === 200, 'the save is accepted (the owner is never blocked by a department label)', String(saved.status) + ' ' + (savedBody.error || ''));
+ok(saved.status === 200, 'the save is accepted (the Admin login is never blocked by a department label)', String(saved.status) + ' ' + (savedBody.error || ''));
 ok(((await bootOf(oc)).settings.access.editor || []).includes('order') === false, 'and the stored matrix no longer has the tick');
 
 // Pulled with the cursor taken before the change: the answer is what that tab
