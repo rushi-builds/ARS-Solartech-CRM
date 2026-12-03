@@ -119,11 +119,12 @@ const bootstrap = {
     },
   },
   users: [
-    { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Super Admin', email: 'o@ars.test', active: 1 },
+    { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Management', email: 'o@ars.test', active: 1 },
     { sub: 'u2', name: 'Ravi Deshmukh', role: 'editor', dept: 'Design', email: 'ravi@ars.test', active: 1 },
     { sub: 'u3', name: 'Gone Person', role: 'editor', dept: 'Design', email: 'gone@ars.test', active: 0 },
     { sub: 'u4', name: 'Amit Shah', role: 'admin', dept: 'Design', email: 'amit@ars.test', active: 1 },
     { sub: 'u5', name: 'Sana Qadri', role: 'editor', dept: 'QA / QC', email: 'sana@ars.test', active: 1 },
+    { sub: 'u6', name: 'Amol Sonar', role: 'owner', dept: 'Management', email: 'amol@ars.test', active: 1 },
   ],
   orders: [], stages: [], dispatches: [], notifications: [], alerts: [],
   dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [], sopAlerts: 0, red: 0 },
@@ -321,6 +322,47 @@ if (customOpt) {
     'and it is in the list, so it can be edited instead of vanishing');
   kept.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await chooseDept(wasDept);
+}
+
+console.log('\nthe owner in the list can be given this screen, and only that');
+{
+  // An Owner is full access by role, so their other boxes mean nothing - but the
+  // Users box is what decides whether that owner may open this screen, and the
+  // admin has to be able to set it from here.
+  // The card was left mid-edit by the block above, so the pick is made twice if
+  // the first click lands while it is still repainting.
+  await new Promise((r) => setTimeout(r, 250));
+  await chooseDept('Management');
+  await new Promise((r) => setTimeout(r, 250));
+  if (!/Management/.test(d.querySelector('[data-access-dept] .pick-lbl')?.textContent || '')) {
+    await chooseDept('Management');
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  await chooseWho('u6');
+  await new Promise((r) => setTimeout(r, 250));
+  const usersTick = tickOf('users');
+  ok(!!usersTick, 'the owner is in the members list with a Users box');
+  ok(usersTick && !usersTick.disabled, 'and that box is live, unlike the rest of an owner\'s list');
+  ok(!!tickOf('order')?.disabled, 'while New order stays locked: an owner is full access anyway');
+  ok(/full access by role/.test(d.querySelector('[data-access-card]').textContent),
+    'the card says so in words');
+  puts.length = 0;
+  if (usersTick) {
+    usersTick.checked = true;
+    usersTick.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await save();
+  }
+  const body = puts[puts.length - 1] || {};
+  ok(Array.isArray(body.accessPeople?.['u6']) && body.accessPeople['u6'].includes('users'),
+    'saving writes exactly that one key for the owner', JSON.stringify(body.accessPeople?.['u6']));
+  ok((body.accessPeople?.['u6'] || []).length === 1,
+    'not a frozen copy of the whole role', JSON.stringify(body.accessPeople?.['u6']));
+
+  // Your own account is the one thing nobody edits here: an owner cannot hand
+  // themselves this screen, which is exactly why an admin has to.
+  await chooseWho('u1');
+  await new Promise((r) => setTimeout(r, 250));
+  ok(!!tickOf('users')?.disabled, 'and your own Users box stays locked');
 }
 
 // The booted app keeps its sync timers alive, so the run has to end itself.

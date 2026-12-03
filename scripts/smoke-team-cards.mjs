@@ -159,16 +159,17 @@ console.log('Settings: the team is a summary, not a second directory');
   ok(!!link, 'with a way to the page that edits them');
   ok(/Roles, departments and passwords are set in/.test(view), 'and a line saying where roles are set');
   ok(/Access control/.test(view), 'while access stays Access control');
+  ok(!doc.querySelector('[data-access-card]'), 'which an owner reads about, and does not get');
 
   // Nothing that worked may regress.
   ok(!!doc.querySelector('[data-set="dur_des"]'), 'planning inputs are still editable');
   ok(/Working days/.test(view), 'the calendar is still there');
   ok(/Backup & import/.test(view), 'an admin still has backup');
   ok(/WhatsApp, webhook/.test(view), 'and delivery');
-  // These fixtures have no Admin account, and a shop with nobody in that role
-  // would otherwise have nobody to edit the matrix - so the owner keeps the keys
-  // until one is made. The next blocks are the shop that does have an Admin.
-  ok(!!doc.querySelector('[data-access-card]'), 'and Access control, until the shop has an Admin');
+  // An owner does not get the matrix, whether or not the shop has an Admin
+  // account: the keys live with the Admin login, and an owner is given them from
+  // there if the shop wants that.
+  ok(!doc.querySelector('[data-access-card]'), 'and no Access control card, whatever the roster');
 
   // One screen, four tabs: the long scroll is split, and only one panel is on
   // screen at a time - but nothing is unmounted, so a hidden panel's inputs
@@ -190,7 +191,7 @@ console.log('Settings: the team is a summary, not a second directory');
   ok(shown().length === 1 && shown()[0].dataset.setPanel === 'people',
     'People opens on its own panel', shown().map((x) => x.dataset.setPanel).join(','));
   ok(/5 people in 5 departments/.test(shown()[0].textContent), 'with the team in it');
-  ok(!!shown()[0].querySelector('[data-access-card]'), 'and access control (still no Admin account here)');
+  ok(!shown()[0].querySelector('[data-access-card]'), 'and no access control card in it, for an owner');
   ok(!!shown()[0].querySelector('.me-card'), 'and the account card');
 
   [...window.document.querySelectorAll('.set-tab')][2]
@@ -220,8 +221,8 @@ console.log('\nAccess control: the Admin login holds it, an owner only by an adm
   const ADMIN = { sub: 'u9', name: 'Amit', role: 'admin', dept: 'Admin', email: 'amit@ars.test', active: 1 };
   const shop = { users: [...USERS, ADMIN] };
 
-  // An owner in a shop that has an Admin: the card is not theirs, and nothing
-  // on the screen tells them to go and make themselves a department.
+  // An owner: the card is not theirs, and nothing on the screen tells them to go
+  // and make themselves a department.
   {
     const { window } = await buildPage({ ...OWNER, accessControl: false }, { users: true, settings: true, order: true }, shop);
     await wait(150);
@@ -229,6 +230,7 @@ console.log('\nAccess control: the Admin login holds it, an owner only by an adm
     const doc = window.document;
     const view = doc.querySelector('#view').textContent;
     ok(!doc.querySelector('[data-access-card]'), 'an owner does not get the Access control card');
+    ok(/edited by the Admin login/.test(view), 'only the line saying who edits it');
     ok(!/Access control is locked/.test(view), 'and no line telling them it is locked');
     ok(!/[Ss]uper [Aa]dmin/.test(view), 'and no hint about a Super Admin department anywhere on the page');
     ok(!!doc.querySelector('[data-set="dur_des"]'), 'the rest of the plan is still theirs to edit');

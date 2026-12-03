@@ -116,7 +116,14 @@ const typed2 = await make('New QC Person', 'newqc@ars.test', 'QA/QC');
 ok(typed2.dept === 'QA / QC', 'QA/QC is stored as QA / QC', String(typed2.dept));
 
 console.log('\nAccess screen → All → a department rule');
-const putSettings = (patch) => fetch(`${BASE}/api/settings`, { method: 'PUT', headers: { ...H, cookie: oc },
+// The matrix is the Admin login's; the owner makes one and hands the work over.
+const mkAdmin = await fetch(`${BASE}/api/users`, { method: 'POST', headers: { ...H, cookie: oc },
+  body: JSON.stringify({ name: 'Rita Admin', email: 'rita@ars.test', password: 'AdminPass123!',
+    role: 'admin', dept: 'Management', confirm: 'OwnerPass123!' }) });
+ok(mkAdmin.status === 200, 'an Admin account holds the matrix', String(mkAdmin.status));
+const ac = cookieOf(await fetch(`${BASE}/api/auth/login`, { method: 'POST', headers: H,
+  body: JSON.stringify({ email: 'rita@ars.test', password: 'AdminPass123!' }) }));
+const putSettings = (patch) => fetch(`${BASE}/api/settings`, { method: 'PUT', headers: { ...H, cookie: ac },
   body: JSON.stringify({ ...boot.settings, ...patch }) });
 const salesOrderStatus = async () => (await fetch(`${BASE}/api/orders`, { method: 'POST',
   headers: { ...H, cookie: people.sales.cookie }, body: JSON.stringify({ customer: 'Rule', qty: 1 }) })).status;
