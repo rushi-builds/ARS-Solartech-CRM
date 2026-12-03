@@ -537,6 +537,20 @@ console.log('\nthe value on the file is the value of the order, and owners are s
     'with the stored name in it and management on the list');
 }
 
+console.log('\nthe delivery plan shows the days Settings is set to');
+{
+  const html = window.eval(`(function () {
+    S.d = S.d || {};
+    S.d.settings = { dur: { des: 5, apr: 2, pro: 7, qc: 1, dsp: 1 }, cap: 8 };
+    return askFieldsHtml({ mt: 12 }, ['plan'], 'table');
+  })()`);
+  ok(/name="ask_o_des"[^>]*placeholder="5"/.test(html), 'the design box shows the 5 days that are set', (html.match(/placeholder="\d+"/g) || []).join(' '));
+  ok(/name="ask_o_pro"[^>]*placeholder="7"/.test(html), 'and procurement the 7');
+  ok(/name="ask_o_prd"[^>]*placeholder="2"/.test(html), 'and production is the plant\'s own sum: 12 MT at 8 MT/day');
+  ok(/set: 5d/.test(html) && /set: 7d/.test(html), 'each box says what is set, under it');
+  ok(/class="imp-plan-note"/.test(html), 'in the small grey line');
+}
+
 console.log('\na table that is really missing something asks only for that');
 {
   const csvRows = 'Customer,kWp\nSunrise Solar,500\nKirti Infra,250\n';

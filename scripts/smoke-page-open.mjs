@@ -64,9 +64,13 @@ window.confirm = () => true;
 
 /* `/api/customers` is deliberately left hanging: the page must not need it. */
 let customerCalls = 0;
+let bootstrapCalls = 0;
 window.fetch = async (url) => {
   const u = String(url);
-  if (u.includes('/api/bootstrap')) return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(boot)) };
+  if (u.includes('/api/bootstrap')) {
+    bootstrapCalls += 1;
+    return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(boot)) };
+  }
   if (u.includes('/api/customers')) { customerCalls += 1; return new Promise(() => {}); }
   if (u.includes('/api/delta')) return { ok: true, status: 200, json: async () => ({ revision: '7', seq: 7, changes: {} }) };
   return { ok: true, status: 200, json: async () => ({ ok: true }) };
@@ -218,6 +222,22 @@ console.log('\nthe SOP card is the drawing');
   ok(/background: #253349/.test(css), 'the base lead time sits in the drawing\'s navy pill');
   ok(/\.sop-list \.stage-row:not\(:last-child\)::before/.test(css), 'the numbered steps hang on one rail');
   ok(/\.sop-list \.stage-row\.on \{[^}]*background: var\(--warn-soft\)/.test(css), 'and Production is the amber row');
+}
+
+console.log('\nthe dashboard follows the order book');
+{
+  // The bug: delete every order and the "Active orders" tile keeps its number
+  // until the tab is reloaded, because a delta patches rows and the tile is a
+  // summation only the server does.
+  const before = bootstrapCalls;
+  window.eval(`applyDelta({ revision: '9', expanded: { orders: [] }, deleted: ['ARS-2627-001'] })`);
+  await wait(1200);
+  ok(bootstrapCalls > before, 'a delta that moves the book asks for one fresh snapshot', `${before} then ${bootstrapCalls}`);
+  const again = bootstrapCalls;
+  window.eval(`applyDelta({ revision: '10', expanded: { orders: [] }, deleted: ['ARS-2627-002'] })`);
+  await wait(1200);
+  ok(bootstrapCalls > again, 'and the next one asks again, once', `${again} then ${bootstrapCalls}`);
+  ok(window.eval('typeof refreshDerived') === 'function', 'the refresh has one owner');
 }
 
 console.log('\nthe build line stays on the screen at every width');

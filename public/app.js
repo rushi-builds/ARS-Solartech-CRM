@@ -1305,10 +1305,15 @@ function mergeMeta(next) {
 function applyDelta(payload) {
   const snap = S.d;
   if (!snap) return false;
+  // Did the book itself move? The dashboard, the workload and the pipeline are
+  // summaries of every order, and a delta patches one row - so the KPI tiles
+  // would sit on yesterday's numbers until somebody reloaded the tab. That is
+  // exactly what "saare orders delete kiye, active order zero nahi ho raha" was.
+  let movedOrders = false;
 
   for (const id of payload.deleted || []) {
     const i = (snap.orders || []).findIndex((o) => o.id === id);
-    if (i >= 0) snap.orders.splice(i, 1);
+    if (i >= 0) { snap.orders.splice(i, 1); movedOrders = true; }
   }
   // A member who was removed. The server names them because an upsert of the
   // remaining rows would otherwise leave the deleted person on every screen.
@@ -1322,6 +1327,7 @@ function applyDelta(payload) {
     for (const row of ex.orders) byId.set(row.id, row);
     // Keep the server's ordering rule: open first, then by due date, then id.
     snap.orders = [...byId.values()].sort(orderSort);
+    movedOrders = true;
   }
   if (ex.tags) snap.tags = ex.tags;
   if (Array.isArray(ex.dispatches)) {
@@ -1356,7 +1362,40 @@ function applyDelta(payload) {
 
   if (payload.revision) snap.revision = payload.revision;
   if (payload.today) snap.today = payload.today;
+  if (movedOrders) refreshDerived();
   return true;
+}
+
+/**
+ * One fresh snapshot after the order book moved.
+ *
+ * `enrich`, `dashboard` and `workload` are pure functions of the stored rows, but
+ * only the server runs them - the delta carries rows, not summations. Rather than
+ * copy the arithmetic into the browser and let the two drift, the tab asks for
+ * the snapshot once, in the background, and the numbers on the dashboard become
+ * the numbers a reload would show. Debounced, and one at a time: a burst of
+ * stage marks is one refresh, not ten.
+ */
+function refreshDerived() {
+  if (S.derivedBusy) return;
+  clearTimeout(S.derivedTimer);
+  S.derivedTimer = setTimeout(async () => {
+    if (S.derivedBusy) return;
+    S.derivedBusy = true;
+    try {
+      const fresh = await api('/api/bootstrap');
+      if (fresh && fresh.me) {
+        S.d = fresh;
+        saveCache();
+        if (S.d.revision) syncMark(S.d.revision, S.d.seq);
+        renderSoon();
+      }
+    } catch {
+      // The next poll tries again; a failed refresh is not an error on screen.
+    } finally {
+      S.derivedBusy = false;
+    }
+  }, 900);
 }
 
 /** The server's own display order, so a patched row lands where a refresh puts it. */
@@ -10316,15 +10355,26 @@ function suggestOrder(grid, fileName) {
   // by hand. Read only where the document labels it; a rate per MT is derived
   // once the quantity is known, because that is the unit the order book stores.
   const moneyIn = (text) => {
-    const hit = /(?:\u20b9|rs\.?|inr)?\s*([\d,]+(?:\.\d{1,2})?)/i.exec(String(text || '').replace(/[^\d.,\u20b9A-Za-z ]/g, ' '));
+    const clean = String(text || '').replace(/[^\d.,%\u20b9A-Za-z ]/g, ' ');
+    // A figure followed by a percent sign is a rate of tax, not the amount.
+    const hit = /(\d[\d,]*(?:\.\d{1,2})?)(?!\s*%)/i.exec(clean);
     const num = hit ? numberFrom(hit[1]) : null;
     return num && num >= 100 ? num : null;
   };
-  const taxableRow = rowsText.find((r) => /taxable\s*(?:amount|value)/i.test(r))
-    || rowsText.find((r) => /total\s*(?:amount|value)/i.test(r) && !/gst|tax\b/i.test(r));
-  if (taxableRow) {
-    const num = moneyIn(taxableRow.replace(/.*?taxable\s*(?:amount|value)/i, '').replace(/.*?total\s*(?:amount|value)/i, ''));
+  // The money line, in the shapes an Indian OC actually prints it:
+  // "Taxable Amount 5,62,000.00", "Total Taxable Value: 5,62,000", or the label
+  // on one line with the figure on the next.
+  const label = /(?:taxable|assessable)\s*(?:amount|value)?|total\s*(?:taxable\s*)?(?:amount|value)|invoice\s*value|basic\s*(?:amount|value)/i;
+  const moneyRow = rowsText.findIndex((r) => label.test(r));
+  if (moneyRow >= 0) {
+    const row = String(rowsText[moneyRow] || '');
+    const after = row.replace(new RegExp('^.*?' + label.source, 'i'), '');
+    const num = moneyIn(after) || moneyIn(row);
     if (num) out.taxable = num;
+    else if (rowsText[moneyRow + 1]) {
+      const next = moneyIn(rowsText[moneyRow + 1]);
+      if (next) out.taxable = next;
+    }
   }
   const daysFor = (word) => {
     const row = rowsText.find((r) => new RegExp(`${word}\\s*(?:days?)?`, 'i').test(r));
@@ -10540,10 +10590,23 @@ function askFieldsHtml(suggest, which, mode) {
         <label><span>MT</span>${askInputHtml('mt', 'number', suggest && suggest.mt, 'e.g. 12.5')}</label>
       </div>`;
     } else if (param.type === 'plan') {
+      // The boxes show what Settings is set to, greyed, so the person can see the
+      // days this order will actually run on - and type a number only when this
+      // order is different. Before, three empty boxes asked a question the
+      // software already knew the answer to.
+      const dur = (S.d && S.d.settings && S.d.settings.dur) || {};
+      const cap = Number((S.d && S.d.settings && S.d.settings.cap) || 0);
+      const mt = Number((suggest && suggest.mt) || 0);
+      const autoPro = cap > 0 && mt > 0 ? Math.ceil(mt / cap) : null;
+      const planBox = (name, label, value, fallback, hint) => `<label><span>${label}</span>
+        <input name="ask_${name}" type="number" step="1" min="0" inputmode="numeric"
+          value="${value === null || value === undefined ? '' : esc(value)}"
+          placeholder="${fallback === null || fallback === undefined ? esc(hint) : esc(fallback)}" />
+        <i class="imp-plan-note">${fallback === null || fallback === undefined ? '' : `set: ${esc(fallback)}d`}</i></label>`;
       body = `<div class="imp-miss-three">
-        <label><span>Design</span>${askInputHtml('o_des', 'number', suggest && suggest.o_des, 'days')}</label>
-        <label><span>Procurement</span>${askInputHtml('o_pro', 'number', suggest && suggest.o_pro, 'days')}</label>
-        <label><span>Production</span>${askInputHtml('o_prd', 'number', suggest && suggest.o_prd, 'days')}</label>
+        ${planBox('o_des', 'Design', suggest && suggest.o_des, dur.des, 'auto')}
+        ${planBox('o_pro', 'Procurement', suggest && suggest.o_pro, dur.pro, 'auto')}
+        ${planBox('o_prd', 'Production', suggest && suggest.o_prd, autoPro, 'auto')}
       </div>`;
     } else if (param.type === 'select') {
       body = `<select name="ask_${param.ask[0]}">
@@ -11258,6 +11321,8 @@ function importModal() {
           ${fact('Customer', first.customer)}
           ${fact('Project', first.project)}
           ${fact('Capacity', capacity)}
+          ${first.ref ? fact('OC number', first.ref) : ''}
+          ${first.rate && first.mt ? fact('Value', inr(Math.round(Number(first.rate) * Number(first.mt)))) : ''}
           ${fact('Order ID', id)}
           ${fact('Date', first.po_date ? repDate(first.po_date) : '')}
         </div>

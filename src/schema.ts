@@ -554,7 +554,12 @@ const REVISION_TABLES = [
 // table is never read; the version stays at 21 so a workspace already repaired
 // here keeps the same fast path, and one left holding the old table simply never
 // looks at it.
-export const SCHEMA_VERSION = 21;
+// 22: `orders.ref` - the vendor's OC number. This is the bump that mattered: the
+// column was added without raising the version, so a live workspace answered
+// "schema is fine" from row 21, never ran the ALTER, and every order save died
+// on `no column named ref` - a fresh import said "0 orders added, 1 skipped".
+// Bump this number in the same commit as any new DDL or ALTER, always.
+export const SCHEMA_VERSION = 22;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

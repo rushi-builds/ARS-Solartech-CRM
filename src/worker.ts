@@ -3224,8 +3224,12 @@ app.post('/api/import', async (c) => {
         true,
       );
       created++;
-    } catch {
+    } catch (err) {
+      // A row that fails to save must say why. "1 skipped" with no reason sent
+      // somebody hunting through a PDF for a mistake the database had made.
+      const why = String((err && (err as any).message) || err || 'save failed').slice(0, 140);
       skipped.push(`${customer} (save failed)`);
+      problems.push({ row: i + 1, text: label, reason: `save failed: ${why}` });
     }
   }
   const summary = dryRun

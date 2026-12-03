@@ -90,7 +90,8 @@
     "smoke:upload-scan": "node scripts/smoke-upload-scan.mjs",
     "smoke:welcome": "node scripts/smoke-welcome.mjs",
     "smoke:all": "bash scripts/all-smokes.sh",
-    "smoke:mail-frame": "node scripts/smoke-mail-frame.mjs"
+    "smoke:mail-frame": "node scripts/smoke-mail-frame.mjs",
+    "smoke:schema-bump": "node scripts/smoke-schema-bump.mjs"
   },
   "dependencies": {
     "@pdf-lib/fontkit": "^1.1.1",
