@@ -154,11 +154,32 @@ for (const key of ['digest', 'urgent']) {
   ok(kids().every((el) => el && el.disabled), 'while the master is off its three switches are disabled, not live controls');
   ok(/nothing is sent/i.test(d.body.textContent || ''), 'the screen says what that means');
 
+  // The people list is part of the section too: paused means every row is off
+  // and unclickable, and the same save mutes the roster - so nothing below the
+  // master is lit while it says "System Paused".
+  {
+    const rows = [...d.querySelectorAll('[data-mail-person]')];
+    ok(rows.length > 0, 'the people list is on the card', String(rows.length));
+    ok(rows.every((el) => el.checked === false), 'every person switch reads off with the master',
+      rows.map((el) => el.checked).join(','));
+    ok(rows.every((el) => el.disabled), 'and none of them can be switched while it is paused');
+    ok((off?.notify?.mailMute || []).length === 2, 'the save mutes the whole roster',
+      JSON.stringify(off?.notify?.mailMute));
+  }
+
   master().checked = true;
   master().dispatchEvent(new window.Event('change', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 160));
   const on = puts[puts.length - 1];
   ok(puts.length === before + 1, 'switching it back on is one save again', String(puts.length - before));
+  {
+    const rows = [...d.querySelectorAll('[data-mail-person]')];
+    ok(rows.every((el) => el.checked === true), 'and hands every person their switch back on',
+      rows.map((el) => el.checked).join(','));
+    ok(rows.every((el) => !el.disabled), 'live controls again');
+    ok((on?.notify?.mailMute || []).length === 0, 'with the roster un-muted in the same save',
+      JSON.stringify(on?.notify?.mailMute));
+  }
   ok(['digest', 'urgent', 'digestOnlyWithWork'].every((k) => on?.notify?.[k] === true),
     'and brings every kind back with it');
   ok(kids().every((el) => el && el.checked === true), 'the switches come back on too',

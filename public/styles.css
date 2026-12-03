@@ -5039,3 +5039,52 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   .dept-chip { font-size: 12.5px; }
   .dept-chip-x { width: 28px; height: 28px; font-size: 12px; }
 }
+
+/* ── the change-password card, drawn as the sketch ────────────────────────
+   Title, three plain labels, a four-segment meter under the new password and
+   two buttons at the foot above a hairline. No paragraph above the fields: a
+   dialog that has to explain itself before it asks anything is a dialog people
+   close. The meter reads one segment per point - the first red, the rest green,
+   the ones still missing grey - and the hint under it says the rule and the
+   verdict in the same green. */
+.pw-meter[data-tone-mode="1"] {
+  grid-template-columns: repeat(var(--pw-segs, 4), 1fr);
+  gap: 9px;
+  margin-top: 11px;
+}
+.pw-meter[data-tone-mode="1"] i {
+  height: 7px;
+  background: var(--line-2, #e5e7eb);
+}
+.pw-meter[data-tone-mode="1"] i.on[data-tone="w"] { background: #ef4444; }
+.pw-meter[data-tone-mode="1"] i.on[data-tone="g"] { background: #22c55e; }
+.pw-hint[data-tone-mode="1"] { margin-top: 10px; font-size: 12.5px; }
+.pw-hint[data-tone-mode="1"][data-score="1"],
+.pw-hint[data-tone-mode="1"][data-score="0"] { color: #dc2626; }
+.pw-hint[data-tone-mode="1"][data-score="2"] { color: #d97706; }
+.pw-hint[data-tone-mode="1"][data-score="3"],
+.pw-hint[data-tone-mode="1"][data-score="4"] { color: #16a34a; }
+.pw-hint[data-tone-mode="1"][data-score="3"] [data-pw-word],
+.pw-hint[data-tone-mode="1"][data-score="4"] [data-pw-word] { color: inherit; }
+.pw-forgot { color: #5b5bd6; font-weight: 550; }
+.pw-forgot:hover { color: #4444c4; text-decoration: underline; }
+.pw-form { gap: 18px; }
+.modal.pw-modal .pw-label { align-items: center; }
+.modal.pw-modal .pw-label > span { font-size: 13px; color: var(--text); font-weight: 550; }
+.modal.pw-modal .form-actions {
+  border-top: 1px solid var(--line);
+  margin-top: 22px;
+  padding-top: 18px;
+}
+.btn.primary.pw-submit {
+  background: #ea580c;
+  border-color: #ea580c;
+  color: #fff;
+  font-weight: 600;
+}
+.btn.primary.pw-submit:hover { background: #d24d08; border-color: #d24d08; }
+/* One size on both: 16px is the phone rule anyway, and a password field is read
+ * back on a phone more often than on a desk. */
+.modal.pw-modal .pw-wrap input { height: 46px; border-radius: 10px; font-size: 16px; }
+.modal.pw-modal .field > span { font-size: 13.5px; }
+.modal.pw-modal h3 { font-size: 21px; }

@@ -5666,8 +5666,8 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
                  data-act="notice-day" data-notice="${esc(n.id)}" data-day="${d}" ${dis}
                  title="${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d]}"
            >${'MTWTFSS'[d === 0 ? 6 : d - 1]}</button>`).join('')}</div>
-      <label class="switch small" title="${n.on ? 'In the briefing' : 'Saved, not sent'}">
-        <input type="checkbox" data-notice-on="${esc(n.id)}" ${n.on ? 'checked' : ''} ${dis} />
+      <label class="switch small" title="${mailOn ? (n.on ? 'In the briefing' : 'Saved, not sent') : 'Mail is paused - saved, not sent'}">
+        <input type="checkbox" data-notice-on="${esc(n.id)}" ${mailOn && n.on ? 'checked' : ''} ${kidsDis} />
         <span class="switch-track"><span class="switch-dot"></span></span></label>
       <button type="button" class="icon-btn" data-act="notice-del" data-notice="${esc(n.id)}" ${dis}
               aria-label="Delete this line">✕</button>
@@ -5848,24 +5848,27 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
               <div class="mail-dept">
                 <div class="mail-dept-head">
                   <span class="mail-dept-name">${esc(dept)}</span>
-                  <span class="mail-dept-count">${on}/${people.length}</span>
-                  <button type="button" class="link-btn small" data-act="mail-dept-all" data-dept="${esc(dept)}" ${dis}>
+                  <span class="mail-dept-count">${mailOn ? on : 0}/${people.length}</span>
+                  <button type="button" class="link-btn small" data-act="mail-dept-all" data-dept="${esc(dept)}" ${kidsDis}>
                     All on
                   </button>
-                  <button type="button" class="link-btn small" data-act="mail-dept-none" data-dept="${esc(dept)}" ${dis}>
+                  <button type="button" class="link-btn small" data-act="mail-dept-none" data-dept="${esc(dept)}" ${kidsDis}>
                     All off
                   </button>
                 </div>
                 ${people.map((u) => {
-                  const off = mute.has(String(u.sub));
+                  // With the master off nobody gets mail, so every switch here
+                  // reads off too: a lit row under "System Paused" is the same
+                  // lie as a lit switch under it.
+                  const off = !mailOn || mute.has(String(u.sub));
                   return `
-                  <label class="mail-person ${off ? 'is-off' : ''}" title="${off ? 'Off - gets no mail at all' : 'On - gets the morning briefing'}">
+                  <label class="mail-person ${off ? 'is-off' : ''}" title="${mailOn ? (off ? 'Off - gets no mail at all' : 'On - gets the morning briefing') : 'Mail is paused for everybody'}">
                     <span class="mail-person-name">
                       ${esc(u.name || u.email)}
                       <span class="mail-person-role">${esc(roleLabel(u.role))}</span>
                     </span>
                     <span class="mail-person-mail">${esc(u.email)}${mailTodayChip(u.sub)}</span>
-                    <input type="checkbox" data-mail-person="${esc(u.sub)}" ${off ? '' : 'checked'} ${dis}
+                    <input type="checkbox" data-mail-person="${esc(u.sub)}" ${off ? '' : 'checked'} ${kidsDis}
                            aria-label="${esc(u.name || u.email)} gets mail" />
                     <span class="switch-track"><span class="switch-dot"></span></span>
                   </label>`;
@@ -6582,6 +6585,17 @@ function paintMailSwitches(on) {
     const box = document.querySelector(`[data-notify="${key}"]`);
     if (box) box.checked = on;
   }
+  // Everything below the master: the people list and the saved notice lines.
+  // Off is off - and while it is off none of them can be switched, because the
+  // Worker would not send their mail anyway.
+  for (const box of document.querySelectorAll('[data-mail-person], [data-notice-on]')) {
+    box.checked = on;
+    box.disabled = !on;
+  }
+  for (const row of document.querySelectorAll('.mail-person')) row.classList.toggle('is-off', !on);
+  for (const link of document.querySelectorAll('[data-act="mail-dept-all"], [data-act="mail-dept-none"]')) {
+    link.disabled = !on;
+  }
   const pill = document.querySelector('.pill-ai');
   const urgent = document.querySelector('[data-notify="urgent"]');
   if (pill && urgent) pill.textContent = urgent.checked ? 'AI Enabled' : 'Off';
@@ -6661,6 +6675,13 @@ async function saveMailToggle(key, on) {
     cascade = on;
     for (const child of MAIL_CHILDREN) notify[child] = on;
     notify.email = on;
+    // ...and the people list is part of the section. Paused means the roster is
+    // muted as a whole, exactly as the switches below now read; switched back on
+    // hands the whole roster its mail back. Somebody who switched their own
+    // address off stays off either way - that decision is theirs, not this card's.
+    notify.mailMute = on
+      ? []
+      : (S.d.users || []).filter((u) => u.active).map((u) => String(u.sub));
     paintMailSwitches(on);
     paintMailStatus(on);
   } else {
@@ -6684,7 +6705,7 @@ async function saveMailToggle(key, on) {
         ? mailToggleMessage(key, on)
         : cascade
           ? 'Mail is on - briefing, alerts and the quiet rule came back with it.'
-          : 'Mail is off - nothing is sent until this is switched back on.',
+          : 'Mail is off - every switch below is off and nothing is sent until this is back on.',
       quiet ? 'warn' : 'ok',
     );
   } catch (e) {
@@ -7124,28 +7145,30 @@ function profileModal() {
 function myPasswordModal() {
   /**
    * Three fields, each readable through its own eye, and the way out on the
-   * label itself: "Forgot password? Reset via email" mails a 6-digit code to
-   * the address on the account, which is the same code card the sign-in screen
-   * opens. The note under them says the two things people ask - that a hash
-   * cannot be read back, and that the other devices are signed out.
+   * first label: "Forgot password?" mails a 6-digit code to the address on the
+   * account, which is the same code card the sign-in screen opens.
+   *
+   * The card is drawn to the shop's own sketch: a title, three plain labels, a
+   * four-segment meter under the new password and two buttons at the foot. No
+   * paragraph of explanation above it - the fields say what they want, and the
+   * meter says how the password reads.
    */
   const eye = `<button type="button" class="pw-eye" data-act="pw-eye" title="View password" aria-label="View password">${icon('eye')}</button>`;
   modal({
     title: 'Change your password',
-    sub: 'Your current password, then the new one twice. Every other device is signed out.',
+    className: 'pw-modal',
+    closeX: true,
     body: `<div class="pw-form">
       <label class="field pw-field">
-        <span class="pw-label">Current password
-          <button type="button" class="pw-forgot" data-act="reset-via-email">
-            Forgot password? <b>Reset via email</b>
-          </button>
+        <span class="pw-label"><span>Current password</span>
+          <button type="button" class="pw-forgot" data-act="reset-via-email">Forgot password?</button>
         </span>
         <span class="pw-wrap">
           <input name="current" type="password" autocomplete="current-password" required autofocus />
           ${eye}
         </span>
       </label>
-      ${pwField('New password', 'next', 'required minlength="8"')}
+      ${pwField('New password', 'next', 'required minlength="8"', { segs: 4 })}
       <label class="field pw-field">
         <span>Confirm new password</span>
         <span class="pw-wrap">
@@ -7153,9 +7176,6 @@ function myPasswordModal() {
           ${eye}
         </span>
       </label>
-    </div>
-    <div class="pw-note">${icon('lock')}
-      <span><b>A saved password cannot be read back</b> - it is stored as a hash. Every other device will be signed out.</span>
     </div>`,
     submitClass: 'primary pw-submit',
     submit: 'Change password',
@@ -8018,7 +8038,6 @@ function viewSettings() {
     ${canEdit ? '<button class="btn primary" data-act="save-settings">Save planning settings</button>'
       : '<span class="sub-line">Read-only: an admin holds this form.</span>'}
   </div>
-  <div data-sop-ref style="margin-top:14px">${sopCard()}</div>
   `)}
 
   ${panel('team', `
@@ -8568,14 +8587,20 @@ function pwScore(pw) {
 }
 
 /** A password input with a live strength bar underneath. */
-function pwField(label, name, extra = '') {
+function pwField(label, name, extra = '', opts = {}) {
+  // The bar count is part of the design, not an accident: the change-password
+  // card shows four segments, the sign-up cards five. `tone` marks the meter
+  // that paints its first segment red and the rest green, as the sketch does.
+  const segs = Math.max(1, Math.min(6, Number(opts.segs) || 5));
+  const tone = opts.segs ? ' data-tone-mode="1"' : '';
+  const bars = Array.from({ length: segs }, () => '<i></i>').join('');
   return `<label class="field"><span>${esc(label)}</span>
     <span class="pw-wrap">
       <input name="${name}" type="password" autocomplete="new-password" data-pw-meter="${name}" ${extra} />
       <button type="button" class="pw-eye" data-act="pw-eye" title="View password" aria-label="View password">${icon('eye')}</button>
     </span>
-    <div class="pw-meter" data-pw-bar="${name}" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-    <small class="pw-hint" data-pw-hint="${name}"><span>At least 8 characters</span><em data-pw-word="${name}"></em></small>
+    <div class="pw-meter" data-pw-bar="${name}" style="--pw-segs:${segs}"${tone} aria-hidden="true">${bars}</div>
+    <small class="pw-hint" data-pw-hint="${name}"${tone}><span>At least 8 characters</span><em data-pw-word="${name}"></em></small>
   </label>`;
 }
 
@@ -8589,10 +8614,17 @@ function wirePwMeters(root = document) {
       const score = pwScore(input.value);
       if (bar) {
         bar.dataset.score = String(score);
-        // Five segments, so the steepest step is visible: a password that is
-        // merely long enough fills two bars, a strong one fills the row.
-        const filled = !input.value ? 0 : Math.min(5, score + 1);
-        $$('i', bar).forEach((seg, i) => seg.classList.toggle('on', i < filled));
+        const segs = $$('i', bar);
+        // Two readings, both of them the shop's: the older meters fill one step
+        // ahead so a merely long enough password still shows something, and the
+        // change-password meter fills exactly one segment per point - red first,
+        // green after, grey for what is still missing.
+        const filled = !input.value ? 0
+          : (bar.dataset.toneMode === '1' ? Math.min(segs.length, score) : Math.min(5, score + 1));
+        segs.forEach((seg, i) => {
+          seg.classList.toggle('on', i < filled);
+          if (!seg.dataset.tone) seg.dataset.tone = i === 0 ? 'w' : 'g';
+        });
       }
       if (hint) {
         // The rule stays on the left and the verdict appears beside it:

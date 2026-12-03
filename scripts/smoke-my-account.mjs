@@ -158,9 +158,21 @@ console.log('a person with no workspace powers sees their own account');
   ok(!!pwForm.querySelector('[name="confirm"]'), 'and a confirmation');
   ok(pwForm.querySelectorAll('.pw-eye').length === 3, 'an eye on each of the three fields',
     String(pwForm.querySelectorAll('.pw-eye').length));
-  ok(pwForm.querySelectorAll('.pw-meter i').length === 5, 'a five-bar strength meter');
-  ok(!!pwForm.querySelector('[data-act="reset-via-email"]'), 'and the way out: a forgotten password is reset by email');
-  ok(/cannot be read back/.test(pwForm.textContent), 'with the note about the hash and the signed-out devices');
+  // The card is drawn to the shop's sketch: four segments, the first red and the
+  // rest green, "Forgot password?" alone on the first label, and no paragraph
+  // above the fields explaining what the fields already say.
+  const meter = pwForm.querySelector('.pw-meter');
+  ok(pwForm.querySelectorAll('.pw-meter i').length === 4, 'a four-segment strength meter',
+    String(pwForm.querySelectorAll('.pw-meter i').length));
+  ok(!!meter && meter.getAttribute('data-tone-mode') === '1', 'the meter the sketch draws');
+  const forgot = pwForm.querySelector('[data-act="reset-via-email"]');
+  ok(!!forgot, 'and the way out: a forgotten password is reset by email');
+  ok(!!forgot && forgot.textContent.trim() === 'Forgot password?', 'named exactly that on the label',
+    forgot && forgot.textContent.trim());
+  ok(!pwForm.querySelector('.modal-sub') && !pwForm.querySelector('.pw-note'),
+    'with no paragraph over the fields and no note under them');
+  ok(/Change password/.test((pwForm.querySelector('button[type="submit"]') || {}).textContent || ''),
+    'and the button says Change password');
   pwForm.querySelector('[name="current"]').value = 'OldPass123';
   pwForm.querySelector('[name="next"]').value = 'NewPass1234';
   pwForm.querySelector('[name="confirm"]').value = 'NewPass1234';
