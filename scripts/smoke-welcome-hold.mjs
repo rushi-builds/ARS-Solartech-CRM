@@ -224,16 +224,49 @@ console.log('\nadding somebody while the hold is on says so, instead of pretendi
   form.querySelector('[name="name"]').dispatchEvent(new window.Event('input', { bubbles: true }));
   form.querySelector('[name="email"]').value = 'new@ars.test';
   form.querySelector('[name="email"]').dispatchEvent(new window.Event('input', { bubbles: true }));
-  ok(!form.querySelector('[name="password"]'), 'there is no password to type: the rule sets it');
-  const auto = form.querySelector('[data-auto-pw]');
-  ok(auto && auto.textContent === 'New@123', 'and the form shows the word it will set', auto ? auto.textContent : '');
+  // The field came back: it is pre-filled by the office rule, follows the name,
+  // and is there to be typed over.
+  const pwField = form.querySelector('[name="password"]');
+  ok(!!pwField, 'the add form has a password field to read and to type over');
+  ok(pwField && pwField.value === 'New@123', 'it follows the name as it is typed', pwField ? pwField.value : '');
   form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await wait(700);
+  const created = calls.filter((c) => c.method === 'POST' && c.url.includes('/api/users')).pop();
+  ok(created && created.body && !('password' in created.body),
+    'the rule\'s own word is left to the server, so a short name is not refused',
+    created && JSON.stringify(created.body && created.body.password));
 
   const toasts = d.querySelector('#toasts').textContent.replace(/\s+/g, ' ');
   ok(/New Person added/.test(toasts), 'the account is confirmed as created', toasts.slice(0, 90));
   ok(/welcome mail held/.test(toasts), 'and the screen says the mail was held, not sent');
   ok(/send it from Users when the team is complete/.test(toasts), 'with the one place to send it from');
+}
+
+console.log('\na password typed by hand is the one that is sent');
+{
+  await go('#/users');
+  await wait(400);
+  d.querySelector('[data-act="add-user"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(200);
+  const form = d.querySelector('#modalForm');
+  const name = form.querySelector('[name="name"]');
+  name.value = 'Amit Pawar';
+  name.dispatchEvent(new window.Event('input', { bubbles: true }));
+  const pw = form.querySelector('[name="password"]');
+  ok(pw.value === 'Amit@123', 'the rule fills it in from the name', pw.value);
+  pw.value = 'ShopFloor#2026';
+  pw.dispatchEvent(new window.Event('input', { bubbles: true }));
+  // Typing a name again must not wipe a password somebody chose.
+  name.value = 'Amit P';
+  name.dispatchEvent(new window.Event('input', { bubbles: true }));
+  ok(pw.value === 'ShopFloor#2026', 'and typing over it keeps what was typed', pw.value);
+  form.querySelector('[name="email"]').value = 'amit@ars.test';
+  form.querySelector('[name="email"]').dispatchEvent(new window.Event('input', { bubbles: true }));
+  form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await wait(600);
+  const sent = calls.filter((c) => c.method === 'POST' && c.url.includes('/api/users')).pop();
+  ok(sent && sent.body && sent.body.password === 'ShopFloor#2026',
+    'that password is the one the server is handed', sent && sent.body && sent.body.password);
 }
 
 console.log(`\n${fails.length ? `${fails.length} check(s) failed` : 'all checks passed'}`);

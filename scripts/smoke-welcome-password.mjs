@@ -106,8 +106,15 @@ console.log('\nthe account is set to the word the mail prints, in that order');
 /* ── 4. the screen asks for nothing ────────────────────────────────────── */
 console.log('\nnothing on the screen asks a human to invent a password');
 {
-  ok(!/name="password"[^>]*required minlength/.test(appJs), 'the Add-user form has no password field');
-  ok(/data-auto-pw/.test(appJs), 'it shows the word it will set instead, beside the name');
+  // The field is back, because the office asked for it: pre-filled by the rule,
+  // never required, and stepped aside the moment somebody types their own.
+  const addForm = appJs.slice(appJs.indexOf('function addUserModal'), appJs.indexOf('function customRoleModal'));
+  ok(/name="password"[^>]*data-auto-pw-input/s.test(addForm), 'the Add-user form carries a password field');
+  ok(!/name="password"[^>]*required/.test(addForm), 'which nobody has to fill in');
+  ok(/data-auto-pw-input/.test(addForm), 'it is pre-filled by the rule, beside the name');
+  ok(/const autoPwField = form\.querySelector\('\[data-auto-pw-input\]'\)/.test(appJs)
+    && /autoPwField\.value = standardPassword\(/.test(appJs),
+    'the word in it follows the name, and stops following once it is typed over');
   ok(/function standardPassword\(/.test(appJs), 'the screen can say the rule before the send');
   const person = appJs.slice(appJs.indexOf("'welcome-person'"), appJs.indexOf("'mail-logs'"));
   ok(!/password.*required/.test(person), 'the per-person button asks for no password');
