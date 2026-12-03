@@ -36,7 +36,13 @@ const result = window.eval(`(() => {
   const order = {
     id: 'TEST-1',
     a: {},
-    asg: { des: { sub: 'designer', name: 'R. Designer' } },
+    // Two people on one step: the plant's normal case, and the reason the field
+    // is a list rather than a single name.
+    asg: { des: { sub: 'designer', name: 'R. Designer', all: [
+      { sub: 'designer', name: 'R. Designer' },
+      { sub: 'other', name: 'P. Other' },
+    ] } },
+    stageRequests: [],
     verif: {},
     live: { stageNo: 1, rag: 'GREEN', countdown: { des: 3 } },
   };
@@ -95,6 +101,7 @@ if (!pickBtn) problems.push('picker button missing');
 else {
   if (!pickBtn.querySelector('svg')) problems.push('picker button has no chevron/user icon');
   if (!/R\. Designer/.test(pickBtn.textContent)) problems.push('picker does not show the current person');
+  if (!/\+1/.test(pickBtn.textContent)) problems.push('picker does not say how many people share the step');
   if (pickBtn.getAttribute('aria-haspopup') !== 'listbox') problems.push('picker does not advertise itself as a list');
 }
 const menu = row.querySelector('.stage-who .pick-menu');
@@ -104,10 +111,15 @@ else {
   const opts = Array.from(menu.querySelectorAll('.pick-opt'));
   if (opts.length !== 3) problems.push('picker should offer clear + 2 people, got ' + opts.length);
   opts.forEach((o) => {
-    if (o.dataset.act !== 'assign-set') problems.push('picker option does not carry assign-set');
+    if (o.dataset.act !== 'assign-toggle') problems.push('picker option does not tick a name (' + o.dataset.act + ')');
     if (!o.dataset.order || !o.dataset.stage) problems.push('picker option does not say which order/stage');
   });
-  if (!opts.some((o) => o.dataset.sub === '')) problems.push('picker cannot clear the assignment');
+  const clear = opts.find((o) => o.dataset.sub === '');
+  if (!clear) problems.push('picker cannot clear the assignment');
+  else if (clear.dataset.clear !== '1') problems.push('the clear option does not say what it clears');
+  // Both names on the step are ticked, not just the first.
+  const ticked = opts.filter((o) => o.getAttribute('aria-selected') === 'true');
+  if (ticked.length !== 2) problems.push('only ' + ticked.length + ' of 2 people on the step are shown as on it');
 }
 
 const doneBtn = row.querySelector('.stage-act .stage-btn');

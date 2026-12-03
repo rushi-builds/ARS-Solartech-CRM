@@ -1375,6 +1375,7 @@ function applyDelta(payload) {
   if (ex.deptPeople) snap.deptPeople = ex.deptPeople;
   if (ex.stakeholders) snap.stakeholders = ex.stakeholders;
   if (ex.accessRequests) snap.accessRequests = ex.accessRequests;
+  if (ex.stageRequests) snap.stageRequests = ex.stageRequests;
   if (ex.notifications) snap.notifications = ex.notifications;
   if (ex.alerts) snap.alerts = ex.alerts;
   if (typeof ex.unreadAlerts === 'number') snap.unreadAlerts = ex.unreadAlerts;
@@ -2162,13 +2163,37 @@ function renderNotifs() {
     </div>`).join(''));
   }
 
+  // Work offered to you. A request is not a notification that fades: it sits here
+  // until it is answered, because the step does not move until then.
+  const asks = (S.d.stageRequests || []).filter((r) => r.to_sub === (S.d.me && S.d.me.sub));
+  if (asks.length) {
+    parts.push(`<div class="pop-section">Work requests · ${asks.length}</div>`);
+    parts.push(asks.map((r) => {
+      const meta = (S.d.meta.stages || []).find((s) => s.key === r.stage) || {};
+      const line = r.kind === 'transfer'
+        ? `${r.from_name || 'Someone'} wants to hand this over to you`
+        : `${r.from_name || 'Someone'} asked you to take this step on`;
+      return `<div class="notif-item amber static">
+        <span class="n-dot"></span>
+        <span><span class="n-title">${esc(r.order_id)} · ${esc(meta.label || r.stage)}</span>
+        <span class="n-sub">${esc(line)}</span>
+        <span class="req-actions">
+          <button class="btn primary small" data-act="req-accept" data-id="${esc(r.id)}">Accept</button>
+          <button class="btn ghost small" data-act="req-decline" data-id="${esc(r.id)}">Decline</button>
+        </span></span>
+      </div>`;
+    }).join(''));
+  }
+
   const me = S.d.me;
   const mine = [];
   for (const o of S.d.orders) {
     if (o.live.rag === 'CLOSED') continue;
     for (const key of Object.keys(o.asg || {})) {
       const who = o.asg[key];
-      if (who && who.sub === me.sub && !(o.a || {})[key]) { mine.push({ o, key }); break; }
+      // Every name on the step counts, not just the first one written down.
+      const onIt = (who && Array.isArray(who.all) ? who.all : who && who.sub ? [{ sub: who.sub }] : []);
+      if (onIt.some((p) => p.sub === me.sub) && !(o.a || {})[key]) { mine.push({ o, key }); break; }
     }
   }
   if (mine.length) {
@@ -4322,28 +4347,97 @@ function stageHeadHtml() {
  * ours. The value is applied on choose, exactly like the old select did.
  */
 function stagePickHtml(o, m, team, asg) {
-  const name = asg.name || '';
+  // The whole team on the step. A stage is worked by two or three people here, so
+  // every name is kept and the button says how many more there are.
+  const all = (Array.isArray(asg.all) ? asg.all : asg.sub ? [{ sub: asg.sub, name: asg.name }] : [])
+    .filter((p) => p && p.sub);
+  const names = all.map((p) => p.name || p.sub).filter(Boolean);
+  const label = names.length > 1 ? `${names[0]} +${names.length - 1}` : names[0] || 'Who works this?';
+  const mine = all.some((p) => p.sub === S.d.me.sub);
+  const full = FULL_ROLES.includes(S.d.me.role);
+  // Whoever is already on the step may add a colleague to it; a manager may too.
+  // Everybody else asks instead of writing a name onto somebody's desk.
+  const canAssign = full || mine;
+  const waiting = (S.d.stageRequests || [])
+    .filter((r) => r.order_id === o.id && r.stage === m.key);
   const attr = `data-order="${esc(o.id)}" data-stage="${m.key}"`;
+  const isOn = (p) => all.some((x) => x.sub === p.sub);
+  const act = canAssign ? 'assign-toggle' : 'stage-request';
   return `<div class="pick">
-    <button type="button" class="pick-btn${name ? ' set' : ''}" data-act="pick-open"
-      aria-haspopup="listbox" aria-expanded="false" title="Who works this step">
-      ${name ? `<span class="avatar xs">${esc(initials(name))}</span>` : icon('user')}
-      <span class="pick-lbl">${esc(name || 'Who works this?')}</span>
+    <button type="button" class="pick-btn${names.length ? ' set' : ''}" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="${esc(names.length ? names.join(', ') : 'Who works this step')}">
+      ${names.length ? `<span class="avatar xs">${esc(initials(names[0]))}</span>` : icon('user')}
+      <span class="pick-lbl">${esc(label)}</span>
       ${icon('chevron')}
     </button>
     <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
-      <button type="button" class="pick-opt${asg.sub ? '' : ' on'}" role="option"
-        aria-selected="${asg.sub ? 'false' : 'true'}" data-act="assign-set" ${attr} data-sub="">
+      ${canAssign ? `<button type="button" class="pick-opt${all.length ? '' : ' on'}" role="option"
+        aria-selected="${all.length ? 'false' : 'true'}" data-act="assign-toggle" ${attr} data-sub="" data-clear="1">
         ${icon('user')}<span>Nobody yet</span>
-      </button>
+      </button>` : ''}
       ${team.map((p) => `
-        <button type="button" class="pick-opt${asg.sub === p.sub ? ' on' : ''}" role="option"
-          aria-selected="${asg.sub === p.sub ? 'true' : 'false'}" data-act="assign-set" ${attr} data-sub="${esc(p.sub)}">
+        <button type="button" class="pick-opt${isOn(p) ? ' on' : ''}" role="option"
+          aria-selected="${isOn(p) ? 'true' : 'false'}" data-act="${act}" ${attr} data-sub="${esc(p.sub)}">
           <span class="avatar xs">${esc(initials(p.name, p.email))}</span><span>${esc(p.name || p.email)}</span>
         </button>`).join('')}
       ${team.length ? '' : '<span class="pick-empty">Nobody in this team yet</span>'}
+      ${canAssign ? '' : `<span class="pick-empty">${all.length ? 'Ask someone to join this step' : 'Ask someone to take this step'}</span>`}
     </div>
+    ${waiting.length ? `<span class="pick-waiting" title="${esc(waiting.map((r) => r.to_name || r.to_sub).join(', '))}">waiting: ${esc(waiting.map((r) => (r.to_name || '').split(' ')[0]).filter(Boolean).join(', '))}</span>` : ''}
   </div>`;
+}
+
+/**
+ * "Design pehle se bani hai?" - the one answer that decides whether the Design
+ * step opens with a name on it or with work to do.
+ */
+function designReadyField(v) {
+  const opt = (value, text) => `<option value="${value}"${v === value ? ' selected' : ''}>${text}</option>`;
+  return `<label class="field"><span>Design already made?</span>
+    <select name="design_ready" data-pick="design_ready">
+      ${opt('', 'Not decided yet')}
+      ${opt('yes', 'Yes - design is ready')}
+      ${opt('no', 'No - design has to be made')}
+    </select></label>`;
+}
+
+/** The Design team, ticked at intake: the step opens already knowing whose it is. */
+function designersField(o) {
+  const team = (S.d.deptPeople || []).filter((p) => p.dept === 'Design' && p.sub);
+  if (!team.length) return '';
+  const chosen = ((o.asg && o.asg.des && Array.isArray(o.asg.des.all)) ? o.asg.des.all : [])
+    .map((p) => p.sub)
+    .filter(Boolean);
+  return `<div class="field wide"><span>Designers on this order</span>
+    <input type="hidden" name="designers_pick" value="${esc(JSON.stringify(chosen))}" />
+    <div class="chip-picks">${team.map((p) => `
+      <button type="button" class="chip-pick${chosen.includes(p.sub) ? ' on' : ''}" data-act="designer-toggle"
+        data-sub="${esc(p.sub)}" aria-pressed="${chosen.includes(p.sub) ? 'true' : 'false'}">
+        <span class="avatar xs">${esc(initials(p.name, p.email))}</span>${esc(p.name || p.email)}
+      </button>`).join('')}</div>
+    <p class="field-hint">Tick one or more. They are on the Design step from the first screen - no asking later.</p></div>`;
+}
+
+/** The ticked designers, as the ids the order is saved with. */
+function pickedDesigners(form) {
+  const box = form && form.querySelector('[name="designers_pick"]');
+  try {
+    const v = JSON.parse((box && box.value) || '[]');
+    return Array.isArray(v) ? v.filter(Boolean) : [];
+  } catch { return []; }
+}
+
+/** Accept or decline an offer of work. */
+async function answerWork(el, yes) {
+  el.disabled = true;
+  try {
+    const res = await api('/api/stage-requests/' + encodeURIComponent(el.dataset.id) + (yes ? '/accept' : '/decline'), 'POST', {});
+    apply(res); render(); if (S.open) openDrawer(S.open, true);
+    toast(yes ? 'Work is yours - it is on you now' : 'Request declined', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+    el.disabled = false;
+  }
 }
 
 /**
@@ -4365,9 +4459,10 @@ function stageRowHtml(o, m, plan) {
   const team = (S.d.deptPeople || []).filter((p) => p.dept === m.dept && p.sub);
   const asg = (o.asg || {})[m.key] || {};
   const by = (o.verif || {})[m.key] || {};
-  const mine = asg.sub && asg.sub === S.d.me.sub;
+  const onStage = Array.isArray(asg.all) ? asg.all : asg.sub ? [{ sub: asg.sub, name: asg.name }] : [];
+  const mine = onStage.some((p) => p.sub === S.d.me.sub);
   const full = FULL_ROLES.includes(S.d.me.role);
-  const canDo = !!allowed && (!asg.sub || mine || full);
+  const canDo = !!allowed && (!onStage.length || mine || full);
   const current = !actual && o.live.stageNo === m.no;
   // Steps are numbered by where they sit in the pipeline, 1..8, so a number
   // never repeats - the plan model gave two steps the same one.
@@ -8625,6 +8720,8 @@ function orderModal(existing) {
     ${field('ERP confirmation date', 'conf_date', o.conf_date, 'date')}
     ${field('Customer due date', 'due_date', o.due_date, 'date')}
     ${salesOwnerField('pushOwnerList', o.sales_owner)}
+    ${designReadyField(o.design_ready)}
+    ${designersField(o)}
     ${field('Design days override', 'o_des', o.o_des, 'number', `step="1" min="0" placeholder="${s.dur.des}"`)}
     ${field('Procurement days override', 'o_pro', o.o_pro, 'number', `step="1" min="0" placeholder="${s.dur.pro}"`)}
     ${field('Production days override', 'o_prd', o.o_prd, 'number', 'step="1" min="0" placeholder="auto"')}
@@ -8637,7 +8734,7 @@ function orderModal(existing) {
     body,
     submit: existing ? 'Save changes' : 'Create order',
     wide: true,
-    async onSubmit(data) {
+    async onSubmit(data, form) {
       if (!data.customer || !data.customer.trim()) throw new Error('Customer is required');
       if (!data.mt || Number(data.mt) <= 0) throw new Error('Quantity (MT) must be greater than zero');
       // Blank is "not priced yet" and is allowed. A number that is not a price
@@ -8648,6 +8745,9 @@ function orderModal(existing) {
       if (data.gst !== '' && data.gst !== undefined && !(Number(data.gst) >= 0 && Number(data.gst) <= 50)) {
         throw new Error('GST must be between 0 and 50 percent, or left blank');
       }
+      // The ticked designers travel as ids; the server drops any account that has
+      // since been switched off rather than refusing the whole order.
+      data.designers = pickedDesigners(form);
       // Move the screen before the network answers. An edit previews its new
       // values on the row; a new order cannot be invented (the server owns the
       // id and the derived dates), so it waits for the delta instead.
@@ -14992,21 +15092,58 @@ const ACTIONS = {
     if (menu) { menu.hidden = false; fitPickMenu(menu, wrap); }
     el.setAttribute('aria-expanded', 'true');
   },
-  'assign-set': async (el) => {
+  // Ticking a name adds them to the step, ticking them again takes them off.
+  // Two or three people on one stage is the normal case, so this is a list and
+  // not a choice.
+  'assign-toggle': async (el) => {
     const { order, stage, sub } = el.dataset;
+    const on = el.getAttribute('aria-selected') === 'true';
     closePicks();
     try {
+      const body = el.dataset.clear ? { subs: [] } : on ? { remove: sub } : { add: sub };
       const res = await api(
         `/api/orders/${encodeURIComponent(order)}/stages/${encodeURIComponent(stage)}/assign`,
         'POST',
-        { sub: sub || null },
+        body,
       );
       apply(res); render(); if (S.open === order) openDrawer(order, true);
-      toast(sub ? 'Stage assigned' : 'Assignment cleared', 'ok');
+      toast('Stage assignment saved', 'ok');
     } catch (e) {
       toast(e.message, 'err');
       if (S.open) openDrawer(S.open, true);
     }
+  },
+  // Nobody is put on a step by somebody else's click: the request waits for them.
+  'stage-request': async (el) => {
+    const { order, stage, sub } = el.dataset;
+    closePicks();
+    try {
+      const res = await api(
+        `/api/orders/${encodeURIComponent(order)}/stages/${encodeURIComponent(stage)}/request`,
+        'POST',
+        { subs: sub ? [sub] : [] },
+      );
+      apply(res); render(); if (S.open === order) openDrawer(order, true);
+      toast('Request sent - the step moves when they accept', 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+  },
+  'req-accept': (el) => answerWork(el, true),
+  'req-decline': (el) => answerWork(el, false),
+  // The designer chips on the order form, kept in the hidden field the form sends.
+  'designer-toggle': (el) => {
+    const box = el.closest('.field') && el.closest('.field').querySelector('[name="designers_pick"]');
+    if (!box) return;
+    let cur = [];
+    try { cur = JSON.parse(box.value || '[]') || []; } catch { cur = []; }
+    const sub = el.dataset.sub || '';
+    if (!sub) return;
+    const next = cur.includes(sub) ? cur.filter((s) => s !== sub) : [...cur, sub];
+    box.value = JSON.stringify(next);
+    const on = next.includes(sub);
+    el.classList.toggle('on', on);
+    el.setAttribute('aria-pressed', on ? 'true' : 'false');
   },
   'stage-clear': async (el) => {
     const id = el.dataset.id;
