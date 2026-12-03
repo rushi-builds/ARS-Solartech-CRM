@@ -128,35 +128,35 @@ const putSettings = (patch) => fetch(`${BASE}/api/settings`, { method: 'PUT', he
 const salesOrderStatus = async () => (await fetch(`${BASE}/api/orders`, { method: 'POST',
   headers: { ...H, cookie: people.sales.cookie }, body: JSON.stringify({ customer: 'Rule', qty: 1 }) })).status;
 
-await putSettings({ accessDept: { Sales: [] }, accessVersion: 2 });
+await putSettings({ accessDept: { Sales: [] }, accessVersion: 3 });
 ok((await capsOf(people.sales.cookie)).order === false, 'an empty Sales rule takes order entry away');
 ok((await salesOrderStatus()) === 403, 'and the server refuses the write');
 ok((await capsOf(people.design.cookie)).order === false, 'while Design is untouched');
 
-await putSettings({ accessDept: { Sales: [] }, accessPeople: { [people.sales.sub]: ['order'] }, accessVersion: 2 });
+await putSettings({ accessDept: { Sales: [] }, accessPeople: { [people.sales.sub]: ['order'] }, accessVersion: 3 });
 ok((await capsOf(people.sales.cookie)).order === true, 'a personal list still beats the department rule');
 ok((await salesOrderStatus()) === 200, 'and the write is allowed again');
 
-await putSettings({ accessDept: {}, accessPeople: {}, accessVersion: 2 });
+await putSettings({ accessDept: {}, accessPeople: {}, accessVersion: 3 });
 ok((await capsOf(people.sales.cookie)).order === true, 'with no rule, Sales follows its role again');
 
 console.log('\nthe reload does not untick what was ticked');
 const before = (await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: oc } })).json()).settings;
 const untick = { ...before.access, editor: (before.access.editor || []).filter((a) => a !== 'order') };
-await putSettings({ access: untick, accessVersion: 2 });
+await putSettings({ access: untick, accessVersion: 3 });
 const reload1 = (await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: oc } })).json()).settings;
 ok(!(reload1.access.editor || []).includes('order'), 'a reload reads back the unticked matrix, not the default');
-ok(reload1.accessVersion === 2, 'and the stored matrix stays on the current rules', String(reload1.accessVersion));
+ok(reload1.accessVersion === 3, 'and the stored matrix stays on the current rules', String(reload1.accessVersion));
 // A save carrying the current version keeps the untick - that is the reload case
 // above. A save from an *older* tab (no version) is upgraded instead, because its
 // matrix was written before the tick governed order: revoking on that evidence
 // would take order entry away from every Sales editor at once. The trade-off is
 // deliberate and this pins both halves.
-await putSettings({ ...before, access: {...untick, editor: [...untick.editor, 'order']}, accessVersion: 2 });
+await putSettings({ ...before, access: {...untick, editor: [...untick.editor, 'order']}, accessVersion: 3 });
 await putSettings({ ...before, accessVersion: undefined, access: untick });
 const reload2 = (await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: oc } })).json()).settings;
 ok((reload2.access.editor || []).includes('order'), 'an older tab upgrades rather than revokes');
-await putSettings({ access: untick, accessVersion: 2 });
+await putSettings({ access: untick, accessVersion: 3 });
 const reload3 = (await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: oc } })).json()).settings;
 ok(!(reload3.access.editor || []).includes('order'), 'and the next current-version save untickes it again');
 

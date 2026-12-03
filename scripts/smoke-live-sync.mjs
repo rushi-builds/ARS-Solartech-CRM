@@ -189,6 +189,22 @@ try {
   const settings = await call('POST', '/api/auth/setup', { email: 'owner@test.local', password: 'TestPass123!', name: 'Test' });
   if (settings.status === 200) ok('owner account created');
   else bad('owner account created', `HTTP ${settings.status}`);
+  // Activity - and the backup it guards - is the Admin login's screen now, so
+  // the shop's owner is given it from Access control: the flow the product
+  // ships, done the way the screen does it.
+  {
+    const owner = cookie;
+    const ownerSub = (await call('GET', '/api/bootstrap')).json.me.sub;
+    await call('POST', '/api/users', { name: 'Rita Admin', email: 'rita@ars.test', password: 'AdminPass123!', role: 'admin', dept: 'Management', confirm: 'TestPass123!' });
+    cookie = '';
+    await call('POST', '/api/auth/login', { email: 'rita@ars.test', password: 'AdminPass123!' });
+    const ac = cookie;
+    const boot = (await call('GET', '/api/bootstrap')).json;
+    await call('PUT', '/api/settings', { ...boot.settings,
+      accessPeople: { ...(boot.settings.accessPeople || {}),
+        [ownerSub]: [...new Set([...(boot.settings.access.owner || []), 'page_activity', 'page_sessions'])] } });
+    cookie = owner;
+  }
 
   const firstPoll = await call('GET', '/api/revision');
   if (firstPoll.status === 200) ok('/api/revision works on a fresh database', `token=${firstPoll.json.token}`);

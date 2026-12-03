@@ -317,7 +317,11 @@ try {
 
   console.log('\nand the audit log says what the sweep decided');
   {
-    const act = (await api('/api/activity?limit=60', {}, cookie)).json;
+    // The trail is the Admin login's screen: this file already made one, so it
+    // reads the log as that account - the same tab an admin would open.
+    const ac = cookieOf((await post('/api/auth/login',
+      { email: 'rita@arssolartech.com', password: 'Passw0rd!aa' }, '')).setCookie);
+    const act = (await api('/api/activity?limit=60', {}, ac)).json;
     const rows = act?.activity || [];
     ok(rows.some((r) => /event_sweep/.test(String(r.action || ''))),
       'a manual run is recorded in Activity', String(rows.length));

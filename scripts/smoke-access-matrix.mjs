@@ -66,7 +66,7 @@ const oc = cookieOf(setup);
 
 // The first-run owner has no department. That is the account the old gate refused.
 const ob = await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: oc } })).json();
-ok(ob.settings.accessVersion === 2, 'a fresh workspace starts on the current matrix rules', String(ob.settings.accessVersion));
+ok(ob.settings.accessVersion === 3, 'a fresh workspace starts on the current matrix rules', String(ob.settings.accessVersion));
 ok((ob.settings.access.editor || []).includes('order'), 'and Editor starts with New order ticked, which is what was true');
 
 const make = async (name, email, dept) => {
@@ -116,7 +116,7 @@ const full = ob.settings;
 const putSettings = (patch) => fetch(`${BASE}/api/settings`, { method: 'PUT', headers: { ...H, cookie: ac },
   body: JSON.stringify({ ...full, ...patch }) });
 const unticked = { ...full.access, editor: (full.access.editor || []).filter((a) => a !== 'order') };
-const saved = await putSettings({ access: unticked, accessVersion: 2 });
+const saved = await putSettings({ access: unticked, accessVersion: 3 });
 const savedBody = await saved.json();
 ok(saved.status === 200, 'the save is accepted (the Admin login is never blocked by a department label)', String(saved.status) + ' ' + (savedBody.error || ''));
 ok(((await bootOf(oc)).settings.access.editor || []).includes('order') === false, 'and the stored matrix no longer has the tick');
@@ -136,7 +136,7 @@ ok((await bootOf(dc)).capabilities.order === false, 'the Design editor is unaffe
 
 
 console.log('\nticking it back puts the button back');
-await putSettings({ access: { ...full.access, editor: [...full.access.editor, 'order'] }, accessVersion: 2 });
+await putSettings({ access: { ...full.access, editor: [...full.access.editor, 'order'] }, accessVersion: 3 });
 ok((await bootOf(sc)).capabilities.order === true, 'Sales editor can raise orders again');
 ok((await tryOrder(sc)) === 200, 'and the server agrees');
 

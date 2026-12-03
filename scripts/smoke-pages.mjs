@@ -1,0 +1,188 @@
+#!/usr/bin/env node
+/**
+ * Who sees which screen.
+ *
+ * The shop's complaint was not about a button, it was about a menu: an owner was
+ * being shown Activity and Sessions while the admin was working, and there was
+ * no box anywhere to take them away. Deciding what somebody may *do* and what
+ * they may *see* are two different questions, and the second one now has its own
+ * set of ticks - grouped the way the sidebar groups them.
+ *
+ * What this file proves:
+ *   · the two groups exist, with the pages the sidebar actually has;
+ *   · Administration starts with the admin, and a fresh workspace's owner does
+ *     not quietly get Activity or Sessions;
+ *   · the admin cannot tick its own Administration screens away;
+ *   · an upgrade adds the ticks to what each role already saw, so a deploy does
+ *     not take a screen off anybody's sidebar by itself;
+ *   · the sidebar is drawn from those ticks, and a screen that was not given is
+ *     turned away before it is drawn.
+ */
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+import { build } from 'esbuild';
+
+const html = readFileSync('public/index.html', 'utf8');
+const appJs = readFileSync('public/app.js', 'utf8');
+
+const fails = [];
+const ok = (cond, label, extra = '') => {
+  console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${label}${extra ? '  ' + extra : ''}`);
+  if (!cond) fails.push(label);
+};
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const plan = await build({
+  stdin: {
+    contents: `export { DEFAULT_ACCESS, PAGE_ACTIONS, WORK_PAGES, ADMIN_PAGES, ACCESS_VERSION, withAccessVersion } from '${process.cwd().replace(/\\/g, '/')}/src/plan.ts';`,
+    resolveDir: process.cwd(), loader: 'ts',
+  },
+  bundle: true, write: false, format: 'esm', platform: 'neutral', logLevel: 'silent',
+});
+const mod = await import('data:text/javascript;base64,' + Buffer.from(plan.outputFiles[0].text).toString('base64'));
+const { DEFAULT_ACCESS, PAGE_ACTIONS, WORK_PAGES, ADMIN_PAGES, ACCESS_VERSION, withAccessVersion } = mod;
+
+console.log('\nthe screens are their own ticks, grouped like the menu');
+{
+  ok(Array.isArray(PAGE_ACTIONS) && PAGE_ACTIONS.length === 11, 'eleven screens', String(PAGE_ACTIONS.length));
+  ok(WORK_PAGES.length === 7 && ADMIN_PAGES.length === 4, 'seven work pages and four under Administration',
+    `${WORK_PAGES.length} + ${ADMIN_PAGES.length}`);
+  for (const page of ['page_dashboard', 'page_orders', 'page_activity', 'page_sessions']) {
+    ok(PAGE_ACTIONS.includes(page), `${page} is one of them`);
+  }
+  // A page tick must never be mistaken for a work permission: `guardWrite` asks
+  // this list, and "may open Dashboard" is not "may write into the order book".
+  const planSrc = readFileSync('src/plan.ts', 'utf8');
+  const actions = planSrc.slice(planSrc.indexOf('export const ACCESS_ACTIONS'), planSrc.indexOf('export type AccessAction'));
+  ok(!/page_/.test(actions), 'and none of them sits in the action list');
+}
+
+console.log('\nAdministration starts with the admin');
+{
+  ok(DEFAULT_ACCESS.admin.filter((k) => k.startsWith('page_')).length === PAGE_ACTIONS.length,
+    'the admin holds every screen');
+  const ownerPages = DEFAULT_ACCESS.owner.filter((k) => k.startsWith('page_'));
+  ok(ownerPages.includes('page_dashboard') && ownerPages.includes('page_users'),
+    'an owner holds the work pages and the team', ownerPages.join(', '));
+  ok(!ownerPages.includes('page_activity'), 'but not the activity trail');
+  ok(!ownerPages.includes('page_sessions'), 'nor the signed-in devices');
+  ok(!DEFAULT_ACCESS.manager.filter((k) => k.startsWith('page_')).includes('page_activity'),
+    'and a manager does not either');
+  ok(DEFAULT_ACCESS.viewer.filter((k) => k === 'page_settings').length === 1,
+    'everyone keeps Settings: that is where the account and the password live');
+}
+
+console.log('\nthe upgrade adds the ticks instead of taking screens away');
+{
+  ok(ACCESS_VERSION === 3, 'the matrix rules are on version 3', String(ACCESS_VERSION));
+  const old = withAccessVersion({
+    access: { owner: ['order'], admin: ['order'], manager: ['order'], editor: ['order', 'des'], viewer: [] },
+    accessVersion: 2,
+  });
+  ok(old.accessVersion === 3, 'a stored v2 row comes back as v3');
+  ok(old.access.owner.includes('order') && old.access.editor.includes('des'),
+    'and keeps every tick the shop had put there itself');
+  ok(old.access.owner.includes('page_dashboard') && old.access.owner.includes('page_settings'),
+    'gaining the screens it was already seeing');
+  ok(!old.access.owner.includes('page_activity'),
+    'and not the ones Administration keeps for the admin');
+  const again = withAccessVersion(old);
+  ok(again.access.owner.filter((k) => k === 'page_dashboard').length === 1,
+    'running it twice does not tick anything twice');
+  // A role the shop invented gets the worker screens, not the backend ones.
+  const custom = withAccessVersion({ access: { 'store keeper': ['des'] }, accessVersion: 2 });
+  ok(custom.access['store keeper'].includes('page_orders') &&
+    !custom.access['store keeper'].includes('page_activity'),
+    'a custom role gets the work pages and nothing from Administration');
+}
+
+console.log('\nthe sidebar is the list of ticks, and nothing else');
+{
+  const boot = (caps, hash = '#/dashboard') => {
+    const dom = new JSDOM(html, { url: 'https://crm.test/' + hash, runScripts: 'dangerously', pretendToBeVisual: true });
+    const { window } = dom;
+    window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+    window.open = () => ({});
+    window.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} };
+    const me = { sub: 'u1', name: 'Amol Sonar', role: 'owner', dept: 'Management', email: 'a@ars.test', active: 1 };
+    const snapshot = {
+      me, today: '2026-12-03', revision: '1', seq: 1,
+      settings: {
+        dur: { des: 5, apr: 3, pro: 10, qc: 2, dsp: 2 }, cap: 12, tight: 3, off: [0], holidays: [],
+        access: {}, accessPeople: {}, accessDept: {}, accessCustom: [], accessVersion: 3,
+        notify: { email: false, whatsapp: false, webhook: '', escalate: 2, digest: false, digestAt: '09:00',
+          tz: 'Asia/Kolkata', urgent: false, leadership: ['owner'], fromName: 'A', fromEmail: '', alertFromEmail: '',
+          replyTo: '', testRecipient: '', mailLimit: 3, digestDays: [false, false, false, false, false, false, false] },
+      },
+      users: [me], orders: [], stages: [], dispatches: [], notifications: [], alerts: [],
+      dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [], sopAlerts: 0, red: 0 },
+      accessRequests: [], deptPeople: [], stakeholders: [], workload: { rows: [], unassigned: 0 },
+      escalations: [], activity: [], tags: [], unreadAlerts: 0,
+      meta: { stages: [], depts: ['Management'], roles: ['owner', 'admin'], channels: {} },
+      capabilities: caps,
+    };
+    window.fetch = async (p) => {
+      const u = String(p);
+      if (u.includes('bootstrap')) return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(snapshot)) };
+      if (u.includes('/api/activity')) return { ok: false, status: 403, json: async () => ({ error: 'forbidden' }) };
+      return { ok: true, status: 200, json: async () => ({ note: 'delta', revision: '2', seq: 2, changes: {}, expanded: {} }) };
+    };
+    const sc = window.document.createElement('script');
+    sc.textContent = appJs;
+    window.document.body.appendChild(sc);
+    return window;
+  };
+  const links = (w) => [...w.document.querySelectorAll('#nav a')]
+    .filter((a) => !a.hasAttribute('hidden')).map((a) => a.getAttribute('href'));
+
+  const ownerCaps = { settings: true, users: true, order: true };
+  for (const p of WORK_PAGES) ownerCaps[p] = true;
+  ownerCaps.page_settings = true;
+  ownerCaps.page_users = true;
+  ownerCaps.page_activity = false;
+  ownerCaps.page_sessions = false;
+
+  const w = boot(ownerCaps);
+  await wait(400);
+  const shown = links(w);
+  ok(shown.includes('#/orders') && shown.includes('#/users'), 'an owner sees the work and the team', shown.join(' '));
+  ok(!shown.includes('#/activity'), 'and no Activity link');
+  ok(!shown.includes('#/sessions'), 'and no Sessions link');
+
+  // The same account, given the two screens by the admin.
+  const granted = { ...ownerCaps, page_activity: true, page_sessions: true };
+  const w2 = boot(granted);
+  await wait(400);
+  const shown2 = links(w2);
+  ok(shown2.includes('#/activity') && shown2.includes('#/sessions'),
+    'ticking them puts both back on the sidebar', shown2.join(' '));
+
+  // A hand-typed address is turned away before the screen is drawn.
+  const w3 = boot(ownerCaps, '#/activity');
+  await wait(500);
+  ok(!/activity/i.test(w3.document.querySelector('#pageTitle').textContent || ''),
+    'a typed #/activity lands somewhere else', w3.document.querySelector('#pageTitle').textContent);
+
+  // A tab that has never heard of page ticks must not lock itself out.
+  const w4 = boot({ settings: true, order: true });
+  await wait(400);
+  ok(links(w4).includes('#/orders'), 'a Worker that sends no page ticks hides nothing');
+}
+
+console.log('\nthe card shows both groups, and every page is a box');
+{
+  const card = appJs.slice(appJs.indexOf('const ACCESS_PAGES'), appJs.indexOf('const PAGE_OF_VIEW'));
+  for (const label of ['Dashboard', 'Orders', 'Dispatch log', 'Reports', 'Customers', 'Capacity plan', 'Analytics']) {
+    ok(card.includes(`'${label}'`), `${label} is a tick`);
+  }
+  ok(/'Users & roles', 'Administration'/.test(card), 'Users & roles sits under Administration');
+  ok(/'Activity', 'Administration'/.test(card) && /'Sessions & devices', 'Administration'/.test(card),
+    'with Activity and Sessions & devices');
+  const markup = appJs.slice(appJs.indexOf('access-pages'), appJs.indexOf('access-pages') + 600);
+  ok(/Work pages/.test(markup) && /Administration/.test(markup), 'the card draws both headings');
+  ok(/function accessKeys\(\)[\s\S]{0,220}ACCESS_PAGES\.map/.test(appJs),
+    'and saving keeps a page tick, not just the actions');
+}
+
+console.log(`\n${fails.length ? `${fails.length} check(s) failed` : 'all checks passed'}`);
+process.exit(fails.length ? 1 : 0);

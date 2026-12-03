@@ -105,6 +105,19 @@ try {
   })).json?.user;
   await mkUser('Vic Viewer', 'vic@ars.test', 'viewer', 'Management');
 
+  // A backup is the audit trail in a box, and the trail is the Admin login's
+  // screen now. The shop's owner is given it from Access control, by an admin.
+  await mkUser('Rita Admin', 'rita@ars.test', 'admin', 'Management');
+  const ownerSub = (await api('/api/bootstrap', {}, owner)).json.me.sub;
+  const ac = cookieOf((await api('/api/auth/login', { method: 'POST', headers: JSONH,
+    body: JSON.stringify({ email: 'rita@ars.test', password: 'Passw0rd!aa' }) })).setCookie);
+  const bootA = (await api('/api/bootstrap', {}, ac)).json;
+  await api('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify({
+    ...bootA.settings,
+    accessPeople: { ...(bootA.settings.accessPeople || {}),
+      [ownerSub]: [...new Set([...(bootA.settings.access.owner || []), 'page_activity'])] },
+  }) }, ac);
+
   const order = await post('/api/orders', { customer: 'Backup Solar', mt: 4, kwp: 80, rate: 90000, gst: 18,
     conf_date: '2026-11-01', due_date: '2026-12-01', sales_owner: 'Owner' });
   ok(order.status === 200 && !!order.json?.id, 'there is an order to find again later', order.json?.id || '');

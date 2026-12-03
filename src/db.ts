@@ -5,6 +5,8 @@ import {
   withAccessVersion,
   foldDept,
   sameDept,
+  ADMIN_PAGES,
+  PAGE_ACTIONS,
 } from './plan';
 
 /** Presets plus any custom job title an admin typed (e.g. "Store Keeper"). */
@@ -188,13 +190,24 @@ export function can(
   deptAccess?: Record<string, string[]>,
 ): boolean {
   if (!u || !u.active) return false;
-  // The owner is never limited, whatever the matrix says.
-  if (u.role === 'owner') return true;
+  // A screen is not an action. Which pages a person may open is answered by the
+  // matrix for everybody - the owner included, because "the owner runs the shop"
+  // is not the same sentence as "the owner may read the admin's activity trail".
+  const page = String(action).startsWith('page_');
+  if (page) {
+    // The Admin login keeps its own Administration screens whatever the matrix
+    // says: the account that hands out access must not be able to lock itself
+    // out of the tools it hands it out with.
+    if (String(u.role || '') === 'admin' && (ADMIN_PAGES as readonly string[]).includes(String(action))) return true;
+  } else {
+    // The owner is never limited in what it may *do*, whatever the matrix says.
+    if (u.role === 'owner') return true;
+  }
   // Legacy: an account whose department was named "Super Admin" (or ticked
   // dept_admin before roles did this job) still opens the backend Settings, so
   // nobody loses a page they were using. It does NOT open Access control - that
   // is `users`, and `users` is owners, admins and whoever they tick.
-  if (isDeptSuperAdmin(u) && action === 'settings') return true;
+  if (!page && isDeptSuperAdmin(u) && action === 'settings') return true;
   // One person's own list, when an admin has set one, beats their role. This
   // is the whole point of the per-person block in Access control: it decides
   // for that account alone, and the role's list still governs everyone else.
@@ -211,6 +224,9 @@ export function can(
   }
   const map = access || DEFAULT_ACCESS;
   const preset = map[u.role];
+  // A page is answered by the list and by nothing else: the Editor's
+  // department-scoped shortcut below is about work, not about screens.
+  if (page) return Array.isArray(preset) ? preset.includes(String(action)) : false;
   if (preset) {
     // An Editor is scoped to its own department: Sales raises the orders and
     // works the hand-over, every other department works its own stage. Checked
@@ -253,8 +269,13 @@ export function can(
  * Kept as a plain role test (not a matrix entry) because this is a fixed rule,
  * not a permission an admin can hand out.
  */
-export function canSeeActivity(u: User | null): boolean {
-  return !!u && !!u.active && (u.role === 'owner' || u.role === 'admin');
+export function canSeeActivity(
+  u: User | null,
+  access?: AccessMap,
+  people?: PeopleAccess,
+  deptAccess?: Record<string, string[]>,
+): boolean {
+  return can(u, 'page_activity', access, people, deptAccess);
 }
 
 /** Everything this user may do, for the UI to enable/disable controls. */
@@ -268,6 +289,9 @@ export function capabilities(
   const all: string[] = ['order', 'ovr', 'settings', 'users', 'delete', 'approve', 'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp', 'send'];
   const out: Record<string, boolean> = {};
   for (const a of all) out[a] = can(u, a, access, people, deptAccess);
+  // The screens travel with the powers, so the browser never has to work out a
+  // rule for itself: the nav is drawn from these the same way the buttons are.
+  for (const a of PAGE_ACTIONS) out[a] = can(u, a, access, people, deptAccess);
   // Access controls an admin invented behave like the built-in ones: the answer
   // for this account comes from their own list, else their department's, else
   // their role's.
