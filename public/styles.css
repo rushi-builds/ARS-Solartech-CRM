@@ -5088,3 +5088,49 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .modal.pw-modal .pw-wrap input { height: 46px; border-radius: 10px; font-size: 16px; }
 .modal.pw-modal .field > span { font-size: 13.5px; }
 .modal.pw-modal h3 { font-size: 21px; }
+
+/* ── the search above a list of people ────────────────────────────────────
+   Small, above the card, and about one thing: typing a name. It filters the
+   rows in place - no reload, no spinner, no caret jumping - and the count says
+   how much of the list is left, so an empty result never looks like an empty
+   directory. */
+.people-search { display: flex; flex-direction: column; gap: 10px; }
+.search-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  width: min(360px, 100%);
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text-3);
+  transition: border-color .15s, box-shadow .15s;
+}
+.search-bar:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
+.search-ico { display: inline-flex; flex: none; }
+.search-ico svg { width: 15px; height: 15px; }
+.search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.search-input::-webkit-search-cancel-button { -webkit-appearance: none; }
+.search-input::placeholder { color: var(--text-3); }
+.search-count { flex: none; font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.search-count:empty { display: none; }
+.is-hidden { display: none !important; }
+@media (max-width: 900px) {
+  .search-bar { width: 100%; height: 40px; }
+  .search-input { font-size: 16px; }
+}

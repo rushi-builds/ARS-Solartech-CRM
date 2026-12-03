@@ -2075,6 +2075,9 @@ function render() {
   // Walking onto a page starts them from zero; a repaint of the page already on
   // screen carries each card on from where it was.
   countUpNumbers(viewEl, changedView);
+  // The search boxes are painted from their remembered query, so a background
+  // repaint leaves the page exactly as filtered as the person left it.
+  applySearches(viewEl);
 
   if (S.open) openDrawer(S.open, true);
 }
@@ -4642,6 +4645,67 @@ function viewCapacity() {
 }
 
 /* ── users ─────────────────────────────────────────────────── */
+/**
+ * The search above a list of people.
+ *
+ * Filtering happens in the DOM, not in a re-render: the person is typing, and
+ * rebuilding the page would take the caret out from under them - on a phone it
+ * would take the keyboard with it. The query is remembered under `data-search-key`
+ * so a background refresh of the page puts the box back with the same words in
+ * it, already filtered.
+ *
+ * A row is matched on everything it shows plus what people actually type: name,
+ * email, phone, every department, the role and the state.
+ */
+function applySearch(input) {
+  const scope = input.closest('[data-search-scope]');
+  if (!scope) return;
+  const q = String(input.value || '').trim().toLowerCase();
+  const rows = [...scope.querySelectorAll('[data-search]')];
+  let shown = 0;
+  for (const el of rows) {
+    const hit = !q || String(el.dataset.search || '').toLowerCase().includes(q);
+    el.classList.toggle('is-hidden', !hit);
+    if (hit) shown += 1;
+  }
+  // A block whose people have all been filtered out goes away with them,
+  // rather than standing there as a heading over nothing.
+  for (const group of scope.querySelectorAll('[data-search-group]')) {
+    const any = [...group.querySelectorAll('[data-search]')].some((el) => !el.classList.contains('is-hidden'));
+    group.classList.toggle('is-hidden', !any);
+  }
+  const empty = scope.querySelector('[data-search-empty]');
+  if (empty) empty.classList.toggle('is-hidden', !q || shown > 0);
+  const count = scope.querySelector('[data-search-count]');
+  if (count) count.textContent = q ? `${shown} of ${rows.length}` : '';
+  if (input.dataset.searchKey) S[input.dataset.searchKey] = input.value;
+}
+
+/** Paint every search box on a freshly drawn page from its remembered query. */
+function applySearches(root = document) {
+  for (const input of root.querySelectorAll('[data-search-input]')) {
+    if (input.value) applySearch(input);
+  }
+}
+
+/**
+ * One search box, drawn the same on every page that has a list of people in it.
+ *
+ * Small and above the card: a list of thirty names does not need a toolbar, it
+ * needs somewhere to type a name.
+ */
+function searchBarHtml(opts = {}) {
+  const key = String(opts.key || '');
+  const value = key ? String(S[key] || '') : '';
+  return `<label class="search-bar">
+    <span class="search-ico" aria-hidden="true">${icon('search')}</span>
+    <input class="search-input" type="search" data-search-input${key ? ` data-search-key="${esc(key)}"` : ''}
+           value="${esc(value)}" placeholder="${esc(opts.placeholder || 'Search people')}"
+           aria-label="${esc(opts.label || 'Search people')}" autocomplete="off" spellcheck="false" />
+    <span class="search-count" data-search-count></span>
+  </label>`;
+}
+
 function viewUsers() {
   // Owners first, then A to Z - a directory is read by name, not by creation.
   const users = peopleSorted(S.d.users);
@@ -4798,6 +4862,12 @@ function viewUsers() {
     ${decided.length ? `<div class="req-list decided">${decided.map((r) => reqRow(r, false)).join('')}</div>` : ''}
   </div>
 
+  <div class="people-search" data-search-scope>
+    ${searchBarHtml({
+      key: 'userSearch',
+      placeholder: 'Search people - name, email, phone, department, role…',
+      label: 'Search the directory',
+    })}
   <div class="card flush">
     <div class="card-head">
       <div class="lead">
@@ -4820,7 +4890,15 @@ function viewUsers() {
         <tbody>
           ${users.map((u) => {
             const selfFixed = u.sub === S.d.me.sub && (u.role === 'admin' || u.role === 'owner');
-            return `<tr>
+            // Everything the row shows, plus the words people actually type:
+            // the email without its domain, and every department, not only the
+            // first one.
+            const hay = [
+              u.name, u.email, String(u.email || '').split('@')[0], u.phone,
+              u.role, roleLabel(u.role), u.active ? 'enabled active' : 'disabled inactive',
+              u.mail_off ? 'mail off' : '', ...deptListOf(u),
+            ].filter(Boolean).join(' ').toLowerCase();
+            return `<tr data-search="${esc(hay)}">
               <td>
                 <div class="who">
                   ${avatarFor(u, 'team-ava')}
@@ -4862,6 +4940,9 @@ function viewUsers() {
               </td>
             </tr>`;
           }).join('')}
+          <tr data-search-empty class="is-hidden">
+            <td colspan="5"><div class="empty">No one in the directory matches that.</div></td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -4872,6 +4953,7 @@ function viewUsers() {
         and only an Owner or an Admin can change it.
       </p>
     </div>
+  </div>
   </div>`;
 }
 
@@ -7642,7 +7724,10 @@ function teamSummaryCard(roster) {
     .filter((p) => p && !p.account)
     .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
 
+  const hay = (name, role, depts, extra = '') => [name, role, extra, ...(depts || [])]
+    .filter(Boolean).join(' ').toLowerCase();
   const tile = (u) => `<button type="button" class="person-tile${u.active ? '' : ' is-off'}"
+      data-search="${esc(hay(u.name, roleLabel(u.role), deptListOf(u), u.email || ''))}"
       data-act="view-person" data-sub="${esc(u.sub)}"
       aria-label="View the profile of ${esc(u.name || u.email || 'this person')}">
       <span class="person-tile-ava">${avatarFor(u, 'avatar')}</span>
@@ -7654,6 +7739,7 @@ function teamSummaryCard(roster) {
     </button>`;
 
   const contactTile = (p) => `<button type="button" class="person-tile is-contact"
+      data-search="${esc(hay(p.name, 'contact', deptListOf(p), p.email || ''))}"
       data-act="view-contact" data-id="${esc(p.id || '')}"
       aria-label="View ${esc(p.name || 'this contact')}">
       <span class="person-tile-ava">${avatarOf(p.sub, p.name, p.email, 'avatar')}</span>
@@ -7691,6 +7777,12 @@ function teamSummaryCard(roster) {
   const empty = depts.filter((d) => !(buckets.get(key(d)) || {}).tiles?.length);
 
   return `
+      <div class="people-search" data-search-scope>
+        ${searchBarHtml({
+          key: 'teamSearch',
+          placeholder: 'Search the team - name, department, role…',
+          label: 'Search the team',
+        })}
       <div class="card">
         <div class="card-head">
           <div class="lead">
@@ -7707,7 +7799,7 @@ function teamSummaryCard(roster) {
         </div>
         <div class="team-groups">
           ${groups.map((g) => `
-            <section class="team-group">
+            <section class="team-group" data-search-group>
               <div class="team-group-head">
                 <span class="team-group-name">${esc(g.dept)}</span>
                 <span class="team-group-n">${g.tiles.length}</span>
@@ -7716,10 +7808,12 @@ function teamSummaryCard(roster) {
             </section>`).join('') || '<p class="sub-line" style="padding:4px 18px 10px">Nobody yet - add the first account in Users &amp; roles.</p>'}
         </div>
         ${empty.length ? `<p class="team-empty">No one yet: ${empty.map((d) => esc(d)).join(' · ')}</p>` : ''}
+        <p class="team-empty is-hidden" data-search-empty>Nobody matches that search.</p>
         <p class="sub-line" style="margin:12px 18px 16px">
           Open anyone to see their details. Roles, departments and passwords are set in
           <a href="#/users">Users &amp; roles</a>.
         </p>
+      </div>
       </div>`;
 }
 
@@ -16574,6 +16668,13 @@ document.addEventListener('input', (ev) => {
     S.customers.q = ev.target.value;
     render();
   }
+});
+
+// A search box above a list of people filters on the keystroke. No re-render:
+// the box keeps focus and the caret stays where it was typed.
+document.addEventListener('input', (ev) => {
+  const box = ev.target.closest && ev.target.closest('[data-search-input]');
+  if (box) applySearch(box);
 });
 
 let auditTimer = 0;
