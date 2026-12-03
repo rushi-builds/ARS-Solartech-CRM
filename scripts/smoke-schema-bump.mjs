@@ -34,7 +34,7 @@ const fingerprint = createHash('sha256').update(shape).digest('hex').slice(0, 16
 
 /* The recorded pair. When the schema changes on purpose: raise SCHEMA_VERSION,
  * then paste the new fingerprint the failure printed. */
-const RECORDED = { version: 23, fingerprint: '3753d923aa291528' };
+const RECORDED = { version: 24, fingerprint: '57006fca6f78f95d' };
 
 console.log('\nthe schema shape and its version move together');
 ok(Number(SCHEMA_VERSION) === RECORDED.version,

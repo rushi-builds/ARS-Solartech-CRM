@@ -118,6 +118,7 @@ export const ALTERS: string[] = [
   `ALTER TABLE users ADD COLUMN mail_off_note TEXT`,
   `ALTER TABLE users ADD COLUMN mail_off_at TEXT`,
   `ALTER TABLE users ADD COLUMN mail_mode TEXT`,
+  `ALTER TABLE users ADD COLUMN depts TEXT`,
   // A face, as a small data URL (never more than ~45 KB of image), and the
   // moment it last changed - which is the cache key the browser gets. The
   // picture itself is deliberately not in the snapshot: a workspace with 40
@@ -563,7 +564,12 @@ const REVISION_TABLES = [
 // 23: `users.mail_mode` - how often this person wants mail: 'all' (every mail
 // as it happens, the default) or 'digest' (one morning briefing, no instant
 // copies). `mail_off` stays the switch that silences them completely.
-export const SCHEMA_VERSION = 23;
+//
+// 24: `users.depts` - every department a person works in, as JSON, primary
+// first. `dept` stays the primary, so the profile card and every older row keep
+// meaning what they meant; this is the rest of the list. A shop this size has
+// people who cover two floors.
+export const SCHEMA_VERSION = 24;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

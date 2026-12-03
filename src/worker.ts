@@ -86,6 +86,9 @@ import {
 import {
   can,
   capabilities,
+  cleanDeptList,
+  departmentsOf,
+  sharesDept,
   canSeeActivity,
   createAccessRequest,
   finishNotification,
@@ -1024,10 +1027,14 @@ const str = (v: unknown, max = 500): string | null => {
 function deptChoicesFor(users: User[]): string[] {
   const out: string[] = [...DEPTS];
   for (const u of users) {
-    const d = foldDept(u.dept);
-    if (d && !out.some((x) => x.toLowerCase() === d.toLowerCase())) out.push(d);
+    // Every floor they stand on, so a department typed by hand becomes a real
+    // choice for the next person instead of a one-off spelling.
+    for (const d of departmentsOf(u)) {
+      if (d && !out.some((x) => x.toLowerCase() === d.toLowerCase())) out.push(d);
+    }
   }
-  return out;
+  // Admin and Super Admin are authorities, not departments: never offered.
+  return out.filter((d) => !/^(super[\s_-]*admin|admin)$/i.test(d));
 }
 
 /**
@@ -1098,6 +1105,13 @@ const date = (v: unknown): string | null => {
 export type RosterPerson = {
   id: string;
   dept: string;
+  /**
+   * Every department they work in, primary first. `dept` is the first of these;
+   * the list is here so the pipeline labels and the team lists can put one
+   * person under each of their floors instead of picking one and losing the
+   * other.
+   */
+  depts?: string[];
   name: string | null;
   email: string | null;
   phone: string | null;
@@ -1111,7 +1125,11 @@ async function deptRoster(db: D1Database): Promise<RosterPerson[]> {
   const out: RosterPerson[] = [];
   for (const u of users) {
     if (!u.dept || !u.active) continue;
-    out.push({ id: 'acct-' + u.sub, dept: u.dept, name: u.name, email: u.email, phone: u.phone || null, sub: u.sub, account: true });
+    const list = departmentsOf(u);
+    out.push({
+      id: 'acct-' + u.sub, dept: u.dept, depts: list,
+      name: u.name, email: u.email, phone: u.phone || null, sub: u.sub, account: true,
+    });
   }
   for (const p of people) {
     out.push({ id: p.id, dept: p.dept, name: p.name, email: p.email, phone: p.phone, sub: p.sub, account: false });
@@ -1125,10 +1143,14 @@ function headsFrom(roster: RosterPerson[]): Record<string, string> {
   const seen: Record<string, number> = {};
   for (const p of roster) {
     if (!p.name) continue;
-    const n = seen[p.dept] || 0;
-    seen[p.dept] = n + 1;
-    if (n >= 2) continue;
-    out[p.dept] = out[p.dept] ? out[p.dept] + ' · ' + p.name : p.name;
+    const floors = p.depts && p.depts.length ? p.depts : [p.dept];
+    for (const floor of floors) {
+      if (!floor) continue;
+      const n = seen[floor] || 0;
+      if (n >= 2) continue;
+      seen[floor] = n + 1;
+      out[floor] = out[floor] ? out[floor] + ' · ' + p.name : p.name;
+    }
   }
   return out;
 }
@@ -1678,7 +1700,7 @@ app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
   if (sub) {
     target = await getUser(c.env.DB, sub);
     if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
-    if (!full && !sameDept(target.dept, me.dept)) {
+    if (!full && !sharesDept(target, me)) {
       return c.json({ error: 'wrong_dept', message: 'You can only assign people from your own department' }, 400);
     }
     name = target.name || target.email;
@@ -2532,7 +2554,12 @@ app.post('/api/users', async (c) => {
     return c.json({ error: 'email_taken', message: `${email} already has an account` }, 409);
   }
   const role: Role = roleValue(body.role) || 'viewer';
-  const dept = deptName(body.dept);
+  // The departments this person works in. `depts` wins when it is sent; `dept`
+  // on its own is the old one-department form and still works, because the
+  // directory's inline dropdown posts exactly that.
+  const wantedDepts = cleanDeptList(body.depts !== undefined ? body.depts : body.dept);
+  const dept = wantedDepts.length ? wantedDepts[0] : deptName(body.dept);
+  const depts = wantedDepts.length ? wantedDepts : (dept ? [dept] : []);
   const phone = str(body.phone, 30);
   const name = str(body.name, 80) || email.split('@')[0];
   const deptAdmin = !!body.dept_admin;
@@ -2556,6 +2583,7 @@ app.post('/api/users', async (c) => {
     email,
     name,
     dept,
+    depts,
     phone,
     role,
     deptAdmin,
@@ -2610,7 +2638,14 @@ app.patch('/api/users/:sub', async (c) => {
     return c.json({ error: 'protected_account', message: 'Only that account can change its own password' }, 403);
   }
   const role = body.role === undefined ? undefined : (roleValue(body.role) ?? undefined);
-  const dept = body.dept === undefined ? undefined : deptName(body.dept);
+  // Either key may arrive: `depts` is the list, `dept` is the primary alone.
+  const askedDepts = body.depts === undefined ? undefined : cleanDeptList(body.depts);
+  const dept = askedDepts === undefined
+    ? (body.dept === undefined ? undefined : deptName(body.dept))
+    : (askedDepts.length ? askedDepts[0] : null);
+  const deptsPatch = askedDepts === undefined
+    ? (body.dept === undefined ? undefined : (deptName(body.dept) ? [deptName(body.dept) as string] : []))
+    : askedDepts;
   const active = body.active === undefined ? undefined : body.active ? 1 : 0;
   const phone = body.phone === undefined ? undefined : str(body.phone, 30);
   const deptAdmin = body.dept_admin === undefined ? undefined : body.dept_admin ? 1 : 0;
@@ -2700,7 +2735,7 @@ app.patch('/api/users/:sub', async (c) => {
     if (problem) return c.json({ error: 'weak_password', message: problem }, 400);
   }
 
-  await updateUser(c.env.DB, sub, { role, dept, active, phone, deptAdmin, name, email, jobTitle, instagram, linkedin, teams, customLabel, customUrl });
+  await updateUser(c.env.DB, sub, { role, dept, depts: deptsPatch, active, phone, deptAdmin, name, email, jobTitle, instagram, linkedin, teams, customLabel, customUrl });
   if (newPassword) {
     await setPassword(c.env.DB, sub, await hashPassword(newPassword));
     // A password reset must actually lock the old holder out. Keep the caller's
@@ -3756,7 +3791,7 @@ async function sendWelcome(
     name: String(user.name || user.email),
     email: user.email,
     role: user.role,
-    dept: String(user.dept || ''),
+    dept: departmentsOf(user).join(' · '),
     origin: opts.origin,
     password: withPassword ? typed : null,
     code: code || null,
@@ -4618,7 +4653,7 @@ function salesRecipients(order: any, users: User[], excludeSub?: string | null):
       ))
     : [];
   if (named.length) return named.slice(0, SALES_MAX_RECIPIENTS);
-  const sales = active.filter((u) => not(u) && foldDept(String(u.dept || '')) === foldDept('Sales'));
+  const sales = active.filter((u) => not(u) && departmentsOf(u).some((d) => sameDept(d, 'Sales')));
   const heads = sales.filter((u) => u.dept_admin || ['owner', 'admin', 'manager'].includes(String(u.role)));
   return (heads.length ? heads : sales).slice(0, SALES_MAX_RECIPIENTS);
 }
@@ -4664,7 +4699,7 @@ app.post('/api/mail/broadcast', async (c) => {
   const users = await listUsers(c.env.DB);
   const muted = new Set((settings.notify.mailMute || []).map(String));
   const targets = users.filter((u) => u.active && u.email && !muted.has(String(u.sub)) &&
-    (!dept || foldDept(String(u.dept || '')) === foldDept(dept)));
+    (!dept || departmentsOf(u).some((d) => sameDept(d, dept))));
   if (!targets.length) {
     return c.json({ error: 'nobody', message: dept ? `Nobody in ${dept} has an address that takes mail.` : 'Nobody has an address that takes mail.' }, 400);
   }
@@ -5390,7 +5425,7 @@ app.post('/api/ai/chat', async (c) => {
   const snap = await snapshot(c);
   const context = {
     today: snap.today,
-    signedInAs: { name: me.name, role: me.role, dept: me.dept },
+    signedInAs: { name: me.name, role: me.role, dept: me.dept, depts: departmentsOf(me) },
     kpis: quick ? {} : snap.dashboard.kpis,
     orders: quick ? [] : snap.orders.slice(0, 80).map((o) => ({
       id: o.id,
@@ -5631,7 +5666,7 @@ app.post('/api/ai/act', async (c) => {
         if (sub) {
           const target = await getUser(c.env.DB, sub);
           if (!target || !target.active) throw new Error('Pick an active account');
-          if (!full && !sameDept(target.dept, me.dept)) throw new Error('You can only assign people from your own department');
+          if (!full && !sharesDept(target, me)) throw new Error('You can only assign people from your own department');
           name = target.name || target.email;
         }
         await assignStage(c.env.DB, id, stage, sub, name);
@@ -5987,7 +6022,7 @@ async function handoffAlert(db: D1Database, orderId: string, by: User) {
   const people = await listUsers(db);
   const targets = here?.assigned_sub
     ? people.filter((p) => p.sub === here.assigned_sub)
-    : people.filter((p) => p.active && sameDept(next.dept, departmentOf(p)));
+    : people.filter((p) => p.active && departmentsOf(p).some((d) => sameDept(next.dept, d)));
   const who = by.name || by.email || 'a team member';
   for (const t of targets) {
     if (t.sub === by.sub) continue;
@@ -6026,7 +6061,7 @@ async function withReviewRights(db: D1Database, rows: any[], u: User, caps: Reco
       // the same thing by another name, so they stay verifiable rather than
       // being stranded by a rename.
       can_review: AWAITING_VERIFY.has(String(r.status || ''))
-        && (!!caps.approve || (!!dept && sameDept(dept, departmentOf(u)))),
+        && (!!caps.approve || (!!dept && departmentsOf(u).some((d) => sameDept(dept, d)))),
     });
   }
   return out;
@@ -6325,7 +6360,7 @@ app.post('/api/attachments/:id/review', async (c) => {
   const note = str(body.note, 300);
 
   const nextDept = row.order_id ? await nextDeptForOrder(c.env.DB, row.order_id) : null;
-  const inDept = !!nextDept && departmentOf(u) === nextDept;
+  const inDept = !!nextDept && departmentsOf(u).some((d) => sameDept(d, nextDept));
   if (!caps.approve && !inDept) {
     return c.json(
       {
