@@ -58,11 +58,27 @@ const git = (args) => {
     return '';
   }
 };
+/* The build number on the sidebar, and why it is not simply a commit count.
+ *
+ * `git rev-list --count HEAD` is the honest number - it goes up by one for every
+ * commit ever made. It is also a lie on a clone without history: CI checks out
+ * one commit, so the count is 1 and every deploy after the first still read
+ * "v2.1". That is the v2. number that stopped moving. The count is used when the
+ * history is really there, and the day the commit was written is used when it is
+ * not, so the figure only ever climbs and never depends on how deep the clone is.
+ */
+const shallow = git(['rev-parse', '--is-shallow-repository']) === 'true';
+const commits = Number(git(['rev-list', '--count', 'HEAD']) || '0');
+const committed = Number(git(['log', '-1', '--format=%ct']) || '0') * 1000;
+const EPOCH = Date.UTC(2026, 0, 1);
+const dayNumber = committed ? Math.floor((committed - EPOCH) / 86400000) : 0;
+const buildNo = !shallow && commits > 1 ? commits : Math.max(dayNumber, 1);
+
 const version = {
   app: hashes['app.js'],
   css: hashes['styles.css'],
   sha: git(['rev-parse', '--short=8', 'HEAD']) || 'unknown',
-  build: git(['rev-list', '--count', 'HEAD']) || '0',
+  build: String(buildNo),
   branch: git(['rev-parse', '--abbrev-ref', 'HEAD']) || 'unknown',
   subject: git(['log', '-1', '--format=%s']) || '',
   dirty: git(['status', '--porcelain']) ? true : false,
@@ -82,7 +98,11 @@ for (const [name, hash] of Object.entries(hashes)) {
 stamped = stamped.replace('<body>', `<body data-build="${version.sha}">`);
 // Keep the sidebar's build line in sync with this commit, so the version shown
 // there changes with every deploy instead of staying at a stale v1.2.
-stamped = stamped.replace('v2.2 · 322683c0', `v2.${version.build} · ${version.sha}`);
+stamped = stamped.replace(/v2\.[\w.-]+ · [a-f0-9]{4,}/, `v2.${version.build} · ${version.sha}`);
+if (!stamped.includes(`v2.${version.build} · ${version.sha}`)) {
+  // A placeholder that drifted must not leave a build that misnames itself.
+  throw new Error('index.html has no v2. placeholder to stamp with the build number');
+}
 await writeFile('dist/public/index.html', stamped);
 await writeFile('dist/public/version.json', JSON.stringify(version, null, 2) + '\n');
 

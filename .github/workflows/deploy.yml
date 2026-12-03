@@ -25,7 +25,12 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
+      # Full history, because the sidebar's build number is the commit count.
+      # A depth-1 checkout reports "1" for every deploy, which is how a version
+      # label ends up frozen at v2.1 for a week.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
