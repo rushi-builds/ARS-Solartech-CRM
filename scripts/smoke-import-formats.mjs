@@ -311,7 +311,10 @@ console.log('\nan OC is read for what it says, and the rest is asked for');
   const guess = window.suggestOrder(grid, 'Order Confirmation_OC_26-27_221_2026-11-17.pdf');
   ok(guess.customer === 'Bramhashakti Solar EPC & Power Solutions', 'the buyer block becomes the customer', guess.customer);
   ok(guess.po_date === '2026-11-17', 'the OC date is read as the PO date', guess.po_date);
-  ok(guess.due_date === '2026-11-30', 'and dispatch as the due date', guess.due_date);
+  // Delivery / Dispatch is the confirmation date the plan runs from, and the
+  // customer's due date is never read out of the file - the office types it.
+  ok(guess.conf_date === '2026-11-30', 'and dispatch as the confirmation date', guess.conf_date);
+  ok(guess.due_date === null, 'the customer due date is left for us to type', String(guess.due_date));
   ok(guess.kwp === 500, 'kWp is taken only because the document says kWp', String(guess.kwp));
   ok(guess.project === '', 'a line item that is only words does not become the project', guess.project);
 
@@ -341,9 +344,10 @@ console.log('\nan OC is added up from its line items, not guessed');
   ok(doc.order.kwp === 44.8, 'and their quantities add up to 44.8 kWp', String(doc.order.kwp));
   ok(doc.order.project === 'Solar Modules Mounting', 'the item name becomes the project', doc.order.project);
   ok(doc.order.customer === 'Bramhashakti Solar EPC & Power Solutions', 'the buyer block is the customer');
-  ok(doc.order.po_date === '2026-11-17' && doc.order.due_date === '2026-11-30', 'both dates come from the document');
+  ok(doc.order.po_date === '2026-11-17' && doc.order.conf_date === '2026-11-30',
+    'the OC date and the dispatch date both come from the document');
   ok(doc.order.mt === null, 'MT stays empty, because this OC has no material weight');
-  ok(window.askWhich([doc.order]).join(',') === 'conf_date,priority,sales_owner,plan,remarks',
+  ok(window.askWhich([doc.order]).join(',') === 'capacity,due_date,priority,sales_owner,plan,remarks',
     'only the parameters the OC never named are asked for', window.askWhich([doc.order]).join(','));
 
   const kg = window.extractDocumentOrder([
@@ -355,7 +359,7 @@ console.log('\nan OC is added up from its line items, not guessed');
   ], 'JRP ENTERPRISES.pdf');
   ok(kg.order.mt === 3.4, 'a materials OC in Kg becomes 3.4 MT', String(kg.order.mt));
   ok(kg.order.kwp === null, 'and has no kWp, because a weight is not a capacity');
-  ok(window.askWhich([kg.order]).join(',') === 'po_date,conf_date,priority,sales_owner,plan,remarks',
+  ok(window.askWhich([kg.order]).join(',') === 'po_date,due_date,priority,sales_owner,plan,remarks',
     'the parameters the weight-only OC never named are asked for', window.askWhich([kg.order]).join(','));
 
   const mms = window.extractDocumentOrder([
@@ -403,7 +407,7 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   ok(/500 kWp/.test(done.innerHTML), 'and the kWp it states');
   ok(/line item/.test(done.innerHTML), 'the line items it added up are mentioned', (done.innerHTML.match(/\d+ line items?[^.]*/) || [''])[0]);
   const asks = [...window.document.querySelectorAll('[name^="ask_"]')].map((a) => a.name).sort();
-  ok(asks.join(',') === 'ask_conf_date,ask_o_des,ask_o_prd,ask_o_pro,ask_priority,ask_remarks,ask_sales_owner',
+  ok(asks.join(',') === 'ask_due_date,ask_kwp,ask_mt,ask_o_des,ask_o_prd,ask_o_pro,ask_priority,ask_remarks,ask_sales_owner',
     'only the parameters the OC never named are asked for', asks.join(','));
   const panel = window.document.querySelector('#ordImpScan');
   ok(!!panel && panel.hidden, 'and the scan panel has gone, leaving the rows');
@@ -474,7 +478,7 @@ console.log('\na table with a size is imported without being asked anything');
   const done = window.document.querySelector('#ordImpDone');
   ok(/2 orders ready/.test(done.innerHTML), 'the table is read as usual');
   const asks = [...window.document.querySelectorAll('[name^="ask_"]')].map((a) => a.name).sort();
-  ok(asks.join(',') === 'ask_conf_date,ask_due_date,ask_o_des,ask_o_prd,ask_o_pro,ask_remarks,ask_sales_owner',
+  ok(asks.join(',') === 'ask_conf_date,ask_due_date,ask_kwp,ask_mt,ask_o_des,ask_o_prd,ask_o_pro,ask_remarks,ask_sales_owner',
     'the columns the sheet never named are asked for, and the ones it did are not', asks.join(','));
 
   const posted = [];
@@ -487,6 +491,49 @@ console.log('\na table with a size is imported without being asked anything');
   const body = JSON.parse(posted.find((p) => p.url.includes('/api/import')).body);
   ok(body.rows.length === 2, 'both rows are imported', String(body.rows.length));
   ok(body.rows.every((r) => r.mt === null), 'with MT empty, because the sheet has no MT and none was invented');
+}
+
+console.log('\nthe value on the file is the value of the order, and owners are suggested');
+{
+  // The OC prints its taxable amount. That is the order's value - the plant
+  // must not be told "not priced" about a file that named the money.
+  const grid = [
+    ['Order Confirmation | OC /26-27/231 | 2026-11-19'],
+    ['Name and Address of Buyer', '', 'Supplier'],
+    ['Bramhashakti Solar EPC', '', 'EVSTRUCT'],
+    ['& Power Solutions', '', 'LIMITED'],
+    ['OC Date', '19/11/2026'],
+    ['Delivery / Dispatch', '02/12/2026'],
+    ['# Description', 'HSN/SAC', 'Quantity'],
+    ['1 Solar Modules Mounting', '730890', '12.5 MT'],
+    ['Taxable Amount', '\u20b95,62,000.00'],
+  ];
+  const doc = window.extractDocumentOrder(grid, 'OC_26-27_231.pdf');
+  ok(doc.order.mt === 12.5, 'the weight is read', String(doc.order.mt));
+  ok(doc.order.taxable === 562000, 'the taxable amount is read', String(doc.order.taxable));
+  ok(doc.order.rate === 44960, 'and turned into a rate per MT', String(doc.order.rate));
+  ok(doc.order.conf_date === '2026-12-02', 'the dispatch date is the confirmation date', doc.order.conf_date);
+  ok(doc.order.due_date === null, 'and the customer due date is still ours to type', String(doc.order.due_date));
+
+  // Who the owner box offers: Sales first, then management, and an account
+  // that was created before the rename still counts as Sales.
+  const names = window.eval(`(function () {
+    S.d = S.d || {};
+    S.d.users = [
+      { sub: 'a', name: 'Suraj Chaudhari', dept: 'Sales' },
+      { sub: 'b', name: 'Amol Sonar', dept: 'Management' },
+      { sub: 'c', name: 'Ravi Patil', dept: 'Sales and Cordination' },
+      { sub: 'd', name: 'Left Already', dept: 'Sales', active: 0 },
+    ];
+    S.d.deptPeople = [{ sub: 'c', name: 'Ravi Patil', dept: 'Sales and Cordination' }];
+    return orderOwnerNames().join(',');
+  })()`);
+  ok(names === 'Ravi Patil,Suraj Chaudhari,Amol Sonar', 'Sales first, management after, no duplicates', names);
+  const fieldHtml = window.eval(`salesOwnerField('smokeOwners', 'Suraj Chaudhari')`);
+  ok(/list="smokeOwners"/.test(fieldHtml) && /<datalist id="smokeOwners">/.test(fieldHtml),
+    'the box carries a suggestion list');
+  ok(/value="Suraj Chaudhari"/.test(fieldHtml) && /<option value="Amol Sonar">/.test(fieldHtml),
+    'with the stored name in it and management on the list');
 }
 
 console.log('\na table that is really missing something asks only for that');
@@ -507,7 +554,7 @@ console.log('\na table that is really missing something asks only for that');
   // it only wears that colour once the eleven points have finished.
   await toReview();
   const names = [...window.document.querySelectorAll('[name^="ask_"]')].map((i) => i.name).sort();
-  ok(names.join(',') === 'ask_conf_date,ask_due_date,ask_o_des,ask_o_prd,ask_o_pro,ask_po_date,ask_project,ask_remarks,ask_sales_owner,ask_structure_type',
+  ok(names.join(',') === 'ask_conf_date,ask_due_date,ask_kwp,ask_mt,ask_o_des,ask_o_prd,ask_o_pro,ask_po_date,ask_project,ask_remarks,ask_sales_owner,ask_structure_type',
     'every parameter the thin sheet left out is asked for, once', names.join(','));
   ok(/Missing parameters/.test(window.document.querySelector('#ordImpDone').innerHTML), 'and the panel says so');
 
