@@ -1740,6 +1740,37 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   .h-title { font-size: 22px; }
   .hero { padding: 20px; border-radius: 18px; }
 }
+/* ── the phone, where a finger is the pointer ───────────────────
+ * Three things a laptop never tells you:
+ *
+ * 1. iOS Safari zooms the whole page when the field it focuses is smaller than
+ *    16px, and it does not zoom back out. A 12.5px password field turned the
+ *    login screen into a 1.3x page that stayed zoomed - so fields are 16px
+ *    here, which is the only number that stops the jump.
+ * 2. A 34px icon button and an 8px-padded one are fine under a mouse and a miss
+ *    under a thumb. The same controls, with room around them.
+ * 3. A dialog that hangs off the top of the screen is a dialog a thumb cannot
+ *    reach the buttons of. It sits at the bottom of the screen instead, like a
+ *    sheet, and the screen's safe areas (a notch, a home bar) are respected.
+ */
+@media (max-width: 900px) {
+  input, select, textarea { font-size: 16px; }
+  textarea { min-height: 84px; }
+  input[type="checkbox"], input[type="radio"] { width: 18px; height: 18px; }
+  .btn { min-height: 40px; padding: 9px 15px; font-size: 13px; }
+  .btn.small { min-height: 36px; }
+  .icon-btn { width: 40px; height: 40px; }
+  .nav a { min-height: 40px; }
+  .modal-backdrop { padding: 12px; align-items: end; }
+  .modal { width: 100%; padding: 18px 16px; border-radius: 18px; max-height: 92vh; }
+}
+@supports (padding: env(safe-area-inset-bottom)) {
+  @media (max-width: 900px) {
+    .ai-widget { bottom: calc(12px + env(safe-area-inset-bottom)); }
+    .toasts { bottom: calc(70px + env(safe-area-inset-bottom)); }
+    .view { padding-bottom: calc(70px + env(safe-area-inset-bottom)); }
+  }
+}
 @media (max-width: 640px) {
   .sidebar { gap: 7px; padding-right: 8px; padding-left: 8px; }
   .brand { padding-right: 1px; }
