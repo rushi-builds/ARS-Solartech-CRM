@@ -85,7 +85,8 @@ CREATE TABLE IF NOT EXISTS orders (
   created_by     TEXT,
   updated_at     TEXT NOT NULL,
   updated_by     TEXT,
-  qc_note        TEXT                              -- one note for the whole inspection
+  qc_note        TEXT,                             -- one note for the whole inspection
+  design_ready   TEXT                              -- yes | no: did the order arrive with its design made
 );
 
 CREATE TABLE IF NOT EXISTS order_stages (
@@ -93,14 +94,34 @@ CREATE TABLE IF NOT EXISTS order_stages (
   stage        TEXT NOT NULL,                    -- des apr mat ps pf qc dsp
   actual_date  TEXT,
   planned_date TEXT,
-  assigned_sub TEXT,                             -- who inside the department owns it
+  assigned_sub TEXT,                             -- first person on the step (mirror of assigned_list[0])
   assigned_name TEXT,
+  assigned_list TEXT,                            -- JSON array of {sub, name}: the whole team on the step
   done_sub     TEXT,
   done_name    TEXT,
   updated_by   TEXT,
   updated_at   TEXT,
   PRIMARY KEY (order_id, stage)
 );
+
+CREATE TABLE IF NOT EXISTS stage_requests (
+  id           TEXT PRIMARY KEY,
+  order_id     TEXT NOT NULL,
+  stage        TEXT NOT NULL,
+  kind         TEXT NOT NULL DEFAULT 'assign',   -- assign | transfer
+  from_sub     TEXT,
+  from_name    TEXT,
+  to_sub       TEXT NOT NULL,
+  to_name      TEXT,
+  status       TEXT NOT NULL DEFAULT 'pending',  -- pending | accepted | declined | cancelled
+  created_at   TEXT NOT NULL,
+  created_by   TEXT,
+  decided_at   TEXT,
+  decided_by   TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_stage_req_to ON stage_requests(to_sub, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_stage_req_order ON stage_requests(order_id, stage, status);
 
 CREATE TABLE IF NOT EXISTS dept_people (
   id          TEXT PRIMARY KEY,

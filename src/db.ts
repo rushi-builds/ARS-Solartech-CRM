@@ -546,11 +546,11 @@ export async function createUser(
       `INSERT INTO users (sub, email, name, dept, depts, phone, role, active, dept_admin, pass_hash, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
     )
-    .bind(u.sub, u.email, u.name, u.dept, u.depts && u.depts.length ? JSON.stringify(u.depts) : null,
+    .bind(u.sub, u.email, u.name, u.dept, u.depts && u.depts.length > 1 ? JSON.stringify(u.depts) : null,
       u.phone || null, u.role, deptAdmin, u.passHash, at, at)
     .run();
   return { sub: u.sub, email: u.email, name: u.name, dept: u.dept,
-    depts: u.depts && u.depts.length ? JSON.stringify(u.depts) : null,
+    depts: u.depts && u.depts.length > 1 ? JSON.stringify(u.depts) : null,
     phone: u.phone || null, role: u.role, active: 1, dept_admin: deptAdmin };
 }
 
@@ -753,9 +753,11 @@ export async function updateUser(
   const dept = patch.dept === undefined ? u.dept : patch.dept;
   // The list and the primary move together: whoever writes one writes both, so
   // the card can never say one department while the work comes from another.
+  // One department is `dept` alone - the column only carries the extra floors,
+  // so the common person costs nothing in the snapshot.
   const depts = patch.depts === undefined
     ? (u.depts ?? null)
-    : (patch.depts && patch.depts.length ? JSON.stringify(patch.depts) : null);
+    : (patch.depts && patch.depts.length > 1 ? JSON.stringify(patch.depts) : null);
   const role = patch.role === undefined ? u.role : patch.role;
   const active = patch.active === undefined ? u.active : patch.active;
   const phone = patch.phone === undefined ? (u.phone ?? null) : patch.phone;
@@ -1012,13 +1014,55 @@ export type StageRow = {
   planned_date?: string | null;
   assigned_sub?: string | null;
   assigned_name?: string | null;
+  assigned_list?: string | null;
   done_sub?: string | null;
   done_name?: string | null;
 };
 
+/**
+ * Who inside a department owns a step.
+ *
+ * A stage is worked by two or three people at this plant, not by one: the
+ * single `assigned_sub` column made the second name replace the first, so a
+ * team of three looked like one person and everyone else kept asking who else
+ * was on it. The list is stored as JSON in `assigned_list`, and the two old
+ * columns keep holding the first name so nothing that already reads them (the
+ * permission check, the older screens, the activity line) has to change.
+ */
+export type StageAssignee = { sub: string; name: string | null };
+export type StageAsg = { sub: string | null; name: string | null; all: StageAssignee[] };
+
+/** The people on a stage, however that row happens to be written. */
+export function readAssignees(r: {
+  assigned_list?: string | null;
+  assigned_sub?: string | null;
+  assigned_name?: string | null;
+} | null | undefined): StageAssignee[] {
+  if (!r) return [];
+  if (r.assigned_list) {
+    try {
+      const arr = JSON.parse(String(r.assigned_list));
+      if (Array.isArray(arr)) {
+        const out: StageAssignee[] = [];
+        for (const p of arr) {
+          const sub = p && typeof p.sub === 'string' ? p.sub.trim() : '';
+          if (!sub || out.some((x) => x.sub === sub)) continue;
+          out.push({ sub, name: p.name ? String(p.name) : null });
+        }
+        if (out.length) return out;
+      }
+    } catch {
+      // A damaged list is not fatal: the single column below is still the truth
+      // for every stage that has one, and for the rest the stage is unassigned.
+    }
+  }
+  if (r.assigned_sub) return [{ sub: r.assigned_sub, name: r.assigned_name || null }];
+  return [];
+}
+
 export async function listStageRows(db: D1Database): Promise<StageRow[]> {
   const { results } = await db
-    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, done_sub, done_name FROM order_stages')
+    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name FROM order_stages')
     .all<StageRow>();
   // Same defence as listOrderRows: a legacy stage date is ignored, not fatal.
   return (results || []).map((r) => {
@@ -1045,7 +1089,7 @@ export async function listStagesForOrders(db: D1Database, ids: string[]): Promis
   if (!wanted.length) return [];
   const { results } = await db
     .prepare(
-      `SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, done_sub, done_name
+      `SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name
          FROM order_stages WHERE order_id IN (${inList(wanted)})`,
     )
     .bind(...wanted)
@@ -1111,7 +1155,7 @@ export async function listDispatchRows(db: D1Database): Promise<DispatchRow[]> {
 
 export type EnrichedOrder = OrderRow & {
   a: Actuals;
-  asg: Record<string, { sub: string | null; name: string | null }>;
+  asg: Record<string, StageAsg>;
   verif: Record<string, { name: string | null; at: string | null; sub?: string | null }>;
   live: ReturnType<typeof liveStatus>;
 };
@@ -1125,12 +1169,13 @@ export function enrich(
   today?: string,
 ): EnrichedOrder[] {
   const actuals: Record<string, Actuals> = {};
-  const asg: Record<string, Record<string, { sub: string | null; name: string | null }>> = {};
+  const asg: Record<string, Record<string, StageAsg>> = {};
   const verif: Record<string, Record<string, { name: string | null; at: string | null; sub?: string | null }>> = {};
   for (const r of stageRows) {
-    if (r.assigned_sub || r.assigned_name) {
+    const onStage = readAssignees(r);
+    if (onStage.length) {
       asg[r.order_id] = asg[r.order_id] || {};
-      asg[r.order_id][r.stage] = { sub: r.assigned_sub || null, name: r.assigned_name || null };
+      asg[r.order_id][r.stage] = { sub: onStage[0].sub, name: onStage[0].name, all: onStage };
     }
     if (!r.actual_date) continue;
     if (!actuals[r.order_id]) actuals[r.order_id] = {};
@@ -1182,7 +1227,7 @@ export async function saveOrder(db: D1Database, id: string, body: Record<string,
     if (k === 'po_date' || k === 'conf_date' || k === 'due_date') return validDate(String(v));
     return String(v);
   };
-  const cols = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'rate', 'gst', 'po_date', 'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks', 'ref', 'status'];
+  const cols = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'rate', 'gst', 'po_date', 'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks', 'ref', 'status', 'design_ready'];
   if (isNew) {
     const vals = cols.map((c) => (f(c) === undefined ? null : f(c)));
     await db
@@ -1228,23 +1273,140 @@ export async function setStage(
     .run();
 }
 
-/** Who inside the department works this stage of this order. */
+/**
+ * Who inside the department works this stage of this order - the whole list.
+ *
+ * The first name is mirrored into `assigned_sub`/`assigned_name` so every reader
+ * that predates the list (permissions, the activity line, an older tab still
+ * open on somebody's screen) keeps working exactly as it did.
+ */
 export async function assignStage(
   db: D1Database,
   orderId: string,
   stage: StageKey,
-  sub: string | null,
-  name: string | null,
+  people: StageAssignee[],
+  by?: string | null,
 ) {
+  const list: StageAssignee[] = [];
+  for (const p of people || []) {
+    if (!p || !p.sub || list.some((x) => x.sub === p.sub)) continue;
+    list.push({ sub: p.sub, name: p.name || null });
+  }
+  const first = list[0] || null;
   await db
     .prepare(
-      `INSERT INTO order_stages (order_id, stage, assigned_sub, assigned_name, updated_at)
-       VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO order_stages (order_id, stage, assigned_sub, assigned_name, assigned_list, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(order_id, stage) DO UPDATE SET assigned_sub = excluded.assigned_sub,
-         assigned_name = excluded.assigned_name, updated_at = excluded.updated_at`,
+         assigned_name = excluded.assigned_name, assigned_list = excluded.assigned_list,
+         updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
     )
-    .bind(orderId, stage, sub, name, nowISO())
+    .bind(
+      orderId,
+      stage,
+      first ? first.sub : null,
+      first ? first.name : null,
+      list.length ? JSON.stringify(list) : null,
+      by || null,
+      nowISO(),
+    )
     .run();
+}
+
+// ------------------------------------------------------- work requests
+
+/** Assignment asks somebody to take a step on; a transfer moves a step that is
+ * already somebody's. Named once, so the route and the row cannot drift. */
+export type StageRequestKind = 'assign' | 'transfer';
+
+export type StageRequestRow = {
+  id: string;
+  order_id: string;
+  stage: string;
+  kind: 'assign' | 'transfer';
+  from_sub: string | null;
+  from_name: string | null;
+  to_sub: string;
+  to_name: string | null;
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled';
+  created_at: string;
+  created_by: string | null;
+  decided_at: string | null;
+  decided_by: string | null;
+};
+
+/**
+ * "This work is yours if you take it."
+ *
+ * Assigning straight onto somebody was the only way before, and it made a name
+ * appear on a step the person had not seen. A request travels to them instead,
+ * and the step only becomes theirs when they accept it. Returns the ids it made
+ * and the people it skipped because a request was already waiting for them.
+ */
+export async function createStageRequests(
+  db: D1Database,
+  orderId: string,
+  stage: StageKey,
+  kind: 'assign' | 'transfer',
+  from: StageAssignee[],
+  targets: StageAssignee[],
+  by: { sub: string; name?: string | null },
+): Promise<{ created: string[]; skipped: string[] }> {
+  const created: string[] = [];
+  const skipped: string[] = [];
+  const lead = from[0] || null;
+  for (const t of targets || []) {
+    if (!t || !t.sub) continue;
+    const waiting = await db
+      .prepare("SELECT id FROM stage_requests WHERE order_id = ? AND stage = ? AND to_sub = ? AND status = 'pending'")
+      .bind(orderId, stage, t.sub)
+      .first<{ id: string }>();
+    if (waiting) {
+      skipped.push(t.sub);
+      continue;
+    }
+    const id = crypto.randomUUID();
+    await db
+      .prepare(
+        `INSERT INTO stage_requests (id, order_id, stage, kind, from_sub, from_name, to_sub, to_name, status, created_at, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+      )
+      .bind(id, orderId, stage, kind, lead ? lead.sub : null, lead ? lead.name : null, t.sub, t.name || null, nowISO(), by.sub)
+      .run();
+    created.push(id);
+  }
+  return { created, skipped };
+}
+
+export async function getStageRequest(db: D1Database, id: string): Promise<StageRequestRow | null> {
+  return (await db.prepare('SELECT * FROM stage_requests WHERE id = ?').bind(id).first<StageRequestRow>()) || null;
+}
+
+/** Pending requests, newest first. Scoped by sub when only one person's matter. */
+export async function listStageRequests(db: D1Database, sub?: string | null, limit = 100): Promise<StageRequestRow[]> {
+  const n = Math.max(1, Math.min(500, Number(limit) || 100));
+  const q = sub
+    ? db.prepare("SELECT * FROM stage_requests WHERE status = 'pending' AND to_sub = ? ORDER BY created_at DESC LIMIT ?").bind(sub, n)
+    : db.prepare("SELECT * FROM stage_requests WHERE status = 'pending' ORDER BY created_at DESC LIMIT ?").bind(n);
+  const { results } = await q.all<StageRequestRow>();
+  return results || [];
+}
+
+export async function decideStageRequest(
+  db: D1Database,
+  id: string,
+  status: 'accepted' | 'declined',
+  by: string,
+) {
+  await db
+    .prepare('UPDATE stage_requests SET status = ?, decided_at = ?, decided_by = ? WHERE id = ? AND status = \'pending\'')
+    .bind(status, nowISO(), by, id)
+    .run();
+}
+
+/** Everything hanging off an order goes with it, requests included. */
+export async function clearStageRequests(db: D1Database, orderId: string) {
+  await db.prepare('DELETE FROM stage_requests WHERE order_id = ?').bind(orderId).run();
 }
 
 /** Final sign-off: only after every department has finished. */
@@ -1268,6 +1430,7 @@ export async function setOrderApproval(
 export async function deleteOrder(db: D1Database, id: string) {
   await db.batch([
     db.prepare('DELETE FROM order_stages WHERE order_id = ?').bind(id),
+    db.prepare('DELETE FROM stage_requests WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM dispatches WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM notifications WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM order_notes WHERE order_id = ?').bind(id),

@@ -165,9 +165,10 @@ try {
     const c = await mk('Nova Industries');
     const ids = [a.json?.id, b.json?.id, c.json?.id].filter(Boolean);
     ok(ids.length === 3, 'three orders were created', ids.join(','));
-    // The handover is the step every order sits on first; giving it to the
-    // salesman is what produces a "your turn" fact as well.
-    await post(`/api/orders/${ids[0]}/stages/sal/assign`, { sub: sales.sub });
+    // Sales handover is already done when the order is created, so the step
+    // somebody can actually be given is the one after it: Design. That is what
+    // produces a "your turn" fact as well as the new-order mail.
+    await post(`/api/orders/${ids[0]}/stages/des/assign`, { sub: design.sub });
 
     delivered = [];
     const run = (await post('/api/mail/events/run', {})).json;
@@ -179,9 +180,11 @@ try {
     ok(/Alerts/.test(salesMails[0]?.from || ''), 'a new-order mail goes out as the alerts sender', salesMails[0]?.from);
     ok(run.sales === 1, 'and the sweep counted one', String(run.sales));
 
-    const turn = toSales.filter((m) => /Your turn|is yours/i.test(m.subject + m.text));
+    const turn = delivered.filter((m) => m.to === 'ravi@arssolartech.com' && /Your turn|is yours/i.test(m.subject + m.text));
     ok(turn.length === 1, 'the one person whose turn it is hears once', String(turn.length));
-    ok(/10 days left/.test(turn[0]?.text || ''), 'and the mail says how long is left', (turn[0]?.text || '').slice(0, 120));
+    // Design is planned five working days after the confirmation date, which is
+    // day 10 here, so the designer is being told 15 days, not 10.
+    ok(/15 days left/.test(turn[0]?.text || ''), 'and the mail says how long is left', (turn[0]?.text || '').slice(0, 120));
   }
 
   console.log('\nthe same fact is never mailed twice');

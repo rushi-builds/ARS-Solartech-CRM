@@ -235,7 +235,10 @@ try {
     const u = await addUser(name, email);
     const order = await post('/api/orders', { customer: `${name} Solar`, mt: 2, conf_date: day(7), due_date: day(35) });
     const id = order.json?.id;
-    if (u?.sub && id) await post(`/api/orders/${id}/stages/sal/assign`, { sub: u.sub });
+    // Sales handover is done on arrival, so the task somebody can be given is
+    // the step after it. Anything open and theirs will do; the digest only needs
+    // one task that is genuinely on this person.
+    if (u?.sub && id) await post(`/api/orders/${id}/stages/des/assign`, { sub: u.sub });
     return { user: u, id };
   };
 

@@ -111,8 +111,11 @@ console.log('\nAdmin is a role, never a department');
 const adminish = await make({ name: 'Not Admin', email: 'notadmin@ars.test', password: 'EditorPass123!',
   role: 'editor', depts: ['Admin', 'Super Admin', 'Sales'] });
 ok(adminish.status === 200, 'the request is not an error', String(adminish.status));
-ok(JSON.stringify(parseList(adminish.body.user.depts)) === JSON.stringify(['Sales']),
-  'both authorities are dropped and the real floor is kept', String(adminish.body.user.depts));
+// One real floor is `dept` alone once the authorities are stripped, so the list
+// column stays empty - and "Admin" is nowhere in either place.
+ok(adminish.body.user.dept === 'Sales' && !adminish.body.user.depts,
+  'both authorities are dropped and the real floor is kept',
+  `${adminish.body.user.dept} / ${adminish.body.user.depts}`);
 const onlyAdmin = await make({ name: 'Only Adminish', email: 'onlyadmin@ars.test', password: 'EditorPass123!',
   role: 'editor', depts: ['Admin', 'Super Admin'] });
 ok(onlyAdmin.status === 200 && !onlyAdmin.body.user.dept,
@@ -129,8 +132,9 @@ const oneOnly = await patch(two.body.user.sub, { dept: 'Dispatch' });
 const afterOne = await oneOnly.json();
 ok(oneOnly.status === 200, 'patching `dept` alone is allowed', String(oneOnly.status));
 ok(afterOne.user.dept === 'Dispatch', 'the new primary is set', String(afterOne.user.dept));
-ok(JSON.stringify(parseList(afterOne.user.depts)) === JSON.stringify(['Dispatch']),
-  'and the list follows it, so no stale floor is left behind', String(afterOne.user.depts));
+// The column only carries the *extra* floors: a person with one department is
+// `dept` alone, which is what keeps the snapshot light.
+ok(!afterOne.user.depts, 'and no stale floor is left behind in the list', String(afterOne.user.depts));
 const back = await patch(two.body.user.sub, { dept: 'Sales', depts: ['Sales', 'Dispatch'] });
 const afterBack = await back.json();
 ok(JSON.stringify(parseList(afterBack.user.depts)) === JSON.stringify(['Sales', 'Dispatch']),

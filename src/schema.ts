@@ -87,6 +87,20 @@ export const DDL: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_sessions_sub ON sessions(sub)`,
   `CREATE INDEX IF NOT EXISTS idx_access_status ON access_requests(status, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_access_sub ON access_requests(sub)`,
+  // "This step is yours if you take it." One row per person asked, so a stage
+  // worked by two or three people can be offered to all of them at once, and
+  // the step only changes hands when somebody says yes.
+  `CREATE TABLE IF NOT EXISTS stage_requests (
+    id TEXT PRIMARY KEY, order_id TEXT NOT NULL, stage TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'assign',            -- assign | transfer
+    from_sub TEXT, from_name TEXT,                  -- transfer: who is handing it on
+    to_sub TEXT NOT NULL, to_name TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',         -- pending | accepted | declined | cancelled
+    created_at TEXT NOT NULL, created_by TEXT,
+    decided_at TEXT, decided_by TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_stage_req_to ON stage_requests(to_sub, status, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_stage_req_order ON stage_requests(order_id, stage, status)`,
 ];
 
 // Columns added after the first release. SQLite has no ADD COLUMN IF NOT EXISTS,
@@ -103,6 +117,14 @@ export const ALTERS: string[] = [
   `ALTER TABLE users ADD COLUMN phone TEXT`,
   `ALTER TABLE order_stages ADD COLUMN assigned_sub TEXT`,
   `ALTER TABLE order_stages ADD COLUMN assigned_name TEXT`,
+  // The whole team on a step, as JSON. A plant this size puts two or three
+  // people on a stage, and one column per person would have meant a new
+  // allocation every time somebody joined a step.
+  `ALTER TABLE order_stages ADD COLUMN assigned_list TEXT`,
+  // Did the order arrive with its design already made? Sales knows at intake and
+  // nobody else does, so the answer is stored with the order rather than guessed
+  // from the first stage being ticked.
+  `ALTER TABLE orders ADD COLUMN design_ready TEXT`,
   `ALTER TABLE order_stages ADD COLUMN done_sub TEXT`,
   `ALTER TABLE order_stages ADD COLUMN done_name TEXT`,
   `ALTER TABLE orders ADD COLUMN approval TEXT NOT NULL DEFAULT 'pending'`,
@@ -565,11 +587,15 @@ const REVISION_TABLES = [
 // as it happens, the default) or 'digest' (one morning briefing, no instant
 // copies). `mail_off` stays the switch that silences them completely.
 //
-// 24: `users.depts` - every department a person works in, as JSON, primary
+// 24: the stage team. `stage_requests` carries "this step is yours if you take
+// it", `order_stages.assigned_list` the whole team on a step, and
+// `orders.design_ready` the answer Sales gives at intake.
+//
+// 25: `users.depts` - every department a person works in, as JSON, primary
 // first. `dept` stays the primary, so the profile card and every older row keep
 // meaning what they meant; this is the rest of the list. A shop this size has
 // people who cover two floors.
-export const SCHEMA_VERSION = 24;
+export const SCHEMA_VERSION = 25;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

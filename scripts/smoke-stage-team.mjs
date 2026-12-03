@@ -1,0 +1,162 @@
+/**
+ * The team on a stage, the designers picked at intake, and the offer of work.
+ *
+ * Three things this guards, all of them things a real plant does every day:
+ *
+ *   · two or three people share a step, and the row says so
+ *   · the designers are chosen when the order is taken, not later by asking
+ *   · somebody who is not on the step asks for it instead of writing their own
+ *     name onto it, and the offer waits until it is answered
+ *
+ * It is drawn from the same functions the drawer and the form call, so a
+ * regression in the markup fails here before it reaches a phone on the shop
+ * floor.
+ */
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+
+const source = readFileSync('public/app.js', 'utf8');
+const worker = readFileSync('src/worker.ts', 'utf8');
+const schema = readFileSync('src/schema.ts', 'utf8');
+
+const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+  url: 'https://crm.test/',
+  runScripts: 'dangerously',
+});
+const { window } = dom;
+window.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: 'unauthorized' }) });
+const script = window.document.createElement('script');
+script.textContent = source;
+window.document.body.appendChild(script);
+
+const result = window.eval(`(() => {
+  const original = cap;
+  cap = () => true;
+  S.d = {
+    me: { sub: 'om', role: 'editor', dept: 'Design' },
+    today: '2026-12-03',
+    deptPeople: [
+      { dept: 'Design', sub: 'om', name: 'Om Tale' },
+      { dept: 'Design', sub: 'pratham', name: 'Pratham Tauta' },
+      { dept: 'Purchase', sub: 'vp', name: 'Vishal Patil' },
+    ],
+    meta: { stages: [{ key: 'des', no: 1, label: 'Design done' }] },
+    stageRequests: [],
+  };
+  const stage = { key: 'des', no: 1, actual: 'Design done', label: 'Design & BOM', dept: 'Design' };
+
+  // One person on the step, and the drawer opened by somebody who is not them.
+  const order = {
+    id: 'ARS-2627-009',
+    a: {},
+    asg: { des: { sub: 'om', name: 'Om Tale', all: [{ sub: 'om', name: 'Om Tale' }] } },
+    verif: {},
+    live: { stageNo: 1, rag: 'GREEN' },
+  };
+  const mine = stagePickHtml(order, stage, S.d.deptPeople.filter((p) => p.dept === 'Design' && p.sub), order.asg.des);
+
+  // Same step, now with a second name on it.
+  order.asg.des.all.push({ sub: 'pratham', name: 'Pratham Tauta' });
+  const shared = stagePickHtml(order, stage, S.d.deptPeople.filter((p) => p.dept === 'Design' && p.sub), order.asg.des);
+
+  // An offer of work waiting on an answer.
+  S.d.stageRequests = [{ id: 'r1', order_id: 'ARS-2627-009', stage: 'des', to_sub: 'pratham', to_name: 'Pratham Tauta', kind: 'transfer', status: 'pending' }];
+  const waiting = stagePickHtml(order, stage, S.d.deptPeople.filter((p) => p.dept === 'Design' && p.sub), order.asg.des);
+  S.d.stageRequests = [];
+
+  // Somebody from another department, on a step that is not theirs.
+  S.d.me = { sub: 'vp', role: 'editor', dept: 'Purchase' };
+  const foreign = stagePickHtml(
+    { ...order, asg: {} },
+    stage,
+    S.d.deptPeople.filter((p) => p.dept === 'Design' && p.sub),
+    {},
+  );
+
+  // The intake chips, inside a real form so the hidden field is the one the
+  // submit would send.
+  const formHtml = designersField({ asg: { des: { all: [{ sub: 'pratham', name: 'Pratham Tauta' }] } } });
+  const holder = document.createElement('div');
+  holder.innerHTML = '<form>' + formHtml + '</form>';
+  document.body.appendChild(holder);
+  const realForm = holder.querySelector('form');
+  const chip = realForm.querySelector('[data-act="designer-toggle"][data-sub="om"]');
+  const before = pickedDesigners(realForm);
+  // The handler itself, not a synthetic click: jsdom's event dispatch here wakes
+  // the page's own timers and the test then never exits.
+  ACTIONS['designer-toggle'](chip);
+  const after = pickedDesigners(realForm);
+
+  cap = original;
+  return { mine, shared, waiting, foreign, form: formHtml, before, after, chipOn: chip.classList.contains('on') };
+})()`);
+
+const problems = [];
+const parse = (html) => {
+  const el = window.document.createElement('div');
+  el.innerHTML = html;
+  return el;
+};
+
+/* ── two or three people on one step ─────────────────────────── */
+const mine = parse(result.mine);
+const mineBtn = mine.querySelector('.pick-btn');
+if (!/Om Tale/.test(mineBtn?.textContent || '')) problems.push('a single name is not shown on the picker');
+if (/\+\d/.test(mineBtn?.textContent || '')) problems.push('a single name claims there are more people');
+const mineOpts = Array.from(mine.querySelectorAll('.pick-opt'));
+if (mineOpts.length !== 3) problems.push('menu should offer clear + 2 designers, got ' + mineOpts.length);
+const shared = parse(result.shared);
+const sharedBtn = shared.querySelector('.pick-btn');
+if (!/Om Tale \+1/.test(sharedBtn?.textContent || '')) problems.push('two names are not counted ("' + (sharedBtn?.textContent || '').trim() + '")');
+else if (!/Om Tale, Pratham Tauta/.test(sharedBtn.getAttribute('title') || '')) problems.push('the picker does not name both people');
+const on = Array.from(shared.querySelectorAll('.pick-opt')).filter((o) => o.getAttribute('aria-selected') === 'true');
+if (on.length !== 2) problems.push('both people on the step are not shown as on it (' + on.length + ')');
+const clear = Array.from(shared.querySelectorAll('.pick-opt')).find((o) => o.dataset.clear === '1');
+if (!clear) problems.push('there is no way to clear the step');
+if (!/assign-toggle/.test(shared.innerHTML)) problems.push('the picker does not tick names');
+
+/* ── an offer waiting on an answer ───────────────────────────── */
+const waiting = parse(result.waiting);
+if (!/waiting: Pratham/.test(waiting.textContent || '')) problems.push('a pending request is not shown on the step');
+if (!/Pratham Tauta/.test(waiting.querySelector('.pick-waiting')?.getAttribute('title') || '')) problems.push('the waiting line does not name who was asked');
+
+/* ── asking instead of assigning ─────────────────────────────── */
+const foreign = parse(result.foreign);
+if (!/stage-request/.test(foreign.innerHTML)) problems.push('somebody outside the step cannot ask for it');
+if (/assign-toggle/.test(foreign.innerHTML)) problems.push('somebody outside the step can still put a name on it');
+if (!/stage-request/.test(foreign.innerHTML)) problems.push('there is no request action at all');
+
+/* ── the designers picked at intake ──────────────────────────── */
+const form = parse(result.form);
+const chips = Array.from(form.querySelectorAll('.chip-pick'));
+if (chips.length !== 2) problems.push('the form should list the 2 designers, got ' + chips.length);
+const hidden = form.querySelector('[name="designers_pick"]');
+if (!hidden) problems.push('the form has no field to carry the picked designers');
+else {
+  let v = [];
+  try { v = JSON.parse(hidden.value || '[]'); } catch { v = []; }
+  if (JSON.stringify(v) !== JSON.stringify(['pratham'])) problems.push('the form does not start with the saved designers (' + hidden.value + ')');
+}
+if (!chips.some((c) => c.classList.contains('on'))) problems.push('the saved designer is not ticked');
+if (!/design_ready/.test(source)) problems.push('the form no longer asks whether the design is ready');
+// Ticking a chip has to reach the field the form sends, or the choice is lost.
+if (JSON.stringify(result.before) !== JSON.stringify(['pratham'])) problems.push('the form starts with the wrong designers (' + JSON.stringify(result.before) + ')');
+if (JSON.stringify(result.after) !== JSON.stringify(['pratham', 'om'])) problems.push('ticking a designer does not reach the form (' + JSON.stringify(result.after) + ')');
+if (!result.chipOn) problems.push('the ticked chip does not look ticked');
+
+/* ── the server side of the same promise ─────────────────────── */
+if (!/app\.post\('\/api\/stage-requests\/:id\/accept'/.test(worker)) problems.push('there is no accept route');
+if (!/app\.post\('\/api\/stage-requests\/:id\/decline'/.test(worker)) problems.push('there is no decline route');
+if (!/stages\/:stage\/request'/.test(worker)) problems.push('there is no route to ask for work');
+if (!/openSalesHandover/.test(worker)) problems.push('sales handover is not marked done on create');
+if (!/seedStageTeam/.test(worker)) problems.push('the intake designers are not put on the Design step');
+if (!/assigned_list/.test(schema)) problems.push('the schema has no place for the team on a step');
+if (!/stage_requests/.test(schema)) problems.push('the schema has no place for work requests');
+
+if (problems.length) {
+  console.error('FAIL - stage team smoke test:');
+  problems.forEach((p) => console.error('  • ' + p));
+  process.exit(1);
+}
+dom.window.close();
+console.log('ok - a step carries a team, intake carries designers, and work is offered not imposed');
