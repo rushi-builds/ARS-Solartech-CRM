@@ -8586,8 +8586,11 @@ function addUserModal() {
       apply(res);
       closeModal();
       render();
-      toast(`${res.user?.name || data.email} added as ${roleLabel(role)}`
-        + (res.held ? ' - welcome mail held, send it from Users when the team is complete' : ''), 'ok');
+      // Two short lines beat one long sentence inside a card: who, and what
+      // happened to their mail.
+      toast(`${res.user?.name || data.email} \u00b7 ${roleLabel(role)}`
+        + (res.held ? ' - welcome mail held, send it from Users' : ''), 'ok',
+        res.held ? 'Added, mail held' : 'User added');
     },
   });
 }
