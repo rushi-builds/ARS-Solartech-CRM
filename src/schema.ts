@@ -117,6 +117,7 @@ export const ALTERS: string[] = [
   `ALTER TABLE users ADD COLUMN mail_off INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE users ADD COLUMN mail_off_note TEXT`,
   `ALTER TABLE users ADD COLUMN mail_off_at TEXT`,
+  `ALTER TABLE users ADD COLUMN mail_mode TEXT`,
   // A face, as a small data URL (never more than ~45 KB of image), and the
   // moment it last changed - which is the cache key the browser gets. The
   // picture itself is deliberately not in the snapshot: a workspace with 40
@@ -559,7 +560,10 @@ const REVISION_TABLES = [
 // "schema is fine" from row 21, never ran the ALTER, and every order save died
 // on `no column named ref` - a fresh import said "0 orders added, 1 skipped".
 // Bump this number in the same commit as any new DDL or ALTER, always.
-export const SCHEMA_VERSION = 22;
+// 23: `users.mail_mode` - how often this person wants mail: 'all' (every mail
+// as it happens, the default) or 'digest' (one morning briefing, no instant
+// copies). `mail_off` stays the switch that silences them completely.
+export const SCHEMA_VERSION = 23;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

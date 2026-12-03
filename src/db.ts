@@ -49,6 +49,11 @@ export type User = {
   mail_off?: number;
   mail_off_note?: string | null;
   mail_off_at?: string | null;
+  /**
+   * How often this person wants mail: null/'all' means every mail as it
+   * happens, 'digest' means one morning briefing and nothing instant.
+   */
+  mail_mode?: string | null;
   /** 'light' or 'dark' - the palette this person chose. Null means light. */
   theme?: string | null;
   /** When the photo last changed. Null means there is no photo. */
@@ -79,7 +84,7 @@ export type User = {
 // `created_at`, `first_login_at` and `last_login_at` travel with the row so the
 // profile card has its dates without a second request; they are three short
 // strings per person, not three photographs.
-const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, photo_at, theme, job_title, instagram, linkedin, teams, custom_label, custom_url, created_at, first_login_at, last_login_at, welcome_pending';
+const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, mail_mode, photo_at, theme, job_title, instagram, linkedin, teams, custom_label, custom_url, created_at, first_login_at, last_login_at, welcome_pending';
 
 // Department -> what they are allowed to touch.
 const DEPT_ACTIONS: Record<string, string[]> = {

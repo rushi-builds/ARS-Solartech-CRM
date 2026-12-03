@@ -606,10 +606,21 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
    right, and room underneath for the reason they gave. It sits inside the
    account card rather than in Settings because it belongs to the account. */
 .me-mail {
-  display: flex; align-items: flex-start; gap: 14px;
+  display: grid; gap: 0;
   margin: 14px 18px 0; padding: 12px 14px;
   border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2, transparent);
 }
+/* Two rows in one shell: the switch, then how often. The frequency is a real
+   choice - all mails as they happen, or one each morning - so it is a dropdown
+   with both answers in it rather than a second switch nobody can read. */
+.me-mail-row { display: flex; align-items: flex-start; gap: 14px; }
+.me-mail-mode { align-items: center; padding-top: 12px; margin-top: 12px; border-top: 1px dashed var(--line); }
+.me-mail-mode.is-off { opacity: .55; }
+.me-mail-pick select { min-width: 168px; }
+.me-mail.is-off .me-mail-pick select { opacity: .5; }
+/* The account card leads the Settings page, so it needs the gap the tab strip
+   used to leave for it. */
+.me-wrap { margin-bottom: 14px; }
 .me-mail-txt { display: grid; gap: 3px; flex: 1; min-width: 0; }
 .me-mail-txt b { font-size: 13.5px; }
 .me-mail-txt small { color: var(--muted); font-size: 12px; line-height: 1.45; }

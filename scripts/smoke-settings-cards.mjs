@@ -26,7 +26,8 @@ const ok = (cond, label, extra = '') => {
 };
 
 const bootstrap = {
-  me: { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Super Admin', email: 'owner@ars.test', active: 1 },
+  // These drawers are the mail server's, which is the Admin login's panel now.
+  me: { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Super Admin', email: 'owner@ars.test', active: 1, accessControl: true },
   today: '2026-11-25', revision: '1', seq: 1,
   settings: {
     dur: { des: 5, apr: 3, pro: 10, qc: 2, dsp: 2 }, cap: 12, tight: 3, off: [0], holidays: [],

@@ -203,7 +203,7 @@ function snapshot(me) {
   };
 }
 
-const OWNER = { sub: 'u1', name: 'Rushikesh', role: 'owner', dept: 'Super Admin', email: 'r@ars.test', active: 1 };
+const OWNER = { sub: 'u1', name: 'Rushikesh', role: 'owner', dept: 'Super Admin', email: 'r@ars.test', active: 1, accessControl: true };
 
 function boot(hash, opts = {}) {
   const dom = new JSDOM(html, { url: 'https://x.test/' + hash, runScripts: 'dangerously', pretendToBeVisual: true });
