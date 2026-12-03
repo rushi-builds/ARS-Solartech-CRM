@@ -1225,10 +1225,10 @@ function canEditAccess(u) {
   const st = (S.d && S.d.settings) || {};
   const mine = (st.accessPeople || {})[me.sub];
   if (Array.isArray(mine)) return mine.includes('users');
-  const dept = foldDeptUi(me.dept);
-  if (!dept) return false;
-  for (const [k, list] of Object.entries(st.accessDept || {})) {
-    if (foldDeptUi(k) === dept && Array.isArray(list)) return list.includes('users');
+  for (const dept of deptListOf(me)) {
+    for (const [k, list] of Object.entries(st.accessDept || {})) {
+      if (foldDeptUi(k) === dept && Array.isArray(list)) return list.includes('users');
+    }
   }
   return false;
 }
@@ -2076,6 +2076,9 @@ function render() {
   // Walking onto a page starts them from zero; a repaint of the page already on
   // screen carries each card on from where it was.
   countUpNumbers(viewEl, changedView);
+  // The search boxes are painted from their remembered query, so a background
+  // repaint leaves the page exactly as filtered as the person left it.
+  applySearches(viewEl);
 
   if (S.open) openDrawer(S.open, true);
 }
@@ -4457,7 +4460,8 @@ function stageRowHtml(o, m, plan) {
   // has a planned date from the planner.
   const planned = m.key === 'sal' ? o.conf_date : plan ? plan[m.key] : null;
   const allowed = cap(m.key);
-  const team = (S.d.deptPeople || []).filter((p) => p.dept === m.dept && p.sub);
+  const team = (S.d.deptPeople || []).filter((p) => p.sub
+    && ((p.depts || []).some((d) => foldDeptUi(d) === foldDeptUi(m.dept)) || foldDeptUi(p.dept) === foldDeptUi(m.dept)));
   const asg = (o.asg || {})[m.key] || {};
   const by = (o.verif || {})[m.key] || {};
   const onStage = Array.isArray(asg.all) ? asg.all : asg.sub ? [{ sub: asg.sub, name: asg.name }] : [];
@@ -4736,6 +4740,67 @@ function viewCapacity() {
 }
 
 /* ── users ─────────────────────────────────────────────────── */
+/**
+ * The search above a list of people.
+ *
+ * Filtering happens in the DOM, not in a re-render: the person is typing, and
+ * rebuilding the page would take the caret out from under them - on a phone it
+ * would take the keyboard with it. The query is remembered under `data-search-key`
+ * so a background refresh of the page puts the box back with the same words in
+ * it, already filtered.
+ *
+ * A row is matched on everything it shows plus what people actually type: name,
+ * email, phone, every department, the role and the state.
+ */
+function applySearch(input) {
+  const scope = input.closest('[data-search-scope]');
+  if (!scope) return;
+  const q = String(input.value || '').trim().toLowerCase();
+  const rows = [...scope.querySelectorAll('[data-search]')];
+  let shown = 0;
+  for (const el of rows) {
+    const hit = !q || String(el.dataset.search || '').toLowerCase().includes(q);
+    el.classList.toggle('is-hidden', !hit);
+    if (hit) shown += 1;
+  }
+  // A block whose people have all been filtered out goes away with them,
+  // rather than standing there as a heading over nothing.
+  for (const group of scope.querySelectorAll('[data-search-group]')) {
+    const any = [...group.querySelectorAll('[data-search]')].some((el) => !el.classList.contains('is-hidden'));
+    group.classList.toggle('is-hidden', !any);
+  }
+  const empty = scope.querySelector('[data-search-empty]');
+  if (empty) empty.classList.toggle('is-hidden', !q || shown > 0);
+  const count = scope.querySelector('[data-search-count]');
+  if (count) count.textContent = q ? `${shown} of ${rows.length}` : '';
+  if (input.dataset.searchKey) S[input.dataset.searchKey] = input.value;
+}
+
+/** Paint every search box on a freshly drawn page from its remembered query. */
+function applySearches(root = document) {
+  for (const input of root.querySelectorAll('[data-search-input]')) {
+    if (input.value) applySearch(input);
+  }
+}
+
+/**
+ * One search box, drawn the same on every page that has a list of people in it.
+ *
+ * Small and above the card: a list of thirty names does not need a toolbar, it
+ * needs somewhere to type a name.
+ */
+function searchBarHtml(opts = {}) {
+  const key = String(opts.key || '');
+  const value = key ? String(S[key] || '') : '';
+  return `<label class="search-bar">
+    <span class="search-ico" aria-hidden="true">${icon('search')}</span>
+    <input class="search-input" type="search" data-search-input${key ? ` data-search-key="${esc(key)}"` : ''}
+           value="${esc(value)}" placeholder="${esc(opts.placeholder || 'Search people')}"
+           aria-label="${esc(opts.label || 'Search people')}" autocomplete="off" spellcheck="false" />
+    <span class="search-count" data-search-count></span>
+  </label>`;
+}
+
 function viewUsers() {
   // Owners first, then A to Z - a directory is read by name, not by creation.
   const users = peopleSorted(S.d.users);
@@ -4892,6 +4957,12 @@ function viewUsers() {
     ${decided.length ? `<div class="req-list decided">${decided.map((r) => reqRow(r, false)).join('')}</div>` : ''}
   </div>
 
+  <div class="people-search" data-search-scope>
+    ${searchBarHtml({
+      key: 'userSearch',
+      placeholder: 'Search people - name, email, phone, department, role…',
+      label: 'Search the directory',
+    })}
   <div class="card flush">
     <div class="card-head">
       <div class="lead">
@@ -4914,7 +4985,15 @@ function viewUsers() {
         <tbody>
           ${users.map((u) => {
             const selfFixed = u.sub === S.d.me.sub && (u.role === 'admin' || u.role === 'owner');
-            return `<tr>
+            // Everything the row shows, plus the words people actually type:
+            // the email without its domain, and every department, not only the
+            // first one.
+            const hay = [
+              u.name, u.email, String(u.email || '').split('@')[0], u.phone,
+              u.role, roleLabel(u.role), u.active ? 'enabled active' : 'disabled inactive',
+              u.mail_off ? 'mail off' : '', ...deptListOf(u),
+            ].filter(Boolean).join(' ').toLowerCase();
+            return `<tr data-search="${esc(hay)}">
               <td>
                 <div class="who">
                   ${avatarFor(u, 'team-ava')}
@@ -4925,11 +5004,19 @@ function viewUsers() {
                 </div>
               </td>
               <td>
-                <select class="role-input" data-user-dept="${esc(u.sub)}" data-current="${esc(u.dept || '')}" ${canManage ? '' : 'disabled'}>
-                  <option value="">- none -</option>
-                  ${[...new Set([...depts, ...(u.dept ? [u.dept] : [])])].map((d) => opt(d, d, u.dept)).join('')}
-                  <option value="__custom__">+ Custom department…</option>
-                </select>
+                ${(() => {
+                  // The primary stays one click away in the select - it is the one
+                  // on the card - and everything else is on the row underneath.
+                  const list = deptListOf(u);
+                  const extra = list.slice(1);
+                  return `<select class="role-input" data-user-dept="${esc(u.sub)}" data-current="${esc(u.dept || '')}" ${canManage ? '' : 'disabled'}>
+                    <option value="">- none -</option>
+                    ${[...new Set([...depts, ...(u.dept ? [u.dept] : []), ...list])].map((d) => opt(d, d, u.dept)).join('')}
+                    <option value="__custom__">+ Custom department…</option>
+                  </select>
+                  ${extra.length ? `<small class="sub-line dept-also">also ${extra.map((d) => esc(d)).join(' · ')}</small>` : ''}
+                  ${canManage ? `<button type="button" class="btn ghost small dept-more" data-act="user-depts" data-sub="${esc(u.sub)}">${list.length > 1 ? `${list.length} departments` : '+ Departments'}</button>` : ''}`;
+                })()}
               </td>
               <td>
                 ${`<select class="role-input" data-user-role="${esc(u.sub)}" data-current="${esc(u.role)}" ${canManage && !selfFixed ? '' : 'disabled'}${selfFixed ? ` title="Your own ${esc(roleLabel(u.role))} role is fixed"` : ''}>
@@ -4948,6 +5035,9 @@ function viewUsers() {
               </td>
             </tr>`;
           }).join('')}
+          <tr data-search-empty class="is-hidden">
+            <td colspan="5"><div class="empty">No one in the directory matches that.</div></td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -4958,6 +5048,7 @@ function viewUsers() {
         and only an Owner or an Admin can change it.
       </p>
     </div>
+  </div>
   </div>`;
 }
 
@@ -5752,8 +5843,8 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
                  data-act="notice-day" data-notice="${esc(n.id)}" data-day="${d}" ${dis}
                  title="${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d]}"
            >${'MTWTFSS'[d === 0 ? 6 : d - 1]}</button>`).join('')}</div>
-      <label class="switch small" title="${n.on ? 'In the briefing' : 'Saved, not sent'}">
-        <input type="checkbox" data-notice-on="${esc(n.id)}" ${n.on ? 'checked' : ''} ${dis} />
+      <label class="switch small" title="${mailOn ? (n.on ? 'In the briefing' : 'Saved, not sent') : 'Mail is paused - saved, not sent'}">
+        <input type="checkbox" data-notice-on="${esc(n.id)}" ${mailOn && n.on ? 'checked' : ''} ${kidsDis} />
         <span class="switch-track"><span class="switch-dot"></span></span></label>
       <button type="button" class="icon-btn" data-act="notice-del" data-notice="${esc(n.id)}" ${dis}
               aria-label="Delete this line">✕</button>
@@ -5934,24 +6025,27 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
               <div class="mail-dept">
                 <div class="mail-dept-head">
                   <span class="mail-dept-name">${esc(dept)}</span>
-                  <span class="mail-dept-count">${on}/${people.length}</span>
-                  <button type="button" class="link-btn small" data-act="mail-dept-all" data-dept="${esc(dept)}" ${dis}>
+                  <span class="mail-dept-count">${mailOn ? on : 0}/${people.length}</span>
+                  <button type="button" class="link-btn small" data-act="mail-dept-all" data-dept="${esc(dept)}" ${kidsDis}>
                     All on
                   </button>
-                  <button type="button" class="link-btn small" data-act="mail-dept-none" data-dept="${esc(dept)}" ${dis}>
+                  <button type="button" class="link-btn small" data-act="mail-dept-none" data-dept="${esc(dept)}" ${kidsDis}>
                     All off
                   </button>
                 </div>
                 ${people.map((u) => {
-                  const off = mute.has(String(u.sub));
+                  // With the master off nobody gets mail, so every switch here
+                  // reads off too: a lit row under "System Paused" is the same
+                  // lie as a lit switch under it.
+                  const off = !mailOn || mute.has(String(u.sub));
                   return `
-                  <label class="mail-person ${off ? 'is-off' : ''}" title="${off ? 'Off - gets no mail at all' : 'On - gets the morning briefing'}">
+                  <label class="mail-person ${off ? 'is-off' : ''}" title="${mailOn ? (off ? 'Off - gets no mail at all' : 'On - gets the morning briefing') : 'Mail is paused for everybody'}">
                     <span class="mail-person-name">
                       ${esc(u.name || u.email)}
                       <span class="mail-person-role">${esc(roleLabel(u.role))}</span>
                     </span>
                     <span class="mail-person-mail">${esc(u.email)}${mailTodayChip(u.sub)}</span>
-                    <input type="checkbox" data-mail-person="${esc(u.sub)}" ${off ? '' : 'checked'} ${dis}
+                    <input type="checkbox" data-mail-person="${esc(u.sub)}" ${off ? '' : 'checked'} ${kidsDis}
                            aria-label="${esc(u.name || u.email)} gets mail" />
                     <span class="switch-track"><span class="switch-dot"></span></span>
                   </label>`;
@@ -6261,10 +6355,12 @@ function matrixGrantedFor(person, key) {
   const s = (S.d && S.d.settings) || {};
   const own = (s.accessPeople || {})[person.sub];
   if (Array.isArray(own)) return own.includes(key);
-  const dept = foldDeptUi(person.dept);
-  if (!dept) return false;
-  for (const [name, list] of Object.entries(s.accessDept || {})) {
-    if (foldDeptUi(name) === dept && Array.isArray(list)) return list.includes(key);
+  const mine = deptListOf(person);
+  if (!mine.length) return false;
+  for (const dept of mine) {
+    for (const [name, list] of Object.entries(s.accessDept || {})) {
+      if (foldDeptUi(name) === dept && Array.isArray(list) && list.includes(key)) return true;
+    }
   }
   return false;
 }
@@ -6322,7 +6418,9 @@ function foldDeptUi(name) {
 /** The departments this screen offers: the eight, then anything in use. */
 function accessDepts() {
   const meta = (S.d && S.d.meta && Array.isArray(S.d.meta.depts)) ? S.d.meta.depts : [];
-  const used = (S.d.users || []).map((u) => u.dept).filter(Boolean);
+  // Every floor anybody works, not only their first: a department that exists
+  // solely as somebody's second one still needs its rule on this screen.
+  const used = (S.d.users || []).flatMap((u) => deptListOf(u));
   const rules = Object.keys((S.d.settings && S.d.settings.accessDept) || {});
   const seen = new Set();
   const out = [];
@@ -6332,7 +6430,7 @@ function accessDepts() {
     // A department is a place in the plant. An old account may still carry a
     // department called "Super Admin" from before roles did this job; it is not
     // offered as one, and nothing about it is edited here.
-    if (/^super[\s_-]*admin$/i.test(f)) continue;
+    if (/^(super[\s_-]*admin|admin)$/i.test(f)) continue;
     const k = f.toLowerCase();
     if (seen.has(k)) continue;
     seen.add(k);
@@ -6372,7 +6470,8 @@ function accessUi() {
 
 function accessPeopleInDept(dept) {
   const want = String(dept || '').toLowerCase();
-  return (S.d.users || []).filter((p) => p.active !== 0 && String(foldDeptUi(p.dept)).toLowerCase() === want);
+  return (S.d.users || []).filter((p) => p.active !== 0
+    && deptListOf(p).some((d) => String(d).toLowerCase() === want));
 }
 
 /** The role list a department's people follow, unioned - only as a preview. */
@@ -6505,7 +6604,7 @@ function accessCardHtml(canEdit, canPower) {
   const who = person
     ? `<span class="access-who"><span class="team-ava">${esc(initials(person.name, person.email))}</span>
         <span><b>${esc(person.name || person.email || 'Unnamed')}</b>${isMe ? ' <span class="badge blue">you</span>' : ''}
-        <small class="sub-line">${esc(roleLabel(person.role))} · ${esc(foldDeptUi(person.dept) || 'no department')}${person.role === 'owner' ? ' · full access by role' : (ownList ? ' · own list' : (deptRule ? ' · follows the department' : ' · follows the role'))}</small></span></span>`
+        <small class="sub-line">${esc(roleLabel(person.role))} · ${esc(deptLineOf(person) || 'no department')}${person.role === 'owner' ? ' · full access by role' : (ownList ? ' · own list' : (deptRule ? ' · follows the department' : ' · follows the role'))}</small></span></span>`
     : `<span class="access-who"><span class="team-ava">${esc(initials(ui.dept, ''))}</span>
         <span><b>All of ${esc(ui.dept)}</b>
         <small class="sub-line">${people.length} active ${people.length === 1 ? 'person' : 'people'}${deptRule ? ' · department rule' : ' · no department rule yet - everyone here follows their role'}</small></span></span>`;
@@ -6663,6 +6762,17 @@ function paintMailSwitches(on) {
     const box = document.querySelector(`[data-notify="${key}"]`);
     if (box) box.checked = on;
   }
+  // Everything below the master: the people list and the saved notice lines.
+  // Off is off - and while it is off none of them can be switched, because the
+  // Worker would not send their mail anyway.
+  for (const box of document.querySelectorAll('[data-mail-person], [data-notice-on]')) {
+    box.checked = on;
+    box.disabled = !on;
+  }
+  for (const row of document.querySelectorAll('.mail-person')) row.classList.toggle('is-off', !on);
+  for (const link of document.querySelectorAll('[data-act="mail-dept-all"], [data-act="mail-dept-none"]')) {
+    link.disabled = !on;
+  }
   const pill = document.querySelector('.pill-ai');
   const urgent = document.querySelector('[data-notify="urgent"]');
   if (pill && urgent) pill.textContent = urgent.checked ? 'AI Enabled' : 'Off';
@@ -6742,6 +6852,13 @@ async function saveMailToggle(key, on) {
     cascade = on;
     for (const child of MAIL_CHILDREN) notify[child] = on;
     notify.email = on;
+    // ...and the people list is part of the section. Paused means the roster is
+    // muted as a whole, exactly as the switches below now read; switched back on
+    // hands the whole roster its mail back. Somebody who switched their own
+    // address off stays off either way - that decision is theirs, not this card's.
+    notify.mailMute = on
+      ? []
+      : (S.d.users || []).filter((u) => u.active).map((u) => String(u.sub));
     paintMailSwitches(on);
     paintMailStatus(on);
   } else {
@@ -6765,7 +6882,7 @@ async function saveMailToggle(key, on) {
         ? mailToggleMessage(key, on)
         : cascade
           ? 'Mail is on - briefing, alerts and the quiet rule came back with it.'
-          : 'Mail is off - nothing is sent until this is switched back on.',
+          : 'Mail is off - every switch below is off and nothing is sent until this is back on.',
       quiet ? 'warn' : 'ok',
     );
   } catch (e) {
@@ -7016,7 +7133,7 @@ function accountCard() {
           <span class="badge blue role-pill"><i aria-hidden="true"></i>${esc(roleLabel(me.role))}</span>
         </div>
         <div class="me-facts">
-          <div><span>Department</span><b>${esc(me.dept || 'not set')}</b></div>
+          <div><span>Department</span><b>${esc(deptLineOf(me) || 'not set')}</b></div>
           <div><span>First signed in</span><b>${me.first_login_at ? esc(stampLong(me.first_login_at)) : '-'}</b></div>
         </div>
         ${myMailRow()}
@@ -7205,28 +7322,30 @@ function profileModal() {
 function myPasswordModal() {
   /**
    * Three fields, each readable through its own eye, and the way out on the
-   * label itself: "Forgot password? Reset via email" mails a 6-digit code to
-   * the address on the account, which is the same code card the sign-in screen
-   * opens. The note under them says the two things people ask - that a hash
-   * cannot be read back, and that the other devices are signed out.
+   * first label: "Forgot password?" mails a 6-digit code to the address on the
+   * account, which is the same code card the sign-in screen opens.
+   *
+   * The card is drawn to the shop's own sketch: a title, three plain labels, a
+   * four-segment meter under the new password and two buttons at the foot. No
+   * paragraph of explanation above it - the fields say what they want, and the
+   * meter says how the password reads.
    */
   const eye = `<button type="button" class="pw-eye" data-act="pw-eye" title="View password" aria-label="View password">${icon('eye')}</button>`;
   modal({
     title: 'Change your password',
-    sub: 'Your current password, then the new one twice. Every other device is signed out.',
+    className: 'pw-modal',
+    closeX: true,
     body: `<div class="pw-form">
       <label class="field pw-field">
-        <span class="pw-label">Current password
-          <button type="button" class="pw-forgot" data-act="reset-via-email">
-            Forgot password? <b>Reset via email</b>
-          </button>
+        <span class="pw-label"><span>Current password</span>
+          <button type="button" class="pw-forgot" data-act="reset-via-email">Forgot password?</button>
         </span>
         <span class="pw-wrap">
           <input name="current" type="password" autocomplete="current-password" required autofocus />
           ${eye}
         </span>
       </label>
-      ${pwField('New password', 'next', 'required minlength="8"')}
+      ${pwField('New password', 'next', 'required minlength="8"', { segs: 4 })}
       <label class="field pw-field">
         <span>Confirm new password</span>
         <span class="pw-wrap">
@@ -7234,9 +7353,6 @@ function myPasswordModal() {
           ${eye}
         </span>
       </label>
-    </div>
-    <div class="pw-note">${icon('lock')}
-      <span><b>A saved password cannot be read back</b> - it is stored as a hash. Every other device will be signed out.</span>
     </div>`,
     submitClass: 'primary pw-submit',
     submit: 'Change password',
@@ -7367,7 +7483,9 @@ function personCardModal(u) {
   const rows = [
     row('Email', u.email ? esc(u.email) : 'not set', !u.email),
     row('Contact number', u.phone ? esc(u.phone) : 'not set', !u.phone),
-    row('Department', u.dept ? esc(u.dept) : 'none', !u.dept),
+    row('Department', deptListOf(u).length
+      ? deptListOf(u).map((d, i) => i === 0 ? `<b>${esc(d)}</b>` : esc(d)).join(' · ')
+      : 'none', !deptListOf(u).length),
     row('Role', roleCell, false),
     row('First sign-in', u.first_login_at ? esc(stampLong(u.first_login_at)) : 'never', !u.first_login_at),
   ];
@@ -7375,7 +7493,8 @@ function personCardModal(u) {
   // "Welcome pending" belongs on this line with the rest of the facts about the
   // account: a person whose mail never arrived looks identical to one who was
   // told, until somebody opens the log.
-  const meta = [u.dept, roleLabel(u.role), u.active ? '' : 'Disabled',
+  const deptShown = deptLineOf(u);
+  const meta = [deptShown, roleLabel(u.role), u.active ? '' : 'Disabled',
     u.welcome_pending && u.email && u.active ? 'welcome mail pending' : '']
     .filter(Boolean).join(' · ');
   const lastSeen = u.last_login_at ? esc(stampLong(u.last_login_at)) : 'never';
@@ -7635,7 +7754,7 @@ function departmentContactModal(p) {
   const row = (label, value, muted) =>
     `<div class="prof-row"><span>${esc(label)}</span><b${muted ? ' class="muted"' : ''}>${value}</b></div>`;
   const rows = [
-    row('Department', p.dept ? esc(p.dept) : 'none', !p.dept),
+    row('Department', deptLineOf(p) ? esc(deptLineOf(p)) : 'none', !deptLineOf(p)),
     row('Email', p.email ? esc(p.email) : 'not set', !p.email),
     row('Contact number', p.phone ? esc(p.phone) : 'not set', !p.phone),
   ];
@@ -7700,24 +7819,28 @@ function teamSummaryCard(roster) {
     .filter((p) => p && !p.account)
     .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
 
+  const hay = (name, role, depts, extra = '') => [name, role, extra, ...(depts || [])]
+    .filter(Boolean).join(' ').toLowerCase();
   const tile = (u) => `<button type="button" class="person-tile${u.active ? '' : ' is-off'}"
+      data-search="${esc(hay(u.name, roleLabel(u.role), deptListOf(u), u.email || ''))}"
       data-act="view-person" data-sub="${esc(u.sub)}"
       aria-label="View the profile of ${esc(u.name || u.email || 'this person')}">
       <span class="person-tile-ava">${avatarFor(u, 'avatar')}</span>
       <span class="person-tile-main">
         <b>${esc(u.name || 'Unnamed')}${u.sub === me.sub ? ' <span class="badge blue">you</span>' : ''}</b>
-        <small>${esc(roleLabel(u.role))}${u.dept ? ' · ' + esc(u.dept) : ''}</small>
+        <small>${esc(roleLabel(u.role))}${deptListOf(u).length ? ' · ' + esc(deptLineOf(u)) : ''}</small>
       </span>
       <span class="person-tile-eye" aria-hidden="true">${icon('eye')}</span>
     </button>`;
 
   const contactTile = (p) => `<button type="button" class="person-tile is-contact"
+      data-search="${esc(hay(p.name, 'contact', deptListOf(p), p.email || ''))}"
       data-act="view-contact" data-id="${esc(p.id || '')}"
       aria-label="View ${esc(p.name || 'this contact')}">
       <span class="person-tile-ava">${avatarOf(p.sub, p.name, p.email, 'avatar')}</span>
       <span class="person-tile-main">
         <b>${esc(p.name || 'Unnamed')}</b>
-        <small>Contact${p.dept ? ' · ' + esc(p.dept) : ''}</small>
+        <small>Contact${deptLineOf(p) ? ' · ' + esc(deptLineOf(p)) : ''}</small>
       </span>
       <span class="person-tile-eye" aria-hidden="true">${icon('eye')}</span>
     </button>`;
@@ -7735,7 +7858,13 @@ function teamSummaryCard(roster) {
     if (!buckets.has(k)) buckets.set(k, { dept: String(dept).trim(), tiles: [] });
     return buckets.get(k);
   };
-  for (const u of order) bucketFor(u.dept).tiles.push(tile(u));
+  for (const u of order) {
+    // A person who covers two floors belongs on both lists: leaving them out of
+    // the second one is how a team page starts lying about the team.
+    const floors = deptListOf(u);
+    if (!floors.length) bucketFor('').tiles.push(tile(u));
+    else for (const d of floors) bucketFor(d).tiles.push(tile(u));
+  }
   for (const p of contactRows) bucketFor(p.dept).tiles.push(contactTile(p));
 
   const groups = [...buckets.values()].filter((g) => g.tiles.length);
@@ -7743,6 +7872,12 @@ function teamSummaryCard(roster) {
   const empty = depts.filter((d) => !(buckets.get(key(d)) || {}).tiles?.length);
 
   return `
+      <div class="people-search" data-search-scope>
+        ${searchBarHtml({
+          key: 'teamSearch',
+          placeholder: 'Search the team - name, department, role…',
+          label: 'Search the team',
+        })}
       <div class="card">
         <div class="card-head">
           <div class="lead">
@@ -7759,7 +7894,7 @@ function teamSummaryCard(roster) {
         </div>
         <div class="team-groups">
           ${groups.map((g) => `
-            <section class="team-group">
+            <section class="team-group" data-search-group>
               <div class="team-group-head">
                 <span class="team-group-name">${esc(g.dept)}</span>
                 <span class="team-group-n">${g.tiles.length}</span>
@@ -7768,10 +7903,12 @@ function teamSummaryCard(roster) {
             </section>`).join('') || '<p class="sub-line" style="padding:4px 18px 10px">Nobody yet - add the first account in Users &amp; roles.</p>'}
         </div>
         ${empty.length ? `<p class="team-empty">No one yet: ${empty.map((d) => esc(d)).join(' · ')}</p>` : ''}
+        <p class="team-empty is-hidden" data-search-empty>Nobody matches that search.</p>
         <p class="sub-line" style="margin:12px 18px 16px">
           Open anyone to see their details. Roles, departments and passwords are set in
           <a href="#/users">Users &amp; roles</a>.
         </p>
+      </div>
       </div>`;
 }
 
@@ -8090,7 +8227,6 @@ function viewSettings() {
     ${canEdit ? '<button class="btn primary" data-act="save-settings">Save planning settings</button>'
       : '<span class="sub-line">Read-only: an admin holds this form.</span>'}
   </div>
-  <div data-sop-ref style="margin-top:14px">${sopCard()}</div>
   `)}
 
   ${panel('team', `
@@ -8524,6 +8660,7 @@ function modal(opts) {
   </div>`;
   const form = $('#modalForm');
   wirePwMeters(host);
+  wireDeptPickers(host);
   // The Add-user card carries the password it will set, in a field, following the
   // name as it is typed. The field is there to be read and copied before the mail
   // goes - and to be typed over, which is what "password dalne ka option hi nahi
@@ -8639,14 +8776,20 @@ function pwScore(pw) {
 }
 
 /** A password input with a live strength bar underneath. */
-function pwField(label, name, extra = '') {
+function pwField(label, name, extra = '', opts = {}) {
+  // The bar count is part of the design, not an accident: the change-password
+  // card shows four segments, the sign-up cards five. `tone` marks the meter
+  // that paints its first segment red and the rest green, as the sketch does.
+  const segs = Math.max(1, Math.min(6, Number(opts.segs) || 5));
+  const tone = opts.segs ? ' data-tone-mode="1"' : '';
+  const bars = Array.from({ length: segs }, () => '<i></i>').join('');
   return `<label class="field"><span>${esc(label)}</span>
     <span class="pw-wrap">
       <input name="${name}" type="password" autocomplete="new-password" data-pw-meter="${name}" ${extra} />
       <button type="button" class="pw-eye" data-act="pw-eye" title="View password" aria-label="View password">${icon('eye')}</button>
     </span>
-    <div class="pw-meter" data-pw-bar="${name}" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-    <small class="pw-hint" data-pw-hint="${name}"><span>At least 8 characters</span><em data-pw-word="${name}"></em></small>
+    <div class="pw-meter" data-pw-bar="${name}" style="--pw-segs:${segs}"${tone} aria-hidden="true">${bars}</div>
+    <small class="pw-hint" data-pw-hint="${name}"${tone}><span>At least 8 characters</span><em data-pw-word="${name}"></em></small>
   </label>`;
 }
 
@@ -8660,10 +8803,17 @@ function wirePwMeters(root = document) {
       const score = pwScore(input.value);
       if (bar) {
         bar.dataset.score = String(score);
-        // Five segments, so the steepest step is visible: a password that is
-        // merely long enough fills two bars, a strong one fills the row.
-        const filled = !input.value ? 0 : Math.min(5, score + 1);
-        $$('i', bar).forEach((seg, i) => seg.classList.toggle('on', i < filled));
+        const segs = $$('i', bar);
+        // Two readings, both of them the shop's: the older meters fill one step
+        // ahead so a merely long enough password still shows something, and the
+        // change-password meter fills exactly one segment per point - red first,
+        // green after, grey for what is still missing.
+        const filled = !input.value ? 0
+          : (bar.dataset.toneMode === '1' ? Math.min(segs.length, score) : Math.min(5, score + 1));
+        segs.forEach((seg, i) => {
+          seg.classList.toggle('on', i < filled);
+          if (!seg.dataset.tone) seg.dataset.tone = i === 0 ? 'w' : 'g';
+        });
       }
       if (hint) {
         // The rule stays on the left and the verdict appears beside it:
@@ -8856,12 +9006,197 @@ function roleChoices(current) {
 
 function deptChoices(current) {
   // The eight, in the plant's order, plus any department actually in use and the
-  // one this account already has (even if it is an old spelling).
+  // one this account already has (even if it is an old spelling). Admin and
+  // Super Admin are authorities, never a department, so they are never offered.
   const list = (S.d.meta.depts || []).map((d) => foldDeptUi(d))
+    .filter((d) => !/^(super[\s_-]*admin|admin)$/i.test(d))
     .filter((d, i, all) => all.findIndex((x) => x.toLowerCase() === d.toLowerCase()) === i);
   const mine = foldDeptUi(current);
-  if (mine && !list.some((d) => d.toLowerCase() === mine.toLowerCase())) list.push(mine);
+  if (mine && !/^(super[\s_-]*admin|admin)$/i.test(mine)
+    && !list.some((d) => d.toLowerCase() === mine.toLowerCase())) list.push(mine);
   return list;
+}
+
+/**
+ * Every department a person works in, primary first.
+ *
+ * `dept` is the primary - the one the profile card shows - and `depts` is the
+ * whole list. A person on two floors is one account, not two: the store keeper
+ * who also runs dispatch shows up for both jobs.
+ */
+function deptListOf(o) {
+  const out = [];
+  // Read what is stored, all of it. An old account may still carry a department
+  // called "Admin" from before roles did that job, and blanking it would make
+  // the card claim the person has no department at all. What is *offered* and
+  // what is *saved* is a different question - see deptChoices/deptsFromForm,
+  // where the two authorities are refused.
+  const push = (v) => {
+    const d = foldDeptUi(v);
+    if (!d) return;
+    if (!out.some((x) => x.toLowerCase() === d.toLowerCase())) out.push(d);
+  };
+  push(o && o.dept);
+  const raw = o && o.depts;
+  if (Array.isArray(raw)) raw.forEach(push);
+  else if (typeof raw === 'string' && raw.trim()) {
+    const t = raw.trim();
+    let parsed = null;
+    if (t.startsWith('[')) { try { parsed = JSON.parse(t); } catch { parsed = null; } }
+    if (Array.isArray(parsed)) parsed.forEach(push);
+    else t.split(',').forEach(push);
+  }
+  return out;
+}
+
+/** The text a card shows for a department list: primary first, then the rest. */
+function deptLineOf(o, sep = ' · ') {
+  return deptListOf(o).join(sep);
+}
+
+/** Parse what the picker put in the form, keeping the order it was picked in. */
+function deptsFromForm(data) {
+  let list = [];
+  try {
+    const parsed = JSON.parse(String((data && data.depts) || '[]'));
+    if (Array.isArray(parsed)) list = parsed;
+  } catch { list = []; }
+  const out = [];
+  for (const v of list) {
+    const d = foldDeptUi(String(v || '').trim());
+    if (!d) continue;
+    if (/^(super[\s_-]*admin|admin)$/i.test(d)) continue;
+    if (!out.some((x) => x.toLowerCase() === d.toLowerCase())) out.push(d);
+  }
+  if (!out.length && data && data.dept) {
+    const one = foldDeptUi(String(data.dept).trim());
+    if (one) out.push(one);
+  }
+  return out;
+}
+
+/**
+ * Pick the departments a person covers.
+ *
+ * A dropdown of chips rather than a multi-select box: the order is the point -
+ * the first pick is the primary, the one on the card - and a native multiple
+ * select hides the order behind a scroll. Chips can be removed one at a time,
+ * every pick is visible, and a department typed by hand (Planning, Fabrication)
+ * behaves exactly like one of the eight.
+ */
+function deptPickerHtml(list, opts = {}) {
+  const chosen = (Array.isArray(list) ? list : []).map((d) => foldDeptUi(d)).filter(Boolean).slice(0, 6);
+  const addable = deptChoices().filter((d) => !chosen.some((c) => c.toLowerCase() === d.toLowerCase()));
+  const json = JSON.stringify(chosen);
+  return `<div class="dept-pick wide" data-dept-picker data-value="${esc(json)}">
+    <div class="dept-chips" data-dept-chips></div>
+    <div class="dept-add">
+      <select data-dept-add aria-label="Add a department">
+        <option value="">+ Add department…</option>
+        ${addable.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
+      </select>
+      <input data-dept-custom maxlength="40" autocomplete="off" placeholder="or type one - Planning, Fabrication..." aria-label="Custom department" />
+      <button type="button" class="btn ghost small" data-dept-add-btn>Add</button>
+    </div>
+    <input type="hidden" name="depts" value="${esc(json)}" />
+    <input type="hidden" name="dept" value="${esc(chosen[0] || '')}" />
+    <small class="sub-line dept-pick-hint">${opts.hint
+      || 'Pick every department the person really covers. The <b>first</b> one is the primary - that is what the profile card shows. <b>Admin</b> and <b>Super Admin</b> are roles, so they are never on this list.'}</small>
+  </div>`;
+}
+
+function wireDeptPickers(root = document) {
+  $$('[data-dept-picker]', root).forEach((box) => {
+    if (box.dataset.wired === '1') return;
+    box.dataset.wired = '1';
+    let list = [];
+    try { list = JSON.parse(box.dataset.value || '[]'); } catch { list = []; }
+    if (!Array.isArray(list)) list = [];
+    const chips = box.querySelector('[data-dept-chips]');
+    const sel = box.querySelector('[data-dept-add]');
+    const custom = box.querySelector('[data-dept-custom]');
+    const hidList = box.querySelector('input[name="depts"]');
+    const hidOne = box.querySelector('input[name="dept"]');
+    const paint = () => {
+      const json = JSON.stringify(list);
+      if (chips) {
+        chips.innerHTML = list.length
+          ? list.map((d, i) => `<span class="dept-chip${i === 0 ? ' is-primary' : ''}" data-dept-chip="${esc(d)}">
+              <b>${esc(d)}</b>${i === 0 ? '<em>primary</em>' : ''}
+              <button type="button" class="dept-chip-x" data-dept-remove="${esc(d)}" aria-label="Remove ${esc(d)}" title="Remove ${esc(d)}">✕</button>
+            </span>`).join('')
+          : '<span class="dept-empty">No department yet</span>';
+      }
+      if (hidList) hidList.value = json;
+      if (hidOne) hidOne.value = list[0] || '';
+      box.dataset.value = json;
+      // A department already on the card leaves the add list, so the same floor
+      // cannot be picked twice and the menu gets shorter as the list grows.
+      if (sel) {
+        const keep = sel.value;
+        const open = deptChoices().filter((d) => !list.some((c) => c.toLowerCase() === d.toLowerCase()));
+        sel.innerHTML = '<option value="">+ Add department…</option>'
+          + open.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+        sel.value = open.includes(keep) ? keep : '';
+      }
+    };
+    const add = (raw) => {
+      const d = foldDeptUi(String(raw || '').trim());
+      if (!d) return;
+      if (/^(super[\s_-]*admin|admin)$/i.test(d)) {
+        toast('Admin and Super Admin are roles, not departments - pick a floor', 'err');
+        return;
+      }
+      if (list.some((x) => x.toLowerCase() === d.toLowerCase())) {
+        toast(`${d} is already on the list`, 'info');
+        return;
+      }
+      if (list.length >= 6) {
+        toast('Six departments is the most one card can hold', 'err');
+        return;
+      }
+      list.push(d);
+      paint();
+    };
+    if (chips) {
+      chips.addEventListener('click', (ev) => {
+        const rm = ev.target.closest('[data-dept-remove]');
+        if (!rm) return;
+        ev.preventDefault();
+        const d = String(rm.dataset.deptRemove || '').toLowerCase();
+        list = list.filter((x) => x.toLowerCase() !== d);
+        paint();
+      });
+    }
+    if (sel) {
+      sel.addEventListener('change', () => {
+        if (!sel.value) return;
+        add(sel.value);
+        sel.value = '';
+      });
+    }
+    if (custom) {
+      // Enter inside this field is "add", never "submit the form": a typed
+      // department must not save the person half-finished.
+      custom.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Enter') return;
+        ev.preventDefault();
+        add(custom.value);
+        custom.value = '';
+      });
+    }
+    const btn = box.querySelector('[data-dept-add-btn]');
+    if (btn) {
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        const typed = custom ? custom.value : '';
+        add(typed || (sel ? sel.value : ''));
+        if (custom) custom.value = '';
+        if (sel) sel.value = '';
+      });
+    }
+    paint();
+  });
 }
 
 function addUserModal() {
@@ -8878,16 +9213,8 @@ function addUserModal() {
     <label class="field" data-custom-for="role" hidden><span>Custom role title</span>
       <input name="role_custom" autocomplete="off" placeholder="e.g. Store Keeper" />
     </label>
-    <label class="field"><span>Department</span>
-      <select name="dept" data-pick="dept">
-        <option value="">- none -</option>
-        ${deptChoices().map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
-        <option value="__custom__">+ Custom department…</option>
-      </select>
-    </label>
-    <label class="field" data-custom-for="dept" hidden><span>Custom department name</span>
-      <input name="dept_custom" autocomplete="off" placeholder="e.g. Store Keeper" />
-    </label>
+    <div class="field wide"><span>Departments</span></div>
+    ${deptPickerHtml([])}
     <p class="sub-line wide" style="margin:0">An <strong>Owner</strong> or an <strong>Admin</strong> can open every part of the workspace. For anybody else, what they may do is ticked by hand in <strong>Access control</strong>, under Settings &rarr; People. Creating an Admin or an Owner asks for <strong>your own password</strong>.</p>
     <label class="field wide"><span>Password</span>
       <input name="password" value="User@123" autocomplete="new-password" spellcheck="false"
@@ -8906,7 +9233,8 @@ function addUserModal() {
     async onSubmit(data) {
       if (!data.email) throw new Error('An email address is required');
       const role = data.role === '__custom__' ? String(data.role_custom || '').trim() : data.role;
-      const dept = data.dept === '__custom__' ? String(data.dept_custom || '').trim() : data.dept;
+      const depts = deptsFromForm(data);
+      const dept = depts[0] || '';
       if (!role) throw new Error('Type a role name');
       // An account created with the keys in its hand is the same promotion as one
       // moved into them later, and the server asks the actor for their password
@@ -8930,7 +9258,7 @@ function addUserModal() {
       const chosenPw = typedPw && typedPw !== rule ? typedPw : '';
       if (chosenPw && chosenPw.length < 8) throw new Error('A password needs at least 8 characters');
       const res = await apiWithDelta('/api/users', 'POST', {
-        ...rest, role, dept,
+        ...rest, role, dept, depts,
         ...(chosenPw ? { password: chosenPw } : {}),
         ...(confirmPw ? { confirm: confirmPw } : {}),
       });
@@ -8944,6 +9272,40 @@ function addUserModal() {
       toast(`${res.user?.name || data.email} \u00b7 ${roleLabel(role)}`
         + (res.held ? ' - welcome mail held, send it from Users' : ''), 'ok',
         res.held ? 'Added, mail held' : 'User added');
+    },
+  });
+}
+
+/**
+ * The departments behind one row of Users & roles.
+ *
+ * Same picker as Add user, so a person's list is edited the same way it is
+ * created: order is the point (first = primary), any name can be typed, and
+ * Admin/Super Admin are not offered at all.
+ */
+function userDeptsModal(sub, name) {
+  const u = (S.d.users || []).find((x) => String(x.sub) === String(sub)) || { sub, name };
+  const list = deptListOf(u);
+  const body = `<div class="form-grid">
+    <label class="field wide"><span>Departments - ${esc(name || u.name || u.email || 'this person')}</span></label>
+    ${deptPickerHtml(list)}
+  </div>
+  <p class="sub-line" style="margin-top:10px">Each department here is real: the person appears in its team list and pipeline, gets its hand-off alerts, and the access rules written for that department apply to them. Remove one and that work stops for them.</p>`;
+  modal({
+    title: 'Departments',
+    sub: 'One person, more than one floor.',
+    body,
+    submit: 'Save departments',
+    wide: true,
+    async onSubmit(data) {
+      const depts = deptsFromForm(data);
+      const res = await apiWithDelta('/api/users/' + encodeURIComponent(sub), 'PATCH',
+        { dept: depts[0] || null, depts });
+      patchUserLocal(res.user);
+      apply(res);
+      closeModal();
+      render();
+      toast(depts.length ? `Departments: ${depts.join(' · ')}` : 'Department cleared', 'ok');
     },
   });
 }
@@ -8992,31 +9354,6 @@ function customRoleModal(sub, name, current) {
       closeModal();
       render();
       toast(`Role set to ${role}`, 'ok');
-    },
-  });
-}
-
-function customDeptModal(sub, name, current) {
-  const body = `<div class="form-grid">
-    <label class="field wide"><span>Department name *</span>
-      <input name="dept" value="${esc(current)}" autocomplete="off" placeholder="e.g. Fabrication" required />
-    </label>
-  </div>
-  <p class="sub-line" style="margin-top:10px">Type any department name - it is saved as written and appears in every department list. What the person may do is set by their role, and by the ticks an admin gives them in <strong>Access control</strong>.</p>`;
-
-  modal({
-    title: `Department - ${name || 'user'}`,
-    sub: 'Free text. Pick a preset from the dropdown or type your own.',
-    body,
-    submit: 'Save department',
-    async onSubmit(data) {
-      const dept = String(data.dept || '').trim();
-      if (!dept) throw new Error('Type a department name');
-      const res = await apiWithDelta('/api/users/' + encodeURIComponent(sub), 'PATCH', { dept });
-      apply(res);
-      closeModal();
-      render();
-      toast(`Department set to ${dept}`, 'ok');
     },
   });
 }
@@ -16006,6 +16343,12 @@ const ACTIONS = {
   },
   // Your own account: the two things the app never let a person do.
   'edit-profile': () => profileModal(),
+  // The full department list behind a row of Users & roles.
+  'user-depts': (el) => {
+    const sub = el.dataset.sub || '';
+    const u = (S.d.users || []).find((x) => String(x.sub) === String(sub)) || {};
+    userDeptsModal(sub, u.name || u.email || '');
+  },
   // Photo picking inside the profile dialog. The file input is hidden and the
   // button presses it, because a naked file input is the ugliest control on the
   // web; the actual upload happens on Save, like every other field.
@@ -16332,20 +16675,26 @@ document.addEventListener('change', async (ev) => {
   }
   const deptSel = ev.target.closest('[data-user-dept]');
   if (deptSel) {
+    const u = (S.d.users || []).find((x) => x.sub === deptSel.dataset.userDept) || {};
     if (deptSel.value === '__custom__') {
-      const current = deptSel.dataset.current || '';
-      deptSel.value = current;
-      const u = (S.d.users || []).find((x) => x.sub === deptSel.dataset.userDept) || {};
-      customDeptModal(deptSel.dataset.userDept, u.name || u.email || '', current);
+      deptSel.value = deptSel.dataset.current || '';
+      // "+ Custom department…" opens the same picker the row's button does, so a
+      // typed department and a second department are one path, not two.
+      userDeptsModal(deptSel.dataset.userDept, u.name || u.email || '');
       return;
     }
     // A department is a place in the plant, not a set of keys: moving somebody
     // between departments is an ordinary edit now.
     const chosen = deptSel.value || '';
+    // Picking a new primary re-orders the list; it must not delete the other
+    // floors the person works, which is what sending `dept` alone would do.
+    const primary = chosen ? foldDeptUi(chosen) : '';
+    const rest = deptListOf(u).filter((d) => d.toLowerCase() !== String(primary).toLowerCase());
+    const list = primary ? [primary, ...rest] : [];
     const deptPw = null;
     try {
       const res = await apiWithDelta('/api/users/' + encodeURIComponent(deptSel.dataset.userDept), 'PATCH',
-        { dept: chosen || null, ...(deptPw ? { confirm: deptPw } : {}) });
+        { dept: chosen || null, depts: list, ...(deptPw ? { confirm: deptPw } : {}) });
       patchUserLocal(res.user); apply(res); render(); toast('Department updated', 'ok');
     } catch (e) { toast(e.message, 'err'); apply(await api('/api/bootstrap')); render(); }
   }
@@ -16456,6 +16805,13 @@ document.addEventListener('input', (ev) => {
     S.customers.q = ev.target.value;
     render();
   }
+});
+
+// A search box above a list of people filters on the keystroke. No re-render:
+// the box keeps focus and the caret stays where it was typed.
+document.addEventListener('input', (ev) => {
+  const box = ev.target.closest && ev.target.closest('[data-search-input]');
+  if (box) applySearch(box);
 });
 
 let auditTimer = 0;

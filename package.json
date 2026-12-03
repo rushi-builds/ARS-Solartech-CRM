@@ -53,6 +53,8 @@
     "smoke:access-matrix": "node scripts/smoke-access-matrix.mjs",
     "smoke:reload-fresh": "node scripts/smoke-reload-fresh.mjs",
     "smoke:depts": "node scripts/smoke-depts.mjs",
+    "smoke:multi-dept": "node scripts/smoke-multi-dept.mjs",
+    "smoke:people-search": "node scripts/smoke-people-search.mjs",
     "smoke:live-perms": "node scripts/smoke-live-perms.mjs",
     "smoke:schema": "node scripts/smoke-schema.mjs",
     "smoke:password-reset": "node scripts/smoke-password-reset.mjs",

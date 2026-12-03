@@ -201,10 +201,10 @@ const click = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles:
 window.eval('addUserModal()');
 await new Promise((r) => setTimeout(r, 120));
 const modal = d.querySelector('#modal');
-const deptSel = modal ? [...modal.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === '__custom__')
-  && [...x.options].some((o) => o.value === 'Management')) : null;
+const picker = modal ? modal.querySelector('[data-dept-picker]') : null;
+const deptSel = picker ? picker.querySelector('[data-dept-add]') : null;
 const roleSel = modal ? [...modal.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'viewer')) : null;
-ok(!!deptSel, 'the add-user form has a department picker');
+ok(!!picker, 'the add-user form has a department picker');
 if (roleSel) {
   const roles = [...roleSel.options].map((o) => o.value);
   ok(['owner', 'admin', 'manager', 'editor', 'viewer'].every((r) => roles.includes(r)),
@@ -214,13 +214,57 @@ if (roleSel) {
   ok(false, 'the add-user form has a role picker');
 }
 if (deptSel) {
-  const opts = [...deptSel.options].map((o) => o.value).filter((v) => v && v !== '__custom__');
+  const opts = [...deptSel.options].map((o) => o.value).filter(Boolean);
   ok(JSON.stringify(opts.slice(0, 9)) === JSON.stringify(EIGHT), 'the form offers the nine', opts.join(' · '));
-  ok([...deptSel.options].some((o) => o.value === '__custom__'), 'with + Custom department… offered');
-  ok([...deptSel.options][[...deptSel.options].length - 1].value === '__custom__', 'as the very last option');
-  ok(!opts.includes('Super Admin'), 'and not Super Admin');
+  ok(!opts.includes('Super Admin') && !opts.includes('Admin'), 'and neither Admin nor Super Admin is a department');
 } else {
   ok(false, 'a department picker is on screen');
+}
+
+/*
+ * Two floors on one card: picking a second department must append, not replace,
+ * and the order is the whole point - the first pick is the primary, the one the
+ * profile card shows.
+ */
+console.log('\nthe picker takes more than one department, in order');
+if (picker) {
+  const hiddenList = picker.querySelector('input[name="depts"]');
+  const hiddenOne = picker.querySelector('input[name="dept"]');
+  const chips = picker.querySelector('[data-dept-chips]');
+  const custom = picker.querySelector('[data-dept-custom]');
+  const addBtn = picker.querySelector('[data-dept-add-btn]');
+  const pick = async (value) => {
+    deptSel.value = value;
+    deptSel.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+  };
+  await pick('Design');
+  await pick('Dispatch');
+  ok(JSON.parse(hiddenList.value).join(' · ') === 'Design · Dispatch', 'two picks are kept, in the order they were picked', hiddenList.value);
+  ok(hiddenOne.value === 'Design', 'the first pick is the primary', hiddenOne.value);
+  ok(chips.querySelectorAll('[data-dept-chip]').length === 2, 'both are drawn as chips');
+  ok(chips.querySelector('.dept-chip.is-primary b').textContent === 'Design', 'and the first chip is marked primary');
+  ok(![...deptSel.options].some((o) => o.value === 'Design'), 'a picked department leaves the add list');
+
+  // A department typed by hand is a department like any other.
+  custom.value = 'Fabrication';
+  click(addBtn);
+  ok(JSON.parse(hiddenList.value).includes('Fabrication'), 'a typed department joins the list', hiddenList.value);
+  // ...and a typed name that means a real department lands on it: "production"
+  // is Production, not a second department with its own empty rules.
+  custom.value = 'production';
+  click(addBtn);
+  ok(JSON.parse(hiddenList.value).includes('Production'), 'a typed spelling of a real department folds onto it', hiddenList.value);
+  ok(chips.querySelectorAll('[data-dept-chip]').length === 4, 'and is drawn with the rest');
+
+  // Admin is a role, not a floor: typed into the box, it is refused.
+  custom.value = 'Admin';
+  click(addBtn);
+  ok(!JSON.parse(hiddenList.value).some((d) => /^admin$/i.test(d)), 'Admin cannot be typed in as a department', hiddenList.value);
+
+  click(chips.querySelector('[data-dept-remove="Design"]'));
+  await new Promise((r) => setTimeout(r, 20));
+  ok(hiddenOne.value === 'Dispatch', 'removing the primary promotes the next one', hiddenOne.value);
 }
 
 /* ── three or four owners ──────────────────────────────────────────────

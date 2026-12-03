@@ -54,6 +54,15 @@ export type User = {
    * happens, 'digest' means one morning briefing and nothing instant.
    */
   mail_mode?: string | null;
+  /**
+   * Every department this person works in, primary first, as JSON.
+   *
+   * A shop this size does not have one person per department: the store keeper
+   * also runs dispatch, the designer also handles purchase. `dept` stays the
+   * first one - it is what the profile card shows and what older rows still
+   * carry - and this holds the rest.
+   */
+  depts?: string | null;
   /** 'light' or 'dark' - the palette this person chose. Null means light. */
   theme?: string | null;
   /** When the photo last changed. Null means there is no photo. */
@@ -84,7 +93,7 @@ export type User = {
 // `created_at`, `first_login_at` and `last_login_at` travel with the row so the
 // profile card has its dates without a second request; they are three short
 // strings per person, not three photographs.
-const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, mail_mode, photo_at, theme, job_title, instagram, linkedin, teams, custom_label, custom_url, created_at, first_login_at, last_login_at, welcome_pending';
+const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, mail_mode, depts, photo_at, theme, job_title, instagram, linkedin, teams, custom_label, custom_url, created_at, first_login_at, last_login_at, welcome_pending';
 
 // Department -> what they are allowed to touch.
 const DEPT_ACTIONS: Record<string, string[]> = {
@@ -152,10 +161,14 @@ export function matrixGranted(
   if (!u || u.active === 0) return false;
   const mine = people && u.sub ? people[u.sub] : undefined;
   if (Array.isArray(mine)) return mine.includes(action);
-  const deptKey = departmentOf(u as User);
-  if (!deptKey || !deptAccess) return false;
-  for (const [name, list] of Object.entries(deptAccess)) {
-    if (sameDept(name, deptKey) && Array.isArray(list)) return list.includes(action);
+  const mineDepts = departmentsOf(u as User);
+  if (!mineDepts.length || !deptAccess) return false;
+  // Any department they work in counts: the store keeper who also runs dispatch
+  // answers to dispatch's rule for dispatch's work.
+  for (const key of mineDepts) {
+    for (const [name, list] of Object.entries(deptAccess)) {
+      if (sameDept(name, key) && Array.isArray(list) && list.includes(action)) return true;
+    }
   }
   return false;
 }
@@ -185,6 +198,77 @@ export function canEditAccess(
 export function departmentOf(u: User | null): string | null {
   const d = String(u?.dept || '').trim();
   return d ? foldDept(d) : null;
+}
+
+/** Every department this person works in, primary first, folded and unique. */
+export function departmentsOf(u: { dept?: string | null; depts?: string | null } | null): string[] {
+  if (!u) return [];
+  const list: string[] = [];
+  const raw = String(u.depts || '').trim();
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) list.push(...parsed.map(String));
+      else list.push(raw);
+    } catch {
+      list.push(...raw.split(','));
+    }
+  }
+  // `dept` is the primary: it comes first whatever the stored list says, so the
+  // card, the directory and the paper trail all agree on "which one".
+  const primary = String(u.dept || '').trim();
+  if (primary) list.unshift(primary);
+  const out: string[] = [];
+  for (const d of list) {
+    const folded = foldDept(d);
+    if (folded && !out.includes(folded)) out.push(folded);
+  }
+  return out;
+}
+
+/**
+ * A department list, cleaned for storage.
+ *
+ * Keeps the order the shop typed - the first is the primary - folds every name
+ * onto its real spelling, drops the two places that are not departments at all
+ * (Admin and Super Admin are authorities, not a floor of the plant), and caps
+ * the list so a paste of the whole company cannot arrive as one row.
+ */
+export function cleanDeptList(raw: unknown): string[] {
+  const values: string[] = [];
+  if (Array.isArray(raw)) values.push(...raw.map(String));
+  else if (typeof raw === 'string' && raw.trim()) {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        values.push(...(Array.isArray(parsed) ? parsed.map(String) : [trimmed]));
+      } catch {
+        values.push(...trimmed.split(','));
+      }
+    } else {
+      values.push(...trimmed.split(','));
+    }
+  }
+  const out: string[] = [];
+  for (const v of values) {
+    const folded = foldDept(String(v || '').trim().replace(/\s+/g, ' '));
+    if (!folded) continue;
+    if (/^super[\s_-]*admin$/i.test(folded) || /^admin$/i.test(folded)) continue;
+    if (!out.some((d) => d.toLowerCase() === folded.toLowerCase())) out.push(folded);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+/** True when the two share at least one department. */
+export function sharesDept(
+  a: { dept?: string | null; depts?: string | null } | null,
+  b: { dept?: string | null; depts?: string | null } | null,
+): boolean {
+  const one = departmentsOf(a);
+  const two = departmentsOf(b);
+  return one.some((d) => two.some((e) => e.toLowerCase() === d.toLowerCase()));
 }
 
 export function can(
@@ -221,12 +305,32 @@ export function can(
   // Then the department's own rule, which is what the Access screen edits when
   // "All" is selected. It is a real answer - an empty list means "nobody in this
   // department" - so it must be checked by presence, not by truthiness.
-  const deptKey = departmentOf(u);
-  if (deptKey && deptAccess) {
+  const mineDepts = departmentsOf(u);
+  /**
+   * The rule written for one floor, or null when nobody has written one.
+   *
+   * A rule governs its own floor and nothing else: an empty Dispatch list means
+   * "nobody in Dispatch", not "nobody who has ever been to Dispatch" - so a
+   * person who also works Sales keeps their Sales work. That is the one reading
+   * of multi-department access that neither widens nor narrows a rule an admin
+   * wrote for a different floor.
+   */
+  const ruleFor = (deptKey: string): string[] | null => {
+    if (!deptAccess) return null;
     for (const [name, list] of Object.entries(deptAccess)) {
-      if (sameDept(name, deptKey) && Array.isArray(list)) return list.includes(action);
+      if (sameDept(name, deptKey) && Array.isArray(list)) return list;
     }
+    return null;
+  };
+  if (mineDepts.length && deptAccess) {
+    const rules = mineDepts.map(ruleFor);
+    if (rules.some((list) => !!list && list.includes(action))) return true;
+    // Every floor they work has a rule and none of them hands this out.
+    if (rules.every((list) => !!list)) return false;
   }
+  // The floors with no rule of their own are the ones the role still answers
+  // for; a ruled floor has already said yes or no above.
+  const openDepts = mineDepts.filter((d) => ruleFor(d) === null);
   const map = access || DEFAULT_ACCESS;
   const preset = map[u.role];
   // A page is answered by the list and by nothing else: the Editor's
@@ -240,16 +344,25 @@ export function can(
     // missing department must never widen access, which is what the old
     // fall-through to `true` did.
     if (u.role === 'editor' && (action === 'order' || (STAGE_ACTIONS as string[]).includes(action))) {
-      const dept = departmentOf(u);
-      if (!dept) return false;
-      const mapped = DEPT_ACTIONS[dept];
+      const depts = openDepts;
+      if (!depts.length) return false;
+      const mapped = depts.map((d) => DEPT_ACTIONS[d]).find(Boolean);
+      // A department typed by hand has no stage map of its own: the work it does
+      // is written in the Access screen, as the rule for that department, and
+      // that rule is read above. Nothing here guesses on its behalf.
       if (!mapped) return false;
       // Two answers, both required. The matrix says what an Editor may do and
       // the department says where. Asking only the department - what this did
       // before - meant unticking "New order" for Editor saved perfectly and
       // changed nothing, which is exactly how a permission screen loses trust.
       if (!preset.includes(action)) return false;
-      return mapped.includes(action) || sameDept(STAGE_DEPT[action], dept);
+      // The union of their shops: design work if design is one of them, the
+      // lorry load if dispatch is.
+      return depts.some((dept) => {
+        const own = DEPT_ACTIONS[dept];
+        if (own && own.includes(action)) return true;
+        return sameDept(STAGE_DEPT[action], dept);
+      });
     }
     if (!preset.includes(action)) return false;
     return true;
@@ -257,12 +370,13 @@ export function can(
   // Any custom role falls through to the department rules below, i.e. it has
   // Editor-level access scoped to its own department.
   if (action === 'users' || action === 'settings' || action === 'approve') return false;
-  if (!u.dept) return false;
-  const dept = DEPT_ACTIONS[u.dept];
+  const fallbackDepts = openDepts;
+  if (!fallbackDepts.length) return false;
+  const mappedDepts = fallbackDepts.map((d) => DEPT_ACTIONS[d]).filter(Boolean) as string[][];
   // A department typed by hand has no preset mapping: it gets the stage-level
   // actions only, never settings, accounts or deletion.
-  if (!dept) return (['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'] as string[]).includes(action);
-  return dept.includes(action);
+  if (!mappedDepts.length) return (['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'] as string[]).includes(action);
+  return mappedDepts.some((list) => list.includes(action));
 }
 
 /**
@@ -402,7 +516,7 @@ export async function listDeptAdmins(db: D1Database, dept: string): Promise<User
     .prepare(`SELECT ${USER_COLS} FROM users WHERE dept_admin = 1 AND active = 1`)
     .all<User>();
   const want = foldDept(dept);
-  return (results || []).filter((u) => !!want && sameDept(u.dept, want));
+  return (results || []).filter((u) => !!want && departmentsOf(u).some((d) => sameDept(d, want)));
 }
 
 export type AuthRow = User & { pass_hash: string | null };
@@ -423,18 +537,21 @@ export async function noUsersYet(db: D1Database): Promise<boolean> {
 
 export async function createUser(
   db: D1Database,
-  u: { sub: string; email: string; name: string | null; dept: string | null; phone?: string | null; role: Role; passHash: string; deptAdmin?: boolean },
+  u: { sub: string; email: string; name: string | null; dept: string | null; depts?: string[] | null; phone?: string | null; role: Role; passHash: string; deptAdmin?: boolean },
 ): Promise<User> {
   const at = nowISO();
   const deptAdmin = u.deptAdmin ? 1 : 0;
   await db
     .prepare(
-      `INSERT INTO users (sub, email, name, dept, phone, role, active, dept_admin, pass_hash, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+      `INSERT INTO users (sub, email, name, dept, depts, phone, role, active, dept_admin, pass_hash, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
     )
-    .bind(u.sub, u.email, u.name, u.dept, u.phone || null, u.role, deptAdmin, u.passHash, at, at)
+    .bind(u.sub, u.email, u.name, u.dept, u.depts && u.depts.length > 1 ? JSON.stringify(u.depts) : null,
+      u.phone || null, u.role, deptAdmin, u.passHash, at, at)
     .run();
-  return { sub: u.sub, email: u.email, name: u.name, dept: u.dept, phone: u.phone || null, role: u.role, active: 1, dept_admin: deptAdmin };
+  return { sub: u.sub, email: u.email, name: u.name, dept: u.dept,
+    depts: u.depts && u.depts.length > 1 ? JSON.stringify(u.depts) : null,
+    phone: u.phone || null, role: u.role, active: 1, dept_admin: deptAdmin };
 }
 
 /**
@@ -573,7 +690,7 @@ export async function revokeOtherSessions(db: D1Database, sub: string, keepHash:
 export async function sessionUser(db: D1Database, tokenHash: string): Promise<User | null> {
   const row = await db
     .prepare(
-      `SELECT u.sub, u.email, u.name, u.dept, u.phone, u.role, u.active, u.dept_admin
+      `SELECT u.sub, u.email, u.name, u.dept, u.depts, u.phone, u.role, u.active, u.dept_admin
          FROM sessions s JOIN users u ON u.sub = s.sub
         WHERE s.token_hash = ? AND s.expires_at > ?`,
     )
@@ -625,7 +742,7 @@ export async function updateUser(
   db: D1Database,
   sub: string,
   patch: {
-    dept?: string | null; role?: Role; active?: number; phone?: string | null; deptAdmin?: number;
+    dept?: string | null; depts?: string[] | null; role?: Role; active?: number; phone?: string | null; deptAdmin?: number;
     name?: string | null; email?: string | null; jobTitle?: string | null;
     instagram?: string | null; linkedin?: string | null; teams?: string | null;
     customLabel?: string | null; customUrl?: string | null;
@@ -634,6 +751,13 @@ export async function updateUser(
   const u = await getUser(db, sub);
   if (!u) throw new Error('User not found');
   const dept = patch.dept === undefined ? u.dept : patch.dept;
+  // The list and the primary move together: whoever writes one writes both, so
+  // the card can never say one department while the work comes from another.
+  // One department is `dept` alone - the column only carries the extra floors,
+  // so the common person costs nothing in the snapshot.
+  const depts = patch.depts === undefined
+    ? (u.depts ?? null)
+    : (patch.depts && patch.depts.length > 1 ? JSON.stringify(patch.depts) : null);
   const role = patch.role === undefined ? u.role : patch.role;
   const active = patch.active === undefined ? u.active : patch.active;
   const phone = patch.phone === undefined ? (u.phone ?? null) : patch.phone;
@@ -650,10 +774,10 @@ export async function updateUser(
   const customUrl = patch.customUrl === undefined ? (u.custom_url ?? null) : patch.customUrl;
   await db.prepare(
     `UPDATE users
-        SET dept = ?, phone = ?, role = ?, active = ?, dept_admin = ?,
+        SET dept = ?, depts = ?, phone = ?, role = ?, active = ?, dept_admin = ?,
             name = ?, email = ?, job_title = ?, instagram = ?, linkedin = ?, teams = ?, custom_label = ?, custom_url = ?, updated_at = ?
       WHERE sub = ?`,
-  ).bind(dept, phone, role, active, deptAdmin, name, email, jobTitle, instagram, linkedin, teams,
+  ).bind(dept, depts, phone, role, active, deptAdmin, name, email, jobTitle, instagram, linkedin, teams,
          customLabel, customUrl, nowISO(), sub).run();
 }
 

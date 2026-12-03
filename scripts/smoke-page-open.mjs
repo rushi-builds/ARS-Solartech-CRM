@@ -222,6 +222,13 @@ console.log('\nthe SOP card is the drawing');
   ok(/background: #253349/.test(css), 'the base lead time sits in the drawing\'s navy pill');
   ok(/\.sop-list \.stage-row:not\(:last-child\)::before/.test(css), 'the numbered steps hang on one rail');
   ok(/\.sop-list \.stage-row\.on \{[^}]*background: var\(--warn-soft\)/.test(css), 'and Production is the amber row');
+  // It is a reference card, not a second copy of the form: one on the tab.
+  window.location.hash = '#/settings';
+  window.routeFromHash();
+  window.render();
+  await wait(60);
+  const cards = d.querySelectorAll('[data-sop-ref]');
+  ok(cards.length === 1, 'and the card is drawn once on the Planning tab, not twice', String(cards.length));
 }
 
 console.log('\nthe tiles are counted from the rows, not from a cached summary');
