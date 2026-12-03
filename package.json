@@ -76,6 +76,7 @@
     "smoke:coherence": "node scripts/smoke-coherence.mjs",
     "smoke:count-up": "node scripts/smoke-count-up.mjs",
     "smoke:page-open": "node scripts/smoke-page-open.mjs",
+    "smoke:phones": "node scripts/smoke-phones.mjs",
     "smoke:analytics-retry": "node scripts/smoke-analytics-retry.mjs",
     "smoke:import-scan": "node scripts/smoke-import-scan.mjs",
     "smoke:welcome-hold": "node scripts/smoke-welcome-hold.mjs",
