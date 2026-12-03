@@ -206,7 +206,9 @@ export function mailHeader(o: { firm: string; origin?: string; label: string; wh
   const mark = origin
     ? `<img src="${esc(origin)}/brand-mark.png" alt="${firm}" height="44" style="height:44px;width:auto;display:block;border:0;outline:none">`
     : `<span style="font-size:14px;letter-spacing:.12em;text-transform:uppercase;color:#111827;font-weight:800">${firm}</span>`;
-  return `<tr><td style="padding:16px 26px;border-bottom:1px solid #eef1f4">
+  // The faint band the drawing puts behind the mark, so the header reads as a
+  // header and not as the first paragraph of the letter.
+  return `<tr><td style="padding:16px 26px;border-bottom:1px solid #eef1f4;background:#fbfbfd">
       <table role="presentation" cellpadding="0" cellspacing="0" width="100%"><tr>
         <td style="vertical-align:middle;width:1%">${mark}</td>
         <td style="vertical-align:middle;padding-left:12px;font-size:13px;color:#6b7280">·&nbsp; ${esc(o.label)}</td>
