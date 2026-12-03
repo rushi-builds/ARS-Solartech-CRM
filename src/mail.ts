@@ -81,6 +81,10 @@ const DEPT_ALIASES: Record<string, string> = {
   purchase: 'Purchase', procurement: 'Purchase',
   sales: 'Sales', coordination: 'Sales', 'sales coordination': 'Sales',
   'sales / coordination': 'Sales',
+  // "Sales and Cordination" is how it got typed on the floor. It is Sales, and
+  // mail for the hand-over step has to reach those people.
+  'sales and coordination': 'Sales', 'sales and cordination': 'Sales',
+  'sales cordination': 'Sales', cordination: 'Sales',
   qa: 'QA / QC', qc: 'QA / QC', quality: 'QA / QC', 'qa qc': 'QA / QC', 'qa / qc': 'QA / QC',
   design: 'Design', designs: 'Design', designing: 'Design',
   production: 'Production', 'production planning': 'Production', planning: 'Production',

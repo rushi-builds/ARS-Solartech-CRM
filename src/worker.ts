@@ -3212,6 +3212,10 @@ app.post('/api/import', async (c) => {
           o_pro: r.o_pro,
           o_prd: r.o_prd,
           remarks: r.remarks,
+          // The value the OC printed. Without these two lines an imported order
+          // arrived "not priced" even when the file had its taxable amount.
+          rate: r.rate,
+          gst: r.gst,
           status: 'open',
         },
         u.sub,

@@ -439,6 +439,15 @@ export const DEPT_ALIAS: Record<string, string> = {
   'Sales / Coordination': 'Sales',
   'Sales Coordination': 'Sales',
   'Coordination': 'Sales',
+  // How it was actually typed on the floor: "Sales and Cordination". Every
+  // spelling lands on Sales, so the access screen never grows a second Sales.
+  'Sales and Coordination': 'Sales',
+  'Sales & Coordination': 'Sales',
+  'Sales and Cordination': 'Sales',
+  'Sales / Cordination': 'Sales',
+  'Sales Co-ordination': 'Sales',
+  'Cordination': 'Sales',
+  'Co-ordination': 'Sales',
   'Production Planning': 'Production',
   'Planning': 'Production',
   'Stores': 'Store',
@@ -463,7 +472,10 @@ export function foldDept(name: string | null | undefined): string {
   if (!raw) return '';
   // Squash runs of spaces and slashes so "QA  /  QC" is the same place as "QA / QC".
   const tidy = raw.replace(/\s+/g, ' ');
-  const alias = DEPT_ALIAS[tidy] || DEPT_ALIAS[raw] || '';
+  // Case-blind: a department typed "SALES AND COORDINATION" is the same place.
+  const alias = DEPT_ALIAS[tidy] || DEPT_ALIAS[raw]
+    || DEPT_ALIAS[Object.keys(DEPT_ALIAS).find((k) => k.toLowerCase() === tidy.toLowerCase()) || '']
+    || '';
   if (alias) return alias;
   const lower = tidy.toLowerCase();
   const builtin = (DEPTS as readonly string[]).find((d) => d.toLowerCase() === lower);

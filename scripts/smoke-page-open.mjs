@@ -155,5 +155,58 @@ console.log('\nan open, empty overlay lets the page through');
   ok(!modal.classList.contains('open'), 'and the dialog host with it');
 }
 
+console.log('\nthe same order opens again after it was closed');
+{
+  // The bug on the floor: open an order, walk three pages, come back, click the
+  // same row - and nothing happens until the page is reloaded. The drawer kept
+  // a string of the markup it had painted once, so repainting the same order
+  // counted as "nothing to do" and left an empty panel behind the click.
+  const drawer = d.querySelector('#drawer');
+  window.openDrawer('ARS-2627-001');
+  play(50_000);
+  ok(drawer.classList.contains('open') && drawer.innerHTML.length > 500, 'the first open paints the record');
+
+  window.closeDrawer();
+  play(51_000);
+  ok(!drawer.classList.contains('open') && !drawer.innerHTML.trim(), 'closing empties it');
+
+  window.openDrawer('ARS-2627-001');
+  play(52_000);
+  ok(drawer.innerHTML.length > 500, 'the same order paints again', String(drawer.innerHTML.length));
+  ok(drawer.classList.contains('open'), 'and the slide-in runs');
+
+  // The way a person actually gets there: three pages, then the row itself.
+  window.closeDrawer();
+  play(53_000);
+  for (const hash of ['#/dashboard', '#/dispatch', '#/customers', '#/orders']) {
+    window.location.hash = hash;
+    window.routeFromHash();
+    window.render();
+  }
+  const row = d.querySelector('#view [data-act="open-order"]');
+  ok(!!row, 'the order table is on the orders page');
+  row.click();
+  await wait(30);
+  play(54_000);
+  ok(drawer.innerHTML.length > 500, 'a click on the row opens it after three pages', String(drawer.innerHTML.length));
+  ok(drawer.classList.contains('open'), 'and the panel is visible');
+  window.closeDrawer();
+  play(55_000);
+}
+
+console.log('\nthe build line stays on the screen at every width');
+{
+  const css = readFileSync('public/styles.css', 'utf8');
+  ok(!/\.side-foot\s*\{\s*display:\s*none/.test(css), 'the sidebar foot is never hidden outright');
+  ok(/\.side-card small\s*\{[^}]*white-space: nowrap/.test(css), 'on a narrow strip the version is a one-line chip');
+  // Only a built tree has the stamped line; the source keeps the placeholder
+  // the build replaces, so either of the two is a version line on the page.
+  let built = '';
+  try { built = readFileSync('dist/public/index.html', 'utf8'); } catch { built = ''; }
+  const page = built || readFileSync('public/index.html', 'utf8');
+  ok(/v2\.(?:\d+|2) · [a-f0-9]{6,}/.test(page), 'and the page carries a version and a commit',
+    (page.match(/v2\.(?:\d+|2) · [a-f0-9]{6,}/) || [''])[0]);
+}
+
 console.log(`\n${fails.length ? `${fails.length} check(s) failed` : 'all checks passed'}`);
 process.exit(fails.length ? 1 : 0);

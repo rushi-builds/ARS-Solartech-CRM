@@ -3701,7 +3701,12 @@ function patchChildren(from, to) {
 }
 
 function patchHtml(host, html) {
-  if (host.__html === html) return;
+  // `__html` remembers the markup that was patched in, so a repaint with the
+  // same markup costs nothing. But an empty host with a remembered string is
+  // the closed-and-reopened case - the drawer was cleared, the markup is
+  // identical, and skipping the paint left a blank panel that swallowed the
+  // click. Same string is only a reason to skip when something is on screen.
+  if (host.__html === html && host.children.length) return;
   const next = document.createElement('div');
   next.innerHTML = html;
   if (host.children.length !== next.children.length) {
@@ -4347,6 +4352,10 @@ function closeDrawer() {
   const host = $('#drawer');
   host.classList.remove('open');
   host.innerHTML = '';
+  // The markup cache has to go with the markup. It used to stay, so opening the
+  // same order again found "nothing to paint" and left an empty drawer: the row
+  // was clickable and every click did nothing until the page was reloaded.
+  host.__html = null;
 }
 
 /* ── dispatch log ──────────────────────────────────────────── */
@@ -5948,6 +5957,13 @@ function accessRoles() {
  */
 const DEPT_FOLD = {
   'Sales / Coordination': 'Sales', 'Sales Coordination': 'Sales', Coordination: 'Sales',
+  // The office wrote this one down as "Sales and Cordination" for a year, and
+  // every spelling of it has to land on Sales: a second Sales department with
+  // its own empty access list is the thing this map exists to stop.
+  'Sales and Coordination': 'Sales', 'Sales And Coordination': 'Sales',
+  'Sales & Coordination': 'Sales', 'Sales and Cordination': 'Sales',
+  'Sales / Cordination': 'Sales', 'Sales Co-ordination': 'Sales',
+  Cordination: 'Sales', 'Co-ordination': 'Sales',
   'Production Planning': 'Production', Planning: 'Production',
   Stores: 'Store', 'Store Keepers': 'Store',
   'QA/QC': 'QA / QC', 'QA-QC': 'QA / QC', 'QA QC': 'QA / QC', Qc: 'QA / QC',
@@ -5960,6 +5976,9 @@ function foldDeptUi(name) {
   const raw = String(name == null ? '' : name).trim().replace(/\s+/g, ' ');
   if (!raw) return '';
   if (DEPT_FOLD[raw]) return DEPT_FOLD[raw];
+  // Case-blind, because nobody types a department the same way twice.
+  const key = Object.keys(DEPT_FOLD).find((k) => k.toLowerCase() === raw.toLowerCase());
+  if (key) return DEPT_FOLD[key];
   return DEPT_BUILTINS.find((d) => d.toLowerCase() === raw.toLowerCase()) || raw;
 }
 
@@ -8193,6 +8212,47 @@ function wirePwMeters(root = document) {
   });
 }
 
+/* Who can own an order, as a suggestion list.
+ *
+ * Sales people first, because that is who normally owns an order - and the
+ * management people after them, because management carries every department's
+ * roles and often takes the order itself. A name is only a suggestion: the box
+ * still takes a name that is not on the list, since a new joiner has to be able
+ * to own an order before their account has caught up.
+ */
+function orderOwnerNames() {
+  // The review card is also built before a snapshot has arrived (a file dropped
+  // on a fresh tab), so a missing state is an empty list, not a crash.
+  const state = S.d || {};
+  const people = [...(state.users || []), ...(state.deptPeople || [])];
+  const seen = new Set();
+  const sales = [];
+  const rest = [];
+  for (const p of people) {
+    const name = String((p && p.name) || '').trim();
+    if (!name) continue;
+    if (p.active === 0) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const dept = foldDeptUi(p.dept);
+    if (dept === 'Sales') sales.push(name);
+    else if (dept === 'Management') rest.push(name);
+  }
+  return [...sales.sort((a, b) => a.localeCompare(b)), ...rest.sort((a, b) => a.localeCompare(b))];
+}
+
+/* The input plus its datalist. Both live in the same markup, so the browser
+ * offers names the moment the field is touched - no second request. */
+function salesOwnerField(id, value) {
+  const names = orderOwnerNames();
+  return `<label class="field"><span>Sales owner</span>
+    <input name="sales_owner" type="text" list="${id}" autocomplete="off"
+      value="${esc(value || '')}" placeholder="Start typing a name" />
+    <datalist id="${id}">${names.map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>
+  </label>`;
+}
+
 function selectField(label, name, value, options) {
   return `<label class="field"><span>${esc(label)}</span>
     <select name="${name}">${options.map(([v, l]) => opt(v, l, value)).join('')}</select></label>`;
@@ -8213,7 +8273,7 @@ function orderModal(existing) {
     ${field('PO date', 'po_date', o.po_date, 'date')}
     ${field('ERP confirmation date', 'conf_date', o.conf_date, 'date')}
     ${field('Customer due date', 'due_date', o.due_date, 'date')}
-    ${field('Sales owner', 'sales_owner', o.sales_owner)}
+    ${salesOwnerField('pushOwnerList', o.sales_owner)}
     ${field('Design days override', 'o_des', o.o_des, 'number', `step="1" min="0" placeholder="${s.dur.des}"`)}
     ${field('Procurement days override', 'o_pro', o.o_pro, 'number', `step="1" min="0" placeholder="${s.dur.pro}"`)}
     ${field('Production days override', 'o_prd', o.o_prd, 'number', 'step="1" min="0" placeholder="auto"')}
@@ -10198,8 +10258,14 @@ function suggestOrder(grid, fileName) {
     kwp: null,
     mt: null,
     po_date: after(/OC\s*Date/i) || after(/\bPO\s*Date\b/i) || after(/Order\s*Date/i),
-    conf_date: after(/Confirmation\s*Date/i) || after(/Confirmed\s*(?:on|Date)/i),
-    due_date: after(/Delivery\s*\/?\s*Dispatch/i) || after(/Dispatch\s*Date/i) || after(/Delivery\s*Date/i),
+    // The file prints the date the material goes out under Delivery/Dispatch.
+    // That is the confirmation date the plant plans from - not a second date to
+    // read, and not the customer's due date.
+    conf_date: after(/Delivery\s*\/?\s*Dispatch/i) || after(/Dispatch\s*Date/i) || after(/Delivery\s*Date/i)
+      || after(/Confirmation\s*Date/i) || after(/Confirmed\s*(?:on|Date)/i),
+    // Customer due date is the office's promise, not the vendor's words: it is
+    // never read out of the file and always typed by hand on the review card.
+    due_date: null,
     priority: '',
     sales_owner: '',
     o_des: null,
@@ -10207,6 +10273,7 @@ function suggestOrder(grid, fileName) {
     o_prd: null,
     remarks: '',
     ref: '',
+    taxable: null,
     from: [],
   };
   const refRow = rowsText.find((r) => /OC\s*(Number|No)/i.test(r));
@@ -10227,6 +10294,21 @@ function suggestOrder(grid, fileName) {
   if (salesRow) {
     const hit = /sales\s*(?:owner|person|executive|manager|representative|rep)\b\s*[:\-]?\s*([A-Za-z][A-Za-z .'&-]{1,48})/i.exec(salesRow);
     if (hit) out.sales_owner = tidyWords(hit[1].replace(/\s*\|.*$/, '')).slice(0, 60);
+  }
+  // The money line. An order confirmation prints its taxable amount, and that
+  // number is the order's value - the plant should not have to price it again
+  // by hand. Read only where the document labels it; a rate per MT is derived
+  // once the quantity is known, because that is the unit the order book stores.
+  const moneyIn = (text) => {
+    const hit = /(?:\u20b9|rs\.?|inr)?\s*([\d,]+(?:\.\d{1,2})?)/i.exec(String(text || '').replace(/[^\d.,\u20b9A-Za-z ]/g, ' '));
+    const num = hit ? numberFrom(hit[1]) : null;
+    return num && num >= 100 ? num : null;
+  };
+  const taxableRow = rowsText.find((r) => /taxable\s*(?:amount|value)/i.test(r))
+    || rowsText.find((r) => /total\s*(?:amount|value)/i.test(r) && !/gst|tax\b/i.test(r));
+  if (taxableRow) {
+    const num = moneyIn(taxableRow.replace(/.*?taxable\s*(?:amount|value)/i, '').replace(/.*?total\s*(?:amount|value)/i, ''));
+    if (num) out.taxable = num;
   }
   const daysFor = (word) => {
     const row = rowsText.find((r) => new RegExp(`${word}\\s*(?:days?)?`, 'i').test(r));
@@ -10270,7 +10352,11 @@ function suggestOrder(grid, fileName) {
   // when the document has something order-like in it. A TDS certificate called
   // "TDS_Abhay tiwari" is not an order from Mr Tiwari, and pre-filling a wrong
   // customer is worse than pre-filling nothing.
-  const documentSignals = Boolean(out.po_date || out.due_date || out.kwp || out.mt || out.project || out.ref);
+  // A date the vendor printed is the signal that this file is an order at all.
+  // `conf_date` belongs in this list now that the dispatch date lands there and
+  // the customer due date is never guessed.
+  const documentSignals = Boolean(out.po_date || out.conf_date || out.due_date || out.kwp || out.mt
+    || out.project || out.ref || out.taxable);
   let fromName = '';
   if (documentSignals) {
     const base = String(fileName || '')
@@ -10300,6 +10386,7 @@ function suggestOrder(grid, fileName) {
   if (out.sales_owner) out.from.push('sales owner');
   if (out.o_des || out.o_pro || out.o_prd) out.from.push('delivery plan');
   if (out.remarks) out.from.push('remarks');
+  if (out.taxable) out.from.push('taxable amount');
   return out;
 }
 
@@ -10310,10 +10397,10 @@ const IMPORT_PARAMS = [
   { key: 'customer', label: 'Customer', type: 'text', hint: 'The name this order is filed under', ask: ['customer'] },
   { key: 'project', label: 'Project', type: 'text', hint: 'Site or job name', ask: ['project'] },
   { key: 'structure_type', label: 'Structure type', type: 'text', hint: 'MMS, RCC or rooftop', ask: ['structure_type'] },
-  { key: 'capacity', label: 'kWp / MT', type: 'capacity', ask: ['kwp', 'mt'] },
+  { key: 'capacity', label: 'Quantity (MT)', type: 'capacity', ask: ['kwp', 'mt'] },
   { key: 'po_date', label: 'PO date', type: 'date', ask: ['po_date'] },
   { key: 'conf_date', label: 'Confirmation date', type: 'date', ask: ['conf_date'] },
-  { key: 'due_date', label: 'Due date', type: 'date', ask: ['due_date'] },
+  { key: 'due_date', label: 'Customer due date', type: 'date', hint: 'The date we promised the customer', ask: ['due_date'] },
   { key: 'priority', label: 'Priority', type: 'select', ask: ['priority'], options: ['Low', 'Medium', 'High', 'Urgent'] },
   { key: 'sales_owner', label: 'Sales owner', type: 'text', hint: 'e.g. Suraj Chaudhari', ask: ['sales_owner'] },
   { key: 'plan', label: 'Delivery plan', type: 'plan', ask: ['o_des', 'o_pro', 'o_prd'] },
@@ -10325,16 +10412,19 @@ const hasValue = (value) => value !== null && value !== undefined && String(valu
 /* Every field an order row carries. Used when a file's guess should fill the
  * gaps in its rows, and when a person's answers fill the gaps before saving. */
 const ORDER_FILL_KEYS = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date',
-  'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks'];
+  'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks',
+  'rate', 'gst', 'taxable'];
 
 /* A parameter counts as found when the row holds it. Size is one idea: kWp for a
  * roof, MT for material - a document that gives either has answered it. */
 function paramValue(row, param) {
   if (!row) return '';
   if (param.key === 'capacity') {
-    if (hasValue(row.kwp)) return `${row.kwp} kWp`;
-    if (hasValue(row.mt)) return `${row.mt} MT`;
-    return '';
+    // MT is the number the plant plans in, so MT is what answers this - and
+    // only MT. A file that gave only kWp still asks, with the kWp already in
+    // the box next to it. Before this, a 500 kWp line counted as "size found"
+    // and the quantity arrived empty with no way to type it in.
+    return hasValue(row.mt) ? `${row.mt} MT` : '';
   }
   if (param.key === 'plan') {
     const parts = [];
@@ -10408,7 +10498,9 @@ async function revealImportChecks(match, ui) {
  * enough to answer it for the batch. */
 function askWhich(rows) {
   return IMPORT_PARAMS
-    .filter((param) => rows.every((row) => !paramValue(row, param)))
+    .filter((param) => (param.key === 'capacity'
+      ? rows.every((row) => !hasValue(row.mt))
+      : rows.every((row) => !paramValue(row, param))))
     .map((param) => param.key);
 }
 
@@ -10442,6 +10534,12 @@ function askFieldsHtml(suggest, which, mode) {
         <option value="">Select priority...</option>
         ${param.options.map((opt) => `<option value="${opt}" ${value === opt ? 'selected' : ''}>${opt}</option>`).join('')}
       </select>`;
+    } else if (param.key === 'sales_owner') {
+      // The same names the order form offers - Sales first, management after,
+      // and still free text for anyone whose account is not on the list yet.
+      body = `<input name="ask_sales_owner" type="text" list="impOwnerList" autocomplete="off"
+        value="${esc(value)}" placeholder="Start typing a name" />
+        <datalist id="impOwnerList">${orderOwnerNames().map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>`;
     } else {
       body = askInputHtml(param.ask[0], param.type, value, param.hint);
     }
@@ -10498,6 +10596,11 @@ function blankOrder(fill) {
     o_pro: fill.o_pro === undefined ? null : fill.o_pro,
     o_prd: fill.o_prd === undefined ? null : fill.o_prd,
     remarks: fill.remarks || '',
+    // The money the file printed. `rate` is what the order book stores; the
+    // taxable amount rides along only long enough to work that rate out.
+    rate: fill.rate === undefined ? null : fill.rate,
+    gst: fill.gst === undefined ? null : fill.gst,
+    taxable: fill.taxable === undefined ? null : fill.taxable,
   };
 }
 
@@ -10584,6 +10687,9 @@ function extractDocumentOrder(grid, fileName) {
   const project = descriptions.length
     ? `${descriptions[0]}${descriptions.length > 1 ? ` (+${descriptions.length - 1} more)` : ''}`
     : guess.project;
+  // Value comes from the document: the taxable amount over the quantity is the
+  // rate per MT the order book stores, and the drawer multiplies it back out.
+  const rate = guess.taxable && mt ? Math.round((Number(guess.taxable) / Number(mt)) * 100) / 100 : null;
   const order = blankOrder({
     customer: guess.customer,
     project,
@@ -10599,6 +10705,8 @@ function extractDocumentOrder(grid, fileName) {
     o_pro: guess.o_pro === null ? undefined : guess.o_pro,
     o_prd: guess.o_prd === null ? undefined : guess.o_prd,
     remarks: [guess.ref ? `OC ${guess.ref}` : '', guess.remarks].filter(Boolean).join(' · '),
+    rate: rate === null ? undefined : rate,
+    taxable: guess.taxable,
   });
   const filled = IMPORT_PARAMS.filter((param) => paramValue(order, param)).map((param) => param.key);
   return { order, guess, lines, filled, ref: guess.ref };
@@ -10736,6 +10844,13 @@ function importModal() {
           for (const key of ORDER_FILL_KEYS) {
             if (!hasValue(row[key]) && answers[key] !== undefined) row[key] = answers[key];
           }
+        }
+      }
+      // A file that printed the taxable amount but no quantity gets its rate
+      // once the MT has been typed on the review card: value over quantity.
+      for (const row of rows) {
+        if (!hasValue(row.rate) && hasValue(row.taxable) && hasValue(row.mt) && Number(row.mt) > 0) {
+          row.rate = Math.round((Number(row.taxable) / Number(row.mt)) * 100) / 100;
         }
       }
       for (const row of rows) if (!hasValue(row.priority)) row.priority = 'Medium';
@@ -10994,7 +11109,13 @@ function importModal() {
               detected: true,
               table: false,
               chips: false,
-              note: [`From ${file.name}`, lines, doc.ref ? `OC ${doc.ref}` : ''].filter(Boolean).join(' · '),
+              note: [
+                `From ${file.name}`,
+                lines,
+                doc.ref ? `OC ${doc.ref}` : '',
+                doc.order.taxable ? `Taxable ${inr(doc.order.taxable)}` : '',
+                doc.order.rate ? `Rate ${inr(doc.order.rate)} / MT` : '',
+              ].filter(Boolean).join(' · '),
               problems: [],
             }),
           };

@@ -1664,7 +1664,13 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   /* Size and width belong to the brand section above; only the strip's frame
      changes here, so nothing can shrink the mark behind that section's back. */
   .brand { padding: 0 8px 0 0; border: 0; flex: none; overflow: visible; background: none; }
-  .side-foot { display: none; }
+  /* The build line stays on screen here too. This card used to be hidden
+     outright below 900px, which is where the version number went - "niche
+     version wala line gayab hai". On the strip it is one small chip. */
+  .side-foot { padding: 0 0 0 6px; border-top: 0; flex: none; }
+  .side-card { display: block; padding: 0; border: 0; background: none; }
+  .side-status { display: none; }
+  .side-card small { padding-left: 0; white-space: nowrap; }
   .nav { flex-direction: row; gap: 5px; overflow-x: auto; padding: 0; flex: 1; }
   .nav a { padding: 8px 11px; border-radius: 999px; }
   .nav a.active::before { display: none; }
