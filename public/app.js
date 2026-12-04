@@ -4648,6 +4648,19 @@ function fitPickMenu(menu, wrap) {
   menu.style.maxHeight = '';
   menu.style.top = '';
   menu.style.bottom = '';
+  menu.style.transform = '';
+  // A picker on the right-hand side of a narrow screen hangs off the edge, and
+  // the page grows a sideways scrollbar that was never there before the click.
+  // It is shifted back inside the glass instead - the arrow moves, the menu
+  // stays under the button it belongs to.
+  const edge = menu.getBoundingClientRect();
+  const glass = window.innerWidth || 0;
+  if (glass && edge.width) {
+    let dx = 0;
+    if (edge.right > glass - 8) dx = glass - 8 - edge.right;
+    if (edge.left + dx < 8) dx = 8 - edge.left;
+    if (Math.abs(dx) > 0.5) menu.style.transform = `translateX(${Math.round(dx)}px)`;
+  }
   const host = wrap.closest('.card, .modal, .drawer, .sheet') || document.body;
   const box = host.getBoundingClientRect();
   const top = menu.getBoundingClientRect().top;

@@ -54,7 +54,7 @@ function block(query) {
 
 console.log('the page tells the phone how wide it is');
 {
-  ok(/<meta name="viewport" content="width=device-width, initial-scale=1"/.test(html),
+  ok(/<meta name="viewport" content="width=device-width, initial-scale=1(, viewport-fit=cover)?"/.test(html),
     'the viewport is the device, not a 980px desktop');
   ok(/-webkit-text-size-adjust|font-size: 16px/.test(css),
     'and text is not resized behind the sheet\'s back');
@@ -121,6 +121,78 @@ console.log('the two forms a phone meets first are both single-column');
     'the add-user and order forms stack');
   ok(/\$\{field\('Full name', 'name'/.test(appJs) && /name="password"/.test(appJs),
     'and the fields they ask for are the same ones a desktop asks for');
+}
+
+console.log('a control that only appears under a pointer does not exist on a phone');
+{
+  ok(/content="width=device-width, initial-scale=1, viewport-fit=cover"/.test(html),
+    'the page asks for the whole screen, notch included');
+  // env(safe-area-inset-*) is zero without viewport-fit=cover, which quietly
+  // turned every notch rule below into dead code.
+  ok(/viewport-fit=cover/.test(html) && /env\(safe-area-inset-bottom\)/.test(css),
+    'so the safe-area rules are numbers, not zeros');
+
+  const touch = block('(hover: none)');
+  ok(!!touch, 'there is a block for devices without a hover');
+  // Every class the sheet fades to nothing and then reveals under a pointer has
+  // to be named in that block - otherwise it is invisible on glass.
+  // Only a control: the last thing in the selector has to be a plain class, so a
+  // hidden checkbox, a fade-in keyframe or the fill inside a dot is not counted.
+  const faded = new Set();
+  for (const m of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    if (!/opacity:\s*0\s*[;}]/.test(m[2])) continue;
+    for (const part of m[1].split(',')) {
+      const last = part.trim().split(/\s+|>/).pop() || '';
+      if (/^\.[a-z0-9-]+$/i.test(last)) faded.add(last.slice(1));
+    }
+  }
+  const revealed = [...faded].filter((c) => new RegExp(`\\.${c}[^{]*:hover`).test(css)
+    || new RegExp(`:hover[^{]*\\.${c}\\b`).test(css));
+  const unpaired = revealed.filter((c) => !new RegExp(`\\.${c}\\b`).test(touch));
+  ok(unpaired.length === 0, 'and every hover-only control is shown there instead', unpaired.join(' ') || 'none');
+  ok(/\.note-x, \.disp-row \.icon-btn \{ opacity: 1; \}/.test(touch),
+    'the note cross and the shop row buttons are visible to a thumb');
+  ok(/\.pill-x \{ width: 30px; height: 30px;/.test(touch),
+    'and the cross that removes a department is a thumb-sized target');
+  ok(/touch-action: manipulation/.test(touch),
+    'a tap is answered at once, not after the browser has waited for a second one');
+  ok(/input, select, textarea \{ font-size: 16px; \}/.test(touch),
+    'and a tablet does not zoom on focus either');
+  ok(/\.prof2-edit \{ width: 40px; height: 40px; \}/.test(touch),
+    'the pencil on a person card is a thumb-sized target');
+  ok(/\.note-x \{ width: 30px; height: 30px; \}/.test(touch), 'and so is the cross on a note');
+
+  // In landscape the notch is on the side, so the edges that were only padded
+  // for the home bar have to move in too.
+  const sides = css.slice(css.indexOf('@supports (padding: env(safe-area-inset-left))'));
+  ok(!!sides, 'the side notch is asked about');
+  ok(/\.sidebar \{\s*padding-left: calc\(8px \+ env\(safe-area-inset-left\)\)/.test(sides),
+    'the nav strip clears it');
+  ok(/\.topbar \{\s*padding-left: calc\(16px \+ env\(safe-area-inset-left\)\)/.test(sides),
+    'so does the title row');
+  ok(/\.view \{\s*padding-left: calc\(16px \+ env\(safe-area-inset-left\)\)/.test(sides),
+    'and the cards');
+
+  // The picker is shifted back inside the glass instead of hanging off it.
+  ok(/edge.right > glass - 8/.test(appJs) && /menu.style.transform = `translateX/.test(appJs),
+    'a picker near the edge is moved inside the screen');
+  ok(/\.pick-menu \{ max-width: min\(286px, calc\(100vw - 24px\)\); \}/.test(css),
+    'and never asks for more width than a phone has');
+}
+
+console.log('the phone measures itself in what is on the glass, not what could be');
+{
+  ok(/\.modal \{[^}]*max-height: 90vh; max-height: 90dvh/.test(css),
+    'a tall dialog is capped by dvh, so the browser bars do not eat its buttons');
+  ok(/\.modal \{ width: 100%; padding: 18px 16px; border-radius: 18px; max-height: 92vh; max-height: 92dvh; \}/.test(css),
+    'and the phone sheet is too');
+  ok(/\.ai-panel \{[^}]*height: min\(520px, calc\(100dvh - 130px\)\)/.test(css),
+    'the assistant panel fits the visible screen');
+  ok(/\.gate \{[^}]*min-height: 100dvh/.test(css), 'and the sign-in card fills it');
+  ok(!/width: min\(420px, 100vw\)/.test(css) && !/\.doc-drawer \{ width: 100vw; \}/.test(css),
+    'no panel is a full 100vw, which is wider than the screen once a scrollbar exists');
+  ok(/\.acct-id small, \.toast-body, \.prof-row b \{ overflow-wrap: anywhere; \}/.test(css),
+    'a long address breaks instead of pushing the page sideways');
 }
 
 console.log(`\n${fails.length ? `${fails.length} check(s) failed` : `all ${n} checks passed`}`);
