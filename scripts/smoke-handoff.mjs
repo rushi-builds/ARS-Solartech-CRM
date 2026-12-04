@@ -109,10 +109,22 @@ async function uploadAs(who, name, bytes, orderId) {
 const alertsFor = async (who) => (await api(who)('GET', '/api/notifications')).json.alerts || [];
 const handoffs = (alerts) => alerts.filter((a) => a.kind === 'handoff');
 
+/**
+ * Windows keeps a handle on a just-killed server's .wrangler directory for a
+ * moment, so the delete that runs before the next start sometimes fails with
+ * EPERM. That is not a failing test, it is a busy file - retry it instead of
+ * turning a green run red on one platform.
+ */
+const cleanPersist = () => {
+  for (let i = 0; i < 6; i += 1) {
+    try { rmSync(PERSIST, { recursive: true, force: true }); return; } catch { /* retry */ }
+  }
+};
+
 let server = null;
 
 try {
-  rmSync(PERSIST, { recursive: true, force: true });
+  cleanPersist();
   server = spawn(NODE, [WRANGLER, 'dev', '--config', 'wrangler.dev.jsonc', '--port', String(PORT), '--ip', '127.0.0.1', '--persist-to', PERSIST], {
     cwd: ROOT,
     stdio: 'ignore',
@@ -214,7 +226,7 @@ try {
   bad('the smoke itself ran', String(e && e.message).slice(0, 200));
 } finally {
   stopTree(server);
-  rmSync(PERSIST, { recursive: true, force: true });
+  cleanPersist();
 }
 
 console.log(failed ? `\n${failed} failed` : '\nall ok');

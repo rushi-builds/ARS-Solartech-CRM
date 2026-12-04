@@ -39,8 +39,14 @@ try {
 
 console.log('\nthe deploy can actually reach the screen');
 const distIndex = readFileSync('dist/public/index.html', 'utf8');
+// The build hashes the text with LF endings; a Windows checkout writes CRLF to
+// disk. Hashing the bytes turned that difference into a false failure here and
+// nowhere else - so hash the same normalised text the build stamped.
 const hash = (name) =>
-  createHash('sha256').update(readFileSync(`dist/public/${name}`)).digest('hex').slice(0, 10);
+  createHash('sha256')
+    .update(readFileSync(`dist/public/${name}`, 'utf8').replace(/\r\n/g, '\n'))
+    .digest('hex')
+    .slice(0, 10);
 
 for (const name of ['app.js', 'styles.css']) {
   const want = hash(name);

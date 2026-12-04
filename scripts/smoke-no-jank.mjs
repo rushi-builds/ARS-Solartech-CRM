@@ -74,7 +74,11 @@ function buildPage() {
 
 async function main() {
   const window = buildPage();
-  await wait(150);
+  // The KPI figures rise for a second after the first paint. Capturing the
+  // baseline mid-animation made this check a coin flip: the "refresh" wrote the
+  // finished figure while the baseline held half of the animation. Wait for the
+  // numbers to land, then start comparing like for like.
+  await wait(1300);
   const d = window.document;
 
   /* ── 1. a refresh does not replay the entrance animation ── */

@@ -133,10 +133,17 @@ function bigPdf(size) {
 const review = (id, body) => call('POST', `/api/attachments/${id}/review`, body);
 const orderOf = async (id) => (await call('GET', '/api/bootstrap')).json.orders?.find((o) => o.id === id);
 
+/** Windows can hold a just-killed server's .wrangler directory for a moment. */
+const cleanPersist = () => {
+  for (let i = 0; i < 6; i += 1) {
+    try { rmSync(PERSIST, { recursive: true, force: true }); return; } catch { /* retry */ }
+  }
+};
+
 let server = null;
 
 try {
-  rmSync(PERSIST, { recursive: true, force: true });
+  cleanPersist();
   server = spawn(NODE, [WRANGLER, 'dev', '--config', 'wrangler.dev.jsonc', '--port', String(PORT), '--ip', '127.0.0.1', '--persist-to', PERSIST], {
     cwd: ROOT,
     stdio: 'ignore',
@@ -259,7 +266,7 @@ try {
   bad('the smoke itself ran', String(e && e.message).slice(0, 200));
 } finally {
   stopTree(server);
-  rmSync(PERSIST, { recursive: true, force: true });
+  cleanPersist();
 }
 
 console.log(failed ? `\n${failed} failed` : '\nall ok');
