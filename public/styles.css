@@ -5421,3 +5421,10 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   .gate-sub { margin: -2px 0 4px; }
   .gate-form .btn.large { margin-top: 4px; }
 }
+
+/* A phone can now see which build it is on: the stamp under the sign-in card is
+   the fastest way to tell a stale tab from a real regression. */
+@media (max-width: 640px) {
+  .gate-brand { flex-direction: row; align-items: flex-end; justify-content: space-between; }
+  .gate-foot[data-build-stamp] { display: block; font-size: 9px; letter-spacing: .08em; white-space: nowrap; }
+}
