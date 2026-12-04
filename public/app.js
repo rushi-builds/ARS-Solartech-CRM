@@ -4977,7 +4977,8 @@ function viewUsers() {
   // People who exist but have never been told: added while the welcome was on
   // hold, or the provider refused the mail. One send reaches exactly them, so
   // pressing it a second time mails nobody twice.
-  const owed = users.filter((u) => u.welcome_pending && u.email && u.active);
+  const held = welcomeHeldSet();
+  const owed = welcomeOwed().filter((u) => !held.has(String(u.sub)));
   const owedStrip = canManage && owed.length ? `
   <div class="card welcome-owed" style="margin-bottom:14px">
     <div class="lead">
@@ -4988,7 +4989,11 @@ function viewUsers() {
         <p class="sub-line" style="margin-top:4px">${esc(owed.slice(0, 3).map((u) => u.name || u.email).join(', '))}${owed.length > 3 ? ` +${owed.length - 3} more` : ''} - each gets their own login and their own password (first name, capital letter, @123). Nobody is mailed twice.</p>
       </div>
     </div>
-    <button type="button" class="btn primary small" data-act="welcome-pending">Send ${owed.length === 1 ? 'it' : 'them all'} now</button>
+    <div class="inline" style="gap:8px">
+      <button type="button" class="btn primary small" data-act="welcome-pending">Send ${owed.length === 1 ? 'it' : 'them all'} now</button>
+      <button type="button" class="btn ghost small" data-act="welcome-later"
+        title="Keep the mail waiting and send it from Settings - Mail">Send it later</button>
+    </div>
   </div>` : '';
 
   return `
@@ -6300,6 +6305,28 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
             </div>
             <span class="pill-time">Automatic</span>
           </div>
+          ${(() => {
+            // The mails that were put off with "Send it later" wait here, one Send
+            // per person: the reminder leaves the Team card and lands where the
+            // mail is set up, instead of chasing the same names forever.
+            const waiting = welcomeOwed();
+            if (!waiting.length) return '';
+            return `<div class="welcome-wait">
+              <div class="welcome-wait-head">
+                <b>${waiting.length} waiting to be sent</b>
+                <span class="hint">Put off for later. Each one goes with their own login and password.</span>
+              </div>
+              <ul class="welcome-wait-list">
+                ${waiting.map((u) => `<li>
+                  <span class="cust">${esc(u.name || u.email)}</span>
+                  <small class="sub-line">${esc(u.email || '')}</small>
+                  <button type="button" class="btn ghost small" data-act="welcome-person"
+                    data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}"
+                    ${dis}>Send</button>
+                </li>`).join('')}
+              </ul>
+            </div>`;
+          })()}
           <div class="inline" style="gap:8px;margin-top:12px;align-items:flex-end">
             <label style="flex:1;min-width:200px">
               <span class="hint" style="display:block;margin-bottom:4px">Copy every welcome to</span>
@@ -6537,9 +6564,8 @@ function accessDepts() {
  * the department's own rule; picking a person edits that one account.
  */
 function accessUi() {
-  if (!S.accessUI) S.accessUI = { dept: '', sub: '', scope: '', pending: '', draft: null };
+  if (!S.accessUI) S.accessUI = { dept: '', sub: '', scope: '', draft: null };
   const ui = S.accessUI;
-  if (typeof ui.pending !== 'string') ui.pending = '';
   const depts = accessDepts();
   const shown = foldDeptUi(ui.dept);
   const hit = depts.find((d) => d.toLowerCase() === String(shown).toLowerCase());
@@ -6567,18 +6593,9 @@ function accessUi() {
     const granted = person ? grantDeptsOf(person) : [];
     const wanted = foldDeptUi(ui.scope).toLowerCase();
     const hit = wanted ? granted.find((d) => foldDeptUi(d).toLowerCase() === wanted) : null;
-    if (hit) {
-      ui.scope = hit;
-      ui.pending = '';
-    } else if (wanted && ui.pending && foldDeptUi(ui.pending).toLowerCase() === wanted) {
-      // A department just picked from "+ Department" is real but not saved yet.
-      // It stays picked, and drawn as a pill, so its ticks can be set before the
-      // save - otherwise the pick would look like it did nothing.
-      ui.scope = foldDeptUi(ui.pending);
-    } else {
-      ui.scope = '';
-      ui.pending = '';
-    }
+    // A department this person does not have (any more) cannot be edited: the
+    // grant is what puts it on the account, so the scope follows the grant.
+    ui.scope = hit || '';
   }
   return ui;
 }
@@ -6618,8 +6635,9 @@ function accessPickHtml(hook, act, current, options, opts = {}) {
     </button>
     <div class="pick-menu" role="listbox" aria-label="${esc(opts.title || '')}" hidden>
       ${pickFilterHtml(options.length, 'this list')}
-      ${options.map((o) => `<button type="button" class="pick-opt${o.value === current ? ' on' : ''}" role="option"
-        aria-selected="${o.value === current ? 'true' : 'false'}" data-act="${esc(act)}" data-value="${esc(o.value)}">
+      ${options.map((o) => `<button type="button" class="pick-opt${o.value === current ? ' on' : ''}${o.disabled ? ' is-off' : ''}"
+        role="option" aria-selected="${o.value === current ? 'true' : 'false'}" aria-disabled="${o.disabled ? 'true' : 'false'}"
+        ${o.disabled ? 'disabled' : ''} data-act="${esc(act)}" data-value="${esc(o.value)}">
         <span>${esc(o.label)}</span></button>`).join('')}
     </div>
   </div>`;
@@ -6737,14 +6755,14 @@ function accessCardHtml(canEdit, canPower) {
   const ownDept = person ? (foldDeptUi(person.dept) || ui.dept) : '';
   const grantedDepts = person ? grantDeptsOf(person) : [];
   const scope = person ? (ui.scope || '') : '';
-  // A department just picked from "+ Department": real, not granted yet, and on
-  // screen as a pill so its ticks can be set before Save access writes it.
-  const pending = person && scope && !grantedDepts.some((d) => foldDeptUi(d).toLowerCase() === foldDeptUi(scope).toLowerCase())
-    && foldDeptUi(scope).toLowerCase() !== foldDeptUi(ownDept).toLowerCase() ? foldDeptUi(scope) : '';
-  const freeDepts = person
-    ? accessDepts().filter((d) => !deptListOf(person).some((x) => x.toLowerCase() === d.toLowerCase())
-      && d.toLowerCase() !== String(pending).toLowerCase())
-    : [];
+  // The menu offers every department; the ones this person already has are shown
+  // and disabled, so a department cannot be added twice and the list never looks
+  // as if a name disappeared.
+  const heldDepts = person ? deptListOf(person) : [];
+  const deptMenu = accessDepts().map((d) => {
+    const has = heldDepts.some((x) => foldDeptUi(x).toLowerCase() === d.toLowerCase());
+    return { value: has ? '' : d, label: has ? d + ' - added' : d, disabled: has };
+  });
   // One pill per department. The name is the department whose ticks are below;
   // the little circle on its left is the card - filled, that department shows on
   // this person's profile, and more than one can be filled.
@@ -6770,18 +6788,9 @@ function accessCardHtml(canEdit, canPower) {
       <span class="grant-chips">
         ${pill(ownDept || 'No department', '', !scope, ownDept, false)}
         ${grantedDepts.map((d) => pill(d, d, foldDeptUi(scope).toLowerCase() === foldDeptUi(d).toLowerCase(), d, true)).join('')}
-        ${pending ? `<span class="dept-pill is-on is-new">
-          <button type="button" class="pill-dot${shownOn(pending) ? ' is-on' : ''}"
-            data-act="access-card-dept" data-dept="${esc(pending)}" ${canEdit ? '' : 'disabled'}
-            aria-pressed="${shownOn(pending) ? 'true' : 'false'}"
-            aria-label="Show ${esc(pending)} on this person's card"
-            title="${shownOn(pending) ? 'On the profile card' : 'Add to the profile card'}"></button>
-          <button type="button" class="pill-name" data-act="access-scope" data-dept="${esc(pending)}"
-            ${canEdit ? '' : 'disabled'} aria-pressed="true">${esc(pending)}</button>
-        </span>` : ''}
       </span>
       ${canEdit ? accessPickHtml('data-grant-pick', 'access-grant-add', '',
-        [{ value: '', label: '+ Department' }, ...freeDepts.map((d) => ({ value: d, label: d }))],
+        [{ value: '', label: '+ Department' }, ...deptMenu],
         { title: 'Give this person another department' }) : ''}
     </div>` : '';
 
@@ -9281,6 +9290,17 @@ function deptLineOf(o, sep = ' · ') {
  * [Dispatch]". `only` is for a screen that is already standing inside one
  * department: there, the card says that floor and nothing else.
  */
+/** People who exist but have never been told: one mail each, and none twice. */
+function welcomeOwed() {
+  return (S.d.users || []).filter((u) => u.welcome_pending && u.email && u.active);
+}
+
+/** The people whose welcome was put off with "Send it later". */
+function welcomeHeldSet() {
+  const held = ((S.d.settings || {}).notify || {}).welcomeHold;
+  return new Set(Array.isArray(held) ? held.map(String) : []);
+}
+
 /** Departments somebody has been given besides their own (see Access control). */
 function grantDeptsOf(o) {
   const own = foldDeptUi(o && o.dept).toLowerCase();
@@ -15940,6 +15960,30 @@ const ACTIONS = {
     }
   },
 
+  // "Send it later": nothing is mailed, and nothing is forgotten either. The
+  // people stop being chased on the Team card and wait in Settings - Mail, where
+  // the welcome card lists them with a Send button each.
+  'welcome-later': async (el) => {
+    const s0 = S.d.settings || {};
+    const held = welcomeHeldSet();
+    const owed = welcomeOwed().filter((u) => !held.has(String(u.sub)));
+    if (!owed.length) { render(); return; }
+    el.disabled = true;
+    try {
+      const next = [...held, ...owed.map((u) => String(u.sub))];
+      const res = await apiWithDelta('/api/settings', 'PUT',
+        { ...s0, notify: { ...(s0.notify || {}), welcomeHold: next } });
+      apply(res);
+      render();
+      toast(`Kept for later - send ${owed.length === 1 ? 'it' : 'them'} from Settings, Mail`,
+        'ok', 'Waiting in Welcome mail');
+    } catch (e) {
+      toast(e.message || 'Could not put the welcome off', 'err');
+    } finally {
+      el.disabled = false;
+    }
+  },
+
   // The batch: only the people who are still waiting. Pressing it again after
   // everybody has been told sends nothing, which is the point.
   'welcome-pending': async (el) => {
@@ -16222,10 +16266,7 @@ const ACTIONS = {
       const person = (S.d.users || []).find((p) => p.sub === ui.sub) || {};
       try {
         const res = await apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants });
-        if (S.accessUI) {
-          S.accessUI.draft = null;
-          S.accessUI.pending = '';
-        }
+        if (S.accessUI) S.accessUI.draft = null;
         apply(res);
         // Read the account back: the department list is written by the same save.
         await loadApp();
@@ -16308,7 +16349,6 @@ const ACTIONS = {
     // A person opens on their own department, never on a floor the last person
     // was being given.
     ui.scope = '';
-    S.accessUI.pending = '';
     S.accessUI.draft = null;
     refreshAccessCard();
   },
@@ -16319,9 +16359,6 @@ const ACTIONS = {
     const ui = accessUi();
     if (!ui.sub) return;
     const dept = foldDeptUi(el.dataset.dept || '');
-    // Opening a department that was just picked keeps it; opening any other one
-    // drops a pick that was never saved.
-    if (dept.toLowerCase() !== foldDeptUi(S.accessUI.pending || '').toLowerCase()) S.accessUI.pending = '';
     S.accessUI.draft = null;
     ui.scope = dept;
     accessUi();
@@ -16359,10 +16396,11 @@ const ACTIONS = {
     } catch (e) { toast(e.message, 'err'); }
   },
 
-  // Give this person another department. Nothing is stored until Save: the ticks
-  // open on what that floor hands its own people, and the pill waiting in the row
-  // is the pick, so an admin sees what they are about to add.
-  'access-grant-add': (el) => {
+  // Give this person another department. It is written straight away - the pill
+  // appears in the row and the department goes onto the account, which is what
+  // assignment and the hand-over alerts read - and the ticks for that floor open
+  // underneath, starting from the floor's own rule, ready to be cut down.
+  'access-grant-add': async (el) => {
     const value = String(el.dataset.value || '').trim();
     closePicks();
     if (!value) return;
@@ -16370,15 +16408,35 @@ const ACTIONS = {
     if (!ui.sub) return;
     const dept = foldDeptUi(value);
     const person = (S.d.users || []).find((p) => String(p.sub) === String(ui.sub)) || {};
-    const granted = grantDeptsOf(person).some((d) => foldDeptUi(d).toLowerCase() === dept.toLowerCase());
-    S.accessUI.draft = null;
-    // Already theirs: just open it. New: keep it as a pill until Save access
-    // writes it, so the pick is visible while its ticks are set.
-    S.accessUI.pending = granted ? '' : dept;
-    ui.scope = dept;
-    accessUi();
-    refreshAccessCard();
-    toast(granted ? `${dept} opened` : `Tick what ${person.name || 'this person'} needs in ${dept}, then Save access`, 'ok');
+    const name = person.name || 'this person';
+    const s0 = S.d.settings || {};
+    const grants = { ...(s0.accessGrants || {}) };
+    const mine = { ...(grants[ui.sub] || {}) };
+    if (Object.keys(mine).some((k) => foldDeptUi(k).toLowerCase() === dept.toLowerCase())) {
+      // Already theirs: just open it, so a click is never a no-op.
+      S.accessUI.draft = null;
+      ui.scope = dept;
+      refreshAccessCard();
+      return;
+    }
+    // Nothing is ticked for them until somebody ticks it: the department is on
+    // the account, the work in it is not. That is the same rule as everywhere
+    // else here - access is given, never assumed - and the row says so by opening
+    // this floor's ticks next to it.
+    mine[dept] = [];
+    grants[ui.sub] = mine;
+    try {
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants });
+      S.accessUI.draft = null;
+      S.accessUI.scope = dept;
+      apply(res);
+      // The account's own department list is written by the same save, so read it
+      // back before the row and the person are drawn again.
+      await loadApp();
+      toast(`${dept} added to ${name} - tick what they need there, then Save access`, 'ok');
+    } catch (e) {
+      toast(e.message || `Could not add ${dept}`, 'err');
+    }
   },
 
   // Take a department away from this person: the grant and the department both
@@ -16409,7 +16467,6 @@ const ACTIONS = {
     try {
       const res = await apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants });
       S.accessUI.scope = '';
-      S.accessUI.pending = '';
       S.accessUI.draft = null;
       apply(res);
       await loadApp();

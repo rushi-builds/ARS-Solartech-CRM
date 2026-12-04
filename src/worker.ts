@@ -2459,6 +2459,13 @@ function sanitizeSettings(raw: any): Settings {
       // back to the built-in copy rather than to an empty mail.
       welcomeSubject: str(raw?.notify?.welcomeSubject, 140) || DEFAULT_SETTINGS.notify.welcomeSubject,
       welcomeMessage: str(raw?.notify?.welcomeMessage, 2000) || DEFAULT_SETTINGS.notify.welcomeMessage,
+      // People whose welcome was put off with "Send it later": account ids only,
+      // and never more of them than an account list can hold.
+      welcomeHold: Array.isArray(raw?.notify?.welcomeHold)
+        ? raw.notify.welcomeHold.map((v: any) => str(v, 80))
+          .filter((v: string) => !!v && /^[A-Za-z0-9._:@|-]{1,80}$/.test(v))
+          .slice(0, 200)
+        : [],
     },
     company: sanitizeCompany(raw?.company),
   };
@@ -2714,6 +2721,12 @@ app.put('/api/settings', async (c) => {
   // all. Treating "absent" as "empty" would wipe every personal list on an
   // unrelated save, so only an explicit value replaces what is stored.
   // Absent keys keep what is stored. An older tab, or a card that only edits the
+  // "Send it later" is a note about where the reminder lives, not a mail
+  // setting of its own: a card that does not send it (the planning form, an
+  // older tab) keeps the list instead of emptying it.
+  if (!body || !body.notify || body.notify.welcomeHold === undefined) {
+    s.notify = { ...s.notify, welcomeHold: before.notify.welcomeHold || [] };
+  }
   // plan, does not send these at all - treating "absent" as "empty" would wipe
   // every personal list, or every custom role, on an unrelated save.
   if (!body || body.access === undefined) s.access = before.access;
@@ -5663,6 +5676,15 @@ app.post('/api/users/:sub/welcome', async (c) => {
     typedPassword: !root,
   });
   await setWelcomePending(c.env.DB, target.sub, r.status !== 'sent');
+  // A mail that has actually gone stops being "waiting for later".
+  if (r.status === 'sent') {
+    const now = await getSettings(c.env.DB);
+    const held = now.notify.welcomeHold || [];
+    if (held.includes(target.sub)) {
+      now.notify = { ...now.notify, welcomeHold: held.filter((x) => x !== target.sub) };
+      await saveSettings(c.env.DB, now, me.sub);
+    }
+  }
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', target.sub, 'welcome',
     r.status === 'sent'
       ? `Welcome mail sent to ${target.email} with ${root ? 'a set-password code' : 'the standard password'}`
@@ -5773,6 +5795,19 @@ app.post('/api/mail/welcome', async (c) => {
       await setWelcomePending(db, u.sub, true);
     }
     out.push({ to: u.email, name: u.name || '', status: r.status, error: r.error });
+  }
+  // The batch prunes the same list: whoever it actually reached is no longer
+  // waiting in Settings -> Mail either.
+  const told = out.filter((p) => p.status === 'sent').map((p) => String(p.to || '').toLowerCase());
+  const heldNow = settings.notify.welcomeHold || [];
+  if (heldNow.length && told.length) {
+    const gone = new Set(roster.filter((u) => told.includes(String(u.email || '').toLowerCase())).map((u) => u.sub));
+    const left = heldNow.filter((x) => !gone.has(x));
+    if (left.length !== heldNow.length) {
+      const now = await getSettings(c.env.DB);
+      now.notify = { ...now.notify, welcomeHold: left };
+      await saveSettings(c.env.DB, now, me.sub);
+    }
   }
   const waiting = pendingOnly ? Math.max(0, everyone.length - sent) : 0;
   await logEvent(db, { sub: me.sub, name: me.name }, 'notify', null, 'welcome-all',

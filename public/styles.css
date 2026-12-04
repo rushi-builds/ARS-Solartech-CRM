@@ -804,9 +804,6 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
   background: var(--surface-2, #f7f8fa);
   transition: border-color .16s ease, background .16s ease, box-shadow .16s ease;
 }
-/* A department picked from "+ Department" and not saved yet: dashed, so it reads
-   as waiting rather than as granted. */
-.dept-pill.is-new { border-style: dashed; }
 .dept-pill.is-on {
   border-color: color-mix(in srgb, var(--accent) 34%, transparent);
   background: color-mix(in srgb, var(--accent) 9%, transparent);
@@ -1538,6 +1535,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .pick-opt > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-opt > svg { width: 14px; height: 14px; flex: none; color: var(--text-3); }
 .pick-opt:hover { background: var(--surface-2); color: var(--text); }
+.pick-opt.is-off { opacity: .5; cursor: default; }
 .pick-opt.on { background: var(--accent-soft); color: var(--text); font-weight: 600; }
 .pick-empty { padding: 8px 10px; font-size: 12px; color: var(--text-3); }
 
@@ -2121,6 +2119,28 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 @media (max-width: 620px) {
   .card.welcome-owed { flex-direction: column; align-items: flex-start; }
 }
+
+/* The welcomes put off for later, inside the welcome card: one line per person
+   and a Send beside the name - the reminder lives where the mail is set up. */
+.welcome-wait {
+  margin-top: 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--warn-line, #f0dfb4);
+  border-radius: 11px;
+  background: var(--warn-soft, #fdf7e6);
+}
+.welcome-wait-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 7px; }
+.welcome-wait-head b { font-size: 12px; font-weight: 650; letter-spacing: -0.005em; }
+.welcome-wait-head .hint { font-size: 11.5px; }
+.welcome-wait-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.welcome-wait-list li {
+  display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+  padding: 6px 9px; border-radius: 9px;
+  background: var(--card, #fff); border: 1px solid var(--line-2, #e5e7eb);
+}
+.welcome-wait-list li .cust { font-weight: 600; font-size: 12px; }
+.welcome-wait-list li .sub-line { font-size: 11.5px; }
+.welcome-wait-list li .btn { margin-left: auto; }
 
 /* ── KPI tiles ───────────────────────────────────────────────── */
 .kpi .k-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }

@@ -464,6 +464,50 @@ console.log('the Worker sends it, once, to the right inbox, with the office copi
     ok(one.status === 200 && one.json?.status === 'sent', 'and once it is back on, that person can be sent one', JSON.stringify(one.json));
     ok(!JSON.stringify(one.json).match(/\b\d{6}\b/), 'still without putting the code on the screen');
     ok(delivered.length === 1 && delivered[0].toAll[0] === 'quiet2@arssolartech.com', 'one mail, one inbox');
+    console.log('\n"Send it later" keeps the mail, and sending it clears the note');
+    // Held welcomes: the account is created quietly and marked as waiting.
+    const heldNow = (await wapi('/api/bootstrap', {}, cookie)).json.settings;
+    heldNow.notify = { ...heldNow.notify, email: true, holdWelcome: true };
+    await wapi('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(heldNow) }, cookie);
+    delivered = [];
+    const later = await wpost('/api/users', {
+      name: 'Later Kumar', role: 'viewer', dept: 'Store', email: 'later@arssolartech.com',
+      password: 'Solar@2629', confirm: 'OwnerPass123!',
+    }, cookie);
+    ok(later.json?.held === true, 'an account added while the welcome is held mails nobody',
+      JSON.stringify(later.json?.welcome));
+    ok(delivered.length === 0, 'and nothing left the building', String(delivered.length));
+    const laterSub = later.json?.user?.sub;
+
+    // The Team card's "Send it later" writes this list; it is only a note about
+    // where the reminder lives, so the mail itself stays owed either way.
+    const noted = (await wapi('/api/bootstrap', {}, cookie)).json.settings;
+    noted.notify = { ...noted.notify, welcomeHold: [laterSub] };
+    await wapi('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(noted) }, cookie);
+    let back = (await wapi('/api/bootstrap', {}, cookie)).json.settings.notify;
+    ok(JSON.stringify(back.welcomeHold) === JSON.stringify([laterSub]),
+      'the "later" note is stored against the person', JSON.stringify(back.welcomeHold));
+
+    // An older tab, or a card that only edits the plan, does not send the field:
+    // it must not be read as "empty the list".
+    const older = (await wapi('/api/bootstrap', {}, cookie)).json.settings;
+    older.notify = { ...older.notify };
+    delete older.notify.welcomeHold;
+    await wapi('/api/settings', { method: 'PUT', headers: JSONH, body: JSON.stringify(older) }, cookie);
+    back = (await wapi('/api/bootstrap', {}, cookie)).json.settings.notify;
+    ok(Array.isArray(back.welcomeHold) && back.welcomeHold.includes(laterSub),
+      'a save that does not know the field keeps it', JSON.stringify(back.welcomeHold));
+
+    // ...and a mail that actually goes clears it, so nothing waits forever.
+    delivered = [];
+    const sentLater = await wpost('/api/users/' + encodeURIComponent(laterSub) + '/welcome', {}, cookie);
+    ok(sentLater.status === 200 && sentLater.json?.status === 'sent', 'the mail goes when it is asked for',
+      JSON.stringify(sentLater.json));
+    back = (await wapi('/api/bootstrap', {}, cookie)).json.settings.notify;
+    ok(!(back.welcomeHold || []).includes(laterSub),
+      'and the later note is cleared with it', JSON.stringify(back.welcomeHold));
+    ok(delivered.length === 1 && delivered[0].toAll[0] === 'later@arssolartech.com',
+      'one mail, one inbox, one time', delivered.map((m) => m.toAll.join('+')).join(' '));
   } finally {
     stop();
   }

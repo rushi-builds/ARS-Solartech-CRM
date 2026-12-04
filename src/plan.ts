@@ -367,6 +367,15 @@ export type NotifySettings = {
    */
   welcomeSubject: string;
   welcomeMessage: string;
+  /**
+   * People whose welcome was put off with "Send it later".
+   *
+   * The mail is already owed - the account is marked as waiting either way - so
+   * this list only decides where the reminder lives: on the Team card until
+   * somebody says later, and in Settings -> Mail -> Welcome after that. Account
+   * ids, capped, and pruned as the mails actually go.
+   */
+  welcomeHold?: string[];
 };
 
 /**
@@ -490,6 +499,7 @@ export const DEFAULT_SETTINGS: Settings = {
     welcomePassword: true,
     welcomeCc: 'info@arssolartech.co.in',
     holdWelcome: false,
+    welcomeHold: [],
     welcomeSubject: 'Welcome to {{firm}} CRM - your account is ready',
     // The words the office would write itself. Placeholders in double braces are
     // filled in per person; a line starting with "- " becomes a bullet.
