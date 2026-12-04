@@ -76,6 +76,7 @@ import {
   noticeSignature,
   ACCESS_VERSION,
   withAccessVersion,
+  seedCustomAccess,
   planOrder,
   foldDept,
   sameDept,
@@ -181,6 +182,7 @@ import {
   listUserSessions,
   listAllSessions,
   revokeSession,
+  revokeSessionsFor,
   revokeOtherSessions,
   touchSession,
   touchSignIn,
@@ -566,13 +568,13 @@ app.post('/api/auth/login', async (c) => {
   // get a session. The owner and anyone who can hand out access are exempt, so
   // the gate can never lock the person who set it out of their own CRM.
   const gate = await getSettings(c.env.DB);
-  if (!loginAllowed(user, gate.access, gate.accessPeople, gate.accessCustom)) {
+  if (!loginAllowed(user, gate.access, gate.accessPeople, gate.accessCustom, gate.accessDept)) {
     await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'user', user.sub, 'signin',
-      `${user.name || email} was turned away - no Login access`);
+      `${user.name || email} was turned away - Access denied (no Login tick)`);
     return c.json(
       {
         error: 'login_access',
-        message: 'Your account does not have the Login access. Ask an admin to tick it in Settings → Access control.',
+        message: 'Access denied. This account may not sign in - an admin has to tick Login for you in Settings → Access control.',
       },
       403,
     );
@@ -2678,6 +2680,22 @@ app.put('/api/settings', async (c) => {
     // already were, so nobody can hand their department more than they hold.
     s.accessDept = restrictDeptAccess(before.accessDept || {}, s.accessDept || {});
   }
+  // A control the admin has just invented arrives ticked for everybody.
+  //
+  // The other reading - "it exists, nobody holds it, so nobody may use it" - is
+  // how adding "Login" shut the whole plant out of the CRM on the afternoon it
+  // was added. A restriction is an untick somebody makes; a control nobody has
+  // is a door nobody can open, which is not what "add an access control" means.
+  // Everything is seeded: the roles, the department rules and the personal
+  // lists, because each of the three can replace the others.
+  const beforeKeys = new Set((before.accessCustom || []).map((d) => d && d.key).filter(Boolean));
+  const addedKeys = (s.accessCustom || []).map((d) => d && d.key).filter((k) => !!k && !beforeKeys.has(k));
+  if (addedKeys.length) {
+    const seeded = seedCustomAccess(s.access, s.accessDept, s.accessPeople, addedKeys);
+    s.access = seeded.access;
+    s.accessDept = seeded.accessDept;
+    s.accessPeople = seeded.accessPeople;
+  }
   await saveSettings(c.env.DB, s, u.sub);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'settings', '1', 'update',
     `Design ${s.dur.des}d, approval ${s.dur.apr}d, procurement ${s.dur.pro}d, capacity ${s.cap} MT/day`);
@@ -2691,6 +2709,28 @@ app.put('/api/settings', async (c) => {
   if (matrixMoved.length) {
     await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'access', null, 'access-changed',
       `Permission matrix updated by ${u.name || u.email || 'an admin'} (${matrixMoved.join(', ')})`);
+  }
+  /* A door that closes has to close behind the people already through it.
+   *
+   * Taking the Login tick away used to mean "from their next sign-in", which for
+   * somebody who stays signed in all day is the same as "never". Every account
+   * whose door is now shut loses its sessions on the spot, and the audit trail
+   * says so once, with their names, because this is the one save that can empty
+   * a room.
+   */
+  if (matrixMoved.length) {
+    const shut: User[] = [];
+    for (const row of await listUsers(c.env.DB)) {
+      if (!row.active) continue;
+      if (row.sub === u.sub) continue;
+      if (loginAllowed(row, s.access, s.accessPeople, s.accessCustom, s.accessDept)) continue;
+      await revokeSessionsFor(c.env.DB, row.sub);
+      shut.push(row);
+    }
+    if (shut.length) {
+      await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'access', null, 'login-revoked',
+        `Access denied and signed out: ${shut.map((r) => r.name || r.email || r.sub).join(', ')}`);
+    }
   }
 
   /* The planning numbers are not a row: they are the arithmetic every order is

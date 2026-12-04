@@ -87,7 +87,7 @@ export const DEFAULT_ACCESS: AccessMap = {
  * to gain the tick the role already had, or the upgrade itself would take order
  * entry away from every Sales editor - the opposite of a fix.
  */
-export const ACCESS_VERSION = 4;
+export const ACCESS_VERSION = 5;
 
 /**
  * Bring a stored settings row up to the Access rules in this build.
@@ -106,19 +106,27 @@ export const ACCESS_VERSION = 4;
  * nothing else. Only the role list moves, so an owner an admin has ticked
  * something for keeps it: a personal grant is a decision, not a default.
  */
-export function withAccessVersion<S extends { access?: AccessMap; accessVersion?: number }>(s: S): S {
+export function withAccessVersion<S extends {
+  access?: AccessMap;
+  accessVersion?: number;
+  accessDept?: Record<string, string[]>;
+  accessPeople?: PeopleAccess;
+  accessCustom?: AccessDef[];
+}>(s: S): S {
   if (Number(s.accessVersion || 0) >= ACCESS_VERSION) return s;
   const from = Number(s.accessVersion || 0);
   const access: AccessMap = {};
   for (const [role, list] of Object.entries(s.access || {})) {
     access[role] = Array.isArray(list) ? [...list] : [];
   }
-  // Only the built-in Editor role ever had this shortcut.
-  if (access.editor) {
+  // The v1 shortcut that let an Editor's department decide order entry. It is
+  // scoped to the rows that were written under v1 on purpose: it used to be
+  // protected by the early return above, and the day a new version is added that
+  // protection is gone - an untick saved under v4 would silently come back.
+  if (from < 2) {
     if (!access.editor.includes('order')) access.editor = ['order', ...access.editor];
-  } else {
-    access.editor = [...DEFAULT_ACCESS.editor];
   }
+  if (!access.editor) access.editor = [...DEFAULT_ACCESS.editor];
   if (from < 3) {
     for (const role of new Set([...Object.keys(access), ...Object.keys(DEFAULT_ACCESS)])) {
       const pages = role === 'admin' ? PAGE_ACTIONS : STAFF_PAGES;
@@ -130,7 +138,64 @@ export function withAccessVersion<S extends { access?: AccessMap; accessVersion?
   if (from < 4 && access.owner) {
     access.owner = access.owner.filter((k) => k !== 'page_users');
   }
+  // v4 → v5: an invented control is granted to everybody before it can deny any
+  // of them. Adding "Login" used to be a locked door - the control existed, no
+  // role, department or person held it, and the plant was turned away at the
+  // sign-in screen the same afternoon. A control that arrives ticked nowhere is
+  // not a restriction an admin wrote; it is a control that was never set up. So
+  // it starts ON for everyone, and shutting somebody out becomes an untick
+  // somebody makes on purpose.
+  if (from < 5) {
+    const keys = (s.accessCustom || []).map((d) => (d && d.key) || '').filter(Boolean);
+    if (keys.length) {
+      const seeded = seedCustomAccess(access, s.accessDept, s.accessPeople, keys);
+      return {
+        ...s,
+        access: seeded.access,
+        accessDept: seeded.accessDept,
+        accessPeople: seeded.accessPeople,
+        accessVersion: ACCESS_VERSION,
+      };
+    }
+  }
   return { ...s, access, accessVersion: ACCESS_VERSION };
+}
+
+/**
+ * Give an invented access control to everybody who can currently get in.
+ *
+ * All three places a tick can live are seeded, because all three can *replace*
+ * each other: a personal list beats the department rule, and the department rule
+ * beats the role. Ticking only one of them would make "everyone has it" depend
+ * on which screen somebody was looked at from - which is the same half-applied
+ * permission the Access screen already fights against.
+ *
+ * Roles and departments that are not stored yet are left alone: they follow the
+ * preset, and the preset is the thing being ticked. Inventing a list for them
+ * would create a rule nobody wrote.
+ */
+export function seedCustomAccess(
+  access: AccessMap | undefined,
+  deptAccess: Record<string, string[]> | undefined,
+  people: PeopleAccess | undefined,
+  keys: string[],
+): { access: AccessMap; accessDept: Record<string, string[]>; accessPeople: PeopleAccess } {
+  const copy = (map: Record<string, string[]> | undefined): Record<string, string[]> => {
+    const out: Record<string, string[]> = {};
+    for (const [k, list] of Object.entries(map || {})) out[k] = Array.isArray(list) ? [...list] : [];
+    return out;
+  };
+  const nextAccess = copy(access);
+  const nextDept = copy(deptAccess);
+  const nextPeople = copy(people);
+  const add = (list: string[], key: string) => { if (!list.includes(key)) list.push(key); };
+  for (const key of keys) {
+    if (!key) continue;
+    for (const list of Object.values(nextAccess)) add(list, key);
+    for (const list of Object.values(nextDept)) add(list, key);
+    for (const list of Object.values(nextPeople)) add(list, key);
+  }
+  return { access: nextAccess, accessDept: nextDept, accessPeople: nextPeople };
 }
 
 /** One purpose's sender. `from` is a bare address; the display name is the

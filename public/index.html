@@ -117,6 +117,22 @@
         <button class="btn primary large" type="submit">Create admin account</button>
         <p class="fine">Full control: settings, users and every department.</p>
       </form>
+
+      <!-- ── the door, said plainly ──────────────────────────────────
+           When Access control carries a "Login" tick and this account has not
+           got it, the server answers 403 and the password is never the point.
+           A toast over a form that stays there reads like a wrong password, so
+           the form steps aside and the reason takes its place. -->
+      <div id="gateDenied" class="gate-denied" hidden>
+        <span class="gate-denied-ico" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="10" rx="2.5" /><path d="M8 10V7.5a4 4 0 0 1 8 0V10" /><path d="M12 14v2.5" /></svg>
+        </span>
+        <p class="h-eyebrow">Login is not ticked for this account</p>
+        <h1>Access denied</h1>
+        <p class="gate-sub" id="gateDeniedWhy">This account may not sign in.</p>
+        <button class="btn primary large" type="button" id="gateDeniedBack">Back to sign in</button>
+        <p class="fine">Login is a tick in <b>Settings &rarr; Access control</b>. An admin can turn it back on for you - the tick is checked again at the next sign-in.</p>
+      </div>
     </section>
   </div>
 </div>

@@ -1605,8 +1605,41 @@ function showGate(mode = 'login') {
   const setupForm = $('#setupForm');
   if (loginForm) loginForm.hidden = setup;
   if (setupForm) setupForm.hidden = !setup;
+  const denied = $('#gateDenied');
+  if (denied) denied.hidden = true;
   closeModal();
   closeDrawer();
+}
+
+/**
+ * The door is shut for this account, and it is not the password.
+ *
+ * The server answers 403 `login_access` when Access control carries a Login
+ * tick and this person has not got it. A toast over a sign-in form that stays
+ * put reads as "wrong password", so the form steps aside and the reason takes
+ * its place - with one way back, because the tick may be turned on a minute
+ * later and a reload is not something to ask of somebody already confused.
+ */
+function showAccessDenied(why) {
+  bootClear();
+  $('#gate').hidden = false;
+  $('#shell').hidden = true;
+  const loginForm = $('#loginForm');
+  const setupForm = $('#setupForm');
+  if (loginForm) loginForm.hidden = true;
+  if (setupForm) setupForm.hidden = true;
+  const box = $('#gateDeniedWhy');
+  if (box) box.textContent = why || 'This account may not sign in.';
+  const panel = $('#gateDenied');
+  if (panel) panel.hidden = false;
+  closeModal();
+  closeDrawer();
+}
+
+function showSignInAgain() {
+  showGate('login');
+  const email = document.querySelector('#loginForm input[name=email]');
+  if (email) email.focus();
 }
 
 async function loadApp(opts = {}) {
@@ -1886,12 +1919,21 @@ function wireAuthForms() {
         if (S.d && S.d.me) render(); else await loadApp();
         toast('Signed in', 'ok');
       } catch (e) {
+        // A closed door is not a wrong password, and the screen has to say which
+        // one it was: the sign-in form steps aside for the Access denied card.
+        if (e && e.status === 403 && (e.code === 'login_access' || (e.data && e.data.error === 'login_access'))) {
+          showAccessDenied(e.message);
+          return;
+        }
         toast(e.message || 'Sign in failed', 'err');
       } finally {
         btn.disabled = false;
       }
     });
   }
+
+  const backToSignIn = $('#gateDeniedBack');
+  if (backToSignIn) backToSignIn.addEventListener('click', showSignInAgain);
 
   // "Forgot your password?" - the sign-in screen is the only place this can be
   // reached, because by definition nobody is signed in.
@@ -6665,6 +6707,7 @@ function accessCardHtml(canEdit, canPower) {
         <button class="btn ghost small" data-act="add-access-key" ${canEdit ? '' : 'disabled'}>+ Add access</button>
       </div>
     </div>
+    ${customKeys.has('login') ? `<p class="sub-line access-login-note" style="margin:2px 0 0">Login is the door, not a task: ticked, this person gets in at the sign-in screen; unticked, they are told Access denied and the sessions they already have are closed when you save. A new access control arrives ticked for everybody - take it away from the people who should not have it.</p>` : ''}
     <div class="access-pages">
       <p class="access-group">Work pages <span>what they see on the sidebar</span></p>
       <div class="access-ticks">${pageGroup('Work pages')}</div>
