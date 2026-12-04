@@ -5392,3 +5392,14 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   #view table.rows-as-cards tr { grid-template-columns: minmax(0, 1fr) auto; }
   #view table.rows-as-cards td { min-width: 0; }
 }
+
+/* On a phone the status chip beside a section heading ("1 day(s) overdue at
+   Design & BOM") took the room the heading needed and sat on top of it. The
+   heading gets its own line and the chip wraps under it. */
+@media (max-width: 640px) {
+  .drawer-sec-head { flex-wrap: wrap; row-gap: 6px; }
+  .drawer-sec-head .lead { flex: 1 1 100%; }
+  .drawer-sec-head > .badge,
+  .drawer-sec-head > .hint,
+  .drawer-sec-head > .inline { margin-left: auto; }
+}
