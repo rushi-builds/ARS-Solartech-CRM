@@ -85,7 +85,9 @@ console.log('the phone layouts that already existed are still there');
     'the order book turns rows into cards rather than a table to pan across');
   ok(/\.table-wrap \{/.test(css) && /\.table-wrap \{[^}]*overflow/.test(css),
     'and the tables that stay tables scroll inside their own box');
-  ok(/\.stage-wrap \{ overflow-x: auto; \}/.test(css), 'the stage board scrolls sideways, it does not crush');
+  ok(/\.stage-head \{ display: none; \}/.test(css), 'the stage header gives way to the card layout');
+  ok(/"plan done"\s+"team team"\s+"who act"/.test(css), 'a step stacks: dates, team, then who and the button');
+  ok(/\.stage-wrap \.stage-list \{ min-width: 0; \}/.test(css), 'and nothing keeps a desktop width');
   ok(/\.gate-card \{ grid-template-columns: minmax\(0, 1fr\);/.test(css), 'the sign-in card is one column');
 }
 

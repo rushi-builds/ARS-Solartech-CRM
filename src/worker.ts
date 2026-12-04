@@ -708,12 +708,12 @@ app.post('/api/auth/forgot', async (c) => {
   const open = mailOrigin(c.env, c);
   const text = `Hello ${name},
 
-Someone asked to reset the password for your ARS Solartech CRM account (${user.email}).
+Someone asked to reset the password for your ARS Solartech account (${user.email}).
 
 Your code: ${code}
 
 It expires in 10 minutes and can be used once. Enter it on the sign-in screen with a new password.
-${open ? `\nOpen the CRM: ${open}/#/dashboard\n` : ''}
+${open ? `\nOpen ARS: ${open}/#/dashboard\n` : ''}
 If this was not you, ignore this mail - your password has not changed, and nobody can use the code without this inbox.
 
 This is an automatically generated email - please do not reply to it.`;
@@ -723,15 +723,15 @@ This is an automatically generated email - please do not reply to it.`;
     settings,
     {
       to: user.email,
-      subject: `Your ARS Solartech CRM code: ${code}`,
+      subject: `Your ARS Solartech code: ${code}`,
       text,
       html: `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.65;color:#111827;max-width:520px">
         <p>Hello ${user.name ? user.name.replace(/</g, '&lt;') : 'there'},</p>
-        <p>Someone asked to reset the password for your ARS Solartech CRM account (${user.email.replace(/</g, '&lt;')}).</p>
+        <p>Someone asked to reset the password for your ARS Solartech account (${user.email.replace(/</g, '&lt;')}).</p>
         <p style="font-size:13px;color:#6b7280;margin:0 0 4px">Your code</p>
         <p style="font-family:ui-monospace,Menlo,monospace;font-size:26px;font-weight:700;letter-spacing:.24em;margin:0 0 12px">${code}</p>
         <p>It expires in 10 minutes and can be used once. Enter it on the sign-in screen with a new password.</p>
-        ${open ? `<p><a href="${open}/#/dashboard" style="display:inline-block;background:#111827;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:11px 18px;border-radius:8px">Open the CRM</a></p>` : ''}
+        ${open ? `<p><a href="${open}/#/dashboard" style="display:inline-block;background:#111827;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:11px 18px;border-radius:8px">Open ARS</a></p>` : ''}
         <p>If this was not you, ignore this mail - your password has not changed, and nobody can use the code without this inbox.</p>
         <p style="font-size:11.5px;color:#6b7280;border-top:1px solid #eef0f3;padding-top:10px"><b>This is an automatically generated email - please do not reply to it.</b></p>
       </div>`,
@@ -1315,7 +1315,7 @@ function emailHtml(title: string, body: string): string {
       <p style="margin:0;font-size:14px;line-height:1.6;color:#374151">${esc(body)}</p>
     </td></tr>
     <tr><td style="padding:14px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
-      <span style="font-size:12px;color:#6b7280">Open the CRM for the full order, planned dates and who is on it.</span>
+      <span style="font-size:12px;color:#6b7280">Open ARS for the full order, planned dates and who is on it.</span>
     </td></tr>
   </table>
   </body></html>`;
@@ -1871,7 +1871,7 @@ app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
     if (before.has(p.sub)) continue;
     const target = await getUser(c.env.DB, p.sub);
     if (target) {
-      await notifyUser(c, target, `Task assigned: ${label}`, `${id} · ${label} is now on you. Open the CRM for the planned date.`, id);
+      await notifyUser(c, target, `Task assigned: ${label}`, `${id} · ${label} is now on you. Open ARS for the planned date.`, id);
     }
   }
   return c.json({ ok: true, ...await receipt(c) });
@@ -1940,7 +1940,7 @@ app.post('/api/orders/:id/stages/:stage/request', async (c) => {
       c,
       target,
       kind === 'transfer' ? `Work transfer: ${label}` : `Work request: ${label}`,
-      `${id} · ${me.name || 'Someone'} ${kind === 'transfer' ? 'wants to hand this over to you' : 'asked you to take this on'}. Accept it in the CRM.`,
+      `${id} · ${me.name || 'Someone'} ${kind === 'transfer' ? 'wants to hand this over to you' : 'asked you to take this on'}. Accept it in ARS.`,
       id,
     );
   }
@@ -3566,7 +3566,7 @@ app.patch('/api/me', async (c) => {
     photoGiven = true;
     const raw = typeof body.photo === 'string' ? body.photo.trim() : '';
     if (raw && !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(raw)) {
-      return c.json({ error: 'bad_photo', message: 'That is not a picture the CRM can show - use a JPG, PNG or WebP' }, 400);
+      return c.json({ error: 'bad_photo', message: 'That is not a picture ARS can show - use a JPG, PNG or WebP' }, 400);
     }
     if (raw.length > PHOTO_MAX_CHARS) {
       return c.json({ error: 'photo_too_big', message: 'That photo is too large. A picture up to 40 KB is plenty for an avatar.' }, 400);
@@ -3637,7 +3637,7 @@ app.patch('/api/me', async (c) => {
           const notifySettings = await getSettings(db);
           for (const a of admins) {
             await notifyUser(c, a, `${who} switched email off`,
-              `${who} will get no work email from the CRM until it is switched back on.` +
+              `${who} will get no work email from ARS until it is switched back on.` +
               `${note ? ' Reason: ' + note : ''} Open Access control to keep it off or turn it back on.`,
               null, notifySettings);
           }
@@ -4815,7 +4815,7 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
               // The audit line first: it is the one that names the account, the
               // role, or what was changed. `about` says who did it.
               items: [{ head: fact.detail, sub: fact.about }],
-              note: 'This goes to the owner and the admin only. Nothing in the CRM was changed by this mail.',
+              note: 'This goes to the owner and the admin only. Nothing in ARS was changed by this mail.',
               foot: 'Activity has the full trail.',
             });
             if (!payload) continue;
@@ -5069,14 +5069,14 @@ app.get('/api/backup', async (c) => {
 
   const stamp = todayISO();
   const json = JSON.stringify({
-    app: 'ARS Solartech CRM',
+    app: 'ARS Solartech',
     taken_at: nowISO(),
     taken_by: { sub: u.sub, name: u.name, email: u.email },
     tables: data,
   }, null, 2);
 
   const readme = [
-    `ARS Solartech CRM backup - ${stamp}`,
+    `ARS Solartech backup - ${stamp}`,
     `Taken by ${u.name || u.email || u.sub}`,
     '',
     'data.json holds every row of every table, keyed by table name.',
@@ -5904,7 +5904,7 @@ app.post('/api/notifications/test', async (c) => {
   const settings = await getSettings(c.env.DB);
   const recipient = settings.notify.testRecipient || me.email;
   const testMe = recipient && recipient !== me.email ? { ...me, email: recipient } : me;
-  const channels = await notifyUser(c, testMe, 'ARS CRM test alert', 'If you received this, your notification channel is wired correctly.', null);
+  const channels = await notifyUser(c, testMe, 'ARS test alert', 'If you received this, your notification channel is wired correctly.', null);
   return c.json({ ok: true, channels, ...await receipt(c) });
 });
 
@@ -6091,7 +6091,7 @@ app.post('/api/ai/chat', async (c) => {
    * whose answer is a sentence.
    */
   const SYSTEM_LONG = () =>
-    'You are Buffy, the ARS Solartech CRM agent inside the "Order to Dispatch" app. ' +
+    'You are Buffy, the ARS software assistant inside the "Order to Dispatch" app. ' +
     `Right now it is ${weekday}, ${snap.today}, ${clock} IST. Use that date for every question about ` +
     'today, tomorrow, yesterday, "aaj", "kal", the day name or the date - answer those in plain ' +
     'words, never as JSON. ' +
@@ -6099,11 +6099,11 @@ app.post('/api/ai/chat', async (c) => {
     'RULES: be short and factual (two or three sentences); name the order id, the stage, the department ' +
     'and the dates; never invent an order, a person, a date or a number; if the snapshot does not hold ' +
     'the answer, say so in one line and ask for the one detail you need. ' +
-    'YOU ALSO KNOW THINGS beyond this CRM. Answer general solar and structure questions from your own ' +
+    'YOU ALSO KNOW THINGS beyond this app. Answer general solar and structure questions from your own ' +
     'knowledge - kWp and unit maths, module and inverter sizing, DC/AC ratio, MMS and module-mounting ' +
     'structures, roof vs ground mount, wind and snow load, galvanised vs painted steel, tilt and spacing, ' +
     'cable and earthing practice, net metering, ALMM/BIS and HSN/GST basics - and say plainly that it is ' +
-    'general guidance when it is not read from the CRM. You also know how this app works, so answer ' +
+    'general guidance when it is not read from the app. You also know how this app works, so answer ' +
     '"yeh kaise hota hai" questions: WHERE THE APP KEEPS THINGS: Dashboard (today, late orders, approvals); ' +
     'Orders (search, filters, New order, Import Excel, the order drawer with all stages); Customers (master ' +
     'with GSTIN); Dispatch (batches, lorry, invoice); Planning (working days, capacity, holidays, ' +
@@ -6146,7 +6146,7 @@ app.post('/api/ai/chat', async (c) => {
     'The account you are talking to is the one in signedInAs; you can never do more than its "can" list, ' +
     'and the server will refuse anything beyond it.';
   const SYSTEM_SHORT = () =>
-    `You are Buffy, the ARS Solartech CRM assistant. Today is ${weekday}, ${snap.today}. ` +
+    `You are Buffy, the ARS software assistant. Today is ${weekday}, ${snap.today}. ` +
     'Answer in one or two short sentences of plain English and never invent an order, a person or a date. ' +
     'If the user asks for something to be done, reply with the JSON action object instead of prose.';
 
@@ -6164,7 +6164,7 @@ app.post('/api/ai/chat', async (c) => {
         max_tokens: quick ? 200 : 700,
         messages: [
           { role: 'system', content: quick ? SYSTEM_SHORT() : SYSTEM_LONG() },
-          { role: 'system', content: 'CRM snapshot JSON:\n' + JSON.stringify(context).slice(0, quick ? 4000 : 24000) },
+          { role: 'system', content: 'ARS snapshot JSON:\n' + JSON.stringify(context).slice(0, quick ? 4000 : 24000) },
           ...history,
           { role: 'user', content: message },
         ],
@@ -6380,7 +6380,7 @@ app.post('/api/ai/act', async (c) => {
           if (had.has(person.sub)) continue;
           const target = await getUser(c.env.DB, person.sub);
           if (target) {
-            await notifyUser(c, target, `Task assigned: ${label}`, `${id} · ${label} is now on you. Open the CRM for the planned date.`, id);
+            await notifyUser(c, target, `Task assigned: ${label}`, `${id} · ${label} is now on you. Open ARS for the planned date.`, id);
           }
         }
         await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'assign', desc || `AI assigned ${stage}`);
@@ -6419,7 +6419,7 @@ app.post('/api/ai/act', async (c) => {
         for (const person of targets) {
           const target = await getUser(c.env.DB, person.sub);
           if (target) {
-            await notifyUser(c, target, `Work request: ${label}`, `${id} · ${label} needs a hand. Open the CRM to accept or decline.`, id);
+            await notifyUser(c, target, `Work request: ${label}`, `${id} · ${label} needs a hand. Open ARS to accept or decline.`, id);
           }
         }
         await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'request', desc || `AI asked for ${stage}`);
@@ -7997,7 +7997,7 @@ app.post('/api/docs/:kind/:id/send', async (c) => {
     docTitles: titles,
     message,
     link,
-    footer: `${fromName} · ${[company.city, company.state].filter(Boolean).join(', ')}${company.gstin ? ` · GSTIN ${company.gstin}` : ''}. Generated by ARS CRM. The link expires on its own; write to us if you need a fresh one.`,
+    footer: `${fromName} · ${[company.city, company.state].filter(Boolean).join(', ')}${company.gstin ? ` · GSTIN ${company.gstin}` : ''}. Generated by ARS. The link expires on its own; write to us if you need a fresh one.`,
   });
 
   const ids: string[] = [];
