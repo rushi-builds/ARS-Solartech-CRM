@@ -5403,3 +5403,21 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   .drawer-sec-head > .hint,
   .drawer-sec-head > .inline { margin-left: auto; }
 }
+
+/* ── the sign-in card, on a phone ──────────────────────────────
+   The desktop card is a logo band and a form in one rounded panel. Stacked at
+   980px the band kept its desktop padding and a 340px logo, so the card was
+   taller than the screen: the footer text sat under the fold and the card looked
+   like a different page from the laptop's. The band is now a head, not a hero -
+   same panel, same border, everything in one screen. */
+@media (max-width: 640px) {
+  .gate { padding: 16px 14px; min-height: 100dvh; }
+  .gate-card { border-radius: 18px; }
+  .gate-brand { padding: 16px 18px 14px; gap: 10px; }
+  .gate-logo { width: min(210px, 72%); }
+  .gate-brand-top { gap: 10px; }
+  .gate-panel { padding: 20px 18px 22px; }
+  .gate-form h1 { font-size: 22px; }
+  .gate-sub { margin: -2px 0 4px; }
+  .gate-form .btn.large { margin-top: 4px; }
+}
