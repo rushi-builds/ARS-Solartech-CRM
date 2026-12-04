@@ -116,6 +116,15 @@ const ai = createServer((req, res) => {
       ].join('\n'));
       return;
     }
+    // A model that answers with the action contract, the way the prompt asks it to.
+    if (mode === 'action') {
+      answer(JSON.stringify({
+        act: 'create_order',
+        desc: 'Creating the order for Action Solar',
+        params: { customer: 'Action Solar', project: 'AI action', mt: 4, conf_date: day(1), due_date: day(30) },
+      }));
+      return;
+    }
     if (mode === 'invent') { answer('Your work is 4090 days ahead of plan.'); return; }
     answer('Start with the first task - the rest can wait until it is done.');
   });
@@ -387,6 +396,27 @@ try {
     ok((await aiCalls()) === 1, 'without asking the other models for the same refusal', String(await aiCalls()));
     ok(/key/i.test(refused.json?.message || ''), 'and the message names the thing to fix', refused.json?.message);
     await setMode('good');
+  }
+
+  /**
+   * The agent half: what the model asks for must arrive as an action the browser
+   * can run, not as a block of JSON printed into the chat.
+   */
+  console.log('\nthe assistant does the work, not only the talking');
+  {
+    await setMode('action');
+    const before = ((await api('/api/bootstrap', {}, cookie)).json.orders || []).length;
+    const ask = await post('/api/ai/chat', { message: 'Action Solar ke liye 4 MT ka order banao' });
+    ok(ask.json?.action?.act === 'create_order', 'a JSON answer comes back as an action', ask.text.slice(0, 180));
+    ok(!/"act"\s*:/.test(ask.json?.reply || ''), 'and the chat line is a sentence, not the raw JSON', ask.json?.reply);
+    const run = await post('/api/ai/act', ask.json.action);
+    ok(run.json?.ok === true && !!run.json?.id, 'the action runs and names the order', run.text.slice(0, 180));
+    const after = ((await api('/api/bootstrap', {}, cookie)).json.orders || []).length;
+    ok(after === before + 1, 'and the order is really in the book', `${before} → ${after}`);
+
+    await setMode('good');
+    const know = await post('/api/ai/chat', { message: 'aaj ki date kya hai?' });
+    ok(know.status === 200 && !!know.json?.reply, 'a short question still gets an answer', know.text.slice(0, 140));
   }
 } catch (e) {
   console.log('  FAIL the run threw: ' + (e && e.message ? e.message : e));
