@@ -69,7 +69,8 @@ console.log('\nwhen the server answers badly, the card says why instead of going
   const script = window.document.createElement('script');
   script.textContent = appJs;
   window.document.body.appendChild(script);
-  await new Promise((r) => setTimeout(r, 900));
+  // Long enough for the grace the watchdog gives a failure before it paints it.
+  await new Promise((r) => setTimeout(r, 1500));
   const d = window.document;
   const card = d.getElementById('boot');
   ok(!!card, 'the card is still on screen, so the page is not white');
@@ -84,23 +85,85 @@ console.log('\nwhen the server answers badly, the card says why instead of going
   ok(line && /did not open/.test(line.textContent), 'the heading names what happened, not a code');
 }
 
-console.log('\nthe watchdog can be told, and says it once');
+console.log('\nthe watchdog can be told, and says it once - after a beat');
 {
   const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously', pretendToBeVisual: true });
   const { window } = dom;
+  const d = window.document;
   ok(typeof window.__arsBootFail === 'function', 'the page exposes one way to fail');
   window.__arsBootFail('app.js did not load.');
-  const why = window.document.getElementById('bootWhy');
-  const line = window.document.getElementById('bootLine');
-  ok(why && /app\.js did not load/.test(why.textContent), 'and the real message survives intact');
+  // A failure is announced after a short grace, not on the spot: the card used
+  // to flash its alarm for a second on an ordinary reload, over a page that was
+  // about to be fine.
+  ok(!d.querySelector('#boot').classList.contains('failed'), 'the alarm does not fire in the same breath');
+  ok(/Opening your workspace/.test(d.getElementById('bootLine').textContent), 'the card still says it is opening');
+  await new Promise((r) => setTimeout(r, 1200));
+  const why = d.getElementById('bootWhy');
+  const line = d.getElementById('bootLine');
+  ok(why && !why.hidden && /app\.js did not load/.test(why.textContent), 'and the real message survives intact',
+    why ? why.textContent : '');
   ok(line && /did not open/.test(line.textContent), 'with a plain heading above it');
-  const ring = window.document.querySelector('#boot .boot-ring');
+  const ring = d.querySelector('#boot .boot-ring');
   ok(ring && ring.style.display === 'none', 'and the spinner stops, because nothing is coming');
   // Once the app is up, a later error belongs to a toast, not the boot card.
   window.__arsBootDone = true;
   const before = why.textContent;
   window.__arsBootFail('something later');
+  await new Promise((r) => setTimeout(r, 1200));
   ok(why.textContent === before, 'a failure after boot does not rewrite the card');
+}
+
+console.log('\na failure that clears itself never reaches the card');
+{
+  const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously', pretendToBeVisual: true });
+  const { window } = dom;
+  const d = window.document;
+  // The shape of the bug the shop reported: something says "failed", the app
+  // then paints within the second, and the card flashed an alarm at the person
+  // on the way to the sign-in screen.
+  window.__arsBootFail('app.js did not load. This is usually a deploy that is still finishing - press Reload in a moment.');
+  await new Promise((r) => setTimeout(r, 300));
+  window.__arsBootDone = true;
+  window.document.getElementById('boot').classList.add('gone');
+  await new Promise((r) => setTimeout(r, 1300));
+  ok(!d.getElementById('bootWhy') || d.getElementById('bootWhy').hidden || d.getElementById('boot').classList.contains('gone'),
+    'a boot that finishes inside the grace leaves no alarm behind');
+  ok(!d.getElementById('boot').classList.contains('failed'), 'the card never turned into the failed state');
+}
+
+console.log('\nonly our own script is ever blamed');
+{
+  const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously', pretendToBeVisual: true });
+  const { window } = dom;
+  const d = window.document;
+  const blame = async (tag) => {
+    tag.dispatchEvent(new window.Event('error', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 1150));
+    const failed = d.getElementById('boot').classList.contains('failed');
+    // Reset for the next case.
+    d.getElementById('boot').classList.remove('failed');
+    if (d.getElementById('bootWhy')) d.getElementById('bootWhy').hidden = true;
+    return failed;
+  };
+  // A third party's script - the font sheet, an extension's - is not this app.
+  const other = d.createElement('script');
+  other.setAttribute('src', 'https://accounts.google.example/gsi/client');
+  d.body.appendChild(other);
+  ok(!(await blame(other)), 'a third-party script failing is not "app.js did not load"');
+
+  // And a script that already ran cannot be described as "did not load".
+  window.__arsAppLoaded = true;
+  const mine = d.createElement('script');
+  mine.setAttribute('src', 'app.js?v=abc123');
+  d.body.appendChild(mine);
+  ok(!(await blame(mine)), 'a script that already ran is never called missing');
+
+  // The real case still reports, because nothing ran and nothing painted.
+  window.__arsAppLoaded = false;
+  const real = d.createElement('script');
+  real.setAttribute('src', 'app.js?v=deadbeef');
+  d.body.appendChild(real);
+  ok(await blame(real), 'while our script never arriving still says so');
 }
 
 console.log(bad ? `\n${bad} check(s) failed` : '\nall checks passed');

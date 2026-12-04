@@ -265,13 +265,40 @@
      threw before it could, say so on the card instead of leaving the page
      white. It never pretends to know more than it does: the message is the
      real one, and Reload is the cure for the two common causes (a half-finished
-     deploy, a stale cached bundle). */
+     deploy, a stale cached bundle).
+
+     Two rules keep it from crying wolf, both learned from the card appearing for
+     a second on a normal reload and then vanishing:
+
+     1. It only blames app.js when app.js is what failed AND it never ran. A
+        script that already executed is not "did not load", and a third party's
+        script (the font sheet, an extension's) is not this app.
+     2. A failure is announced after a short grace, not instantly. A script
+        request that was cancelled by the next page's navigation, or a fetch
+        that answers in the same second, is not news - and announcing it painted
+        an alarm over a page that was about to be fine. */
   (function () {
     var boot = document.getElementById('boot');
     if (!boot) return;
     window.__arsBootDone = false;
-    function fail(why) {
+    window.__arsAppLoaded = false;
+    var pendingFail = 0;
+    function fail(why, now) {
       if (window.__arsBootDone || !boot.isConnected) return;
+      clearTimeout(pendingFail);
+      if (now !== true) {
+        // Give the page the moment it needs to finish. A real failure is still
+        // on the card a second later; a self-clearing one never appears at all.
+        pendingFail = setTimeout(function () { paint(why); }, 1000);
+        return;
+      }
+      paint(why);
+    }
+    function paint(why) {
+      if (window.__arsBootDone || !boot.isConnected || boot.classList.contains('failed')) return;
+      // The script arrived while the alarm was waiting its turn: "did not load"
+      // is no longer true, so it is not said.
+      if (window.__arsAppLoaded && /app\.js did not load/.test(String(why || ''))) return;
       var line = document.getElementById('bootLine');
       var box = document.getElementById('bootWhy');
       var acts = document.getElementById('bootActs');
@@ -292,7 +319,15 @@
     });
     window.addEventListener('error', function (e) {
       var t = e && e.target;
-      if (t && t.tagName === 'SCRIPT') { fail('app.js did not load. This is usually a deploy that is still finishing - press Reload in a moment.'); return; }
+      if (t && t.tagName === 'SCRIPT') {
+        var src = t.getAttribute ? (t.getAttribute('src') || '') : '';
+        // Not our script, or our script already ran: either way this is not
+        // "app.js did not load", and saying so would be a lie on a page that is
+        // about to boot perfectly.
+        if (!/app\.js/.test(src) || window.__arsAppLoaded) return;
+        fail('app.js did not load. This is usually a deploy that is still finishing - press Reload in a moment.');
+        return;
+      }
       if (!window.__arsBootDone) fail((e && e.message) ? e.message : 'A script stopped while the app was starting.');
     }, true);
     window.addEventListener('unhandledrejection', function (e) {
