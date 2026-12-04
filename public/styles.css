@@ -5377,3 +5377,10 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 #view table.rows-as-cards td[data-label="Order"] .sub-line {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+
+/* The pick tick sits in the corner of a phone card and was 35px wide, so an
+   order number starting 24px in ran underneath it: "OC/26-27/232" read as
+   "…/26-27/232". The title line now starts clear of the tick. */
+@media (max-width: 760px) {
+  #view table.rows-as-cards td[data-label="Order"] { padding-left: 46px; }
+}
