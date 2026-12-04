@@ -574,7 +574,10 @@ app.post('/api/auth/login', async (c) => {
     return c.json(
       {
         error: 'login_access',
-        message: 'Access denied. This account may not sign in - an admin has to tick Login for you in Settings → Access control.',
+        // Short on purpose: the screen shows "Access denied / Ask an admin for
+        // access", and the tick that decided it is in the audit row below, not
+        // in a sentence handed to whoever is standing at the door.
+        message: 'Access denied.',
       },
       403,
     );

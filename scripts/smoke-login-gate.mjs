@@ -122,9 +122,15 @@ console.log('\nthe sign-in screen carries an Access denied card');
   ok(!!panel, 'the card is in the page');
   ok(panel && panel.hidden, 'and starts out of the way');
   ok(/Access denied/.test(panel ? panel.textContent : ''), 'it says Access denied in words', panel ? panel.textContent.trim().slice(0, 40) : '');
+  ok(/\b404\b/.test(panel ? panel.textContent : ''), 'with the code above it, like an error page');
   ok(!!d.getElementById('gateDeniedBack'), 'with one way back to the form');
-  ok(/Access control/.test(panel ? panel.textContent : ''), 'and where an admin turns it back on');
-  ok(!!d.getElementById('gateDeniedWhy'), 'and a line for the server\'s own sentence');
+  ok(/Ask an admin for access/.test(panel ? panel.textContent : ''), 'and one grey line saying what to do');
+  ok(/gate-denied-sub/.test(panel ? panel.innerHTML : ''), 'which is set in the quiet style, not as the headline');
+  // Nothing about the tick, the screen it lives on, or who decides: that is the
+  // admin's business, and the person at the door only needs the four words.
+  ok(!/Login is|tick Login|Access control|Settings/.test(panel ? panel.textContent : ''),
+    'and nothing about how the door works', panel ? panel.textContent.replace(/\s+/g, ' ').trim().slice(0, 80) : '');
+  ok(!!d.getElementById('gateDeniedWhy'), 'the grey line has its own element');
 }
 
 const signIn = async (answer) => {
@@ -175,8 +181,9 @@ console.log('\na 403 from the server puts the reason where the password used to 
   const panel = d.getElementById('gateDenied');
   ok(panel && !panel.hidden, 'the Access denied card is up');
   const why = d.getElementById('gateDeniedWhy');
-  ok(why && /Access denied/.test(why.textContent), 'with the server\'s sentence, not a generic one', why ? why.textContent : '');
-  ok(/tick Login/.test(why ? why.textContent : ''), 'which says what to ask an admin for');
+  ok(why && why.textContent === 'Ask an admin for access.', 'with the one grey line, in the page\'s own words', why ? why.textContent : '');
+  ok(!/Settings|tick|Access control/.test(d.getElementById('gateDenied').textContent),
+    'and not the server\'s sentence about ticks and screens');
   ok(!d.getElementById('toasts').textContent.trim(), 'and no toast pretending it was a wrong password',
     d.getElementById('toasts').textContent.trim().slice(0, 40));
   // Back to the form, because the tick can be turned on a minute later.
@@ -293,7 +300,7 @@ console.log('\nthe Access screen says what the Login tick means');
   const deniedBody = await denied.json();
   ok(denied.status === 403 && deniedBody.error === 'login_access', 'and the door answers 403 login_access',
     String(denied.status) + ' ' + (deniedBody.error || ''));
-  ok(/^Access denied/.test(deniedBody.message || ''), 'with the words the card prints', deniedBody.message || '');
+  ok(/^Access denied\.?$/.test(deniedBody.message || ''), 'with a short sentence, not an explanation', deniedBody.message || '');
   const me = await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: oc } });
   ok(me.status === 200, 'while the owner keeps its own seat');
 
