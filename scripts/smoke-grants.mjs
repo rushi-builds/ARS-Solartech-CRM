@@ -333,6 +333,39 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
       ok(window.eval('accessUi().scope') === 'Store', 'it just opens it again');
     }
 
+    // Nothing waits for the network: with every request left hanging, the pill is
+    // still on the screen in the same click.
+    {
+      const frozen = await page(`
+        S.d = S.d || {};
+        S.d.me = { sub: 'u1', name: 'Owner', role: 'owner', accessControl: true };
+        S.d.users = [
+          { sub: 'u9', name: 'Saurabh', email: 's@ars.test', role: 'editor', dept: 'Management',
+            depts: '["Management"]', active: 1 },
+        ];
+        S.d.meta = { depts: ['Management', 'Sales', 'Purchase'] };
+        S.d.capabilities = { users: true, settings: true };
+        S.d.settings = { access: { editor: ['order'], owner: ['order'] }, accessPeople: {},
+          accessDept: {}, accessGrants: {}, profileDepts: {}, accessCustom: [], company: {}, notify: {} };
+        S.accessUI = { dept: 'Management', sub: 'u9', scope: '', draft: null };
+      `);
+      frozen.eval('window.fetch = () => new Promise(() => {});');
+      const out = frozen.eval(`
+        const b = document.createElement('button');
+        b.dataset.act = 'access-grant-add'; b.dataset.value = 'Purchase';
+        document.body.appendChild(b); b.click(); b.remove();
+        accessCardHtml(true, true);
+      `);
+      const frozenDoc = new JSDOM(`<body>${out}</body>`).window.document;
+      const bought = [...frozenDoc.querySelectorAll('.dept-pill')]
+        .find((p) => p.querySelector('.pill-name').textContent.trim() === 'Purchase');
+      ok(!!bought, 'the pill is there before the server has answered');
+      ok(frozen.eval('accessUi().scope') === 'Purchase', 'and its ticks are already open');
+      ok(/purchase/i.test(String(frozen.eval("(S.d.users.find((u) => u.sub === 'u9') || {}).depts"))),
+        'the account carries the department without waiting either',
+        String(frozen.eval("(S.d.users.find((u) => u.sub === 'u9') || {}).depts")));
+    }
+
     // One department is not a choice, so a single-department person gets no row.
     window.eval(`S.accessUI.sub = 'u7'; S.accessUI.scope = ''; S.accessUI.dept = 'Design';`);
     const single = new JSDOM(`<body>${window.eval('accessCardHtml(true, true)')}</body>`).window.document;

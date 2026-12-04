@@ -9299,6 +9299,51 @@ function deptLineOf(o, sep = ' · ') {
  * [Dispatch]". `only` is for a screen that is already standing inside one
  * department: there, the card says that floor and nothing else.
  */
+/**
+ * Write a grant into the screen before the network hears about it.
+ *
+ * Access control is a screen of clicks, and a click that waits for a round trip
+ * reads as a click that did nothing - which is exactly how a department got
+ * added twice. The local settings and the account's own department list are
+ * updated at once, the card is redrawn, and the save follows; if it fails the
+ * caller puts the screen back and says why.
+ */
+function accessGrantLocal(sub, dept, keys) {
+  const s0 = (S.d.settings = S.d.settings || {});
+  const grants = { ...(s0.accessGrants || {}) };
+  const mine = { ...(grants[sub] || {}) };
+  mine[dept] = Array.isArray(keys) ? keys.slice() : [];
+  grants[sub] = mine;
+  s0.accessGrants = grants;
+  // A granted floor is a floor they work, which is what assignment, the hand-over
+  // alerts and the team list read - the server writes the same list in the same
+  // save, so the screen and the account cannot disagree.
+  S.d.users = (S.d.users || []).map((u) => {
+    if (String(u.sub) !== String(sub)) return u;
+    const list = deptListOf(u);
+    if (list.some((d) => foldDeptUi(d).toLowerCase() === foldDeptUi(dept).toLowerCase())) return u;
+    return { ...u, depts: JSON.stringify([...list, dept]) };
+  });
+  return grants;
+}
+
+/** The same, the other way: the grant and the department both leave at once. */
+function accessGrantOffLocal(sub, dept) {
+  const s0 = (S.d.settings = S.d.settings || {});
+  const grants = { ...(s0.accessGrants || {}) };
+  const mine = { ...(grants[sub] || {}) };
+  for (const key of Object.keys(mine)) {
+    if (foldDeptUi(key).toLowerCase() === foldDeptUi(dept).toLowerCase()) delete mine[key];
+  }
+  if (Object.keys(mine).length) grants[sub] = mine;
+  else delete grants[sub];
+  s0.accessGrants = grants;
+  S.d.users = (S.d.users || []).map((u) => (String(u.sub) === String(sub)
+    ? { ...u, depts: JSON.stringify(deptListOf(u).filter((d) => foldDeptUi(d).toLowerCase() !== foldDeptUi(dept).toLowerCase())) }
+    : u));
+  return grants;
+}
+
 /** People who exist but have never been told: one mail each, and none twice. */
 function welcomeOwed() {
   return (S.d.users || []).filter((u) => u.welcome_pending && u.email && u.active);
@@ -16285,21 +16330,28 @@ const ACTIONS = {
     // floor, and the save also puts the department on their account - the list
     // assignment and alerts read - so the two can never disagree.
     if (ui.sub && ui.scope) {
-      const grants = { ...(s0.accessGrants || {}) };
-      const mine = { ...(grants[ui.sub] || {}) };
-      mine[ui.scope] = keys;
-      grants[ui.sub] = mine;
-      const person = (S.d.users || []).find((p) => p.sub === ui.sub) || {};
-      try {
-        const res = await apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants });
-        if (S.accessUI) S.accessUI.draft = null;
-        apply(res);
-        // Read the account back: the department list is written by the same save.
-        await loadApp();
-        toast(`Access saved for ${person.name || 'this person'} in ${ui.scope}`, 'ok');
-      } catch (e) { toast(e.message, 'err'); }
+      const sub = ui.sub;
+      const scope = ui.scope;
+      const person = (S.d.users || []).find((p) => p.sub === sub) || {};
+      const had = JSON.parse(JSON.stringify((s0.accessGrants || {})[sub] || {}));
+      // The ticks are on the screen the moment Save is pressed, and the request
+      // goes out behind them: a save that waits for a round trip feels like it
+      // did not happen, and gets pressed twice.
+      const grants = accessGrantLocal(sub, scope, keys);
+      if (S.accessUI) S.accessUI.draft = null;
+      refreshAccessCard();
+      toast(`Access saved for ${person.name || 'this person'} in ${scope}`, 'ok');
+      apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants })
+        .then((res) => apply(res))
+        .catch((e) => {
+          S.d.settings.accessGrants = { ...(S.d.settings.accessGrants || {}), [sub]: had };
+          refreshAccessCard();
+          toast(e.message || 'That save did not go through', 'err');
+        });
       return;
     }
+    const beforePeople = JSON.parse(JSON.stringify(s0.accessPeople || {}));
+    const beforeDept = JSON.parse(JSON.stringify(s0.accessDept || {}));
     if (!ui.sub) {
       // "All": the department's own rule, which every account in it follows.
       // Old spellings of the same department are dropped as they are replaced,
@@ -16328,31 +16380,50 @@ const ACTIONS = {
       if (same) delete accessPeople[ui.sub];
       else accessPeople[ui.sub] = keys;
     }
-    try {
-      const res = await apiWithDelta('/api/settings', 'PUT', {
-        ...s0, accessPeople, accessDept, accessCustom: s0.accessCustom || [],
+    // The ticks are the save: the card and the menus move now, and the request
+    // follows. A rule that waited for its own round trip looked unsaved, so it
+    // was saved again - and again.
+    S.d.settings.accessPeople = accessPeople;
+    S.d.settings.accessDept = accessDept;
+    if (S.accessUI) S.accessUI.draft = null;
+    refreshAccessCard();
+    render();
+    toast(ui.sub
+      ? 'Access saved for this person'
+      : `Access saved for everyone in ${ui.dept}`, 'ok');
+    apiWithDelta('/api/settings', 'PUT', {
+      ...s0, accessPeople, accessDept, accessCustom: s0.accessCustom || [],
+    })
+      .then((res) => apply(res))
+      .catch((e) => {
+        S.d.settings.accessPeople = beforePeople;
+        S.d.settings.accessDept = beforeDept;
+        refreshAccessCard();
+        render();
+        toast(e.message || 'That save did not go through', 'err');
       });
-      if (S.accessUI) S.accessUI.draft = null;
-      apply(res); render();
-      toast(ui.sub
-        ? 'Access saved for this person'
-        : `Access saved for everyone in ${ui.dept}`, 'ok');
-    } catch (e) { toast(e.message, 'err'); }
   },
 
   // Undo a department rule: everyone in it goes back to following their role,
   // which is the state every workspace was in before this screen existed.
-  'reset-dept-access': async (el) => {
+  'reset-dept-access': (el) => {
     const dept = el.dataset.dept;
-    const accessDept = { ...(S.d.settings.accessDept || {}) };
+    const s0 = S.d.settings || {};
+    const before = JSON.parse(JSON.stringify(s0.accessDept || {}));
+    const accessDept = { ...(s0.accessDept || {}) };
     for (const name of Object.keys(accessDept)) {
       if (foldDeptUi(name).toLowerCase() === String(dept).toLowerCase()) delete accessDept[name];
     }
-    try {
-      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, accessDept });
-      apply(res); render();
-      toast(`${dept} follows its roles again`, 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    s0.accessDept = accessDept;
+    refreshAccessCard();
+    apiWithDelta('/api/settings', 'PUT', { ...s0, accessDept })
+      .then((res) => apply(res))
+      .catch((e) => {
+        S.d.settings.accessDept = before;
+        refreshAccessCard();
+        toast(e.message || 'That did not save', 'err');
+      });
+    toast(`${dept} follows its roles again`, 'ok');
   },
 
   // The department picker: switching department drops the person selection,
@@ -16394,7 +16465,7 @@ const ACTIONS = {
   // Which of their departments the person's own card shows. A display choice, so
   // it saves the moment it is clicked rather than waiting for Save access - and
   // the card cannot be left with nothing on it.
-  'access-card-dept': async (el) => {
+  'access-card-dept': (el) => {
     const ui = accessUi();
     if (!ui.sub) return;
     const person = (S.d.users || []).find((p) => String(p.sub) === String(ui.sub));
@@ -16412,92 +16483,92 @@ const ACTIONS = {
     // The person's own order, so the primary stays first on the card.
     const ordered = all.filter((d) => want.some((x) => x.toLowerCase() === d.toLowerCase()));
     const s0 = S.d.settings || {};
+    const before = JSON.parse(JSON.stringify(s0.profileDepts || {}));
     const map = { ...(s0.profileDepts || {}) };
     if (ordered.length === all.length) delete map[ui.sub];
     else map[ui.sub] = ordered;
-    try {
-      const res = await apiWithDelta('/api/settings', 'PUT', { ...s0, profileDepts: map });
-      apply(res);
-      refreshAccessCard();
-    } catch (e) { toast(e.message, 'err'); }
+    // The circle fills now; the save follows it.
+    S.d.settings.profileDepts = map;
+    refreshAccessCard();
+    apiWithDelta('/api/settings', 'PUT', { ...s0, profileDepts: map })
+      .then((res) => apply(res))
+      .catch((e) => {
+        S.d.settings.profileDepts = before;
+        refreshAccessCard();
+        toast(e.message || 'The card list did not save', 'err');
+      });
   },
 
   // Give this person another department. It is written straight away - the pill
   // appears in the row and the department goes onto the account, which is what
   // assignment and the hand-over alerts read - and the ticks for that floor open
   // underneath, starting from the floor's own rule, ready to be cut down.
-  'access-grant-add': async (el) => {
+  'access-grant-add': (el) => {
     const value = String(el.dataset.value || '').trim();
     closePicks();
     if (!value) return;
     const ui = accessUi();
     if (!ui.sub) return;
     const dept = foldDeptUi(value);
-    const person = (S.d.users || []).find((p) => String(p.sub) === String(ui.sub)) || {};
+    const sub = ui.sub;
+    const person = (S.d.users || []).find((p) => String(p.sub) === String(sub)) || {};
     const name = person.name || 'this person';
     const s0 = S.d.settings || {};
-    const grants = { ...(s0.accessGrants || {}) };
-    const mine = { ...(grants[ui.sub] || {}) };
-    if (Object.keys(mine).some((k) => foldDeptUi(k).toLowerCase() === dept.toLowerCase())) {
-      // Already theirs: just open it, so a click is never a no-op.
+    // Already theirs: just open it, so a click is never a no-op.
+    if (Object.keys((s0.accessGrants || {})[sub] || {}).some((k) => foldDeptUi(k).toLowerCase() === dept.toLowerCase())) {
       S.accessUI.draft = null;
       ui.scope = dept;
       refreshAccessCard();
       return;
     }
-    // Nothing is ticked for them until somebody ticks it: the department is on
-    // the account, the work in it is not. That is the same rule as everywhere
-    // else here - access is given, never assumed - and the row says so by opening
-    // this floor's ticks next to it.
-    mine[dept] = [];
-    grants[ui.sub] = mine;
-    try {
-      const res = await apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants });
-      S.accessUI.draft = null;
-      S.accessUI.scope = dept;
-      apply(res);
-      // The account's own department list is written by the same save, so read it
-      // back before the row and the person are drawn again.
-      await loadApp();
-      toast(`${dept} added to ${name} - tick what they need there, then Save access`, 'ok');
-    } catch (e) {
-      toast(e.message || `Could not add ${dept}`, 'err');
-    }
+    // On screen first - the pill, the department on the account, its ticks open -
+    // then the save. Nothing is ticked for them until somebody ticks it.
+    accessGrantLocal(sub, dept, []);
+    S.accessUI.draft = null;
+    S.accessUI.scope = dept;
+    refreshAccessCard();
+    toast(`${dept} added to ${name} - tick what they need, then Save access`, 'ok');
+    const grants = { ...(S.d.settings.accessGrants || {}) };
+    apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants })
+      .then((res) => apply(res))
+      .catch((e) => {
+        accessGrantOffLocal(sub, dept);
+        if (S.accessUI && String(S.accessUI.scope) === dept) S.accessUI.scope = '';
+        refreshAccessCard();
+        toast(e.message || `Could not add ${dept}`, 'err');
+      });
   },
 
   // Take a department away from this person: the grant and the department both
   // go, so they stop being counted on that floor for assignment and alerts too.
-  'access-grant-off': async (el) => {
+  'access-grant-off': (el) => {
     const ui = accessUi();
     const person = (S.d.users || []).find((p) => String(p.sub) === String(ui.sub));
-    const dept = String(el.dataset.dept || '').trim();
+    const dept = foldDeptUi(String(el.dataset.dept || ''));
     if (!person || !dept) return;
     const name = person.name || person.email || 'this person';
     if (!confirm(`Take ${dept} away from ${name}? Their ticks for that department are removed with it.`)) return;
+    const sub = person.sub;
     const s0 = S.d.settings || {};
-    const grants = { ...(s0.accessGrants || {}) };
-    const mine = { ...(grants[person.sub] || {}) };
-    for (const key of Object.keys(mine)) {
-      if (foldDeptUi(key).toLowerCase() === foldDeptUi(dept).toLowerCase()) delete mine[key];
-    }
-    if (Object.keys(mine).length) grants[person.sub] = mine;
-    else delete grants[person.sub];
-    // The department list is what assignment and alerts read, so it is written
-    // in the same breath - never one without the other.
-    const list = deptListOf(person).filter((d) => foldDeptUi(d).toLowerCase() !== foldDeptUi(dept).toLowerCase());
-    try {
-      const userRes = await api(`/api/users/${encodeURIComponent(person.sub)}`, 'PATCH',
-        { dept: list[0] || person.dept || null, depts: list });
-      patchUserLocal(userRes.user);
-    } catch (e) { return toast(e.message, 'err'); }
-    try {
-      const res = await apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants });
-      S.accessUI.scope = '';
-      S.accessUI.draft = null;
-      apply(res);
-      await loadApp();
-      toast(`${dept} taken away from ${name}`, 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    const before = { grants: JSON.parse(JSON.stringify(s0.accessGrants || {})), depts: deptListOf(person) };
+    // The pill, the ticks and the department leave together, in one frame.
+    const grants = accessGrantOffLocal(sub, dept);
+    S.accessUI.scope = '';
+    S.accessUI.draft = null;
+    refreshAccessCard();
+    toast(`${dept} taken away from ${name}`, 'ok');
+    const list = before.depts.filter((d) => foldDeptUi(d).toLowerCase() !== dept.toLowerCase());
+    const undo = () => {
+      S.d.settings.accessGrants = before.grants;
+      S.d.users = (S.d.users || []).map((u) => (String(u.sub) === String(sub) ? { ...u, depts: JSON.stringify(before.depts) } : u));
+      refreshAccessCard();
+    };
+    api(`/api/users/${encodeURIComponent(sub)}`, 'PATCH',
+      { dept: list[0] || person.dept || null, depts: list })
+      .then((userRes) => patchUserLocal(userRes.user))
+      .then(() => apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants }))
+      .then((res) => apply(res))
+      .catch((e) => { undo(); toast(e.message || `Could not take ${dept} away`, 'err'); });
   },
 
   // A department that has no account yet - the rule can exist before the people
@@ -16581,15 +16652,25 @@ const ACTIONS = {
     } catch (e) { toast(e.message, 'err'); }
   },
   // Back to the role: drop this person's own list, so the role decides again.
-  'reset-person-access': async (el) => {
+  'reset-person-access': (el) => {
     const sub = el.dataset.sub;
-    const accessPeople = { ...(S.d.settings.accessPeople || {}) };
+    const s0 = S.d.settings || {};
+    const before = JSON.parse(JSON.stringify(s0.accessPeople || {}));
+    const accessPeople = { ...(s0.accessPeople || {}) };
     if (!(sub in accessPeople)) return;
     delete accessPeople[sub];
-    try {
-      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, accessPeople });
-      apply(res); render(); toast(`Back to ${el.dataset.role || 'role'} default`, 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    // One click, one visible answer: the screen shows the role default at once.
+    s0.accessPeople = accessPeople;
+    if (S.accessUI) S.accessUI.draft = null;
+    refreshAccessCard();
+    toast(`Back to ${el.dataset.role || 'role'} default`, 'ok');
+    apiWithDelta('/api/settings', 'PUT', { ...s0, accessPeople })
+      .then((res) => apply(res))
+      .catch((e) => {
+        S.d.settings.accessPeople = before;
+        refreshAccessCard();
+        toast(e.message || 'That did not save', 'err');
+      });
   },
   'save-stakeholders': async () => {
     const map = new Map();
