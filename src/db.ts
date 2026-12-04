@@ -3,6 +3,7 @@ import {
   type AccessMap, type PeopleAccess, type Actuals, type Settings,
   type StageKey, liveStatus, planOrder, capacityPlan, type PlanOrder, NUMBERED_STAGES,
   withAccessVersion,
+  ACCESS_VERSION,
   foldDept,
   sameDept,
   ADMIN_PAGES,
@@ -435,15 +436,19 @@ export function loginAllowed(
   access?: AccessMap,
   people?: PeopleAccess,
   custom?: { key: string; label: string }[],
+  deptAccess?: Record<string, string[]>,
 ): boolean {
   if (!(custom || []).some((d) => d && d.key === 'login')) return true;
   if (!u) return false;
   if (u.role === 'owner') return true;
   // Whoever can change this screen always gets in: the Users power, or the
   // Super Admin department that owns Access control.
-  if (can(u, 'users', access, people)) return true;
+  if (can(u, 'users', access, people, deptAccess)) return true;
   if (isDeptSuperAdmin(u)) return true;
-  return can(u, 'login', access, people);
+  // The department rules are asked too: a floor that has its own list has
+  // already answered for everybody on it, and answering from the role instead
+  // would hand a door back to a department that shut it.
+  return can(u, 'login', access, people, deptAccess);
 }
 
 const nowISO = () => new Date().toISOString();
@@ -454,7 +459,7 @@ export async function getSettings(db: D1Database): Promise<Settings> {
   if (!row) return { ...DEFAULT_SETTINGS };
   try {
     const parsed = JSON.parse(row.json);
-    return {
+    const merged: Settings = {
       ...DEFAULT_SETTINGS,
       ...parsed,
       dur: { ...DEFAULT_SETTINGS.dur, ...(parsed.dur || {}) },
@@ -464,25 +469,32 @@ export async function getSettings(db: D1Database): Promise<Settings> {
       company: { ...DEFAULT_SETTINGS.company, ...(parsed.company || {}) },
       access: { ...DEFAULT_SETTINGS.access, ...(parsed.access || {}) },
       accessPeople: { ...(parsed.accessPeople || {}) },
-      // Read through the upgrade, so a row written before the matrix governed
-      // order shows the tick its editors already had instead of a lie.
-      ...withAccessVersion({
-        access: { ...DEFAULT_SETTINGS.access, ...(parsed.access || {}) },
-        accessVersion: Number(parsed.accessVersion || 0),
-      }),
+      accessDept: { ...(parsed.accessDept || {}) },
+      accessCustom: Array.isArray(parsed.accessCustom) ? parsed.accessCustom : [],
+      accessVersion: Number(parsed.accessVersion || 0),
     };
+    // Read through the upgrade, so a row written before the matrix governed
+    // order shows the tick its editors already had instead of a lie. The whole
+    // matrix goes in, not just the roles: an invented control has to be seeded
+    // into the department rules and the personal lists in the same breath, or
+    // "everybody has it" would depend on where the person is looked at from.
+    return withAccessVersion(merged);
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
 }
 
 export async function saveSettings(db: D1Database, s: Settings, by: string): Promise<void> {
+  // The version is stamped by whoever writes, not by the caller: a matrix saved
+  // by this build is written under this build's rules, so the upgrade that seeds
+  // an invented control runs once and never undoes a tick an admin has since
+  // taken away.
   await db
     .prepare(
       `INSERT INTO settings (id, json, updated_at, updated_by) VALUES (1, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
     )
-    .bind(JSON.stringify(s), nowISO(), by)
+    .bind(JSON.stringify({ ...s, accessVersion: ACCESS_VERSION }), nowISO(), by)
     .run();
 }
 
@@ -678,6 +690,18 @@ export async function revokeSession(db: D1Database, idOrHash: string, sub?: stri
 }
 
 /** Every session except the current one - "sign out everywhere else". */
+/**
+ * Close every session one account holds.
+ *
+ * Used when Access control takes the Login tick away: the door is not just shut
+ * for the next sign-in, the room is emptied now. A permission that only applies
+ * after a logout is a permission that is not applied at all for whoever is
+ * already inside.
+ */
+export async function revokeSessionsFor(db: D1Database, sub: string): Promise<void> {
+  await db.prepare('DELETE FROM sessions WHERE sub = ?').bind(sub).run();
+}
+
 export async function revokeOtherSessions(db: D1Database, sub: string, keepHash: string) {
   const res = await db
     .prepare('DELETE FROM sessions WHERE sub = ? AND token_hash != ?')

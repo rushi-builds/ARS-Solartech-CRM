@@ -77,12 +77,12 @@ console.log('\nAdministration starts with the admin');
 
 console.log('\nthe upgrade adds the ticks instead of taking screens away');
 {
-  ok(ACCESS_VERSION === 4, 'the matrix rules are on version 4', String(ACCESS_VERSION));
+  ok(ACCESS_VERSION === 5, 'the matrix rules are on version 5 (an invented control is granted, not withheld)', String(ACCESS_VERSION));
   const old = withAccessVersion({
     access: { owner: ['order', 'page_users'], admin: ['order'], manager: ['order'], editor: ['order', 'des'], viewer: [] },
     accessVersion: 2,
   });
-  ok(old.accessVersion === 4, 'a stored v2 row comes back as v4');
+  ok(old.accessVersion === ACCESS_VERSION, 'a stored v2 row comes back current', String(old.accessVersion));
   ok(old.access.owner.includes('order') && old.access.editor.includes('des'),
     'and keeps every tick the shop had put there itself');
   ok(old.access.owner.includes('page_dashboard') && old.access.owner.includes('page_settings'),
