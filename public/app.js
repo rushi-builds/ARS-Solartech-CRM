@@ -1620,7 +1620,7 @@ function showGate(mode = 'login') {
  * its place - with one way back, because the tick may be turned on a minute
  * later and a reload is not something to ask of somebody already confused.
  */
-function showAccessDenied(why) {
+function showAccessDenied() {
   bootClear();
   $('#gate').hidden = false;
   $('#shell').hidden = true;
@@ -1628,8 +1628,9 @@ function showAccessDenied(why) {
   const setupForm = $('#setupForm');
   if (loginForm) loginForm.hidden = true;
   if (setupForm) setupForm.hidden = true;
-  const box = $('#gateDeniedWhy');
-  if (box) box.textContent = why || 'This account may not sign in.';
+  // The card keeps its own four words. The server's sentence names the tick and
+  // the screen it lives on, which is the admin's business - whoever is standing
+  // at a locked door is told what to do, not how the door works.
   const panel = $('#gateDenied');
   if (panel) panel.hidden = false;
   closeModal();
@@ -1922,7 +1923,7 @@ function wireAuthForms() {
         // A closed door is not a wrong password, and the screen has to say which
         // one it was: the sign-in form steps aside for the Access denied card.
         if (e && e.status === 403 && (e.code === 'login_access' || (e.data && e.data.error === 'login_access'))) {
-          showAccessDenied(e.message);
+          showAccessDenied();
           return;
         }
         toast(e.message || 'Sign in failed', 'err');
