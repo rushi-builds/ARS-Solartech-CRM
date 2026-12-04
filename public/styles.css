@@ -5369,3 +5369,11 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   .stage-wrap { overflow-x: visible; }
   .stage-wrap .stage-list { min-width: 0; }
 }
+
+/* An order number is one word, even when it is written with slashes: a phone
+   broke "OC/26-27/232" after the slash and the id read like a corrupted file
+   name. The vendor's number stays on one line, and our own id under it too. */
+.oid { white-space: nowrap; }
+#view table.rows-as-cards td[data-label="Order"] .sub-line {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
