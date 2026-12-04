@@ -418,6 +418,29 @@ try {
     const know = await post('/api/ai/chat', { message: 'aaj ki date kya hai?' });
     ok(know.status === 200 && !!know.json?.reply, 'a short question still gets an answer', know.text.slice(0, 140));
   }
+
+  /**
+   * The assistant puts work on somebody - and that person is told, exactly as if
+   * the drawer's picker had done it. It also accepts a name, not only an id.
+   */
+  console.log('\nand the person who was given the work hears about it');
+  {
+    const asha = await addUser('Asha Assign', 'asha.assign@x.com');
+    const order = await post('/api/orders', { customer: 'Assign Solar', mt: 2, conf_date: day(5), due_date: day(30) });
+    const id = order.json?.id;
+    const run = await post('/api/ai/act', {
+      act: 'assign_stage', desc: 'Assign the Design step',
+      params: { id, stage: 'des', subs: ['Asha Assign'] },
+    });
+    ok(run.json?.ok === true, 'a spoken name is resolved to the account', run.text.slice(0, 160));
+    const row = ((await api('/api/bootstrap', {}, cookie)).json.orders || []).find((o) => o.id === id);
+    const team = (row?.asg?.des?.all || []).map((p) => p.sub);
+    ok(!!asha?.sub && team.includes(asha.sub), 'and lands on the right account', JSON.stringify(team));
+    const ashaCookie = cookieOf((await post('/api/auth/login', { email: 'asha.assign@x.com', password: 'Passw0rd!aa' }, '')).setCookie);
+    const box = (await api('/api/notifications', {}, ashaCookie)).json;
+    ok(JSON.stringify(box).includes('Task assigned'), 'and gets the same "Task assigned" alert the picker sends',
+      JSON.stringify(box).slice(0, 160));
+  }
 } catch (e) {
   console.log('  FAIL the run threw: ' + (e && e.message ? e.message : e));
   fails.push('run threw');

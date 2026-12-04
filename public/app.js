@@ -4547,9 +4547,18 @@ function stageRowHtml(o, m, plan) {
   // The department's people (any of their departments), plus anybody an admin
   // has granted this step to in Access control - a Management person with the
   // Design tick works Design.
-  const team = (S.d.deptPeople || []).filter((p) => p.sub
-    && ((p.depts || []).some((d) => foldDeptUi(d) === foldDeptUi(m.dept)) || foldDeptUi(p.dept) === foldDeptUi(m.dept)
-      || (Array.isArray(p.can) && p.can.includes(m.key))));
+  // One person, one row: an account that belongs to two departments is still one
+  // name in the picker, and a hand-added entry can repeat across departments.
+  const seenTeam = new Set();
+  const team = (S.d.deptPeople || []).filter((p) => {
+    if (!p.sub) return false;
+    const works = (p.depts || []).some((d) => foldDeptUi(d) === foldDeptUi(m.dept))
+      || foldDeptUi(p.dept) === foldDeptUi(m.dept)
+      || (Array.isArray(p.can) && p.can.includes(m.key));
+    if (!works || seenTeam.has(p.sub)) return false;
+    seenTeam.add(p.sub);
+    return true;
+  });
   const asg = (o.asg || {})[m.key] || {};
   const by = (o.verif || {})[m.key] || {};
   const onStage = Array.isArray(asg.all) ? asg.all : asg.sub ? [{ sub: asg.sub, name: asg.name }] : [];
@@ -9680,6 +9689,8 @@ function accessRoleModal() {
 const AI = { log: [], busy: false, pending: null };
 
 /** Screens the assistant can open without touching the database. */
+const AI_NEEDS_CONFIRM = /^(delete_|update_user$|update_order$)/;
+
 const AI_NAV = {
   open: (p) => {
     const id = p.order_id || p.id;
@@ -9701,7 +9712,7 @@ function renderAi() {
     const person = String(me.name || me.email || 'there').trim();
     AI.log.push({
       role: 'assistant',
-      content: `Hi ${person} - main aapka CRM assistant hoon. Order, delay, approval, kisi ka workload, "aaj kisne kya kiya", ya solar/structure ka koi bhi sawaal - pooch lo. Kuch karwana ho ("yeh order khol do", "design done mark karo", "Rushikesh ko design do") to seedha bolo, main kar dunga.`,
+      content: `Hi ${person} - I'm your CRM assistant. Ask me about an order, a delay, an approval, anyone's workload, who did what today, or anything about solar and structures. To get something done ("open this order", "mark design done", "give the design to Rushikesh"), just say it and I'll do it.`,
     });
   }
   const off = !(S.d && S.d.meta && S.d.meta.aiConfigured);
@@ -9710,10 +9721,9 @@ function renderAi() {
     : '')     + AI.log.map((m) => `<div class="ai-msg ${m.role}${m.error ? ' err' : ''}">${esc(m.content).replace(/\n/g, '<br>')}</div>`).join('')
     + (AI.pending ? `<div class="ai-ask">
         <b>${esc(AI.pending.desc || AI.pending.act)}</b>
-        <span class="ai-ask-note">Ye delete hai - ek baar confirm karo.</span>
         <div class="ai-ask-btns">
-          <button type="button" class="btn primary small" data-act="ai-confirm">Haan, karo</button>
-          <button type="button" class="btn ghost small" data-act="ai-cancel">Nahi</button>
+          <button type="button" class="btn primary small" data-act="ai-confirm">Yes, do it</button>
+          <button type="button" class="btn ghost small" data-act="ai-cancel">Cancel</button>
         </div>
       </div>` : '')
     + (AI.busy ? '<div class="ai-msg assistant typing">Working…</div>' : '');
@@ -9755,7 +9765,9 @@ async function aiRunActions(list) {
       renderAi();
       continue;
     }
-    if (/^delete_/.test(step.act)) {
+    // A delete cannot be undone, and an update can overwrite a field somebody
+    // spent time typing. Those ask once; creating and opening do not.
+    if (AI_NEEDS_CONFIRM.test(step.act)) {
       AI.pending = step;
       renderAi();
       return;
@@ -11108,6 +11120,15 @@ const looksLikeTotal = (row) => {
 const headerLooksLikeOrders = (idx) => idx.customer !== undefined
   && (idx.project !== undefined || idx.kwp !== undefined || idx.mt !== undefined);
 
+/** "Yes / Done / Ready / 1" is a ready drawing; anything else is not decided. */
+function designReadyValue(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  if (/^(yes|y|done|ready|available|1|true|haan|ha)$/.test(s)) return 'yes';
+  if (/^(no|n|not|pending|tbd|0|false|nahi|nahin)$/.test(s)) return 'no';
+  return '';
+}
+
 function ordersFromGrid(grid) {
   const found = findHeaderRow(grid, COLUMN_ALIASES, 2);
   if (found.at >= 0 && !headerLooksLikeOrders(found.idx)) {
@@ -11151,6 +11172,8 @@ function ordersFromGrid(grid) {
       o_pro: num('o_pro'),
       o_prd: num('o_prd'),
       remarks: get(row, 'remarks'),
+      design_ready: designReadyValue(get(row, 'design_ready')),
+      designers: get(row, 'designers'),
     });
   }
   return { rows, header: found, grid };
@@ -12599,6 +12622,9 @@ const COLUMN_ALIASES = {
   o_prd: ['productiondays', 'productiondaysoverride', 'productionoverride'],
   remarks: ['remarks', 'notes', 'comment', 'comments'],
   ref: ['oc', 'ocno', 'ocnumber', 'pono', 'ponumber', 'orderno', 'ordernumber', 'vendorno', 'reference'],
+  // The two questions the intake form asks, for the sheets that carry them.
+  design_ready: ['designready', 'designreadymade', 'drawingready', 'designavailable', 'drawingdone'],
+  designers: ['designer', 'designers', 'designername', 'designernames', 'designbyname'],
 };
 
 function parseOrderCsv(text) {
@@ -17356,6 +17382,24 @@ document.addEventListener('input', (ev) => {
     // refocused and the caret is never moved.
     S.customers.q = ev.target.value;
     render();
+  }
+});
+
+// Arrow keys and Enter work inside a picker's own search: the first name that
+// survives the filter is one key away, not a mouse trip.
+document.addEventListener('keydown', (ev) => {
+  const box = ev.target && ev.target.closest ? ev.target.closest('[data-pick-find]') : null;
+  if (!box) return;
+  const menu = box.closest('.pick-menu');
+  if (!menu) return;
+  const options = [...menu.querySelectorAll('.pick-opt')].filter((o) => !o.hidden);
+  if (ev.key === 'Enter' && options[0]) { ev.preventDefault(); options[0].click(); return; }
+  if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && options[0]) { ev.preventDefault(); options[0].focus(); return; }
+  if (ev.key === 'Escape') {
+    ev.preventDefault();
+    box.value = '';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    menu.hidden = true;
   }
 });
 

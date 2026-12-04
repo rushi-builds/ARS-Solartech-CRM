@@ -805,5 +805,23 @@ console.log('\nthe import dialog is drawn the way the shop drew it');
   window.closeModal();
 }
 
+/**
+ * The two questions the intake form asks, when the sheet already answers them.
+ * A sheet that names its designers should not need the office to re-type them.
+ */
+console.log('\nthe intake answers survive the sheet');
+{
+  const rows = window.ordersFromGrid([
+    ['Customer', 'Project', 'MT', 'Design Ready', 'Designer'],
+    ['Sheet Solar', 'Shed', '4', 'Yes', 'Om Tale'],
+    ['Later Solar', 'Ground', '2', 'No', ''],
+  ]).rows;
+  ok(rows.length === 2, 'both rows are read', String(rows.length));
+  ok(rows[0]?.design_ready === 'yes', 'a "Yes" becomes a ready drawing', rows[0]?.design_ready);
+  ok(rows[0]?.designers === 'Om Tale', 'and the designer column is kept', rows[0]?.designers);
+  ok(rows[1]?.design_ready === 'no', 'a "No" becomes "has to be made"', rows[1]?.design_ready);
+  ok(rows[1]?.designers === '', 'an empty designer stays empty', rows[1]?.designers);
+}
+
 console.log(`\n${fails.length ? `${fails.length} check(s) failed` : 'all checks passed'}`);
 process.exit(fails.length ? 1 : 0);
