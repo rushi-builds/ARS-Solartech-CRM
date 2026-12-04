@@ -74,12 +74,47 @@ const html = readFileSync('public/index.html', 'utf8');
 const appJs = readFileSync('public/app.js', 'utf8');
 const css = readFileSync('public/styles.css', 'utf8');
 
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
 const page = async (state = '') => {
   const dom = new JSDOM(html, { url: 'https://x.test/', runScripts: 'dangerously', pretendToBeVisual: true });
   const { window } = dom;
   window.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} };
   window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
-  window.fetch = async () => ({ ok: true, status: 200, json: async () => ({}) });
+  const net = { puts: [], gets: 0 };
+  // A small stand-in for the Worker: a settings save keeps what it was sent, and
+  // writes the granted departments onto the account the way the server does, so
+  // the screen after a save is the screen the server would answer with.
+  window.fetch = async (path, opts = {}) => {
+    const url = String(path);
+    const method = (opts.method || 'GET').toUpperCase();
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    if (method === 'PUT' && url.includes('/api/settings')) {
+      net.puts.push(body);
+      const cur = window.eval('S.d.settings || {}');
+      const next = { ...cur, ...body };
+      if (body && body.accessGrants) {
+        window.eval(`S.d.users = (S.d.users || []).map((u) => {
+          let floors = [];
+          try { floors = JSON.parse(u.depts || '[]'); } catch { floors = []; }
+          if (!Array.isArray(floors)) floors = [];
+          const mine = (${JSON.stringify(body.accessGrants)}[u.sub]) || {};
+          for (const d of Object.keys(mine)) {
+            if (!floors.some((x) => String(x).toLowerCase() === d.toLowerCase())) floors.push(d);
+          }
+          return { ...u, depts: JSON.stringify(floors) };
+        })`);
+      }
+      window.eval(`S.d.settings = ${JSON.stringify(next)};`);
+      return { ok: true, status: 200, json: async () => ({ revision: '2', seq: 2, changes: { settings: true }, settings: next }) };
+    }
+    if (method === 'GET' && url.includes('/api/bootstrap')) {
+      net.gets += 1;
+      return { ok: true, status: 200, json: async () => window.eval('S.d') };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  window.__net = net;
   const script = window.document.createElement('script');
   script.textContent = appJs;
   window.document.body.appendChild(script);
@@ -246,34 +281,56 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
     ok(/Dispatch/.test(window.eval('profileDeptTagsOf(S.d.users[0])')),
       'with no answer the card shows every department again');
 
-    // Picking a department from "+ Department" must show up in the row at once -
-    // it is not granted yet, but the pick is what the admin is working on.
+    // "+ Department" is a real add, not a decoration: the grant is saved there
+    // and then, the pill appears, and the name leaves the menu as "added".
     {
+      window.eval('S.accessUI.scope = ""; S.accessUI.draft = null;');
+      const before = window.__net.puts.length;
       window.eval(`
-        S.accessUI.scope = ''; S.accessUI.pending = '';
         const b = document.createElement('button');
         b.dataset.act = 'access-grant-add'; b.dataset.value = 'Store';
         document.body.appendChild(b); b.click(); b.remove();
       `);
-      const uiNow = window.eval('accessUi()');
-      ok(uiNow.scope === 'Store', 'the pick becomes the department being edited', uiNow.scope);
-      ok(window.eval('S.accessUI.pending') === 'Store', 'and is held as not-yet-saved');
+      await wait(150);
+      ok(window.__net.puts.length === before + 1, 'adding a department saves it at once',
+        `${before} -> ${window.__net.puts.length}`);
+      const put = window.__net.puts[window.__net.puts.length - 1] || {};
+      const grants = (put.accessGrants || {}).u9 || {};
+      ok(Object.keys(grants).some((d) => d.toLowerCase() === 'store'),
+        'the department is written as a grant', JSON.stringify(Object.keys(grants)));
+      ok(JSON.stringify(grants.Store || grants.store) === '[]',
+        'with nothing ticked in it yet - access is given, never assumed',
+        JSON.stringify(grants.Store || grants.store));
+      ok(window.eval('accessUi().scope') === 'Store', 'and its ticks open underneath',
+        window.eval('accessUi().scope'));
+      ok(/store/i.test(String(window.eval("(S.d.users.find((u) => u.sub === 'u9') || {}).depts"))),
+        'the department is on the account too, which is what assignment and alerts read',
+        String(window.eval("(S.d.users.find((u) => u.sub === 'u9') || {}).depts")));
+
       const picked = new JSDOM(`<body>${window.eval('accessCardHtml(true, true)')}</body>`).window.document;
-      const newPill = [...picked.querySelectorAll('.dept-pill')]
+      const storePill = [...picked.querySelectorAll('.dept-pill')]
         .find((p) => p.querySelector('.pill-name').textContent.trim() === 'Store');
-      ok(!!newPill, 'the department appears in the row straight away');
-      ok(!!newPill && newPill.classList.contains('is-new'), 'marked as waiting, not granted');
-      ok(!!newPill && newPill.classList.contains('is-on'), 'and open, so its ticks can be set');
-      ok(!!newPill && !newPill.querySelector('.pill-x'), 'with nothing to remove until it is saved');
-      ok(/\.dept-pill\.is-new/.test(css), 'and the waiting state is drawn');
-      const stillFree = [...picked.querySelectorAll('[data-grant-pick] option')].map((o) => o.value);
-      ok(!stillFree.includes('Store'), 'while it leaves the picker list, so it cannot be added twice');
-      // Moving away from an unsaved pick lets it go.
-      window.eval(`S.accessUI.scope = 'Production'; S.accessUI.pending = 'Store';`);
-      ok(window.eval('accessUi().scope') === 'Production', 'opening a granted department drops the unsaved pick');
-      ok(window.eval('S.accessUI.pending') === '', 'and forgets it');
-      window.eval(`S.accessUI.scope = 'Store'; S.accessUI.pending = 'Store'; accessUi();`);
-      ok(window.eval('accessUi().scope') === 'Store', 'an unsaved pick survives a repaint');
+      ok(!!storePill, 'the pill is in the row straight away');
+      ok(!!storePill && storePill.classList.contains('is-on'), 'open, because its ticks are being set');
+      ok(!!storePill && !!storePill.querySelector('.pill-x'), 'and removable, because it is now theirs');
+      ok(!picked.querySelector('.is-new'), 'nothing is left looking half-added', 'is-new');
+      const opts = [...picked.querySelectorAll('[data-grant-pick] .pick-opt')];
+      const storeOpt = opts.find((o) => /Store/.test(o.textContent));
+      ok(!!storeOpt && storeOpt.disabled, 'the menu keeps the name, disabled, so it cannot be added twice');
+      ok(!!storeOpt && /- added/.test(storeOpt.textContent), 'and says why', storeOpt && storeOpt.textContent);
+      const ownOpt = opts.find((o) => /Management/.test(o.textContent));
+      ok(!!ownOpt && ownOpt.disabled, 'the department they already sit in is listed and disabled too');
+
+      // Clicking an added name again does nothing except open it.
+      const again = window.__net.puts.length;
+      window.eval(`
+        const b = document.createElement('button');
+        b.dataset.act = 'access-grant-add'; b.dataset.value = 'Store';
+        document.body.appendChild(b); b.click(); b.remove();
+      `);
+      await wait(100);
+      ok(window.__net.puts.length === again, 'a second click on an added department writes nothing');
+      ok(window.eval('accessUi().scope') === 'Store', 'it just opens it again');
     }
 
     // One department is not a choice, so a single-department person gets no row.
