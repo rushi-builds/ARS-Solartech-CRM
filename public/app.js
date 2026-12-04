@@ -6680,26 +6680,29 @@ function accessCardHtml(canEdit, canPower) {
   const ownDept = person ? (foldDeptUi(person.dept) || ui.dept) : '';
   const grantedDepts = person ? grantDeptsOf(person) : [];
   const scope = person ? (ui.scope || '') : '';
-  const chip = (label, value, on) => `<button type="button" class="grant-chip${on ? ' is-on' : ''}"
-      data-act="access-scope" data-dept="${esc(value)}" ${canEdit ? '' : 'disabled'}
-      aria-pressed="${on ? 'true' : 'false'}">${esc(label)}</button>`;
   const freeDepts = person
     ? accessDepts().filter((d) => !deptListOf(person).some((x) => x.toLowerCase() === d.toLowerCase()))
     : [];
-  // Two rows, each saying what it is: the departments this person has, and which
-  // of them their own card shows. The second row only exists when there is a
-  // choice to make - one department is not a list.
+  // One pill per department. The name is the department whose ticks are below;
+  // the little circle on its left is the card - filled, that department shows on
+  // this person's profile, and more than one can be filled.
   const allDepts = person ? deptListOf(person) : [];
   const shownNow = person ? profileDeptsOf(person) : [];
   const shownOn = (d) => shownNow.some((x) => foldDeptUi(x).toLowerCase() === foldDeptUi(d).toLowerCase());
-  const cardChip = (d) => `<button type="button" class="grant-chip${shownOn(d) ? ' is-on' : ''}"
-      data-act="access-card-dept" data-dept="${esc(d)}" ${canEdit ? '' : 'disabled'}
-      aria-pressed="${shownOn(d) ? 'true' : 'false'}" title="Show ${esc(d)} on this person's card">${esc(d)}</button>`;
+  const pill = (label, value, on, dept) => `<span class="dept-pill${on ? ' is-on' : ''}">
+      ${dept ? `<button type="button" class="pill-dot${shownOn(dept) ? ' is-on' : ''}"
+        data-act="access-card-dept" data-dept="${esc(dept)}" ${canEdit ? '' : 'disabled'}
+        aria-pressed="${shownOn(dept) ? 'true' : 'false'}"
+        aria-label="Show ${esc(dept)} on this person's card"
+        title="${shownOn(dept) ? 'Shown on the card' : 'Show on the card'}"></button>` : ''}
+      <button type="button" class="pill-name" data-act="access-scope" data-dept="${esc(value)}"
+        ${canEdit ? '' : 'disabled'} aria-pressed="${on ? 'true' : 'false'}">${esc(label)}</button>
+    </span>`;
   const grantRow = person ? `<div class="grant-row">
       <span class="grant-label">Departments</span>
       <span class="grant-chips">
-        ${chip(ownDept || 'No department', '', !scope)}
-        ${grantedDepts.map((d) => chip(d, d, foldDeptUi(scope).toLowerCase() === foldDeptUi(d).toLowerCase())).join('')}
+        ${pill(ownDept || 'No department', '', !scope, ownDept)}
+        ${grantedDepts.map((d) => pill(d, d, foldDeptUi(scope).toLowerCase() === foldDeptUi(d).toLowerCase(), d)).join('')}
       </span>
       ${canEdit ? accessPickHtml('data-grant-pick', 'access-grant-add', '',
         [{ value: '', label: '+ Department' }, ...freeDepts.map((d) => ({ value: d, label: d }))],
@@ -6707,9 +6710,10 @@ function accessCardHtml(canEdit, canPower) {
       ${canEdit && scope ? `<button type="button" class="link-btn access-default" data-act="access-grant-off"
         data-dept="${esc(scope)}" aria-label="Take ${esc(scope)} away from this person">Remove ${esc(scope)}</button>` : ''}
     </div>` : '';
+  // What the circles do, said once - only when there is more than one to fill.
   const cardRow = person && allDepts.length > 1 ? `<div class="grant-row">
-      <span class="grant-label">On the card</span>
-      <span class="grant-chips">${allDepts.map(cardChip).join('')}</span>
+      <span class="grant-label">Profile card</span>
+      <small class="grant-hint">Filled circles - one or more - are the departments this person's profile shows.</small>
     </div>` : '';
 
   const scopeLine = person
@@ -9202,8 +9206,8 @@ function deptTagsOf(o, only = null) {
   if (only) return esc(only);
   const list = deptListOf(o);
   if (!list.length) return '';
-  return `<span class="dept-main">${esc(list[0])}</span>`
-    + list.slice(1).map((d) => `<span class="dept-chip">${esc(d)}</span>`).join('');
+  return `<span class="dept-tags"><span class="dept-main">${esc(list[0])}</span>`
+    + list.slice(1).map((d) => `<span class="dept-chip">${esc(d)}</span>`).join('') + '</span>';
 }
 
 /**
@@ -9226,8 +9230,8 @@ function profileDeptsOf(o) {
 function profileDeptTagsOf(o) {
   const list = profileDeptsOf(o);
   if (!list.length) return '';
-  return `<span class="dept-main">${esc(list[0])}</span>`
-    + list.slice(1).map((d) => `<span class="dept-chip">${esc(d)}</span>`).join('');
+  return `<span class="dept-tags"><span class="dept-main">${esc(list[0])}</span>`
+    + list.slice(1).map((d) => `<span class="dept-chip">${esc(d)}</span>`).join('') + '</span>';
 }
 
 /** Parse what the picker put in the form, keeping the order it was picked in. */
