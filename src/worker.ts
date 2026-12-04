@@ -1156,6 +1156,29 @@ function rosterWithCaps(roster: RosterPerson[], users: User[], settings: any): R
   });
 }
 
+/**
+ * A person the assistant named, resolved to an account.
+ *
+ * A model writes "Rushikesh" or an email, not always a sub. Trusting it to send
+ * the right opaque id is how a confident answer became "Pick an active account";
+ * a unique match on the id, the email, the full name or one word of it is enough,
+ * and anything ambiguous is refused instead of guessed.
+ */
+async function resolveUserRef(db: D1Database, ref: unknown): Promise<User | null> {
+  const raw = String(ref || '').trim();
+  if (!raw) return null;
+  const bySub = await getUser(db, raw);
+  if (bySub) return bySub;
+  const all = await listUsers(db);
+  const key = raw.toLowerCase();
+  const exact = all.filter((u) => String(u.email || '').toLowerCase() === key
+    || String(u.name || '').toLowerCase() === key);
+  const hits = exact.length
+    ? exact
+    : all.filter((u) => String(u.name || '').toLowerCase().split(/\s+/).includes(key));
+  return hits.length === 1 ? hits[0] : null;
+}
+
 /** May this account work this step, by department or by a grant in Access control? */
 function hasStageAccess(u: User | null | undefined, stage: StageKey, settings: any): boolean {
   if (!u) return false;
@@ -1180,7 +1203,16 @@ async function deptRoster(db: D1Database): Promise<RosterPerson[]> {
   for (const p of people) {
     out.push({ id: p.id, dept: p.dept, name: p.name, email: p.email, phone: p.phone, sub: p.sub, account: false });
   }
-  return out;
+  // One account is one row. An account with several departments already carries
+  // them in `depts`; a second row for the same sub drew the same name twice in
+  // every stage picker.
+  const seen = new Set<string>();
+  return out.filter((p) => {
+    if (!p.sub) return true;
+    if (seen.has(p.sub)) return false;
+    seen.add(p.sub);
+    return true;
+  });
 }
 
 /** First couple of names per department, for the pipeline labels. */
@@ -3744,6 +3776,8 @@ app.post('/api/import', async (c) => {
           // The OC number the file printed, kept beside our own id.
           ref: r.ref,
           status: 'open',
+          // The two intake answers, when the sheet carries them.
+          design_ready: r.design_ready === 'yes' ? 'yes' : r.design_ready === 'no' ? 'no' : undefined,
         },
         u.sub,
         true,
@@ -3751,6 +3785,19 @@ app.post('/api/import', async (c) => {
       // An imported order was taken by the person who imported it, so the
       // hand-over is done on arrival here too - same rule as the form.
       await openSalesHandover(c.env.DB, id, u);
+      // A sheet that names its designers puts them on Design at import, the same
+      // way the form's chips do. A name that matches no active account is left
+      // for the office to assign rather than guessed.
+      const namedDesigners = String(r.designers || '')
+        .split(/[,;/|]+/).map((x) => x.trim()).filter(Boolean).slice(0, 8);
+      if (namedDesigners.length) {
+        const team: StageAssignee[] = [];
+        for (const ref of namedDesigners) {
+          const target = await resolveUserRef(c.env.DB, ref);
+          if (target && target.active) team.push({ sub: target.sub, name: target.name || target.email || null });
+        }
+        if (team.length) await assignStage(c.env.DB, id, 'des', team, u.sub);
+      }
       created++;
     } catch (err) {
       // A row that fails to save must say why. "1 skipped" with no reason sent
@@ -5941,6 +5988,22 @@ app.post('/api/ai/chat', async (c) => {
   const body = await jsonBody(c);
   const message = str(body.message, 4000);
   if (!message) return c.json({ error: 'empty', message: 'Type a question first' }, 400);
+  // A hard ceiling per person per day. The assistant is the owner's own key, and
+  // an uncapped chat box is an uncapped bill. Counted from the audit trail, so it
+  // needs no new table and resets with the day the office is on.
+  // Configurable so a deployment (or a test) can tighten it without a rebuild.
+  const AI_DAY_LIMIT = Math.max(1, Number((c.env as any).AI_DAY_LIMIT) || 250);
+  const askedToday = await c.env.DB
+    .prepare("SELECT COUNT(*) AS n FROM events WHERE actor_sub = ? AND entity = 'ai' AND action = 'chat' AND substr(at, 1, 10) = ?")
+    .bind(me.sub, todayISO())
+    .first<{ n: number }>();
+  if ((askedToday?.n || 0) >= AI_DAY_LIMIT) {
+    return c.json({
+      error: 'ai_limit',
+      message: `Aaj ke ${AI_DAY_LIMIT} sawaal ho gaye. Kal subah phir poochho - baaki app par koi rok nahi.`,
+    }, 429);
+  }
+
   const history = Array.isArray(body.history)
     ? body.history.slice(-8).map((m: any) => ({
       role: m && m.role === 'assistant' ? 'assistant' : 'user',
@@ -5988,7 +6051,11 @@ app.post('/api/ai/chat', async (c) => {
     // screen permission as the Activity page, never wider.
     activity: quick || !canSeeActivity(me, snap.settings.access, snap.settings.accessPeople, snap.settings.accessDept)
       ? []
-      : (await listEvents(c.env.DB, { limit: 80 })).map((e: any) => ({
+      // Without the Activity screen they still get their own actions back, not a
+      // flat "no" - and the prompt says which of the two it is.
+      : (await listEvents(c.env.DB, canSeeActivity(me, snap.settings.access, snap.settings.accessPeople, snap.settings.accessDept)
+        ? { limit: 40 }
+        : { limit: 40, actor: me.sub })).map((e: any) => ({
           day: String(e.at || '').slice(0, 10),
           time: String(e.at || '').slice(11, 16),
           who: e.actor_name || 'system',
@@ -6055,7 +6122,8 @@ app.post('/api/ai/chat', async (c) => {
     'person works another department\'s step only when that grant exists. ' +
     'WHO DID WHAT: the "activity" list is the audit trail - person, day, time and what changed. Use it for ' +
     'questions like "kal kisne kya kiya", "Rushikesh ne aaj kya kiya" or "is order par kaun kaam kiya". ' +
-    'If canSeeActivity is false the trail is not on their screen: say so in one line instead of guessing. ' +
+    'If canSeeActivity is true the list is the whole plant\'s trail. If it is false the list holds only this ' +
+    'account\'s own actions: answer from it, and say in one line that the full trail needs Activity access. ' +
     'When the user asks you to DO something - open a screen or an order, create, change or delete ' +
     'anything, mark a stage done or reopen it, assign somebody, ask somebody to take work, add a note, ' +
     'record a dispatch - reply with ONLY one JSON object and no prose and no code fences: ' +
@@ -6142,6 +6210,7 @@ app.post('/api/ai/chat', async (c) => {
       // The model asked for a change: its words were the summary of the deed,
       // not an answer. The browser runs the call, so the person watches it happen.
       const first: any = 'actions' in action ? (action.actions || [])[0] : action;
+      await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'ai', null, 'chat', `asked to ${String(first && first.act)}`);
       return c.json({
         ok: true,
         reply: (first && first.desc) || 'Working on it…',
@@ -6149,6 +6218,7 @@ app.post('/api/ai/chat', async (c) => {
         meta: { model: used, act: first && first.act },
       });
     }
+    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'ai', null, 'chat', message.slice(0, 120));
     return c.json({ ok: true, reply: raw.slice(0, 8000), meta: { model: used } });
   } catch (e) {
     console.error('AI chat error:', String((e as Error)?.stack || (e as Error)?.message || e));
@@ -6218,6 +6288,17 @@ app.post('/api/ai/act', async (c) => {
         const exists = await c.env.DB.prepare('SELECT 1 AS x FROM orders WHERE id = ?').bind(id).first();
         if (exists) return { ok: false, id };
         await saveOrder(c.env.DB, id, { ...p, status: str(p.status) || 'open' }, me.sub, true);
+        // Designers named at intake are put on the Design step, exactly like the
+        // form's chips - a name or a sub, resolved to the account.
+        const named = Array.isArray(p.designers)
+          ? p.designers
+          : (typeof p.designers === 'string' ? String(p.designers).split(/[,;]/) : []);
+        const seeded: StageAssignee[] = [];
+        for (const ref of [...new Set(named.map((x: any) => String(x || '').trim()).filter(Boolean))].slice(0, 8)) {
+          const target = await resolveUserRef(c.env.DB, ref);
+          if (target && target.active) seeded.push({ sub: target.sub, name: target.name || target.email || null });
+        }
+        if (seeded.length) await assignStage(c.env.DB, id, 'des', seeded, me.sub);
         await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'create', desc || `AI created order ${id}`);
         return { ok: true, id };
       }
@@ -6275,15 +6356,33 @@ app.post('/api/ai/act', async (c) => {
         const full = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
         const settings = await getSettings(c.env.DB);
         const people: StageAssignee[] = [];
-        for (const sub of [...new Set(wanted)].slice(0, 12)) {
-          const target = await getUser(c.env.DB, sub);
-          if (!target || !target.active) throw new Error('Pick an active account');
+        for (const ref of [...new Set(wanted)].slice(0, 12)) {
+          // A name or an email is resolved to the account; the model need not
+          // know an opaque sub to put work on somebody.
+          const target = await resolveUserRef(c.env.DB, ref);
+          if (!target || !target.active) throw new Error(`No active account matches "${String(ref).slice(0, 40)}"`);
           if (!full && !sharesDept(target, me) && !hasStageAccess(target, stage, settings)) {
             throw new Error('That person does not work this step - give them access to it first');
           }
           people.push({ sub: target.sub, name: target.name || target.email || null });
         }
+        // Who was already on it, so re-saving the same team pages nobody twice.
+        const hadRow = await c.env.DB
+          .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+          .bind(id, stage)
+          .first<any>();
+        const had = new Set(readAssignees(hadRow).map((p) => p.sub));
         await assignStage(c.env.DB, id, stage, people, me.sub);
+        // The same mail the drawer's picker sends. Without it the work moved in
+        // the database and nobody was told - which is how a stage sits for a day.
+        const label = STAGE_META.find((m) => m.key === stage)?.label || stage;
+        for (const person of people) {
+          if (had.has(person.sub)) continue;
+          const target = await getUser(c.env.DB, person.sub);
+          if (target) {
+            await notifyUser(c, target, `Task assigned: ${label}`, `${id} · ${label} is now on you. Open the CRM for the planned date.`, id);
+          }
+        }
         await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'assign', desc || `AI assigned ${stage}`);
         return { ok: true, id };
       }
@@ -6304,10 +6403,10 @@ app.post('/api/ai/act', async (c) => {
         const full = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
         const settings = await getSettings(c.env.DB);
         const targets: StageAssignee[] = [];
-        for (const sub of [...new Set(wanted)].slice(0, 8)) {
-          if (onStage.some((x) => x.sub === sub)) continue;
-          const target = await getUser(c.env.DB, sub);
-          if (!target || !target.active) throw new Error('Pick an active account');
+        for (const ref of [...new Set(wanted)].slice(0, 8)) {
+          const target = await resolveUserRef(c.env.DB, ref);
+          if (!target || !target.active) throw new Error(`No active account matches "${String(ref).slice(0, 40)}"`);
+          if (onStage.some((x) => x.sub === target.sub)) continue;
           if (!full && !sameDept(target.dept, me.dept) && !hasStageAccess(target, stage, settings)) {
             throw new Error('That person does not work this step');
           }
@@ -6316,6 +6415,13 @@ app.post('/api/ai/act', async (c) => {
         if (!targets.length) throw new Error('Pick somebody who is not already on this step');
         const kind: StageRequestKind = p.kind === 'transfer' ? 'transfer' : 'assign';
         const made = await createStageRequests(c.env.DB, id, stage, kind, onStage, targets, { sub: me.sub, name: me.name });
+        const label = STAGE_META.find((m) => m.key === stage)?.label || stage;
+        for (const person of targets) {
+          const target = await getUser(c.env.DB, person.sub);
+          if (target) {
+            await notifyUser(c, target, `Work request: ${label}`, `${id} · ${label} needs a hand. Open the CRM to accept or decline.`, id);
+          }
+        }
         await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'request', desc || `AI asked for ${stage}`);
         return { ok: true, id: made.created[0] || id };
       }
@@ -6368,11 +6474,10 @@ app.post('/api/ai/act', async (c) => {
       }
       case 'delete_user': {
         if (!caps.users) throw new Error('You cannot delete users');
-        const sub = str(p.sub, 60) || str(p.id, 60);
-        if (!sub) throw new Error('User id required');
-        if (sub === me.sub) throw new Error('You cannot delete your own account');
-        const target = await getUser(c.env.DB, sub);
+        const target = await resolveUserRef(c.env.DB, p.sub || p.email || p.name || p.id);
         if (!target) throw new Error('User not found');
+        const sub = target.sub;
+        if (sub === me.sub) throw new Error('You cannot delete your own account');
         if (isRootAdmin(target, c.env)) throw new Error('The super admin account cannot be deleted');
         if (target.role === 'owner') {
           const owners = await c.env.DB
@@ -6423,10 +6528,9 @@ app.post('/api/ai/act', async (c) => {
       }
       case 'update_user': {
         if (!caps.users) throw new Error('You cannot update users');
-        const sub = str(p.sub, 60);
-        if (!sub) throw new Error('User id required');
-        const target = await getUser(c.env.DB, sub);
+        const target = await resolveUserRef(c.env.DB, p.sub || p.email || p.name || p.id);
         if (!target) throw new Error('User not found');
+        const sub = target.sub;
         const patch: { dept?: string | null; depts?: string[] | null; role?: Role; active?: number; phone?: string | null; deptAdmin?: number } = {};
         // An automation that names a department is changing the primary, not the
         // whole story: the floors the person also works stay on the card.
