@@ -136,11 +136,13 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
   `);
   const own = window.eval('accessCardHtml(true, true)');
   const d = new JSDOM(`<body>${own}</body>`).window.document;
-  const chips = [...d.querySelector('.grant-row').querySelectorAll('.grant-chip')];
-  ok(chips.map((c) => c.textContent.trim()).join('|') === 'Management|Production|Dispatch',
-    'one chip per department: his own first, then the floors given to him',
-    chips.map((c) => c.textContent.trim()).join('|'));
-  ok(chips[0].classList.contains('is-on'), 'his own department is open by default');
+  const pills = [...d.querySelector('.grant-row').querySelectorAll('.dept-pill')];
+  ok(pills.map((c) => c.querySelector('.pill-name').textContent.trim()).join('|') === 'Management|Production|Dispatch',
+    'one pill per department: his own first, then the floors given to him',
+    pills.map((c) => c.textContent.trim()).join('|'));
+  ok(pills[0].classList.contains('is-on'), 'his own department is open by default');
+  ok(pills.every((c) => !!c.querySelector('.pill-dot')),
+    'and every pill carries the little circle that decides the card');
   ok(!!d.querySelector('[data-grant-pick]'), 'and there is a way to give him another one');
   ok(/Saurabh gets these ticks\./.test(d.querySelector('.access-scope').textContent),
     'the line under the chips names the person and nothing else',
@@ -150,15 +152,17 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
   window.eval(`S.accessUI.scope = 'Production';`);
   const prodHtml = window.eval('accessCardHtml(true, true)');
   const p2 = new JSDOM(`<body>${prodHtml}</body>`).window.document;
-  const onChip = [...p2.querySelectorAll('.grant-chip')].find((c) => /Production/.test(c.textContent));
-  ok(onChip && onChip.classList.contains('is-on'), 'the slipped-to floor is the one that is open');
+  const onPill = [...p2.querySelectorAll('.dept-pill')]
+    .find((c) => /Production/.test(c.querySelector('.pill-name').textContent));
+  ok(onPill && onPill.classList.contains('is-on'), 'the slipped-to floor is the one that is open');
   ok(/Saurabh gets these ticks in Production\./.test(p2.querySelector('.access-scope').textContent),
     'and the line says which floor', p2.querySelector('.access-scope').textContent);
   const ticked = (doc) => [...doc.querySelectorAll('[data-access-tick]')].filter((b) => b.checked)
     .map((b) => b.dataset.accessTick).sort().join(',');
   ok(ticked(p2) === 'pf,ps', 'the boxes show what was ticked for him there, not the floor\'s rule', ticked(p2));
   ok(!!p2.querySelector('[data-act="access-grant-off"]'), 'and the floor can be taken back');
-  ok(/\.grant-chip/.test(css) && /\.grant-chip\.is-on/.test(css), 'the chips are a chip, with a picked state');
+  ok(/\.dept-pill/.test(css) && /\.pill-dot\.is-on::after/.test(css),
+    'the circle fills when it is picked, and animates there');
 
   // A floor that has been added but never ticked shows the floor's own rule as a
   // starting point, and saving nothing on it means nothing - "only Production".
@@ -183,8 +187,9 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
   const none = new JSDOM(`<body>${empty.eval('accessCardHtml(true, true)')}</body>`).window.document;
   ok([...none.querySelectorAll('[data-access-tick]')].filter((b) => b.checked).length === 0,
     'and a saved empty list really is nothing, not "fall back to the rule"');
-  const stillChip = [...none.querySelectorAll('.grant-chip')].find((c) => /Production/.test(c.textContent));
-  ok(!!stillChip && stillChip.classList.contains('is-on'), 'while the floor itself is still on the card, open');
+  const stillPill = [...none.querySelectorAll('.dept-pill')]
+    .find((c) => /Production/.test(c.querySelector('.pill-name').textContent));
+  ok(!!stillPill && stillPill.classList.contains('is-on'), 'while the floor itself is still on the card, open');
 
   // Two labelled rows, and the second one decides what the person's card shows.
   {
@@ -209,12 +214,17 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
     const rows = [...d.querySelectorAll('.grant-row')];
     ok(rows.length === 2, 'two rows: the departments, then the card', String(rows.length));
     ok(/Departments/.test(rows[0].querySelector('.grant-label').textContent), 'the first is labelled');
-    ok(/On the card/.test(rows[1].querySelector('.grant-label').textContent), 'the second says what it sets');
-    const cardChips = [...rows[1].querySelectorAll('.grant-chip')];
-    ok(cardChips.map((c) => c.textContent.trim()).join('|') === 'Management|Production|Dispatch',
-      'one chip per department they hold', cardChips.map((c) => c.textContent.trim()).join('|'));
-    ok(cardChips.map((c) => c.classList.contains('is-on')).join() === 'true,true,false',
-      'ticked for the ones the card shows', cardChips.map((c) => c.classList.contains('is-on')).join());
+    ok(/profile card/i.test(rows[1].querySelector('.grant-label').textContent),
+      'the second says what the circles do');
+    ok(!!rows[1].querySelector('.grant-hint') && /circles/.test(rows[1].textContent),
+      'in one short line, not another row of chips', rows[1].textContent.trim().slice(0, 80));
+    const dots = [...rows[0].querySelectorAll('.pill-dot')];
+    ok(dots.map((c) => c.classList.contains('is-on')).join() === 'true,true,false',
+      'the circles are filled for the ones the card shows', dots.map((c) => c.classList.contains('is-on')).join());
+    ok(dots[2].getAttribute('aria-pressed') === 'false' && dots[0].getAttribute('aria-pressed') === 'true',
+      'and each says its own state out loud');
+    ok(/Show Dispatch on this person's card/.test(dots[2].getAttribute('aria-label')),
+      'with a name a screen reader can read', dots[2].getAttribute('aria-label'));
 
     // The team card and the profile card both read that list, not the raw one.
     const team = new JSDOM(`<body>${window.eval('teamSummaryCard([])')}</body>`).window.document;
