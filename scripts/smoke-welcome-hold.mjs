@@ -175,6 +175,51 @@ console.log('\nUsers says who is still waiting, with the button next to it');
   ok(!d.querySelector('.welcome-owed'), 'and the strip is gone once everybody has been told');
 }
 
+console.log('\n"The later" button: the strip steps aside, the mails wait in Settings');
+{
+  // A fresh page: the batch above settled everybody, so the waiting state is set
+  // again the way the server would hand it over.
+  await go('#/users');
+  await wait(500);
+  window.eval(`
+    S.d.users = S.d.users.map((u) => (u.sub === 'u3' || u.sub === 'u4') ? { ...u, welcome_pending: 1 } : u);
+    S.d.settings = { ...S.d.settings, notify: { ...(S.d.settings.notify || {}), welcomeHold: [] } };
+  `);
+  await go('#/dashboard');
+  await go('#/users');
+  await wait(700);
+  const strip = d.querySelector('.welcome-owed');
+  ok(!!strip, 'the strip is back while the mail is owed');
+  const later = strip && strip.querySelector('[data-act="welcome-later"]');
+  ok(!!later && /Send it later/.test(later.textContent), 'and it offers both: now, or later',
+    later ? later.textContent : '');
+
+  later.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(400);
+  const put = calls.filter((c) => c.method === 'PUT' && c.url.includes('/api/settings')).pop();
+  ok(!!put && put.body && put.body.notify && Array.isArray(put.body.notify.welcomeHold),
+    'later writes the list of people put off', JSON.stringify(put && put.body && put.body.notify && put.body.notify.welcomeHold));
+  ok(!!put && ['u3', 'u4'].every((x) => put.body.notify.welcomeHold.includes(x)),
+    'with both waiting people on it', JSON.stringify(put && put.body.notify.welcomeHold));
+  ok(!d.querySelector('.welcome-owed'), 'and the strip stops chasing them');
+
+  // The reminder moves into the welcome card, where the mail is set up.
+  window.eval('S.d.doors = S.d.doors || {}; S.d.doors.welcome = true;');
+  await go('#/settings');
+  await wait(600);
+  const waitBox = d.querySelector('.welcome-wait');
+  ok(!!waitBox, 'the welcome card carries the waiting list');
+  ok(!!waitBox && /2 waiting to be sent/.test(waitBox.textContent.replace(/\s+/g, ' ')),
+    'counting them', waitBox ? waitBox.textContent.replace(/\s+/g, ' ').slice(0, 70) : '');
+  ok(!!waitBox && /Ketan Patil/.test(waitBox.textContent) && /Priya Nair/.test(waitBox.textContent),
+    'naming each person');
+  const sends = waitBox ? waitBox.querySelectorAll('[data-act="welcome-person"]') : [];
+  ok(sends.length === 2, 'with one Send per person', String(sends.length));
+  ok(!!sends[0] && !!sends[0].dataset.id, 'each carrying its own account id', sends[0] && sends[0].dataset.id);
+  ok(!/Sana Shaikh/.test(waitBox ? waitBox.textContent : ''),
+    'and nobody without an address, because there is no mail to wait with');
+}
+
 console.log('\nSettings is where the hold is switched, and it saves');
 {
   await go('#/settings');

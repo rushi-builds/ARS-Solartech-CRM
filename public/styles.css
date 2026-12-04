@@ -2122,6 +2122,28 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   .card.welcome-owed { flex-direction: column; align-items: flex-start; }
 }
 
+/* The welcomes put off for later, inside the welcome card: one line per person
+   and a Send beside the name - the reminder lives where the mail is set up. */
+.welcome-wait {
+  margin-top: 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--warn-line, #f0dfb4);
+  border-radius: 11px;
+  background: var(--warn-soft, #fdf7e6);
+}
+.welcome-wait-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 7px; }
+.welcome-wait-head b { font-size: 12px; font-weight: 650; letter-spacing: -0.005em; }
+.welcome-wait-head .hint { font-size: 11.5px; }
+.welcome-wait-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.welcome-wait-list li {
+  display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+  padding: 6px 9px; border-radius: 9px;
+  background: var(--card, #fff); border: 1px solid var(--line-2, #e5e7eb);
+}
+.welcome-wait-list li .cust { font-weight: 600; font-size: 12px; }
+.welcome-wait-list li .sub-line { font-size: 11.5px; }
+.welcome-wait-list li .btn { margin-left: auto; }
+
 /* ── KPI tiles ───────────────────────────────────────────────── */
 .kpi .k-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .kpi .k-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tone); flex: none; opacity: .85; }

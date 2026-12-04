@@ -4935,7 +4935,8 @@ function viewUsers() {
   // People who exist but have never been told: added while the welcome was on
   // hold, or the provider refused the mail. One send reaches exactly them, so
   // pressing it a second time mails nobody twice.
-  const owed = users.filter((u) => u.welcome_pending && u.email && u.active);
+  const held = welcomeHeldSet();
+  const owed = welcomeOwed().filter((u) => !held.has(String(u.sub)));
   const owedStrip = canManage && owed.length ? `
   <div class="card welcome-owed" style="margin-bottom:14px">
     <div class="lead">
@@ -4946,7 +4947,11 @@ function viewUsers() {
         <p class="sub-line" style="margin-top:4px">${esc(owed.slice(0, 3).map((u) => u.name || u.email).join(', '))}${owed.length > 3 ? ` +${owed.length - 3} more` : ''} - each gets their own login and their own password (first name, capital letter, @123). Nobody is mailed twice.</p>
       </div>
     </div>
-    <button type="button" class="btn primary small" data-act="welcome-pending">Send ${owed.length === 1 ? 'it' : 'them all'} now</button>
+    <div class="inline" style="gap:8px">
+      <button type="button" class="btn primary small" data-act="welcome-pending">Send ${owed.length === 1 ? 'it' : 'them all'} now</button>
+      <button type="button" class="btn ghost small" data-act="welcome-later"
+        title="Keep the mail waiting and send it from Settings - Mail">Send it later</button>
+    </div>
   </div>` : '';
 
   return `
@@ -6258,6 +6263,28 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
             </div>
             <span class="pill-time">Automatic</span>
           </div>
+          ${(() => {
+            // The mails that were put off with "Send it later" wait here, one Send
+            // per person: the reminder leaves the Team card and lands where the
+            // mail is set up, instead of chasing the same names forever.
+            const waiting = welcomeOwed();
+            if (!waiting.length) return '';
+            return `<div class="welcome-wait">
+              <div class="welcome-wait-head">
+                <b>${waiting.length} waiting to be sent</b>
+                <span class="hint">Put off for later. Each one goes with their own login and password.</span>
+              </div>
+              <ul class="welcome-wait-list">
+                ${waiting.map((u) => `<li>
+                  <span class="cust">${esc(u.name || u.email)}</span>
+                  <small class="sub-line">${esc(u.email || '')}</small>
+                  <button type="button" class="btn ghost small" data-act="welcome-person"
+                    data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}"
+                    ${dis}>Send</button>
+                </li>`).join('')}
+              </ul>
+            </div>`;
+          })()}
           <div class="inline" style="gap:8px;margin-top:12px;align-items:flex-end">
             <label style="flex:1;min-width:200px">
               <span class="hint" style="display:block;margin-bottom:4px">Copy every welcome to</span>
@@ -9221,6 +9248,17 @@ function deptLineOf(o, sep = ' · ') {
  * [Dispatch]". `only` is for a screen that is already standing inside one
  * department: there, the card says that floor and nothing else.
  */
+/** People who exist but have never been told: one mail each, and none twice. */
+function welcomeOwed() {
+  return (S.d.users || []).filter((u) => u.welcome_pending && u.email && u.active);
+}
+
+/** The people whose welcome was put off with "Send it later". */
+function welcomeHeldSet() {
+  const held = ((S.d.settings || {}).notify || {}).welcomeHold;
+  return new Set(Array.isArray(held) ? held.map(String) : []);
+}
+
 /** Departments somebody has been given besides their own (see Access control). */
 function grantDeptsOf(o) {
   const own = foldDeptUi(o && o.dept).toLowerCase();
@@ -15799,6 +15837,30 @@ const ACTIONS = {
     } finally {
       const again = document.querySelector('[data-act="welcome-all"]');
       if (again) { again.disabled = false; again.textContent = 'Send a welcome to everyone'; }
+    }
+  },
+
+  // "Send it later": nothing is mailed, and nothing is forgotten either. The
+  // people stop being chased on the Team card and wait in Settings - Mail, where
+  // the welcome card lists them with a Send button each.
+  'welcome-later': async (el) => {
+    const s0 = S.d.settings || {};
+    const held = welcomeHeldSet();
+    const owed = welcomeOwed().filter((u) => !held.has(String(u.sub)));
+    if (!owed.length) { render(); return; }
+    el.disabled = true;
+    try {
+      const next = [...held, ...owed.map((u) => String(u.sub))];
+      const res = await apiWithDelta('/api/settings', 'PUT',
+        { ...s0, notify: { ...(s0.notify || {}), welcomeHold: next } });
+      apply(res);
+      render();
+      toast(`Kept for later - send ${owed.length === 1 ? 'it' : 'them'} from Settings, Mail`,
+        'ok', 'Waiting in Welcome mail');
+    } catch (e) {
+      toast(e.message || 'Could not put the welcome off', 'err');
+    } finally {
+      el.disabled = false;
     }
   },
 
