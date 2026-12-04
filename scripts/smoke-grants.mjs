@@ -212,12 +212,14 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
     const out = window.eval('accessCardHtml(true, true)');
     const d = new JSDOM(`<body>${out}</body>`).window.document;
     const rows = [...d.querySelectorAll('.grant-row')];
-    ok(rows.length === 2, 'two rows: the departments, then the card', String(rows.length));
-    ok(/Departments/.test(rows[0].querySelector('.grant-label').textContent), 'the first is labelled');
-    ok(/profile card/i.test(rows[1].querySelector('.grant-label').textContent),
-      'the second says what the circles do');
-    ok(!!rows[1].querySelector('.grant-hint') && /circles/.test(rows[1].textContent),
-      'in one short line, not another row of chips', rows[1].textContent.trim().slice(0, 80));
+    ok(rows.length === 1, 'one row, not two lists of the same thing', String(rows.length));
+    ok(/Departments/.test(rows[0].querySelector('.grant-label').textContent), 'labelled, beside the departments');
+    ok(!/circles/i.test(d.querySelector('.access-person').textContent),
+      'and no sentence explaining what a tick is');
+    // The name above already says the role and where they sit - the departments
+    // are the row below, so they are not chipped into the header as well.
+    ok(!d.querySelector('.access-who .dept-tags') && !d.querySelector('.access-who .dept-chip'),
+      'the header names the department once, not in chips');
     const dots = [...rows[0].querySelectorAll('.pill-dot')];
     ok(dots.map((c) => c.classList.contains('is-on')).join() === 'true,true,false',
       'the circles are filled for the ones the card shows', dots.map((c) => c.classList.contains('is-on')).join());
@@ -225,6 +227,12 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
       'and each says its own state out loud');
     ok(/Show Dispatch on this person's card/.test(dots[2].getAttribute('aria-label')),
       'with a name a screen reader can read', dots[2].getAttribute('aria-label'));
+    // Taking a department back is on the pill itself, for the granted ones.
+    const xs = [...rows[0].querySelectorAll('.pill-x')];
+    ok(xs.map((x) => x.dataset.dept).join('|') === 'Production|Dispatch',
+      'the granted departments carry their own remove', xs.map((x) => x.dataset.dept).join('|'));
+    ok(xs.every((x) => x.dataset.act === 'access-grant-off'), 'wired to the one removal path');
+    ok(/\.pill-x/.test(css), 'and drawn small, on the pill');
 
     // The team card and the profile card both read that list, not the raw one.
     const team = new JSDOM(`<body>${window.eval('teamSummaryCard([])')}</body>`).window.document;

@@ -6686,34 +6686,32 @@ function accessCardHtml(canEdit, canPower) {
   // One pill per department. The name is the department whose ticks are below;
   // the little circle on its left is the card - filled, that department shows on
   // this person's profile, and more than one can be filled.
-  const allDepts = person ? deptListOf(person) : [];
   const shownNow = person ? profileDeptsOf(person) : [];
   const shownOn = (d) => shownNow.some((x) => foldDeptUi(x).toLowerCase() === foldDeptUi(d).toLowerCase());
-  const pill = (label, value, on, dept) => `<span class="dept-pill${on ? ' is-on' : ''}">
+  const pill = (label, value, on, dept, removable) => `<span class="dept-pill${on ? ' is-on' : ''}">
       ${dept ? `<button type="button" class="pill-dot${shownOn(dept) ? ' is-on' : ''}"
         data-act="access-card-dept" data-dept="${esc(dept)}" ${canEdit ? '' : 'disabled'}
         aria-pressed="${shownOn(dept) ? 'true' : 'false'}"
         aria-label="Show ${esc(dept)} on this person's card"
-        title="${shownOn(dept) ? 'Shown on the card' : 'Show on the card'}"></button>` : ''}
+        title="${shownOn(dept) ? 'On the profile card' : 'Add to the profile card'}"></button>` : ''}
       <button type="button" class="pill-name" data-act="access-scope" data-dept="${esc(value)}"
         ${canEdit ? '' : 'disabled'} aria-pressed="${on ? 'true' : 'false'}">${esc(label)}</button>
+      ${removable ? `<button type="button" class="pill-x" data-act="access-grant-off" data-dept="${esc(dept)}"
+        ${canEdit ? '' : 'disabled'} aria-label="Take ${esc(dept)} away from this person"
+        title="Take ${esc(dept)} away">&times;</button>` : ''}
     </span>`;
+  // One list: the departments this person holds, each with its circle for the
+  // profile card, and the add picker beside them. No second row saying the same
+  // thing in words.
   const grantRow = person ? `<div class="grant-row">
       <span class="grant-label">Departments</span>
       <span class="grant-chips">
-        ${pill(ownDept || 'No department', '', !scope, ownDept)}
-        ${grantedDepts.map((d) => pill(d, d, foldDeptUi(scope).toLowerCase() === foldDeptUi(d).toLowerCase(), d)).join('')}
+        ${pill(ownDept || 'No department', '', !scope, ownDept, false)}
+        ${grantedDepts.map((d) => pill(d, d, foldDeptUi(scope).toLowerCase() === foldDeptUi(d).toLowerCase(), d, true)).join('')}
       </span>
       ${canEdit ? accessPickHtml('data-grant-pick', 'access-grant-add', '',
         [{ value: '', label: '+ Department' }, ...freeDepts.map((d) => ({ value: d, label: d }))],
         { title: 'Give this person another department' }) : ''}
-      ${canEdit && scope ? `<button type="button" class="link-btn access-default" data-act="access-grant-off"
-        data-dept="${esc(scope)}" aria-label="Take ${esc(scope)} away from this person">Remove ${esc(scope)}</button>` : ''}
-    </div>` : '';
-  // What the circles do, said once - only when there is more than one to fill.
-  const cardRow = person && allDepts.length > 1 ? `<div class="grant-row">
-      <span class="grant-label">Profile card</span>
-      <small class="grant-hint">Filled circles - one or more - are the departments this person's profile shows.</small>
     </div>` : '';
 
   const scopeLine = person
@@ -6729,7 +6727,7 @@ function accessCardHtml(canEdit, canPower) {
   const who = person
     ? `<span class="access-who"><span class="team-ava">${esc(initials(person.name, person.email))}</span>
         <span><b>${esc(person.name || person.email || 'Unnamed')}</b>${isMe ? ' <span class="badge blue">you</span>' : ''}
-        <small class="sub-line">${esc(roleLabel(person.role))} · ${deptListOf(person).length ? deptTagsOf(person) : 'no department'}${person.role === 'owner' ? ' · full access by role' : (ownList ? ' · own list' : (deptRule ? ' · follows the department' : ' · follows the role'))}</small></span></span>`
+        <small class="sub-line">${esc(roleLabel(person.role))}${person.role === 'owner' ? ' · full access by role' : (ownList ? ' · own list' : (deptRule ? ' · follows the department' : ' · follows the role'))}</small></span></span>`
     : `<span class="access-who"><span class="team-ava">${esc(initials(ui.dept, ''))}</span>
         <span><b>All of ${esc(ui.dept)}</b>
         <small class="sub-line">${people.length} active ${people.length === 1 ? 'person' : 'people'}${deptRule ? ' · department rule' : ' · no department rule yet - everyone here follows their role'}</small></span></span>`;
@@ -6779,7 +6777,6 @@ function accessCardHtml(canEdit, canPower) {
     </div>
     <div class="access-person">${who}</div>
     ${grantRow}
-    ${cardRow}
     ${scopeLine}
     ${ownerSel ? `<p class="sub-line access-owner-note" style="margin:2px 0 0">An Owner has full access by role, so the other boxes change nothing for them. <b>Users</b> is the one that does: ticked, that owner opens this screen for themselves; unticked, this screen belongs to the Admin login alone.</p>` : ''}
     <div class="access-ticks">${ticks}
