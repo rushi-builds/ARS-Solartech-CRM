@@ -6000,7 +6000,7 @@ app.post('/api/ai/chat', async (c) => {
   if ((askedToday?.n || 0) >= AI_DAY_LIMIT) {
     return c.json({
       error: 'ai_limit',
-      message: `Aaj ke ${AI_DAY_LIMIT} sawaal ho gaye. Kal subah phir poochho - baaki app par koi rok nahi.`,
+      message: `You have used today's ${AI_DAY_LIMIT} questions. Ask again tomorrow - the rest of the app is not limited.`,
     }, 429);
   }
 
