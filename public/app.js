@@ -16763,11 +16763,6 @@ const ACTIONS = {
     const me = S.d.me || {};
     personCardModal((S.d.users || []).find((u) => String(u.sub) === String(me.sub)) || me);
   },
-  'my-profile-edit': () => {
-    closePanels();
-    const me = S.d.me || {};
-    editPersonModal((S.d.users || []).find((u) => String(u.sub) === String(me.sub)) || me);
-  },
   // A password is changed through a mailed code, the same door "Forgot your
   // password?" opens - one path to a new password, wherever you start from.
   'change-password': () => {

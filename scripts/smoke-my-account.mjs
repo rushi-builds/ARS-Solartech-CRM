@@ -278,8 +278,9 @@ console.log('\nthe corner is the initials, and who you are is behind it');
   ok(/4 likes till date/.test(q('#acctLikes').textContent), 'and it says how many have come in', q('#acctLikes').textContent);
   const acts = [...menu.querySelectorAll('.pop-item')].map((b) => b.getAttribute('data-act') || b.getAttribute('href'));
   ok(acts.includes('my-profile'), 'Your profile is in the menu');
-  ok(acts.includes('my-profile-edit'), 'Edit profile is in the menu');
-  ok(acts.includes('change-password'), 'Change password is in the menu');
+  // One way in, one editor. The card's pencil is where a profile is edited, so
+  // the menu does not carry a second "Edit profile" that opens the same form.
+  ok(!acts.includes('my-profile-edit'), 'and no second Edit profile beside it');
   ok(acts.includes('signout'), 'and signing out is still the last thing');
 
   // "Your profile" opens the card that already exists - the one with the heart
@@ -290,6 +291,20 @@ console.log('\nthe corner is the initials, and who you are is behind it');
   ok(!!q('#modalForm [data-act="like-person"]'), 'with the heart on it');
   ok(/Admin/.test(q('#modalForm').textContent) && /Owner/.test(q('#modalForm').textContent)
     || /Admin · Owner/.test(q('#modalForm').textContent), 'and department and role on the card');
+
+  // The card's own pencil is the editor - the same form Users & roles opens,
+  // with this account's values already in it.
+  const pencil = q('#modalForm [data-act="edit-person"]');
+  ok(!!pencil, 'the card carries a pencil', pencil ? pencil.getAttribute('title') : 'no pencil');
+  if (pencil) {
+    pencil.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await wait(200);
+    const nameField = q('#modalForm input[name="name"]');
+    ok(!!nameField, 'and it opens the edit form');
+    ok(nameField && /Rushi/.test(nameField.value), 'with the name already in it',
+      nameField ? nameField.value : 'no field');
+    ok(!!q('#modalForm input[name="phone"]'), 'and the rest of the fields, not a smaller form');
+  }
 }
 
 if (fails.length) {
