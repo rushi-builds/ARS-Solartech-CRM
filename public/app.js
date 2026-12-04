@@ -1,5 +1,10 @@
 'use strict';
 
+// First statement in the file, before anything can throw: "the script arrived
+// and is running". The boot card's watchdog reads this, so a stray error event
+// from a *different* script can never be reported as "app.js did not load".
+window.__arsAppLoaded = true;
+
 /* ══════════════════════════════════════════════════════════════════
    ARS Solartech · Sales · Orders · Management - front end
    All authorisation is enforced by the Worker; this file only renders
