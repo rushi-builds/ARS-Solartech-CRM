@@ -6495,8 +6495,9 @@ function accessDepts() {
  * the department's own rule; picking a person edits that one account.
  */
 function accessUi() {
-  if (!S.accessUI) S.accessUI = { dept: '', sub: '', scope: '', draft: null };
+  if (!S.accessUI) S.accessUI = { dept: '', sub: '', scope: '', pending: '', draft: null };
   const ui = S.accessUI;
+  if (typeof ui.pending !== 'string') ui.pending = '';
   const depts = accessDepts();
   const shown = foldDeptUi(ui.dept);
   const hit = depts.find((d) => d.toLowerCase() === String(shown).toLowerCase());
@@ -6516,13 +6517,26 @@ function accessUi() {
   // scope means a department they have been given. It is dropped the moment it
   // is not a department of theirs any more, so a stale name cannot edit a floor
   // the person has left.
-  if (!ui.sub) ui.scope = '';
-  else {
+  if (!ui.sub) {
+    ui.scope = '';
+    ui.pending = '';
+  } else {
     const person = (S.d.users || []).find((p) => String(p.sub) === String(ui.sub));
     const granted = person ? grantDeptsOf(person) : [];
-    if (ui.scope && !granted.some((d) => foldDeptUi(d).toLowerCase() === foldDeptUi(ui.scope).toLowerCase())) ui.scope = '';
-    const hit = granted.find((d) => foldDeptUi(d).toLowerCase() === foldDeptUi(ui.scope).toLowerCase());
-    if (hit) ui.scope = hit;
+    const wanted = foldDeptUi(ui.scope).toLowerCase();
+    const hit = wanted ? granted.find((d) => foldDeptUi(d).toLowerCase() === wanted) : null;
+    if (hit) {
+      ui.scope = hit;
+      ui.pending = '';
+    } else if (wanted && ui.pending && foldDeptUi(ui.pending).toLowerCase() === wanted) {
+      // A department just picked from "+ Department" is real but not saved yet.
+      // It stays picked, and drawn as a pill, so its ticks can be set before the
+      // save - otherwise the pick would look like it did nothing.
+      ui.scope = foldDeptUi(ui.pending);
+    } else {
+      ui.scope = '';
+      ui.pending = '';
+    }
   }
   return ui;
 }
@@ -6680,8 +6694,13 @@ function accessCardHtml(canEdit, canPower) {
   const ownDept = person ? (foldDeptUi(person.dept) || ui.dept) : '';
   const grantedDepts = person ? grantDeptsOf(person) : [];
   const scope = person ? (ui.scope || '') : '';
+  // A department just picked from "+ Department": real, not granted yet, and on
+  // screen as a pill so its ticks can be set before Save access writes it.
+  const pending = person && scope && !grantedDepts.some((d) => foldDeptUi(d).toLowerCase() === foldDeptUi(scope).toLowerCase())
+    && foldDeptUi(scope).toLowerCase() !== foldDeptUi(ownDept).toLowerCase() ? foldDeptUi(scope) : '';
   const freeDepts = person
-    ? accessDepts().filter((d) => !deptListOf(person).some((x) => x.toLowerCase() === d.toLowerCase()))
+    ? accessDepts().filter((d) => !deptListOf(person).some((x) => x.toLowerCase() === d.toLowerCase())
+      && d.toLowerCase() !== String(pending).toLowerCase())
     : [];
   // One pill per department. The name is the department whose ticks are below;
   // the little circle on its left is the card - filled, that department shows on
@@ -6708,6 +6727,15 @@ function accessCardHtml(canEdit, canPower) {
       <span class="grant-chips">
         ${pill(ownDept || 'No department', '', !scope, ownDept, false)}
         ${grantedDepts.map((d) => pill(d, d, foldDeptUi(scope).toLowerCase() === foldDeptUi(d).toLowerCase(), d, true)).join('')}
+        ${pending ? `<span class="dept-pill is-on is-new">
+          <button type="button" class="pill-dot${shownOn(pending) ? ' is-on' : ''}"
+            data-act="access-card-dept" data-dept="${esc(pending)}" ${canEdit ? '' : 'disabled'}
+            aria-pressed="${shownOn(pending) ? 'true' : 'false'}"
+            aria-label="Show ${esc(pending)} on this person's card"
+            title="${shownOn(pending) ? 'On the profile card' : 'Add to the profile card'}"></button>
+          <button type="button" class="pill-name" data-act="access-scope" data-dept="${esc(pending)}"
+            ${canEdit ? '' : 'disabled'} aria-pressed="true">${esc(pending)}</button>
+        </span>` : ''}
       </span>
       ${canEdit ? accessPickHtml('data-grant-pick', 'access-grant-add', '',
         [{ value: '', label: '+ Department' }, ...freeDepts.map((d) => ({ value: d, label: d }))],
@@ -16056,7 +16084,10 @@ const ACTIONS = {
       const person = (S.d.users || []).find((p) => p.sub === ui.sub) || {};
       try {
         const res = await apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants });
-        if (S.accessUI) S.accessUI.draft = null;
+        if (S.accessUI) {
+          S.accessUI.draft = null;
+          S.accessUI.pending = '';
+        }
         apply(res);
         // Read the account back: the department list is written by the same save.
         await loadApp();
@@ -16139,6 +16170,7 @@ const ACTIONS = {
     // A person opens on their own department, never on a floor the last person
     // was being given.
     ui.scope = '';
+    S.accessUI.pending = '';
     S.accessUI.draft = null;
     refreshAccessCard();
   },
@@ -16148,15 +16180,16 @@ const ACTIONS = {
   'access-scope': (el) => {
     const ui = accessUi();
     if (!ui.sub) return;
+    const dept = foldDeptUi(el.dataset.dept || '');
+    // Opening a department that was just picked keeps it; opening any other one
+    // drops a pick that was never saved.
+    if (dept.toLowerCase() !== foldDeptUi(S.accessUI.pending || '').toLowerCase()) S.accessUI.pending = '';
     S.accessUI.draft = null;
-    ui.scope = el.dataset.dept || '';
+    ui.scope = dept;
     accessUi();
     refreshAccessCard();
   },
 
-  // Give this person another department. Nothing is stored until Save: the ticks
-  // open on what that floor hands its own people, so the choice starts from
-  // something real and an admin only takes away what this person must not have.
   // Which of their departments the person's own card shows. A display choice, so
   // it saves the moment it is clicked rather than waiting for Save access - and
   // the card cannot be left with nothing on it.
@@ -16188,17 +16221,26 @@ const ACTIONS = {
     } catch (e) { toast(e.message, 'err'); }
   },
 
+  // Give this person another department. Nothing is stored until Save: the ticks
+  // open on what that floor hands its own people, and the pill waiting in the row
+  // is the pick, so an admin sees what they are about to add.
   'access-grant-add': (el) => {
     const value = String(el.dataset.value || '').trim();
     closePicks();
     if (!value) return;
     const ui = accessUi();
     if (!ui.sub) return;
+    const dept = foldDeptUi(value);
+    const person = (S.d.users || []).find((p) => String(p.sub) === String(ui.sub)) || {};
+    const granted = grantDeptsOf(person).some((d) => foldDeptUi(d).toLowerCase() === dept.toLowerCase());
     S.accessUI.draft = null;
-    ui.scope = value;
+    // Already theirs: just open it. New: keep it as a pill until Save access
+    // writes it, so the pick is visible while its ticks are set.
+    S.accessUI.pending = granted ? '' : dept;
+    ui.scope = dept;
     accessUi();
     refreshAccessCard();
-    toast(`Tick what this person needs in ${value}, then Save access`, 'ok');
+    toast(granted ? `${dept} opened` : `Tick what ${person.name || 'this person'} needs in ${dept}, then Save access`, 'ok');
   },
 
   // Take a department away from this person: the grant and the department both
@@ -16229,6 +16271,7 @@ const ACTIONS = {
     try {
       const res = await apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants });
       S.accessUI.scope = '';
+      S.accessUI.pending = '';
       S.accessUI.draft = null;
       apply(res);
       await loadApp();
