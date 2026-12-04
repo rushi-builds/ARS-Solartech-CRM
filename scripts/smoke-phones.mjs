@@ -88,7 +88,8 @@ console.log('the phone layouts that already existed are still there');
   ok(/\.stage-head \{ display: none; \}/.test(css), 'the stage header gives way to the card layout');
   ok(/"plan done"\s+"team team"\s+"who act"/.test(css), 'a step stacks: dates, team, then who and the button');
   ok(/\.stage-wrap \.stage-list \{ min-width: 0; \}/.test(css), 'and nothing keeps a desktop width');
-  ok(/\.gate-card \{ grid-template-columns: minmax\(0, 1fr\);/.test(css), 'the sign-in card is one column');
+  ok(/\.gate-card \{ grid-template-columns: 36% minmax\(0, 1fr\); border-radius: 16px; \}/.test(css), 'the phone sign-in card keeps the laptop two columns');
+  ok(/\.gate-form input \{ font-size: 16px;/.test(css), 'and its fields stay 16px so iOS does not zoom');
 }
 
 console.log('a notch and a home bar do not sit on top of anything');
