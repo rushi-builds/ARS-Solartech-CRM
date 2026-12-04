@@ -5384,3 +5384,11 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 @media (max-width: 760px) {
   #view table.rows-as-cards td[data-label="Order"] { padding-left: 46px; }
 }
+
+/* A phone card's first column could grow past the card: the date and id cells
+   are nowrap, so their minimum width pushed the row 20px wide and the status
+   pill was clipped at the screen edge. The column may shrink now. */
+@media (max-width: 760px) {
+  #view table.rows-as-cards tr { grid-template-columns: minmax(0, 1fr) auto; }
+  #view table.rows-as-cards td { min-width: 0; }
+}
