@@ -43,6 +43,22 @@ export type AccessMap = Record<string, string[]>;
 export type PeopleAccess = Record<string, string[]>;
 
 /**
+ * What one person may do on a floor that is not their own.
+ *
+ * Management is the department that manages: a person sits there, and the floors
+ * they look after are given to them one at a time - "Saurabh: Production, these
+ * ticks; Dispatch, those ticks". Account sub -> department -> the same ticks a
+ * role or a department rule holds, so a granted floor is not a second kind of
+ * permission, it is the same one, aimed at one person.
+ *
+ * The department list itself is still `users.depts`, because every other part of
+ * the app - assignment, hand-over alerts, the team list - already asks "which
+ * departments does this person work". This map only answers what they may do
+ * when the answer was written for them rather than for the whole floor.
+ */
+export type DeptGrants = Record<string, Record<string, string[]>>;
+
+/**
  * An access control the admin invented, e.g. "Login" or "Store entry".
  *
  * The fifteen built-in actions are compiled into the app; these are not. They
@@ -407,6 +423,7 @@ export type Settings = {
   accessDept?: Record<string, string[]>;
   accessVersion?: number; // rules the stored matrix was written under
   accessPeople: PeopleAccess; // account sub -> exactly what that person may do
+  accessGrants?: DeptGrants;  // account sub -> department -> what they may do there
   accessCustom: AccessDef[];  // access controls an admin added, e.g. Login
   notify: NotifySettings;
   company: CompanySettings;
@@ -424,6 +441,7 @@ export const DEFAULT_SETTINGS: Settings = {
   accessDept: {},
   accessVersion: ACCESS_VERSION,
   accessPeople: {},
+  accessGrants: {},
   accessCustom: [],
   notify: {
     email: false, whatsapp: false, webhook: '', escalate: 2,

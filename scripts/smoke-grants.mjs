@@ -1,0 +1,292 @@
+/**
+ * Management, and the floors it hands out.
+ *
+ * A person sits in exactly one department. When that department is Management -
+ * the one that manages - the floors they look after are given to them in Access
+ * control, one at a time, each with its own ticks: "Saurabh: Production, these;
+ * Dispatch, those." Nothing else changes hands: the account is still one account,
+ * and the team list, the assignment rules and the hand-over alerts still read the
+ * same department list they always did.
+ *
+ * Three things have to be true for that to be worth anything, and this pins all
+ * three:
+ *   1. the rule - a granted floor answers with its own ticks, for that one person,
+ *      and leaves everybody else on that floor alone;
+ *   2. the screen - the person is drawn once, under Management, with their floors
+ *      as chips, and the Access card edits each floor's ticks against that chip;
+ *   3. the Worker - granting a floor puts it on the account (so assignment and
+ *      alerts follow), takes it off again when the grant goes, and refuses the
+ *      whole matrix to anybody without the Users power.
+ */
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { build } from 'esbuild';
+import { JSDOM } from 'jsdom';
+
+let bad = 0;
+const ok = (cond, label, extra = '') => {
+  if (cond) console.log(`  ok   ${label}`);
+  else { bad += 1; console.log(`  FAIL ${label}${extra ? '  ' + extra : ''}`); }
+};
+
+/* ── 1. the rule ─────────────────────────────────────────────── */
+const dir = mkdtempSync(join(tmpdir(), 'ars-grants-'));
+const root = process.cwd().replace(/\\/g, '/');
+writeFileSync(join(dir, 'entry.ts'), `
+  export { capabilities, grantsFor } from '${root}/src/db';
+  export { DEFAULT_ACCESS } from '${root}/src/plan';
+`);
+await build({ entryPoints: [join(dir, 'entry.ts')], bundle: true, platform: 'node', format: 'esm',
+  outfile: join(dir, 'entry.mjs'), logLevel: 'error' });
+const { capabilities, grantsFor, DEFAULT_ACCESS } = await import('file://' + join(dir, 'entry.mjs'));
+rmSync(dir, { recursive: true, force: true });
+
+const A = DEFAULT_ACCESS;
+const saurabh = { sub: 'u9', email: null, name: 'Saurabh', role: 'editor', dept: 'Management',
+  depts: '["Management","Production"]', active: 1 };
+const control = { sub: 'u5', email: null, name: 'Priya', role: 'editor', dept: 'Production', active: 1 };
+const GRANTS = { u9: { Production: ['ps', 'pf'] } };
+
+console.log('a granted floor answers with its own ticks, for that one person');
+{
+  ok(capabilities({ ...saurabh, depts: '["Management"]' }, A, {}, [], {}, {}).ps === false,
+    'Management on its own does no production work');
+  ok(capabilities(saurabh, A, {}, [], {}, {}).ps === true,
+    'and standing on a floor without a grant still follows that floor\'s rule, as it always did');
+  const caps = capabilities(saurabh, A, {}, [], {}, GRANTS);
+  ok(caps.ps === true && caps.pf === true, 'with a grant, exactly what was ticked');
+  ok(caps.dsp === false && caps.mat === false, 'and nothing that was not');
+  ok(capabilities(control, A, {}, [], {}, GRANTS).ps === true,
+    'the floor\'s own people are unaffected by somebody else\'s grant');
+  const rules = grantsFor(saurabh, { Production: ['ps', 'pf', 'dsp'] }, GRANTS);
+  ok(JSON.stringify(rules.Production) === JSON.stringify(['ps', 'pf']),
+    'the grant stands in for the floor rule, it does not add to it', JSON.stringify(rules.Production));
+  ok(grantsFor(control, { Production: ['ps'] }, GRANTS).Production.join() === 'ps',
+    'and a grant for a floor this person does not work says nothing');
+  const stranger = { ...saurabh, depts: '["Management"]' };
+  ok(capabilities(stranger, A, {}, [], {}, GRANTS).ps === false,
+    'a grant alone does not put somebody on a floor: the account has to be on it');
+}
+
+/* ── 2. the screen ───────────────────────────────────────────── */
+const html = readFileSync('public/index.html', 'utf8');
+const appJs = readFileSync('public/app.js', 'utf8');
+const css = readFileSync('public/styles.css', 'utf8');
+
+const page = async (state = '') => {
+  const dom = new JSDOM(html, { url: 'https://x.test/', runScripts: 'dangerously', pretendToBeVisual: true });
+  const { window } = dom;
+  window.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} };
+  window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+  window.fetch = async () => ({ ok: true, status: 200, json: async () => ({}) });
+  const script = window.document.createElement('script');
+  script.textContent = appJs;
+  window.document.body.appendChild(script);
+  await new Promise((r) => setTimeout(r, 250));
+  if (state) window.eval(state);
+  return window;
+};
+
+console.log('\nthe team list: one card, under Management, with the other floors beneath it');
+{
+  const window = await page(`
+    S.d = S.d || {};
+    S.d.me = { sub: 'u1', name: 'Owner', role: 'owner' };
+    S.d.users = [
+      { sub: 'u9', name: 'Saurabh', email: 's@ars.test', role: 'editor', dept: 'Management',
+        depts: '["Management","Production","Dispatch"]', active: 1 },
+      { sub: 'u5', name: 'Priya', email: 'p@ars.test', role: 'editor', dept: 'Production', active: 1 },
+    ];
+    S.d.meta = { depts: ['Management', 'Production', 'Dispatch'] };
+  `);
+  const out = window.eval('teamSummaryCard([])');
+  const d = new JSDOM(`<body>${out}</body>`).window.document;
+  const groups = [...d.querySelectorAll('.team-group')];
+  const tiles = [...d.querySelectorAll('.person-tile')];
+  ok(tiles.length === 2, 'two people, two cards', String(tiles.length));
+  const mgmt = groups.find((g) => /Management/.test(g.querySelector('.team-group-name').textContent));
+  ok(!!mgmt && /Saurabh/.test(mgmt.textContent), 'Saurabh is drawn under Management');
+  const cards = tiles.filter((t) => /Saurabh/.test(t.textContent));
+  ok(cards.length === 1, 'once, not once per department', String(cards.length));
+  ok(cards[0].querySelectorAll('.dept-chip').length === 2, 'with his other two departments chipped under his name');
+  ok(/Production/.test(cards[0].textContent) && /Dispatch/.test(cards[0].textContent),
+    'and both of them are named', cards[0].textContent.replace(/\s+/g, ' ').trim());
+  ok(/2 people in 2 departments/.test(out), 'the title counts people and departments, not cards',
+    (/<h3>([^<]+)</.exec(out) || [])[1]);
+}
+
+console.log('\nthe Access card: one chip per department, and the ticks belong to the chip');
+{
+  const window = await page(`
+    S.d = S.d || {};
+    S.d.me = { sub: 'u1', name: 'Owner', role: 'owner', accessControl: true };
+    S.d.users = [
+      { sub: 'u9', name: 'Saurabh', email: 's@ars.test', role: 'editor', dept: 'Management',
+        depts: '["Management","Production","Dispatch"]', active: 1 },
+    ];
+    S.d.meta = { depts: ['Management', 'Production', 'Dispatch', 'Design'] };
+    S.d.capabilities = { users: true, settings: true };
+    S.d.settings = {
+      access: { editor: ['order', 'ps', 'pf'], owner: ['order'] },
+      accessPeople: {}, accessDept: { Production: ['ps'] }, accessGrants: { u9: { Production: ['ps', 'pf'] } },
+      accessCustom: [], company: {}, notify: {},
+    };
+    S.accessUI = { dept: 'Management', sub: 'u9', scope: '', draft: null };
+  `);
+  const own = window.eval('accessCardHtml(true, true)');
+  const d = new JSDOM(`<body>${own}</body>`).window.document;
+  const chips = [...d.querySelectorAll('.grant-chip')];
+  ok(chips.map((c) => c.textContent.trim()).join('|') === 'Management|Production|Dispatch',
+    'one chip per department: his own first, then the floors given to him',
+    chips.map((c) => c.textContent.trim()).join('|'));
+  ok(chips[0].classList.contains('is-on'), 'his own department is open by default');
+  ok(!!d.querySelector('[data-grant-pick]'), 'and there is a way to give him another one');
+  ok(/Saurabh gets these ticks\./.test(d.querySelector('.access-scope').textContent),
+    'the line under the chips names the person and nothing else',
+    d.querySelector('.access-scope').textContent);
+
+  // Picking a granted floor switches the ticks to that floor's grant.
+  window.eval(`S.accessUI.scope = 'Production';`);
+  const prodHtml = window.eval('accessCardHtml(true, true)');
+  const p2 = new JSDOM(`<body>${prodHtml}</body>`).window.document;
+  const onChip = [...p2.querySelectorAll('.grant-chip')].find((c) => /Production/.test(c.textContent));
+  ok(onChip && onChip.classList.contains('is-on'), 'the slipped-to floor is the one that is open');
+  ok(/Saurabh gets these ticks in Production\./.test(p2.querySelector('.access-scope').textContent),
+    'and the line says which floor', p2.querySelector('.access-scope').textContent);
+  const ticked = (doc) => [...doc.querySelectorAll('[data-access-tick]')].filter((b) => b.checked)
+    .map((b) => b.dataset.accessTick).sort().join(',');
+  ok(ticked(p2) === 'pf,ps', 'the boxes show what was ticked for him there, not the floor\'s rule', ticked(p2));
+  ok(!!p2.querySelector('[data-act="access-grant-off"]'), 'and the floor can be taken back');
+  ok(/\.grant-chip/.test(css) && /\.grant-chip\.is-on/.test(css), 'the chips are a chip, with a picked state');
+
+  // A floor that has been added but never ticked shows the floor's own rule as a
+  // starting point, and saving nothing on it means nothing - "only Production".
+  const empty = await page(`
+    S.d = S.d || {};
+    S.d.me = { sub: 'u1', name: 'Owner', role: 'owner', accessControl: true };
+    S.d.users = [
+      { sub: 'u9', name: 'Saurabh', email: 's@ars.test', role: 'editor', dept: 'Management',
+        depts: '["Management","Production"]', active: 1 },
+    ];
+    S.d.meta = { depts: ['Management', 'Production'] };
+    S.d.capabilities = { users: true, settings: true };
+    S.d.settings = { access: { editor: ['order', 'ps'], owner: ['order'] }, accessPeople: {},
+      accessDept: { Production: ['ps'] }, accessGrants: { u9: {} }, accessCustom: [], company: {}, notify: {} };
+    S.accessUI = { dept: 'Management', sub: 'u9', scope: 'Production', draft: null };
+  `);
+  const fresh = new JSDOM(`<body>${empty.eval('accessCardHtml(true, true)')}</body>`).window.document;
+  const freshTicked = [...fresh.querySelectorAll('[data-access-tick]')].filter((b) => b.checked)
+    .map((b) => b.dataset.accessTick).sort().join(',');
+  ok(freshTicked === 'ps', 'a floor just added starts from that floor\'s rule, on screen', freshTicked);
+  empty.eval(`S.d.settings.accessGrants = { u9: { Production: [] } };`);
+  const none = new JSDOM(`<body>${empty.eval('accessCardHtml(true, true)')}</body>`).window.document;
+  ok([...none.querySelectorAll('[data-access-tick]')].filter((b) => b.checked).length === 0,
+    'and a saved empty list really is nothing, not "fall back to the rule"');
+  const stillChip = [...none.querySelectorAll('.grant-chip')].find((c) => /Production/.test(c.textContent));
+  ok(!!stillChip && stillChip.classList.contains('is-on'), 'while the floor itself is still on the card, open');
+
+  // The own-department view is the person's own list, as before.
+  window.eval(`S.accessUI.scope = '';`);
+  const ownAgain = new JSDOM(`<body>${window.eval('accessCardHtml(true, true)')}</body>`).window.document;
+  ok(ownAgain.querySelector('.access-scope').textContent === 'Saurabh gets these ticks.',
+    'and with no floor open the ticks are his own');
+}
+
+console.log('\nall of it: one person, one new department, saved');
+{
+  const { spawn } = await import('node:child_process');
+  const PORT = 8837;
+  const BASE = `http://127.0.0.1:${PORT}`;
+  const state = mkdtempSync(join(tmpdir(), 'ars-grants-worker-'));
+  const cfg = JSON.parse(readFileSync('wrangler.dev.jsonc', 'utf8').replace(/^\s*\/\/.*$/gm, '').replace(/,\s*([}\]])/g, '$1'));
+  cfg.main = join(process.cwd(), 'src/worker.ts');
+  cfg.assets = { ...(cfg.assets || {}), directory: join(process.cwd(), 'public') };
+  writeFileSync(join(state, 'w.jsonc'), JSON.stringify(cfg));
+  const worker = spawn(process.execPath, [join(process.cwd(), 'node_modules/wrangler/bin/wrangler.js'),
+    'dev', '--config', join(state, 'w.jsonc'), '--persist-to', join(state, 's'),
+    '--port', String(PORT), '--ip', '127.0.0.1'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let log = '';
+  worker.stdout.on('data', (x) => { log += x; });
+  worker.stderr.on('data', (x) => { log += x; });
+  process.on('exit', () => {
+    try { worker.kill('SIGTERM'); } catch { /* gone */ }
+    try { rmSync(state, { recursive: true, force: true }); } catch { /* gone */ }
+  });
+  let up = false;
+  for (let i = 0; i < 120; i += 1) {
+    try { if ((await fetch(`${BASE}/healthz`)).ok) { up = true; break; } } catch { /* starting */ }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  ok(up, 'a local Worker starts');
+  if (!up) { console.log(log.slice(-600)); process.exit(1); }
+
+  const H = { origin: BASE, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' };
+  const cookieOf = (r) => (r.headers.get('set-cookie') || '').split(';')[0];
+  const oc = cookieOf(await fetch(`${BASE}/api/auth/setup`, { method: 'POST', headers: H,
+    body: JSON.stringify({ name: 'Owner', email: 'owner@ars.test', password: 'OwnerPass123!' }) }));
+  const makeAdmin = await fetch(`${BASE}/api/users`, { method: 'POST', headers: { ...H, cookie: oc },
+    body: JSON.stringify({ name: 'Rita Admin', email: 'rita@ars.test', password: 'AdminPass123!',
+      role: 'admin', dept: 'Management', confirm: 'OwnerPass123!' }) });
+  ok(makeAdmin.status === 200, 'an Admin is made, and holds Access control', String(makeAdmin.status));
+  const ac = cookieOf(await fetch(`${BASE}/api/auth/login`, { method: 'POST', headers: H,
+    body: JSON.stringify({ email: 'rita@ars.test', password: 'AdminPass123!' }) }));
+
+  const mk = async (name, email, dept) => (await (await fetch(`${BASE}/api/users`, { method: 'POST',
+    headers: { ...H, cookie: oc },
+    body: JSON.stringify({ name, email, password: 'EditorPass123!', role: 'editor', dept }) })).json()).user;
+  const saurabhUser = await mk('Saurabh', 'saurabh@ars.test', 'Management');
+  const priya = await mk('Priya', 'priya@ars.test', 'Production');
+  ok(!!saurabhUser && saurabhUser.dept === 'Management', 'Saurabh sits in Management');
+
+  const login = async (email) => cookieOf(await fetch(`${BASE}/api/auth/login`, { method: 'POST', headers: H,
+    body: JSON.stringify({ email, password: 'EditorPass123!' }) }));
+  const sc = await login('saurabh@ars.test');
+  const pc = await login('priya@ars.test');
+  const boot = async (c) => (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: c } })).json();
+  const readSettings = async () => (await boot(ac)).settings;
+  const putSettings = async (patch) => {
+    const cur = await readSettings();
+    return fetch(`${BASE}/api/settings`, { method: 'PUT', headers: { ...H, cookie: ac },
+      body: JSON.stringify({ ...cur, ...patch }) });
+  };
+
+  ok((await boot(sc)).capabilities.ps === false, 'before anything, Management does no production work');
+  const granted = await putSettings({ accessGrants: { [saurabhUser.sub]: { Production: ['ps', 'pf'] } } });
+  ok(granted.status === 200, 'the Admin grants him Production', String(granted.status));
+
+  const sb = await boot(sc);
+  ok(sb.capabilities.ps === true && sb.capabilities.pf === true, 'now he may work production');
+  ok(sb.capabilities.dsp === false, 'and still may not dispatch');
+  // `depts` comes back as the stored text: a JSON list on new rows, an "A, B"
+  // list on old ones. Both mean the same thing, so both are read the same way.
+  const deptList = (raw) => {
+    const t = String(raw || '').trim();
+    if (!t) return [];
+    if (t.startsWith('[')) { try { return JSON.parse(t).map(String); } catch { return []; } }
+    return t.split(',').map((d) => d.trim()).filter(Boolean);
+  };
+  const row = (sb.users || []).find((x) => x.sub === saurabhUser.sub);
+  ok(!!row && deptList(row.depts).some((d) => d.toLowerCase() === 'production'),
+    'the department went onto his account, which is what assignment and alerts read',
+    row ? String(row.depts) : 'no row');
+  ok(!!row && String(row.dept) === 'Management', 'himself still in Management, where he manages from',
+    row ? String(row.dept) : 'no row');
+  ok((await boot(pc)).capabilities.ps === true, 'Production\'s own people are untouched');
+
+  // The whole matrix, and only the Users power may write it.
+  const lockedShare = await fetch(`${BASE}/api/settings`, { method: 'PUT', headers: { ...H, cookie: sc },
+    body: JSON.stringify({ ...(await readSettings()), accessGrants: { [saurabhUser.sub]: { Production: ['ps', 'pf', 'dsp', 'settings', 'users'] } } }) });
+  ok(lockedShare.status === 403, 'a Sales/Management editor cannot hand himself more', String(lockedShare.status));
+
+  const emptied = await putSettings({ accessGrants: {} });
+  ok(emptied.status === 200, 'taking the department back is accepted', String(emptied.status));
+  const after = await boot(sc);
+  ok(after.capabilities.ps === false, 'the work stops with it');
+  const backRow = (after.users || []).find((x) => x.sub === saurabhUser.sub);
+  ok(!!backRow && String(backRow.dept) === 'Management' && deptList(backRow.depts).length === 0,
+    'and so does the department on his account', backRow ? `${backRow.dept} ${backRow.depts}` : 'no row');
+}
+
+console.log(bad ? `\n${bad} check(s) failed` : '\nall checks passed');
+process.exit(bad ? 1 : 0);

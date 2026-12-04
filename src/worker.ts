@@ -927,7 +927,7 @@ app.use('/api/*', async (c, next) => {
   // Permissions come from the matrix an admin edits in Settings, resolved once
   // per request so every guard below sees the same answer.
   const settings = await getSettings(c.env.DB);
-  c.set('caps', capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept));
+  c.set('caps', capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants));
   await next();
 });
 
@@ -1099,6 +1099,9 @@ const teamsHandle = (v: string | null): string | null => {
 const deptName = (v: unknown): string | null => {
   const s = str(v, 60);
   if (!s) return null;
+  // Note: "Super Admin" is a real department here - it is the tick that opens
+  // Access control for one floor - so it is not refused at this level. The
+  // pickers never offer it, and granting it still asks for a password.
   return /^[A-Za-z0-9][A-Za-z0-9 &/._()+-]{0,59}$/.test(s) ? foldDept(s) : null;
 };
 
@@ -1491,7 +1494,7 @@ async function snapshot(c: any) {
   const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, heads, today);
   const dash = dashboard(enriched, 16, settings);
-  const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept);
+  const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
   // Admins see every request; everyone else only sees their own.
   const accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
   const loads = workload(enriched, users, today);
@@ -1823,7 +1826,7 @@ app.post('/api/orders/:id/stages/:stage/request', async (c) => {
   if (!(STAGES as readonly string[]).includes(stage)) return c.json({ error: 'bad_stage' }, 400);
   const me: User = c.get('user');
   const settings = await getSettings(c.env.DB);
-  const caps = capabilities(me, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept);
+  const caps = capabilities(me, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
   const full = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
   // Asking for work is for the department that owns the step and for whoever can
   // place orders: sales asks Design, a designer asks a colleague to take it on.
@@ -2306,6 +2309,8 @@ function sanitizeSettings(raw: any): Settings {
     // Department rules are stored the way they were typed, then matched by name
     // at every check, so an old spelling in a stored row keeps working.
     accessDept: sanitizeDeptAccess(raw?.accessDept, allowed),
+    // What one person may do on a floor that is not their own.
+    accessGrants: sanitizeGrants(raw?.accessGrants, allowed),
     accessCustom: customKeys,
     notify: {
       email: !!raw?.notify?.email,
@@ -2511,6 +2516,37 @@ function sanitizeDeptAccess(raw: any, allowed: string[] = [...ACCESS_ACTIONS]): 
   return out;
 }
 
+/**
+ * Per-person, per-department ticks.
+ *
+ * The same allowed keys as every other tick list, the same plausible account id
+ * test as a personal list, and a cap on both sides (six floors a person, two
+ * hundred people) so a bad or hostile body cannot grow the settings row without
+ * bound. A department name is folded the way every other department name is, so
+ * "production" and "Production" are one floor here too.
+ */
+function sanitizeGrants(raw: any, allowed: string[] = [...ACCESS_ACTIONS]): Record<string, Record<string, string[]>> {
+  const out: Record<string, Record<string, string[]>> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [sub, floors] of Object.entries(raw)) {
+    if (!/^[A-Za-z0-9._:@|-]{1,80}$/.test(sub)) continue;
+    if (!floors || typeof floors !== 'object' || Array.isArray(floors)) continue;
+    const mine: Record<string, string[]> = {};
+    let n = 0;
+    for (const [name, list] of Object.entries(floors as Record<string, unknown>)) {
+      const dept = deptName(name);
+      if (!dept || !Array.isArray(list)) continue;
+      const keep = (list as unknown[]).map(String);
+      mine[dept] = allowed.filter((a) => keep.includes(a));
+      n += 1;
+      if (n >= 6) break;
+    }
+    if (Object.keys(mine).length) out[sub] = mine;
+    if (Object.keys(out).length >= 200) break;
+  }
+  return out;
+}
+
 function sanitizePeopleAccess(raw: any, allowed: string[] = [...ACCESS_ACTIONS]): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   if (!raw || typeof raw !== 'object') return out;
@@ -2629,6 +2665,9 @@ app.put('/api/settings', async (c) => {
   // Same rule for the invented controls: a card that does not send them (the
   // planning form, an older tab) must not delete every one of them.
   if (!body || body.accessCustom === undefined) s.accessCustom = before.accessCustom || [];
+  // A card that does not send the per-person grants (an older tab, a settings
+  // form) must not wipe them either.
+  if (!body || body.accessGrants === undefined) s.accessGrants = before.accessGrants || {};
   // The firm's own details are edited on one card only; every other save posts
   // the rest of Settings without them and must not blank the invoice header.
   if (!body || body.company === undefined) s.company = before.company;
@@ -2679,6 +2718,9 @@ app.put('/api/settings', async (c) => {
   } else if (!can(u, 'users', before.access, before.accessPeople, before.accessDept)) {
     s.access = restrictAccess(before.access, s.access);
     s.accessPeople = restrictPeople(before.accessPeople, s.accessPeople);
+    // Handing somebody a floor is handing out access: it keeps the Users power,
+    // the same as the matrix does. Everyone else's rows survive untouched.
+    s.accessGrants = before.accessGrants || {};
     // Same rule for a department: the powerful actions survive only where they
     // already were, so nobody can hand their department more than they hold.
     s.accessDept = restrictDeptAccess(before.accessDept || {}, s.accessDept || {});
@@ -2699,6 +2741,34 @@ app.put('/api/settings', async (c) => {
     s.accessDept = seeded.accessDept;
     s.accessPeople = seeded.accessPeople;
   }
+  /* The departments on an account are written in one place, and this is it.
+   *
+   * Access control gives somebody a floor by granting them work there; the rest
+   * of the app - assignment, hand-over alerts, the team list, the workload -
+   * asks the account's own department list, so granting adds the floor to it and
+   * taking the grant back removes it again. Nothing else is touched: a floor
+   * somebody already worked by hand stays exactly where it is.
+   */
+  {
+    const granted: Record<string, Record<string, string[]>> = { ...(s.accessGrants || {}) };
+    for (const person of await listUsers(c.env.DB)) {
+      const mine = granted[person.sub] || {};
+      const had = (before.accessGrants && before.accessGrants[person.sub]) || {};
+      if (!Object.keys(mine).length && !Object.keys(had).length) continue;
+      const was = departmentsOf(person);
+      // A floor that was granted and is not granted now was taken back here, so
+      // it leaves with the grant. Anything else that is on the account stays.
+      const target = was.filter((d) => !Object.keys(had).some((k) => sameDept(k, d))
+        || Object.keys(mine).some((k) => sameDept(k, d)));
+      for (const floor of Object.keys(mine)) {
+        if (!target.some((d) => sameDept(d, floor))) target.push(floor);
+      }
+      const same = target.length === was.length
+        && target.every((d) => was.some((x) => x.toLowerCase() === d.toLowerCase()));
+      if (!same) await updateUser(c.env.DB, person.sub, { dept: person.dept ?? null, depts: target });
+    }
+    s.accessGrants = granted;
+  }
   await saveSettings(c.env.DB, s, u.sub);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'settings', '1', 'update',
     `Design ${s.dur.des}d, approval ${s.dur.apr}d, procurement ${s.dur.pro}d, capacity ${s.cap} MT/day`);
@@ -2707,7 +2777,7 @@ app.put('/api/settings', async (c) => {
   // somebody the power to delete an order - and it is what the security mail
   // reads. Only an actual change is written, so the ordinary weekly tweak of a
   // lead time stays one row.
-  const matrixMoved = ['access', 'accessPeople', 'accessDept', 'accessCustom']
+  const matrixMoved = ['access', 'accessPeople', 'accessDept', 'accessGrants', 'accessCustom']
     .filter((k) => !sameJson((before as unknown as Record<string, unknown>)[k], (s as unknown as Record<string, unknown>)[k]));
   if (matrixMoved.length) {
     await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'access', null, 'access-changed',
@@ -2986,6 +3056,23 @@ app.patch('/api/users/:sub', async (c) => {
   }
 
   await updateUser(c.env.DB, sub, { role, dept, depts: deptsPatch, active, phone, deptAdmin, name, email, jobTitle, instagram, linkedin, teams, customLabel, customUrl });
+  // A department taken off the account takes its grant with it: the ticks would
+  // otherwise sit there for work the person no longer has any part of.
+  if (deptsPatch !== undefined) {
+    const settings = await getSettings(c.env.DB);
+    const mine = settings.accessGrants && settings.accessGrants[sub];
+    if (mine) {
+      const left: Record<string, string[]> = {};
+      for (const [floor, ticks] of Object.entries(mine)) {
+        if (deptsPatch.some((d) => sameDept(d, floor))) left[floor] = ticks;
+      }
+      if (Object.keys(left).length !== Object.keys(mine).length) {
+        settings.accessGrants = { ...settings.accessGrants, [sub]: left };
+        if (!Object.keys(left).length) delete settings.accessGrants[sub];
+        await saveSettings(c.env.DB, settings, me.sub);
+      }
+    }
+  }
   if (newPassword) {
     await setPassword(c.env.DB, sub, await hashPassword(newPassword));
     // A password reset must actually lock the old holder out. Keep the caller's
@@ -5139,7 +5226,7 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     out.settings = settings;
     // The matrix just moved, so the caller's own powers moved with it - without
     // this, an admin who ticked a box kept the old buttons until a reload.
-    out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept);
+    out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
   }
   // Work requests are a handful of rows and they change whenever a step changes
   // hands, so they ride along with every delta instead of needing a signal of
@@ -5152,19 +5239,19 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     // Our own row moved: recompute what we may do, so the buttons change in
     // that person's browser without a reload.
     if (subs.includes(user.sub)) {
-      out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept);
+      out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
     }
   }
   if (changes.meta) out.meta = await snapshotMeta(c, await users(), settings);
   if (changes.deptPeople) out.deptPeople = await deptRoster(db);
   if (changes.stakeholders) out.stakeholders = await listStakeholders(db);
   if (changes.accessRequests) {
-    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept);
+    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
     out.accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
     out.meta = { ...(out.meta || {}), pendingRequests: out.accessRequests.filter((r: any) => r.status === 'pending').length };
   }
   if (changes.notifications || changes.alerts) {
-    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept);
+    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
     const outbox = await listNotifications(db, 40, caps.users ? undefined : user.sub);
     const myAlerts = await listAlerts(db, user.sub, 40);
     const myReads = await readNotificationIds(db, user.sub);

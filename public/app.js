@@ -5062,8 +5062,7 @@ function viewUsers() {
                     ${[...new Set([...depts, ...(u.dept ? [u.dept] : []), ...list])].map((d) => opt(d, d, u.dept)).join('')}
                     <option value="__custom__">+ Custom department…</option>
                   </select>
-                  ${extra.length ? `<small class="sub-line dept-also">also ${extra.map((d) => `<span class="dept-chip">${esc(d)}</span>`).join(' ')}</small>` : ''}
-                  ${canManage ? `<button type="button" class="btn ghost small dept-more" data-act="user-depts" data-sub="${esc(u.sub)}">${list.length > 1 ? `${list.length} departments` : '+ Departments'}</button>` : ''}`;
+                  ${extra.length ? `<small class="sub-line dept-also" title="Given to this person in Access control">also ${extra.map((d) => `<span class="dept-chip">${esc(d)}</span>`).join(' ')}</small>` : ''}`;
                 })()}
               </td>
               <td>
@@ -6496,7 +6495,7 @@ function accessDepts() {
  * the department's own rule; picking a person edits that one account.
  */
 function accessUi() {
-  if (!S.accessUI) S.accessUI = { dept: '', sub: '', draft: null };
+  if (!S.accessUI) S.accessUI = { dept: '', sub: '', scope: '', draft: null };
   const ui = S.accessUI;
   const depts = accessDepts();
   const shown = foldDeptUi(ui.dept);
@@ -6513,6 +6512,18 @@ function accessUi() {
   }
   const people = accessPeopleInDept(ui.dept);
   if (ui.sub && !people.some((p) => p.sub === ui.sub)) ui.sub = '';
+  // `scope` is the department inside one person: no scope means their own, a
+  // scope means a department they have been given. It is dropped the moment it
+  // is not a department of theirs any more, so a stale name cannot edit a floor
+  // the person has left.
+  if (!ui.sub) ui.scope = '';
+  else {
+    const person = (S.d.users || []).find((p) => String(p.sub) === String(ui.sub));
+    const granted = person ? grantDeptsOf(person) : [];
+    if (ui.scope && !granted.some((d) => foldDeptUi(d).toLowerCase() === foldDeptUi(ui.scope).toLowerCase())) ui.scope = '';
+    const hit = granted.find((d) => foldDeptUi(d).toLowerCase() === foldDeptUi(ui.scope).toLowerCase());
+    if (hit) ui.scope = hit;
+  }
   return ui;
 }
 
@@ -6559,7 +6570,8 @@ function accessPickHtml(hook, act, current, options, opts = {}) {
 
 /** One selection's key, so a draft of unsaved ticks cannot follow you around. */
 function accessSelKey(ui) {
-  return ui.sub ? 'sub:' + ui.sub : 'dept:' + ui.dept;
+  if (!ui.sub) return 'dept:' + ui.dept;
+  return 'sub:' + ui.sub + (ui.scope ? '|' + foldDeptUi(ui.scope) : '');
 }
 
 function accessTicked(ui) {
@@ -6575,6 +6587,19 @@ function accessTicked(ui) {
     const key = Object.keys(rules).find((d) => foldDeptUi(d).toLowerCase() === String(ui.dept).toLowerCase());
     if (key && Array.isArray(rules[key])) return rules[key].filter((k) => cat.includes(k));
     return accessRolePreview(ui.dept).filter((k) => cat.includes(k));
+  }
+  // A department this person was given in Access control: what was ticked for
+  // them there *is* the floor's rule, so the panel shows it instead of the
+  // floor's own list. Nothing ticked yet shows the floor's rule, so adding a
+  // department never starts from a blank sheet somebody has to guess at.
+  if (ui.scope) {
+    const granted = (((s.accessGrants || {})[ui.sub] || {})[ui.scope]);
+    if (Array.isArray(granted)) return granted.filter((k) => cat.includes(k));
+    const rules = s.accessDept || {};
+    const key = Object.keys(rules).find((d) => foldDeptUi(d).toLowerCase() === foldDeptUi(ui.scope).toLowerCase());
+    if (key && Array.isArray(rules[key])) return rules[key].filter((k) => cat.includes(k));
+    const who = (S.d.users || []).find((p) => String(p.sub) === String(ui.sub));
+    return (((s.access || {})[who ? who.role : 'editor'] || []).slice());
   }
   const own = (s.accessPeople || {})[ui.sub];
   if (Array.isArray(own)) return own.slice();
@@ -6632,7 +6657,7 @@ function accessCardHtml(canEdit, canPower) {
   // one exception, and it is the reason this screen exists: the Users tick is what
   // lets that owner open this screen. That one box stays live for an admin to set.
   const ownerSel = !!(person && person.role === 'owner');
-  const locked = !canEdit || isMe;
+  const locked = !canEdit || (isMe && !ui.scope);
   const roleLocked = !canPower && (!!person && (person.role === 'admin' || person.role === 'manager'));
   const customKeys = new Set(((s.accessCustom) || []).map((d) => d.key));
 
@@ -6644,19 +6669,38 @@ function accessCardHtml(canEdit, canPower) {
   // Custom is the last thing in the list, the way it reads in every other
   // picker here - not a button off to the side.
   if (canEdit) deptOptions.push({ value: '__custom__', label: '+ Custom department…' });
-  /**
-   * What the boxes under this line are about to change.
-   *
-   * One list per person, and one rule per floor - the two are not the same
-   * thing, and the difference only shows up when somebody works two floors.
-   * Said on the card, once, in the place the ticks are.
-   */
-  const personFloors = person ? deptListOf(person) : [];
+  // What the ticks under this line are about to change, in five words. Which
+  // person and which departments, nothing else - no explanation of the model on
+  // the screen that edits it.
+  const personDepts = person ? deptListOf(person) : [];
+  const whoName = person ? (person.name || person.email || 'This person') : '';
+  // The departments this person has, as chips: their own is where they sit, the
+  // rest were given to them here. Picking one decides which floor the ticks below
+  // belong to, which is the whole point of one person covering two departments.
+  const ownDept = person ? (foldDeptUi(person.dept) || ui.dept) : '';
+  const grantedDepts = person ? grantDeptsOf(person) : [];
+  const scope = person ? (ui.scope || '') : '';
+  const chip = (label, value, on) => `<button type="button" class="grant-chip${on ? ' is-on' : ''}"
+      data-act="access-scope" data-dept="${esc(value)}" ${canEdit ? '' : 'disabled'}
+      aria-pressed="${on ? 'true' : 'false'}">${esc(label)}</button>`;
+  const freeDepts = person
+    ? accessDepts().filter((d) => !deptListOf(person).some((x) => x.toLowerCase() === d.toLowerCase()))
+    : [];
+  const grantRow = person ? `<div class="grant-row">
+      ${chip(ownDept || 'No department', '', !scope)}
+      ${grantedDepts.map((d) => chip(d, d, foldDeptUi(scope).toLowerCase() === foldDeptUi(d).toLowerCase())).join('')}
+      ${canEdit ? accessPickHtml('data-grant-pick', 'access-grant-add', '',
+        [{ value: '', label: '+ Department' }, ...freeDepts.map((d) => ({ value: d, label: d }))],
+        { title: 'Give this person another department' }) : ''}
+      ${canEdit && scope ? `<button type="button" class="link-btn access-default" data-act="access-grant-off"
+        data-dept="${esc(scope)}" aria-label="Take ${esc(scope)} away from this person">Remove ${esc(scope)}</button>` : ''}
+    </div>` : '';
+
   const scopeLine = person
-    ? `<p class="sub-line access-scope">${personFloors.length > 1
-      ? `One list for this person - these ticks apply in ${personFloors.map((d) => esc(d)).join(' and ')} alike.`
-      : 'One list for this person - these ticks apply wherever they work.'}</p>`
-    : `<p class="sub-line access-scope">One rule for this floor - only ${esc(ui.dept)} is affected.</p>`;
+    ? (scope
+      ? `<p class="sub-line access-scope">${esc(whoName)} gets these ticks in ${esc(scope)}.</p>`
+      : `<p class="sub-line access-scope">${esc(whoName)} gets these ticks.</p>`)
+    : `<p class="sub-line access-scope">Everyone in ${esc(ui.dept)} gets these ticks.</p>`;
   const personOptions = [
     { value: '', label: 'All (Everyone in this department)' },
     ...people.map((p) => ({ value: p.sub, label: `${p.name || p.email || 'Unnamed'} · ${roleLabel(p.role)}` })),
@@ -6714,6 +6758,7 @@ function accessCardHtml(canEdit, canPower) {
       ${person && ownList && !isMe && canEdit ? `<button class="link-btn access-default" data-act="reset-person-access" data-sub="${esc(person.sub)}" data-role="${esc(accessDefaultLabel(person.role))}" aria-label="Use ${esc(accessDefaultLabel(person.role))} role default">Default-${esc(accessDefaultLabel(person.role))}</button>` : ''}
     </div>
     <div class="access-person">${who}</div>
+    ${grantRow}
     ${scopeLine}
     ${ownerSel ? `<p class="sub-line access-owner-note" style="margin:2px 0 0">An Owner has full access by role, so the other boxes change nothing for them. <b>Users</b> is the one that does: ticked, that owner opens this screen for themselves; unticked, this screen belongs to the Admin login alone.</p>` : ''}
     <div class="access-ticks">${ticks}
@@ -7884,26 +7929,26 @@ function teamSummaryCard(roster) {
   // `only`: the department whose block this tile is drawn in. A person who
   // covers two floors is on both lists - that is the point of the list - but
   // each card names the floor it is standing on, not the pair.
-  const tile = (u, only = null) => `<button type="button" class="person-tile${u.active ? '' : ' is-off'}"
+  const tile = (u) => `<button type="button" class="person-tile${u.active ? '' : ' is-off'}"
       data-search="${esc(hay(u.name, roleLabel(u.role), deptListOf(u), u.email || ''))}"
       data-act="view-person" data-sub="${esc(u.sub)}"
       aria-label="View the profile of ${esc(u.name || u.email || 'this person')}">
       <span class="person-tile-ava">${avatarFor(u, 'avatar')}</span>
       <span class="person-tile-main">
         <b>${esc(u.name || 'Unnamed')}${u.sub === me.sub ? ' <span class="badge blue">you</span>' : ''}</b>
-        <small>${esc(roleLabel(u.role))}${only ? ' · ' + esc(only) : (deptListOf(u).length ? ' · ' + deptTagsOf(u) : '')}</small>
+        <small>${esc(roleLabel(u.role))}${deptListOf(u).length ? ' · ' + deptTagsOf(u) : ''}</small>
       </span>
       <span class="person-tile-eye" aria-hidden="true">${icon('eye')}</span>
     </button>`;
 
-  const contactTile = (p, only = null) => `<button type="button" class="person-tile is-contact"
+  const contactTile = (p) => `<button type="button" class="person-tile is-contact"
       data-search="${esc(hay(p.name, 'contact', deptListOf(p), p.email || ''))}"
       data-act="view-contact" data-id="${esc(p.id || '')}"
       aria-label="View ${esc(p.name || 'this contact')}">
       <span class="person-tile-ava">${avatarOf(p.sub, p.name, p.email, 'avatar')}</span>
       <span class="person-tile-main">
         <b>${esc(p.name || 'Unnamed')}</b>
-        <small>Contact${only ? ' · ' + esc(only) : (deptLineOf(p) ? ' · ' + deptTagsOf(p) : '')}</small>
+        <small>Contact${deptLineOf(p) ? ' · ' + deptTagsOf(p) : ''}</small>
       </span>
       <span class="person-tile-eye" aria-hidden="true">${icon('eye')}</span>
     </button>`;
@@ -7921,18 +7966,21 @@ function teamSummaryCard(roster) {
     if (!buckets.has(k)) buckets.set(k, { dept: String(dept).trim(), tiles: [] });
     return buckets.get(k);
   };
+  // One person, one card: they sit in the department they belong to, and any
+  // other department they have been given is a chip under their name. A person
+  // who covers two departments used to be drawn under both, so the block counts
+  // added up to more than the number of people on the page.
   for (const u of order) {
-    // A person who covers two floors belongs on both lists: leaving them out of
-    // the second one is how a team page starts lying about the team.
-    const floors = deptListOf(u);
-    if (!floors.length) bucketFor('').tiles.push(tile(u));
-    else for (const d of floors) bucketFor(d).tiles.push(tile(u, d));
+    const home = String(u.dept || '').trim();
+    bucketFor(home).tiles.push(tile(u));
   }
-  for (const p of contactRows) bucketFor(p.dept).tiles.push(contactTile(p, p.dept));
+  for (const p of contactRows) bucketFor(p.dept).tiles.push(contactTile(p));
 
   const groups = [...buckets.values()].filter((g) => g.tiles.length);
-  const withPeople = groups.filter((g) => g !== homeless);
-  const empty = depts.filter((d) => !(buckets.get(key(d)) || {}).tiles?.length);
+  // Departments are counted by the people filed in them; a granted department
+  // shows on the card as a chip, not as a second person.
+  const deptsWithPeople = new Set(groups.filter((g) => g !== homeless).map((g) => g.dept));
+  const empty = depts.filter((d) => !deptsWithPeople.has(d));
 
   return `
       <div class="people-search" data-search-scope>
@@ -7947,7 +7995,7 @@ function teamSummaryCard(roster) {
             <span class="head-ico grey">${icon('users')}</span>
             <div>
               <p class="h-eyebrow">Team</p>
-              <h3>${people} ${people === 1 ? 'person' : 'people'} in ${withPeople.length} ${withPeople.length === 1 ? 'department' : 'departments'}</h3>
+              <h3>${people} ${people === 1 ? 'person' : 'people'} in ${deptsWithPeople.size} ${deptsWithPeople.size === 1 ? 'department' : 'departments'}</h3>
             </div>
           </div>
           <div class="inline">
@@ -9127,6 +9175,12 @@ function deptLineOf(o, sep = ' · ') {
  * [Dispatch]". `only` is for a screen that is already standing inside one
  * department: there, the card says that floor and nothing else.
  */
+/** Departments somebody has been given besides their own (see Access control). */
+function grantDeptsOf(o) {
+  const own = foldDeptUi(o && o.dept).toLowerCase();
+  return deptListOf(o).filter((d) => foldDeptUi(d).toLowerCase() !== own);
+}
+
 function deptTagsOf(o, only = null) {
   if (only) return esc(only);
   const list = deptListOf(o);
@@ -9165,117 +9219,68 @@ function deptsFromForm(data) {
  * every pick is visible, and a department typed by hand (Planning, Fabrication)
  * behaves exactly like one of the eight.
  */
+/**
+ * The department field: one department, and only one.
+ *
+ * A person sits in one department - that is what the team list, the hand-over
+ * alerts and the assignment rules are about. A second department is not a second
+ * home, it is work somebody has been handed, so it is given in Access control,
+ * on that person, one floor at a time. The field says so rather than offering a
+ * list the rest of the app would have to guess about.
+ */
 function deptPickerHtml(list, opts = {}) {
-  const chosen = (Array.isArray(list) ? list : []).map((d) => foldDeptUi(d)).filter(Boolean).slice(0, 6);
-  const addable = deptChoices().filter((d) => !chosen.some((c) => c.toLowerCase() === d.toLowerCase()));
-  const json = JSON.stringify(chosen);
-  return `<div class="dept-pick wide" data-dept-picker data-value="${esc(json)}">
-    <div class="dept-chips" data-dept-chips></div>
-    <div class="dept-add">
-      <select data-dept-add aria-label="Add a department">
-        <option value="">+ Add department…</option>
-        ${addable.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
-      </select>
-      <input data-dept-custom maxlength="40" autocomplete="off" placeholder="or type one - Planning, Fabrication..." aria-label="Custom department" />
-      <button type="button" class="btn ghost small" data-dept-add-btn>Add</button>
-    </div>
-    <input type="hidden" name="depts" value="${esc(json)}" />
-    <input type="hidden" name="dept" value="${esc(chosen[0] || '')}" />
-    <small class="sub-line dept-pick-hint">${opts.hint
-      || 'Pick every department the person really covers. The <b>first</b> one is the primary - that is what the profile card shows. <b>Admin</b> and <b>Super Admin</b> are roles, so they are never on this list.'}</small>
-  </div>`;
+  const first = Array.isArray(list) ? (list[0] || '') : (list || '');
+  const value = foldDeptUi(first) || '';
+  const choices = deptChoices();
+  const known = choices.some((d) => d.toLowerCase() === value.toLowerCase());
+  const custom = value && !known ? value : '';
+  const hint = opts.hint || 'Where this person sits. Another department they look after is given to them in Access control, on their name.';
+  return `<label class="field wide dept-single" data-dept-single data-value="${esc(value)}">
+    <span>Department</span>
+    <select name="dept" data-dept-pick aria-label="Department">
+      <option value="">- none -</option>
+      ${choices.map((d) => `<option value="${esc(d)}"${d.toLowerCase() === value.toLowerCase() ? ' selected' : ''}>${esc(d)}</option>`).join('')}
+      <option value="__custom__"${custom ? ' selected' : ''}>+ Custom department...</option>
+    </select>
+    <input class="role-input" data-dept-custom maxlength="40" autocomplete="off"
+      placeholder="Department name" value="${esc(custom)}"${custom ? '' : ' hidden'} />
+    <input type="hidden" name="depts" value="${esc(JSON.stringify(value ? [value] : []))}" />
+    <small class="sub-line" data-dept-hint data-default="${esc(hint)}">${esc(hint)}</small>
+  </label>`;
 }
 
+/**
+ * Keep the hidden list in step with the field, so every save path reads one
+ * shape: one department, or none.
+ */
 function wireDeptPickers(root = document) {
-  $$('[data-dept-picker]', root).forEach((box) => {
+  $$('[data-dept-single]', root).forEach((box) => {
     if (box.dataset.wired === '1') return;
     box.dataset.wired = '1';
-    let list = [];
-    try { list = JSON.parse(box.dataset.value || '[]'); } catch { list = []; }
-    if (!Array.isArray(list)) list = [];
-    const chips = box.querySelector('[data-dept-chips]');
-    const sel = box.querySelector('[data-dept-add]');
+    const sel = box.querySelector('[data-dept-pick]');
     const custom = box.querySelector('[data-dept-custom]');
-    const hidList = box.querySelector('input[name="depts"]');
-    const hidOne = box.querySelector('input[name="dept"]');
+    const hint = box.querySelector('[data-dept-hint]');
+    const hidden = box.querySelector('input[name="depts"]');
     const paint = () => {
-      const json = JSON.stringify(list);
-      if (chips) {
-        chips.innerHTML = list.length
-          ? list.map((d, i) => `<span class="dept-chip${i === 0 ? ' is-primary' : ''}" data-dept-chip="${esc(d)}">
-              <b>${esc(d)}</b>${i === 0 ? '<em>primary</em>' : ''}
-              <button type="button" class="dept-chip-x" data-dept-remove="${esc(d)}" aria-label="Remove ${esc(d)}" title="Remove ${esc(d)}">✕</button>
-            </span>`).join('')
-          : '<span class="dept-empty">No department yet</span>';
-      }
-      if (hidList) hidList.value = json;
-      if (hidOne) hidOne.value = list[0] || '';
-      box.dataset.value = json;
-      // A department already on the card leaves the add list, so the same floor
-      // cannot be picked twice and the menu gets shorter as the list grows.
-      if (sel) {
-        const keep = sel.value;
-        const open = deptChoices().filter((d) => !list.some((c) => c.toLowerCase() === d.toLowerCase()));
-        sel.innerHTML = '<option value="">+ Add department…</option>'
-          + open.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
-        sel.value = open.includes(keep) ? keep : '';
+      const typed = String((custom && custom.value) || '').trim();
+      const picked = String((sel && sel.value) || '');
+      const folded = foldDeptUi(picked === '__custom__' ? typed : picked) || '';
+      // Admin and Super Admin are authorities, never a place: typed in, they are
+      // refused here, and the Worker refuses them again on the way in.
+      const role = /^(super[\s_-]*admin|admin)$/i.test(folded);
+      const value = role ? '' : folded;
+      if (custom) custom.hidden = picked !== '__custom__';
+      if (hidden) hidden.value = JSON.stringify(value ? [value] : []);
+      box.dataset.value = value;
+      if (hint) {
+        hint.textContent = role
+          ? 'Admin and Super Admin are roles, not departments - pick another one.'
+          : (hint.dataset.default || '');
+        hint.classList.toggle('is-bad', role);
       }
     };
-    const add = (raw) => {
-      const d = foldDeptUi(String(raw || '').trim());
-      if (!d) return;
-      if (/^(super[\s_-]*admin|admin)$/i.test(d)) {
-        toast('Admin and Super Admin are roles, not departments - pick a floor', 'err');
-        return;
-      }
-      if (list.some((x) => x.toLowerCase() === d.toLowerCase())) {
-        toast(`${d} is already on the list`, 'info');
-        return;
-      }
-      if (list.length >= 6) {
-        toast('Six departments is the most one card can hold', 'err');
-        return;
-      }
-      list.push(d);
-      paint();
-    };
-    if (chips) {
-      chips.addEventListener('click', (ev) => {
-        const rm = ev.target.closest('[data-dept-remove]');
-        if (!rm) return;
-        ev.preventDefault();
-        const d = String(rm.dataset.deptRemove || '').toLowerCase();
-        list = list.filter((x) => x.toLowerCase() !== d);
-        paint();
-      });
-    }
-    if (sel) {
-      sel.addEventListener('change', () => {
-        if (!sel.value) return;
-        add(sel.value);
-        sel.value = '';
-      });
-    }
-    if (custom) {
-      // Enter inside this field is "add", never "submit the form": a typed
-      // department must not save the person half-finished.
-      custom.addEventListener('keydown', (ev) => {
-        if (ev.key !== 'Enter') return;
-        ev.preventDefault();
-        add(custom.value);
-        custom.value = '';
-      });
-    }
-    const btn = box.querySelector('[data-dept-add-btn]');
-    if (btn) {
-      btn.addEventListener('click', (ev) => {
-        ev.preventDefault();
-        const typed = custom ? custom.value : '';
-        add(typed || (sel ? sel.value : ''));
-        if (custom) custom.value = '';
-        if (sel) sel.value = '';
-      });
-    }
+    if (sel) sel.addEventListener('change', paint);
+    if (custom) custom.addEventListener('input', paint);
     paint();
   });
 }
@@ -9367,26 +9372,30 @@ function addUserModal() {
 function userDeptsModal(sub, name) {
   const u = (S.d.users || []).find((x) => String(x.sub) === String(sub)) || { sub, name };
   const list = deptListOf(u);
+  const extra = grantDeptsOf(u);
   const body = `<div class="form-grid">
-    <label class="field wide"><span>Departments - ${esc(name || u.name || u.email || 'this person')}</span></label>
-    ${deptPickerHtml(list)}
+    ${deptPickerHtml(list, { hint: 'Where this person sits. Changing it moves them, and their access follows the new department.' })}
   </div>
-  <p class="sub-line" style="margin-top:10px">Each department here is real: the person appears in its team list and pipeline, gets its hand-off alerts, and the access rules written for that department apply to them. Remove one and that work stops for them.</p>`;
+  ${extra.length ? `<p class="sub-line" style="margin-top:10px">Also given to them in <b>Access control</b>: ${extra.map((d) => `<span class="dept-chip">${esc(d)}</span>`).join(' ')} - those are handed back there, not here.</p>` : ''}`;
   modal({
-    title: 'Departments',
-    sub: 'One person, more than one floor.',
+    title: 'Department',
+    sub: name || u.name || u.email || 'This person',
     body,
-    submit: 'Save departments',
+    submit: 'Save department',
     wide: true,
     async onSubmit(data) {
       const depts = deptsFromForm(data);
+      const primary = depts[0] || null;
+      // The departments this person was given stay: this field is their place,
+      // not their whole list.
+      const all = primary ? [primary, ...grantDeptsOf(u).filter((d) => d.toLowerCase() !== primary.toLowerCase())] : grantDeptsOf(u);
       const res = await apiWithDelta('/api/users/' + encodeURIComponent(sub), 'PATCH',
-        { dept: depts[0] || null, depts });
+        { dept: primary, depts: all });
       patchUserLocal(res.user);
       apply(res);
       closeModal();
       render();
-      toast(depts.length ? `Departments: ${depts.join(' · ')}` : 'Department cleared', 'ok');
+      toast(primary ? `Department: ${primary}` : 'Department cleared', 'ok');
     },
   });
 }
@@ -15994,6 +16003,25 @@ const ACTIONS = {
     const keys = (draft || fromDom).filter((k) => cat.includes(k));
     const accessDept = { ...(s0.accessDept || {}) };
     const accessPeople = { ...(s0.accessPeople || {}) };
+    // A department this person was given: the ticks are written for them and that
+    // floor, and the save also puts the department on their account - the list
+    // assignment and alerts read - so the two can never disagree.
+    if (ui.sub && ui.scope) {
+      const grants = { ...(s0.accessGrants || {}) };
+      const mine = { ...(grants[ui.sub] || {}) };
+      mine[ui.scope] = keys;
+      grants[ui.sub] = mine;
+      const person = (S.d.users || []).find((p) => p.sub === ui.sub) || {};
+      try {
+        const res = await apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants });
+        if (S.accessUI) S.accessUI.draft = null;
+        apply(res);
+        // Read the account back: the department list is written by the same save.
+        await loadApp();
+        toast(`Access saved for ${person.name || 'this person'} in ${ui.scope}`, 'ok');
+      } catch (e) { toast(e.message, 'err'); }
+      return;
+    }
     if (!ui.sub) {
       // "All": the department's own rule, which every account in it follows.
       // Old spellings of the same department are dropped as they are replaced,
@@ -16066,8 +16094,73 @@ const ACTIONS = {
     const ui = accessUi();
     closePicks();
     ui.sub = el.dataset.value || '';
+    // A person opens on their own department, never on a floor the last person
+    // was being given.
+    ui.scope = '';
     S.accessUI.draft = null;
     refreshAccessCard();
+  },
+
+  // Which floor of this person the ticks below belong to: their own, or one they
+  // have been given.
+  'access-scope': (el) => {
+    const ui = accessUi();
+    if (!ui.sub) return;
+    S.accessUI.draft = null;
+    ui.scope = el.dataset.dept || '';
+    accessUi();
+    refreshAccessCard();
+  },
+
+  // Give this person another department. Nothing is stored until Save: the ticks
+  // open on what that floor hands its own people, so the choice starts from
+  // something real and an admin only takes away what this person must not have.
+  'access-grant-add': (el) => {
+    const value = String(el.dataset.value || '').trim();
+    closePicks();
+    if (!value) return;
+    const ui = accessUi();
+    if (!ui.sub) return;
+    S.accessUI.draft = null;
+    ui.scope = value;
+    accessUi();
+    refreshAccessCard();
+    toast(`Tick what this person needs in ${value}, then Save access`, 'ok');
+  },
+
+  // Take a department away from this person: the grant and the department both
+  // go, so they stop being counted on that floor for assignment and alerts too.
+  'access-grant-off': async (el) => {
+    const ui = accessUi();
+    const person = (S.d.users || []).find((p) => String(p.sub) === String(ui.sub));
+    const dept = String(el.dataset.dept || '').trim();
+    if (!person || !dept) return;
+    const name = person.name || person.email || 'this person';
+    if (!confirm(`Take ${dept} away from ${name}? Their ticks for that department are removed with it.`)) return;
+    const s0 = S.d.settings || {};
+    const grants = { ...(s0.accessGrants || {}) };
+    const mine = { ...(grants[person.sub] || {}) };
+    for (const key of Object.keys(mine)) {
+      if (foldDeptUi(key).toLowerCase() === foldDeptUi(dept).toLowerCase()) delete mine[key];
+    }
+    if (Object.keys(mine).length) grants[person.sub] = mine;
+    else delete grants[person.sub];
+    // The department list is what assignment and alerts read, so it is written
+    // in the same breath - never one without the other.
+    const list = deptListOf(person).filter((d) => foldDeptUi(d).toLowerCase() !== foldDeptUi(dept).toLowerCase());
+    try {
+      const userRes = await api(`/api/users/${encodeURIComponent(person.sub)}`, 'PATCH',
+        { dept: list[0] || person.dept || null, depts: list });
+      patchUserLocal(userRes.user);
+    } catch (e) { return toast(e.message, 'err'); }
+    try {
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants });
+      S.accessUI.scope = '';
+      S.accessUI.draft = null;
+      apply(res);
+      await loadApp();
+      toast(`${dept} taken away from ${name}`, 'ok');
+    } catch (e) { toast(e.message, 'err'); }
   },
 
   // A department that has no account yet - the rule can exist before the people
@@ -16424,12 +16517,6 @@ const ACTIONS = {
   },
   // Your own account: the two things the app never let a person do.
   'edit-profile': () => profileModal(),
-  // The full department list behind a row of Users & roles.
-  'user-depts': (el) => {
-    const sub = el.dataset.sub || '';
-    const u = (S.d.users || []).find((x) => String(x.sub) === String(sub)) || {};
-    userDeptsModal(sub, u.name || u.email || '');
-  },
   // Photo picking inside the profile dialog. The file input is hidden and the
   // button presses it, because a naked file input is the ugliest control on the
   // web; the actual upload happens on Save, like every other field.
@@ -16759,8 +16846,8 @@ document.addEventListener('change', async (ev) => {
     const u = (S.d.users || []).find((x) => x.sub === deptSel.dataset.userDept) || {};
     if (deptSel.value === '__custom__') {
       deptSel.value = deptSel.dataset.current || '';
-      // "+ Custom department…" opens the same picker the row's button does, so a
-      // typed department and a second department are one path, not two.
+      // "+ Custom department..." opens the department dialog, so a department
+      // typed by hand and one picked from the list are one path, not two.
       userDeptsModal(deptSel.dataset.userDept, u.name || u.email || '');
       return;
     }

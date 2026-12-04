@@ -405,18 +405,52 @@ export function capabilities(
   people?: PeopleAccess,
   custom?: string[],
   deptAccess?: Record<string, string[]>,
+  grants?: DeptGrants,
 ): Record<string, boolean> {
+  // A granted floor answers for itself: the ticks an admin wrote for this person
+  // on that department stand in for the floor's own rule, so "Saurabh in
+  // Production" is exactly what was ticked for him, not what Production hands to
+  // everybody. Everything else - the union across the departments he works - is
+  // the same rule the multi-department screens already follow.
+  const deptRules = grantsFor(u, deptAccess, grants);
   const all: string[] = ['order', 'ovr', 'settings', 'users', 'delete', 'approve', 'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp', 'send'];
   const out: Record<string, boolean> = {};
-  for (const a of all) out[a] = can(u, a, access, people, deptAccess);
+  for (const a of all) out[a] = can(u, a, access, people, deptRules);
   // The screens travel with the powers, so the browser never has to work out a
   // rule for itself: the nav is drawn from these the same way the buttons are.
-  for (const a of PAGE_ACTIONS) out[a] = can(u, a, access, people, deptAccess);
+  for (const a of PAGE_ACTIONS) out[a] = can(u, a, access, people, deptRules);
   // Access controls an admin invented behave like the built-in ones: the answer
   // for this account comes from their own list, else their department's, else
   // their role's.
-  for (const a of custom || []) if (!(a in out)) out[a] = can(u, a, access, people, deptAccess);
+  for (const a of custom || []) if (!(a in out)) out[a] = can(u, a, access, people, deptRules);
   return out;
+}
+
+/**
+ * The department rules as they apply to one person.
+ *
+ * Copy, then let each granted floor speak with the ticks written for that person.
+ * Only departments the person actually works are touched: a grant for a floor
+ * they are not on says nothing, and `can` never asks about it.
+ */
+export function grantsFor(
+  u: User | null,
+  deptAccess?: Record<string, string[]>,
+  grants?: DeptGrants,
+): Record<string, string[]> {
+  const base = { ...(deptAccess || {}) };
+  const mine = u && u.sub ? (grants || {})[u.sub] : null;
+  if (!mine) return base;
+  const floors = departmentsOf(u);
+  for (const [dept, list] of Object.entries(mine)) {
+    if (!Array.isArray(list)) continue;
+    if (!floors.some((d) => sameDept(d, dept))) continue;
+    // The stored spelling of the rule wins over the granted one, so the copy
+    // cannot grow a second "production" beside "Production".
+    const existing = Object.keys(base).find((k) => sameDept(k, dept));
+    base[existing || dept] = [...list];
+  }
+  return base;
 }
 
 /**

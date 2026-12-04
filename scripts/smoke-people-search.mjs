@@ -174,9 +174,10 @@ console.log('\nSettings → Team: the same search over the team card');
   const box = scope && scope.querySelector('[data-search-input]');
   ok(!!box, 'with its own search box');
   const tiles = () => [...scope.querySelectorAll('.person-tile')];
-  // Five people, six tiles: Ravi works Store *and* Dispatch, so he belongs on
-  // both lists. That is the multi-department card doing its job, not a bug.
-  ok(tiles().length === 6, 'a tile per person per floor they work', String(tiles().length));
+  // Five people, five tiles - even though Ravi works Store *and* Dispatch. He is
+  // filed once, where he sits; the other department is a chip on his card, never
+  // a second block or a second tile.
+  ok(tiles().length === 5, 'one tile per person, even on two departments', String(tiles().length));
   const groups = () => [...scope.querySelectorAll('.team-group')].filter((g) => !g.classList.contains('is-hidden'));
   const allGroups = groups().length;
   ok(allGroups > 1, 'drawn in department blocks', String(allGroups));
@@ -187,9 +188,15 @@ console.log('\nSettings → Team: the same search over the team card');
 
   await type(window, box, 'dispatch');
   const onDispatch = visible(scope);
-  ok(onDispatch.length === 2 && onDispatch.every((el) => el.textContent.includes('Ravi')),
-    'the second department is searchable here too - both of his tiles, in both blocks',
+  ok(onDispatch.length === 1 && onDispatch[0].textContent.includes('Ravi'),
+    'the second department is searchable here too - his one tile, under Store',
     String(onDispatch.length));
+  const store = groups().find((g) => g.querySelector('.team-group-name').textContent.trim() === 'Store');
+  ok(!!store, 'and the block is the one he sits in, named once');
+  ok(!!store && !/\+/.test(store.querySelector('.team-group-name').textContent),
+    'no combined \"Store + Dispatch\" heading', store && store.querySelector('.team-group-name').textContent);
+  ok(!!onDispatch[0].querySelector('.dept-chip') && /Dispatch/.test(onDispatch[0].textContent),
+    'the other department rides on his card as a chip');
 
   await type(window, box, 'nitin');
   ok(visible(scope).length === 1 && visible(scope)[0].textContent.includes('Nitin'),
