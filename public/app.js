@@ -2897,6 +2897,30 @@ function capTile(w) {
   </div>`;
 }
 
+/**
+ * How well a line of text answers what is in the search box.
+ *
+ * The box is used like a search engine, not like a filter: one letter must
+ * already show every name that starts with it, and words may be typed in any
+ * order. The score is what keeps the closest match on top - "r" puts Rohan and
+ * Rushikesh first instead of whatever row happened to be newest.
+ */
+function matchScore(text, q) {
+  const s = String(text || '').toLowerCase().trim();
+  const needle = String(q || '').toLowerCase().trim();
+  if (!needle) return 1;
+  if (!s) return 0;
+  if (s === needle) return 100;
+  if (s.startsWith(needle)) return 85;
+  const words = s.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (words.some((w) => w.startsWith(needle))) return 70;
+  if (words.map((w) => w[0]).join('').startsWith(needle)) return 55;
+  if (s.includes(needle)) return 40;
+  const parts = needle.split(/\s+/).filter(Boolean);
+  if (parts.length > 1 && parts.every((p) => s.includes(p))) return 25;
+  return 0;
+}
+
 /* ── orders ────────────────────────────────────────────────── */
 function filteredOrders() {
   const q = S.q.trim().toLowerCase();
@@ -4392,6 +4416,17 @@ function stageHeadHtml() {
 }
 
 /**
+ * A search box inside a picker with many names.
+ *
+ * Sixteen people in one menu is a list to scroll; one letter is a name. It only
+ * appears when the list is long enough to need it.
+ */
+function pickFilterHtml(count, label) {
+  if (Number(count) < 8) return '';
+  return `<div class="pick-find"><input type="text" data-pick-find placeholder="Search ${esc(label || 'a name')}…" autocomplete="off" spellcheck="false" aria-label="Filter this list" /></div>`;
+}
+
+/**
  * Who works this step - a picker drawn by us rather than a native <select>.
  *
  * The native menu cannot be rounded, cannot show an avatar and drops a grey
@@ -4423,6 +4458,7 @@ function stagePickHtml(o, m, team, asg) {
       ${icon('chevron')}
     </button>
     <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      ${pickFilterHtml(team.length, 'a name')}
       ${canAssign ? `<button type="button" class="pick-opt${all.length ? '' : ' on'}" role="option"
         aria-selected="${all.length ? 'false' : 'true'}" data-act="assign-toggle" ${attr} data-sub="" data-clear="1">
         ${icon('user')}<span>Nobody yet</span>
@@ -4508,8 +4544,12 @@ function stageRowHtml(o, m, plan) {
   // has a planned date from the planner.
   const planned = m.key === 'sal' ? o.conf_date : plan ? plan[m.key] : null;
   const allowed = cap(m.key);
+  // The department's people (any of their departments), plus anybody an admin
+  // has granted this step to in Access control - a Management person with the
+  // Design tick works Design.
   const team = (S.d.deptPeople || []).filter((p) => p.sub
-    && ((p.depts || []).some((d) => foldDeptUi(d) === foldDeptUi(m.dept)) || foldDeptUi(p.dept) === foldDeptUi(m.dept)));
+    && ((p.depts || []).some((d) => foldDeptUi(d) === foldDeptUi(m.dept)) || foldDeptUi(p.dept) === foldDeptUi(m.dept)
+      || (Array.isArray(p.can) && p.can.includes(m.key))));
   const asg = (o.asg || {})[m.key] || {};
   const by = (o.verif || {})[m.key] || {};
   const onStage = Array.isArray(asg.all) ? asg.all : asg.sub ? [{ sub: asg.sub, name: asg.name }] : [];
@@ -4807,7 +4847,9 @@ function applySearch(input) {
   const rows = [...scope.querySelectorAll('[data-search]')];
   let shown = 0;
   for (const el of rows) {
-    const hit = !q || String(el.dataset.search || '').toLowerCase().includes(q);
+    // The same ranker the palette and the pickers use: a prefix, a word start,
+    // initials and any-order words all match, so one letter already shows names.
+    const hit = !q || matchScore(el.dataset.search, q) > 0;
     el.classList.toggle('is-hidden', !hit);
     if (hit) shown += 1;
   }
@@ -6592,6 +6634,7 @@ function accessPickHtml(hook, act, current, options, opts = {}) {
       ${icon('chevron')}
     </button>
     <div class="pick-menu" role="listbox" aria-label="${esc(opts.title || '')}" hidden>
+      ${pickFilterHtml(options.length, 'this list')}
       ${options.map((o) => `<button type="button" class="pick-opt${o.value === current ? ' on' : ''}${o.disabled ? ' is-off' : ''}"
         role="option" aria-selected="${o.value === current ? 'true' : 'false'}" aria-disabled="${o.disabled ? 'true' : 'false'}"
         ${o.disabled ? 'disabled' : ''} data-act="${esc(act)}" data-value="${esc(o.value)}">
@@ -8698,12 +8741,29 @@ function paletteItems(query) {
     run: () => { S.customers.q = c.name; location.hash = '#/customers'; },
   });
 
+  // People are searchable from here too. "rushikesh" used to find nothing in the
+  // one search box the app calls "search everything", which is the whole reason
+  // it felt broken.
+  const people = (S.d.users || []).filter((u) => u.active !== 0);
+  const personItem = (u) => ({
+    kind: 'Person',
+    label: `${u.name || u.email || 'Unnamed'}${u.dept ? ' · ' + u.dept : ''}`,
+    hint: `${roleLabel(u.role)}${u.email ? ' · ' + u.email : ''}`,
+    run: () => { location.hash = '#/users'; setTimeout(() => personCardModal(u), 160); },
+  });
+
   if (!q) return out.slice(0, 9).concat(orders.slice(0, 3).map(orderItem));
-  const m = (text) => String(text || '').toLowerCase().includes(q);
+  // Closest match first, so the first letter already lifts the right row.
+  const rank = (items, textOf) => items
+    .map((it) => ({ it, s: Math.max(0, ...textOf(it).map((t) => matchScore(t, q))) }))
+    .filter((x) => x.s > 0)
+    .sort((a, b) => b.s - a.s)
+    .map((x) => x.it);
   return [
-    ...out.filter((i) => m(i.label) || m(i.hint)),
-    ...orders.filter((o) => m(o.id) || m(o.customer) || m(o.project)).slice(0, 6).map(orderItem),
-    ...customers.filter((c) => m(c.name) || m(c.city) || m(c.contact)).slice(0, 4).map(custItem),
+    ...rank(out, (i) => [i.label, i.hint]),
+    ...rank(orders, (o) => [o.id, o.customer, o.project, o.ref]).slice(0, 6).map(orderItem),
+    ...rank(customers, (c) => [c.name, c.city, c.contact, c.email, c.gstin]).slice(0, 4).map(custItem),
+    ...rank(people, (u) => [u.name, u.email, u.dept, roleLabel(u.role)]).slice(0, 5).map(personItem),
   ].slice(0, 24);
 }
 
@@ -9572,7 +9632,21 @@ function accessRoleModal() {
 }
 
 /* ── floating AI assistant ─────────────────────────────────── */
-const AI = { log: [], busy: false };
+const AI = { log: [], busy: false, pending: null };
+
+/** Screens the assistant can open without touching the database. */
+const AI_NAV = {
+  open: (p) => {
+    const id = p.order_id || p.id;
+    if (!id) return;
+    location.hash = '#/orders';
+    setTimeout(() => openDrawer(id), 160);
+  },
+  goto: (p) => {
+    const page = String(p.page || 'dashboard').toLowerCase().replace(/^#?\/?/, '');
+    location.hash = '#/' + (page || 'dashboard');
+  },
+};
 
 function renderAi() {
   const log = $('#aiLog');
@@ -9582,15 +9656,68 @@ function renderAi() {
     const person = String(me.name || me.email || 'there').trim();
     AI.log.push({
       role: 'assistant',
-      content: `Hi ${person} - welcome to ARS Solartech CRM. Ask me about any order, a delay, the approval queue or who is overloaded.`,
+      content: `Hi ${person} - main aapka CRM assistant hoon. Order, delay, approval, kisi ka workload, "aaj kisne kya kiya", ya solar/structure ka koi bhi sawaal - pooch lo. Kuch karwana ho ("yeh order khol do", "design done mark karo", "Rushikesh ko design do") to seedha bolo, main kar dunga.`,
     });
   }
   const off = !(S.d && S.d.meta && S.d.meta.aiConfigured);
   log.innerHTML = (off
     ? '<div class="ai-note">The assistant key is not set on the Worker yet. Everything else in the CRM works; add OPENAI_API_KEY to switch this on.</div>'
-    : '') + AI.log.map((m) => `<div class="ai-msg ${m.role}${m.error ? ' err' : ''}">${esc(m.content).replace(/\n/g, '<br>')}</div>`).join('')
-    + (AI.busy ? '<div class="ai-msg assistant typing">Thinking…</div>' : '');
+    : '')     + AI.log.map((m) => `<div class="ai-msg ${m.role}${m.error ? ' err' : ''}">${esc(m.content).replace(/\n/g, '<br>')}</div>`).join('')
+    + (AI.pending ? `<div class="ai-ask">
+        <b>${esc(AI.pending.desc || AI.pending.act)}</b>
+        <span class="ai-ask-note">Ye delete hai - ek baar confirm karo.</span>
+        <div class="ai-ask-btns">
+          <button type="button" class="btn primary small" data-act="ai-confirm">Haan, karo</button>
+          <button type="button" class="btn ghost small" data-act="ai-cancel">Nahi</button>
+        </div>
+      </div>` : '')
+    + (AI.busy ? '<div class="ai-msg assistant typing">Working…</div>' : '');
   log.scrollTop = log.scrollHeight;
+}
+
+/** Run one step the model asked for, and say what happened. */
+async function aiRunStep(step) {
+  AI.busy = true;
+  renderAi();
+  try {
+    const res = await api('/api/ai/act', 'POST', step, { timeout: 60000 });
+    apply(res);
+    render();
+    AI.log.push({ role: 'assistant', content: `✅ ${step.desc || step.act}${res && res.id ? ' · ' + res.id : ''}` });
+  } catch (e) {
+    AI.log.push({ role: 'assistant', content: '❌ ' + (e.message || 'That did not work'), error: true });
+  } finally {
+    AI.busy = false;
+    renderAi();
+  }
+}
+
+/**
+ * Do what was asked, in order.
+ *
+ * Navigation happens in the browser; anything that deletes asks once, because a
+ * chat line is easy to mistype and an order is not easy to get back. Everything
+ * else runs straight away - an assistant that asks "shall I?" for every step is
+ * a slower form, not an agent.
+ */
+async function aiRunActions(list) {
+  for (const step of list) {
+    if (!step || !step.act) continue;
+    const nav = AI_NAV[step.act];
+    if (nav) {
+      nav(step.params || {});
+      AI.log.push({ role: 'assistant', content: '✅ ' + (step.desc || step.act) });
+      renderAi();
+      continue;
+    }
+    if (/^delete_/.test(step.act)) {
+      AI.pending = step;
+      renderAi();
+      return;
+    }
+    await aiRunStep(step);
+  }
+  renderAi();
 }
 
 async function sendAi(text) {
@@ -9601,18 +9728,29 @@ async function sendAi(text) {
   renderAi();
   const input = $('#aiInput');
   if (input) input.value = '';
+  let reply = '';
+  let action = null;
   try {
     // The Worker caps itself at two short attempts, so the client's deadline only
     // has to be longer than the worst case - not long enough to sit on a spinner
     // for two minutes if the network itself stalls.
     const res = await apiWithDelta('/api/ai/chat', 'POST', { message: msg, history: AI.log.slice(-9, -1) }, { timeout: 45000 });
-    AI.log.push({ role: 'assistant', content: res.reply || 'No answer returned.' });
+    reply = String((res && res.reply) || '');
+    action = (res && res.action) || null;
   } catch (e) {
     AI.log.push({ role: 'assistant', content: e.message || 'The assistant is unavailable.', error: true });
   } finally {
     AI.busy = false;
-    renderAi();
   }
+  if (!action) {
+    if (reply) AI.log.push({ role: 'assistant', content: reply });
+    renderAi();
+    return;
+  }
+  const list = action.actions || (action.act ? [action] : []);
+  AI.log.push({ role: 'assistant', content: reply || (list[0] && list[0].desc) || 'On it.' });
+  renderAi();
+  await aiRunActions(list);
 }
 
 function wireAi() {
@@ -16794,18 +16932,10 @@ const ACTIONS = {
   },
   'ai-confirm': async () => {
     if (!AI.pending) return;
-    try {
-      const res = await apiWithDelta('/api/ai/act', 'POST', AI.pending, { timeout: 60000 });
-      AI.log.push({ role: 'assistant', content: `✅ Done: ${AI.pending.desc}` + (res.id ? ` (${res.id})` : '') });
-      await loadApp({ quiet: true });
-      toast('Action complete', 'ok');
-    } catch (e) {
-      AI.log.push({ role: 'assistant', content: '❌ ' + (e.message || 'Action failed'), error: true });
-      toast(e.message || 'Action failed', 'err');
-    } finally {
-      AI.pending = null;
-      renderAi();
-    }
+    const step = AI.pending;
+    AI.pending = null;
+    renderAi();
+    await aiRunStep(step);
   },
   'ai-cancel': () => {
     AI.log.push({ role: 'assistant', content: 'Action cancelled.' });
@@ -17146,6 +17276,29 @@ document.addEventListener('input', (ev) => {
     S.customers.q = ev.target.value;
     render();
   }
+});
+
+// A picker's own search: only the options are hidden, so the menu stays open and
+// the caret stays in the box while the names narrow.
+document.addEventListener('input', (ev) => {
+  const box = ev.target && ev.target.closest ? ev.target.closest('[data-pick-find]') : null;
+  if (!box) return;
+  const menu = box.closest('.pick-menu');
+  if (!menu) return;
+  const q = box.value.trim();
+  let any = false;
+  for (const opt of menu.querySelectorAll('.pick-opt')) {
+    const hit = !q || matchScore(opt.textContent, q) > 0;
+    opt.hidden = !hit;
+    if (hit) any = true;
+  }
+  const none = menu.querySelector('.pick-none');
+  if (!any && !none) {
+    const empty = document.createElement('span');
+    empty.className = 'pick-empty pick-none';
+    empty.textContent = 'Nothing matches.';
+    menu.appendChild(empty);
+  } else if (any && none) none.remove();
 });
 
 // A search box above a list of people filters on the keystroke. No re-render:

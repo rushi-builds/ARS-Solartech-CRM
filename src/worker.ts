@@ -1133,7 +1133,35 @@ export type RosterPerson = {
   phone: string | null;
   sub: string | null;
   account: boolean;
+  /** The stages this account may work, from Access control. */
+  can?: string[];
 };
+
+/**
+ * The roster with each person's stage permissions.
+ *
+ * A stage team used to be "everybody whose department matches", which made the
+ * Access screen a half-truth: an admin could tick Design for a Management person
+ * and that person still never appeared in Design's picker. The picker reads this
+ * list now, so a grant shows up exactly where it applies.
+ */
+function rosterWithCaps(roster: RosterPerson[], users: User[], settings: any): RosterPerson[] {
+  const bySub = new Map(users.map((u) => [String(u.sub), u]));
+  const stages = STAGES as readonly string[];
+  return roster.map((p) => {
+    const u = p.sub ? bySub.get(String(p.sub)) : undefined;
+    if (!u) return { ...p, can: [] as string[] };
+    const caps = capabilities(u, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d: any) => d.key), settings.accessDept);
+    return { ...p, can: stages.filter((k) => !!caps[k]) };
+  });
+}
+
+/** May this account work this step, by department or by a grant in Access control? */
+function hasStageAccess(u: User | null | undefined, stage: StageKey, settings: any): boolean {
+  if (!u) return false;
+  const caps = capabilities(u, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d: any) => d.key), settings.accessDept);
+  return !!caps[stage as Action];
+}
 
 /** Everyone in every department: accounts first, then names added by hand. */
 async function deptRoster(db: D1Database): Promise<RosterPerson[]> {
@@ -1528,7 +1556,7 @@ async function snapshot(c: any) {
     tags: await listAllTags(db),
     dispatches,
     stakeholders,
-    deptPeople: roster,
+    deptPeople: rosterWithCaps(roster, users, settings),
     stageRequests,
     users,
     // The audit trail is fetched by the Activity screen, which owns its own
@@ -1787,11 +1815,14 @@ app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
   }
 
   const next: StageAssignee[] = [];
+  const stageSettings = await getSettings(c.env.DB);
   for (const sub of [...new Set(wanted)].slice(0, 12)) {
     const target = await getUser(c.env.DB, sub);
     if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
-    if (!full && !sharesDept(target, me)) {
-      return c.json({ error: 'wrong_dept', message: 'You can only assign people from your own department' }, 400);
+    // Any shared department, or somebody an admin has given this step to in
+    // Access control - that is the point of granting Management Design work.
+    if (!full && !sharesDept(target, me) && !hasStageAccess(target, stage, stageSettings)) {
+      return c.json({ error: 'wrong_dept', message: 'That person does not work this step - give them access to it in Access control first' }, 400);
     }
     next.push({ sub: target.sub, name: target.name || target.email || null });
   }
@@ -1853,8 +1884,8 @@ app.post('/api/orders/:id/stages/:stage/request', async (c) => {
     if (onStage.some((p) => p.sub === sub)) continue;
     const target = await getUser(c.env.DB, sub);
     if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
-    if (!full && !sameDept(target.dept, me.dept)) {
-      return c.json({ error: 'wrong_dept', message: 'You can only ask people from your own department' }, 400);
+    if (!full && !sameDept(target.dept, me.dept) && !hasStageAccess(target, stage, settings)) {
+      return c.json({ error: 'wrong_dept', message: 'That person does not work this step - give them access to it in Access control first' }, 400);
     }
     targets.push({ sub: target.sub, name: target.name || target.email || null });
   }
@@ -5310,7 +5341,7 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     }
   }
   if (changes.meta) out.meta = await snapshotMeta(c, await users(), settings);
-  if (changes.deptPeople) out.deptPeople = await deptRoster(db);
+  if (changes.deptPeople) out.deptPeople = rosterWithCaps(await deptRoster(db), await users(), settings);
   if (changes.stakeholders) out.stakeholders = await listStakeholders(db);
   if (changes.accessRequests) {
     const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
@@ -5830,6 +5861,71 @@ app.post('/api/notifications/test', async (c) => {
   return c.json({ ok: true, channels, ...await receipt(c) });
 });
 
+/**
+ * The actions the assistant may ask for, and the client may then run.
+ *
+ * `open` and `goto` never reach the database: the browser answers them by
+ * navigating, which is what "yeh order khol do" means in a chat box.
+ */
+const AI_ACTS = new Set([
+  'open', 'goto',
+  'create_order', 'update_order', 'delete_order',
+  'set_stage', 'assign_stage', 'request_stage',
+  'create_customer', 'update_customer',
+  'create_dispatch',
+  'create_user', 'update_user', 'delete_user',
+  'add_note',
+]);
+
+/**
+ * The JSON action a model answer carries, if it carries one.
+ *
+ * A model wraps JSON in backticks, in a sentence or in both, so this walks the
+ * braces instead of trusting the whole string to parse. Anything that is not a
+ * known action is discarded: a hallucinated verb must reach the browser as a
+ * plain sentence, never as a call.
+ */
+function aiActionOf(raw: string): { act: string; desc: string; params: any } | { actions: any[] } | null {
+  const text = String(raw || '').trim();
+  const start = text.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0;
+  let end = -1;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) { end = i; break; }
+    }
+  }
+  if (end < 0) return null;
+  let obj: any;
+  try { obj = JSON.parse(text.slice(start, end + 1)); } catch { return null; }
+  const list = Array.isArray(obj?.actions)
+    ? obj.actions
+    : (obj && typeof obj.act === 'string' ? [obj] : null);
+  if (!list) return null;
+  const clean = list
+    .filter((a: any) => a && typeof a.act === 'string' && AI_ACTS.has(String(a.act)))
+    .map((a: any) => ({
+      act: String(a.act),
+      desc: str(a.desc, 200) || '',
+      params: a.params && typeof a.params === 'object' ? a.params : {},
+    }));
+  if (!clean.length) return null;
+  return clean.length === 1 ? clean[0] : { actions: clean };
+}
+
 // ---------------------------------------------------------------- AI assistant
 // Floating assistant. Data goes to an OpenAI-compatible endpoint with the
 // owner's own key (server-side only); the browser never sees the key.
@@ -5854,11 +5950,22 @@ app.post('/api/ai/chat', async (c) => {
 
   const t = message.trim().toLowerCase();
   const isGreeting = /^(hi|hello|hey|hiya|yo|hola|namaste|sup|ok|okay|thanks|thank you|bye|good (morning|evening|afternoon|night))\b/.test(t);
-  const quick = isGreeting || t.length <= 8;
+  // A greeting is the only thing that skips the data. "aaj ki date" is three
+  // words and a real question, and the old `t.length <= 8` rule answered it with
+  // an empty snapshot - which is how the assistant became famous for not knowing
+  // what day it was.
+  const quick = isGreeting;
   const snap = await snapshot(c);
+  const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const weekday = dayNames[new Date(snap.today + 'T00:00:00Z').getUTCDay()] || '';
+  const clock = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(11, 16);
+  const myCaps = (c.get('caps') || {}) as Record<string, boolean>;
   const context = {
     today: snap.today,
-    signedInAs: { name: me.name, role: me.role, dept: me.dept, depts: departmentsOf(me) },
+    day: weekday,
+    timeIST: clock,
+    signedInAs: { name: me.name, role: me.role, dept: me.dept, depts: departmentsOf(me), can: Object.keys(myCaps).filter((k) => myCaps[k]) },
+    people: snap.deptPeople.filter((p) => p.sub).map((p) => ({ sub: p.sub, name: p.name || p.email, dept: p.dept, depts: p.depts || [], stages: p.can || [] })),
     kpis: quick ? {} : snap.dashboard.kpis,
     orders: quick ? [] : snap.orders.slice(0, 80).map((o) => ({
       id: o.id,
@@ -5876,6 +5983,20 @@ app.post('/api/ai/chat', async (c) => {
     })),
     workload: quick ? [] : snap.workload.rows,
     escalations: quick ? [] : snap.escalations,
+    // Who did what, and on which day. The audit trail is the answer to "kis
+    // bande ne kya kiya", so it travels with the question - subject to the same
+    // screen permission as the Activity page, never wider.
+    activity: quick || !canSeeActivity(me, snap.settings.access, snap.settings.accessPeople, snap.settings.accessDept)
+      ? []
+      : (await listEvents(c.env.DB, { limit: 80 })).map((e: any) => ({
+          day: String(e.at || '').slice(0, 10),
+          time: String(e.at || '').slice(11, 16),
+          who: e.actor_name || 'system',
+          action: e.action,
+          what: e.detail,
+          on: e.entity_id || e.entity,
+        })),
+    canSeeActivity: canSeeActivity(me, snap.settings.access, snap.settings.accessPeople, snap.settings.accessDept),
   };
 
   // Any OpenAI-compatible endpoint works; the default is OpenAI itself, so no
@@ -5902,22 +6023,64 @@ app.post('/api/ai/chat', async (c) => {
    * that is most of the wait on a short question. The short one is for questions
    * whose answer is a sentence.
    */
-  const SYSTEM_LONG =
-    'You are the ARS Solartech CRM assistant. Answer only from the CRM data supplied. ' +
-    'Be short, factual and useful: name the order id, stage, department and dates. ' +
-    'If the data does not contain the answer, say so plainly. Never invent orders, people or dates. ' +
-    'When the user asks you to DO something (create order, mark stage done, assign, dispatch, create user), ' +
-    'reply with ONLY a JSON object in this exact shape, no extra text: ' +
-    '{"act":"create_order|update_order|set_stage|assign_stage|create_dispatch|create_user|update_user","desc":"short human summary","params":{...}} ' +
-    'Valid params: create_order->{customer,project,structure_type,kwp,mt,po_date,conf_date,due_date,priority,sales_owner,remarks}, ' +
-    'update_order->{id plus any order fields}, set_stage->{id,stage,date}, assign_stage->{id,stage,sub,name}, ' +
-    'create_dispatch->{order_id,batch,qty,pdate,adate,vehicle,transporter,invoice,eway,lr,qc_ref,remarks}, ' +
-    'create_user->{email,password,name,role,dept,phone}, update_user->{sub plus role/dept/active/phone}. ' +
-    'Dates must be YYYY-MM-DD. If unsure, ask the user first instead of acting.';
-  const SYSTEM_SHORT =
-    'You are the ARS Solartech CRM assistant. Answer only from the CRM data supplied, in one or two ' +
-    'short sentences of plain English. Never invent an order, a person or a date. If the answer is not ' +
-    'in the data, say so in one line.';
+  const SYSTEM_LONG = () =>
+    'You are Buffy, the ARS Solartech CRM agent inside the "Order to Dispatch" app. ' +
+    `Right now it is ${weekday}, ${snap.today}, ${clock} IST. Use that date for every question about ` +
+    'today, tomorrow, yesterday, "aaj", "kal", the day name or the date - answer those in plain ' +
+    'words, never as JSON. ' +
+    'You both answer and act. ' +
+    'RULES: be short and factual (two or three sentences); name the order id, the stage, the department ' +
+    'and the dates; never invent an order, a person, a date or a number; if the snapshot does not hold ' +
+    'the answer, say so in one line and ask for the one detail you need. ' +
+    'YOU ALSO KNOW THINGS beyond this CRM. Answer general solar and structure questions from your own ' +
+    'knowledge - kWp and unit maths, module and inverter sizing, DC/AC ratio, MMS and module-mounting ' +
+    'structures, roof vs ground mount, wind and snow load, galvanised vs painted steel, tilt and spacing, ' +
+    'cable and earthing practice, net metering, ALMM/BIS and HSN/GST basics - and say plainly that it is ' +
+    'general guidance when it is not read from the CRM. You also know how this app works, so answer ' +
+    '"yeh kaise hota hai" questions: WHERE THE APP KEEPS THINGS: Dashboard (today, late orders, approvals); ' +
+    'Orders (search, filters, New order, Import Excel, the order drawer with all stages); Customers (master ' +
+    'with GSTIN); Dispatch (batches, lorry, invoice); Planning (working days, capacity, holidays, ' +
+    'overrides); Reports (A4 registers, per-order sheet and PDF); Activity (the audit trail: who changed ' +
+    'what and when, searchable by person, day and phrase); Users & roles (accounts, roles, departments, ' +
+    'access requests); Settings (mail, AI, the access matrix by department). ' +
+    'HOW WORK FLOWS: Sales handover (sal) -> Design (des) -> Drawing approval (apr) -> Materials (mat) -> ' +
+    'Production start (ps) -> Production done (pf) -> QC (qc) -> Dispatch ready (dsp) -> Dispatch log (disp). ' +
+    'A stage can hold two or three people (ticked in "Assigned to"); whoever is on it may mark it done. ' +
+    'Somebody outside that team can only be ASKED (request) and the work is theirs after they accept. ' +
+    'Sales handover is ticked automatically when an order is created, with the creator\'s name. ' +
+    'At intake the form asks whether the drawing is ready and which designers are on it. ' +
+    'ROLES: Owner (everything by role), Admin (accounts and the access matrix), Manager (approvals and ' +
+    'every team), Editor (works its own department), Viewer (reads). Custom roles inherit the Editor ' +
+    'scope. Access control can grant a person or a whole department any action or screen; a Management ' +
+    'person works another department\'s step only when that grant exists. ' +
+    'WHO DID WHAT: the "activity" list is the audit trail - person, day, time and what changed. Use it for ' +
+    'questions like "kal kisne kya kiya", "Rushikesh ne aaj kya kiya" or "is order par kaun kaam kiya". ' +
+    'If canSeeActivity is false the trail is not on their screen: say so in one line instead of guessing. ' +
+    'When the user asks you to DO something - open a screen or an order, create, change or delete ' +
+    'anything, mark a stage done or reopen it, assign somebody, ask somebody to take work, add a note, ' +
+    'record a dispatch - reply with ONLY one JSON object and no prose and no code fences: ' +
+    '{"act":"<action>","desc":"<one short human line saying what you are doing>","params":{...}} ' +
+    'or {"actions":[{...},{...}]} when it genuinely takes more than one step. ' +
+    'ACTIONS: open->{order_id}; goto->{page} (dashboard|orders|customers|dispatch|reports|users|settings|activity|planning|mail); ' +
+    'create_order->{customer,project,structure_type,kwp,mt,po_date,conf_date,due_date,priority,sales_owner,remarks,design_ready,designers:[sub]}; ' +
+    'update_order->{id plus the fields to change}; delete_order->{id}; ' +
+    'set_stage->{id,stage,date} (date null reopens the stage); assign_stage->{id,stage,subs:[sub]}; ' +
+    'request_stage->{id,stage,subs:[sub],kind:"assign"|"transfer"}; ' +
+    'create_customer->{name,contact,phone,email,gstin,city,state,pincode,address,notes}; update_customer->{id plus fields}; ' +
+    'create_dispatch->{order_id,batch,qty,pdate,adate,vehicle,transporter,invoice,eway,lr,qc_ref,remarks}; ' +
+    'create_user->{email,password,name,role,dept,phone}; update_user->{sub plus role/dept/active/phone/password}; delete_user->{sub}; ' +
+    'add_note->{order_id,body,verdict:"pass"|"fail"|"review"}. ' +
+    'STAGES: sal=sales handover, des=design, apr=drawing approval, mat=materials, ps=production start, ' +
+    'pf=production done, qc=QC, dsp=dispatch ready, disp=dispatch log. ' +
+    'Every date is YYYY-MM-DD. People are in the "people" list with their sub and the stages they may ' +
+    'work - match a spoken name to that list and send the sub, never a name. If a value an action needs ' +
+    'is missing, ask one short question instead of guessing. ' +
+    'The account you are talking to is the one in signedInAs; you can never do more than its "can" list, ' +
+    'and the server will refuse anything beyond it.';
+  const SYSTEM_SHORT = () =>
+    `You are Buffy, the ARS Solartech CRM assistant. Today is ${weekday}, ${snap.today}. ` +
+    'Answer in one or two short sentences of plain English and never invent an order, a person or a date. ' +
+    'If the user asks for something to be done, reply with the JSON action object instead of prose.';
 
   const ask = async (m: string, ms: number) => timedFetch(base + '/chat/completions', {
       method: 'POST',
@@ -5930,10 +6093,10 @@ app.post('/api/ai/chat', async (c) => {
         // and off the long reasoning loop. Other models reject the field outright,
         // so it is only sent to the ones that understand it.
         ...(/gpt-oss|deepseek-r1|\bo1|\bo3/i.test(m) ? { reasoning_effort: 'low' } : {}),
-        max_tokens: quick ? 160 : 400,
+        max_tokens: quick ? 200 : 700,
         messages: [
-          { role: 'system', content: quick ? SYSTEM_SHORT : SYSTEM_LONG },
-          { role: 'system', content: 'CRM snapshot JSON:\n' + JSON.stringify(context).slice(0, quick ? 3000 : 15000) },
+          { role: 'system', content: quick ? SYSTEM_SHORT() : SYSTEM_LONG() },
+          { role: 'system', content: 'CRM snapshot JSON:\n' + JSON.stringify(context).slice(0, quick ? 4000 : 24000) },
           ...history,
           { role: 'user', content: message },
         ],
@@ -5973,8 +6136,20 @@ app.post('/api/ai/chat', async (c) => {
       return c.json({ error: 'ai_failed', message: `Assistant provider returned ${res.status}: ${detail.slice(0, 200)}` }, 502);
     }
     const data: any = await res.json();
-    const reply = data?.choices?.[0]?.message?.content;
-    return c.json({ ok: true, reply: String(reply || '').slice(0, 8000), meta: { model: used } });
+    const raw = String(data?.choices?.[0]?.message?.content || '');
+    const action = aiActionOf(raw);
+    if (action) {
+      // The model asked for a change: its words were the summary of the deed,
+      // not an answer. The browser runs the call, so the person watches it happen.
+      const first: any = 'actions' in action ? (action.actions || [])[0] : action;
+      return c.json({
+        ok: true,
+        reply: (first && first.desc) || 'Working on it…',
+        action,
+        meta: { model: used, act: first && first.act },
+      });
+    }
+    return c.json({ ok: true, reply: raw.slice(0, 8000), meta: { model: used } });
   } catch (e) {
     console.error('AI chat error:', String((e as Error)?.stack || (e as Error)?.message || e));
     // A deadline we imposed is not a provider fault: say what happened in words
@@ -6091,22 +6266,123 @@ app.post('/api/ai/act', async (c) => {
         const stage = p.stage as StageKey;
         if (!(STAGES as readonly string[]).includes(stage)) throw new Error('Bad stage');
         if (!caps[stage as Action]) throw new Error(`You cannot assign ${stage}`);
-        const id = str(p.id, 40);
+        const id = str(p.id, 40) || str(p.order_id, 40);
         if (!id) throw new Error('Order id required');
         const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
         if (!order) return { ok: false, id };
-        const sub = str(p.sub, 60);
+        // One step, up to twelve people - the same team the drawer draws.
+        const wanted = (Array.isArray(p.subs) ? p.subs : (p.sub ? [p.sub] : [])).map((s: any) => String(s || '').trim()).filter(Boolean);
         const full = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
-        let name: string | null = null;
-        if (sub) {
+        const settings = await getSettings(c.env.DB);
+        const people: StageAssignee[] = [];
+        for (const sub of [...new Set(wanted)].slice(0, 12)) {
           const target = await getUser(c.env.DB, sub);
           if (!target || !target.active) throw new Error('Pick an active account');
-          if (!full && !sharesDept(target, me)) throw new Error('You can only assign people from your own department');
-          name = target.name || target.email;
+          if (!full && !sharesDept(target, me) && !hasStageAccess(target, stage, settings)) {
+            throw new Error('That person does not work this step - give them access to it first');
+          }
+          people.push({ sub: target.sub, name: target.name || target.email || null });
         }
-        await assignStage(c.env.DB, id, stage, sub, name);
+        await assignStage(c.env.DB, id, stage, people, me.sub);
         await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'assign', desc || `AI assigned ${stage}`);
         return { ok: true, id };
+      }
+      case 'request_stage': {
+        const stage = p.stage as StageKey;
+        if (!(STAGES as readonly string[]).includes(stage)) throw new Error('Bad stage');
+        if (!caps[stage as Action] && !caps.order) throw new Error(`You cannot ask for ${stage}`);
+        const id = str(p.id, 40) || str(p.order_id, 40);
+        if (!id) throw new Error('Order id required');
+        const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+        if (!order) return { ok: false, id };
+        const row = await c.env.DB
+          .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+          .bind(id, stage)
+          .first<any>();
+        const onStage = readAssignees(row);
+        const wanted = (Array.isArray(p.subs) ? p.subs : (p.sub ? [p.sub] : [])).map((s: any) => String(s || '').trim()).filter(Boolean);
+        const full = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
+        const settings = await getSettings(c.env.DB);
+        const targets: StageAssignee[] = [];
+        for (const sub of [...new Set(wanted)].slice(0, 8)) {
+          if (onStage.some((x) => x.sub === sub)) continue;
+          const target = await getUser(c.env.DB, sub);
+          if (!target || !target.active) throw new Error('Pick an active account');
+          if (!full && !sameDept(target.dept, me.dept) && !hasStageAccess(target, stage, settings)) {
+            throw new Error('That person does not work this step');
+          }
+          targets.push({ sub: target.sub, name: target.name || target.email || null });
+        }
+        if (!targets.length) throw new Error('Pick somebody who is not already on this step');
+        const kind: StageRequestKind = p.kind === 'transfer' ? 'transfer' : 'assign';
+        const made = await createStageRequests(c.env.DB, id, stage, kind, onStage, targets, { sub: me.sub, name: me.name });
+        await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'request', desc || `AI asked for ${stage}`);
+        return { ok: true, id: made.created[0] || id };
+      }
+      case 'delete_order': {
+        if (!caps.delete) throw new Error('You cannot delete orders');
+        const id = str(p.id, 40) || str(p.order_id, 40);
+        if (!id) throw new Error('Order id required');
+        const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+        if (!order) return { ok: false, id };
+        await deleteOrder(c.env.DB, id);
+        await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'delete', desc || `AI deleted order ${id}`);
+        return { ok: true, id };
+      }
+      case 'create_customer': {
+        if (!caps.order) throw new Error('You cannot add customers');
+        const name = str(p.name, 160);
+        if (!name) throw new Error('Customer name required');
+        const id = str(p.id, 40) || ('CUS-' + crypto.randomUUID().slice(0, 8).toUpperCase());
+        await saveCustomer(c.env.DB, id, { ...p, name }, true);
+        await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'customer', id, 'create', desc || `AI added customer ${name}`);
+        return { ok: true, id };
+      }
+      case 'update_customer': {
+        if (!caps.order) throw new Error('You cannot update customers');
+        const id = str(p.id, 40) || str(p.customer_id, 40);
+        if (!id) throw new Error('Customer id required');
+        const row = await c.env.DB.prepare('SELECT id FROM customers WHERE id = ?').bind(id).first();
+        if (!row) throw new Error('Customer not found');
+        const { id: _drop, customer_id: _drop2, ...fields } = p;
+        await saveCustomer(c.env.DB, id, fields, false);
+        await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'customer', id, 'update', desc || `AI updated customer ${id}`);
+        return { ok: true, id };
+      }
+      case 'add_note': {
+        const id = str(p.order_id, 40) || str(p.id, 40);
+        if (!id) throw new Error('Order id required');
+        const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+        if (!order) return { ok: false, id };
+        const body = str(p.body, 4000) || str(p.note, 4000);
+        if (!body) throw new Error('Note text required');
+        const verdict = ['pass', 'fail', 'review'].includes(String(p.verdict)) ? String(p.verdict) : null;
+        // No explicit kind: addOrderNote already defaults to an ordinary note,
+        // and a `kind: '…'` literal here reads to the bell's smoke test as a new
+        // alert kind that needs a colour of its own.
+        const noteId = await addOrderNote(c.env.DB, {
+          orderId: id, body, authorSub: me.sub, authorName: me.name || 'AI', verdict,
+        });
+        await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'note', desc || `AI added a note`);
+        return { ok: true, id: noteId };
+      }
+      case 'delete_user': {
+        if (!caps.users) throw new Error('You cannot delete users');
+        const sub = str(p.sub, 60) || str(p.id, 60);
+        if (!sub) throw new Error('User id required');
+        if (sub === me.sub) throw new Error('You cannot delete your own account');
+        const target = await getUser(c.env.DB, sub);
+        if (!target) throw new Error('User not found');
+        if (isRootAdmin(target, c.env)) throw new Error('The super admin account cannot be deleted');
+        if (target.role === 'owner') {
+          const owners = await c.env.DB
+            .prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'owner' AND active = 1")
+            .first<{ n: number }>();
+          if ((owners?.n || 0) <= 1) throw new Error('There must always be one active Owner account');
+        }
+        await deleteUserAccount(c.env.DB, sub);
+        await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', sub, 'delete', desc || `AI removed an account`);
+        return { ok: true, id: sub };
       }
       case 'create_dispatch': {
         if (!caps.disp) throw new Error('You cannot create dispatches');
