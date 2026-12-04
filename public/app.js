@@ -6686,14 +6686,30 @@ function accessCardHtml(canEdit, canPower) {
   const freeDepts = person
     ? accessDepts().filter((d) => !deptListOf(person).some((x) => x.toLowerCase() === d.toLowerCase()))
     : [];
+  // Two rows, each saying what it is: the departments this person has, and which
+  // of them their own card shows. The second row only exists when there is a
+  // choice to make - one department is not a list.
+  const allDepts = person ? deptListOf(person) : [];
+  const shownNow = person ? profileDeptsOf(person) : [];
+  const shownOn = (d) => shownNow.some((x) => foldDeptUi(x).toLowerCase() === foldDeptUi(d).toLowerCase());
+  const cardChip = (d) => `<button type="button" class="grant-chip${shownOn(d) ? ' is-on' : ''}"
+      data-act="access-card-dept" data-dept="${esc(d)}" ${canEdit ? '' : 'disabled'}
+      aria-pressed="${shownOn(d) ? 'true' : 'false'}" title="Show ${esc(d)} on this person's card">${esc(d)}</button>`;
   const grantRow = person ? `<div class="grant-row">
-      ${chip(ownDept || 'No department', '', !scope)}
-      ${grantedDepts.map((d) => chip(d, d, foldDeptUi(scope).toLowerCase() === foldDeptUi(d).toLowerCase())).join('')}
+      <span class="grant-label">Departments</span>
+      <span class="grant-chips">
+        ${chip(ownDept || 'No department', '', !scope)}
+        ${grantedDepts.map((d) => chip(d, d, foldDeptUi(scope).toLowerCase() === foldDeptUi(d).toLowerCase())).join('')}
+      </span>
       ${canEdit ? accessPickHtml('data-grant-pick', 'access-grant-add', '',
         [{ value: '', label: '+ Department' }, ...freeDepts.map((d) => ({ value: d, label: d }))],
         { title: 'Give this person another department' }) : ''}
       ${canEdit && scope ? `<button type="button" class="link-btn access-default" data-act="access-grant-off"
         data-dept="${esc(scope)}" aria-label="Take ${esc(scope)} away from this person">Remove ${esc(scope)}</button>` : ''}
+    </div>` : '';
+  const cardRow = person && allDepts.length > 1 ? `<div class="grant-row">
+      <span class="grant-label">On the card</span>
+      <span class="grant-chips">${allDepts.map(cardChip).join('')}</span>
     </div>` : '';
 
   const scopeLine = person
@@ -6759,6 +6775,7 @@ function accessCardHtml(canEdit, canPower) {
     </div>
     <div class="access-person">${who}</div>
     ${grantRow}
+    ${cardRow}
     ${scopeLine}
     ${ownerSel ? `<p class="sub-line access-owner-note" style="margin:2px 0 0">An Owner has full access by role, so the other boxes change nothing for them. <b>Users</b> is the one that does: ticked, that owner opens this screen for themselves; unticked, this screen belongs to the Admin login alone.</p>` : ''}
     <div class="access-ticks">${ticks}
@@ -7591,7 +7608,7 @@ function personCardModal(u) {
   const rows = [
     row('Email', u.email ? esc(u.email) : 'not set', !u.email),
     row('Contact number', u.phone ? esc(u.phone) : 'not set', !u.phone),
-    row('Department', deptListOf(u).length ? deptTagsOf(u) : 'none', !deptListOf(u).length),
+    row('Department', deptListOf(u).length ? profileDeptTagsOf(u) : 'none', !deptListOf(u).length),
     row('Role', roleCell, false),
     row('First sign-in', u.first_login_at ? esc(stampLong(u.first_login_at)) : 'never', !u.first_login_at),
   ];
@@ -7599,7 +7616,7 @@ function personCardModal(u) {
   // "Welcome pending" belongs on this line with the rest of the facts about the
   // account: a person whose mail never arrived looks identical to one who was
   // told, until somebody opens the log.
-  const meta = [deptTagsOf(u), esc(roleLabel(u.role)), u.active ? '' : 'Disabled',
+  const meta = [profileDeptTagsOf(u), esc(roleLabel(u.role)), u.active ? '' : 'Disabled',
     u.welcome_pending && u.email && u.active ? 'welcome mail pending' : '']
     .filter(Boolean).join(' · ');
   const lastSeen = u.last_login_at ? esc(stampLong(u.last_login_at)) : 'never';
@@ -7936,7 +7953,7 @@ function teamSummaryCard(roster) {
       <span class="person-tile-ava">${avatarFor(u, 'avatar')}</span>
       <span class="person-tile-main">
         <b>${esc(u.name || 'Unnamed')}${u.sub === me.sub ? ' <span class="badge blue">you</span>' : ''}</b>
-        <small>${esc(roleLabel(u.role))}${deptListOf(u).length ? ' · ' + deptTagsOf(u) : ''}</small>
+        <small>${esc(roleLabel(u.role))}${deptListOf(u).length ? ' · ' + profileDeptTagsOf(u) : ''}</small>
       </span>
       <span class="person-tile-eye" aria-hidden="true">${icon('eye')}</span>
     </button>`;
@@ -9184,6 +9201,30 @@ function grantDeptsOf(o) {
 function deptTagsOf(o, only = null) {
   if (only) return esc(only);
   const list = deptListOf(o);
+  if (!list.length) return '';
+  return `<span class="dept-main">${esc(list[0])}</span>`
+    + list.slice(1).map((d) => `<span class="dept-chip">${esc(d)}</span>`).join('');
+}
+
+/**
+ * The departments a person's own card shows.
+ *
+ * Everything they work, unless Access control was used to name the few that
+ * belong on the card - a Management person who covers four floors reads better
+ * as "Management" with the two they are actually known for beside it.
+ */
+function profileDeptsOf(o) {
+  const list = deptListOf(o);
+  if (!list.length) return [];
+  const ask = ((S.d.settings || {}).profileDepts || {})[o && o.sub];
+  if (!Array.isArray(ask) || !ask.length) return list;
+  const keep = list.filter((d) => ask.some((x) => foldDeptUi(x).toLowerCase() === foldDeptUi(d).toLowerCase()));
+  return keep.length ? keep : list;
+}
+
+/** The same markup as deptTagsOf, for the few the card shows. */
+function profileDeptTagsOf(o) {
+  const list = profileDeptsOf(o);
   if (!list.length) return '';
   return `<span class="dept-main">${esc(list[0])}</span>`
     + list.slice(1).map((d) => `<span class="dept-chip">${esc(d)}</span>`).join('');
@@ -16115,6 +16156,37 @@ const ACTIONS = {
   // Give this person another department. Nothing is stored until Save: the ticks
   // open on what that floor hands its own people, so the choice starts from
   // something real and an admin only takes away what this person must not have.
+  // Which of their departments the person's own card shows. A display choice, so
+  // it saves the moment it is clicked rather than waiting for Save access - and
+  // the card cannot be left with nothing on it.
+  'access-card-dept': async (el) => {
+    const ui = accessUi();
+    if (!ui.sub) return;
+    const person = (S.d.users || []).find((p) => String(p.sub) === String(ui.sub));
+    if (!person) return;
+    const dept = foldDeptUi(el.dataset.dept || '');
+    const all = deptListOf(person);
+    if (!dept || !all.length) return;
+    const cur = profileDeptsOf(person);
+    const on = cur.some((d) => d.toLowerCase() === dept.toLowerCase());
+    if (on && cur.length === 1) {
+      toast('The card shows at least one department', 'err');
+      return;
+    }
+    const want = on ? cur.filter((d) => d.toLowerCase() !== dept.toLowerCase()) : [dept, ...cur];
+    // The person's own order, so the primary stays first on the card.
+    const ordered = all.filter((d) => want.some((x) => x.toLowerCase() === d.toLowerCase()));
+    const s0 = S.d.settings || {};
+    const map = { ...(s0.profileDepts || {}) };
+    if (ordered.length === all.length) delete map[ui.sub];
+    else map[ui.sub] = ordered;
+    try {
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...s0, profileDepts: map });
+      apply(res);
+      refreshAccessCard();
+    } catch (e) { toast(e.message, 'err'); }
+  },
+
   'access-grant-add': (el) => {
     const value = String(el.dataset.value || '').trim();
     closePicks();
