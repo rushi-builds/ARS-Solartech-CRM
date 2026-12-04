@@ -201,10 +201,10 @@ const click = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles:
 window.eval('addUserModal()');
 await new Promise((r) => setTimeout(r, 120));
 const modal = d.querySelector('#modal');
-const picker = modal ? modal.querySelector('[data-dept-picker]') : null;
-const deptSel = picker ? picker.querySelector('[data-dept-add]') : null;
+const field = modal ? modal.querySelector('[data-dept-single]') : null;
+const deptSel = field ? field.querySelector('[data-dept-pick]') : null;
 const roleSel = modal ? [...modal.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'viewer')) : null;
-ok(!!picker, 'the add-user form has a department picker');
+ok(!!field, 'the add-user form has a department field');
 if (roleSel) {
   const roles = [...roleSel.options].map((o) => o.value);
   ok(['owner', 'admin', 'manager', 'editor', 'viewer'].every((r) => roles.includes(r)),
@@ -214,57 +214,56 @@ if (roleSel) {
   ok(false, 'the add-user form has a role picker');
 }
 if (deptSel) {
-  const opts = [...deptSel.options].map((o) => o.value).filter(Boolean);
+  const opts = [...deptSel.options].map((o) => o.value).filter((v) => v && v !== '__custom__');
   ok(JSON.stringify(opts.slice(0, 9)) === JSON.stringify(EIGHT), 'the form offers the nine', opts.join(' · '));
   ok(!opts.includes('Super Admin') && !opts.includes('Admin'), 'and neither Admin nor Super Admin is a department');
 } else {
-  ok(false, 'a department picker is on screen');
+  ok(false, 'a department field is on screen');
 }
 
 /*
- * Two floors on one card: picking a second department must append, not replace,
- * and the order is the whole point - the first pick is the primary, the one the
- * profile card shows.
+ * The field is one department: a person sits in one place. Picking again replaces,
+ * because a second department is not a second home - it is work handed over in
+ * Access control, and setting it here would quietly widen the account.
  */
-console.log('\nthe picker takes more than one department, in order');
-if (picker) {
-  const hiddenList = picker.querySelector('input[name="depts"]');
-  const hiddenOne = picker.querySelector('input[name="dept"]');
-  const chips = picker.querySelector('[data-dept-chips]');
-  const custom = picker.querySelector('[data-dept-custom]');
-  const addBtn = picker.querySelector('[data-dept-add-btn]');
+console.log('\nthe field takes one department, and a typed one folds onto the real one');
+if (field) {
+  const hiddenList = field.querySelector('input[name="depts"]');
+  const custom = field.querySelector('[data-dept-custom]');
+  const hint = field.querySelector('[data-dept-hint]');
   const pick = async (value) => {
     deptSel.value = value;
     deptSel.dispatchEvent(new window.Event('change', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 20));
   };
   await pick('Design');
+  ok(JSON.parse(hiddenList.value).join(' · ') === 'Design', 'one pick is the department', hiddenList.value);
   await pick('Dispatch');
-  ok(JSON.parse(hiddenList.value).join(' · ') === 'Design · Dispatch', 'two picks are kept, in the order they were picked', hiddenList.value);
-  ok(hiddenOne.value === 'Design', 'the first pick is the primary', hiddenOne.value);
-  ok(chips.querySelectorAll('[data-dept-chip]').length === 2, 'both are drawn as chips');
-  ok(chips.querySelector('.dept-chip.is-primary b').textContent === 'Design', 'and the first chip is marked primary');
-  ok(![...deptSel.options].some((o) => o.value === 'Design'), 'a picked department leaves the add list');
+  ok(JSON.parse(hiddenList.value).join(' · ') === 'Dispatch', 'picking another replaces it, never adds a second', hiddenList.value);
 
-  // A department typed by hand is a department like any other.
+  await pick('__custom__');
   custom.value = 'Fabrication';
-  click(addBtn);
-  ok(JSON.parse(hiddenList.value).includes('Fabrication'), 'a typed department joins the list', hiddenList.value);
-  // ...and a typed name that means a real department lands on it: "production"
-  // is Production, not a second department with its own empty rules.
-  custom.value = 'production';
-  click(addBtn);
-  ok(JSON.parse(hiddenList.value).includes('Production'), 'a typed spelling of a real department folds onto it', hiddenList.value);
-  ok(chips.querySelectorAll('[data-dept-chip]').length === 4, 'and is drawn with the rest');
-
-  // Admin is a role, not a floor: typed into the box, it is refused.
-  custom.value = 'Admin';
-  click(addBtn);
-  ok(!JSON.parse(hiddenList.value).some((d) => /^admin$/i.test(d)), 'Admin cannot be typed in as a department', hiddenList.value);
-
-  click(chips.querySelector('[data-dept-remove="Design"]'));
+  custom.dispatchEvent(new window.Event('input', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 20));
-  ok(hiddenOne.value === 'Dispatch', 'removing the primary promotes the next one', hiddenOne.value);
+  ok(JSON.parse(hiddenList.value).join(' · ') === 'Fabrication', 'a typed department is the department', hiddenList.value);
+  custom.value = 'production';
+  custom.dispatchEvent(new window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  ok(JSON.parse(hiddenList.value).join(' · ') === 'Production', 'a typed spelling of a real department folds onto it', hiddenList.value);
+
+  // Admin is a role, not a floor: typed into the box, it is refused - on screen,
+  // and again by the Worker.
+  custom.value = 'Admin';
+  custom.dispatchEvent(new window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  ok(hiddenList.value === '[]', 'Admin cannot be typed in as a department', hiddenList.value);
+  ok(/roles, not departments/.test(hint.textContent), 'and the line under the box says why', hint.textContent);
+  ok(hint.classList.contains('is-bad'), 'with the line marked so it is not missed');
+  custom.value = 'Design';
+  custom.dispatchEvent(new window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  ok(JSON.parse(hiddenList.value).join(' · ') === 'Design' && !hint.classList.contains('is-bad'),
+    'and typing a real one again clears the warning');
 }
 
 /* ── three or four owners ──────────────────────────────────────────────
