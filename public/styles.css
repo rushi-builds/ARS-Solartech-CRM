@@ -745,7 +745,24 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
   font-size: 11.5px; color: var(--text-3);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.person-tile-main small .dept-chip { margin-left: 5px; }
 .person-tile-eye { flex: none; color: var(--text-3); opacity: .5; transition: opacity .15s, color .15s; }
+
+/* The second floor on a card, as a chip.
+   "Production · Dispatch" reads like one job title; the department a person is
+   filed under stays in plain words and the other floors sit beside it in a pill,
+   so a two-floor person still reads as one person. Used on the team tiles, the
+   profile card, the directory and - inside the "also ..." line - the directory's
+   department cell. */
+.dept-chip {
+  display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 999px;
+  font-size: 10px; line-height: 16px; font-weight: 600; letter-spacing: 0.01em;
+  color: var(--text-2); background: var(--surface-2); border: 1px solid var(--line);
+  vertical-align: 1px; white-space: nowrap;
+}
+.dept-also .dept-chip { margin-left: 0; margin-right: 2px; }
+/* The one line that says what the ticks below are about to change. */
+.access-scope { margin: 6px 0 0; font-size: 11.5px; }
 .person-tile-eye svg { width: 16px; height: 16px; }
 .person-tile:hover .person-tile-eye { opacity: 1; color: var(--accent); }
 .person-tile.is-off { opacity: .62; }

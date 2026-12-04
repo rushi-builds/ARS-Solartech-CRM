@@ -5062,7 +5062,7 @@ function viewUsers() {
                     ${[...new Set([...depts, ...(u.dept ? [u.dept] : []), ...list])].map((d) => opt(d, d, u.dept)).join('')}
                     <option value="__custom__">+ Custom department…</option>
                   </select>
-                  ${extra.length ? `<small class="sub-line dept-also">also ${extra.map((d) => esc(d)).join(' · ')}</small>` : ''}
+                  ${extra.length ? `<small class="sub-line dept-also">also ${extra.map((d) => `<span class="dept-chip">${esc(d)}</span>`).join(' ')}</small>` : ''}
                   ${canManage ? `<button type="button" class="btn ghost small dept-more" data-act="user-depts" data-sub="${esc(u.sub)}">${list.length > 1 ? `${list.length} departments` : '+ Departments'}</button>` : ''}`;
                 })()}
               </td>
@@ -6644,6 +6644,19 @@ function accessCardHtml(canEdit, canPower) {
   // Custom is the last thing in the list, the way it reads in every other
   // picker here - not a button off to the side.
   if (canEdit) deptOptions.push({ value: '__custom__', label: '+ Custom department…' });
+  /**
+   * What the boxes under this line are about to change.
+   *
+   * One list per person, and one rule per floor - the two are not the same
+   * thing, and the difference only shows up when somebody works two floors.
+   * Said on the card, once, in the place the ticks are.
+   */
+  const personFloors = person ? deptListOf(person) : [];
+  const scopeLine = person
+    ? `<p class="sub-line access-scope">${personFloors.length > 1
+      ? `One list for this person - these ticks apply in ${personFloors.map((d) => esc(d)).join(' and ')} alike.`
+      : 'One list for this person - these ticks apply wherever they work.'}</p>`
+    : `<p class="sub-line access-scope">One rule for this floor - only ${esc(ui.dept)} is affected.</p>`;
   const personOptions = [
     { value: '', label: 'All (Everyone in this department)' },
     ...people.map((p) => ({ value: p.sub, label: `${p.name || p.email || 'Unnamed'} · ${roleLabel(p.role)}` })),
@@ -6652,7 +6665,7 @@ function accessCardHtml(canEdit, canPower) {
   const who = person
     ? `<span class="access-who"><span class="team-ava">${esc(initials(person.name, person.email))}</span>
         <span><b>${esc(person.name || person.email || 'Unnamed')}</b>${isMe ? ' <span class="badge blue">you</span>' : ''}
-        <small class="sub-line">${esc(roleLabel(person.role))} · ${esc(deptLineOf(person) || 'no department')}${person.role === 'owner' ? ' · full access by role' : (ownList ? ' · own list' : (deptRule ? ' · follows the department' : ' · follows the role'))}</small></span></span>`
+        <small class="sub-line">${esc(roleLabel(person.role))} · ${deptListOf(person).length ? deptTagsOf(person) : 'no department'}${person.role === 'owner' ? ' · full access by role' : (ownList ? ' · own list' : (deptRule ? ' · follows the department' : ' · follows the role'))}</small></span></span>`
     : `<span class="access-who"><span class="team-ava">${esc(initials(ui.dept, ''))}</span>
         <span><b>All of ${esc(ui.dept)}</b>
         <small class="sub-line">${people.length} active ${people.length === 1 ? 'person' : 'people'}${deptRule ? ' · department rule' : ' · no department rule yet - everyone here follows their role'}</small></span></span>`;
@@ -6701,6 +6714,7 @@ function accessCardHtml(canEdit, canPower) {
       ${person && ownList && !isMe && canEdit ? `<button class="link-btn access-default" data-act="reset-person-access" data-sub="${esc(person.sub)}" data-role="${esc(accessDefaultLabel(person.role))}" aria-label="Use ${esc(accessDefaultLabel(person.role))} role default">Default-${esc(accessDefaultLabel(person.role))}</button>` : ''}
     </div>
     <div class="access-person">${who}</div>
+    ${scopeLine}
     ${ownerSel ? `<p class="sub-line access-owner-note" style="margin:2px 0 0">An Owner has full access by role, so the other boxes change nothing for them. <b>Users</b> is the one that does: ticked, that owner opens this screen for themselves; unticked, this screen belongs to the Admin login alone.</p>` : ''}
     <div class="access-ticks">${ticks}
       <div class="access-add">
@@ -7532,9 +7546,7 @@ function personCardModal(u) {
   const rows = [
     row('Email', u.email ? esc(u.email) : 'not set', !u.email),
     row('Contact number', u.phone ? esc(u.phone) : 'not set', !u.phone),
-    row('Department', deptListOf(u).length
-      ? deptListOf(u).map((d, i) => i === 0 ? `<b>${esc(d)}</b>` : esc(d)).join(' · ')
-      : 'none', !deptListOf(u).length),
+    row('Department', deptListOf(u).length ? deptTagsOf(u) : 'none', !deptListOf(u).length),
     row('Role', roleCell, false),
     row('First sign-in', u.first_login_at ? esc(stampLong(u.first_login_at)) : 'never', !u.first_login_at),
   ];
@@ -7542,8 +7554,7 @@ function personCardModal(u) {
   // "Welcome pending" belongs on this line with the rest of the facts about the
   // account: a person whose mail never arrived looks identical to one who was
   // told, until somebody opens the log.
-  const deptShown = deptLineOf(u);
-  const meta = [deptShown, roleLabel(u.role), u.active ? '' : 'Disabled',
+  const meta = [deptTagsOf(u), esc(roleLabel(u.role)), u.active ? '' : 'Disabled',
     u.welcome_pending && u.email && u.active ? 'welcome mail pending' : '']
     .filter(Boolean).join(' · ');
   const lastSeen = u.last_login_at ? esc(stampLong(u.last_login_at)) : 'never';
@@ -7556,7 +7567,7 @@ function personCardModal(u) {
       <div class="prof2-top">
         <span class="prof2-ava">${avatarFor(u, 'avatar')}</span>
         <div class="prof2-id">
-          <div class="prof2-meta">${esc(meta)}</div>
+          <div class="prof2-meta">${meta}</div>
           <div class="prof2-last"><i></i>Last sign-in ${lastSeen}</div>
         </div>
         <div class="prof2-tools">
@@ -7870,26 +7881,29 @@ function teamSummaryCard(roster) {
 
   const hay = (name, role, depts, extra = '') => [name, role, extra, ...(depts || [])]
     .filter(Boolean).join(' ').toLowerCase();
-  const tile = (u) => `<button type="button" class="person-tile${u.active ? '' : ' is-off'}"
+  // `only`: the department whose block this tile is drawn in. A person who
+  // covers two floors is on both lists - that is the point of the list - but
+  // each card names the floor it is standing on, not the pair.
+  const tile = (u, only = null) => `<button type="button" class="person-tile${u.active ? '' : ' is-off'}"
       data-search="${esc(hay(u.name, roleLabel(u.role), deptListOf(u), u.email || ''))}"
       data-act="view-person" data-sub="${esc(u.sub)}"
       aria-label="View the profile of ${esc(u.name || u.email || 'this person')}">
       <span class="person-tile-ava">${avatarFor(u, 'avatar')}</span>
       <span class="person-tile-main">
         <b>${esc(u.name || 'Unnamed')}${u.sub === me.sub ? ' <span class="badge blue">you</span>' : ''}</b>
-        <small>${esc(roleLabel(u.role))}${deptListOf(u).length ? ' · ' + esc(deptLineOf(u)) : ''}</small>
+        <small>${esc(roleLabel(u.role))}${only ? ' · ' + esc(only) : (deptListOf(u).length ? ' · ' + deptTagsOf(u) : '')}</small>
       </span>
       <span class="person-tile-eye" aria-hidden="true">${icon('eye')}</span>
     </button>`;
 
-  const contactTile = (p) => `<button type="button" class="person-tile is-contact"
+  const contactTile = (p, only = null) => `<button type="button" class="person-tile is-contact"
       data-search="${esc(hay(p.name, 'contact', deptListOf(p), p.email || ''))}"
       data-act="view-contact" data-id="${esc(p.id || '')}"
       aria-label="View ${esc(p.name || 'this contact')}">
       <span class="person-tile-ava">${avatarOf(p.sub, p.name, p.email, 'avatar')}</span>
       <span class="person-tile-main">
         <b>${esc(p.name || 'Unnamed')}</b>
-        <small>Contact${deptLineOf(p) ? ' · ' + esc(deptLineOf(p)) : ''}</small>
+        <small>Contact${only ? ' · ' + esc(only) : (deptLineOf(p) ? ' · ' + deptTagsOf(p) : '')}</small>
       </span>
       <span class="person-tile-eye" aria-hidden="true">${icon('eye')}</span>
     </button>`;
@@ -7912,9 +7926,9 @@ function teamSummaryCard(roster) {
     // the second one is how a team page starts lying about the team.
     const floors = deptListOf(u);
     if (!floors.length) bucketFor('').tiles.push(tile(u));
-    else for (const d of floors) bucketFor(d).tiles.push(tile(u));
+    else for (const d of floors) bucketFor(d).tiles.push(tile(u, d));
   }
-  for (const p of contactRows) bucketFor(p.dept).tiles.push(contactTile(p));
+  for (const p of contactRows) bucketFor(p.dept).tiles.push(contactTile(p, p.dept));
 
   const groups = [...buckets.values()].filter((g) => g.tiles.length);
   const withPeople = groups.filter((g) => g !== homeless);
@@ -9101,6 +9115,24 @@ function deptListOf(o) {
 /** The text a card shows for a department list: primary first, then the rest. */
 function deptLineOf(o, sep = ' · ') {
   return deptListOf(o).join(sep);
+}
+
+/**
+ * A person's departments the way a card should read them.
+ *
+ * "Production · Dispatch" on a card reads like one long job title, and on a
+ * screen that is already grouped by department it is a second answer to a
+ * question the page has answered. So: the department they are filed under in
+ * plain words, every extra floor as a small chip beside it - "Production
+ * [Dispatch]". `only` is for a screen that is already standing inside one
+ * department: there, the card says that floor and nothing else.
+ */
+function deptTagsOf(o, only = null) {
+  if (only) return esc(only);
+  const list = deptListOf(o);
+  if (!list.length) return '';
+  return `<span class="dept-main">${esc(list[0])}</span>`
+    + list.slice(1).map((d) => `<span class="dept-chip">${esc(d)}</span>`).join('');
 }
 
 /** Parse what the picker put in the form, keeping the order it was picked in. */

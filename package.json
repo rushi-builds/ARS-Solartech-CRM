@@ -36,6 +36,7 @@
     "smoke:stage-team-api": "node scripts/smoke-stage-team-api.mjs",
     "smoke:person-access": "node scripts/smoke-person-access.mjs",
     "smoke:login-gate": "node scripts/smoke-login-gate.mjs",
+    "smoke:dept-chips": "node scripts/smoke-dept-chips.mjs",
     "smoke:my-account": "node scripts/smoke-my-account.mjs",
     "smoke:mail-pref": "node scripts/smoke-mail-pref.mjs",
     "smoke:avatar": "node scripts/smoke-avatar.mjs",
