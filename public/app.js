@@ -9667,7 +9667,7 @@ function renderAi() {
     const person = String(me.name || me.email || 'there').trim();
     AI.log.push({
       role: 'assistant',
-      content: `Hi ${person} - main aapka CRM assistant hoon. Order, delay, approval, kisi ka workload, "aaj kisne kya kiya", ya solar/structure ka koi bhi sawaal - pooch lo. Kuch karwana ho ("yeh order khol do", "design done mark karo", "Rushikesh ko design do") to seedha bolo, main kar dunga.`,
+      content: `Hi ${person} - I'm your CRM assistant. Ask me about an order, a delay, an approval, anyone's workload, who did what today, or anything about solar and structures. To get something done ("open this order", "mark design done", "give the design to Rushikesh"), just say it and I'll do it.`,
     });
   }
   const off = !(S.d && S.d.meta && S.d.meta.aiConfigured);
@@ -9676,10 +9676,9 @@ function renderAi() {
     : '')     + AI.log.map((m) => `<div class="ai-msg ${m.role}${m.error ? ' err' : ''}">${esc(m.content).replace(/\n/g, '<br>')}</div>`).join('')
     + (AI.pending ? `<div class="ai-ask">
         <b>${esc(AI.pending.desc || AI.pending.act)}</b>
-        <span class="ai-ask-note">Ye badlav pakka hai? Ek baar confirm karo.</span>
         <div class="ai-ask-btns">
-          <button type="button" class="btn primary small" data-act="ai-confirm">Haan, karo</button>
-          <button type="button" class="btn ghost small" data-act="ai-cancel">Nahi</button>
+          <button type="button" class="btn primary small" data-act="ai-confirm">Yes, do it</button>
+          <button type="button" class="btn ghost small" data-act="ai-cancel">Cancel</button>
         </div>
       </div>` : '')
     + (AI.busy ? '<div class="ai-msg assistant typing">Working…</div>' : '');
