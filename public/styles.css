@@ -5320,3 +5320,46 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .ai-ask b { font-size: 13px; color: var(--text); }
 .ai-ask-note { font-size: 11.5px; color: var(--text-3); }
 .ai-ask-btns { display: flex; gap: 8px; }
+
+/* ── Phone: a stage becomes a small card ───────────────────────
+   Six columns at 360px crushed every name to "Sales han…" and pushed the
+   action off the card. On a phone a step is its own block: what it is, when it
+   is planned and done, whose it is, and the one button that matters. */
+@media (max-width: 640px) {
+  .stage-head { display: none; }
+  .stage-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "cell cell"
+      "plan done"
+      "team team"
+      "who act";
+    row-gap: 10px;
+    column-gap: 10px;
+    padding: 12px;
+  }
+  .stage-cell { grid-area: cell; align-items: flex-start; }
+  .stage-name { white-space: normal; overflow: visible; }
+  .stage-meta-txt { white-space: normal; overflow: visible; }
+  .stage-plan { grid-area: plan; }
+  .stage-done-cell { grid-area: done; justify-self: end; }
+  .stage-team { grid-area: team; white-space: normal; }
+  .stage-who { grid-area: who; flex-direction: column; align-items: flex-start; gap: 3px; }
+  .stage-act { grid-area: act; justify-self: end; align-self: end; }
+  .stage-plan::before,
+  .stage-done-cell::before,
+  .stage-team::before,
+  .stage-who::before {
+    content: attr(data-lbl);
+    display: block;
+    margin-bottom: 3px;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+    color: var(--text-3);
+  }
+  .stage-row .date-chip { padding: 6px 9px; }
+  .stage-btn { min-height: 40px; padding: 0 14px; }
+  .drawer-head h3 { font-size: 16.5px; line-height: 1.3; overflow-wrap: anywhere; }
+}
