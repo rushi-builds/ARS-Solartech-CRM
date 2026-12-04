@@ -100,8 +100,14 @@ if (!versionRes || !versionRes.ok) {
       ok(true, 'and it came from a different commit that changed no asset',
         `live ${live.sha} vs local ${localVersion.sha} - same app.js and styles.css`);
     } else {
+      // The commonest cause of this red is not a broken deploy: it is a `dist`
+      // left over from an earlier commit. Say so, instead of sending somebody to
+      // look for a deployment fault that does not exist.
       ok(false, 'and it came from this commit',
-        `live ${live.sha}${live.dirty ? ' (dirty tree)' : ''} vs local ${localVersion.sha}`);
+        `live ${live.sha}${live.dirty ? ' (dirty tree)' : ''} vs local ${localVersion.sha}`
+        + (localVersion.dirty
+          ? ' - the local build was made from an uncommitted tree; run `npm run build`'
+          : ' - if the local build is from an older commit, run `npm run build` first'));
     }
     if (live.dirty) {
       ok(false, 'the live build was made from a tree with uncommitted changes',
