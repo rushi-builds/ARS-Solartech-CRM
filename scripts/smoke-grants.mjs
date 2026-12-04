@@ -202,7 +202,7 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
         { sub: 'u7', name: 'Meera', email: 'm@ars.test', role: 'editor', dept: 'Design',
           depts: '["Design"]', active: 1 },
       ];
-      S.d.meta = { depts: ['Management', 'Production', 'Dispatch', 'Design'] };
+      S.d.meta = { depts: ['Management', 'Production', 'Dispatch', 'Design', 'Store'] };
       S.d.capabilities = { users: true, settings: true };
       S.d.settings = { access: { editor: ['order'], owner: ['order'] }, accessPeople: {},
         accessDept: {}, accessGrants: { u9: { Production: ['ps'], Dispatch: ['dsp'] } },
@@ -245,6 +245,36 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
     window.eval(`S.d.settings.profileDepts = {};`);
     ok(/Dispatch/.test(window.eval('profileDeptTagsOf(S.d.users[0])')),
       'with no answer the card shows every department again');
+
+    // Picking a department from "+ Department" must show up in the row at once -
+    // it is not granted yet, but the pick is what the admin is working on.
+    {
+      window.eval(`
+        S.accessUI.scope = ''; S.accessUI.pending = '';
+        const b = document.createElement('button');
+        b.dataset.act = 'access-grant-add'; b.dataset.value = 'Store';
+        document.body.appendChild(b); b.click(); b.remove();
+      `);
+      const uiNow = window.eval('accessUi()');
+      ok(uiNow.scope === 'Store', 'the pick becomes the department being edited', uiNow.scope);
+      ok(window.eval('S.accessUI.pending') === 'Store', 'and is held as not-yet-saved');
+      const picked = new JSDOM(`<body>${window.eval('accessCardHtml(true, true)')}</body>`).window.document;
+      const newPill = [...picked.querySelectorAll('.dept-pill')]
+        .find((p) => p.querySelector('.pill-name').textContent.trim() === 'Store');
+      ok(!!newPill, 'the department appears in the row straight away');
+      ok(!!newPill && newPill.classList.contains('is-new'), 'marked as waiting, not granted');
+      ok(!!newPill && newPill.classList.contains('is-on'), 'and open, so its ticks can be set');
+      ok(!!newPill && !newPill.querySelector('.pill-x'), 'with nothing to remove until it is saved');
+      ok(/\.dept-pill\.is-new/.test(css), 'and the waiting state is drawn');
+      const stillFree = [...picked.querySelectorAll('[data-grant-pick] option')].map((o) => o.value);
+      ok(!stillFree.includes('Store'), 'while it leaves the picker list, so it cannot be added twice');
+      // Moving away from an unsaved pick lets it go.
+      window.eval(`S.accessUI.scope = 'Production'; S.accessUI.pending = 'Store';`);
+      ok(window.eval('accessUi().scope') === 'Production', 'opening a granted department drops the unsaved pick');
+      ok(window.eval('S.accessUI.pending') === '', 'and forgets it');
+      window.eval(`S.accessUI.scope = 'Store'; S.accessUI.pending = 'Store'; accessUi();`);
+      ok(window.eval('accessUi().scope') === 'Store', 'an unsaved pick survives a repaint');
+    }
 
     // One department is not a choice, so a single-department person gets no row.
     window.eval(`S.accessUI.sub = 'u7'; S.accessUI.scope = ''; S.accessUI.dept = 'Design';`);

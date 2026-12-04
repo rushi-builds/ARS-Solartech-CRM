@@ -804,6 +804,9 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
   background: var(--surface-2, #f7f8fa);
   transition: border-color .16s ease, background .16s ease, box-shadow .16s ease;
 }
+/* A department picked from "+ Department" and not saved yet: dashed, so it reads
+   as waiting rather than as granted. */
+.dept-pill.is-new { border-style: dashed; }
 .dept-pill.is-on {
   border-color: color-mix(in srgb, var(--accent) 34%, transparent);
   background: color-mix(in srgb, var(--accent) 9%, transparent);
