@@ -763,8 +763,27 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 }
 .dept-also .dept-chip { margin-left: 0; margin-right: 2px; }
 /* The departments one person has, inside Access control: their own, then the
-   floors given to them. One is always picked - the ticks below belong to it. */
-.grant-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 2px; }
+   floors given to them. One is always picked - the ticks below belong to it.
+   Two labelled rows: what they hold, and what their card shows of it. */
+.grant-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 10px 0 2px;
+}
+.grant-row + .grant-row { margin-top: 6px; }
+.grant-label {
+  flex: 0 0 auto;
+  width: 84px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-3, #6b7280);
+}
+.grant-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.grant-row .pick { margin: 0; }
 .grant-chip {
   border: 1px solid var(--line); background: var(--surface-2); color: var(--text-2);
   border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 11.5px; font-weight: 600;
@@ -777,7 +796,12 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .grant-chip:disabled { opacity: .55; cursor: default; }
-.grant-row .pick { margin: 0; }
+
+@media (max-width: 900px) {
+  /* On a phone the label sits above its chips instead of beside them. */
+  .grant-label { width: 100%; }
+  .grant-chip { min-height: 34px; }
+}
 
 /* The one line that says what the ticks below are about to change. */
 .access-scope { margin: 6px 0 0; font-size: 11.5px; }

@@ -424,6 +424,7 @@ export type Settings = {
   accessVersion?: number; // rules the stored matrix was written under
   accessPeople: PeopleAccess; // account sub -> exactly what that person may do
   accessGrants?: DeptGrants;  // account sub -> department -> what they may do there
+  profileDepts?: Record<string, string[]>; // account sub -> departments shown on their card
   accessCustom: AccessDef[];  // access controls an admin added, e.g. Login
   notify: NotifySettings;
   company: CompanySettings;
@@ -442,6 +443,7 @@ export const DEFAULT_SETTINGS: Settings = {
   accessVersion: ACCESS_VERSION,
   accessPeople: {},
   accessGrants: {},
+  profileDepts: {},
   accessCustom: [],
   notify: {
     email: false, whatsapp: false, webhook: '', escalate: 2,

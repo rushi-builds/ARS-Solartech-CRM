@@ -136,7 +136,7 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
   `);
   const own = window.eval('accessCardHtml(true, true)');
   const d = new JSDOM(`<body>${own}</body>`).window.document;
-  const chips = [...d.querySelectorAll('.grant-chip')];
+  const chips = [...d.querySelector('.grant-row').querySelectorAll('.grant-chip')];
   ok(chips.map((c) => c.textContent.trim()).join('|') === 'Management|Production|Dispatch',
     'one chip per department: his own first, then the floors given to him',
     chips.map((c) => c.textContent.trim()).join('|'));
@@ -185,6 +185,56 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
     'and a saved empty list really is nothing, not "fall back to the rule"');
   const stillChip = [...none.querySelectorAll('.grant-chip')].find((c) => /Production/.test(c.textContent));
   ok(!!stillChip && stillChip.classList.contains('is-on'), 'while the floor itself is still on the card, open');
+
+  // Two labelled rows, and the second one decides what the person's card shows.
+  {
+    const window = await page(`
+      S.d = S.d || {};
+      S.d.me = { sub: 'u1', name: 'Owner', role: 'owner', accessControl: true };
+      S.d.users = [
+        { sub: 'u9', name: 'Saurabh', email: 's@ars.test', role: 'editor', dept: 'Management',
+          depts: '["Management","Production","Dispatch"]', active: 1 },
+        { sub: 'u7', name: 'Meera', email: 'm@ars.test', role: 'editor', dept: 'Design',
+          depts: '["Design"]', active: 1 },
+      ];
+      S.d.meta = { depts: ['Management', 'Production', 'Dispatch', 'Design'] };
+      S.d.capabilities = { users: true, settings: true };
+      S.d.settings = { access: { editor: ['order'], owner: ['order'] }, accessPeople: {},
+        accessDept: {}, accessGrants: { u9: { Production: ['ps'], Dispatch: ['dsp'] } },
+        profileDepts: { u9: ['Management', 'Production'] }, accessCustom: [], company: {}, notify: {} };
+      S.accessUI = { dept: 'Management', sub: 'u9', scope: '', draft: null };
+    `);
+    const out = window.eval('accessCardHtml(true, true)');
+    const d = new JSDOM(`<body>${out}</body>`).window.document;
+    const rows = [...d.querySelectorAll('.grant-row')];
+    ok(rows.length === 2, 'two rows: the departments, then the card', String(rows.length));
+    ok(/Departments/.test(rows[0].querySelector('.grant-label').textContent), 'the first is labelled');
+    ok(/On the card/.test(rows[1].querySelector('.grant-label').textContent), 'the second says what it sets');
+    const cardChips = [...rows[1].querySelectorAll('.grant-chip')];
+    ok(cardChips.map((c) => c.textContent.trim()).join('|') === 'Management|Production|Dispatch',
+      'one chip per department they hold', cardChips.map((c) => c.textContent.trim()).join('|'));
+    ok(cardChips.map((c) => c.classList.contains('is-on')).join() === 'true,true,false',
+      'ticked for the ones the card shows', cardChips.map((c) => c.classList.contains('is-on')).join());
+
+    // The team card and the profile card both read that list, not the raw one.
+    const team = new JSDOM(`<body>${window.eval('teamSummaryCard([])')}</body>`).window.document;
+    const saurabhTile = [...team.querySelectorAll('.person-tile')]
+      .find((t) => /Saurabh/.test(t.textContent));
+    ok(/Management/.test(saurabhTile.textContent) && /Production/.test(saurabhTile.textContent),
+      'the team card shows what was picked');
+    ok(!/Dispatch/.test(saurabhTile.textContent), 'and not the one that was left off',
+      saurabhTile.textContent.replace(/\s+/g, ' ').trim());
+    window.eval(`S.d.settings.profileDepts = {};`);
+    ok(/Dispatch/.test(window.eval('profileDeptTagsOf(S.d.users[0])')),
+      'with no answer the card shows every department again');
+
+    // One department is not a choice, so a single-department person gets no row.
+    window.eval(`S.accessUI.sub = 'u7'; S.accessUI.scope = ''; S.accessUI.dept = 'Design';`);
+    const single = new JSDOM(`<body>${window.eval('accessCardHtml(true, true)')}</body>`).window.document;
+    ok(single.querySelectorAll('.grant-row').length === 1,
+      'a one-department person gets the departments row only', String(single.querySelectorAll('.grant-row').length));
+    ok(/\.grant-label/.test(css), 'and the rows carry their own label');
+  }
 
   // The own-department view is the person's own list, as before.
   window.eval(`S.accessUI.scope = '';`);
@@ -278,6 +328,23 @@ console.log('\nall of it: one person, one new department, saved');
   const lockedShare = await fetch(`${BASE}/api/settings`, { method: 'PUT', headers: { ...H, cookie: sc },
     body: JSON.stringify({ ...(await readSettings()), accessGrants: { [saurabhUser.sub]: { Production: ['ps', 'pf', 'dsp', 'settings', 'users'] } } }) });
   ok(lockedShare.status === 403, 'a Sales/Management editor cannot hand himself more', String(lockedShare.status));
+
+  // What his card shows is a display list, held to the departments he actually
+  // works: a floor he does not have cannot be pinned onto his card.
+  const cardSet = await putSettings({ profileDepts: { [saurabhUser.sub]: ['Production', 'Design'] } });
+  ok(cardSet.status === 200, 'the card list is saved', String(cardSet.status));
+  const shownNow = (await boot(sc)).settings.profileDepts || {};
+  ok(JSON.stringify(shownNow[saurabhUser.sub]) === JSON.stringify(['Production']),
+    'and a department he does not work is dropped', JSON.stringify(shownNow[saurabhUser.sub]));
+  const forgot = await putSettings({ accessDept: {} });
+  ok(JSON.stringify(((await boot(sc)).settings.profileDepts || {})[saurabhUser.sub]) === JSON.stringify(['Production']),
+    'a save from a card that does not know the field keeps it');
+  const viewerCard = await fetch(`${BASE}/api/settings`, { method: 'PUT', headers: { ...H, cookie: sc },
+    body: JSON.stringify({ ...(await readSettings()), profileDepts: { [saurabhUser.sub]: [] } }) });
+  ok(viewerCard.status === 403,
+    'and an editor cannot take the list away either', String(viewerCard.status));
+  ok(JSON.stringify(((await boot(sc)).settings.profileDepts || {})[saurabhUser.sub]) === JSON.stringify(['Production']),
+    'the stored list survived that try');
 
   const emptied = await putSettings({ accessGrants: {} });
   ok(emptied.status === 200, 'taking the department back is accepted', String(emptied.status));

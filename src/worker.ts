@@ -2309,8 +2309,10 @@ function sanitizeSettings(raw: any): Settings {
     // Department rules are stored the way they were typed, then matched by name
     // at every check, so an old spelling in a stored row keeps working.
     accessDept: sanitizeDeptAccess(raw?.accessDept, allowed),
-    // What one person may do on a floor that is not their own.
+    // What one person may do on a floor that is not their own, and which of
+    // those departments their own card shows.
     accessGrants: sanitizeGrants(raw?.accessGrants, allowed),
+    profileDepts: sanitizeProfileDepts(raw?.profileDepts),
     accessCustom: customKeys,
     notify: {
       email: !!raw?.notify?.email,
@@ -2547,6 +2549,32 @@ function sanitizeGrants(raw: any, allowed: string[] = [...ACCESS_ACTIONS]): Reco
   return out;
 }
 
+/**
+ * Which departments a person's own card shows.
+ *
+ * The same account id test and the same six-department cap as the grants, and an
+ * empty list is stored as nothing at all: a card with no answer shows everything
+ * that person works, which is the only sensible default.
+ */
+function sanitizeProfileDepts(raw: any): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [sub, list] of Object.entries(raw)) {
+    if (!/^[A-Za-z0-9._:@|-]{1,80}$/.test(sub)) continue;
+    if (!Array.isArray(list)) continue;
+    const keep: string[] = [];
+    for (const v of list) {
+      const dept = deptName(v);
+      if (!dept || keep.some((d) => sameDept(d, dept))) continue;
+      keep.push(dept);
+      if (keep.length >= 6) break;
+    }
+    if (keep.length) out[sub] = keep;
+    if (Object.keys(out).length >= 200) break;
+  }
+  return out;
+}
+
 function sanitizePeopleAccess(raw: any, allowed: string[] = [...ACCESS_ACTIONS]): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   if (!raw || typeof raw !== 'object') return out;
@@ -2668,6 +2696,8 @@ app.put('/api/settings', async (c) => {
   // A card that does not send the per-person grants (an older tab, a settings
   // form) must not wipe them either.
   if (!body || body.accessGrants === undefined) s.accessGrants = before.accessGrants || {};
+  // The same for which departments a card shows.
+  if (!body || body.profileDepts === undefined) s.profileDepts = before.profileDepts || {};
   // The firm's own details are edited on one card only; every other save posts
   // the rest of Settings without them and must not blank the invoice header.
   if (!body || body.company === undefined) s.company = before.company;
@@ -2721,6 +2751,7 @@ app.put('/api/settings', async (c) => {
     // Handing somebody a floor is handing out access: it keeps the Users power,
     // the same as the matrix does. Everyone else's rows survive untouched.
     s.accessGrants = before.accessGrants || {};
+    s.profileDepts = before.profileDepts || {};
     // Same rule for a department: the powerful actions survive only where they
     // already were, so nobody can hand their department more than they hold.
     s.accessDept = restrictDeptAccess(before.accessDept || {}, s.accessDept || {});
@@ -2748,26 +2779,39 @@ app.put('/api/settings', async (c) => {
    * asks the account's own department list, so granting adds the floor to it and
    * taking the grant back removes it again. Nothing else is touched: a floor
    * somebody already worked by hand stays exactly where it is.
+   *
+   * The same pass keeps the card list honest: a department that is no longer on
+   * an account cannot be shown on that person's card.
    */
   {
     const granted: Record<string, Record<string, string[]>> = { ...(s.accessGrants || {}) };
-    for (const person of await listUsers(c.env.DB)) {
+    const shown: Record<string, string[]> = {};
+    const people = await listUsers(c.env.DB);
+    for (const person of people) {
       const mine = granted[person.sub] || {};
       const had = (before.accessGrants && before.accessGrants[person.sub]) || {};
-      if (!Object.keys(mine).length && !Object.keys(had).length) continue;
-      const was = departmentsOf(person);
-      // A floor that was granted and is not granted now was taken back here, so
-      // it leaves with the grant. Anything else that is on the account stays.
-      const target = was.filter((d) => !Object.keys(had).some((k) => sameDept(k, d))
-        || Object.keys(mine).some((k) => sameDept(k, d)));
-      for (const floor of Object.keys(mine)) {
-        if (!target.some((d) => sameDept(d, floor))) target.push(floor);
+      if (Object.keys(mine).length || Object.keys(had).length) {
+        const was = departmentsOf(person);
+        // A floor that was granted and is not granted now was taken back here, so
+        // it leaves with the grant. Anything else on the account stays.
+        const target = was.filter((d) => !Object.keys(had).some((k) => sameDept(k, d))
+          || Object.keys(mine).some((k) => sameDept(k, d)));
+        for (const floor of Object.keys(mine)) {
+          if (!target.some((d) => sameDept(d, floor))) target.push(floor);
+        }
+        const same = target.length === was.length
+          && target.every((d) => was.some((x) => x.toLowerCase() === d.toLowerCase()));
+        if (!same) await updateUser(c.env.DB, person.sub, { dept: person.dept ?? null, depts: target });
       }
-      const same = target.length === was.length
-        && target.every((d) => was.some((x) => x.toLowerCase() === d.toLowerCase()));
-      if (!same) await updateUser(c.env.DB, person.sub, { dept: person.dept ?? null, depts: target });
+      const askShow = (s.profileDepts && s.profileDepts[person.sub]) || [];
+      if (askShow.length) {
+        const depts = departmentsOf(person);
+        const keep = askShow.filter((d) => depts.some((x) => sameDept(x, d)));
+        if (keep.length) shown[person.sub] = keep;
+      }
     }
     s.accessGrants = granted;
+    s.profileDepts = shown;
   }
   await saveSettings(c.env.DB, s, u.sub);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'settings', '1', 'update',
@@ -2777,7 +2821,7 @@ app.put('/api/settings', async (c) => {
   // somebody the power to delete an order - and it is what the security mail
   // reads. Only an actual change is written, so the ordinary weekly tweak of a
   // lead time stays one row.
-  const matrixMoved = ['access', 'accessPeople', 'accessDept', 'accessGrants', 'accessCustom']
+  const matrixMoved = ['access', 'accessPeople', 'accessDept', 'accessGrants', 'profileDepts', 'accessCustom']
     .filter((k) => !sameJson((before as unknown as Record<string, unknown>)[k], (s as unknown as Record<string, unknown>)[k]));
   if (matrixMoved.length) {
     await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'access', null, 'access-changed',
@@ -3069,6 +3113,16 @@ app.patch('/api/users/:sub', async (c) => {
       if (Object.keys(left).length !== Object.keys(mine).length) {
         settings.accessGrants = { ...settings.accessGrants, [sub]: left };
         if (!Object.keys(left).length) delete settings.accessGrants[sub];
+        await saveSettings(c.env.DB, settings, me.sub);
+      }
+    }
+    // The card cannot keep showing a department the person no longer works.
+    const shown = settings.profileDepts && settings.profileDepts[sub];
+    if (shown) {
+      const keep = shown.filter((d) => deptsPatch.some((x) => sameDept(x, d)));
+      if (keep.length !== shown.length) {
+        if (keep.length) settings.profileDepts = { ...settings.profileDepts, [sub]: keep };
+        else delete (settings.profileDepts || {})[sub];
         await saveSettings(c.env.DB, settings, me.sub);
       }
     }
