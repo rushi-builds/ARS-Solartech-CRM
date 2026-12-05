@@ -1303,19 +1303,20 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-wrap { padding-bottom: 2px; }
 .stage-head, .stage-row {
   display: grid;
-  /* Stage · State · Planned · Done · Assigned · Action. The team column is gone:
-     the sub-name already says who does the step, and the width it was taking is
-     what the stage name and the names needed. */
-  grid-template-columns: minmax(0, 1fr) 148px 98px 108px 190px 112px;
+  /* # · Stage/Task · Planned · Assigned · Done · Progress · Action. Every track
+     is fixed except the name, so the columns line up and the row heights are
+     the same all the way down. */
+  grid-template-columns: 30px minmax(0, 1fr) 96px 176px 104px 76px 124px;
   column-gap: 12px;
   align-items: center;
 }
-.stage-head { padding: 0 12px 6px; }
+.stage-head { padding: 0 12px 7px 12px; }
 .stage-head span {
   font-size: 9.5px; font-weight: 700; letter-spacing: .09em;
   text-transform: uppercase; color: var(--text-3);
 }
 .stage-head span:last-child { text-align: right; }
+.stage-head span:nth-child(2) { padding-left: 2px; }
 
 .stage-list { display: grid; gap: 6px; }
 /* ── Settings → Planning, as drawn ─────────────────────────────
@@ -1448,7 +1449,11 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .sop-base svg { width: 13px; height: 13px; }
 .stage-row {
-  padding: 7px 12px; border: 1px solid var(--line); border-radius: 11px;
+  position: relative;
+  /* One height for every row, whatever is inside it: a table whose steps change
+     height as you read it is not a table. */
+  min-height: 62px;
+  padding: 8px 12px; border: 1px solid var(--line); border-radius: 11px;
   background: var(--surface); transition: border-color .16s, background .16s;
 }
 .stage-row:hover { border-color: var(--line-2); }
@@ -1459,20 +1464,30 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 
 /* STAGE - the number, then what the step is called and what it stands for. */
-.stage-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.stage-no {
-  width: 25px; height: 25px; border-radius: 50%; display: grid; place-items: center; flex: none;
+/* The rail: one line running through the numbers, so the eight steps read as a
+   journey rather than eight unrelated cards. */
+.stage-rail { position: relative; display: grid; place-items: center; align-self: stretch; }
+.stage-rail::before {
+  content: ''; position: absolute; left: 50%; transform: translateX(-50%);
+  top: -9px; bottom: -9px; width: 2px; background: var(--line-2);
+}
+.stage-row:first-child .stage-rail::before { top: 50%; }
+.stage-row:last-child .stage-rail::before { bottom: 50%; }
+.stage-row.done .stage-rail::before { background: var(--ok-line, #bfe3cf); }
+.stage-dot {
+  position: relative; z-index: 1;
+  width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none;
   font-size: 11px; font-weight: 600; color: var(--text-3);
-  background: var(--surface-2); border: 1px solid var(--line-2);
+  background: var(--surface); border: 1.5px solid var(--line-2);
   font-variant-numeric: tabular-nums;
 }
-.stage-no svg { width: 13px; height: 13px; }
-.stage-row.done .stage-no { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok-ink); }
-.stage-row.current .stage-no {
-  background: linear-gradient(160deg, var(--accent-2), var(--accent));
-  color: var(--accent-ink); border-color: transparent;
+.stage-dot svg { width: 14px; height: 14px; }
+.stage-dot.ok { background: var(--ok-soft, #eaf7f0); border-color: var(--ok-line, #bfe3cf); color: var(--ok-ink, #1f7a4d); }
+.stage-dot.now {
+  background: var(--surface); border-color: var(--accent); color: var(--accent-text);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
+.stage-cell { display: grid; gap: 1px; min-width: 0; }
 .stage-text { display: grid; gap: 1px; min-width: 0; }
 .stage-name {
   font-size: 13px; font-weight: 650; letter-spacing: -0.01em; color: var(--text);
@@ -1481,6 +1496,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-row.done .stage-name { color: var(--text-2); font-weight: 600; }
 /* The sub-name says who does the work, on its own line, small and quiet. */
 .stage-sub {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
   font-size: 10.5px; color: var(--text-3); line-height: 1.3;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -1493,10 +1509,11 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
    green of a signed sheet, bad is a drawing sent back, wait is the amber of
    something sitting with somebody, and idle is grey. */
 .stage-state { min-width: 0; display: flex; align-items: center; }
+.stage-sub .stage-chip { flex: none; }
 .stage-chip {
   display: inline-flex; align-items: center; max-width: 100%;
-  padding: 2px 8px; border-radius: 6px; border: 1px solid transparent;
-  font-size: 9.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  padding: 1px 6px; border-radius: 5px; border: 1px solid transparent;
+  font-size: 8.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   color: var(--text-2); background: var(--surface-2);
 }
@@ -1507,8 +1524,21 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-chip.idle { color: var(--text-3); background: transparent; border-color: var(--line); }
 
 /* Names, one per line. A stage shared by three people is three names. */
-.who-stack { display: grid; gap: 2px; min-width: 0; }
-.stage-who .who-stack { font-size: 11.5px; }
+.who-stack { display: grid; gap: 1px; min-width: 0; }
+.stage-who .who-stack {
+  font-size: 11px; line-height: 1.5;
+  max-height: 34px; overflow: hidden;
+}
+/* Two names, then "+1". The rest are still in the menu, ticked, and in the
+   title of the cell - hidden from the row so the rows keep one height, not
+   dropped from the record. */
+.stage-who .who-stack .who-line:nth-child(n+3),
+.pick-stack .who-line:nth-child(n+3) { display: none; }
+.who-more {
+  font-size: 9.5px; font-weight: 700; color: var(--text-3);
+  letter-spacing: .02em; line-height: 1.4;
+}
+.pick-stack .who-more { padding-left: 2px; }
 .pick-stack .who-line { min-width: 0; }
 .pick-stack .who-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Under a finished step: who signed it, and - in grey - who it was given to. */
@@ -1569,6 +1599,51 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .who-stack.was .who-name { color: var(--text-3); }
 .who-stack.was .avatar { opacity: .75; }
 .act-hint { font-size: 11px; color: var(--text-3); }
+
+/* PROGRESS - how far this one step has got. Three honest points: nobody on it,
+   somebody on it, signed off. No invented curve. */
+.stage-progress { display: grid; gap: 4px; min-width: 0; }
+.pg-txt { font-size: 10.5px; font-weight: 650; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.pg-bar { display: block; height: 5px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.pg-fill { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.pg-fill.full { background: var(--ok, #2f8f5b); }
+.pg-fill.back { background: var(--bad, #c0392b); }
+.stage-row.done .pg-txt { color: var(--ok-ink, #1f7a4d); }
+
+/* ── the action, one control with a menu behind its caret */
+.act-menu { position: relative; display: flex; justify-content: flex-end; }
+.act-btn {
+  display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  padding: 4px 8px; border-radius: 7px; border: 1px solid var(--line-2);
+  background: var(--surface); color: var(--text);
+  font-size: 11.5px; font-weight: 600; cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.act-btn svg { width: 13px; height: 13px; flex: none; }
+.act-btn:hover { background: var(--surface-2); border-color: var(--text-3); }
+.act-btn.ok { border-color: var(--ok-line); color: var(--ok-ink); }
+.act-btn.ok svg { color: var(--ok-ink); }
+.act-btn.ok:hover { background: var(--ok-soft); }
+.act-btn.take { border-style: dashed; color: var(--text-2); }
+.act-btn.warn { border-color: var(--warn-line, #efd9a8); color: var(--warn-ink, #8a5b0a); }
+.act-menu.open .act-btn { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
+.act-list {
+  position: absolute; z-index: 9; top: calc(100% + 5px); right: 0;
+  min-width: 156px; padding: 5px; border-radius: 10px;
+  background: var(--surface); border: 1px solid var(--line-2);
+  box-shadow: 0 12px 30px rgba(0,0,0,.14);
+  display: grid; gap: 1px;
+}
+.act-opt {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 6px 8px; border: 0; border-radius: 7px; background: none;
+  font-size: 12px; font-weight: 550; color: var(--text); text-align: left; cursor: pointer;
+}
+.act-opt svg { width: 13px; height: 13px; flex: none; color: var(--text-3); }
+.act-opt:hover { background: var(--surface-2); }
+.act-opt.ok svg { color: var(--ok-ink); }
+.act-opt.warn { color: var(--warn-ink, #8a5b0a); }
+.act-opt.warn svg { color: var(--warn-ink, #8a5b0a); }
 
 .pick { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
 .pick-btn {
@@ -5475,27 +5550,33 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 @media (max-width: 640px) {
   .stage-head { display: none; }
   .stage-row {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: 30px minmax(0, 1fr) auto;
     grid-template-areas:
-      "cell cell"
-      "state act"
-      "plan done"
-      "who who";
-    row-gap: 9px;
+      "rail cell cell"
+      "rail plan done"
+      "rail who who"
+      "rail prog act";
+    row-gap: 8px;
     column-gap: 10px;
-    padding: 12px;
+    padding: 12px 12px 12px 8px;
   }
+  .stage-rail { grid-area: rail; }
   .stage-cell { grid-area: cell; align-items: flex-start; }
   .stage-name { white-space: normal; overflow: visible; }
-  .stage-sub { white-space: normal; overflow: visible; }
-  .stage-state { grid-area: state; }
+  .stage-sub { white-space: normal; overflow: visible; flex-wrap: wrap; }
   .stage-plan { grid-area: plan; }
   .stage-done-cell { grid-area: done; justify-self: end; text-align: right; }
   .stage-who { grid-area: who; flex-direction: column; align-items: flex-start; gap: 3px; }
-  .stage-act { grid-area: act; justify-self: end; align-self: center; }
+  .stage-who .who-stack { max-height: none; }
+  .stage-who .who-stack .who-line:nth-child(n+3),
+  .pick-stack .who-line:nth-child(n+3) { display: inline-flex; }
+  .who-more { display: none; }
+  .stage-progress { grid-area: prog; }
+  .stage-act { grid-area: act; justify-self: end; align-self: end; }
   .stage-plan::before,
   .stage-done-cell::before,
-  .stage-who::before {
+  .stage-who::before,
+  .stage-progress::before {
     content: attr(data-lbl);
     display: block;
     margin-bottom: 3px;

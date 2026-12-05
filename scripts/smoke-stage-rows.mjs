@@ -85,8 +85,10 @@ else {
   // the chips line up from row to row.
   // Six columns: the team column went, and its width went to the stage name and
   // the assignees - the two things that were being cut off.
-  const want = ['stage', 'state', 'planned date', 'done date', 'assigned to', 'action'];
-  if (labels.length !== 6) problems.push('header has ' + labels.length + ' columns, expected 6');
+  // # · Stage/Task · Planned · Assigned · Done · Progress · Action. The state
+  // rides on the sub-name line now, and the numbers have a rail of their own.
+  const want = ['#', 'stage / task', 'planned date', 'assigned to', 'done date', 'progress', 'action'];
+  if (labels.length !== 7) problems.push('header has ' + labels.length + ' columns, expected 7');
   want.forEach((w, i) => { if (labels[i] !== w) problems.push(`header column ${i + 1} is "${labels[i]}", expected "${w}"`); });
 }
 
@@ -95,7 +97,7 @@ const host = box(result.html);
 const row = host.querySelector('.stage-row');
 if (!row) problems.push('no stage row rendered');
 if (!row.classList.contains('current')) problems.push('current stage is not highlighted');
-const cells = ['.stage-cell', '.stage-state', '.stage-plan', '.stage-done-cell', '.stage-who', '.stage-act'];
+const cells = ['.stage-rail', '.stage-cell', '.stage-plan', '.stage-done-cell', '.stage-who', '.stage-progress', '.stage-act'];
 cells.forEach((c) => { if (!row.querySelector(c)) problems.push('pending row is missing its ' + c + ' cell'); });
 
 const chip = row.querySelector('.stage-plan .date-chip .date-txt');
@@ -141,14 +143,26 @@ else {
   if (ticked.length !== 2) problems.push('only ' + ticked.length + ' of 2 people on the step are shown as on it');
 }
 
-const doneBtn = row.querySelector('.stage-act .stage-btn');
+// One control per row: the label says the one thing this row is asking for, and
+// the rest of the step's actions live behind its caret.
+const doneBtn = row.querySelector('.stage-act .act-btn');
 if (!doneBtn) problems.push('Mark done control missing');
 else {
   if (!doneBtn.classList.contains('ok')) problems.push('Mark done is not in the green style');
   if (!doneBtn.querySelector('svg')) problems.push('Mark done has no icon');
   if (!/Mark done/.test(doneBtn.textContent)) problems.push('Mark done label missing');
-  if (doneBtn.dataset.act !== 'stage-set') problems.push('Mark done does not set the stage');
+  if (doneBtn.dataset.act !== 'act-menu-open') problems.push('the action is not a menu');
+  if (!doneBtn.querySelector('svg:last-child')) problems.push('the menu has no caret');
 }
+// Progress is a number with a bar, on every row.
+const pg = row.querySelector('.stage-progress');
+if (!pg) problems.push('progress cell missing');
+else {
+  if (!/%/.test(pg.querySelector('.pg-txt')?.textContent || '')) problems.push('progress has no percentage');
+  if (!pg.querySelector('.pg-bar .pg-fill')) problems.push('progress has no bar');
+}
+// The numbers sit on a rail, so the eight steps read as one journey.
+if (!row.querySelector('.stage-rail .stage-dot')) problems.push('the rail dot is missing');
 if (host.querySelectorAll('.stage-row').length !== 1) problems.push('expected exactly one stage row');
 // The title is the work; the state is the chip; the sub-name - who does it -
 // sits under the title in brackets.
@@ -163,7 +177,7 @@ else if (!/In progress/.test(stateChip.textContent)) problems.push('a shared ste
 const doneHost = box(result.completed);
 const doneRow = doneHost.querySelector('.stage-row.done');
 if (!doneRow) problems.push('done row is not marked done');
-if (!doneRow.querySelector('.stage-no svg')) problems.push('a finished step should show a tick, not a number');
+if (!doneRow.querySelector('.stage-dot.ok svg')) problems.push('a finished step should show a tick on the rail, not a number');
 const doneChip = doneRow.querySelector('.stage-done-cell .date-chip.ok');
 if (!doneChip) problems.push('done-date chip missing');
 else if (!/24 Nov 26/.test(doneChip.textContent)) problems.push('done chip shows the wrong day (' + doneChip.textContent + ')');
@@ -181,12 +195,15 @@ const doneBy = doneRow.querySelector('.stage-done-cell .done-by');
 if (doneBy?.textContent.trim() !== 'by R. Checker') problems.push('the signer is not under the done date (' + (doneBy?.textContent || '') + ')');
 // A finished step is reopened by an admin, with a reason - never by a stray
 // Undo beside the tick.
-const undo = doneRow.querySelector('.stage-act .stage-btn');
+const undo = doneRow.querySelector('.stage-act .act-btn');
 if (/Undo/.test(undo?.textContent || '')) problems.push('the Undo button is back beside a done step');
 if (!/Reopen/.test(undo?.textContent || '')) problems.push('an admin has no Reopen on a done step');
-else if (undo.dataset.act !== 'stage-reopen') problems.push('Reopen is not wired to the reopen act');
+const undoList = doneRow.querySelector('.stage-act .act-list');
+if (!undoList) problems.push('the done step has no action menu');
+else if (!undoList.querySelector('.act-opt')) problems.push('the action menu has no options');
+else if (!undoList.querySelector('.act-opt[data-act="stage-reopen"]')) problems.push('Reopen is not wired to the reopen act');
 
-if (!/Changes needed|Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) problems.push('a finished step has no done chip');
+if (!/Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) problems.push('a finished step has no done chip');
 
 /* ── the department's own people, and nobody else ────────────── */
 {

@@ -855,6 +855,12 @@ const ICONS = {
   send: '<path d="M21.5 3.5L2.8 10.4c-.8.3-.8 1.4 0 1.7l6.1 2.1 2.1 6.1c.3.8 1.4.8 1.7 0z"/><path d="M8.9 12.2L21.5 3.5"/>',
   // A tick inside a circle: the "Mark done" button on a stage row.
   check: '<circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/>',
+  // The four shapes a step's action menu needs: mark it, put it back, take it
+  // back, or answer a drawing with points.
+  done: '<circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/>',
+  reopen: '<path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/>',
+  withdraw: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12h7"/>',
+  play: '<path d="M9 6.5l8 5.5-8 5.5z"/>',
   calendar: '<rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/>',
   user: '<circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/>',
   // The chevron on every picker, so a closed control reads as a list.
@@ -4416,8 +4422,8 @@ function paintNoteCount(orderId) {
  */
 function stageHeadHtml() {
   return `<div class="stage-head">
-    <span>Stage</span><span>State</span><span>Planned date</span>
-    <span>Done date</span><span>Assigned to</span><span>Action</span>
+    <span>#</span><span>Stage / Task</span><span>Planned date</span>
+    <span>Assigned to</span><span>Done date</span><span>Progress</span><span>Action</span>
   </div>`;
 }
 
@@ -4463,7 +4469,7 @@ function stagePickHtml(o, m, team, asg) {
         // Every name on its own line, the first with its face. A step shared by
         // three people is three names, not "Ravi +2" - the shop reads who is on
         // the job, not how many are missing from the line.
-        ? `<span class="who-stack pick-stack">${names.map((n, i) => `<span class="who-line"><span class="avatar xs">${esc(initials(n))}</span><span class="who-name">${esc(n)}</span>${i === 0 ? icon('chevron') : ''}</span>`).join('')}</span>`
+        ? `<span class="who-stack pick-stack" title="${esc(names.join(', '))}">${names.map((n) => `<span class="who-line"><span class="avatar xs">${esc(initials(n))}</span><span class="who-name">${esc(n)}</span></span>`).join('')}${names.length > 2 ? `<span class="who-more">+${names.length - 2}</span>` : ''}</span>${icon('chevron')}`
         : `${icon('user')}<span class="pick-lbl">${esc(label)}</span>${icon('chevron')}`}
     </button>
     <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
@@ -4556,14 +4562,16 @@ async function answerWork(el, yes) {
 }
 
 /**
- * One stage, one row of the little table.
+ * One step, one row of the stage table.
  *
- *   STAGE            TEAM       PLANNED   DONE      ASSIGNED TO      ACTION
- *   (3) Drawing ok   Design     27 Nov    04 Dec    (RD) Rushi…      Mark done
+ *   #   STAGE / TASK        PLANNED   ASSIGNED TO   DONE      PROGRESS  ACTION
+ *   2   Design & BOM        03 Dec    Om, Rushi     05 Dec    100%      Reopen v
+ *       (Designer) DONE
  *
- * Every cell is always there, even when it is empty, so the columns line up all
- * the way down. The planned date is read-only on purpose: the plan is the
- * promise made to the customer, not a value to nudge while closing a step.
+ * Every row is the same height, whatever is inside it: one line of title, one
+ * line of sub-name and state, one row of names. The heights used to follow the
+ * content, and a row with two names stood taller than the row above it - a
+ * table that changes step as you read it is not a table.
  */
 function stageRowHtml(o, m, plan) {
   const actual = o.a ? o.a[m.key] : null;
@@ -4571,11 +4579,6 @@ function stageRowHtml(o, m, plan) {
   // has a planned date from the planner.
   const planned = m.key === 'sal' ? o.conf_date : plan ? plan[m.key] : null;
   const allowed = cap(m.key);
-  // The department's people (any of their departments), plus anybody an admin
-  // has granted this step to in Access control - a Management person with the
-  // Design tick works Design.
-  // One person, one row: an account that belongs to two departments is still one
-  // name in the picker, and a hand-added entry can repeat across departments.
   // Department-wise, and only that department: the Design step offers designers,
   // Purchase offers purchase, Production offers production. Access control
   // decides *what* a person may do, not who appears in somebody else's list -
@@ -4596,7 +4599,6 @@ function stageRowHtml(o, m, plan) {
   const onStage = Array.isArray(asg.all) ? asg.all : asg.sub ? [{ sub: asg.sub, name: asg.name }] : [];
   const mine = onStage.some((p) => p.sub === S.d.me.sub);
   const full = FULL_ROLES.includes(S.d.me.role);
-  const canDo = !!allowed && (!onStage.length || mine || full);
   // Steps are numbered by where they sit in the pipeline, 1..8, so a number
   // never repeats - the plan model gave two steps the same one.
   const seq = (S.d.meta.stages.findIndex((s) => s.key === m.key) + 1) || m.no;
@@ -4620,9 +4622,15 @@ function stageRowHtml(o, m, plan) {
   const teamNames = onStage.map((p) => p.name || p.sub).filter(Boolean);
   // Everybody the step is on, one per line, the same structure on every row -
   // the picker when it may still be changed, the names when it may not.
-  const nameStack = (list, tone) => `<span class="who-stack${tone ? ' ' + tone : ''}">${list
-    .map((n) => `<span class="who-line" title="${esc(n)}"><span class="avatar xs">${esc(initials(n))}</span><span class="who-name">${esc(n)}</span></span>`)
-    .join('')}</span>`;
+  // Every name is written, so nothing is hidden from the markup; the row shows
+  // two and says how many more there are, because a row that grows with the
+  // third name makes the table change height as you read it.
+  const nameStack = (list, tone) => {
+    const more = list.length > 2 ? list.length - 2 : 0;
+    return `<span class="who-stack${tone ? ' ' + tone : ''}" title="${esc(list.join(', '))}">${list
+      .map((n) => `<span class="who-line" title="${esc(n)}"><span class="avatar xs">${esc(initials(n))}</span><span class="who-name">${esc(n)}</span></span>`)
+      .join('')}${more ? `<span class="who-more">+${more}</span>` : ''}</span>`;
+  };
   const asgCell = allowed && !actual
     ? stagePickHtml(o, m, team, asg)
     : teamNames.length
@@ -4630,69 +4638,73 @@ function stageRowHtml(o, m, plan) {
       : `<span class="who-line muted">${esc(actual ? '-' : m.dept + ' team')}</span>`;
 
   // Production completion is not a tick anybody may give before the shop has
-  // started, so the button says what is missing instead of refusing later.
+  // started: the row offers the start instead of refusing later.
   const psDone = !!(o.a && o.a.ps);
   const gated = m.key === 'pf' && !actual && !psDone;
-  // The Design TL's verdict, on the row it belongs to. A pending drawing and a
-  // drawing sent back for changes look nothing alike on the floor, so they do
-  // not look alike here either.
   const verdict = m.key === 'apr' ? (o.apr && o.apr.apr) || null : null;
-  // Every step says its state in one chip and nowhere else: the title is the
-  // work, the chip is where it has got to. Design approval keeps its two
-  // verdicts (a drawing sent back is a different morning from one waiting), and
-  // every other stage speaks the plain four words.
   const state = stageChip(o, m, actual, onStage, { earlierOpen, isCurrent });
   const stateChip = `<span class="stage-chip ${esc(state.tone)}" title="${esc(state.title || '')}">${esc(state.label)}</span>`;
   const changesNote = verdict && verdict.state === 'changes' && verdict.note
     ? `<span class="stage-note" title="${esc(verdict.note)}">"${esc(verdict.note)}"</span>`
     : '';
-  // Asking for changes is its own act: it does not clear the date, it reopens
-  // Design with the words the designer has to answer.
-  const askCell = m.key === 'apr' && !actual && allowed
-    ? `<button type="button" class="stage-btn warn" data-act="stage-changes" data-id="${esc(o.id)}">Need changes</button>`
-    : '';
-  // A step that is done stays done. Taking it back is an admin act with a reason
-  // written down, not a button beside the tick that anybody can press by
-  // accident - except Design before it has been approved: that work is the
-  // designer's own, and pulling it back before the TL has ruled on it is how
-  // somebody fixes a wrong upload without the office being involved.
-  const mayWithdraw = m.key === 'des' && actual && (!verdict || verdict.state !== 'approved') && mine;
-  const mayReopen = actual && FULL_ROLES.includes(S.d.me.role);
-  const taken = onStage.length > 0;
-  // One button per row. A step nobody has taken offers Accept to the people who
-  // may take it; once it has a name, the button closes the step and belongs to
-  // that name (or to an admin). A step further down the line offers nothing -
-  // it is not open yet, and a button there invites work out of order.
-  const actCell = actual
-    ? mayWithdraw
-      ? `<button type="button" class="stage-btn" data-act="stage-clear" data-id="${esc(o.id)}" data-stage="${m.key}">Withdraw</button>`
-      : mayReopen
-        ? `<button type="button" class="stage-btn" data-act="stage-reopen" data-id="${esc(o.id)}" data-stage="${m.key}" data-name="${esc(m.label)}">Reopen</button>`
-        : '<span class="date-none">-</span>'
-    : gated
-      ? `<span class="act-hint" title="Mark Production start first">Start first</span>`
-      : !isCurrent
-        ? '<span class="date-none">-</span>'
-        : allowed && (!taken ? full : mine || full)
-          ? `<button type="button" class="stage-btn ok" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}">${icon('check')}${m.key === 'apr' ? 'Approve' : 'Mark done'}</button>`
-          : allowed && !taken
-            ? `<button type="button" class="stage-btn take" data-act="stage-claim" data-id="${esc(o.id)}" data-stage="${m.key}">Accept</button>`
-            : `<span class="act-hint" title="${esc(asg.name ? asg.name + ' marks this one' : m.dept + ' team')}">-</span>`;
+
+  // How far this one step has got. Three honest points, not an invented curve:
+  // nobody on it yet, somebody is on it, signed off.
+  const pct = actual ? 100 : state.tone === 'idle' ? 0 : state.tone === 'bad' ? 25 : onStage.length ? 55 : 10;
+  const progressCell = `<span class="pg-txt">${pct}%</span>
+    <span class="pg-bar"><i class="pg-fill ${pct === 100 ? 'full' : state.tone === 'bad' ? 'back' : ''}" style="width:${pct}%"></i></span>`;
+
+  // ── the action, as one control with a menu
+  //
+  // A row used to grow a second and third button beside the first, and the
+  // buttons said different things on different rows. One control, one label for
+  // the thing this row is asking for, and the rest of the steps behind a caret.
+  const act = [];
+  if (gated) {
+    act.push({ label: 'Start first', act: 'stage-start-first', icon: 'play', tone: 'ok', extra: `data-ps="${esc(o.id)}"` });
+  } else if (m.key === 'apr' && !actual && allowed) {
+    act.push({ label: 'Approve', act: 'stage-set', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}" data-stage="apr"` });
+    act.push({ label: 'Need changes', act: 'stage-changes', icon: 'reopen', tone: 'warn', extra: `data-id="${esc(o.id)}"` });
+  } else if (!actual && isCurrent) {
+    if (allowed && (onStage.length ? (mine || full) : full)) {
+      act.push({ label: 'Mark done', act: 'stage-set', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
+    } else if (allowed && !onStage.length) {
+      act.push({ label: 'Accept', act: 'stage-claim', icon: 'user', tone: 'take', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
+    }
+  }
+  if (actual) {
+    const mayWithdraw = m.key === 'des' && (!verdict || verdict.state !== 'approved') && mine;
+    const mayReopen = full;
+    if (mayWithdraw) act.push({ label: 'Withdraw', act: 'stage-clear', icon: 'withdraw', tone: '', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
+    if (mayReopen) act.push({ label: 'Reopen', act: 'stage-reopen', icon: 'reopen', tone: '', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}" data-name="${esc(m.label)}"` });
+  }
+  // Always a menu, even for one action: the row keeps one shape, and the button
+  // never turns into a plain link on some rows and a dropdown on others.
+  const actCell = act.length
+    ? `<div class="act-menu">
+        <button type="button" class="act-btn ${esc(act[0].tone)}" data-act="act-menu-open"
+          aria-haspopup="menu" aria-expanded="false" title="${esc(act.map((a) => a.label).join(' / '))}">
+          ${icon(act[0].icon)}<span>${esc(act[0].label)}</span>${icon('chevron')}
+        </button>
+        <div class="act-list" role="menu" hidden>${act.map((a) => `
+          <button type="button" class="act-opt ${esc(a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
+            ${icon(a.icon)}<span>${esc(a.label)}</span>
+          </button>`).join('')}</div>
+      </div>`
+    : '<span class="date-none">-</span>';
 
   return `<div class="stage-row ${actual ? 'done' : ''} ${isCurrent ? 'current' : ''}">
+    <div class="stage-rail" data-lbl="#"><span class="stage-dot ${actual ? 'ok' : isCurrent ? 'now' : ''}">${actual ? icon('check') : esc(String(seq))}</span></div>
     <div class="stage-cell">
-      <span class="stage-no">${actual ? icon('check') : esc(String(seq))}</span>
-      <span class="stage-text">
-        <span class="stage-name">${esc(m.label)}</span>
-        <span class="stage-sub">(${esc(m.actual)})</span>
-        ${changesNote}
-      </span>
+      <span class="stage-name">${esc(m.label)}</span>
+      <span class="stage-sub">(${esc(m.actual)}) ${stateChip}</span>
+      ${changesNote}
     </div>
-    <div class="stage-state" data-lbl="State">${stateChip}</div>
     <div class="stage-plan" data-lbl="Planned">${planCell}</div>
-    <div class="stage-done-cell" data-lbl="Done">${doneCell}</div>
     <div class="stage-who" data-lbl="Assigned to">${asgCell}</div>
-    <div class="stage-act">${askCell}${actCell}</div>
+    <div class="stage-done-cell" data-lbl="Done">${doneCell}</div>
+    <div class="stage-progress" data-lbl="Progress">${progressCell}</div>
+    <div class="stage-act">${actCell}</div>
   </div>`;
 }
 
@@ -4797,6 +4809,24 @@ function fitPickMenu(menu, wrap) {
 }
 
 /** Shut every open picker. Cheap enough to call on any click. */
+/**
+ * The action menu on a step row.
+ *
+ * One control per row, and the rest of the step's own actions behind its caret:
+ * a done step can still be reopened, a drawing can still be sent back, but none
+ * of that sits on the row as a second and third button competing with the one
+ * thing the row is asking for.
+ */
+function closeActMenus() {
+  $$('.act-menu.open').forEach((wrap) => {
+    wrap.classList.remove('open');
+    const list = wrap.querySelector('.act-list');
+    if (list) list.hidden = true;
+    const btn = wrap.querySelector('.act-btn');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  });
+}
+
 function closePicks() {
   $$('.pick.open').forEach((wrap) => {
     wrap.classList.remove('open');
@@ -16061,6 +16091,33 @@ const ACTIONS = {
     }
   },
   // The picker is drawn by us, so opening and closing it is ours to handle too.
+  'act-menu-open': (el) => {
+    const wrap = el.closest('.act-menu');
+    if (!wrap) return;
+    const wasOpen = wrap.classList.contains('open');
+    closeActMenus();
+    closePicks();
+    if (wasOpen) return;
+    wrap.classList.add('open');
+    const list = wrap.querySelector('.act-list');
+    if (list) list.hidden = false;
+    el.setAttribute('aria-expanded', 'true');
+  },
+  // Production completion cannot be ticked before the shop has started, so the
+  // row offers the start itself instead of a refusal later.
+  'stage-start-first': async (el) => {
+    el.disabled = true;
+    closeActMenus();
+    try {
+      const res = await apiWithDelta(`/api/orders/${encodeURIComponent(el.dataset.ps)}/stages/ps`, 'POST', { date: S.d.today });
+      apply(res); render();
+      if (S.open) openDrawer(S.open, true);
+      toast('Production started', 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+      el.disabled = false;
+    }
+  },
   'pick-open': (el) => {
     const wrap = el.closest('.pick');
     if (!wrap) return;
@@ -17307,6 +17364,7 @@ document.addEventListener('focusin', (ev) => {
 
 document.addEventListener('click', (ev) => {
   if (!ev.target.closest('.pick')) closePicks();
+  if (!ev.target.closest('.act-menu')) closeActMenus();
   if (ev.target.closest('.popover') || ev.target.closest('[data-act="notif"]') || ev.target.closest('[data-act="account"]')) return;
   closePanels();
 });
