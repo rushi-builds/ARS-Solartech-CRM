@@ -329,11 +329,10 @@ export function buildDigest(
   const deptRows: DigestDeptRow[] = [];
 
   for (const o of live) {
-    // The step the order is sitting on right now. `ps` is a start marker, never
-    // a pending step, so it is skipped exactly like the planner skips it.
-    const pending = STAGE_META.find((m) => m.key !== 'ps' && !(o.a as any)[m.key]);
+    // The step the order is sitting on right now.
+    const pending = STAGE_META.find((m) => !(o.a as any)[m.key]);
     if (!pending) continue;
-    const stepLabel = pending.key === 'sal' ? 'Order handed over' : pending.label;
+    const stepLabel = pending.actual;
     const asg = (o.asg || {})[pending.key] || {};
     const days = (o.live.countdown || {})[pending.key] ?? null;
     const due = pending.key === 'sal' ? o.conf_date : (o.live.plan as any)?.[pending.key] || null;
@@ -417,8 +416,8 @@ export function buildDigest(
   const allHtml = live
     .slice(0, 30)
     .map((o) => {
-      const pend = STAGE_META.find((m) => m.key !== 'ps' && !(o.a as any)[m.key]);
-      const step = pend ? (pend.key === 'sal' ? 'Order handed over' : pend.label) : 'Dispatch done';
+      const pend = STAGE_META.find((m) => !(o.a as any)[m.key]);
+      const step = pend ? pend.actual : 'Dispatched';
       return row([
         `<b>${esc(o.customer || o.id)}</b><br><span style="font-size:11px;color:#6b7280">${esc(o.id)}</span>`,
         esc(step),
@@ -586,7 +585,7 @@ export function buildUrgentMail(
     </td></tr>
     ${mailButton(orderLink(origin || '', orderId) || screenLink(origin || '', '/dashboard', 'Open the dashboard'))}
     <tr><td style="padding:13px 22px;border-top:1px solid #eef0f3;background:#fafbfc;border-radius:0 0 10px 10px">
-      <span style="font-size:12px;color:#6b7280">${name}, open the CRM to act on this.${kind === 'overdue' ? ' You will not get another mail about it this week.' : ''}
+      <span style="font-size:12px;color:#6b7280">${name}, open the CRM to act on this.${kind === 'overdue' ? ' A reminder follows if it stays open.' : ''}
         <br><b>This is an automatically generated email - please do not reply to it.</b></span>
     </td></tr>
   </table>
@@ -596,7 +595,7 @@ export function buildUrgentMail(
     name: user.name || user.email,
     subject,
     html,
-    text: `${title}\n\n${body}\n\n${orderId ? orderId + '\n' : ''}${(orderLink(origin || '', orderId) || screenLink(origin || '', '/dashboard', 'Open the dashboard'))?.text || ''}\n\nOpen the CRM to act on this.${kind === 'overdue' ? ' You will not get another mail about it this week.' : ''}\n\nThis is an automatically generated email - please do not reply to it.`,
+    text: `${title}\n\n${body}\n\n${orderId ? orderId + '\n' : ''}${(orderLink(origin || '', orderId) || screenLink(origin || '', '/dashboard', 'Open the dashboard'))?.text || ''}\n\nOpen the CRM to act on this.${kind === 'overdue' ? ' A reminder follows if it stays open.' : ''}\n\nThis is an automatically generated email - please do not reply to it.`,
     // An alert exists because there is something to act on, by definition.
     hasWork: true,
     summary: { mine: 1, late: 0, dueToday: 0, deptRows: 0, orders: 0 },

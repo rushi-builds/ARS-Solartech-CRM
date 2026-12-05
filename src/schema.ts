@@ -105,6 +105,24 @@ export const ALTERS: string[] = [
   `ALTER TABLE order_stages ADD COLUMN assigned_name TEXT`,
   `ALTER TABLE order_stages ADD COLUMN done_sub TEXT`,
   `ALTER TABLE order_stages ADD COLUMN done_name TEXT`,
+  // The design approval loop. `approval_state` is null for every stage except
+  // Design approval, where it is 'pending', 'changes' or 'approved'. The note,
+  // author and moment are kept with it so the designer sees exactly what the TL
+  // asked for, and the order's history keeps the ask after it is fixed.
+  `ALTER TABLE order_stages ADD COLUMN approval_state TEXT`,
+  `ALTER TABLE order_stages ADD COLUMN changes_note TEXT`,
+  `ALTER TABLE order_stages ADD COLUMN changes_by TEXT`,
+  `ALTER TABLE order_stages ADD COLUMN changes_at TEXT`,
+  // More than one person can accept a stage, so the single assigned_sub/name
+  // pair on order_stages is no longer the whole answer. This table is the real
+  // list; the two old columns keep the first name so older code and exports
+  // still read something sensible.
+  `CREATE TABLE IF NOT EXISTS order_stage_assignees (
+    order_id TEXT NOT NULL, stage TEXT NOT NULL, sub TEXT NOT NULL,
+    name TEXT, created_at TEXT NOT NULL,
+    PRIMARY KEY (order_id, stage, sub)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_stage_assignees_order ON order_stage_assignees(order_id)`,
   `ALTER TABLE orders ADD COLUMN approval TEXT NOT NULL DEFAULT 'pending'`,
   `ALTER TABLE orders ADD COLUMN approved_by TEXT`,
   `ALTER TABLE orders ADD COLUMN approved_at TEXT`,
@@ -524,6 +542,7 @@ const ALTERS_COLUMN = ALTERS.filter((sql) => !ALTERS_CREATE.includes(sql));
 const REVISION_TABLES = [
   'settings', 'orders', 'order_stages', 'dispatches', 'users', 'dept_people',
   'access_requests', 'notifications', 'events', 'alerts', 'order_notes', 'order_tags',
+  'order_stage_assignees',
   // These reach the snapshot or a screen, so a change must wake the tabs:
   'customers', 'attachments', 'saved_views', 'notification_reads',
   // A send is shown on the invoice it belongs to, so it must wake the poll.
@@ -549,7 +568,9 @@ const REVISION_TABLES = [
 // table is never read; the version stays at 21 so a workspace already repaired
 // here keeps the same fast path, and one left holding the old table simply never
 // looks at it.
-export const SCHEMA_VERSION = 21;
+// 22: the stage workflow - multiple assignees, the design approval loop and its
+// change note, plus the per-stage reminders built on them.
+export const SCHEMA_VERSION = 22;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

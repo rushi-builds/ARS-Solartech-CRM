@@ -214,7 +214,10 @@ try {
   bad('the smoke itself ran', String(e && e.message).slice(0, 200));
 } finally {
   stopTree(server);
-  rmSync(PERSIST, { recursive: true, force: true });
+  // Wrangler on Windows can still hold the persist folder for a moment after
+  // the process is killed. The verdict is already decided; a locked temp folder
+  // must not turn a green run red.
+  try { rmSync(PERSIST, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 }); } catch { /* left for the OS */ }
 }
 
 console.log(failed ? `\n${failed} failed` : '\nall ok');

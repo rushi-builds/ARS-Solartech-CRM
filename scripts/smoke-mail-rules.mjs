@@ -275,16 +275,16 @@ try {
   void retry;
   check(retry.json?.urgentMail === 2, `a failed urgent mail is retried on the next sweep (sent ${retry.json?.urgentMail})`);
 
-  /* ── 6. the reminder window: silent for 7 days, then one more ───── */
+  /* ── 6. the reminder window: one per stage window, not every sweep ── */
   const yesterday = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
   await dbCmd(`UPDATE mail_log SET day = '${yesterday(3)}' WHERE kind LIKE 'urgent:%'`);
   delivered = [];
-  await api('/api/alerts/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
-  check(delivered.filter((m) => /^Overdue/.test(m.subject)).length === 0, 'no reminder 3 days after the last one');
+  const nextWindow = await api('/api/alerts/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+  check(nextWindow.json?.urgentMail === 2, `a reminder goes out once the previous one is in the past (sent ${nextWindow.json?.urgentMail})`);
 
-  await dbCmd(`UPDATE mail_log SET day = '${yesterday(8)}' WHERE kind LIKE 'urgent:%'`);
-  const weekly = await api('/api/alerts/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
-  check(weekly.json?.urgentMail === 2, `a reminder goes out after a week (sent ${weekly.json?.urgentMail})`);
+  delivered = [];
+  await api('/api/alerts/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+  check(delivered.filter((m) => /^Overdue/.test(m.subject)).length === 0, 'and not again inside the same reminder window');
 
   /* ── 7. the preview never sends, and scopes correctly ──────────── */
   delivered = [];

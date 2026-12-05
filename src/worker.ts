@@ -127,6 +127,12 @@ import {
   setOrderTags,
   listAllTags,
   listStagesForOrders,
+  listStageAssignees,
+  listStageAssigneesForOrders,
+  listStageAssigneesForOrder,
+  addStageAssignee,
+  setStageAssignees,
+  setStageApproval,
   listDispatchesForOrders,
   listDispatchesByIds,
   listTagsForOrders,
@@ -1166,7 +1172,7 @@ export type Escalation = {
 /** Stages that stayed overdue past the escalation window, worst first. */
 function escalations(orders: EnrichedOrder[], settings: Settings, today: string): Escalation[] {
   const limit = Math.max(1, settings.notify?.escalate || 2);
-  const keys: StageKey[] = ['sal', 'des', 'apr', 'mat', 'pf', 'qc', 'dsp'];
+  const keys: StageKey[] = ['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp'];
   const out: Escalation[] = [];
   for (const o of orders) {
     if (o.status !== 'open' || o.live.rag === 'CLOSED') continue;
@@ -1430,20 +1436,21 @@ async function snapshot(c: any) {
   // department or role, and the middleware copy is from before that write.
   const user: User = (await getUser(env.DB, c.get('user').sub)) || c.get('user');
   const db = env.DB;
-  const [settings, orders, stages, dispatches, stakeholders, users] = await Promise.all([
+  const [settings, orders, stages, dispatches, stakeholders, users, assignees] = await Promise.all([
     getSettings(db),
     listOrderRows(db),
     listStageRows(db),
     listDispatchRows(db),
     listStakeholders(db),
     listUsers(db),
+    listStageAssignees(db),
   ]);
   const roster = await deptRoster(db);
   const heads = headsFrom(roster);
   const tags = await listOrderTags(db);
   const qc = await qcSummary(db);
   const today = todayISO();
-  const enriched = enrich(orders, stages, dispatches, settings, heads, today);
+  const enriched = enrich(orders, stages, dispatches, settings, heads, today, assignees);
   const dash = dashboard(enriched, 16, settings);
   const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept);
   // Admins see every request; everyone else only sees their own.
@@ -1571,10 +1578,46 @@ app.post('/api/orders', async (c) => {
   const exists = await c.env.DB.prepare('SELECT 1 AS x FROM orders WHERE id = ?').bind(id).first();
   if (exists) return c.json({ error: 'duplicate_id', message: `Order ${id} already exists` }, 409);
 
-  await saveOrder(c.env.DB, id, { ...body, status: str(body.status) || 'open' }, c.get('user').sub, true);
   const u: User = c.get('user');
+  // "Design already done" at order entry: the drawing and BOM exist before the
+  // order reaches the system. The designers are named here, so Design & BOM is
+  // born finished and Design approval is what actually waits.
+  const designDone = body.design_done === true || body.design_done === 1 || body.design_done === 'true';
+  const designerSubs = Array.isArray(body.designers)
+    ? [...new Set(body.designers.map((s: any) => String(s || '').trim()).filter(Boolean))].slice(0, 20)
+    : [];
+  const designers: { sub: string; name: string | null }[] = [];
+  if (designDone) {
+    for (const sub of designerSubs) {
+      const p = await getUser(c.env.DB, sub);
+      if (!p || !p.active) return c.json({ error: 'bad_designer', message: 'Pick active designers from the list' }, 400);
+      designers.push({ sub: p.sub, name: p.name || p.email });
+    }
+    if (!designers.length) {
+      return c.json({ error: 'designers_required', message: 'Pick at least one designer for a finished design.' }, 400);
+    }
+  }
+
+  await saveOrder(c.env.DB, id, { ...body, status: str(body.status) || 'open' }, u.sub, true);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'create',
     `${u.name || u.email || 'user'} created order ${id} for ${str(body.customer) || 'customer'}`);
+  if (designDone) {
+    const done = todayISO();
+    await setStage(c.env.DB, id, 'des', done, null, u.sub, designers[0].name);
+    await setStageAssignees(c.env.DB, id, 'des', designers, u.sub);
+    await setStageApproval(c.env.DB, id, 'apr', 'pending', null, null);
+    await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'stage_done',
+      `Design & BOM - ${done} (already done: ${designers.map((p) => p.name).join(', ')})`);
+    // The Design TL hears about it now, not on the next cron tick.
+    const settings = await getSettings(c.env.DB);
+    const people = await listUsers(c.env.DB);
+    for (const p of people) {
+      if (!p.active || p.sub === u.sub) continue;
+      if (can(p, 'apr', settings.access, settings.accessPeople, settings.accessDept)) {
+        await notifyUser(c, p, 'Design ready for approval', `${id} - ${str(body.customer) || 'customer'} · design already done, approval is waiting.`, id).catch(() => {});
+      }
+    }
+  }
   return c.json({ ok: true, id, ...await receipt(c) });
 });
 
@@ -1614,6 +1657,49 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
 
   const body = await jsonBody(c);
   const d = body.date === null || body.date === '' ? null : date(body.date) || todayISO();
+  const u: User = c.get('user');
+  const full = u.role === 'owner' || u.role === 'admin' || u.role === 'manager' || isDeptSuperAdmin(u);
+
+  const rowsRes = await c.env.DB
+    .prepare('SELECT stage, actual_date FROM order_stages WHERE order_id = ?')
+    .bind(id)
+    .all<{ stage: string; actual_date: string | null }>();
+  const done = new Set((rowsRes.results || []).filter((r) => r.actual_date).map((r) => r.stage));
+  const onStage = (await listStageAssigneesForOrder(c.env.DB, id)).filter((p) => p.stage === stage);
+  const mine = onStage.some((p) => p.sub === u.sub);
+
+  if (d) {
+    // Production completion follows an explicit start. A legacy order that only
+    // has a completion date is fine; a new one without a start is not.
+    if (stage === 'pf' && !done.has('ps')) {
+      if (!full) {
+        return c.json({ error: 'production_not_started', message: 'Mark Production start first, then completion.' }, 400);
+      }
+      await setStage(c.env.DB, id, 'ps', d, null, u.sub, u.name);
+      done.add('ps');
+    }
+    if (onStage.length && !mine && !full) {
+      return c.json({ error: 'not_assigned', message: `${onStage[0].name || 'Someone else'} is handling this stage` }, 403);
+    }
+  } else {
+    // Undo rules. Sales is auto and has no undo; Design may withdraw until the
+    // TL approves; everything else is an admin correction with a reason.
+    if (stage === 'sal') {
+      return c.json({ error: 'sales_no_undo', message: 'The Sales handover is automatic and cannot be undone.' }, 400);
+    }
+    const approved = stage === 'des' && done.has('apr');
+    const canWithdraw = stage === 'des' && !approved && (!onStage.length || mine);
+    if (!full && !canWithdraw) {
+      return c.json({ error: 'undo_admin_only', message: 'Only an admin can reopen a finished stage after approval.' }, 403);
+    }
+    const reason = str(body.reason, 240);
+    // A designer may withdraw their own unapproved work without a note. Every
+    // other reopen - and a design that was already approved - is an admin
+    // correction and says why, in Activity.
+    if (full && !(stage === 'des' && !approved) && !reason) {
+      return c.json({ error: 'reason_required', message: 'Write a short reason for reopening this stage.' }, 400);
+    }
+  }
 
   const settings = await getSettings(c.env.DB);
   const stageRows = await c.env.DB.prepare('SELECT stage, actual_date FROM order_stages WHERE order_id = ?').bind(id).all<any>();
@@ -1621,31 +1707,99 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
   for (const r of stageRows.results || []) if (r.actual_date) actuals[r.stage] = r.actual_date;
   const enriched = enrich([order], [{ order_id: id, stage, actual_date: d } as any], [], settings, {})[0];
   const plan: any = enriched.live.plan;
-  const planned = plan ? plan[stage] : null;
-
-  const u: User = c.get('user');
-  const full = u.role === 'owner' || u.role === 'admin' || u.role === 'manager';
-  const assigned = await c.env.DB
-    .prepare('SELECT assigned_sub, assigned_name FROM order_stages WHERE order_id = ? AND stage = ?')
-    .bind(id, stage)
-    .first<{ assigned_sub: string | null; assigned_name: string | null }>();
-  if (d && assigned?.assigned_sub && assigned.assigned_sub !== u.sub && !full) {
-    return c.json({ error: 'not_assigned', message: `${assigned.assigned_name || 'Someone else'} is handling this stage` }, 403);
-  }
+  const planned = plan && stage !== 'sal' ? plan[stage] : null;
 
   await setStage(c.env.DB, id, stage, d, planned ?? null, u.sub, u.name);
+
+  if (d) {
+    if (stage === 'des') {
+      // A submission hands the design to the TL, and clears any old change ask.
+      await setStageApproval(c.env.DB, id, 'apr', 'pending', null, null);
+      // The handoff alert below reaches Design as a team. This mail reaches the
+      // one desk that must act: the people who can approve the drawing.
+      const everyone = await listUsers(c.env.DB);
+      const today = todayISO();
+      for (const p of everyone) {
+        if (!p.active || p.sub === u.sub || !p.email) continue;
+        if (!can(p, 'apr', settings.access, settings.accessPeople, settings.accessDept)) continue;
+        const payload = buildEventMail(p, settings, {
+          kind: 'turn',
+          label: 'Approval',
+          subject: `Design ready for approval: ${order.customer || id}`,
+          title: 'Design & BOM is ready for you',
+          items: [{
+            head: `${order.customer || id}${order.project ? ' - ' + order.project : ''}`,
+            sub: `${id} · submitted by ${u.name || u.email || 'a designer'}`,
+          }],
+          note: 'Approve it, or send it back with the points that need changing.',
+          orderId: id,
+          origin: mailOrigin(c.env),
+        });
+        if (!payload) continue;
+        await sendEventMail(c.env, settings, p, payload, `evt:approval:${p.sub}:${today}:${id}`, 'turn', today).catch(() => {});
+      }
+    }
+    if (stage === 'apr') {
+      await setStageApproval(c.env.DB, id, 'apr', 'approved', null, u.sub);
+      // The designers who did the work hear the verdict, in the bell and by mail.
+      const designers = (await listStageAssigneesForOrder(c.env.DB, id)).filter((p) => p.stage === 'des');
+      const everyone = await listUsers(c.env.DB);
+      const today = todayISO();
+      for (const p of everyone) {
+        if (!p.active || p.sub === u.sub) continue;
+        if (!designers.some((d) => d.sub === p.sub)) continue;
+        await raiseAlert(c.env.DB, {
+          sub: p.sub, orderId: id, kind: 'approved', stage: 'des',
+          title: 'Design approved',
+          body: `${order.customer || id} · ${id} - the design is approved. Material can move.`,
+        }).catch(() => {});
+        if (!p.email) continue;
+        const payload = buildEventMail(p, settings, {
+          kind: 'turn',
+          label: 'Approved',
+          subject: `Design approved: ${order.customer || id}`,
+          title: 'Your design is approved',
+          items: [{ head: `${order.customer || id}${order.project ? ' - ' + order.project : ''}`, sub: `${id} · approved by ${u.name || u.email || 'the Design TL'}` }],
+          note: 'Material procurement can start now.',
+          orderId: id,
+          origin: mailOrigin(c.env),
+        });
+        if (!payload) continue;
+        await sendEventMail(c.env, settings, p, payload, `evt:approved:${p.sub}:${today}:${id}`, 'turn', today).catch(() => {});
+      }
+    }
+    if (stage === 'ps') {
+      // Production completion belongs to the people who started the job.
+      const started = onStage.map((p) => ({ sub: p.sub, name: p.name }));
+      if (started.length) await setStageAssignees(c.env.DB, id, 'pf', started, u.sub);
+    }
+    if (stage === 'pf' && !done.has('ps')) {
+      await setStage(c.env.DB, id, 'ps', d, plan?.ps ?? null, u.sub, u.name);
+    }
+  } else {
+    if (stage === 'des') {
+      await setStage(c.env.DB, id, 'apr', null, null, u.sub, null);
+      await setStageApproval(c.env.DB, id, 'apr', null, null, null);
+    }
+    if (stage === 'apr') await setStageApproval(c.env.DB, id, 'apr', null, null, null);
+    if (stage === 'ps' && done.has('pf')) await setStage(c.env.DB, id, 'pf', null, null, u.sub, null);
+  }
+
   const label = STAGE_META.find((m) => m.key === stage)?.actual || stage;
+  const reason = str(body.reason, 240);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, d ? 'stage_done' : 'stage_reopen',
-    d ? `${label} - ${d}` : `${label} cleared`);
+    d ? `${label} - ${d}` : `${label} cleared${reason ? `: ${reason}` : ''}`);
   // Ticking a step hands the order on; the next department hears about it here
   // rather than when it is already late.
-  if (d) await handoffAlert(c.env.DB, id, u).catch(() => {});
+  if (d) await handoffAlert(c.env.DB, id, u, c.env).catch(() => {});
 
   return c.json({ ok: true, ...await receipt(c) });
 });
 
-// Pick the person inside the department who works this stage.
-app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
+// Accept / claim a stage. More than one person may take a stage; the names
+// stack under Assigned to. This is how Design, Purchase, Production, QC and
+// Dispatch all begin - not a Design-only gesture.
+app.post('/api/orders/:id/stages/:stage/claim', async (c) => {
   const stage = c.req.param('stage') as StageKey;
   if (!(STAGES as readonly string[]).includes(stage)) return c.json({ error: 'bad_stage' }, 400);
   const denied = guard(c, stage as Action);
@@ -1653,28 +1807,92 @@ app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
   const id = c.req.param('id');
   const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
   if (!order) return c.json({ error: 'not_found' }, 404);
+  const u: User = c.get('user');
+  await addStageAssignee(c.env.DB, id, stage, u.sub, u.name || u.email || '');
+  const label = STAGE_META.find((m) => m.key === stage)?.actual || stage;
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'stage_claim', `${label}: ${u.name || u.email} accepted`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+// Design TL asks for changes. The note is the whole message: it is mailed and
+// shown on the Design & BOM row, and the design stage reopens with it.
+app.post('/api/orders/:id/stages/apr/changes', async (c) => {
+  const denied = guard(c, 'apr');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+  const body = await jsonBody(c);
+  const note = str(body.note, 1200);
+  if (!note || note.length < 3) {
+    return c.json({ error: 'note_required', message: 'Write what needs to change.' }, 400);
+  }
+  const u: User = c.get('user');
+  const designers = (await listStageAssigneesForOrder(c.env.DB, id)).filter((p) => p.stage === 'des');
+  await setStage(c.env.DB, id, 'des', null, null, u.sub, null);
+  await setStageApproval(c.env.DB, id, 'apr', 'changes', note, u.sub);
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'changes_requested',
+    `Design changes requested: ${note.slice(0, 160)}`);
+  // The designers who submitted it hear first; if nobody accepted the stage,
+  // every designer in the department is told.
+  const users = await listUsers(c.env.DB);
+  const targets = designers.length
+    ? users.filter((p) => designers.some((d) => d.sub === p.sub))
+    : users.filter((p) => p.active && sameDept('Design', departmentOf(p)));
+  for (const t of targets) {
+    if (t.sub === u.sub) continue;
+    await notifyUser(c, t, 'Design changes requested', `${id} - ${note.slice(0, 240)}`, id).catch(() => {});
+  }
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+// Pick the people inside the department who work this stage.
+app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
+  const stage = c.req.param('stage') as StageKey;
+  if (!(STAGES as readonly string[]).includes(stage)) return c.json({ error: 'bad_stage' }, 400);
+  const caps = c.get('caps') as Record<string, boolean>;
+  if (stage === 'des') {
+    if (!caps.des && !caps.das) return c.json({ error: 'forbidden', message: 'You do not have the Design reassign permission.' }, 403);
+  } else {
+    const denied = guard(c, stage as Action);
+    if (denied) return denied;
+  }
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+  if (!order) return c.json({ error: 'not_found' }, 404);
 
   const me: User = c.get('user');
   const body = await jsonBody(c);
-  const sub = str(body.sub, 60);
-  const full = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
-  let name: string | null = null;
-  let target: User | null = null;
-  if (sub) {
-    target = await getUser(c.env.DB, sub);
+  const full = me.role === 'owner' || me.role === 'admin' || me.role === 'manager' || isDeptSuperAdmin(me);
+  const wanted = Array.isArray(body.subs)
+    ? body.subs.map((s: any) => String(s || '').trim()).filter(Boolean)
+    : body.sub === undefined ? [] : [str(body.sub, 60)].filter(Boolean);
+  // Design reassign is its own permission: a TL can move the names without also
+  // being the one who approves the drawing.
+  const assignSettings = await getSettings(c.env.DB);
+  const mayReassign = stage !== 'des' || full
+    || can(me, 'das', assignSettings.access, assignSettings.accessPeople, assignSettings.accessDept);
+  if (!mayReassign) {
+    return c.json({ error: 'design_reassign_denied', message: 'You do not have the Design reassign permission.' }, 403);
+  }
+
+  const chosen: { sub: string; name: string | null }[] = [];
+  for (const sub of [...new Set(wanted)].slice(0, 20)) {
+    const target = await getUser(c.env.DB, sub);
     if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
     if (!full && !sameDept(target.dept, me.dept)) {
       return c.json({ error: 'wrong_dept', message: 'You can only assign people from your own department' }, 400);
     }
-    name = target.name || target.email;
+    chosen.push({ sub: target.sub, name: target.name || target.email });
   }
 
-  await assignStage(c.env.DB, id, stage, sub, name);
-  const label = STAGE_META.find((m) => m.key === stage)?.label || stage;
+  await setStageAssignees(c.env.DB, id, stage, chosen, me.sub);
+  const label = STAGE_META.find((m) => m.key === stage)?.actual || stage;
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'assign',
-    `${label}: ${name || 'unassigned'}`);
-  if (target) {
-    await notifyUser(c, target, `Task assigned: ${label}`, `${id} · ${label} is now on you. Open the CRM for the planned date.`, id);
+    `${label}: ${chosen.map((p) => p.name).join(', ') || 'unassigned'}`);
+  for (const p of chosen) {
+    const target = await getUser(c.env.DB, p.sub);
+    if (target) await notifyUser(c, target, `Task assigned: ${label}`, `${id} · ${label} is now on you. Open the CRM for the planned date.`, id).catch(() => {});
   }
   return c.json({ ok: true, ...await receipt(c) });
 });
@@ -2014,6 +2232,20 @@ function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(canon(a)) === JSON.stringify(canon(b));
 }
 
+function sanitizeStageSla(raw: any): Settings['stageSla'] {
+  const out = { ...DEFAULT_SETTINGS.stageSla };
+  for (const k of STAGES) {
+    const row = raw && raw[k];
+    const days = Number(row?.days);
+    const mailEvery = Number(row?.mailEvery);
+    out[k] = {
+      days: Number.isFinite(days) ? Math.min(60, Math.max(0, Math.round(days))) : DEFAULT_SETTINGS.stageSla[k].days,
+      mailEvery: Number.isFinite(mailEvery) ? Math.min(48, Math.max(1, Math.round(mailEvery))) : DEFAULT_SETTINGS.stageSla[k].mailEvery,
+    };
+  }
+  return out;
+}
+
 function sanitizeSettings(raw: any): Settings {
   const d = raw?.dur || {};
   const off = Array.isArray(raw?.off) ? raw.off.map(Number).filter((n: number) => Number.isInteger(n) && n >= 0 && n <= 6) : DEFAULT_SETTINGS.off;
@@ -2054,6 +2286,7 @@ function sanitizeSettings(raw: any): Settings {
     // at every check, so an old spelling in a stored row keeps working.
     accessDept: sanitizeDeptAccess(raw?.accessDept, allowed),
     accessCustom: customKeys,
+    stageSla: sanitizeStageSla(raw?.stageSla),
     notify: {
       email: !!raw?.notify?.email,
       whatsapp: !!raw?.notify?.whatsapp,
@@ -2358,6 +2591,9 @@ app.put('/api/settings', async (c) => {
   // The firm's own details are edited on one card only; every other save posts
   // the rest of Settings without them and must not blank the invoice header.
   if (!body || body.company === undefined) s.company = before.company;
+  // Stage SLAs are edited on the Planning card only. A mail or access save that
+  // does not carry them must not put every stage back to the default day.
+  if (!body || body.stageSla === undefined) s.stageSla = before.stageSla || DEFAULT_SETTINGS.stageSla;
   // Who may edit the matrix, and the rule the Settings screen draws from.
   //
   // The owner always may. So may the Super Admin department - the old rule, kept
@@ -3217,6 +3453,24 @@ app.post('/api/import', async (c) => {
         u.sub,
         true,
       );
+      // An import row can say the design was already finished, naming the
+      // designers in a `designers` column (sub, email or comma-separated list).
+      const doneFlag = r.design_done === true || r.design_done === 1 || r.design_done === 'true' || r.design_done === 'yes';
+      if (doneFlag) {
+        const raw = Array.isArray(r.designers) ? r.designers : String(r.designers || '').split(/[,;]/);
+        const picked: { sub: string; name: string | null }[] = [];
+        for (const token of raw.map((t: any) => String(t || '').trim()).filter(Boolean).slice(0, 20)) {
+          const bySub = await getUser(c.env.DB, token);
+          const person = bySub || (await findUserByEmail(c.env.DB, token));
+          if (person && person.active) picked.push({ sub: person.sub, name: person.name || person.email });
+        }
+        if (picked.length) {
+          const today = todayISO();
+          await setStage(c.env.DB, id, 'des', today, null, u.sub, picked[0].name);
+          await setStageAssignees(c.env.DB, id, 'des', picked, u.sub);
+          await setStageApproval(c.env.DB, id, 'apr', 'pending', null, null);
+        }
+      }
       created++;
     } catch {
       skipped.push(`${customer} (save failed)`);
@@ -3296,40 +3550,6 @@ app.post('/api/import-files', async (c) => {
  */
 async function briefedToday(db: D1Database, sub: string, day: string): Promise<boolean> {
   return mailAlreadySent(db, sub, day, 'digest');
-}
-
-/** Days between reminders, so a 20-day-late stage is not mailed every morning. */
-const URGENT_REMIND_DAYS = 7;
-
-/**
- * Has this exact fact already been mailed recently, rather than merely today?
- *
- * mail_log is keyed by day, which is right for the digest. An overdue stage is
- * one fact across many days, so this looks back over the reminder window and
- * only counts rows that actually left the building - a failed send must always
- * be retryable on the next hourly run.
- */
-async function urgentAlreadySent(
-  db: D1Database,
-  sub: string,
-  stageKey: string,
-  orderId: string,
-  kind: string,
-  today: string,
-): Promise<boolean> {
-  const since = iso(new Date(new Date(today + 'T00:00:00Z').getTime() - (URGENT_REMIND_DAYS - 1) * 86400000));
-  // A "due today" nudge is a different fact from the later overdue mail, so the
-  // kind is part of the prefix and the two never mask each other.
-  const prefix = `urgent:${stageKey}:${orderId}:${kind}`;
-  const row = await db
-    .prepare(
-      `SELECT status FROM mail_log
-        WHERE sub = ? AND day >= ? AND day <= ? AND kind = ? AND status != 'failed'
-        LIMIT 1`,
-    )
-    .bind(sub, since, today, prefix)
-    .first<{ status: string }>();
-  return !!row;
 }
 
 /**
@@ -3973,11 +4193,16 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
       ? `${label} is ${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'} overdue (was due ${o.live.stageDue || '-'}). ${o.id} · ${o.live.dept}`
       : `${label} is due today. ${o.id} · ${o.live.dept}${o.asg?.[stageKey]?.name ? ' · ' + o.asg[stageKey]!.name : ''}`;
 
-    // Who hears about it: the person it is assigned to, else the department's
-    // super admin, else the owners/managers. Never nobody.
+    // Who hears about it: the person it is assigned to; once the stage's own SLA
+    // has passed, the department head as well; and never nobody.
     const targets: User[] = [];
+    const slaDays = Number(settings.stageSla?.[stageKey]?.days ?? 1);
     if (assigned) targets.push(assigned);
-    else {
+    if (late && Math.abs(days) >= slaDays) {
+      const admins = deptAdmins.get(foldDept(String(o.live.dept))) || [];
+      for (const a of admins) if (!targets.some((t) => t.sub === a.sub)) targets.push(a);
+    }
+    if (!targets.length) {
       const admins = deptAdmins.get(foldDept(String(o.live.dept))) || [];
       if (admins.length) targets.push(...admins);
       else targets.push(...active.filter((u) => ['owner', 'admin', 'manager'].includes(u.role)));
@@ -3996,28 +4221,26 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
       // had failed to send could never be retried until tomorrow.
       if (created) raised.push({ sub: t.sub, kind, order: o.id, title, body, channel: [] });
 
-      // Email is the scarce thing. An overdue stage is not news every morning:
-      // it is one mail when it slips and then at most one reminder a week,
-      // which is what urgentAlreadySent enforces. Nothing here fires twice for
-      // the same fact, and a failed send is always retried.
+      // Email is the scarce thing. It never repeats inside the stage's own
+      // reminder window (Settings → Planning, default four hours), and a failed
+      // send is always retried because the claim is released by the log row.
       if (settings.notify.email && settings.notify.urgent && t.email) {
         const mail = buildUrgentMail(t, title, body, o.id, settings, kind, days, mailOrigin(env));
         if (!mail) continue;
-        const urgentKind = `urgent:${stageKey}:${o.id}:${kind}`;
+        const everyHours = Math.max(1, Number(settings.stageSla?.[stageKey]?.mailEvery ?? 4));
+        const slot = Math.floor(Date.now() / (everyHours * 3600000));
+        const urgentKind = `urgent:${stageKey}:${o.id}:${kind}:s${slot}`;
         // Wait for the briefing. It lists the same late step, so posting both
         // means two mails about one fact before the day has started.
         if (kind === 'overdue' && !opts.dryRun && !(await briefedToday(db, t.sub, today))) continue;
         if (!opts.dryRun) {
-          // One claim per person per fact per reminder window. Asking the window
-          // first and claiming after would let two overlapping cron runs both
-          // answer "no mail yet" and both post.
-          const recently = await urgentAlreadySent(db, t.sub, stageKey, o.id, kind, today);
-          if (recently) continue;
+          // The claim is the lock: overlapping cron runs in one window must not
+          // both decide "no mail yet" and both post.
           const claimed = await claimMail(db, { sub: t.sub, day: today, kind: urgentKind, to: mail.to });
           if (!claimed) continue;
           const r = await sendMail(env, settings, mail, `urgent:${t.sub}:${today}:${stageKey}:${o.id}:${kind}`, undefined, { sub: t.sub, kind: 'alert', day: today });
           await logMail(db, {
-            sub: t.sub, day: today, kind: `urgent:${stageKey}:${o.id}:${kind}`,
+            sub: t.sub, day: today, kind: urgentKind,
             to: mail.to, subject: mail.subject, status: r.status, error: r.error,
           });
           if (r.status === 'sent') urgentSent++;
@@ -4769,6 +4992,7 @@ async function expandDelta(c: any, changes: Record<string, any>) {
       await listStagesForOrders(db, ids),
       await listDispatchesForOrders(db, ids),
       settings, heads, today,
+      await listStageAssigneesForOrders(db, ids),
     );
     const tags = await listTagsForOrders(db, ids);
     const qc = await qcSummary(env.DB);
@@ -5904,7 +6128,7 @@ const AWAITING_VERIFY = new Set(['uploaded', 'verified', 'details_pending', 'che
  * Deliberately quiet: one alert per person per order per step per day (the
  * alerts table's key), and nothing at all when every step is done.
  */
-async function handoffAlert(db: D1Database, orderId: string, by: User) {
+async function handoffAlert(db: D1Database, orderId: string, by: User, env?: Env) {
   const order = await db.prepare('SELECT * FROM orders WHERE id = ?').bind(orderId).first<any>();
   if (!order) return;
   const settings = await getSettings(db);
@@ -5912,16 +6136,24 @@ async function handoffAlert(db: D1Database, orderId: string, by: User) {
     .prepare('SELECT order_id, stage, actual_date, assigned_sub, assigned_name FROM order_stages WHERE order_id = ?')
     .bind(orderId)
     .all<any>();
-  const enriched = enrich([scrubOrderDates(order)], stageRows.results as any[], [], settings, {}, todayISO())[0];
+  const assignees = await listStageAssigneesForOrder(db, orderId);
+  const enriched = enrich([scrubOrderDates(order)], stageRows.results as any[], [], settings, {}, todayISO(), assignees)[0];
   if (!enriched || enriched.live.rag === 'CLOSED') return;
   const next = STAGE_META.find((m) => m.no === enriched.live.stageNo && !(enriched.a || {})[m.key]);
   if (!next) return;
-  const here = (stageRows.results || []).find((r) => r.stage === next.key);
+  const here = assignees.filter((a) => a.stage === next.key);
   const people = await listUsers(db);
-  const targets = here?.assigned_sub
-    ? people.filter((p) => p.sub === here.assigned_sub)
+  const targets = here.length
+    ? people.filter((p) => here.some((a) => a.sub === p.sub))
     : people.filter((p) => p.active && sameDept(next.dept, departmentOf(p)));
   const who = by.name || by.email || 'a team member';
+  const today = todayISO();
+  const origin = env ? mailOrigin(env) : '';
+  // With a named assignee the turn sweep owns the mail (it knows the days left
+  // and whether the step already has its own overdue alert). Without one, this
+  // is the only mail that will reach the department - so it carries the news.
+  const mailHere = !here.length;
+  let mailed = 0;
   for (const t of targets) {
     if (t.sub === by.sub) continue;
     await raiseAlert(db, {
@@ -5932,6 +6164,30 @@ async function handoffAlert(db: D1Database, orderId: string, by: User) {
       title: `${next.dept} is next: ${next.actual}`,
       body: `${order.customer || orderId} · ${orderId} - ${who} finished the step before, so this one is live now.`,
     });
+    // Mail is the scarce channel: one "your step has started" per person per
+    // order per stage, and only while the workspace still wants turn mail. The
+    // in-app alert above is always written, so nobody depends on the mail.
+    if (!env || !mailHere || mailed >= 3) continue;
+    if (!settings.notify.email || !settings.notify.turnMail) continue;
+    if (!t.active || !t.email || mailSilent(settings, t)) continue;
+    const payload = buildEventMail(t, settings, {
+      kind: 'turn',
+      label: 'Your turn',
+      subject: `${next.actual}: ${order.customer || orderId}`,
+      title: `${next.actual} is next`,
+      items: [{
+        head: `${order.customer || orderId}${order.project ? ' - ' + order.project : ''}`,
+        sub: `${orderId} · ${next.dept} · ${who} finished the step before`,
+      }],
+      note: 'Open the order to accept it and see the planned date.',
+      foot: 'The briefing will keep it in front of you.',
+      orderId,
+      origin,
+    });
+    if (!payload) continue;
+    const claim = `evt:handoff:${t.sub}:${today}:${orderId}:${next.key}`;
+    const status = await sendEventMail(env, settings, t, payload, claim, 'turn', today);
+    if (status === 'sent' || status === 'claimed' || status === 'ceiling') mailed++;
   }
 }
 
@@ -5994,6 +6250,7 @@ async function tickDrawingApproval(db: D1Database, row: Attachment, u: User): Pr
   const plan = planOrder(scrubOrderDates(order) as any, settings);
   const today = todayISO();
   await setStage(db, row.order_id, 'apr', today, plan ? plan.apr : null, u.sub, u.name || u.email || '');
+  await setStageApproval(db, row.order_id, 'apr', 'approved', null, u.sub);
   await logEvent(db, { sub: u.sub, name: u.name }, 'order', row.order_id, 'stage_done',
     `Drawing approval - ${today} · verified by ${u.name || u.email || 'a team member'}`);
   return 'apr';
@@ -6292,7 +6549,7 @@ app.post('/api/attachments/:id/review', async (c) => {
   }
   // Verifying a drawing is the approval; the stage follows it, once.
   const stage = verdict === 'approved' ? await tickDrawingApproval(c.env.DB, row, u) : null;
-  if (stage && row.order_id) await handoffAlert(c.env.DB, row.order_id, u).catch(() => {});
+  if (stage && row.order_id) await handoffAlert(c.env.DB, row.order_id, u, c.env).catch(() => {});
   const rows = await listAttachments(c.env.DB, row.order_id ? { orderId: row.order_id } : { customerId: row.customer_id || '' });
   return c.json({
     ok: true,

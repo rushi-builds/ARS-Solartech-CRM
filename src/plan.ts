@@ -5,7 +5,7 @@
 // Every permission a role can hold. The matrix in Settings edits these.
 export const ACCESS_ACTIONS = [
   'order', 'ovr', 'settings', 'users', 'delete', 'approve',
-  'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp',
+  'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp',
   // Sending a document out of the building: a mail to a customer, a share link,
   // a WhatsApp hand-off. It is deliberately its own tick rather than part of
   // `disp`: recording that a lorry left and telling the customer about it are
@@ -42,7 +42,7 @@ export const DEFAULT_ACCESS: AccessMap = {
   // `order` is listed even though the department also has to allow it: the tick
   // is what an admin unticks to take order entry away, and a default that leaves
   // it out would show the box empty while every Sales editor raised orders.
-  editor: ['order', 'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'],
+  editor: ['order', 'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'],
   viewer: [],
 };
 
@@ -56,7 +56,7 @@ export const DEFAULT_ACCESS: AccessMap = {
  * to gain the tick the role already had, or the upgrade itself would take order
  * entry away from every Sales editor - the opposite of a fix.
  */
-export const ACCESS_VERSION = 2;
+export const ACCESS_VERSION = 3;
 
 /** Bring a stored settings row up to the Access rules in this build. */
 export function withAccessVersion<S extends { access?: AccessMap; accessVersion?: number }>(s: S): S {
@@ -68,6 +68,8 @@ export function withAccessVersion<S extends { access?: AccessMap; accessVersion?
   // Only the built-in Editor role ever had this shortcut.
   if (access.editor) {
     if (!access.editor.includes('order')) access.editor = ['order', ...access.editor];
+    // v3 adds Design reassign to the same default the Design team already had.
+    if (!access.editor.includes('das')) access.editor = [...access.editor, 'das'];
   } else {
     access.editor = [...DEFAULT_ACCESS.editor];
   }
@@ -284,6 +286,13 @@ export type Settings = {
   accessVersion?: number; // rules the stored matrix was written under
   accessPeople: PeopleAccess; // account sub -> exactly what that person may do
   accessCustom: AccessDef[];  // access controls an admin added, e.g. Login
+  /**
+   * How long each stage may sit before it is late, and how often the people on
+   * it are reminded. Deliberately per stage: a drawing takes longer than a QC
+   * check, and a Production reminder every four hours is noise while a Design
+   * reminder every four hours is useful.
+   */
+  stageSla: Record<StageKey, { days: number; mailEvery: number }>;
   notify: NotifySettings;
   company: CompanySettings;
 };
@@ -301,6 +310,19 @@ export const DEFAULT_SETTINGS: Settings = {
   accessVersion: ACCESS_VERSION,
   accessPeople: {},
   accessCustom: [],
+  // One day to accept/act at every stage, and a reminder mail every four
+  // hours. The Settings screen edits each row; these are the defaults a new
+  // workspace starts from.
+  stageSla: {
+    sal: { days: 1, mailEvery: 4 },
+    des: { days: 1, mailEvery: 4 },
+    apr: { days: 1, mailEvery: 4 },
+    mat: { days: 1, mailEvery: 4 },
+    ps: { days: 1, mailEvery: 4 },
+    pf: { days: 1, mailEvery: 4 },
+    qc: { days: 1, mailEvery: 4 },
+    dsp: { days: 1, mailEvery: 4 },
+  },
   notify: {
     email: false, whatsapp: false, webhook: '', escalate: 2,
     digest: false, digestAt: '09:00', tz: 'Asia/Kolkata', urgent: false,
@@ -384,24 +406,24 @@ export const STAGES = ['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp'] as c
 export type StageKey = (typeof STAGES)[number];
 
 export const STAGE_META: { key: StageKey; no: number; label: string; actual: string; dept: string }[] = [
-  { key: 'sal', no: 0, label: 'Order handed over',    actual: 'Sales handover',         dept: 'Sales' },
-  { key: 'des', no: 1, label: 'Design & BOM',        actual: 'Design done',            dept: 'Design' },
-  { key: 'apr', no: 2, label: 'Drawing approval',    actual: 'Drawing approved',       dept: 'Design' },
-  { key: 'mat', no: 3, label: 'Material procurement', actual: 'Material received',      dept: 'Purchase' },
-  { key: 'ps',  no: 4, label: 'Production',          actual: 'Production started',     dept: 'Production' },
-  { key: 'pf',  no: 4, label: 'Production',          actual: 'Production done',        dept: 'Production' },
-  { key: 'qc',  no: 5, label: 'QC inspection',       actual: 'QC cleared',             dept: 'QA / QC' },
-  { key: 'dsp', no: 6, label: 'Packing & dispatch',  actual: 'Dispatch done',          dept: 'Dispatch' },
+  { key: 'sal', no: 0, label: 'Order confirmed',      actual: 'Sales handover',          dept: 'Sales' },
+  { key: 'des', no: 1, label: 'Design',               actual: 'Design & BOM',            dept: 'Design' },
+  { key: 'apr', no: 2, label: 'Design TL',            actual: 'Design approval',         dept: 'Design' },
+  { key: 'mat', no: 3, label: 'Material planning',    actual: 'Material procurement',    dept: 'Purchase' },
+  { key: 'ps',  no: 4, label: 'Production',           actual: 'Production start',        dept: 'Production' },
+  { key: 'pf',  no: 4, label: 'Production',           actual: 'Production completion',   dept: 'Production' },
+  { key: 'qc',  no: 5, label: 'Quality inspection',   actual: 'QC inspection',           dept: 'QA / QC' },
+  { key: 'dsp', no: 6, label: 'Packing & dispatch',   actual: 'Dispatch',                dept: 'Dispatch' },
 ];
 
 export const NUMBERED_STAGES = [
   { no: 0, name: 'Sales handover', dept: 'Sales' },
   { no: 1, name: 'Design & BOM', dept: 'Design' },
-  { no: 2, name: 'Drawing Approval', dept: 'Design' },
-  { no: 3, name: 'Material Procurement', dept: 'Purchase' },
+  { no: 2, name: 'Design approval', dept: 'Design' },
+  { no: 3, name: 'Material procurement', dept: 'Purchase' },
   { no: 4, name: 'Production', dept: 'Production' },
-  { no: 5, name: 'QC Inspection', dept: 'QA / QC' },
-  { no: 6, name: 'Packing & Dispatch', dept: 'Dispatch' },
+  { no: 5, name: 'QC inspection', dept: 'QA / QC' },
+  { no: 6, name: 'Dispatch', dept: 'Dispatch' },
   { no: 7, name: 'Closed (Dispatched)', dept: '-' },
 ];
 
@@ -837,7 +859,7 @@ export function liveStatus(
   let sopFlag: string | null = null;
   if (a.des && !a.sal) sopFlag = 'Design started before Sales handover';
   else if (a.des && !o.conf_date) sopFlag = 'Design started without ERP confirmation';
-  else if (a.ps && !a.apr) sopFlag = 'Production without approved drawing';
+  else if ((a.ps || a.pf) && !a.apr) sopFlag = 'Production without approved design';
   else if (a.dsp && !a.qc) sopFlag = 'Dispatch without QC clearance';
 
   // Every stage's remaining days, measured from today against its planned date.

@@ -40,7 +40,13 @@ try {
 console.log('\nthe deploy can actually reach the screen');
 const distIndex = readFileSync('dist/public/index.html', 'utf8');
 const hash = (name) =>
-  createHash('sha256').update(readFileSync(`dist/public/${name}`)).digest('hex').slice(0, 10);
+  // The build hashes the LF form so a Windows checkout and a Linux build agree
+  // on one fingerprint; the smoke must read it the same way, or raw CRLF here
+  // would report a mismatch that the browser never sees.
+  createHash('sha256')
+    .update(readFileSync(`dist/public/${name}`).toString('utf8').replace(/\r\n/g, '\n'))
+    .digest('hex')
+    .slice(0, 10);
 
 for (const name of ['app.js', 'styles.css']) {
   const want = hash(name);

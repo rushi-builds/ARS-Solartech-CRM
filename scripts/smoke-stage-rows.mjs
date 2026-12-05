@@ -35,10 +35,10 @@ const result = window.eval(`(() => {
   };
   const order = {
     id: 'TEST-1',
-    a: {},
+    a: { sal: '2026-11-20' },
     asg: { des: { sub: 'designer', name: 'R. Designer' } },
     verif: {},
-    live: { stageNo: 1, rag: 'GREEN', countdown: { des: 3 } },
+    live: { stageNo: 2, rag: 'GREEN', countdown: { des: 3 } },
   };
   const stage = { key: 'des', no: 1, actual: 'Design done', label: 'Design & BOM', dept: 'Design' };
   const html = stageRowHtml(order, stage, { des: '2026-12-03' });
@@ -90,30 +90,31 @@ if (!row.querySelector('.stage-done-cell .date-none')) problems.push('an open st
 
 if (!row.querySelector('.stage-who .pick')) problems.push('assignee picker missing');
 if (row.querySelector('.stage-who select')) problems.push('the picker is still a native select (it cannot be rounded)');
-const pickBtn = row.querySelector('.stage-who .pick-btn');
+const pickBtn = row.querySelector('.stage-who .pick-add');
 if (!pickBtn) problems.push('picker button missing');
 else {
-  if (!pickBtn.querySelector('svg')) problems.push('picker button has no chevron/user icon');
-  if (!/R\. Designer/.test(pickBtn.textContent)) problems.push('picker does not show the current person');
+  if (!pickBtn.querySelector('svg')) problems.push('picker button has no icon');
+  if (!/Add/.test(pickBtn.textContent)) problems.push('picker does not offer to add a person');
   if (pickBtn.getAttribute('aria-haspopup') !== 'listbox') problems.push('picker does not advertise itself as a list');
 }
+if (!/R\. Designer/.test(row.querySelector('.stage-who')?.textContent || '')) problems.push('picker does not show the current person');
 const menu = row.querySelector('.stage-who .pick-menu');
 if (!menu) problems.push('picker list missing');
 else {
   if (!menu.hasAttribute('hidden')) problems.push('picker list should start closed');
   const opts = Array.from(menu.querySelectorAll('.pick-opt'));
-  if (opts.length !== 3) problems.push('picker should offer clear + 2 people, got ' + opts.length);
-  opts.forEach((o) => {
-    if (o.dataset.act !== 'assign-set') problems.push('picker option does not carry assign-set');
+  // The assigned person is not offered again: the other designer plus Clear.
+  if (opts.length !== 2) problems.push('picker should offer clear + 1 other person, got ' + opts.length);
+  opts.filter((o) => o.dataset.act !== 'assign-clear').forEach((o) => {
+    if (o.dataset.act !== 'assign-add') problems.push('picker option does not carry assign-add');
     if (!o.dataset.order || !o.dataset.stage) problems.push('picker option does not say which order/stage');
   });
-  if (!opts.some((o) => o.dataset.sub === '')) problems.push('picker cannot clear the assignment');
+  if (!opts.some((o) => o.dataset.act === 'assign-clear')) problems.push('picker cannot clear the assignment');
 }
 
-const doneBtn = row.querySelector('.stage-act .stage-btn');
+const doneBtn = row.querySelector('.stage-act .stage-btn.ok');
 if (!doneBtn) problems.push('Mark done control missing');
 else {
-  if (!doneBtn.classList.contains('ok')) problems.push('Mark done is not in the green style');
   if (!doneBtn.querySelector('svg')) problems.push('Mark done has no icon');
   if (!/Mark done/.test(doneBtn.textContent)) problems.push('Mark done label missing');
   if (doneBtn.dataset.act !== 'stage-set') problems.push('Mark done does not set the stage');
@@ -133,13 +134,13 @@ const planChip = doneRow.querySelector('.stage-plan .date-chip');
 if (!planChip) problems.push('a finished step should still show the planned day (plan vs actual)');
 else if (!/03 Dec 26/.test(planChip.textContent)) problems.push('finished plan chip is empty (' + planChip.textContent + ')');
 if (doneRow.querySelector('.stage-who .pick')) problems.push('a finished step must not offer the picker');
-const av = doneRow.querySelector('.stage-who .avatar.xs');
-if (!av) problems.push('initials of whoever signed it off are missing');
-else if (av.textContent.trim() !== 'RC') problems.push('initials are not from the signer (' + av.textContent.trim() + ')');
-if (!/R\. Checker/.test(doneRow.querySelector('.stage-who')?.textContent || '')) problems.push('signer name missing beside the initials');
+const tick = doneRow.querySelector('.stage-who .who-tick');
+if (!tick) problems.push('the green tick beside the signer is missing');
+if (!/Done by:\s*R\. Checker/.test(doneRow.querySelector('.stage-who')?.textContent || '')) problems.push('signer name missing after Done by');
+if (!/Assigned:.*R\. Designer/.test(doneRow.querySelector('.stage-who')?.textContent || '')) problems.push('the assigned name is lost when someone else signs it');
 const undo = doneRow.querySelector('.stage-act .stage-btn');
-if (!/Undo/.test(undo?.textContent || '')) problems.push('undo control missing');
-else if (undo.dataset.act !== 'stage-clear') problems.push('undo does not clear the stage');
+if (!/Withdraw/.test(undo?.textContent || '')) problems.push('withdraw control missing before approval');
+else if (undo.dataset.act !== 'stage-clear') problems.push('withdraw does not clear the stage');
 
 if (problems.length) {
   console.error('FAIL - stage row smoke test:');

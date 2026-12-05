@@ -32,6 +32,7 @@
     "smoke:mail-recipients": "node scripts/smoke-mail-recipients.mjs",
     "smoke:theme": "node scripts/smoke-theme.mjs",
     "smoke:stage-rows": "node scripts/smoke-stage-rows.mjs",
+    "smoke:stage-workflow": "node scripts/smoke-stage-workflow.mjs",
     "smoke:person-access": "node scripts/smoke-person-access.mjs",
     "smoke:my-account": "node scripts/smoke-my-account.mjs",
     "smoke:mail-pref": "node scripts/smoke-mail-pref.mjs",

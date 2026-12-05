@@ -83,7 +83,7 @@ const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail
 const DEPT_ACTIONS: Record<string, string[]> = {
   // Sales owns both the order entry and the hand-over that puts it in the plant.
   Sales: ['order', 'sal'],
-  Design: ['des', 'apr'],
+  Design: ['des', 'apr', 'das'],
   // Production now covers the planning that used to be its own department: the
   // override it had (capacity, holidays, the plan) travels with the name, while
   // the backend Settings stay with the department super admin flag - that power
@@ -99,7 +99,7 @@ const DEPT_ACTIONS: Record<string, string[]> = {
 export type Action =
   | 'order' | 'ovr' | 'settings' | 'users' | 'delete' | 'approve'
   | 'send'
-  | 'sal' | 'des' | 'apr' | 'mat' | 'ps' | 'pf' | 'qc' | 'dsp' | 'disp';
+  | 'sal' | 'des' | 'apr' | 'das' | 'mat' | 'ps' | 'pf' | 'qc' | 'dsp' | 'disp';
 
 /** The department whose members open the advanced backend Settings. */
 export const SUPER_ADMIN_DEPT = 'Super Admin';
@@ -120,12 +120,12 @@ export function isDeptSuperAdmin(u: { dept?: string | null; dept_admin?: number 
 // editable matrix, which stays the authority for the broader actions.
 const STAGE_DEPT: Record<string, string> = {
   sal: 'Sales',
-  des: 'Design', apr: 'Design', mat: 'Purchase', ps: 'Production', pf: 'Production',
+  des: 'Design', apr: 'Design', das: 'Design', mat: 'Purchase', ps: 'Production', pf: 'Production',
   qc: 'QA / QC', dsp: 'Dispatch', disp: 'Dispatch',
 };
 
 /** Departments that never had a preset keep the stage-level default. */
-const STAGE_ACTIONS: Action[] = ['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'];
+const STAGE_ACTIONS: Action[] = ['sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'];
 
 export function departmentOf(u: User | null): string | null {
   const d = String(u?.dept || '').trim();
@@ -190,7 +190,7 @@ export function can(
   const dept = DEPT_ACTIONS[u.dept];
   // A department typed by hand has no preset mapping: it gets the stage-level
   // actions only, never settings, accounts or deletion.
-  if (!dept) return (['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'] as string[]).includes(action);
+  if (!dept) return (['sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'] as string[]).includes(action);
   return dept.includes(action);
 }
 
@@ -811,11 +811,23 @@ export type StageRow = {
   assigned_name?: string | null;
   done_sub?: string | null;
   done_name?: string | null;
+  approval_state?: string | null;
+  changes_note?: string | null;
+  changes_by?: string | null;
+  changes_at?: string | null;
+};
+
+export type StageAssigneeRow = {
+  order_id: string;
+  stage: string;
+  sub: string;
+  name: string | null;
+  created_at?: string | null;
 };
 
 export async function listStageRows(db: D1Database): Promise<StageRow[]> {
   const { results } = await db
-    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, done_sub, done_name FROM order_stages')
+    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, done_sub, done_name, approval_state, changes_note, changes_by, changes_at FROM order_stages')
     .all<StageRow>();
   // Same defence as listOrderRows: a legacy stage date is ignored, not fatal.
   return (results || []).map((r) => {
@@ -842,7 +854,7 @@ export async function listStagesForOrders(db: D1Database, ids: string[]): Promis
   if (!wanted.length) return [];
   const { results } = await db
     .prepare(
-      `SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, done_sub, done_name
+      `SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, done_sub, done_name, approval_state, changes_note, changes_by, changes_at
          FROM order_stages WHERE order_id IN (${inList(wanted)})`,
     )
     .bind(...wanted)
@@ -854,8 +866,95 @@ export async function listStagesForOrders(db: D1Database, ids: string[]): Promis
   });
 }
 
-export async function listDispatchesForOrders(db: D1Database, ids: string[]): Promise<DispatchRow[]> {
+export async function listStageAssignees(db: D1Database): Promise<StageAssigneeRow[]> {
+  const { results } = await db
+    .prepare('SELECT order_id, stage, sub, name, created_at FROM order_stage_assignees ORDER BY created_at')
+    .all<StageAssigneeRow>();
+  return results || [];
+}
+
+export async function listStageAssigneesForOrders(db: D1Database, ids: string[]): Promise<StageAssigneeRow[]> {
   const wanted = [...new Set((ids || []).filter(Boolean).map(String))].slice(0, 200);
+  if (!wanted.length) return [];
+  const { results } = await db
+    .prepare(`SELECT order_id, stage, sub, name, created_at FROM order_stage_assignees WHERE order_id IN (${inList(wanted)}) ORDER BY created_at`)
+    .bind(...wanted)
+    .all<StageAssigneeRow>();
+  return results || [];
+}
+
+export async function listStageAssigneesForOrder(db: D1Database, orderId: string): Promise<StageAssigneeRow[]> {
+  const { results } = await db
+    .prepare('SELECT order_id, stage, sub, name, created_at FROM order_stage_assignees WHERE order_id = ? ORDER BY created_at')
+    .bind(orderId)
+    .all<StageAssigneeRow>();
+  return results || [];
+}
+
+/** Replace the people on one stage. The first one stays in the old columns. */
+export async function setStageAssignees(
+  db: D1Database,
+  orderId: string,
+  stage: StageKey,
+  people: { sub: string; name: string | null }[],
+  by: string,
+) {
+  const list = people.filter((p) => p && p.sub).slice(0, 20);
+  const at = nowISO();
+  const stmts = [db.prepare('DELETE FROM order_stage_assignees WHERE order_id = ? AND stage = ?').bind(orderId, stage)];
+  for (const p of list) {
+    stmts.push(db.prepare(
+      `INSERT INTO order_stage_assignees (order_id, stage, sub, name, created_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(order_id, stage, sub) DO UPDATE SET name = excluded.name`,
+    ).bind(orderId, stage, p.sub, p.name, at));
+  }
+  stmts.push(db.prepare(
+    `INSERT INTO order_stages (order_id, stage, assigned_sub, assigned_name, updated_by, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(order_id, stage) DO UPDATE SET assigned_sub = excluded.assigned_sub,
+       assigned_name = excluded.assigned_name, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+  ).bind(orderId, stage, list[0]?.sub || null, list[0]?.name || null, by, at));
+  await db.batch(stmts);
+}
+
+/** Add one person to a stage, keeping everyone already on it. */
+export async function addStageAssignee(
+  db: D1Database,
+  orderId: string,
+  stage: StageKey,
+  sub: string,
+  name: string | null,
+) {
+  const at = nowISO();
+  await db.prepare(
+    `INSERT INTO order_stage_assignees (order_id, stage, sub, name, created_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(order_id, stage, sub) DO UPDATE SET name = excluded.name`,
+  ).bind(orderId, stage, sub, name, at).run();
+  await db.prepare(
+    `UPDATE order_stages SET assigned_sub = COALESCE(assigned_sub, ?), assigned_name = COALESCE(assigned_name, ?), updated_at = ?
+      WHERE order_id = ? AND stage = ?`,
+  ).bind(sub, name, at, orderId, stage).run();
+}
+
+/** The design approval verdict and the note that came with a change request. */
+export async function setStageApproval(
+  db: D1Database,
+  orderId: string,
+  stage: StageKey,
+  state: 'pending' | 'changes' | 'approved' | null,
+  note: string | null,
+  by: string | null,
+) {
+  await db.prepare(
+    `INSERT INTO order_stages (order_id, stage, approval_state, changes_note, changes_by, changes_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(order_id, stage) DO UPDATE SET approval_state = excluded.approval_state,
+       changes_note = excluded.changes_note, changes_by = excluded.changes_by,
+       changes_at = excluded.changes_at, updated_at = excluded.updated_at`,
+  ).bind(orderId, stage, state, note, by, state === 'changes' ? nowISO() : null, nowISO()).run();
+}
+
+export async function listDispatchesForOrders(db: D1Database, ids: string[]): Promise<DispatchRow[]> {  const wanted = [...new Set((ids || []).filter(Boolean).map(String))].slice(0, 200);
   if (!wanted.length) return [];
   const { results } = await db
     .prepare(`SELECT * FROM dispatches WHERE order_id IN (${inList(wanted)})`)
@@ -909,7 +1008,10 @@ export async function listDispatchRows(db: D1Database): Promise<DispatchRow[]> {
 export type EnrichedOrder = OrderRow & {
   a: Actuals;
   asg: Record<string, { sub: string | null; name: string | null }>;
+  /** Everyone who accepted each stage, in the order they did. */
+  asgs: Record<string, { sub: string | null; name: string | null }[]>;
   verif: Record<string, { name: string | null; at: string | null; sub?: string | null }>;
+  approval: Record<string, { state: string | null; note: string | null; by: string | null; at: string | null }>;
   live: ReturnType<typeof liveStatus>;
 };
 
@@ -920,14 +1022,31 @@ export function enrich(
   settings: Settings,
   heads: Record<string, string>,
   today?: string,
+  assignees: StageAssigneeRow[] = [],
 ): EnrichedOrder[] {
   const actuals: Record<string, Actuals> = {};
   const asg: Record<string, Record<string, { sub: string | null; name: string | null }>> = {};
+  const asgs: Record<string, Record<string, { sub: string | null; name: string | null }[]>> = {};
   const verif: Record<string, Record<string, { name: string | null; at: string | null; sub?: string | null }>> = {};
+  const approval: Record<string, Record<string, { state: string | null; note: string | null; by: string | null; at: string | null }>> = {};
+  for (const p of assignees) {
+    if (!p || !p.sub) continue;
+    const row = (asgs[p.order_id] = asgs[p.order_id] || {});
+    (row[p.stage] = row[p.stage] || []).push({ sub: p.sub, name: p.name || null });
+  }
   for (const r of stageRows) {
     if (r.assigned_sub || r.assigned_name) {
       asg[r.order_id] = asg[r.order_id] || {};
       asg[r.order_id][r.stage] = { sub: r.assigned_sub || null, name: r.assigned_name || null };
+    }
+    if (r.approval_state || r.changes_note) {
+      approval[r.order_id] = approval[r.order_id] || {};
+      approval[r.order_id][r.stage] = {
+        state: r.approval_state || null,
+        note: r.changes_note || null,
+        by: r.changes_by || null,
+        at: r.changes_at || null,
+      };
     }
     if (!r.actual_date) continue;
     if (!actuals[r.order_id]) actuals[r.order_id] = {};
@@ -943,12 +1062,25 @@ export function enrich(
     dispatched[d.order_id] = (dispatched[d.order_id] || 0) + (Number(d.qty) || 0);
   }
   return orders.map((o) => {
-    const a = actuals[o.id] || {};
+    const a = { ...(actuals[o.id] || {}) };
+    // Orders raised before Production start existed only have a completion
+    // date. Treat that as "started and finished on the same day" so an old
+    // closed order does not reappear as sitting at Production start.
+    if (a.pf && !a.ps) a.ps = a.pf;
+    // When the real assignee table is empty (an old row, or a workspace that
+    // has not been through the new assign endpoint yet), the single legacy
+    // pair is still one assignee.
+    const people = asgs[o.id] || {};
+    for (const [stage, one] of Object.entries(asg[o.id] || {})) {
+      if (!people[stage] && one.sub) people[stage] = [{ sub: one.sub, name: one.name }];
+    }
     return {
       ...o,
       a,
       asg: asg[o.id] || {},
+      asgs: people,
       verif: verif[o.id] || {},
+      approval: approval[o.id] || {},
       live: liveStatus(o as PlanOrder, a, dispatched[o.id] || 0, settings, heads, today),
     };
   });
@@ -1033,15 +1165,7 @@ export async function assignStage(
   sub: string | null,
   name: string | null,
 ) {
-  await db
-    .prepare(
-      `INSERT INTO order_stages (order_id, stage, assigned_sub, assigned_name, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(order_id, stage) DO UPDATE SET assigned_sub = excluded.assigned_sub,
-         assigned_name = excluded.assigned_name, updated_at = excluded.updated_at`,
-    )
-    .bind(orderId, stage, sub, name, nowISO())
-    .run();
+  await setStageAssignees(db, orderId, stage, sub ? [{ sub, name }] : [], 'system');
 }
 
 /** Final sign-off: only after every department has finished. */

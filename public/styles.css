@@ -1097,7 +1097,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-wrap { padding-bottom: 2px; }
 .stage-head, .stage-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 118px 116px 128px 176px 142px;
+  grid-template-columns: minmax(0, 1fr) 112px 112px 122px 188px 218px;
   column-gap: 10px;
   align-items: center;
 }
@@ -1171,11 +1171,43 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-row.done .stage-plan .date-chip { background: var(--surface-2); color: var(--text-2); }
 .date-none { color: var(--text-3); font-size: 12px; }
 
-/* ASSIGNED TO - person, or the picker that picks the person. */
+/* ASSIGNED TO - people stack, with a quiet picker to add another. */
 .stage-who { min-width: 0; display: flex; }
+.who-stack { display: grid; gap: 4px; min-width: 0; }
 .who-line { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--text-2); }
+.who-line.ok { color: var(--ok-ink); font-weight: 600; }
+.who-line.assigned-line { color: var(--text-3); font-weight: 500; font-size: 11px; padding-left: 2px; }
+.who-tick { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--ok-soft); border: 1px solid var(--ok-line); font-size: 10px; line-height: 1; }
 .who-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .who-line.muted { color: var(--text-3); }
+
+/* A small state chip: the step's title stays the step, the state sits under it. */
+.st-chip {
+  display: inline-flex; align-items: center; height: 19px; padding: 0 7px; flex: none;
+  border-radius: 999px; border: 1px solid var(--line-2); background: var(--surface-2);
+  color: var(--text-3); font-size: 10px; font-weight: 700; letter-spacing: .02em;
+  white-space: nowrap;
+}
+.st-chip.ok { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok-ink); }
+.st-chip.warn { background: rgba(245, 165, 36, .14); border-color: var(--amber, #f5a524); color: var(--amber, #b7791f); }
+.st-chip.live { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-ink, var(--accent)); }
+.stage-note {
+  display: block; margin-top: 2px; padding-left: 2px; max-width: 100%;
+  color: var(--amber, #b7791f); font-size: 11px; line-height: 1.35;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.pick-add {
+  display: inline-flex; align-items: center; gap: 6px; width: fit-content;
+  padding: 4px 8px; border-radius: 8px; border: 1px dashed var(--line-2);
+  background: transparent; color: var(--text-3); font-size: 11px; font-weight: 600;
+  cursor: pointer; transition: border-color .15s, color .15s, background .15s;
+}
+.pick-add:hover { border-color: var(--text-3); color: var(--text); background: var(--surface-2); }
+.pick-add svg { width: 13px; height: 13px; }
+.pick-opt.danger { color: var(--red, #b42318); }
+.pick-opt.danger:hover { background: rgba(180, 35, 24, .08); }
+.x-ico { width: 22px; text-align: center; flex: none; font-size: 14px; }
 
 .pick { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
 .pick-btn {
@@ -1212,12 +1244,12 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .pick-empty { padding: 8px 10px; font-size: 12px; color: var(--text-3); }
 
 /* ACTION - one button, on the right edge, in both states. */
-.stage-act { display: flex; justify-content: flex-end; min-width: 0; }
+.stage-act { display: flex; justify-content: flex-end; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
 .stage-btn {
-  display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
-  padding: 8px 13px; border-radius: 10px; border: 1px solid var(--line-2);
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  padding: 7px 11px; border-radius: 10px; border: 1px solid var(--line-2);
   background: var(--surface); color: var(--text);
-  font-size: 12px; font-weight: 600; cursor: pointer;
+  font-size: 11.5px; font-weight: 600; cursor: pointer;
   transition: background .15s, border-color .15s, color .15s;
 }
 .stage-btn svg { width: 15px; height: 15px; flex: none; }
@@ -1226,11 +1258,32 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-btn.ok { border-color: var(--ok-line); color: var(--ok-ink); }
 .stage-btn.ok svg { color: var(--ok-ink); }
 .stage-btn.ok:hover { background: var(--ok-soft); border-color: var(--ok); color: var(--ok-ink); }
+.stage-btn.warn { border-color: var(--amber, #f5a524); color: var(--amber, #b7791f); }
+.stage-btn.warn:hover { background: rgba(245, 165, 36, .12); }
+.stage-btn.ghost { color: var(--text-3); border-style: dashed; }
+.stage-btn.ghost:hover { color: var(--text); border-style: solid; }
 .stage-btn:disabled { opacity: .55; cursor: default; }
 
 /* A touch larger than the file-list initials: this one is the only thing in its
    cell, so it carries the row. */
 .stage-who .avatar.xs { width: 22px; height: 22px; font-size: 9.5px; }
+
+/* Settings → Planning: one clean row per stage. */
+.sla-grid {
+  display: grid; grid-template-columns: minmax(0, 1fr) 96px 128px;
+  gap: 8px 10px; align-items: center;
+}
+.sla-head { font-size: 9.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--text-3); }
+.sla-name { display: grid; gap: 1px; font-size: 12.5px; font-weight: 600; color: var(--text); min-width: 0; }
+.sla-name small { font-size: 10.5px; color: var(--text-3); font-weight: 500; }
+.sla-grid input {
+  width: 100%; padding: 7px 9px; border-radius: 9px; border: 1px solid var(--line-2);
+  background: var(--surface); color: var(--text); font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 560px) {
+  .sla-grid { grid-template-columns: minmax(0, 1fr) 76px 96px; }
+}
 
 /* Below this the six columns no longer fit: let the table scroll sideways
    rather than squeeze the dates into unreadable stubs. */
@@ -3566,6 +3619,14 @@ body[data-view="kit"] .view { padding: 22px 22px 48px; max-width: 900px; margin:
 
 /* The template row: a quiet card, the question in normal type, one bordered
    button on the right - the only thing in the row that does anything. */
+.imp-modal .imp-design {
+  margin: 16px 26px 0; padding: 14px 16px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--surface);
+  display: grid; gap: 10px;
+}
+.imp-modal .imp-design .field { margin: 0; }
+.imp-modal .imp-design .check { font-size: 12.5px; }
+.imp-modal .imp-design .sub-line { margin: 0; }
 .imp-modal .imp-template {
   margin: 16px 26px 0; padding: 13px 16px; border-radius: 12px;
   border: 1px solid var(--line); background: var(--surface-2);

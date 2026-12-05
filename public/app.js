@@ -2643,8 +2643,8 @@ function kpiTile(label, value, foot, tone, hint) {
 function actionLabel(a) {
   return ({
     order: 'Orders', ovr: 'Overrides', settings: 'Settings', users: 'Users', delete: 'Delete',
-    sal: 'Sales handover', des: 'Design done', apr: 'Approval', mat: 'Materials', ps: 'Production start', pf: 'Production done',
-    qc: 'QC', dsp: 'Dispatch ready', disp: 'Dispatch log',
+    sal: 'Sales handover', des: 'Design & BOM', apr: 'Design approval', das: 'Design reassign', mat: 'Material procurement', ps: 'Production start', pf: 'Production completion',
+    qc: 'QC inspection', dsp: 'Dispatch', disp: 'Dispatch log',
   })[a] || a;
 }
 
@@ -4127,29 +4127,101 @@ function stageHeadHtml() {
  * system list over a dark panel, so the closed control and the list are both
  * ours. The value is applied on choose, exactly like the old select did.
  */
-function stagePickHtml(o, m, team, asg) {
-  const name = asg.name || '';
+function stagePeopleOf(o, key) {
+  const list = (o.asgs && o.asgs[key]) || [];
+  if (list.length) return list;
+  const one = (o.asg || {})[key];
+  return one && one.sub ? [one] : [];
+}
+
+/**
+ * Who works this step. Names stack one under another; the picker underneath
+ * adds a person rather than replacing the list, because more than one designer
+ * (or buyer, or supervisor) can accept the same stage.
+ */
+function stagePickHtml(o, m, team, people) {
   const attr = `data-order="${esc(o.id)}" data-stage="${m.key}"`;
-  return `<div class="pick">
-    <button type="button" class="pick-btn${name ? ' set' : ''}" data-act="pick-open"
-      aria-haspopup="listbox" aria-expanded="false" title="Who works this step">
-      ${name ? `<span class="avatar xs">${esc(initials(name))}</span>` : icon('user')}
-      <span class="pick-lbl">${esc(name || 'Who works this?')}</span>
-      ${icon('chevron')}
-    </button>
-    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
-      <button type="button" class="pick-opt${asg.sub ? '' : ' on'}" role="option"
-        aria-selected="${asg.sub ? 'false' : 'true'}" data-act="assign-set" ${attr} data-sub="">
-        ${icon('user')}<span>Nobody yet</span>
+  const chosen = new Set(people.map((p) => p.sub));
+  return `<div class="who-stack">
+    ${people.length
+      ? people.map((p) => `<span class="who-line" title="${esc(p.name || '')}"><span class="avatar xs">${esc(initials(p.name || ''))}</span><span class="who-name">${esc(p.name || '')}</span></span>`).join('')
+      : '<span class="who-line muted">Unassigned</span>'}
+    <div class="pick">
+      <button type="button" class="pick-add" data-act="pick-open"
+        aria-haspopup="listbox" aria-expanded="false" title="Add a person to this stage">
+        ${icon('user')}<span>${people.length ? 'Add' : 'Who works this?'}</span>
       </button>
-      ${team.map((p) => `
-        <button type="button" class="pick-opt${asg.sub === p.sub ? ' on' : ''}" role="option"
-          aria-selected="${asg.sub === p.sub ? 'true' : 'false'}" data-act="assign-set" ${attr} data-sub="${esc(p.sub)}">
-          <span class="avatar xs">${esc(initials(p.name, p.email))}</span><span>${esc(p.name || p.email)}</span>
-        </button>`).join('')}
-      ${team.length ? '' : '<span class="pick-empty">Nobody in this team yet</span>'}
+      <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+        ${team.filter((p) => !chosen.has(p.sub)).map((p) => `
+          <button type="button" class="pick-opt" role="option" aria-selected="false"
+            data-act="assign-add" ${attr} data-sub="${esc(p.sub)}">
+            <span class="avatar xs">${esc(initials(p.name, p.email))}</span><span>${esc(p.name || p.email)}</span>
+          </button>`).join('')}
+        ${people.length ? `<button type="button" class="pick-opt danger" data-act="assign-clear" ${attr}>
+          <span class="x-ico">×</span><span>Clear everyone</span></button>` : ''}
+        ${!team.length ? '<span class="pick-empty">Nobody in this team yet</span>' : ''}
+        ${team.length && team.every((p) => chosen.has(p.sub)) && !people.length ? '' : ''}
+      </div>
     </div>
   </div>`;
+}
+
+/** A small state chip under the stage title. Never the stage title itself. */
+function stageChip(o, m) {
+  const a = o.a || {};
+  const ap = (o.approval || {})[m.key] || {};
+  const pill = (text, cls) => `<span class="st-chip ${cls || ''}">${esc(text)}</span>`;
+  const done = !!a[m.key];
+  const people = stagePeopleOf(o, m.key);
+  switch (m.key) {
+    case 'sal': return done ? pill('Done', 'ok') : pill('Waiting');
+    case 'des':
+      if (ap.state === 'changes') return pill('Changes needed', 'warn');
+      if (done) return pill('Done', 'ok');
+      if (people.length) return pill('In progress', 'live');
+      return pill('Waiting');
+    case 'apr':
+      if (done) return pill('Approved', 'ok');
+      if (ap.state === 'changes') return pill('Changes requested', 'warn');
+      if (a.des) return pill('Awaiting approval', 'live');
+      return pill('Waiting');
+    case 'mat':
+      if (done) return pill('Done', 'ok');
+      if (a.apr) return pill('In progress', 'live');
+      return pill('Waiting');
+    case 'ps':
+      if (done) return pill('Started', 'ok');
+      if (a.mat) return pill('Ready', 'live');
+      return pill('Waiting');
+    case 'pf':
+      if (done) return pill('Done', 'ok');
+      if (a.ps) return pill('In progress', 'live');
+      return pill('Waiting');
+    case 'qc':
+      if (done) return pill('Cleared', 'ok');
+      if (a.pf) return pill('In progress', 'live');
+      return pill('Waiting');
+    case 'dsp':
+      if (done) return pill('Dispatched', 'ok');
+      if (a.qc) return pill('In progress', 'live');
+      return pill('Waiting');
+    default: return done ? pill('Done', 'ok') : pill('Waiting');
+  }
+}
+
+/** The stage whose turn it is, given what is already done. */
+function stageTurn(o, key) {
+  const a = o.a || {};
+  switch (key) {
+    case 'des': return !!a.sal;
+    case 'apr': return !!a.des;
+    case 'mat': return !!a.apr;
+    case 'ps': return !!a.mat;
+    case 'pf': return !!a.ps;
+    case 'qc': return !!a.pf;
+    case 'dsp': return !!a.qc;
+    default: return false;
+  }
 }
 
 /**
@@ -4169,14 +4241,13 @@ function stageRowHtml(o, m, plan) {
   const planned = m.key === 'sal' ? o.conf_date : plan ? plan[m.key] : null;
   const allowed = cap(m.key);
   const team = (S.d.deptPeople || []).filter((p) => p.dept === m.dept && p.sub);
-  const asg = (o.asg || {})[m.key] || {};
+  const people = stagePeopleOf(o, m.key);
   const by = (o.verif || {})[m.key] || {};
-  const mine = asg.sub && asg.sub === S.d.me.sub;
-  const full = FULL_ROLES.includes(S.d.me.role);
-  const canDo = !!allowed && (!asg.sub || mine || full);
-  const current = !actual && o.live.stageNo === m.no;
-  // Steps are numbered by where they sit in the pipeline, 1..8, so a number
-  // never repeats - the plan model gave two steps the same one.
+  const mine = people.some((p) => p.sub === S.d.me.sub);
+  const full = FULL_ROLES.includes(S.d.me.role) || !!S.d.me.dept_admin;
+  const turn = stageTurn(o, m.key);
+  // Design reassign is its own tick; every other stage follows its stage tick.
+  const canPick = !actual && m.key !== 'apr' && m.key !== 'sal' && (m.key === 'des' ? (cap('das') || full) : allowed);
   const seq = (S.d.meta.stages.findIndex((s) => s.key === m.key) + 1) || m.no;
 
   const planCell = `<span class="date-chip">${icon('calendar')}<span class="date-txt">${esc(planned ? fmt(planned) : '-')}</span></span>`;
@@ -4184,29 +4255,57 @@ function stageRowHtml(o, m, plan) {
     ? `<span class="date-chip ok">${icon('check')}<span class="date-txt">${esc(fmt(actual))}</span></span>`
     : '<span class="date-none">-</span>';
 
-  // On a finished step the name that matters is the one who signed it off; on an
-  // open one it is the person it is sitting with.
-  const who = actual ? by.name || asg.name || '' : asg.name || '';
-  const asgCell = allowed && !actual
-    ? stagePickHtml(o, m, team, asg)
-    : who
-      ? `<span class="who-line" title="${esc(who)}"><span class="avatar xs">${esc(initials(who))}</span><span class="who-name">${esc(who)}</span></span>`
-      : `<span class="who-line muted">${esc(m.dept)} only</span>`;
+  // Done: whose name signed it, and - only when it differs - who it was on.
+  let asgCell = '';
+  if (actual) {
+    const doneBy = by.name || (people[0] && people[0].name) || '';
+    const assignedNames = people.map((p) => p.name).filter(Boolean);
+    const differs = assignedNames.length && assignedNames.some((n) => n !== doneBy);
+    asgCell = `<div class="who-stack">
+      <span class="who-line ok"><span class="who-tick">✓</span><span class="who-name">Done by: <b>${esc(doneBy || '-')}</b></span></span>
+      ${differs ? `<span class="who-line assigned-line">Assigned: ${esc(assignedNames.join(', '))}</span>` : ''}
+    </div>`;
+  } else if (canPick) {
+    asgCell = stagePickHtml(o, m, team, people);
+  } else if (people.length) {
+    asgCell = `<div class="who-stack">${people.map((p) => `<span class="who-line" title="${esc(p.name || '')}"><span class="avatar xs">${esc(initials(p.name || ''))}</span><span class="who-name">${esc(p.name || '')}</span></span>`).join('')}</div>`;
+  } else {
+    asgCell = `<span class="who-line muted">${esc(m.dept)} only</span>`;
+  }
 
-  const actCell = actual
-    ? allowed
-      ? `<button type="button" class="stage-btn" data-act="stage-clear" data-id="${esc(o.id)}" data-stage="${m.key}">Undo</button>`
-      : '<span class="date-none">-</span>'
-    : canDo
-      ? `<button type="button" class="stage-btn ok" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}">${icon('check')}Mark done</button>`
-      : `<span class="date-none" title="${esc(asg.name ? asg.name + ' marks this one' : m.dept + ' team')}">-</span>`;
+  let actCell = '<span class="date-none">-</span>';
+  if (actual) {
+    const approved = !!o.a.apr;
+    const canUndo = m.key === 'sal' ? false
+      : m.key === 'des' ? (full || (!approved && (!people.length || mine)))
+      : full;
+    if (canUndo) {
+      actCell = `<button type="button" class="stage-btn ghost" data-act="stage-clear" data-id="${esc(o.id)}" data-stage="${m.key}" data-reason="${m.key === 'des' ? '0' : '1'}">${m.key === 'des' ? 'Withdraw' : 'Reopen'}</button>`;
+    }
+  } else if (allowed && turn) {
+    const canDo = !people.length || mine || full;
+    const parts = [];
+    if (!mine) {
+      parts.push(`<button type="button" class="stage-btn ghost" data-act="stage-claim" data-id="${esc(o.id)}" data-stage="${m.key}">Accept</button>`);
+    }
+    if (m.key === 'apr') {
+      parts.push(`<button type="button" class="stage-btn ok" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}">${icon('check')}Approve</button>`);
+      parts.push(`<button type="button" class="stage-btn warn" data-act="stage-changes" data-id="${esc(o.id)}">Need changes</button>`);
+    } else if (canDo && !(m.key === 'pf' && !o.a.ps)) {
+      const label = m.key === 'ps' ? 'Mark started' : 'Mark done';
+      parts.push(`<button type="button" class="stage-btn ok" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}">${icon('check')}${label}</button>`);
+    }
+    if (parts.length) actCell = parts.join('');
+  }
 
-  return `<div class="stage-row ${actual ? 'done' : ''} ${current ? 'current' : ''}">
+  return `<div class="stage-row ${actual ? 'done' : ''} ${turn && !actual ? 'current' : ''}">
     <div class="stage-cell">
       <span class="stage-no">${actual ? icon('check') : esc(String(seq))}</span>
       <span class="stage-text">
         <span class="stage-name">${esc(m.actual)}</span>
-        <span class="stage-meta"><span class="stage-meta-txt">${esc(m.label)}</span>${stageCountdown(o, m.key)}</span>
+        <span class="stage-meta">${stageChip(o, m)}<span class="stage-meta-txt">${esc(m.label)}</span>${stageCountdown(o, m.key)}</span>
+        ${(o.approval || {})[m.key]?.state === 'changes' && (o.approval || {})[m.key]?.note
+          ? `<span class="stage-note" title="${esc(o.approval[m.key].note)}">${esc(o.approval[m.key].note)}</span>` : ''}
       </span>
     </div>
     <div class="stage-team" title="${esc(m.dept)}">${esc(m.dept)}</div>
@@ -4225,10 +4324,8 @@ function stageRowHtml(o, m, plan) {
 function stageCountdown(o, key) {
   if (o.live.rag === 'CLOSED') return '';
   if ((o.a || {})[key]) return '';
-  // Only the step the order is actually sitting on gets a countdown. A future
-  // step reading "9d late" because an earlier step slipped is just noise.
-  const pendingKeys = S.d.meta.stages.filter((m) => m.key !== 'ps' && !(o.a || {})[m.key]).map((m) => m.key);
-  if (pendingKeys[0] !== key) return '';
+  // Only the step the order is actually sitting on gets a countdown.
+  if (!stageTurn(o, key)) return '';
   const d = (o.live.countdown || {})[key];
   if (d === null || d === undefined) return '';
   if (d < 0) return `<span class="cd late">${Math.abs(d)}d late</span>`;
@@ -4278,10 +4375,58 @@ function closePicks() {
     wrap.classList.remove('open');
     const menu = wrap.querySelector('.pick-menu');
     if (menu) menu.hidden = true;
-    const btn = wrap.querySelector('.pick-btn');
+    const btn = wrap.querySelector('.pick-btn, .pick-add');
     if (btn) btn.setAttribute('aria-expanded', 'false');
   });
 }
+
+/**
+ * The Design TL's note. Typed points and a call note - the whole v1 message -
+ * and the same text is what the designer sees on the row next time.
+ */
+function stageChangesModal(orderId) {
+  modal({
+    title: 'Need changes',
+    sub: 'Write what the designer should change. This note is mailed to them and stays on the order.',
+    body: `<label class="field"><span>What needs to change</span>
+      <textarea name="note" rows="4" required minlength="3" maxlength="1200"
+        placeholder="e.g. Base plate holes are 12 mm, drawing says 14 mm. Call after fixing."></textarea>
+    </label>`,
+    submit: 'Send back to Design',
+    submitClass: 'amber',
+    async onSubmit(data) {
+      const note = String(data.note || '').trim();
+      if (note.length < 3) throw new Error('Write what needs to change');
+      const res = await api(`/api/orders/${encodeURIComponent(orderId)}/stages/apr/changes`, 'POST', { note });
+      closeModal();
+      apply(res); render(); if (S.open === orderId) openDrawer(orderId, true);
+      toast('Sent back to Design', 'ok');
+    },
+  });
+}
+
+/** Reopening a finished stage after approval is an admin correction, with a reason. */
+function stageReopenModal(orderId, stage) {
+  modal({
+    title: 'Reopen this stage',
+    sub: 'The reason is written to Activity so everyone can see why a finished step moved back.',
+    body: `<label class="field"><span>Reason</span>
+      <textarea name="reason" rows="3" required minlength="3" maxlength="240"
+        placeholder="e.g. wrong completion date entered"></textarea>
+    </label>`,
+    submit: 'Reopen stage',
+    submitClass: 'amber',
+    async onSubmit(data) {
+      const reason = String(data.reason || '').trim();
+      if (reason.length < 3) throw new Error('Write a short reason');
+      const res = await api(`/api/orders/${encodeURIComponent(orderId)}/stages/${encodeURIComponent(stage)}`, 'POST', { date: null, reason });
+      closeModal();
+      apply(res); render(); if (S.open === orderId) openDrawer(orderId, true);
+      toast('Stage reopened', 'ok');
+    },
+  });
+}
+
 
 function closeDrawer() {
   S.open = null;
@@ -5795,9 +5940,9 @@ function toggleDept(dept, on) {
  * Delete is last on purpose - everything an admin invents is added under it.
  */
 const ACCESS_BASE = [
-  ['order', 'New order'], ['sal', 'Sales handover'], ['des', 'Design'], ['apr', 'Drawing'],
-  ['mat', 'Material'], ['ps', 'Prod start'], ['pf', 'Prod done'], ['qc', 'QC'],
-  ['dsp', 'Dispatch ready'], ['disp', 'Dispatch log'], ['send', 'Send documents'], ['ovr', 'Overrides'], ['users', 'Users'],
+  ['order', 'New order'], ['sal', 'Sales handover'], ['des', 'Design & BOM'], ['apr', 'Design approval'],
+  ['das', 'Design reassign'], ['mat', 'Material procurement'], ['ps', 'Production start'], ['pf', 'Production completion'], ['qc', 'QC inspection'],
+  ['dsp', 'Dispatch'], ['disp', 'Dispatch log'], ['send', 'Send documents'], ['ovr', 'Overrides'], ['users', 'Users'],
   ['settings', 'Settings'], ['approve', 'Final approval'], ['delete', 'Delete'],
 ];
 const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
@@ -7390,6 +7535,20 @@ function viewSettings() {
       </div>
 
       <div class="card">
+        <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('clock')}</span><div><p class="h-eyebrow">Stage workflow</p><h3>Time to act and reminders</h3></div></div><span class="hint">per stage</span></div>
+        <div class="sla-grid">
+          <span class="sla-head">Stage</span><span class="sla-head">Days to act</span><span class="sla-head">Mail reminder (hours)</span>
+          ${(S.d.meta.stages || []).map((m) => {
+            const row = (s.stageSla && s.stageSla[m.key]) || { days: 1, mailEvery: 4 };
+            return `<span class="sla-name">${esc(m.actual)}<small>${esc(m.label)}</small></span>
+              <input type="number" min="0" max="60" step="1" data-sla-days="${m.key}" value="${esc(row.days)}" ${canEdit ? '' : 'disabled'} />
+              <input type="number" min="1" max="48" step="1" data-sla-mail="${m.key}" value="${esc(row.mailEvery)}" ${canEdit ? '' : 'disabled'} />`;
+          }).join('')}
+        </div>
+        <p class="sub-line" style="margin-top:12px">Notifications are immediate. Mail is the important one - your step has started, changes came back - and never repeats faster than this. Missing the days escalates to the department head.</p>
+      </div>
+
+      <div class="card">
         <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('chart')}</span><div><p class="h-eyebrow">Calendar</p><h3>Working days</h3></div></div><span class="hint">excluded from every calculation</span></div>
         <div class="check-row">
           ${DAYS.map((d, i) => `<label class="check"><input type="checkbox" data-off="${i}" ${s.off.includes(i) ? 'checked' : ''} ${canEdit ? '' : 'disabled'} /> ${d}</label>`).join('')}
@@ -8047,6 +8206,15 @@ function orderModal(existing) {
     ${field('Design days override', 'o_des', o.o_des, 'number', `step="1" min="0" placeholder="${s.dur.des}"`)}
     ${field('Procurement days override', 'o_pro', o.o_pro, 'number', `step="1" min="0" placeholder="${s.dur.pro}"`)}
     ${field('Production days override', 'o_prd', o.o_prd, 'number', 'step="1" min="0" placeholder="auto"')}
+    ${!existing ? `<label class="field"><span>Design at entry</span>
+      <select name="design_done">
+        <option value="">Need to do</option>
+        <option value="true">Already done</option>
+      </select></label>
+    <label class="field wide"><span>Designer(s) - only when the design is already done</span>
+      <span class="check-row">${(S.d.deptPeople || []).filter((p) => p.dept === 'Design' && p.sub).map((p) => `
+        <label class="check"><input type="checkbox" name="designers" value="${esc(p.sub)}" /> ${esc(p.name || p.email)}</label>`).join('') || '<span class="sub-line">No designers yet - add them under Settings → People.</span>'}</span>
+    </label>` : ''}
     <label class="field wide"><span>Remarks</span><textarea name="remarks">${esc(o.remarks)}</textarea></label>
   </div>`;
 
@@ -8056,9 +8224,20 @@ function orderModal(existing) {
     body,
     submit: existing ? 'Save changes' : 'Create order',
     wide: true,
-    async onSubmit(data) {
+    async onSubmit(data, form) {
       if (!data.customer || !data.customer.trim()) throw new Error('Customer is required');
       if (!data.mt || Number(data.mt) <= 0) throw new Error('Quantity (MT) must be greater than zero');
+      // "Already done" is a statement about the design, not a checkbox to carry
+      // silently: the designers named here become the Done by on the order.
+      if (!existing && data.design_done === 'true') {
+        const chosen = new FormData(form).getAll('designers').map(String).filter(Boolean);
+        if (!chosen.length) throw new Error('Pick the designer(s) who finished the design');
+        data.designers = chosen;
+        data.design_done = true;
+      } else {
+        delete data.designers;
+        data.design_done = false;
+      }
       // Blank is "not priced yet" and is allowed. A number that is not a price
       // is refused here rather than stored and printed on an invoice later.
       if (data.rate !== '' && data.rate !== undefined && !(Number(data.rate) >= 0)) {
@@ -9697,6 +9876,8 @@ function ordersFromGrid(grid) {
       due_date: parseDate(get(row, 'due_date')),
       priority: get(row, 'priority') || 'Medium',
       sales_owner: get(row, 'sales_owner'),
+      design_done: idx.design_done === undefined ? undefined : designDoneFlag(get(row, 'design_done')),
+      designers: idx.designers === undefined ? undefined : get(row, 'designers'),
       o_des: num('o_des'),
       o_pro: num('o_pro'),
       o_prd: num('o_prd'),
@@ -10132,6 +10313,12 @@ const IMPORT_PARAMS = [
 
 const hasValue = (value) => value !== null && value !== undefined && String(value).trim() !== '';
 
+/* "Already done" comes from a spreadsheet in many shapes - Yes, done, true,
+ * design complete. Anything else means the design still has to be done. */
+function designDoneFlag(raw) {
+  return /^(y|yes|true|1|done|completed|complete|already\s*done|delivered)$/i.test(String(raw || '').trim());
+}
+
 /* Every field an order row carries. Used when a file's guess should fill the
  * gaps in its rows, and when a person's answers fill the gaps before saving. */
 const ORDER_FILL_KEYS = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date',
@@ -10415,6 +10602,19 @@ function importModal() {
   ];
   const body = `
     ${orderImportBoxHtml('ordImp')}
+    <div class="imp-design">
+      <label class="field"><span>Design at import</span>
+        <select name="import_design_done">
+          <option value="">Need to do (default)</option>
+          <option value="true">Already done</option>
+        </select>
+      </label>
+      <label class="field"><span>Designer(s) - only when the design is already done</span>
+        <span class="check-row">${((S.d && S.d.deptPeople) || []).filter((p) => p.dept === 'Design' && p.sub).map((p) => `
+          <label class="check"><input type="checkbox" name="import_designers" value="${esc(p.sub)}" /> ${esc(p.name || p.email)}</label>`).join('') || '<span class="sub-line">No designers yet - add them under Settings → People.</span>'}</span>
+      </label>
+      <p class="sub-line">A file with its own <b>Design done</b> and <b>Designers</b> columns wins row by row; this choice fills the rest.</p>
+    </div>
     <div class="imp-template" id="ordImpTemplate">
       <span>${icon('file')} Need the exact column format?</span>
       <a class="btn ghost small" href="#" id="tplLink">Download template</a>
@@ -10488,6 +10688,16 @@ function importModal() {
         }
       }
       for (const row of rows) if (!hasValue(row.priority)) row.priority = 'Medium';
+      // Batch design choice: it fills rows the file did not answer, never overrides
+      // a row that named its own state (or its own designers).
+      const batchDone = data.import_design_done === 'true';
+      const batchDesigners = new FormData(form).getAll('import_designers').map(String).filter(Boolean);
+      if (batchDone && !batchDesigners.length) throw new Error('Pick the designer(s) who finished the design');
+      for (const row of rows) {
+        if (row.design_done === undefined) row.design_done = batchDone;
+        if (row.design_done === true && !hasValue(row.designers)) row.designers = batchDesigners;
+        if (row.design_done !== true) { delete row.designers; }
+      }
       const nameless = rows.filter((r) => !String(r.customer || '').trim()).length;
       if (nameless) throw new Error(`${nameless} row(s) have no customer name. Fill the customer field or drop a file that names one.`);
       if (rows.length > 500) throw new Error('Import up to 500 rows at a time');
@@ -10854,6 +11064,8 @@ const COLUMN_ALIASES = {
   due_date: ['duedate', 'deliverydate', 'requireddate', 'delivery'],
   priority: ['priority'],
   sales_owner: ['salesowner', 'sales', 'owner', 'salesperson'],
+  design_done: ['designdone', 'designcomplete', 'designdelivered'],
+  designers: ['designers', 'designer', 'designbyname', 'designby'],
   o_des: ['designdays', 'designdaysoverride', 'designoverride'],
   o_pro: ['procurementdays', 'procurementdaysoverride', 'procurementoverride', 'prodays'],
   o_prd: ['productiondays', 'productiondaysoverride', 'productionoverride'],
@@ -14032,8 +14244,8 @@ const ACTIONS = {
     try {
       const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/${stage}`, 'POST', { date });
       preview.commit();
-      apply(res); render();
-      toast(`Stage marked done on ${fmt(date)}`, 'ok');
+      apply(res); render(); if (S.open === id) openDrawer(id, true);
+      toast(stage === 'ps' ? 'Production started' : stage === 'apr' ? 'Design approved' : `Stage marked done on ${fmt(date)}`, 'ok');
     } catch (e) { preview.rollback(); toast(e.message, 'err'); el.disabled = false; }
   },
   // The picker is drawn by us, so opening and closing it is ours to handle too.
@@ -14048,31 +14260,64 @@ const ACTIONS = {
     if (menu) { menu.hidden = false; fitPickMenu(menu, wrap); }
     el.setAttribute('aria-expanded', 'true');
   },
-  'assign-set': async (el) => {
+  'assign-add': async (el) => {
     const { order, stage, sub } = el.dataset;
     closePicks();
+    const o = S.d.orders.find((x) => x.id === order);
+    const people = o ? stagePeopleOf(o, stage) : [];
+    const subs = [...new Set([...people.map((p) => p.sub), sub].filter(Boolean))];
     try {
       const res = await api(
         `/api/orders/${encodeURIComponent(order)}/stages/${encodeURIComponent(stage)}/assign`,
         'POST',
-        { sub: sub || null },
+        { subs },
       );
       apply(res); render(); if (S.open === order) openDrawer(order, true);
-      toast(sub ? 'Stage assigned' : 'Assignment cleared', 'ok');
+      toast('Stage assigned', 'ok');
     } catch (e) {
       toast(e.message, 'err');
       if (S.open) openDrawer(S.open, true);
     }
   },
+  'assign-clear': async (el) => {
+    const { order, stage } = el.dataset;
+    closePicks();
+    try {
+      const res = await api(
+        `/api/orders/${encodeURIComponent(order)}/stages/${encodeURIComponent(stage)}/assign`,
+        'POST',
+        { subs: [] },
+      );
+      apply(res); render(); if (S.open === order) openDrawer(order, true);
+      toast('Assignment cleared', 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+      if (S.open) openDrawer(S.open, true);
+    }
+  },
+  'stage-claim': async (el) => {
+    const id = el.dataset.id;
+    const stage = el.dataset.stage;
+    el.disabled = true;
+    try {
+      const res = await api(`/api/orders/${encodeURIComponent(id)}/stages/${encodeURIComponent(stage)}/claim`, 'POST', {});
+      apply(res); render(); if (S.open === id) openDrawer(id, true);
+      toast('Stage accepted - it is on you now', 'ok');
+    } catch (e) { toast(e.message, 'err'); el.disabled = false; }
+  },
+  'stage-changes': (el) => stageChangesModal(el.dataset.id),
   'stage-clear': async (el) => {
     const id = el.dataset.id;
     const stage = el.dataset.stage;
+    // Withdrawing a design that has not been approved needs no reason; an
+    // admin reopening a finished stage does, and it is written in the log.
+    if (el.dataset.reason === '1') { stageReopenModal(id, stage); return; }
     el.disabled = true;
     const preview = optimistic(() => { previewStage(id, stage, null); });
     try {
       const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/${stage}`, 'POST', { date: null });
       preview.commit();
-      apply(res); render(); toast('Stage reopened', 'ok');
+      apply(res); render(); toast(stage === 'des' ? 'Design withdrawn' : 'Stage reopened', 'ok');
     } catch (e) { preview.rollback(); toast(e.message, 'err'); el.disabled = false; }
   },
   'new-dispatch': (el) => dispatchModal(el.dataset.order || ''),
@@ -14422,8 +14667,18 @@ const ACTIONS = {
     const capVal = $('[data-set="cap"]');
     const tight = $('[data-set="tight"]');
     const off = $$('[data-off]').filter((i) => i.checked).map((i) => Number(i.dataset.off));
+    const stageSla = { ...((S.d.settings && S.d.settings.stageSla) || {}) };
+    $$('[data-sla-days]').forEach((i) => {
+      const key = i.dataset.slaDays;
+      const mail = document.querySelector(`[data-sla-mail="${key}"]`);
+      stageSla[key] = {
+        days: Number(i.value) || 0,
+        mailEvery: mail ? Number(mail.value) || 1 : (stageSla[key]?.mailEvery ?? 4),
+      };
+    });
     const body = {
       dur,
+      stageSla,
       cap: capVal ? Number(capVal.value) : S.d.settings.cap,
       tight: tight ? Number(tight.value) : S.d.settings.tight,
       off,
