@@ -1249,7 +1249,7 @@ function canEditAccess(u) {
  * verdict is their job.
  */
 const WORK_ACTIONS = ['order', 'ovr', 'settings', 'users', 'delete', 'approve',
-  'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp', 'send'];
+  'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp', 'send'];
 function canWriteBook() {
   return WORK_ACTIONS.some((a) => cap(a));
 }
@@ -4584,27 +4584,54 @@ function stageRowHtml(o, m, plan) {
       ? `<span class="who-line" title="${esc(who)}"><span class="avatar xs">${esc(initials(who))}</span><span class="who-name">${esc(who)}</span></span>`
       : `<span class="who-line muted">${esc(m.dept)} only</span>`;
 
+  // Production completion is not a tick anybody may give before the shop has
+  // started, so the button says what is missing instead of refusing later.
+  const psDone = !!(o.a && o.a.ps);
+  const gated = m.key === 'pf' && !actual && !psDone;
+  // The Design TL's verdict, on the row it belongs to. A pending drawing and a
+  // drawing sent back for changes look nothing alike on the floor, so they do
+  // not look alike here either.
+  const verdict = m.key === 'apr' ? (o.apr && o.apr.apr) || null : null;
+  const verdictChip = verdict && verdict.state && verdict.state !== 'approved'
+    ? `<span class="stage-verdict ${verdict.state === 'changes' ? 'bad' : 'wait'}">${verdict.state === 'changes' ? 'Changes needed' : 'Waiting for approval'}</span>`
+    : '';
+  const changesNote = verdict && verdict.state === 'changes' && verdict.note
+    ? `<span class="stage-note" title="${esc(verdict.note)}">"${esc(verdict.note)}"</span>`
+    : '';
+  // Asking for changes is its own act: it does not clear the date, it reopens
+  // Design with the words the designer has to answer.
+  const askCell = m.key === 'apr' && !actual && allowed
+    ? `<button type="button" class="stage-btn warn" data-act="stage-changes" data-id="${esc(o.id)}">Need changes</button>`
+    : '';
+  // A step nobody has taken yet can be taken by the person looking at it. The
+  // office no longer has to put a name on it first.
+  const takeIt = !actual && allowed && !onStage.length && !gated
+    ? `<button type="button" class="stage-btn take" data-act="stage-claim" data-id="${esc(o.id)}" data-stage="${m.key}">Accept</button>`
+    : '';
   const actCell = actual
     ? allowed
       ? `<button type="button" class="stage-btn" data-act="stage-clear" data-id="${esc(o.id)}" data-stage="${m.key}">Undo</button>`
       : '<span class="date-none">-</span>'
-    : canDo
-      ? `<button type="button" class="stage-btn ok" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}">${icon('check')}Mark done</button>`
-      : `<span class="date-none" title="${esc(asg.name ? asg.name + ' marks this one' : m.dept + ' team')}">-</span>`;
+    : gated
+      ? `<span class="date-none" title="Mark Production start first">Start first</span>`
+      : canDo
+        ? `<button type="button" class="stage-btn ok" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}">${icon('check')}${m.key === 'apr' ? 'Approve' : 'Mark done'}</button>`
+        : `<span class="date-none" title="${esc(asg.name ? asg.name + ' marks this one' : m.dept + ' team')}">-</span>`;
 
   return `<div class="stage-row ${actual ? 'done' : ''} ${current ? 'current' : ''}">
     <div class="stage-cell">
       <span class="stage-no">${actual ? icon('check') : esc(String(seq))}</span>
       <span class="stage-text">
         <span class="stage-name">${esc(m.actual)}</span>
-        <span class="stage-meta"><span class="stage-meta-txt">${esc(m.label)}</span>${stageCountdown(o, m.key)}</span>
+        <span class="stage-meta"><span class="stage-meta-txt">${esc(m.label)}</span>${stageCountdown(o, m.key)}${verdictChip}</span>
+        ${changesNote}
       </span>
     </div>
     <div class="stage-team" data-lbl="Team" title="${esc(m.dept)}">${esc(m.dept)}</div>
     <div class="stage-plan" data-lbl="Planned">${planCell}</div>
     <div class="stage-done-cell" data-lbl="Done">${doneCell}</div>
     <div class="stage-who" data-lbl="Assigned to">${asgCell}</div>
-    <div class="stage-act">${actCell}</div>
+    <div class="stage-act">${takeIt}${askCell}${actCell}</div>
   </div>`;
 }
 
@@ -6429,7 +6456,8 @@ function toggleDept(dept, on) {
  * Delete is last on purpose - everything an admin invents is added under it.
  */
 const ACCESS_BASE = [
-  ['order', 'New order'], ['sal', 'Sales handover'], ['des', 'Design'], ['apr', 'Drawing'],
+  ['order', 'New order'], ['sal', 'Sales handover'], ['des', 'Design'], ['apr', 'Design approval'],
+  ['das', 'Design reassign'],
   ['mat', 'Material'], ['ps', 'Prod start'], ['pf', 'Prod done'], ['qc', 'QC'],
   ['dsp', 'Dispatch ready'], ['disp', 'Dispatch log'], ['send', 'Send documents'], ['ovr', 'Overrides'], ['users', 'Users'],
   ['settings', 'Settings'], ['approve', 'Final approval'], ['delete', 'Delete'],
@@ -8420,6 +8448,25 @@ function viewSettings() {
           ${unitField('Plant capacity (MT / working day)', 'cap', s.cap, 'MT / day', canEdit, 0.1, true)}
           ${unitField('Tight buffer alert (days)', 'tight', s.tight, 'days', canEdit)}
           <p class="set-note">Production days are calculated as ROUNDUP(MT ÷ capacity) unless an order overrides them.</p>
+        </div>
+      </div>
+
+      <div class="card set-card">
+        <p class="set-eyebrow">Chase</p>
+        <h3 class="set-h">How long a stage may sit</h3>
+        <p class="set-sub">Days past its date before it counts as late, and how often the people on
+          it are mailed while it sits. A drawing and a QC check are not the same wait.</p>
+        <div class="sla-rows">
+          ${(S.d.meta.stages || []).map((st) => {
+            const row = (s.stageSla || {})[st.key] || { days: 1, mailEvery: 4 };
+            return `<div class="sla-row">
+              <span class="sla-name">${esc(st.label)}<small>${esc(st.dept)}</small></span>
+              <label class="sla-field"><input type="number" min="0" max="60" step="1"
+                data-sla="${esc(st.key)}:days" value="${esc(row.days)}" ${canEdit ? '' : 'disabled'} /><i>days late</i></label>
+              <label class="sla-field"><input type="number" min="1" max="168" step="1"
+                data-sla="${esc(st.key)}:hours" value="${esc(row.mailEvery)}" ${canEdit ? '' : 'disabled'} /><i>mail every h</i></label>
+            </div>`;
+          }).join('')}
         </div>
       </div>
 
@@ -15853,6 +15900,47 @@ const ACTIONS = {
       toast(`Stage marked done on ${fmt(date)}`, 'ok');
     } catch (e) { preview.rollback(); toast(e.message, 'err'); el.disabled = false; }
   },
+  // "Need changes" is a note, not a tick: the designer only has what is written
+  // here, so the words come first and the design reopens with them.
+  'stage-changes': (el) => {
+    const id = el.dataset.id;
+    modal({
+      title: 'What needs to change?',
+      sub: 'The designer sees this note on the Design & BOM row, and the order goes back to them.',
+      submit: 'Send it back',
+      submitClass: 'primary',
+      body: `<label class="field"><span>Points to fix</span>
+        <textarea name="note" rows="4" maxlength="1200" required autofocus
+          placeholder="e.g. BOM row 3 - MS angle 50x50 is missing; drawing shows 6 purlins, quote says 7"></textarea>
+        <small class="sub-line">At least a few words - an empty "need changes" leaves the designer guessing.</small></label>`,
+      onSubmit: async (data) => {
+        const note = String(data.note || '').trim();
+        if (note.length < 3) { toast('Write what needs to change', 'err'); return; }
+        const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/apr/changes`, 'POST', { note });
+        closeModal();
+        apply(res); render();
+        if (S.open === id) openDrawer(id, true);
+        toast('Sent back to Design with your note', 'ok');
+      },
+    });
+  },
+  // Taking a step that nobody has picked up. Two designers may share it: this
+  // adds your name instead of replacing whoever is already on it.
+  'stage-claim': async (el) => {
+    const { id, stage } = el.dataset;
+    el.disabled = true;
+    try {
+      const res = await apiWithDelta(
+        `/api/orders/${encodeURIComponent(id)}/stages/${encodeURIComponent(stage)}/claim`, 'POST', {},
+      );
+      apply(res); render();
+      if (S.open === id) openDrawer(id, true);
+      toast('It is on you now', 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+      el.disabled = false;
+    }
+  },
   // The picker is drawn by us, so opening and closing it is ours to handle too.
   'pick-open': (el) => {
     const wrap = el.closest('.pick');
@@ -16311,6 +16399,16 @@ const ACTIONS = {
     const capVal = $('[data-set="cap"]');
     const tight = $('[data-set="tight"]');
     const off = $$('[data-off]').filter((i) => i.checked).map((i) => Number(i.dataset.off));
+    // Per-stage chase: the two numbers beside each stage, read off the form so a
+    // typo is refused before it reaches the cron.
+    const stageSla = { ...(S.d.settings.stageSla || {}) };
+    $$('[data-sla]').forEach((input) => {
+      const [key, which] = String(input.dataset.sla || '').split(':');
+      if (!key || !which) return;
+      const row = { ...(stageSla[key] || { days: 1, mailEvery: 4 }) };
+      row[which === 'days' ? 'days' : 'mailEvery'] = Number(input.value);
+      stageSla[key] = row;
+    });
     const body = {
       dur,
       cap: capVal ? Number(capVal.value) : S.d.settings.cap,
@@ -16319,6 +16417,7 @@ const ACTIONS = {
       holidays: S.d.settings.holidays,
       access: S.d.settings.access,
       notify: S.d.settings.notify,
+      stageSla,
     };
     try {
       const res = await apiWithDelta('/api/settings', 'PUT', body);

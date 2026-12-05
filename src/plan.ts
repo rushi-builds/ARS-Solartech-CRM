@@ -5,7 +5,7 @@
 // Every permission a role can hold. The matrix in Settings edits these.
 export const ACCESS_ACTIONS = [
   'order', 'ovr', 'settings', 'users', 'delete', 'approve',
-  'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp',
+  'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp',
   // Sending a document out of the building: a mail to a customer, a share link,
   // a WhatsApp hand-off. It is deliberately its own tick rather than part of
   // `disp`: recording that a lorry left and telling the customer about it are
@@ -89,7 +89,7 @@ export const DEFAULT_ACCESS: AccessMap = {
   // `order` is listed even though the department also has to allow it: the tick
   // is what an admin unticks to take order entry away, and a default that leaves
   // it out would show the box empty while every Sales editor raised orders.
-  editor: ['order', 'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp', ...STAFF_PAGES],
+  editor: ['order', 'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp', ...STAFF_PAGES],
   viewer: [...STAFF_PAGES],
 };
 
@@ -103,7 +103,7 @@ export const DEFAULT_ACCESS: AccessMap = {
  * to gain the tick the role already had, or the upgrade itself would take order
  * entry away from every Sales editor - the opposite of a fix.
  */
-export const ACCESS_VERSION = 5;
+export const ACCESS_VERSION = 6;
 
 /**
  * Bring a stored settings row up to the Access rules in this build.
@@ -172,6 +172,16 @@ export function withAccessVersion<S extends {
         accessPeople: seeded.accessPeople,
         accessVersion: ACCESS_VERSION,
       };
+    }
+  }
+  // v5 → v6: Design reassign. It is a second Design tick - moving the names on
+  // the drawing does not have to be the same person who approves it - so every
+  // role that could already approve a drawing gets it too. Nobody gains a
+  // screen, and nobody who was approving loses the ability to reassign.
+  if (from < 6) {
+    for (const role of Object.keys(access)) {
+      const list = access[role] || [];
+      if (list.includes('apr') && !list.includes('das')) access[role] = [...list, 'das'];
     }
   }
   return { ...s, access, accessVersion: ACCESS_VERSION };
@@ -435,6 +445,13 @@ export type Settings = {
   accessGrants?: DeptGrants;  // account sub -> department -> what they may do there
   profileDepts?: Record<string, string[]>; // account sub -> departments shown on their card
   accessCustom: AccessDef[];  // access controls an admin added, e.g. Login
+  /**
+   * How long each stage may sit before it is late, and how often the people on
+   * it are reminded. Per stage on purpose: a drawing takes longer than a QC
+   * check, and a Production reminder every four hours is noise while a Design
+   * reminder every four hours is useful.
+   */
+  stageSla: Record<StageKey, { days: number; mailEvery: number }>;
   notify: NotifySettings;
   company: CompanySettings;
 };
@@ -454,6 +471,16 @@ export const DEFAULT_SETTINGS: Settings = {
   accessGrants: {},
   profileDepts: {},
   accessCustom: [],
+  stageSla: {
+    sal: { days: 1, mailEvery: 4 },
+    des: { days: 1, mailEvery: 4 },
+    apr: { days: 1, mailEvery: 4 },
+    mat: { days: 1, mailEvery: 4 },
+    ps: { days: 1, mailEvery: 4 },
+    pf: { days: 1, mailEvery: 4 },
+    qc: { days: 1, mailEvery: 4 },
+    dsp: { days: 1, mailEvery: 4 },
+  },
   notify: {
     email: false, whatsapp: false, webhook: '', escalate: 2,
     digest: false, digestAt: '09:00', tz: 'Asia/Kolkata', urgent: false,
@@ -538,14 +565,14 @@ export const STAGES = ['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp'] as c
 export type StageKey = (typeof STAGES)[number];
 
 export const STAGE_META: { key: StageKey; no: number; label: string; actual: string; dept: string }[] = [
-  { key: 'sal', no: 0, label: 'Order handed over',    actual: 'Sales handover',         dept: 'Sales' },
+  { key: 'sal', no: 0, label: 'Sales handover',       actual: 'Order confirmed',        dept: 'Sales' },
   { key: 'des', no: 1, label: 'Design & BOM',        actual: 'Design done',            dept: 'Design' },
-  { key: 'apr', no: 2, label: 'Drawing approval',    actual: 'Drawing approved',       dept: 'Design' },
+  { key: 'apr', no: 2, label: 'Design approval',     actual: 'Design approved',        dept: 'Design' },
   { key: 'mat', no: 3, label: 'Material procurement', actual: 'Material received',      dept: 'Purchase' },
-  { key: 'ps',  no: 4, label: 'Production',          actual: 'Production started',     dept: 'Production' },
-  { key: 'pf',  no: 4, label: 'Production',          actual: 'Production done',        dept: 'Production' },
+  { key: 'ps',  no: 4, label: 'Production start',     actual: 'Production started',     dept: 'Production' },
+  { key: 'pf',  no: 4, label: 'Production completion', actual: 'Production done',       dept: 'Production' },
   { key: 'qc',  no: 5, label: 'QC inspection',       actual: 'QC cleared',             dept: 'QA / QC' },
-  { key: 'dsp', no: 6, label: 'Packing & dispatch',  actual: 'Dispatch done',          dept: 'Dispatch' },
+  { key: 'dsp', no: 6, label: 'Dispatch',             actual: 'Dispatch done',          dept: 'Dispatch' },
 ];
 
 export const NUMBERED_STAGES = [

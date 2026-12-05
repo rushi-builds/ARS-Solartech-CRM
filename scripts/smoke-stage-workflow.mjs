@@ -1,0 +1,250 @@
+/**
+ * The eight-step workflow, end to end, against a real Worker and a real D1.
+ *
+ * The rules worth guarding are the ones a person would notice on the floor:
+ *
+ *  - more than one person may accept a stage, and their names stack;
+ *  - Design -> approval is a loop: submit, ask for changes with a note, submit
+ *    again, approve;
+ *  - Production completion cannot happen before Production start, and the
+ *    completion row belongs to whoever started it;
+ *  - Sales handover has no undo; a designer may withdraw before approval; an
+ *    admin must give a reason to reopen anything after that.
+ *
+ * Throwaway database, its own port, the server's process tree stopped at the end.
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { rmSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const WIN = process.platform === 'win32';
+const WRANGLER = join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
+const NODE = process.execPath;
+
+const PORT = 8798;
+const BASE = `http://127.0.0.1:${PORT}`;
+const PERSIST = join(ROOT, '.wrangler', 'smoke-stage-workflow');
+
+let failed = 0;
+const ok = (label, extra = '') => console.log(`  ok   ${label}${extra ? '  ' + extra : ''}`);
+const bad = (label, detail) => {
+  failed++;
+  console.error(`  FAIL ${label}${detail ? '  ' + detail : ''}`);
+};
+const check = (cond, label, detail) => (cond ? ok(label, detail) : bad(label, detail));
+
+async function waitForServer(tries = 120) {
+  for (let i = 0; i < tries; i++) {
+    try {
+      const res = await fetch(`${BASE}/healthz`);
+      if (res.status < 500) return res;
+    } catch {
+      /* not listening yet */
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`nothing answered on ${BASE}`);
+}
+
+function stopTree(child) {
+  if (!child || child.pid === undefined) return;
+  if (WIN) {
+    spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    return;
+  }
+  try {
+    process.kill(-child.pid, 'SIGKILL');
+  } catch {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
+const jars = new Map();
+function api(who) {
+  return async (method, path, body) => {
+    const cookie = jars.get(who) || '';
+    const res = await fetch(BASE + path, {
+      method,
+      headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const setCookie = res.headers.getSetCookie?.() || [];
+    if (setCookie.length) jars.set(who, setCookie.map((c) => c.split(';')[0]).join('; '));
+    let json = {};
+    try {
+      json = await res.json();
+    } catch {
+      /* empty body */
+    }
+    return { status: res.status, json };
+  };
+}
+
+const signIn = async (who, email, password) => api(who)('POST', '/api/auth/login', { email, password });
+
+let server = null;
+
+try {
+  rmSync(PERSIST, { recursive: true, force: true });
+  server = spawn(NODE, [WRANGLER, 'dev', '--config', 'wrangler.dev.jsonc', '--port', String(PORT), '--ip', '127.0.0.1', '--persist-to', PERSIST], {
+    cwd: ROOT,
+    stdio: 'ignore',
+    detached: !WIN,
+  });
+  await waitForServer();
+
+  const owner = api('owner');
+  const setup = await owner('POST', '/api/auth/setup', { email: 'owner@test.local', password: 'TestPass123!', name: 'Owner' });
+  check(setup.status === 200, 'owner account created', `HTTP ${setup.status}`);
+
+  const people = [
+    ['design1', 'Design', 'Neha'],
+    ['design2', 'Design', 'Ravi'],
+    ['purchase', 'Purchase', 'Sagar'],
+    ['production', 'Production', 'Vikas'],
+    ['qc', 'QA / QC', 'Pooja'],
+  ];
+  for (const [who, dept, name] of people) {
+    const r = await owner('POST', '/api/users', {
+      email: `${who}@test.local`, password: 'TestPass123!', name, role: 'editor', dept,
+    });
+    check(r.status === 200, `${dept} editor ${name} exists`, `HTTP ${r.status}`);
+  }
+  // The Design TL approves drawings and moves them between designers. Both ticks
+  // are given to this one account, which is the point of them being two.
+  const tl = await owner('POST', '/api/users', {
+    email: 'tl@test.local', password: 'TestPass123!', name: 'Design TL', role: 'editor', dept: 'Design',
+  });
+  check(tl.status === 200, 'a Design TL exists', `HTTP ${tl.status}`);
+
+  const boot0 = (await owner('GET', '/api/bootstrap')).json;
+  const settings = boot0.settings;
+  const access = { ...settings.access };
+  const editorList = new Set(access.editor || []);
+  editorList.add('apr');
+  editorList.add('das');
+  access.editor = [...editorList];
+  const putSettings = await owner('PUT', '/api/settings', {
+    ...settings, access, accessVersion: settings.accessVersion,
+    stageSla: { ...settings.stageSla, des: { days: 2, mailEvery: 6 } },
+  });
+  check(putSettings.status === 200, 'the matrix takes the two Design ticks', `HTTP ${putSettings.status}`);
+  check(putSettings.json.settings?.access?.editor?.includes('das'), 'and keeps Design reassign');
+  check(putSettings.json.settings?.stageSla?.des?.days === 2, 'the per-stage chase is stored',
+    JSON.stringify(putSettings.json.settings?.stageSla?.des));
+  check(putSettings.json.settings?.stageSla?.des?.mailEvery === 6, 'with its own reminder window');
+
+  for (const who of ['design1', 'design2', 'purchase', 'production', 'qc', 'tl']) {
+    await signIn(who, `${who}@test.local`, 'TestPass123!');
+  }
+
+  const order = await owner('POST', '/api/orders', { customer: 'Workflow Co', conf_date: '2026-11-05', mt: 4 });
+  const orderId = (order.json.orders || [])[0]?.id || order.json.id;
+  check(Boolean(orderId), 'an order to walk through', orderId || 'none');
+
+  const tick = (who, stage) => api(who)('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/${stage}`, { date: '2026-11-20' });
+  const clear = (who, stage) => api(who)('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/${stage}`, { date: null });
+  const assign = (stage, subs) => owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/${stage}/assign`, { subs });
+  const claim = (who, stage) => api(who)('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/${stage}/claim`, {});
+  const orderNow = async () => ((await owner('GET', '/api/bootstrap')).json.orders || []).find((o) => o.id === orderId) || {};
+  const teamOn = (o, stage) => ((o.asg || {})[stage]?.all || []).map((p) => p.sub);
+  const userSub = async (email) => (((await owner('GET', '/api/bootstrap')).json.users) || []).find((u) => u.email === email)?.sub;
+
+  const design1 = await userSub('design1@test.local');
+  const design2 = await userSub('design2@test.local');
+
+  console.log('Sales hands over, and two designers may share the work');
+  {
+    const o = await orderNow();
+    check(Boolean(o.a?.sal), 'the hand-over is done on arrival', JSON.stringify(o.a || {}));
+    const r = await assign('des', [design1, design2]);
+    check(r.status === 200, 'both designers are put on Design', `HTTP ${r.status}`);
+    const o2 = await orderNow();
+    check(teamOn(o2, 'des').length === 2, 'and the names stack', teamOn(o2, 'des').join(','));
+  }
+
+  console.log('accepting a step adds a name instead of replacing one');
+  {
+    const before = teamOn(await orderNow(), 'des').length;
+    const r = await claim('design1', 'des');
+    check(r.status === 200, 'a designer may accept their own step', `HTTP ${r.status}`);
+    const after = teamOn(await orderNow(), 'des');
+    check(after.length === before, 'and accepting twice changes nothing', after.join(','));
+    // Somebody who is not on the step may still take it: the list is the team.
+    await assign('des', [design1]);
+    const add = await claim('design2', 'des');
+    check(add.status === 200, 'a second designer may join', `HTTP ${add.status}`);
+    check(teamOn(await orderNow(), 'des').length === 2, 'and the first stays');
+  }
+
+  console.log('Design -> approval is a loop, not a one-way tick');
+  {
+    const done = await tick('design1', 'des');
+    check(done.status === 200, 'Design & BOM is marked done', `HTTP ${done.status}`);
+    const o = await orderNow();
+    check(o.apr?.apr?.state === 'pending', 'and approval is now waiting', JSON.stringify(o.apr));
+
+    const empty = await api('tl')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr/changes`, { note: '' });
+    check(empty.status === 400, 'a change ask with no words is refused', `HTTP ${empty.status}`);
+
+    const back = await api('tl')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr/changes`, { note: 'BOM row 3 missing; 6 purlins in drawing, 7 in quote' });
+    check(back.status === 200, 'the TL sends it back with a note', `HTTP ${back.status}`);
+    const o2 = await orderNow();
+    check(o2.apr?.apr?.state === 'changes', 'the row says changes were asked for', JSON.stringify(o2.apr));
+    check(/purlins/.test(o2.apr?.apr?.note || ''), 'and the note is kept', o2.apr?.apr?.note || '');
+    check(!o2.a?.des, 'Design is open again', JSON.stringify(o2.a || {}));
+
+    await tick('design1', 'des');
+    const o3 = await orderNow();
+    check(o3.apr?.apr?.state === 'pending', 'resubmitting puts it back in front of the TL', JSON.stringify(o3.apr));
+    const yes = await tick('tl', 'apr');
+    check(yes.status === 200, 'the TL approves', `HTTP ${yes.status}`);
+    const o4 = await orderNow();
+    check(o4.apr?.apr?.state === 'approved', 'and the row says approved', JSON.stringify(o4.apr));
+    check(Boolean(o4.a?.apr), 'with the date it was approved on');
+  }
+
+  console.log('Production needs an explicit start, and completion follows it');
+  {
+    const early = await tick('production', 'pf');
+    check(early.status === 409, 'completion before start is refused', `HTTP ${early.status}`);
+    check(/start/i.test(early.json.message || ''), 'in words, not a code', early.json.message || '');
+    const start = await tick('production', 'ps');
+    check(start.status === 200, 'Production start is marked', `HTTP ${start.status}`);
+    const o = await orderNow();
+    check(teamOn(o, 'ps').length >= 1, 'and the starter is on it', teamOn(o, 'ps').join(','));
+    const fin = await tick('production', 'pf');
+    check(fin.status === 200, 'completion then works', `HTTP ${fin.status}`);
+    const o2 = await orderNow();
+    check(teamOn(o2, 'pf').length === teamOn(o2, 'ps').length,
+      'and the completion row carries the starter team', `${teamOn(o2, 'pf').join(',')} vs ${teamOn(o2, 'ps').join(',')}`);
+  }
+
+  console.log('the two Design ticks are separate');
+  {
+    const boot = (await owner('GET', '/api/bootstrap')).json;
+    const actions = boot.settings.access.editor || [];
+    check(actions.includes('apr'), 'Design approval is a tick of its own');
+    check(actions.includes('das'), 'so is Design reassign');
+    const me = (boot.users || []).find((u) => u.email === 'tl@test.local') || {};
+    check(me.das !== false, 'and the TL holds them');
+  }
+} catch (e) {
+  failed += 1;
+  console.error('  FAIL ' + (e && e.message ? e.message : String(e)));
+} finally {
+  if (server) stopTree(server);
+}
+
+if (failed) {
+  console.error(`\n${failed} check(s) failed`);
+  process.exit(1);
+}
+console.log('\nall checks passed');
+process.exit(0);

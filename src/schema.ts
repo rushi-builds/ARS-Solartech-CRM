@@ -127,6 +127,13 @@ export const ALTERS: string[] = [
   `ALTER TABLE orders ADD COLUMN design_ready TEXT`,
   `ALTER TABLE order_stages ADD COLUMN done_sub TEXT`,
   `ALTER TABLE order_stages ADD COLUMN done_name TEXT`,
+  // The Design TL's verdict. 'pending' while the drawing sits with them,
+  // 'changes' when they asked for something and the design is back with Design,
+  // 'approved' once it may go to Purchase.
+  `ALTER TABLE order_stages ADD COLUMN approval_state TEXT`,
+  `ALTER TABLE order_stages ADD COLUMN changes_note TEXT`,
+  `ALTER TABLE order_stages ADD COLUMN changes_by TEXT`,
+  `ALTER TABLE order_stages ADD COLUMN changes_at TEXT`,
   `ALTER TABLE orders ADD COLUMN approval TEXT NOT NULL DEFAULT 'pending'`,
   `ALTER TABLE orders ADD COLUMN approved_by TEXT`,
   `ALTER TABLE orders ADD COLUMN approved_at TEXT`,
@@ -595,7 +602,13 @@ const REVISION_TABLES = [
 // first. `dept` stays the primary, so the profile card and every older row keep
 // meaning what they meant; this is the rest of the list. A shop this size has
 // people who cover two floors.
-export const SCHEMA_VERSION = 25;
+//
+// 26: the design approval loop. Design approval is not a date any more: it is a
+// verdict the Design TL gives, and "need changes" has to carry the points the
+// designer has to answer. Four columns on order_stages hold that - the state,
+// the note, who asked and when - so the ask survives the fix and the order's
+// history keeps what was actually said.
+export const SCHEMA_VERSION = 26;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

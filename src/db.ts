@@ -1057,6 +1057,35 @@ export async function listOrderRows(db: D1Database): Promise<OrderRow[]> {
   return (results || []).map(scrubOrderDates);
 }
 
+/**
+ * Record the Design TL's verdict on a drawing.
+ *
+ * A date says a step happened; this says what was decided. `changes` keeps the
+ * points the designer has to answer - the note is the message, it is mailed, and
+ * it stays on the order after the fix, so the next person reading the row knows
+ * what was asked rather than only that something was.
+ */
+export async function setStageApproval(
+  db: D1Database,
+  orderId: string,
+  stage: StageKey,
+  state: 'pending' | 'changes' | 'approved' | null,
+  note: string | null,
+  by: string | null,
+) {
+  const at = nowISO();
+  await db
+    .prepare(
+      `INSERT INTO order_stages (order_id, stage, approval_state, changes_note, changes_by, changes_at, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(order_id, stage) DO UPDATE SET approval_state = excluded.approval_state,
+         changes_note = excluded.changes_note, changes_by = excluded.changes_by,
+         changes_at = excluded.changes_at, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+    )
+    .bind(orderId, stage, state, note, by, state === 'changes' ? at : null, by || 'system', at)
+    .run();
+}
+
 /** Drop date values that are not real calendar days (see listOrderRows). */
 export function scrubOrderDates(row: any) {
   for (const k of ['po_date', 'conf_date', 'due_date']) {
@@ -1075,6 +1104,19 @@ export type StageRow = {
   assigned_list?: string | null;
   done_sub?: string | null;
   done_name?: string | null;
+  /** Design approval only: 'pending', 'changes' or 'approved'. */
+  approval_state?: string | null;
+  changes_note?: string | null;
+  changes_by?: string | null;
+  changes_at?: string | null;
+};
+
+/** The Design TL's verdict on a drawing, and the points behind a change ask. */
+export type StageApproval = {
+  state: 'pending' | 'changes' | 'approved' | null;
+  note: string | null;
+  by: string | null;
+  at: string | null;
 };
 
 /**
@@ -1120,7 +1162,7 @@ export function readAssignees(r: {
 
 export async function listStageRows(db: D1Database): Promise<StageRow[]> {
   const { results } = await db
-    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name FROM order_stages')
+    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name, approval_state, changes_note, changes_by, changes_at FROM order_stages')
     .all<StageRow>();
   // Same defence as listOrderRows: a legacy stage date is ignored, not fatal.
   return (results || []).map((r) => {
@@ -1147,7 +1189,8 @@ export async function listStagesForOrders(db: D1Database, ids: string[]): Promis
   if (!wanted.length) return [];
   const { results } = await db
     .prepare(
-      `SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name
+      `SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name,
+              approval_state, changes_note, changes_by, changes_at
          FROM order_stages WHERE order_id IN (${inList(wanted)})`,
     )
     .bind(...wanted)
@@ -1228,12 +1271,22 @@ export function enrich(
 ): EnrichedOrder[] {
   const actuals: Record<string, Actuals> = {};
   const asg: Record<string, Record<string, StageAsg>> = {};
+  const approval: Record<string, Record<string, StageApproval>> = {};
   const verif: Record<string, Record<string, { name: string | null; at: string | null; sub?: string | null }>> = {};
   for (const r of stageRows) {
     const onStage = readAssignees(r);
     if (onStage.length) {
       asg[r.order_id] = asg[r.order_id] || {};
       asg[r.order_id][r.stage] = { sub: onStage[0].sub, name: onStage[0].name, all: onStage };
+    }
+    if (r.approval_state || r.changes_note) {
+      approval[r.order_id] = approval[r.order_id] || {};
+      approval[r.order_id][r.stage] = {
+        state: (r.approval_state as StageApproval['state']) || null,
+        note: r.changes_note || null,
+        by: r.changes_by || null,
+        at: r.changes_at || null,
+      };
     }
     if (!r.actual_date) continue;
     if (!actuals[r.order_id]) actuals[r.order_id] = {};
@@ -1254,6 +1307,7 @@ export function enrich(
       ...o,
       a,
       asg: asg[o.id] || {},
+      apr: approval[o.id] || {},
       verif: verif[o.id] || {},
       live: liveStatus(o as PlanOrder, a, dispatched[o.id] || 0, settings, heads, today),
     };

@@ -275,16 +275,21 @@ try {
   void retry;
   check(retry.json?.urgentMail === 2, `a failed urgent mail is retried on the next sweep (sent ${retry.json?.urgentMail})`);
 
-  /* ── 6. the reminder window: silent for 7 days, then one more ───── */
-  const yesterday = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
-  await dbCmd(`UPDATE mail_log SET day = '${yesterday(3)}' WHERE kind LIKE 'urgent:%'`);
+  /* ── 6. the reminder window: per stage, in hours ──────────────────
+     A late step used to be chased once a week, fixed. Settings -> Planning now
+     sets the window per stage (four hours by default), so the ledger is asked
+     in hours: inside the window nothing goes out, outside it one more does. */
+  const hoursAgo = (n) => new Date(Date.now() - n * 3600000).toISOString();
+  await dbCmd(`UPDATE mail_log SET sent_at = '${hoursAgo(1)}' WHERE kind LIKE 'urgent:%'`);
   delivered = [];
   await api('/api/alerts/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
-  check(delivered.filter((m) => /^Overdue/.test(m.subject)).length === 0, 'no reminder 3 days after the last one');
+  check(delivered.filter((m) => /^Overdue/.test(m.subject)).length === 0,
+    'no reminder inside the stage window');
 
-  await dbCmd(`UPDATE mail_log SET day = '${yesterday(8)}' WHERE kind LIKE 'urgent:%'`);
-  const weekly = await api('/api/alerts/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
-  check(weekly.json?.urgentMail === 2, `a reminder goes out after a week (sent ${weekly.json?.urgentMail})`);
+  const yesterday = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  await dbCmd(`UPDATE mail_log SET sent_at = '${hoursAgo(6)}', day = '${yesterday(1)}' WHERE kind LIKE 'urgent:%'`);
+  const again = await api('/api/alerts/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+  check(again.json?.urgentMail === 2, `a reminder goes out once the window has passed (sent ${again.json?.urgentMail})`);
 
   /* ── 7. the preview never sends, and scopes correctly ──────────── */
   delivered = [];

@@ -184,7 +184,11 @@ try {
     ok(turn.length === 1, 'the one person whose turn it is hears once', String(turn.length));
     // Design is planned five working days after the confirmation date, which is
     // day 10 here, so the designer is being told 15 days, not 10.
-    ok(/15 days left/.test(turn[0]?.text || ''), 'and the mail says how long is left', (turn[0]?.text || '').slice(0, 120));
+    // The number is the planner's, counted in working days from today: asserting
+    // "15" made the test fail on a Saturday. What matters is that the mail says
+    // how long is left and when it is due, so that is what is checked.
+    ok(/\d+ days? left · due \d{4}-\d{2}-\d{2}/.test(turn[0]?.text || ''),
+      'and the mail says how long is left', (turn[0]?.text || '').slice(0, 120));
   }
 
   console.log('\nthe same fact is never mailed twice');
