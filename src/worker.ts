@@ -201,6 +201,7 @@ import {
   getStageRequest,
   listStageRequests,
   readAssignees,
+  setStageApproval,
   type Action,
   type StageAssignee,
   type StageRequestKind,
@@ -1797,7 +1798,45 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
     return c.json({ error: 'not_assigned', message: `${who} ${onStage.length > 1 ? 'are' : 'is'} handling this stage` }, 403);
   }
 
+  // Production completion is not a separate event that anybody may declare: it
+  // follows a start. Marking it before the shop has started let a batch read as
+  // finished while nothing had begun, and the two rows disagreed on every
+  // report. Start first, then completion - and completion carries the starter's
+  // team, because the people who started the batch are the people who finish it.
+  if (stage === 'pf' && d && !actuals.ps) {
+    return c.json({
+      error: 'production_not_started',
+      message: 'Mark Production start first - completion follows it.',
+    }, 409);
+  }
+
   await setStage(c.env.DB, id, stage, d, planned ?? null, u.sub, u.name);
+  // Whoever closes a step was on it: marking a stage done by hand is also the
+  // act of accepting it, so the name the shop reads afterwards is a real one
+  // rather than "the department".
+  if (d && stage !== 'sal' && !onStage.some((p) => p.sub === u.sub)) {
+    await assignStage(c.env.DB, id, stage,
+      [...onStage, { sub: u.sub, name: u.name || u.email || null }].slice(0, 12), u.sub);
+  }
+  if (stage === 'pf' && d && !onStage.length) {
+    const startRow = await c.env.DB
+      .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+      .bind(id, 'ps')
+      .first<any>();
+    const starters = readAssignees(startRow);
+    if (starters.length) await assignStage(c.env.DB, id, 'pf', starters, u.sub);
+  }
+  // The drawing's verdict lives on the row, not in a date: ticking Design
+  // approval is the TL saying yes, and it is what Purchase waits for. Ticking
+  // Design & BOM puts the drawing back in front of whoever may approve it.
+  if (stage === 'apr') {
+    if (d) await setStageApproval(c.env.DB, id, 'apr', 'approved', null, u.sub);
+    else await setStageApproval(c.env.DB, id, 'apr', null, null, u.sub);
+  }
+  if (stage === 'des') {
+    await setStageApproval(c.env.DB, id, 'apr', d ? 'pending' : null, null, u.sub);
+    if (d) await tellApprovers(c, id, order, u).catch(() => {});
+  }
   const label = STAGE_META.find((m) => m.key === stage)?.actual || stage;
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, d ? 'stage_done' : 'stage_reopen',
     d ? `${label} - ${d}` : `${label} cleared`);
@@ -1808,12 +1847,116 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
   return c.json({ ok: true, ...await receipt(c) });
 });
 
-// Pick the person inside the department who works this stage.
-app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
+/**
+ * The drawing is ready: tell whoever may approve it, now.
+ *
+ * Waiting for the next cron tick meant the TL heard about the drawing on the
+ * same clock as an overdue alert - and the designer stood next to a finished
+ * drawing wondering whether anybody had seen it.
+ */
+async function tellApprovers(c: any, id: string, order: any, by: User) {
+  const settings = await getSettings(c.env.DB);
+  const people = await listUsers(c.env.DB);
+  const custom = (settings.accessCustom || []).map((d) => d.key);
+  for (const p of people) {
+    if (!p.active || p.sub === by.sub || mailSilent(settings, p)) continue;
+    // The same answer the approve button gets: role, department, a personal
+    // grant, or a floor an admin gave them in Access control.
+    const caps = capabilities(p, settings.access, settings.accessPeople, custom,
+      settings.accessDept, settings.accessGrants);
+    if (!caps.apr) continue;
+    await notifyUser(c, p, 'Design ready for approval',
+      `${id} - ${order?.customer || 'customer'} · design & BOM is done, approval is waiting.`, id).catch(() => {});
+  }
+}
+
+// Accept a stage: the person it belongs to puts their own name on it.
+//
+// This is how Design, Purchase, Production, QC and Dispatch all begin. It used
+// to be an admin-only act, so a designer with a drawing in front of them waited
+// for somebody else to put it on them - and a second designer could not join
+// without replacing the first.
+app.post('/api/orders/:id/stages/:stage/claim', async (c) => {
   const stage = c.req.param('stage') as StageKey;
   if (!(STAGES as readonly string[]).includes(stage)) return c.json({ error: 'bad_stage' }, 400);
   const denied = guard(c, stage as Action);
   if (denied) return denied;
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare('SELECT id, customer FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+  const u: User = c.get('user');
+  const row = await c.env.DB
+    .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+    .bind(id, stage)
+    .first<any>();
+  const current = readAssignees(row);
+  if (current.some((p) => p.sub === u.sub)) return c.json({ ok: true, ...await receipt(c) });
+  const next = [...current, { sub: u.sub, name: u.name || u.email || null }].slice(0, 12);
+  await assignStage(c.env.DB, id, stage, next, u.sub);
+  const label = STAGE_META.find((m) => m.key === stage)?.label || stage;
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'stage_claim',
+    `${label}: ${u.name || u.email} accepted`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+/**
+ * Design approval says no, in words.
+ *
+ * "Need changes" is not a tick that clears a date: the designer has to know
+ * what to fix. The note is required, it is mailed to the designers who
+ * submitted the drawing, and it stays on the row after the fix so the history
+ * keeps what was actually asked. The design stage reopens with it.
+ */
+app.post('/api/orders/:id/stages/apr/changes', async (c) => {
+  const denied = guard(c, 'apr');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare('SELECT id, customer FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+  const body = await jsonBody(c);
+  const note = str(body.note, 1200);
+  if (!note || note.trim().length < 3) {
+    return c.json({ error: 'note_required', message: 'Write what needs to change - the designer only sees this note.' }, 400);
+  }
+  const u: User = c.get('user');
+  // The design goes back to the people who worked it; if nobody had accepted
+  // it, every designer hears, because somebody has to pick it up.
+  const desRow = await c.env.DB
+    .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+    .bind(id, 'des')
+    .first<any>();
+  const designers = readAssignees(desRow);
+  await setStage(c.env.DB, id, 'des', null, null, u.sub, null);
+  await setStageApproval(c.env.DB, id, 'apr', 'changes', note.trim(), u.sub);
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'changes_requested',
+    `Design changes requested: ${note.trim().slice(0, 160)}`);
+  const settings = await getSettings(c.env.DB);
+  const people = await listUsers(c.env.DB);
+  const targets = designers.length
+    ? people.filter((p) => designers.some((d) => d.sub === p.sub))
+    : people.filter((p) => p.active && sameDept('Design', departmentOf(p)));
+  for (const t of targets) {
+    if (t.sub === u.sub || mailSilent(settings, t)) continue;
+    await notifyUser(c, t, 'Design changes needed',
+      `${id} - ${note.trim().slice(0, 240)}`, id).catch(() => {});
+  }
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+// Pick the person inside the department who works this stage.
+app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
+  const stage = c.req.param('stage') as StageKey;
+  if (!(STAGES as readonly string[]).includes(stage)) return c.json({ error: 'bad_stage' }, 400);
+  // On Design there are two ways in: working the drawing (`des`) and moving it
+  // between designers (`das`). A TL who approves drawings does not have to be
+  // the person who ticks the design off.
+  if (stage === 'des') {
+    const caps: Record<string, boolean> = c.get('caps') || {};
+    if (!caps.des && !caps.das) return guard(c, 'des');
+  } else {
+    const denied = guard(c, stage as Action);
+    if (denied) return denied;
+  }
   const id = c.req.param('id');
   const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
   if (!order) return c.json({ error: 'not_found' }, 404);
@@ -2377,6 +2520,18 @@ function sanitizeSettings(raw: any): Settings {
     accessGrants: sanitizeGrants(raw?.accessGrants, allowed),
     profileDepts: sanitizeProfileDepts(raw?.profileDepts),
     accessCustom: customKeys,
+    // How long a stage may sit, and how often the people on it hear about it.
+    // Both numbers are clamped here because they end up in cron arithmetic: a
+    // zero-hour reminder would mail on every tick, and a 900-day grace would
+    // quietly switch the chase off for a stage nobody can see is stuck.
+    stageSla: STAGES.reduce((out, key) => {
+      const row = raw?.stageSla?.[key];
+      out[key] = {
+        days: Math.round(clamp(row?.days, 0, 60, DEFAULT_SETTINGS.stageSla[key].days)),
+        mailEvery: Math.round(clamp(row?.mailEvery, 1, 168, DEFAULT_SETTINGS.stageSla[key].mailEvery)),
+      };
+      return out;
+    }, {} as Settings['stageSla']),
     notify: {
       email: !!raw?.notify?.email,
       whatsapp: !!raw?.notify?.whatsapp,
@@ -3901,7 +4056,23 @@ async function urgentAlreadySent(
   orderId: string,
   kind: string,
   today: string,
+  everyHours?: number,
 ): Promise<boolean> {
+  // A stage can be asked to remind every few hours (Settings -> Planning), which
+  // a day-keyed ledger cannot answer. When it is, the mail log's own timestamp
+  // decides: one mail per stage per person per window, however many ticks run.
+  if (everyHours && everyHours < 24) {
+    const cutoff = new Date(Date.now() - Math.max(1, everyHours) * 3600000).toISOString();
+    const row = await db
+      .prepare(
+        `SELECT status FROM mail_log
+          WHERE sub = ? AND sent_at >= ? AND kind = ?
+            AND status != 'failed' LIMIT 1`,
+      )
+      .bind(sub, cutoff, `urgent:${stageKey}:${orderId}:${kind}`)
+      .first<any>();
+    return !!row;
+  }
   const since = iso(new Date(new Date(today + 'T00:00:00Z').getTime() - (URGENT_REMIND_DAYS - 1) * 86400000));
   // A "due today" nudge is a different fact from the later overdue mail, so the
   // kind is part of the prefix and the two never mask each other.
@@ -4545,9 +4716,18 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
 
     const assigned = o.asg?.[stageKey]?.sub ? bySub.get(o.asg[stageKey]!.sub!) : null;
     const label = stageKey === 'sal' ? 'Sales handover' : meta?.label || o.live.stage;
+    // How long this stage may sit, and how often it is chased - both come from
+    // Settings -> Planning, per stage. The defaults (one day, every four hours
+    // for the first mail of the day) are what the sweep did before there was a
+    // setting, so an upgraded workspace chases exactly as it did.
+    const sla = (settings.stageSla || (DEFAULT_SETTINGS.stageSla as any))?.[stageKey] || {};
+    const grace = Math.max(0, Math.min(60, Number(sla.days ?? 1)));
+    const everyHours = Math.max(1, Math.min(168, Number(sla.mailEvery ?? 24)));
     let kind: 'overdue' | 'due_today' | null = null;
-    if (days < 0) kind = 'overdue';
-    else if (days === 0) kind = 'due_today';
+    if (days < 0) {
+      if (-days < grace) continue;
+      kind = 'overdue';
+    } else if (days === 0) kind = 'due_today';
     if (!kind) continue;
 
     const late = kind === 'overdue';
@@ -4596,7 +4776,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
           // One claim per person per fact per reminder window. Asking the window
           // first and claiming after would let two overlapping cron runs both
           // answer "no mail yet" and both post.
-          const recently = await urgentAlreadySent(db, t.sub, stageKey, o.id, kind, today);
+          const recently = await urgentAlreadySent(db, t.sub, stageKey, o.id, kind, today, everyHours);
           if (recently) continue;
           const claimed = await claimMail(db, { sub: t.sub, day: today, kind: urgentKind, to: mail.to });
           if (!claimed) continue;
