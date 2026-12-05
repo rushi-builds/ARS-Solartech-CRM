@@ -25,7 +25,12 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
+      # Full history, because the sidebar's build number is the commit count.
+      # A depth-1 checkout reports "1" for every deploy, which is how a version
+      # label ends up frozen at v2.1 for a week.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -55,30 +60,86 @@ jobs:
         # The account id, the D1 database and the Durable Object migration all
         # live in wrangler.jsonc; wrangler applies the migration itself.
 
-      - name: Is the deployment the thing that is running?
+      # Three separate questions, in three steps, because a combined step that
+      # fails tells nobody which one answered wrong. Each prints what it saw and
+      # puts it in the summary.
+      - name: The Worker answers
         if: steps.token.outputs.have == 'yes'
         env:
           HOST: https://cloud.arssolartech.co.in
         run: |
           set -u
-          sleep 10
-          echo "health:"
-          curl -fsS "$HOST/healthz" | tee /tmp/healthz
-          grep -q '"ok":true' /tmp/healthz
-          echo "headers on the page:"
-          curl -fsSI "$HOST/" | tee /tmp/head
-          grep -qi '^x-robots-tag: noindex' /tmp/head
-          echo "socket refuses a stranger:"
-          curl -fsS "$HOST/live" | tee /tmp/live
-          grep -q 'signin_required' /tmp/live
+          sleep 8
+          code=$(curl -sS -o /tmp/healthz -w '%{http_code}' "$HOST/healthz" || echo 000)
+          cat /tmp/healthz || true
+          echo "status $code"
+          if [ "$code" != "200" ] || ! grep -q '"ok":true' /tmp/healthz; then
+            body=$(head -c 300 /tmp/healthz 2>/dev/null | tr '\n' ' ')
+            echo "::error title=Health check answered $code::$body"
+            exit 1
+          fi
+
+      - name: The page carries its headers
+        if: steps.token.outputs.have == 'yes'
+        env:
+          HOST: https://cloud.arssolartech.co.in
+        run: |
+          set -u
+          code=$(curl -sS -D /tmp/head -o /dev/null -w '%{http_code}' "$HOST/")
+          echo "status $code"
+          sed -n '1,12p' /tmp/head || true
+          if [ "$code" != "200" ] || ! grep -qi '^x-robots-tag: noindex' /tmp/head; then
+            echo "::error title=The page did not answer with its noindex header::status $code"
+            exit 1
+          fi
+
+      - name: The socket refuses a stranger
+        if: steps.token.outputs.have == 'yes'
+        env:
+          HOST: https://cloud.arssolartech.co.in
+        run: |
+          set -u
+          code=$(curl -sS -o /tmp/live -w '%{http_code}' "$HOST/live" || echo 000)
+          echo "status $code"
+          cat /tmp/live || true
+          if ! grep -q 'signin_required' /tmp/live; then
+            body=$(head -c 300 /tmp/live 2>/dev/null | tr '\n' ' ')
+            echo "::error title=/live did not refuse a stranger::status $code $body"
+            exit 1
+          fi
+
+      - name: The assets are this build
+        if: steps.token.outputs.have == 'yes'
+        env:
+          HOST: https://cloud.arssolartech.co.in
+        run: |
+          set -u
           # The fingerprint in the page must be the one this build wrote. Assets
-          # can trail a deploy by a few seconds, so give them a minute.
+          # can trail a deploy by a few seconds on one edge and by minutes on
+          # another, so this waits up to four minutes instead of one, and the
+          # last answer is put in the run summary: a red step that only says
+          # "wrong fingerprint" cannot be acted on, one that prints both
+          # fingerprints can.
           ok=0
-          for i in 1 2 3 4 5; do
-            if npm run --silent verify:deploy -- "$HOST"; then ok=1; break; fi
-            sleep 15
+          out=''
+          for i in $(seq 1 12); do
+            if out=$(npm run --silent verify:deploy -- "$HOST" 2>&1); then ok=1; echo "$out"; break; fi
+            echo "attempt $i:"
+            echo "$out"
+            sleep 20
           done
-          [ "$ok" = 1 ]
+          if [ "$ok" != 1 ]; then
+            {
+              echo "### The live assets are not this build"
+              echo
+              echo '```'
+              echo "$out"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            fingerprints=$(printf '%s' "$out" | grep -E 'app\.js|styles\.css' | tr '\n' '|' | cut -c1-350)
+            echo "::error title=Live assets are not this build::$fingerprints"
+            exit 1
+          fi
 
       - name: What was deployed
         if: steps.token.outputs.have == 'yes'

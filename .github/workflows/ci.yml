@@ -126,6 +126,18 @@ jobs:
       # focus, reset scroll and threw away the hit-test cache.
       - name: Smoke-test a refresh does not rebuild the screen
         run: npm run smoke:no-jank
+      # The pages that made you wait, the counters that stopped after two visits,
+      # and the empty overlay that could swallow every click.
+      - name: Smoke-test how a page opens
+        run: npm run smoke:page-open
+      # A tab that cannot read its own numbers must say so once, not ask the
+      # server again on every repaint and freeze the window.
+      - name: Smoke-test analytics when the read fails
+        run: npm run smoke:analytics-retry
+      # The order import scan: the ring climbs a point per field, found and
+      # missing are both listed, and the review is up in about a second.
+      - name: Smoke-test the import scan
+        run: npm run smoke:import-scan
       # Four deploys landed and the browser kept running the old app.js. This
       # asserts the deployed HTML asks for a URL that changes with the file.
       - name: Smoke-test the deploy can reach the screen
