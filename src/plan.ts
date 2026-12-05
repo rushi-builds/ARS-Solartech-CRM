@@ -472,14 +472,14 @@ export const DEFAULT_SETTINGS: Settings = {
   profileDepts: {},
   accessCustom: [],
   stageSla: {
-    sal: { days: 1, mailEvery: 4 },
-    des: { days: 1, mailEvery: 4 },
-    apr: { days: 1, mailEvery: 4 },
-    mat: { days: 1, mailEvery: 4 },
-    ps: { days: 1, mailEvery: 4 },
-    pf: { days: 1, mailEvery: 4 },
-    qc: { days: 1, mailEvery: 4 },
-    dsp: { days: 1, mailEvery: 4 },
+    sal: { days: 1, mailEvery: 5 },
+    des: { days: 1, mailEvery: 5 },
+    apr: { days: 1, mailEvery: 5 },
+    mat: { days: 1, mailEvery: 5 },
+    ps: { days: 1, mailEvery: 5 },
+    pf: { days: 1, mailEvery: 5 },
+    qc: { days: 1, mailEvery: 5 },
+    dsp: { days: 1, mailEvery: 5 },
   },
   notify: {
     email: false, whatsapp: false, webhook: '', escalate: 2,
@@ -567,12 +567,12 @@ export type StageKey = (typeof STAGES)[number];
 export const STAGE_META: { key: StageKey; no: number; label: string; actual: string; dept: string }[] = [
   { key: 'sal', no: 0, label: 'Sales handover',       actual: 'Order confirmed',        dept: 'Sales' },
   { key: 'des', no: 1, label: 'Design & BOM',        actual: 'Design done',            dept: 'Design' },
-  { key: 'apr', no: 2, label: 'Design approval',     actual: 'Design approved',        dept: 'Design' },
-  { key: 'mat', no: 3, label: 'Material procurement', actual: 'Material received',      dept: 'Purchase' },
-  { key: 'ps',  no: 4, label: 'Production start',     actual: 'Production started',     dept: 'Production' },
-  { key: 'pf',  no: 4, label: 'Production completion', actual: 'Production done',       dept: 'Production' },
-  { key: 'qc',  no: 5, label: 'QC inspection',       actual: 'QC cleared',             dept: 'QA / QC' },
-  { key: 'dsp', no: 6, label: 'Dispatch',             actual: 'Dispatch done',          dept: 'Dispatch' },
+  { key: 'apr', no: 2, label: 'Design approval',     actual: 'Design TL',              dept: 'Design' },
+  { key: 'mat', no: 3, label: 'Material procurement', actual: 'Material planning',      dept: 'Purchase' },
+  { key: 'ps',  no: 4, label: 'Production start',     actual: 'Production',             dept: 'Production' },
+  { key: 'pf',  no: 4, label: 'Production completion', actual: 'Production',            dept: 'Production' },
+  { key: 'qc',  no: 5, label: 'QC inspection',       actual: 'Quality inspection',     dept: 'QA / QC' },
+  { key: 'dsp', no: 6, label: 'Dispatch',             actual: 'Packing & dispatch',     dept: 'Dispatch' },
 ];
 
 export const NUMBERED_STAGES = [

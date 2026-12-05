@@ -1810,6 +1810,39 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
     }, 409);
   }
 
+  // Taking a done date off is a decision with a reason, not a stray click: the
+  // button next to a green tick used to undo a week's work silently. Anybody on
+  // a step may still *withdraw* their own Design before it has been approved -
+  // that is fixing an upload, not rewriting history - and everything else needs
+  // an admin and a sentence that goes into the log.
+  // Only a step that is actually finished has history to undo: clearing a step
+  // that was never marked is a no-op and needs no ceremony.
+  const wasDone = await c.env.DB
+    .prepare('SELECT actual_date FROM order_stages WHERE order_id = ? AND stage = ?')
+    .bind(id, stage)
+    .first<any>();
+  if (!d && wasDone?.actual_date) {
+    // `str` gives null for "not sent", which is not the same as "sent empty":
+    // both are refused, but only one of them has words in it to check.
+    const reason = str(body.reason, 400) || '';
+    const ownDesign = stage === 'des'
+      && (onStage.some((p) => p.sub === u.sub) || full);
+    const approvalRow = await c.env.DB
+      .prepare('SELECT approval_state FROM order_stages WHERE order_id = ? AND stage = ?')
+      .bind(id, 'apr')
+      .first<any>();
+    const approved = String(approvalRow?.approval_state || '') === 'approved';
+    if (!full && !(ownDesign && !approved)) {
+      return c.json({ error: 'reopen_needs_admin', message: 'Only an admin can reopen a finished step' }, 403);
+    }
+    if (!(ownDesign && !approved) && reason.trim().length < 3) {
+      return c.json({ error: 'reason_required', message: 'Write why this step is being reopened - it goes in Activity' }, 400);
+    }
+    if (reason.trim()) {
+      await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'stage_reopen_reason',
+        `${STAGE_META.find((m) => m.key === stage)?.label || stage} reopened: ${reason.trim().slice(0, 200)}`);
+    }
+  }
   await setStage(c.env.DB, id, stage, d, planned ?? null, u.sub, u.name);
   // Whoever closes a step was on it: marking a stage done by hand is also the
   // act of accepting it, so the name the shop reads afterwards is a real one
@@ -1830,12 +1863,42 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
   // approval is the TL saying yes, and it is what Purchase waits for. Ticking
   // Design & BOM puts the drawing back in front of whoever may approve it.
   if (stage === 'apr') {
-    if (d) await setStageApproval(c.env.DB, id, 'apr', 'approved', null, u.sub);
-    else await setStageApproval(c.env.DB, id, 'apr', null, null, u.sub);
+    if (d) {
+      await setStageApproval(c.env.DB, id, 'apr', 'approved', null, u.sub);
+      // Whoever drew it hears it was accepted - and hears before the next team
+      // does, because it is their work that was approved.
+      const desRow = await c.env.DB
+        .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+        .bind(id, 'des')
+        .first<any>();
+      const settings = await getSettings(c.env.DB);
+      const people = await listUsers(c.env.DB);
+      for (const person of readAssignees(desRow)) {
+        if (person.sub === u.sub) continue;
+        const target = people.find((x) => x.sub === person.sub);
+        if (!target || !target.active || mailSilent(settings, target)) continue;
+        await notifyUser(c, target, 'Design approved',
+          `${id} - ${order?.customer || 'customer'} · your drawing was approved, it goes to Purchase.`, id).catch(() => {});
+      }
+    } else await setStageApproval(c.env.DB, id, 'apr', null, null, u.sub);
   }
   if (stage === 'des') {
-    await setStageApproval(c.env.DB, id, 'apr', d ? 'pending' : null, null, u.sub);
-    if (d) await tellApprovers(c, id, order, u).catch(() => {});
+    if (d) {
+      await setStageApproval(c.env.DB, id, 'apr', 'pending', null, u.sub);
+      await tellApprovers(c, id, order, u).catch(() => {});
+    } else {
+      // Re-uploading a drawing is not an approval question - unless it had
+      // already been signed: then the signature was for the sheet that just
+      // went away, and the order must not walk into Purchase on it.
+      const aprRow = await c.env.DB
+        .prepare('SELECT approval_state FROM order_stages WHERE order_id = ? AND stage = ?')
+        .bind(id, 'apr')
+        .first<any>();
+      if (String(aprRow?.approval_state || '') === 'approved') {
+        await setStage(c.env.DB, id, 'apr', null, null, u.sub, u.name);
+        await setStageApproval(c.env.DB, id, 'apr', 'pending', null, u.sub);
+      }
+    }
   }
   const label = STAGE_META.find((m) => m.key === stage)?.actual || stage;
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, d ? 'stage_done' : 'stage_reopen',
@@ -4715,6 +4778,33 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
     if (days === null || days === undefined || !stageKey) continue;
 
     const assigned = o.asg?.[stageKey]?.sub ? bySub.get(o.asg[stageKey]!.sub!) : null;
+
+    // A step nobody has taken. Design is where this matters most - the drawing
+    // waits on a desk until somebody says "mine" - so a day after the hand-over
+    // with no designer on it goes to whoever may approve a drawing: the TL can
+    // put a name on it, which is exactly the job they were given.
+    if (stageKey === 'des' && !((o.asg?.des?.all || []).length)) {
+      const handed = (o.a && o.a.sal) || o.conf_date;
+      const age = handed ? Math.floor((Date.now() - new Date(String(handed) + 'T00:00:00Z').getTime()) / 86400000) : 0;
+      if (age >= 1) {
+        for (const head of active) {
+          const caps = capabilities(head, settings.access, settings.accessPeople,
+            (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+          if (!caps.apr || !settings.notify.email) continue;
+          const fresh = await raiseAlert(db, {
+            sub: head.sub, orderId: o.id, kind: 'unclaimed',
+            title: `Design has nobody on it: ${o.customer || o.id}`,
+            body: `${o.id} · the hand-over was ${handed} and no designer has accepted Design & BOM. Give it to somebody.`,
+            stage: 'des',
+          });
+          if (fresh) {
+            await notifyUser(c, head, `Design has nobody on it: ${o.customer || o.id}`,
+              `${o.id} · no designer has accepted Design & BOM since ${handed}.`, o.id).catch(() => {});
+          }
+        }
+      }
+    }
+
     const label = stageKey === 'sal' ? 'Sales handover' : meta?.label || o.live.stage;
     // How long this stage may sit, and how often it is chased - both come from
     // Settings -> Planning, per stage. The defaults (one day, every four hours

@@ -46,7 +46,7 @@ const result = window.eval(`(() => {
     verif: {},
     live: { stageNo: 1, rag: 'GREEN', countdown: { des: 3 } },
   };
-  const stage = { key: 'des', no: 1, actual: 'Design done', label: 'Design & BOM', dept: 'Design' };
+  const stage = { key: 'des', no: 1, actual: 'Design TL', label: 'Design & BOM', dept: 'Design' };
   const html = stageRowHtml(order, stage, { des: '2026-12-03' });
   const head = stageHeadHtml();
   order.a.des = '2026-11-24';
@@ -101,7 +101,10 @@ if (!pickBtn) problems.push('picker button missing');
 else {
   if (!pickBtn.querySelector('svg')) problems.push('picker button has no chevron/user icon');
   if (!/R\. Designer/.test(pickBtn.textContent)) problems.push('picker does not show the current person');
-  if (!/\+1/.test(pickBtn.textContent)) problems.push('picker does not say how many people share the step');
+  // The step is shared, and a shared step says so by naming both people, one
+  // per line - "R. Designer +1" made the office ask who the other one was.
+  if (!/P\. Other/.test(pickBtn.textContent)) problems.push('a shared step does not list the second person');
+  if (/\+\d/.test(pickBtn.textContent)) problems.push('the picker still counts people instead of naming them');
   if (pickBtn.getAttribute('aria-haspopup') !== 'listbox') problems.push('picker does not advertise itself as a list');
 }
 const menu = row.querySelector('.stage-who .pick-menu');
@@ -131,7 +134,14 @@ else {
   if (doneBtn.dataset.act !== 'stage-set') problems.push('Mark done does not set the stage');
 }
 if (host.querySelectorAll('.stage-row').length !== 1) problems.push('expected exactly one stage row');
-if (!/Design & BOM/.test(row.querySelector('.stage-meta')?.textContent || '')) problems.push('stage label missing under the name');
+// The title is the work; the state is the chip; the sub-name - who does it -
+// sits under the title in brackets.
+if (!/Design & BOM/.test(row.querySelector('.stage-name')?.textContent || '')) problems.push('stage title missing');
+const metaTxt = row.querySelector('.stage-meta-txt')?.textContent || '';
+if (!/\(Design TL\)/.test(metaTxt)) problems.push('sub-name is not shown in brackets under the title (' + metaTxt + ')');
+const stateChip = row.querySelector('.stage-chip');
+if (!stateChip) problems.push('the row has no state chip');
+else if (!/In progress/.test(stateChip.textContent)) problems.push('a shared step is not "In progress" (' + stateChip.textContent + ')');
 
 /* ── a finished stage ───────────────────────────────────────── */
 const doneHost = box(result.completed);
@@ -149,9 +159,18 @@ const av = doneRow.querySelector('.stage-who .avatar.xs');
 if (!av) problems.push('initials of whoever signed it off are missing');
 else if (av.textContent.trim() !== 'RC') problems.push('initials are not from the signer (' + av.textContent.trim() + ')');
 if (!/R\. Checker/.test(doneRow.querySelector('.stage-who')?.textContent || '')) problems.push('signer name missing beside the initials');
+// A finished step is reopened by an admin, with a reason - never by a stray
+// Undo beside the tick.
 const undo = doneRow.querySelector('.stage-act .stage-btn');
-if (!/Undo/.test(undo?.textContent || '')) problems.push('undo control missing');
-else if (undo.dataset.act !== 'stage-clear') problems.push('undo does not clear the stage');
+if (/Undo/.test(undo?.textContent || '')) problems.push('the Undo button is back beside a done step');
+if (!/Reopen/.test(undo?.textContent || '')) problems.push('an admin has no Reopen on a done step');
+else if (undo.dataset.act !== 'stage-reopen') problems.push('Reopen is not wired to the reopen act');
+const doneBy = doneRow.querySelector('.stage-who .who-sub');
+if (!/Done by/.test(doneBy?.textContent || '')) problems.push('the signer is not labelled "Done by"');
+if (!/Assigned: .*R\. Designer/.test(doneRow.querySelector('.stage-who .who-assigned')?.textContent || '')) {
+  problems.push('the other assignees are not listed in grey under the signer');
+}
+if (!/Changes needed|Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) problems.push('a finished step has no done chip');
 
 if (problems.length) {
   console.error('FAIL - stage row smoke test:');
