@@ -4431,7 +4431,7 @@ function paintNoteCount(orderId) {
  */
 function stageHeadHtml() {
   return `<div class="stage-head">
-    <span>Stage</span><span>State</span><span>Team</span><span>Planned date</span>
+    <span>Stage</span><span>State</span><span>Planned date</span>
     <span>Done date</span><span>Assigned to</span><span>Action</span>
   </div>`;
 }
@@ -4629,7 +4629,7 @@ function stageRowHtml(o, m, plan) {
   const signer = actual ? by.name || asg.name || '' : '';
   const doneCell = actual
     ? `<span class="date-chip ok">${icon('check')}<span class="date-txt">${esc(fmt(actual))}</span></span>
-       ${signer ? `<span class="done-by" title="Done by ${esc(signer)}">${esc(signer)}</span>` : ''}`
+       ${signer ? `<span class="done-by" title="Done by ${esc(signer)}">by ${esc(signer)}</span>` : ''}`
     : '<span class="date-none">-</span>';
 
   const teamNames = onStage.map((p) => p.name || p.sub).filter(Boolean);
@@ -4704,7 +4704,6 @@ function stageRowHtml(o, m, plan) {
       </span>
     </div>
     <div class="stage-state" data-lbl="State">${stateChip}</div>
-    <div class="stage-team" data-lbl="Team" title="${esc(m.dept)}">${esc(m.dept)}</div>
     <div class="stage-plan" data-lbl="Planned">${planCell}</div>
     <div class="stage-done-cell" data-lbl="Done">${doneCell}</div>
     <div class="stage-who" data-lbl="Assigned to">${asgCell}</div>
