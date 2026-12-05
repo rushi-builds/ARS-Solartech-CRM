@@ -88,9 +88,12 @@ console.log('the phone layouts that already existed are still there');
   ok(/\.stage-head \{ display: none; \}/.test(css), 'the stage header gives way to the card layout');
   ok(/"plan done"\s+"team team"\s+"who act"/.test(css), 'a step stacks: dates, team, then who and the button');
   ok(/\.stage-wrap \.stage-list \{ min-width: 0; \}/.test(css), 'and nothing keeps a desktop width');
-  ok(/\.gate-card \{ grid-template-columns: 44% minmax\(0, 1fr\); border-radius: 14px; \}/.test(css), 'the phone sign-in card keeps the laptop two columns');
-  ok(/\.gate-points \{ display: grid; gap: 7px; \}/.test(css), 'and keeps the laptop points on the left');
-  ok(/\.gate-form input \{ font-size: 16px;/.test(css), 'and its fields stay 16px so iOS does not zoom');
+  ok(/\.gate \{[^}]*url\(gate-bg\.jpg\) center \/ cover/.test(block('(max-width: 640px)')),
+    'the phone sign-in sits on the solar-farm photograph');
+  ok(/\.gate-panel \{[^}]*border-radius: 28px/.test(block('(max-width: 640px)')), 'and the form is one frosted card');
+  ok(/\.gate-ico \{[^}]*left: 16px/.test(block('(max-width: 640px)')), 'the fields carry their icon inside them');
+  ok(/\.gate-fld input \{[^}]*font-size: 16px/.test(css), 'and the fields stay 16px so iOS does not zoom');
+  ok(/\.gate-note-ico \{[^}]*width: 22px/.test(block('(max-width: 640px)')), 'the administrator note keeps its shield');
 }
 
 console.log('a notch and a home bar do not sit on top of anything');

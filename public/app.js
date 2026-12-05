@@ -1933,6 +1933,21 @@ function wireAuthForms() {
     });
   }
 
+  // The eye on the password field: the phone layout keeps the field bare (no
+  // label above it), so it has to be able to reveal what was typed.
+  const pwField = loginForm && loginForm.querySelector('input[name=password]');
+  const pwEye = loginForm && loginForm.querySelector('#pwToggle');
+  if (pwField && pwEye) {
+    pwEye.addEventListener('click', () => {
+      const show = pwField.type === 'password';
+      pwField.type = show ? 'text' : 'password';
+      pwEye.classList.toggle('is-on', show);
+      pwEye.setAttribute('aria-pressed', String(show));
+      pwEye.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      pwField.focus();
+    });
+  }
+
   const backToSignIn = $('#gateDeniedBack');
   if (backToSignIn) backToSignIn.addEventListener('click', showSignInAgain);
 
