@@ -5574,10 +5574,10 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   .gate-card {
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     width: 100%; max-width: 620px; margin: 0 auto; min-height: 100dvh;
-    padding: 38px 16px 30px;
+    padding: 26px 16px 24px;
     background: none; border: 0; border-radius: 0; box-shadow: none; overflow: visible;
   }
-  .gate-brand { width: min(330px, 88%); margin: 0 0 34px; padding: 0; background: none; border: 0; }
+  .gate-brand { width: min(300px, 82%); margin: 0 0 22px; padding: 0; background: none; border: 0; }
   .gate-brand::after, .gate-points, .gate-foot { display: none; }
   .gate-brand-top { gap: 0; }
   .gate-logo { width: 100%; margin: 0 auto; }
@@ -5592,8 +5592,8 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   .gate-form { gap: 0; }
   .gate-form .h-eyebrow { display: none; }
   .gate-form h1 { margin: 0 0 5px; color: #101827; font-size: 38px; line-height: 1.12; font-weight: 800; letter-spacing: -1.8px; }
-  .gate-sub { margin: 0 0 28px; color: #171717; font-size: 14px; line-height: 1.4; }
-  .gate-form .field { display: block; margin: 0 0 23px; }
+  .gate-sub { margin: 0 0 22px; color: #171717; font-size: 14px; line-height: 1.4; }
+  .gate-form .field { display: block; margin: 0 0 20px; }
   .gate-form .field > span:first-child { display: none; }
   .gate-fld {
     height: 60px; display: flex; align-items: center; gap: 17px; padding: 0 17px;
@@ -5627,10 +5627,10 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   }
   .gate-arrow { display: inline-block; font-size: 26px; font-weight: 400; line-height: 1; }
   .gate-form .link-btn { display: block; margin-top: 23px; padding: 0; color: #86501e; font-size: 16px; font-weight: 500; text-align: center; }
-  .gate-rule { display: block; width: 55px; height: 1px; margin: 26px auto 20px; background: rgba(0, 0, 0, 0.07); }
+  .gate-rule { display: block; width: 55px; height: 1px; margin: 18px auto 14px; background: rgba(0, 0, 0, 0.07); }
   .gate-form .note {
     display: flex; align-items: center; justify-content: center; gap: 12px;
-    min-height: 95px; margin: 0; padding: 12px; border: 0; border-radius: 22px;
+    min-height: 86px; margin: 0; padding: 12px; border: 0; border-radius: 22px;
     background: rgba(255, 226, 191, 0.54);
     color: #171717; font-size: 12px; line-height: 1.55; text-align: center;
   }
