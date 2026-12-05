@@ -91,8 +91,12 @@ console.log('the phone layouts that already existed are still there');
   ok(/"rail cell cell"\s+"rail plan done"\s+"rail who who"\s+"rail prog act"/.test(css),
     'a step stacks: rail, then title, dates, who, progress and the button');
   ok(/\.stage-wrap \.stage-list \{ min-width: 0; \}/.test(css), 'and nothing keeps a desktop width');
-  ok(/\.gate-card \{ grid-template-columns: 36% minmax\(0, 1fr\); border-radius: 16px; \}/.test(css), 'the phone sign-in card keeps the laptop two columns');
-  ok(/\.gate-form input \{ font-size: 16px;/.test(css), 'and its fields stay 16px so iOS does not zoom');
+  ok(/\.gate \{[^}]*url\(gate-bg\.jpg\) center \/ cover/.test(block('(max-width: 640px)')),
+    'the phone sign-in sits on the solar-farm photograph');
+  ok(/\.gate-panel \{[^}]*border-radius: 28px/.test(block('(max-width: 640px)')), 'and the form is one frosted card');
+  ok(/\.gate-ico \{[^}]*left: 16px/.test(block('(max-width: 640px)')), 'the fields carry their icon inside them');
+  ok(/\.gate-fld input \{[^}]*font-size: 16px/.test(css), 'and the fields stay 16px so iOS does not zoom');
+  ok(/\.gate-note-ico \{[^}]*width: 22px/.test(block('(max-width: 640px)')), 'the administrator note keeps its shield');
 }
 
 console.log('a notch and a home bar do not sit on top of anything');
