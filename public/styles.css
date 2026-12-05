@@ -5582,12 +5582,21 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   .gate-brand-top { gap: 0; }
   .gate-logo { width: min(252px, 70%); margin: 0 auto; }
   .gate-panel {
+    position: relative; isolation: isolate;
     width: 100%; padding: 26px 22px 24px; border-radius: 30px;
-    background: rgba(255, 255, 255, 0.62);
-    -webkit-backdrop-filter: blur(26px) saturate(1.1);
-    backdrop-filter: blur(26px) saturate(1.1);
+    background: rgba(255, 255, 255, 0.45);
     border: 1px solid rgba(255, 255, 255, 0.55);
     box-shadow: 0 26px 60px rgba(16, 30, 58, 0.18);
+  }
+  /* The frost sits on its own layer behind the card. Kept on the panel itself,
+     backdrop-filter promotes the whole panel, and some phone browsers then
+     rasterise its text and logo at 1x - which reads as everything being blurry. */
+  .gate-panel::before {
+    content: ""; position: absolute; inset: 0; z-index: -1;
+    border-radius: inherit; pointer-events: none;
+    background: rgba(255, 255, 255, 0.30);
+    -webkit-backdrop-filter: blur(26px) saturate(1.1);
+    backdrop-filter: blur(26px) saturate(1.1);
   }
   .gate-form { gap: 15px; }
   .gate-form .h-eyebrow { display: none; }
