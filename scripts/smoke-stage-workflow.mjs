@@ -210,6 +210,38 @@ try {
     check(Boolean(o4.a?.apr), 'with the date it was approved on');
   }
 
+  console.log('a done step is reopened by an admin, and only with a reason');
+  {
+    // Design is approved, so pulling it back is no longer the designer's call.
+    const own = await clear('design1', 'des');
+    check(own.status === 403, 'a designer cannot withdraw approved design', `HTTP ${own.status}`);
+    check(own.json.error === 'reopen_needs_admin', 'and is told it needs an admin', own.json.error || '');
+    // The TL holds the Design ticks, but undoing finished work is not a tick.
+    const tl = await clear('tl', 'des');
+    check(tl.status === 403, 'an editor with the Design ticks cannot reopen it', `HTTP ${tl.status}`);
+
+    const mute = await api('owner')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/des`, { date: null });
+    check(mute.status === 400, 'an admin reopening without a reason is refused', `HTTP ${mute.status}`);
+    check(mute.json.error === 'reason_required', 'and is asked for the reason', mute.json.error || '');
+
+    const why = await api('owner')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/des`,
+      { date: null, reason: 'wrong drawing uploaded - panel layout changed' });
+    check(why.status === 200, 'an admin reopens it with a reason', `HTTP ${why.status}`);
+    const o = await orderNow();
+    check(!o.a?.des, 'the Design date comes off', JSON.stringify(o.a || {}));
+    check(o.apr?.apr?.state === 'pending', 'and the approval goes back to the TL', JSON.stringify(o.apr));
+    check(!o.a?.apr, 'the old approval date is gone with it');
+    const still = await orderNow();
+    check(still.live?.stage === 'des' || still.live?.dept === 'Design', 'the order waits on Design again',
+      JSON.stringify(still.live || {}));
+
+    // Put the loop back where the next block expects it.
+    await tick('design1', 'des');
+    await tick('tl', 'apr');
+    const back = await orderNow();
+    check(back.apr?.apr?.state === 'approved' && Boolean(back.a?.apr), 'and it can be approved again');
+  }
+
   console.log('Production needs an explicit start, and completion follows it');
   {
     const early = await tick('production', 'pf');

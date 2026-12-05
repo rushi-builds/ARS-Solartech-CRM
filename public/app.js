@@ -2143,7 +2143,13 @@ function render() {
  * "nothing to do here" - so the two kinds of alert that most need a person read
  * like a newsletter.
  */
-const ALERT_TONE = { overdue: 'red', file_sent_back: 'red', due_today: 'amber', handoff: 'amber' };
+const ALERT_TONE = {
+  overdue: 'red', file_sent_back: 'red',
+  due_today: 'amber', handoff: 'amber',
+  // A step nobody has taken. Amber, not red: nothing is late yet, but a drawing
+  // with no name on it is the one thing the TL can still fix today.
+  unclaimed: 'amber',
+};
 function alertTone(kind) { return ALERT_TONE[String(kind || '')] || 'blue'; }
 
 /**
@@ -4439,7 +4445,7 @@ function stagePickHtml(o, m, team, asg) {
   const all = (Array.isArray(asg.all) ? asg.all : asg.sub ? [{ sub: asg.sub, name: asg.name }] : [])
     .filter((p) => p && p.sub);
   const names = all.map((p) => p.name || p.sub).filter(Boolean);
-  const label = names.length > 1 ? `${names[0]} +${names.length - 1}` : names[0] || 'Who works this?';
+  const label = names[0] || 'Who works this?';
   const mine = all.some((p) => p.sub === S.d.me.sub);
   const full = FULL_ROLES.includes(S.d.me.role);
   // Whoever is already on the step may add a colleague to it; a manager may too.
@@ -4453,9 +4459,12 @@ function stagePickHtml(o, m, team, asg) {
   return `<div class="pick">
     <button type="button" class="pick-btn${names.length ? ' set' : ''}" data-act="pick-open"
       aria-haspopup="listbox" aria-expanded="false" title="${esc(names.length ? names.join(', ') : 'Who works this step')}">
-      ${names.length ? `<span class="avatar xs">${esc(initials(names[0]))}</span>` : icon('user')}
-      <span class="pick-lbl">${esc(label)}</span>
-      ${icon('chevron')}
+      ${names.length
+        // Every name on its own line, the first with its face. A step shared by
+        // three people is three names, not "Ravi +2" - the shop reads who is on
+        // the job, not how many are missing from the line.
+        ? `<span class="who-stack pick-stack">${names.map((n, i) => `<span class="who-line"><span class="avatar xs">${esc(initials(n))}</span><span class="who-name">${esc(n)}</span>${i === 0 ? icon('chevron') : ''}</span>`).join('')}</span>`
+        : `${icon('user')}<span class="pick-lbl">${esc(label)}</span>${icon('chevron')}`}
     </button>
     <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
       ${pickFilterHtml(team.length, 'a name')}
@@ -4578,10 +4587,20 @@ function stageRowHtml(o, m, plan) {
   // On a finished step the name that matters is the one who signed it off; on an
   // open one it is the person it is sitting with.
   const who = actual ? by.name || asg.name || '' : asg.name || '';
+  const teamNames = onStage.map((p) => p.name || p.sub).filter(Boolean);
   const asgCell = allowed && !actual
     ? stagePickHtml(o, m, team, asg)
     : who
-      ? `<span class="who-line" title="${esc(who)}"><span class="avatar xs">${esc(initials(who))}</span><span class="who-name">${esc(who)}</span></span>`
+      // Done: who signed it off, on its own line - and below it, in grey, the
+      // people it had been given to, when that is somebody else. A row that
+      // only says one name loses the fact that a batch was shared.
+      ? `<span class="who-stack">
+          <span class="who-line" title="${esc(who)}"><span class="avatar xs">${esc(initials(who))}</span><span class="who-name">${esc(who)}</span></span>
+          <span class="who-sub">Done by</span>
+          ${teamNames.filter((n) => n !== who).length
+            ? `<span class="who-assigned" title="${esc(teamNames.join(', '))}">Assigned: ${esc(teamNames.filter((n) => n !== who).join(', '))}</span>`
+            : ''}
+        </span>`
       : `<span class="who-line muted">${esc(m.dept)} only</span>`;
 
   // Production completion is not a tick anybody may give before the shop has
@@ -4592,9 +4611,12 @@ function stageRowHtml(o, m, plan) {
   // drawing sent back for changes look nothing alike on the floor, so they do
   // not look alike here either.
   const verdict = m.key === 'apr' ? (o.apr && o.apr.apr) || null : null;
-  const verdictChip = verdict && verdict.state && verdict.state !== 'approved'
-    ? `<span class="stage-verdict ${verdict.state === 'changes' ? 'bad' : 'wait'}">${verdict.state === 'changes' ? 'Changes needed' : 'Waiting for approval'}</span>`
-    : '';
+  // Every step says its state in one chip and nowhere else: the title is the
+  // work, the chip is where it has got to. Design approval keeps its two
+  // verdicts (a drawing sent back is a different morning from one waiting), and
+  // every other stage speaks the plain four words.
+  const state = stageChip(o, m, actual, onStage);
+  const stateChip = `<span class="stage-chip ${esc(state.tone)}" title="${esc(state.title || '')}">${esc(state.label)}</span>`;
   const changesNote = verdict && verdict.state === 'changes' && verdict.note
     ? `<span class="stage-note" title="${esc(verdict.note)}">"${esc(verdict.note)}"</span>`
     : '';
@@ -4608,10 +4630,19 @@ function stageRowHtml(o, m, plan) {
   const takeIt = !actual && allowed && !onStage.length && !gated
     ? `<button type="button" class="stage-btn take" data-act="stage-claim" data-id="${esc(o.id)}" data-stage="${m.key}">Accept</button>`
     : '';
+  // A step that is done stays done. Taking it back is an admin act with a reason
+  // written down, not a button beside the tick that anybody can press by
+  // accident - except Design before it has been approved: that work is the
+  // designer's own, and pulling it back before the TL has ruled on it is how
+  // somebody fixes a wrong upload without the office being involved.
+  const mayWithdraw = m.key === 'des' && actual && (!verdict || verdict.state !== 'approved') && mine;
+  const mayReopen = actual && FULL_ROLES.includes(S.d.me.role);
   const actCell = actual
-    ? allowed
-      ? `<button type="button" class="stage-btn" data-act="stage-clear" data-id="${esc(o.id)}" data-stage="${m.key}">Undo</button>`
-      : '<span class="date-none">-</span>'
+    ? mayWithdraw
+      ? `<button type="button" class="stage-btn" data-act="stage-clear" data-id="${esc(o.id)}" data-stage="${m.key}">Withdraw</button>`
+      : mayReopen
+        ? `<button type="button" class="stage-btn" data-act="stage-reopen" data-id="${esc(o.id)}" data-stage="${m.key}" data-name="${esc(m.label)}">Reopen</button>`
+        : '<span class="date-none">-</span>'
     : gated
       ? `<span class="date-none" title="Mark Production start first">Start first</span>`
       : canDo
@@ -4622,8 +4653,8 @@ function stageRowHtml(o, m, plan) {
     <div class="stage-cell">
       <span class="stage-no">${actual ? icon('check') : esc(String(seq))}</span>
       <span class="stage-text">
-        <span class="stage-name">${esc(m.actual)}</span>
-        <span class="stage-meta"><span class="stage-meta-txt">${esc(m.label)}</span>${stageCountdown(o, m.key)}${verdictChip}</span>
+        <span class="stage-name">${esc(m.label)}</span>
+        <span class="stage-meta"><span class="stage-meta-txt">(${esc(m.actual)})</span>${stageCountdown(o, m.key)}${stateChip}</span>
         ${changesNote}
       </span>
     </div>
@@ -4633,6 +4664,36 @@ function stageRowHtml(o, m, plan) {
     <div class="stage-who" data-lbl="Assigned to">${asgCell}</div>
     <div class="stage-act">${takeIt}${askCell}${actCell}</div>
   </div>`;
+}
+
+/**
+ * Where this step has got to, in one chip.
+ *
+ * The title of a row is the work ("Material procurement"); this is the state of
+ * it, and it is the only place the state is written - a row that repeats itself
+ * in two lines is the row nobody reads. Design approval is the one stage with a
+ * verdict of its own, because "approved" and "sent back with points" are not the
+ * same as "done": the first sends the order on, the second puts it back in a
+ * designer's hands.
+ */
+function stageChip(o, m, actual, onStage) {
+  const verdict = m.key === 'apr' ? (o.apr && o.apr.apr) || null : null;
+  if (m.key === 'apr' && verdict && verdict.state) {
+    if (verdict.state === 'changes') return { label: 'Changes requested', tone: 'bad', title: verdict.note || '' };
+    if (verdict.state === 'approved') return { label: 'Approved', tone: 'done' };
+    return { label: 'Awaiting approval', tone: 'wait' };
+  }
+  if (m.key === 'des' && verdict && verdict.state === 'changes') return { label: 'Changes needed', tone: 'bad', title: verdict.note || '' };
+  if (actual) {
+    if (m.key === 'apr') return { label: 'Approved', tone: 'done' };
+    if (m.key === 'ps') return { label: 'Started', tone: 'done' };
+    if (m.key === 'qc') return { label: 'Cleared', tone: 'done' };
+    if (m.key === 'dsp') return { label: 'Dispatched', tone: 'done' };
+    return { label: 'Done', tone: 'done' };
+  }
+  if ((onStage || []).length) return { label: m.key === 'ps' ? 'Ready to start' : 'In progress', tone: 'on' };
+  const current = o.live && o.live.stageNo === m.no;
+  return current ? { label: 'Waiting', tone: 'wait' } : { label: 'Waiting', tone: 'idle' };
 }
 
 /**
@@ -15900,6 +15961,28 @@ const ACTIONS = {
       toast(`Stage marked done on ${fmt(date)}`, 'ok');
     } catch (e) { preview.rollback(); toast(e.message, 'err'); el.disabled = false; }
   },
+  // Reopening a finished step is an admin act, and it is written down: the
+  // reason goes into the Activity log beside the date that came off.
+  'stage-reopen': (el) => {
+    const { id, stage, name } = el.dataset;
+    modal({
+      title: `Reopen ${name || 'this step'}?`,
+      sub: 'The done date comes off and the step goes back to whoever is on it. The reason stays in Activity.',
+      submit: 'Reopen it',
+      body: `<label class="field"><span>Why is it being reopened?</span>
+        <textarea name="reason" rows="3" maxlength="400" required autofocus
+          placeholder="e.g. wrong drawing uploaded - the customer changed the panel layout"></textarea></label>`,
+      onSubmit: async (data) => {
+        const reason = String(data.reason || '').trim();
+        if (reason.length < 3) { toast('Write why - it goes in the log', 'err'); return; }
+        const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/${encodeURIComponent(stage)}`, 'POST', { date: null, reason });
+        closeModal();
+        apply(res); render();
+        if (S.open === id) openDrawer(id, true);
+        toast('Reopened - the reason is in Activity', 'ok');
+      },
+    });
+  },
   // "Need changes" is a note, not a tick: the designer only has what is written
   // here, so the words come first and the design reopens with them.
   'stage-changes': (el) => {
@@ -16014,7 +16097,7 @@ const ACTIONS = {
     try {
       const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/${stage}`, 'POST', { date: null });
       preview.commit();
-      apply(res); render(); toast('Stage reopened', 'ok');
+      apply(res); render(); toast('Withdrawn - the drawing is back with you', 'ok');
     } catch (e) { preview.rollback(); toast(e.message, 'err'); el.disabled = false; }
   },
   'new-dispatch': (el) => dispatchModal(el.dataset.order || ''),

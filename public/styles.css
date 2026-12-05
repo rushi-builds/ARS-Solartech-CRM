@@ -1480,17 +1480,33 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-meta-txt { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stage-meta .cd { margin-left: 0; flex: none; }
 
-/* The Design TL's verdict sits with the stage, not in a drawer: a drawing
-   waiting to be approved and a drawing sent back are different mornings for the
-   plant, and the row should say which one this is. */
-.stage-verdict {
-  flex: none; display: inline-flex; align-items: center; gap: 4px;
-  margin-left: 6px; padding: 1px 7px; border-radius: 999px;
-  font-size: 10px; font-weight: 700; letter-spacing: .01em; white-space: nowrap;
+/* Where a step has got to, in one chip. The title is the work; this is the
+   state, and it is the only place the state is written. Four tones: done is the
+   green of a signed sheet, bad is a drawing sent back, wait is the amber of
+   something sitting with somebody, and idle is grey. */
+.stage-chip {
+  flex: none; display: inline-flex; align-items: center; gap: 5px;
+  margin-left: 6px; padding: 1px 8px; border-radius: 999px;
+  font-size: 10px; font-weight: 700; letter-spacing: .02em; white-space: nowrap;
   border: 1px solid var(--line-2); color: var(--text-2); background: var(--surface-2);
 }
-.stage-verdict.wait { border-color: var(--warn-line, #efd9a8); color: var(--warn-ink, #8a5b0a); background: var(--warn-soft, #fdf5e3); }
-.stage-verdict.bad { border-color: var(--bad-line, #f3c3bd); color: var(--bad-ink, #9d2c1d); background: var(--bad-soft, #fdeeec); }
+.stage-chip::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .8; }
+.stage-chip.done { border-color: var(--ok-line, #bfe3cf); color: var(--ok-ink, #1f7a4d); background: var(--ok-soft, #eaf7f0); }
+.stage-chip.bad { border-color: var(--bad-line, #f3c3bd); color: var(--bad-ink, #9d2c1d); background: var(--bad-soft, #fdeeec); }
+.stage-chip.wait { border-color: var(--warn-line, #efd9a8); color: var(--warn-ink, #8a5b0a); background: var(--warn-soft, #fdf5e3); }
+.stage-chip.on { border-color: var(--accent-line); color: var(--accent-text); background: var(--accent-soft); }
+.stage-chip.idle { color: var(--text-3); }
+
+/* Names, one per line. A stage shared by three people is three names. */
+.who-stack { display: grid; gap: 3px; min-width: 0; }
+.pick-stack .who-line { min-width: 0; }
+.pick-stack .who-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Under a finished step: who signed it, and - in grey - who it was given to. */
+.who-sub { font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.who-assigned {
+  display: block; font-size: 10.5px; color: var(--text-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
 /* The points the designer has to answer. One line, the whole note on hover. */
 .stage-note {
   display: block; margin-top: 2px; font-size: 10.5px; color: var(--text-3);
