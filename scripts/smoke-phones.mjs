@@ -86,9 +86,10 @@ console.log('the phone layouts that already existed are still there');
   ok(/\.table-wrap \{/.test(css) && /\.table-wrap \{[^}]*overflow/.test(css),
     'and the tables that stay tables scroll inside their own box');
   ok(/\.stage-head \{ display: none; \}/.test(css), 'the stage header gives way to the card layout');
-  // The team column is gone, and the state chip took the line under the title,
-  // beside the one button that matters on a phone.
-  ok(/"state act"\s+"plan done"\s+"who who"/.test(css), 'a step stacks: state and button, dates, then who');
+  // The number rail runs down the left of the card, the step and its button on
+  // top, then the dates, the names, and the progress beside the action.
+  ok(/"rail cell cell"\s+"rail plan done"\s+"rail who who"\s+"rail prog act"/.test(css),
+    'a step stacks: rail, then title, dates, who, progress and the button');
   ok(/\.stage-wrap \.stage-list \{ min-width: 0; \}/.test(css), 'and nothing keeps a desktop width');
   ok(/\.gate \{[^}]*url\(gate-bg\.jpg\) center \/ cover/.test(block('(max-width: 640px)')),
     'the phone sign-in sits on the solar-farm photograph');
