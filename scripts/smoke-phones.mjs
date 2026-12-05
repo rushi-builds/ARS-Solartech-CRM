@@ -86,7 +86,9 @@ console.log('the phone layouts that already existed are still there');
   ok(/\.table-wrap \{/.test(css) && /\.table-wrap \{[^}]*overflow/.test(css),
     'and the tables that stay tables scroll inside their own box');
   ok(/\.stage-head \{ display: none; \}/.test(css), 'the stage header gives way to the card layout');
-  ok(/"plan done"\s+"team team"\s+"who act"/.test(css), 'a step stacks: dates, team, then who and the button');
+  // The team column is gone, and the state chip took the line under the title,
+  // beside the one button that matters on a phone.
+  ok(/"state act"\s+"plan done"\s+"who who"/.test(css), 'a step stacks: state and button, dates, then who');
   ok(/\.stage-wrap \.stage-list \{ min-width: 0; \}/.test(css), 'and nothing keeps a desktop width');
   ok(/\.gate-card \{ grid-template-columns: 36% minmax\(0, 1fr\); border-radius: 16px; \}/.test(css), 'the phone sign-in card keeps the laptop two columns');
   ok(/\.gate-form input \{ font-size: 16px;/.test(css), 'and its fields stay 16px so iOS does not zoom');

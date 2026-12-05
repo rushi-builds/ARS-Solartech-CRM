@@ -83,8 +83,10 @@ else {
   const labels = Array.from(head.querySelectorAll('span')).map((s) => s.textContent.trim().toLowerCase());
   // Seven columns: the state got one of its own, because that is the only way
   // the chips line up from row to row.
-  const want = ['stage', 'state', 'team', 'planned date', 'done date', 'assigned to', 'action'];
-  if (labels.length !== 7) problems.push('header has ' + labels.length + ' columns, expected 7');
+  // Six columns: the team column went, and its width went to the stage name and
+  // the assignees - the two things that were being cut off.
+  const want = ['stage', 'state', 'planned date', 'done date', 'assigned to', 'action'];
+  if (labels.length !== 6) problems.push('header has ' + labels.length + ' columns, expected 6');
   want.forEach((w, i) => { if (labels[i] !== w) problems.push(`header column ${i + 1} is "${labels[i]}", expected "${w}"`); });
 }
 
@@ -93,7 +95,7 @@ const host = box(result.html);
 const row = host.querySelector('.stage-row');
 if (!row) problems.push('no stage row rendered');
 if (!row.classList.contains('current')) problems.push('current stage is not highlighted');
-const cells = ['.stage-cell', '.stage-state', '.stage-team', '.stage-plan', '.stage-done-cell', '.stage-who', '.stage-act'];
+const cells = ['.stage-cell', '.stage-state', '.stage-plan', '.stage-done-cell', '.stage-who', '.stage-act'];
 cells.forEach((c) => { if (!row.querySelector(c)) problems.push('pending row is missing its ' + c + ' cell'); });
 
 const chip = row.querySelector('.stage-plan .date-chip .date-txt');
@@ -104,7 +106,8 @@ if (row.querySelector('.stage-plan input')) problems.push('the planned date stil
 if (row.querySelector('.stage-plan button, .stage-plan label')) problems.push('the planned date is still clickable');
 if (row.querySelector('.stage-plan .date-chip')?.getAttribute('contenteditable')) problems.push('planned date is editable');
 
-if (!/Design/.test(row.querySelector('.stage-team')?.textContent || '')) problems.push('team column is empty');
+// The department is the sub-name now, on its own line under the title.
+if (!/\(Design TL\)/.test(row.querySelector('.stage-sub')?.textContent || '')) problems.push('the step does not say who does it');
 if (!row.querySelector('.stage-done-cell .date-none')) problems.push('an open step should show a dash for the done date');
 
 if (!row.querySelector('.stage-who .pick')) problems.push('assignee picker missing');
@@ -175,7 +178,7 @@ if (!/R\. Designer/.test(doneRow.querySelector('.stage-who')?.textContent || '')
 // ...and the person who signed it is with the day they signed it - date and
 // name are one fact, in one cell.
 const doneBy = doneRow.querySelector('.stage-done-cell .done-by');
-if (doneBy?.textContent.trim() !== 'R. Checker') problems.push('the signer is not under the done date (' + (doneBy?.textContent || '') + ')');
+if (doneBy?.textContent.trim() !== 'by R. Checker') problems.push('the signer is not under the done date (' + (doneBy?.textContent || '') + ')');
 // A finished step is reopened by an admin, with a reason - never by a stray
 // Undo beside the tick.
 const undo = doneRow.querySelector('.stage-act .stage-btn');
