@@ -5542,59 +5542,36 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   .drawer-sec-head > .hint,
   .drawer-sec-head > .inline { margin-left: auto; }
 }
-
-/* ── the sign-in card, on a phone ──────────────────────────────
-   The desktop card is a logo band and a form in one rounded panel. Stacked at
-   980px the band kept its desktop padding and a 340px logo, so the card was
-   taller than the screen: the footer text sat under the fold and the card looked
-   like a different page from the laptop's. The band is now a head, not a hero -
-   same panel, same border, everything in one screen. */
+/* ── the sign-in card on a phone: the laptop's card, both columns ──
+   The laptop shows the logo and the three points on the left and the form on
+   the right, in one rounded panel. On a phone the same card keeps both columns:
+   a 44% brand strip with the logo, the points and the build stamp, and the form
+   beside it. The form's fields stay at 16px so iOS does not zoom on focus. */
 @media (max-width: 640px) {
-  .gate { padding: 16px 14px; min-height: 100dvh; }
-  .gate-card { border-radius: 18px; }
-  .gate-brand { padding: 16px 18px 14px; gap: 10px; }
-  .gate-logo { width: min(210px, 72%); }
-  .gate-brand-top { gap: 10px; }
-  .gate-panel { padding: 20px 18px 22px; }
-  .gate-form h1 { font-size: 22px; }
-  .gate-sub { margin: -2px 0 4px; }
-  .gate-form .btn.large { margin-top: 4px; }
-}
-
-/* A phone can now see which build it is on: the stamp under the sign-in card is
-   the fastest way to tell a stale tab from a real regression. */
-@media (max-width: 640px) {
-  .gate-brand { flex-direction: row; align-items: flex-end; justify-content: space-between; }
-  .gate-foot[data-build-stamp] { display: block; font-size: 9px; letter-spacing: .08em; white-space: nowrap; }
-}
-
-/* ── the sign-in card on a phone: the laptop's card, two columns ──
-   The laptop's gate is a logo band on the left and the form on the right, in
-   one rounded panel. Stacking it on a phone made the band a hero and the card
-   taller than the screen. At phone width the same card keeps both columns:
-   a narrow brand strip (logo top, build stamp bottom) and the form beside it,
-   with the form's fields at 16px so iOS does not zoom on focus. */
-@media (max-width: 640px) {
-  .gate { padding: 10px; }
-  .gate-card { grid-template-columns: 36% minmax(0, 1fr); border-radius: 16px; }
+  .gate { padding: 8px; min-height: 100dvh; }
+  .gate-card { grid-template-columns: 44% minmax(0, 1fr); border-radius: 14px; }
   .gate-brand {
     border-right: 1px solid var(--line);
     border-bottom: 0;
-    padding: 14px 12px;
+    padding: 12px 10px;
     flex-direction: column;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px;
   }
+  .gate-brand-top { gap: 8px; }
   .gate-logo { width: 100%; }
-  .gate-panel { padding: 16px; }
-  .gate-form h1 { font-size: 20px; }
-  .gate-sub { font-size: 11px; margin: -4px 0 4px; }
-  .gate-form .h-eyebrow { font-size: 8.5px; letter-spacing: .12em; }
-  .gate-form .field span { font-size: 11px; }
-  .gate-form input { font-size: 16px; padding: 8px 10px; }
-  .gate-form .btn.large { height: 44px; font-size: 13px; }
-  .gate-form .link-btn { font-size: 11.5px; }
-  .gate-form .fine { font-size: 10px; line-height: 1.45; }
-  .gate-foot[data-build-stamp] { display: block; font-size: 8px; }
+  .gate-points { display: grid; gap: 7px; }
+  .gate-points li { font-size: 9px; line-height: 1.45; padding-left: 11px; }
+  .gate-points li::before { width: 4px; height: 4px; left: 0; top: 4px; }
+  .gate-foot, .gate-foot[data-build-stamp] { display: block; font-size: 7.5px; line-height: 1.5; letter-spacing: .04em; }
+  .gate-panel { padding: 12px; }
+  .gate-form h1 { font-size: 18px; }
+  .gate-sub { font-size: 10px; margin: -4px 0 4px; }
+  .gate-form .h-eyebrow { font-size: 8px; letter-spacing: .1em; }
+  .gate-form .field span { font-size: 10px; }
+  .gate-form input { font-size: 16px; padding: 7px 9px; }
+  .gate-form .btn.large { height: 40px; font-size: 12.5px; margin-top: 6px; }
+  .gate-form .link-btn { font-size: 11px; }
+  .gate-form .fine { font-size: 9.5px; line-height: 1.4; }
 }
