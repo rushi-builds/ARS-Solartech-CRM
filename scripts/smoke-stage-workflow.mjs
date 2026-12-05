@@ -258,6 +258,33 @@ try {
       'and the completion row carries the starter team', `${teamOn(o2, 'pf').join(',')} vs ${teamOn(o2, 'ps').join(',')}`);
   }
 
+  console.log('"design already made" opens the order with Design done');
+  {
+    const o = await owner('POST', '/api/orders', {
+      customer: 'Already Drawn Co', conf_date: '2026-11-10', mt: 2,
+      design_ready: 'yes', designers: [design1],
+    });
+    check(o.status === 200, 'the order is taken with the drawing already made', `HTTP ${o.status}`);
+    const madeId = o.json.id;
+    const boot = (await owner('GET', '/api/bootstrap')).json;
+    const ready = (boot.orders || []).find((x) => x.id === madeId) || {};
+    check(Boolean(ready.a?.des), 'Design is done on arrival', JSON.stringify(ready.a || {}));
+    check(ready.a?.des === '2026-11-10', 'dated the day the order was confirmed', String(ready.a?.des));
+    const desWho = (ready.asg?.des?.all || []).map((p) => p.sub);
+    check(desWho.includes(design1), 'with the designer who made it on the step', desWho.join(','));
+    check(ready.apr?.apr?.state === 'pending', 'and approval is already asked for', JSON.stringify(ready.apr));
+    check(!ready.a?.apr, 'the approval itself is still open');
+
+    // The other answer leaves Design open for anybody to accept.
+    const o2 = await owner('POST', '/api/orders', {
+      customer: 'Not Drawn Co', conf_date: '2026-11-10', mt: 2, design_ready: 'no',
+    });
+    const boot2 = (await owner('GET', '/api/bootstrap')).json;
+    const fresh = (boot2.orders || []).find((x) => x.id === o2.json.id) || {};
+    check(!fresh.a?.des, 'a drawing still to be made leaves Design open', JSON.stringify(fresh.a || {}));
+    check(!fresh.apr?.apr?.state, 'and asks nobody for approval yet', JSON.stringify(fresh.apr || {}));
+  }
+
   console.log('the two Design ticks are separate');
   {
     const boot = (await owner('GET', '/api/bootstrap')).json;

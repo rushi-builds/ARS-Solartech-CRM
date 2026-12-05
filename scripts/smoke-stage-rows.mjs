@@ -30,12 +30,21 @@ const result = window.eval(`(() => {
     deptPeople: [
       { dept: 'Design', sub: 'designer', name: 'R. Designer' },
       { dept: 'Design', sub: 'other', name: 'P. Other' },
+      // Purchase with the Design tick: Access control says what a person may do,
+      // not who belongs in somebody else's list.
+      { dept: 'Purchase', sub: 'buyer', name: 'P. Buyer', can: ['des'] },
+      { dept: 'Management', sub: 'boss', name: 'B. Owner', role: 'admin', can: ['des'] },
     ],
-    meta: { stages: [{ key: 'des', no: 1 }] },
+    meta: { stages: [
+      { key: 'sal', no: 0, label: 'Sales handover', actual: 'Order confirmed', dept: 'Sales' },
+      { key: 'des', no: 1 },
+      { key: 'mat', no: 3, label: 'Material procurement', actual: 'Material planning', dept: 'Purchase' },
+    ] },
   };
   const order = {
     id: 'TEST-1',
-    a: {},
+    // The hand-over is behind us, so Design is the step the order sits on.
+    a: { sal: '2026-11-04' },
     // Two people on one step: the plant's normal case, and the reason the field
     // is a list rather than a single name.
     asg: { des: { sub: 'designer', name: 'R. Designer', all: [
@@ -49,11 +58,13 @@ const result = window.eval(`(() => {
   const stage = { key: 'des', no: 1, actual: 'Design TL', label: 'Design & BOM', dept: 'Design' };
   const html = stageRowHtml(order, stage, { des: '2026-12-03' });
   const head = stageHeadHtml();
+  // A step further down the line, while Design is still open above it.
+  const later = stageRowHtml(order, { key: 'mat', no: 3, label: 'Material procurement', actual: 'Material planning', dept: 'Purchase' }, { mat: '2026-12-11' });
   order.a.des = '2026-11-24';
   order.verif = { des: { sub: 'checker', name: 'R. Checker' } };
   const completed = stageRowHtml(order, stage, { des: '2026-12-03' });
   cap = original;
-  return { html, head, completed };
+  return { html, head, completed, later };
 })()`);
 
 const box = (html) => {
@@ -70,8 +81,10 @@ const head = headHost.querySelector('.stage-head');
 if (!head) problems.push('column header row missing');
 else {
   const labels = Array.from(head.querySelectorAll('span')).map((s) => s.textContent.trim().toLowerCase());
-  const want = ['stage', 'team', 'planned date', 'done date', 'assigned to', 'action'];
-  if (labels.length !== 6) problems.push('header has ' + labels.length + ' columns, expected 6');
+  // Seven columns: the state got one of its own, because that is the only way
+  // the chips line up from row to row.
+  const want = ['stage', 'state', 'team', 'planned date', 'done date', 'assigned to', 'action'];
+  if (labels.length !== 7) problems.push('header has ' + labels.length + ' columns, expected 7');
   want.forEach((w, i) => { if (labels[i] !== w) problems.push(`header column ${i + 1} is "${labels[i]}", expected "${w}"`); });
 }
 
@@ -80,7 +93,7 @@ const host = box(result.html);
 const row = host.querySelector('.stage-row');
 if (!row) problems.push('no stage row rendered');
 if (!row.classList.contains('current')) problems.push('current stage is not highlighted');
-const cells = ['.stage-cell', '.stage-team', '.stage-plan', '.stage-done-cell', '.stage-who', '.stage-act'];
+const cells = ['.stage-cell', '.stage-state', '.stage-team', '.stage-plan', '.stage-done-cell', '.stage-who', '.stage-act'];
 cells.forEach((c) => { if (!row.querySelector(c)) problems.push('pending row is missing its ' + c + ' cell'); });
 
 const chip = row.querySelector('.stage-plan .date-chip .date-txt');
@@ -137,7 +150,7 @@ if (host.querySelectorAll('.stage-row').length !== 1) problems.push('expected ex
 // The title is the work; the state is the chip; the sub-name - who does it -
 // sits under the title in brackets.
 if (!/Design & BOM/.test(row.querySelector('.stage-name')?.textContent || '')) problems.push('stage title missing');
-const metaTxt = row.querySelector('.stage-meta-txt')?.textContent || '';
+const metaTxt = row.querySelector('.stage-sub')?.textContent || '';
 if (!/\(Design TL\)/.test(metaTxt)) problems.push('sub-name is not shown in brackets under the title (' + metaTxt + ')');
 const stateChip = row.querySelector('.stage-chip');
 if (!stateChip) problems.push('the row has no state chip');
@@ -155,22 +168,39 @@ const planChip = doneRow.querySelector('.stage-plan .date-chip');
 if (!planChip) problems.push('a finished step should still show the planned day (plan vs actual)');
 else if (!/03 Dec 26/.test(planChip.textContent)) problems.push('finished plan chip is empty (' + planChip.textContent + ')');
 if (doneRow.querySelector('.stage-who .pick')) problems.push('a finished step must not offer the picker');
-const av = doneRow.querySelector('.stage-who .avatar.xs');
-if (!av) problems.push('initials of whoever signed it off are missing');
-else if (av.textContent.trim() !== 'RC') problems.push('initials are not from the signer (' + av.textContent.trim() + ')');
-if (!/R\. Checker/.test(doneRow.querySelector('.stage-who')?.textContent || '')) problems.push('signer name missing beside the initials');
+// Every name on the step is stacked in Assigned to, one per line.
+const doneWho = doneRow.querySelectorAll('.stage-who .who-line');
+if (doneWho.length !== 2) problems.push('a shared finished step should list both names, got ' + doneWho.length);
+if (!/R\. Designer/.test(doneRow.querySelector('.stage-who')?.textContent || '')) problems.push('the team is not listed on a finished step');
+// ...and the person who signed it is with the day they signed it - date and
+// name are one fact, in one cell.
+const doneBy = doneRow.querySelector('.stage-done-cell .done-by');
+if (doneBy?.textContent.trim() !== 'R. Checker') problems.push('the signer is not under the done date (' + (doneBy?.textContent || '') + ')');
 // A finished step is reopened by an admin, with a reason - never by a stray
 // Undo beside the tick.
 const undo = doneRow.querySelector('.stage-act .stage-btn');
 if (/Undo/.test(undo?.textContent || '')) problems.push('the Undo button is back beside a done step');
 if (!/Reopen/.test(undo?.textContent || '')) problems.push('an admin has no Reopen on a done step');
 else if (undo.dataset.act !== 'stage-reopen') problems.push('Reopen is not wired to the reopen act');
-const doneBy = doneRow.querySelector('.stage-who .who-sub');
-if (!/Done by/.test(doneBy?.textContent || '')) problems.push('the signer is not labelled "Done by"');
-if (!/Assigned: .*R\. Designer/.test(doneRow.querySelector('.stage-who .who-assigned')?.textContent || '')) {
-  problems.push('the other assignees are not listed in grey under the signer');
-}
+
 if (!/Changes needed|Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) problems.push('a finished step has no done chip');
+
+/* ── the department's own people, and nobody else ────────────── */
+{
+  const text = row.querySelector('.stage-who')?.textContent || '';
+  if (/P\. Buyer/.test(text)) problems.push('a Purchase person is offered on the Design step');
+  if (/B\. Owner/.test(text)) problems.push('an admin account is offered as a step assignee');
+}
+
+/* ── a later step waits its turn ─────────────────────────────── */
+{
+  const laterHost = box(result.later);
+  const late = laterHost.querySelector('.stage-row');
+  const chip = late.querySelector('.stage-chip')?.textContent || '';
+  if (!/Not started/.test(chip)) problems.push('a step below an open one is not "Not started" (' + chip + ')');
+  if (late.querySelector('.stage-act .stage-btn')) problems.push('a step that has not come up yet offers a button');
+  if (late.classList.contains('current')) problems.push('a step that has not come up yet is drawn as current');
+}
 
 if (problems.length) {
   console.error('FAIL - stage row smoke test:');

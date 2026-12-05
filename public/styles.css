@@ -1303,7 +1303,9 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-wrap { padding-bottom: 2px; }
 .stage-head, .stage-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 118px 116px 128px 176px 142px;
+  /* Stage · State · Team · Planned · Done · Assigned · Action - fixed tracks so
+     every row lines up with the header above it at any width the drawer has. */
+  grid-template-columns: minmax(0, 1fr) 112px 74px 104px 120px 190px 132px;
   column-gap: 10px;
   align-items: center;
 }
@@ -1445,7 +1447,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .sop-base svg { width: 13px; height: 13px; }
 .stage-row {
-  padding: 11px 14px; border: 1px solid var(--line); border-radius: 16px;
+  padding: 9px 14px; border: 1px solid var(--line); border-radius: 14px;
   background: var(--surface); transition: border-color .16s, background .16s;
 }
 .stage-row:hover { border-color: var(--line-2); }
@@ -1470,12 +1472,17 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   color: var(--accent-ink); border-color: transparent;
   box-shadow: 0 0 0 4px var(--accent-soft);
 }
-.stage-text { display: grid; gap: 2px; min-width: 0; }
+.stage-text { display: grid; gap: 1px; min-width: 0; }
 .stage-name {
   font-size: 13.5px; font-weight: 650; letter-spacing: -0.01em; color: var(--text);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .stage-row.done .stage-name { color: var(--text-2); font-weight: 600; }
+/* The sub-name says who does the work, on its own line, small and quiet. */
+.stage-sub {
+  font-size: 11px; color: var(--text-3); line-height: 1.35;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .stage-meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--text-3); line-height: 1.4; }
 .stage-meta-txt { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stage-meta .cd { margin-left: 0; flex: none; }
@@ -1484,9 +1491,10 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
    state, and it is the only place the state is written. Four tones: done is the
    green of a signed sheet, bad is a drawing sent back, wait is the amber of
    something sitting with somebody, and idle is grey. */
+.stage-state { min-width: 0; display: flex; }
 .stage-chip {
   flex: none; display: inline-flex; align-items: center; gap: 5px;
-  margin-left: 6px; padding: 1px 8px; border-radius: 999px;
+  padding: 2px 8px; border-radius: 999px;
   font-size: 10px; font-weight: 700; letter-spacing: .02em; white-space: nowrap;
   border: 1px solid var(--line-2); color: var(--text-2); background: var(--surface-2);
 }
@@ -1533,17 +1541,31 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .date-chip.ok svg { color: var(--ok-ink); }
 .stage-row.done .stage-plan .date-chip { background: var(--surface-2); color: var(--text-2); }
 .date-none { color: var(--text-3); font-size: 12px; }
+/* "2 late" / "6d left" - the countdown, under the date it counts to. */
+.stage-plan .cd {
+  display: block; margin-top: 3px; font-size: 10px; font-weight: 650;
+  letter-spacing: .02em; white-space: nowrap;
+}
+/* Who signed it, under the day it was signed - one fact, one place. */
+.done-by {
+  display: block; margin-top: 3px; max-width: 100%;
+  font-size: 10.5px; color: var(--text-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 
 /* ASSIGNED TO - person, or the picker that picks the person. */
 .stage-who { min-width: 0; display: flex; }
 .who-line { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--text-2); }
 .who-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .who-line.muted { color: var(--text-3); }
+.who-stack.was .who-name { color: var(--text-3); }
+.who-stack.was .avatar { opacity: .75; }
+.act-hint { font-size: 11px; color: var(--text-3); }
 
 .pick { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
 .pick-btn {
-  display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
-  padding: 7px 9px; border-radius: 10px; border: 1px solid var(--line-2);
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 6px 8px; border-radius: 10px; border: 1px solid var(--line-2);
   background: var(--surface); color: var(--text-2);
   font-size: 12px; font-weight: 500; text-align: left; cursor: pointer;
   transition: border-color .15s, background .15s, color .15s;

@@ -566,7 +566,7 @@ export type StageKey = (typeof STAGES)[number];
 
 export const STAGE_META: { key: StageKey; no: number; label: string; actual: string; dept: string }[] = [
   { key: 'sal', no: 0, label: 'Sales handover',       actual: 'Order confirmed',        dept: 'Sales' },
-  { key: 'des', no: 1, label: 'Design & BOM',        actual: 'Design done',            dept: 'Design' },
+  { key: 'des', no: 1, label: 'Design & BOM',        actual: 'Designer',               dept: 'Design' },
   { key: 'apr', no: 2, label: 'Design approval',     actual: 'Design TL',              dept: 'Design' },
   { key: 'mat', no: 3, label: 'Material procurement', actual: 'Material planning',      dept: 'Purchase' },
   { key: 'ps',  no: 4, label: 'Production start',     actual: 'Production',             dept: 'Production' },

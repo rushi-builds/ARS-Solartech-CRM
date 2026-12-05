@@ -1705,6 +1705,33 @@ async function openSalesHandover(db: D1Database, id: string, u: User) {
   await setStage(db, id, 'sal', todayISO(), order?.conf_date || null, u.sub, u.name || u.email || null);
 }
 
+/**
+ * "Design already done" - Sales telling us the drawing exists.
+ *
+ * Then the Design step is not work waiting to be accepted: it was done before
+ * the order, by the designers the form names, so it opens finished and dated the
+ * day the order was confirmed, and the drawing goes straight to whoever approves
+ * drawings. The alternative - an order sitting on Design for a drawing that is
+ * already on the file - is exactly the ghost the shop complained about.
+ */
+async function openDesignAlreadyDone(c: any, id: string, by: User, conf: string | null) {
+  const db = c.env.DB;
+  const row = await db
+    .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+    .bind(id, 'des')
+    .first<any>();
+  const team = readAssignees(row);
+  const doneOn = (conf && date(conf)) || todayISO();
+  await setStage(db, id, 'des', doneOn, null, by.sub, team[0]?.name || by.name || by.email || null);
+  await setStageApproval(db, id, 'apr', 'pending', null, by.sub);
+  const order = await db.prepare('SELECT id, customer FROM orders WHERE id = ?').bind(id).first<any>();
+  // The approver hears it now, not on the next hourly sweep: the order is
+  // waiting on their signature from the second it exists.
+  await tellApprovers(c, id, order, by).catch(() => {});
+  await logEvent(db, { sub: by.sub, name: by.name }, 'order', id, 'stage_done',
+    `Design was already done - ${team.map((p) => p.name).filter(Boolean).join(', ') || 'designers not named'} · approval asked`);
+}
+
 /** The designers picked at intake, on the Design step before anyone is asked. */
 async function seedStageTeam(db: D1Database, id: string, stage: StageKey, subs: any, by: User) {
   const wanted = (Array.isArray(subs) ? subs : [])
@@ -1737,6 +1764,10 @@ app.post('/api/orders', async (c) => {
     `${u.name || u.email || 'user'} created order ${id} for ${str(body.customer) || 'customer'}`);
   await openSalesHandover(c.env.DB, id, u);
   await seedStageTeam(c.env.DB, id, 'des', body.designers, u);
+  // The two answers Sales gives at intake decide where the order starts.
+  if (String(body.design_ready || '') === 'yes') {
+    await openDesignAlreadyDone(c, id, u, str(body.conf_date, 20) || null);
+  }
   return c.json({ ok: true, id, ...await receipt(c) });
 });
 
@@ -4016,6 +4047,11 @@ app.post('/api/import', async (c) => {
         }
         if (team.length) await assignStage(c.env.DB, id, 'des', team, u.sub);
       }
+      // The sheet's own answer decides it here too: a batch whose drawings are
+      // already made does not open on Design.
+      if (String(r.design_ready || '') === 'yes') {
+        await openDesignAlreadyDone(c, id, u, str(r.conf_date, 20) || null);
+      }
       created++;
     } catch (err) {
       // A row that fails to save must say why. "1 skipped" with no reason sent
@@ -4779,32 +4815,6 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
 
     const assigned = o.asg?.[stageKey]?.sub ? bySub.get(o.asg[stageKey]!.sub!) : null;
 
-    // A step nobody has taken. Design is where this matters most - the drawing
-    // waits on a desk until somebody says "mine" - so a day after the hand-over
-    // with no designer on it goes to whoever may approve a drawing: the TL can
-    // put a name on it, which is exactly the job they were given.
-    if (stageKey === 'des' && !((o.asg?.des?.all || []).length)) {
-      const handed = (o.a && o.a.sal) || o.conf_date;
-      const age = handed ? Math.floor((Date.now() - new Date(String(handed) + 'T00:00:00Z').getTime()) / 86400000) : 0;
-      if (age >= 1) {
-        for (const head of active) {
-          const caps = capabilities(head, settings.access, settings.accessPeople,
-            (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
-          if (!caps.apr || !settings.notify.email) continue;
-          const fresh = await raiseAlert(db, {
-            sub: head.sub, orderId: o.id, kind: 'unclaimed',
-            title: `Design has nobody on it: ${o.customer || o.id}`,
-            body: `${o.id} · the hand-over was ${handed} and no designer has accepted Design & BOM. Give it to somebody.`,
-            stage: 'des',
-          });
-          if (fresh) {
-            await notifyUser(c, head, `Design has nobody on it: ${o.customer || o.id}`,
-              `${o.id} · no designer has accepted Design & BOM since ${handed}.`, o.id).catch(() => {});
-          }
-        }
-      }
-    }
-
     const label = stageKey === 'sal' ? 'Sales handover' : meta?.label || o.live.stage;
     // How long this stage may sit, and how often it is chased - both come from
     // Settings -> Planning, per stage. The defaults (one day, every four hours
@@ -4813,6 +4823,35 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
     const sla = (settings.stageSla || (DEFAULT_SETTINGS.stageSla as any))?.[stageKey] || {};
     const grace = Math.max(0, Math.min(60, Number(sla.days ?? 1)));
     const everyHours = Math.max(1, Math.min(168, Number(sla.mailEvery ?? 24)));
+
+    // A step nobody has taken. Every step has this window - a batch sitting with
+    // no name on it is the one thing a head can still fix today - and its length
+    // is the step's own accept window from Settings -> Planning. When it passes,
+    // the people who hold that step's tick and are not already on the order hear
+    // about it: for Design that is the TL, for the rest it is whoever the
+    // department gave that stage to.
+    const onIt = o.live?.stage === meta?.actual || (o.live?.stageNo === meta?.no && o.live?.dept === meta?.dept);
+    if (!assigned && onIt) {
+      const handed = String((o.a as any)?.sal || o.conf_date || '');
+      const age = handed ? Math.floor((Date.now() - new Date(handed + 'T00:00:00Z').getTime()) / 86400000) : 0;
+      if (age >= grace) {
+        for (const head of active) {
+          const caps = capabilities(head, settings.access, settings.accessPeople,
+            (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+          if (!caps[stageKey as Action]) continue;
+          const fresh = await raiseAlert(db, {
+            sub: head.sub, orderId: o.id, kind: 'unclaimed',
+            title: `${label} has nobody on it: ${o.customer || o.id}`,
+            body: `${o.id} - nobody has accepted ${label} for ${age} day(s). Give it to somebody.`,
+            stage: stageKey,
+          });
+          if (fresh) {
+            await notifyUser(c, head, `${label} has nobody on it: ${o.customer || o.id}`,
+              `${o.id} - nobody has accepted ${label} in ${age} day(s).`, o.id).catch(() => {});
+          }
+        }
+      }
+    }
     let kind: 'overdue' | 'due_today' | null = null;
     if (days < 0) {
       if (-days < grace) continue;
