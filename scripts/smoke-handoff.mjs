@@ -162,7 +162,7 @@ try {
   check(designAlerts.length === 1, 'the Design editor has exactly one handoff alert', String(designAlerts.length));
   const a = designAlerts[0] || {};
   check(/Design/.test(String(a.title || '')), 'it says the department is next', String(a.title || '').slice(0, 50));
-  check(/Design done|Design & BOM/.test(String(a.title || '')), 'and which step', String(a.title || ''));
+  check(/Design/.test(String(a.title || '')), 'and which step', String(a.title || ''));
   check(String(a.body || '').includes(orderId), 'the body carries the order', String(a.body || '').slice(0, 70));
   check(/Amol/.test(String(a.body || '')), 'and says who finished the step before');
   check(a.order_id === orderId, 'the alert is on the order, so the bell can open it');

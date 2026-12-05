@@ -4416,7 +4416,7 @@ function paintNoteCount(orderId) {
  */
 function stageHeadHtml() {
   return `<div class="stage-head">
-    <span>Stage</span><span>Team</span><span>Planned date</span>
+    <span>Stage</span><span>State</span><span>Team</span><span>Planned date</span>
     <span>Done date</span><span>Assigned to</span><span>Action</span>
   </div>`;
 }
@@ -4493,9 +4493,12 @@ function designReadyField(v) {
   return `<label class="field"><span>Design already made?</span>
     <select name="design_ready" data-pick="design_ready">
       ${opt('', 'Not decided yet')}
-      ${opt('yes', 'Yes - design is ready')}
-      ${opt('no', 'No - design has to be made')}
-    </select></label>`;
+      ${opt('yes', 'Yes - drawing is ready')}
+      ${opt('no', 'No - a designer has to make it')}
+    </select>
+    <small class="sub-line">${v === 'yes'
+      ? 'The order opens with Design done and goes straight to approval.'
+      : 'The order opens on Design, and every designer may accept it.'}</small></label>`;
 }
 
 /** The Design team, ticked at intake: the step opens already knowing whose it is. */
@@ -4505,14 +4508,29 @@ function designersField(o) {
   const chosen = ((o.asg && o.asg.des && Array.isArray(o.asg.des.all)) ? o.asg.des.all : [])
     .map((p) => p.sub)
     .filter(Boolean);
-  return `<div class="field wide"><span>Designers on this order</span>
+  return `<div class="field wide" data-designers-field>
     <input type="hidden" name="designers_pick" value="${esc(JSON.stringify(chosen))}" />
     <div class="chip-picks">${team.map((p) => `
       <button type="button" class="chip-pick${chosen.includes(p.sub) ? ' on' : ''}" data-act="designer-toggle"
         data-sub="${esc(p.sub)}" aria-pressed="${chosen.includes(p.sub) ? 'true' : 'false'}">
         <span class="avatar xs">${esc(initials(p.name, p.email))}</span>${esc(p.name || p.email)}
       </button>`).join('')}</div>
-    <p class="field-hint">Tick one or more. They are on the Design step from the first screen - no asking later.</p></div>`;
+    <p class="field-hint">Who made the drawing. Their names go on Design as the people who did it, and the order asks for approval the moment it is saved.</p></div>`;
+}
+
+/** The ticked designers, as the ids the order is saved with. */
+/**
+ * "Already done" is the one answer that makes the designer names matter: they
+ * are the people who made the drawing, and the step opens on their name.
+ */
+function syncDesignersField(form) {
+  if (!form) return;
+  const pick = form.querySelector('[data-pick="design_ready"]');
+  const field = form.querySelector('[data-designers-field]');
+  if (!pick || !field) return;
+  const ready = pick.value === 'yes';
+  field.hidden = !ready;
+  field.querySelectorAll('button').forEach((b) => { b.disabled = !ready; });
 }
 
 /** The ticked designers, as the ids the order is saved with. */
@@ -4558,12 +4576,17 @@ function stageRowHtml(o, m, plan) {
   // Design tick works Design.
   // One person, one row: an account that belongs to two departments is still one
   // name in the picker, and a hand-added entry can repeat across departments.
+  // Department-wise, and only that department: the Design step offers designers,
+  // Purchase offers purchase, Production offers production. Access control
+  // decides *what* a person may do, not who appears in somebody else's list -
+  // an admin or the owner is never a candidate for a step's work.
   const seenTeam = new Set();
   const team = (S.d.deptPeople || []).filter((p) => {
-    if (!p.sub) return false;
+    if (!p.sub || p.account === false) return false;
+    const role = String(p.role || '').toLowerCase();
+    if (role === 'admin' || role === 'superadmin' || role === 'owner') return false;
     const works = (p.depts || []).some((d) => foldDeptUi(d) === foldDeptUi(m.dept))
-      || foldDeptUi(p.dept) === foldDeptUi(m.dept)
-      || (Array.isArray(p.can) && p.can.includes(m.key));
+      || foldDeptUi(p.dept) === foldDeptUi(m.dept);
     if (!works || seenTeam.has(p.sub)) return false;
     seenTeam.add(p.sub);
     return true;
@@ -4574,34 +4597,37 @@ function stageRowHtml(o, m, plan) {
   const mine = onStage.some((p) => p.sub === S.d.me.sub);
   const full = FULL_ROLES.includes(S.d.me.role);
   const canDo = !!allowed && (!onStage.length || mine || full);
-  const current = !actual && o.live.stageNo === m.no;
   // Steps are numbered by where they sit in the pipeline, 1..8, so a number
   // never repeats - the plan model gave two steps the same one.
   const seq = (S.d.meta.stages.findIndex((s) => s.key === m.key) + 1) || m.no;
 
-  const planCell = `<span class="date-chip">${icon('calendar')}<span class="date-txt">${esc(planned ? fmt(planned) : '-')}</span></span>`;
+  // A step above this one that is still open is what this row is waiting for.
+  // Reading the pipeline in order is the only way a later step cannot look
+  // further along than an earlier one.
+  const idx = S.d.meta.stages.findIndex((s) => s.key === m.key);
+  const earlierOpen = S.d.meta.stages.slice(0, Math.max(0, idx)).some((st) => !(o.a || {})[st.key]);
+  const isCurrent = !actual && !earlierOpen;
+
+  const planCell = `<span class="date-chip">${icon('calendar')}<span class="date-txt">${esc(planned ? fmt(planned) : '-')}</span></span>
+    ${stageCountdown(o, m.key)}`;
+  // The date and the person are one fact: this was signed on that day by them.
+  const signer = actual ? by.name || asg.name || '' : '';
   const doneCell = actual
-    ? `<span class="date-chip ok">${icon('check')}<span class="date-txt">${esc(fmt(actual))}</span></span>`
+    ? `<span class="date-chip ok">${icon('check')}<span class="date-txt">${esc(fmt(actual))}</span></span>
+       ${signer ? `<span class="done-by" title="Done by ${esc(signer)}">${esc(signer)}</span>` : ''}`
     : '<span class="date-none">-</span>';
 
-  // On a finished step the name that matters is the one who signed it off; on an
-  // open one it is the person it is sitting with.
-  const who = actual ? by.name || asg.name || '' : asg.name || '';
   const teamNames = onStage.map((p) => p.name || p.sub).filter(Boolean);
+  // Everybody the step is on, one per line, the same structure on every row -
+  // the picker when it may still be changed, the names when it may not.
+  const nameStack = (list, tone) => `<span class="who-stack${tone ? ' ' + tone : ''}">${list
+    .map((n) => `<span class="who-line" title="${esc(n)}"><span class="avatar xs">${esc(initials(n))}</span><span class="who-name">${esc(n)}</span></span>`)
+    .join('')}</span>`;
   const asgCell = allowed && !actual
     ? stagePickHtml(o, m, team, asg)
-    : who
-      // Done: who signed it off, on its own line - and below it, in grey, the
-      // people it had been given to, when that is somebody else. A row that
-      // only says one name loses the fact that a batch was shared.
-      ? `<span class="who-stack">
-          <span class="who-line" title="${esc(who)}"><span class="avatar xs">${esc(initials(who))}</span><span class="who-name">${esc(who)}</span></span>
-          <span class="who-sub">Done by</span>
-          ${teamNames.filter((n) => n !== who).length
-            ? `<span class="who-assigned" title="${esc(teamNames.join(', '))}">Assigned: ${esc(teamNames.filter((n) => n !== who).join(', '))}</span>`
-            : ''}
-        </span>`
-      : `<span class="who-line muted">${esc(m.dept)} only</span>`;
+    : teamNames.length
+      ? nameStack(teamNames, actual ? 'was' : '')
+      : `<span class="who-line muted">${esc(actual ? '-' : m.dept + ' team')}</span>`;
 
   // Production completion is not a tick anybody may give before the shop has
   // started, so the button says what is missing instead of refusing later.
@@ -4615,7 +4641,7 @@ function stageRowHtml(o, m, plan) {
   // work, the chip is where it has got to. Design approval keeps its two
   // verdicts (a drawing sent back is a different morning from one waiting), and
   // every other stage speaks the plain four words.
-  const state = stageChip(o, m, actual, onStage);
+  const state = stageChip(o, m, actual, onStage, { earlierOpen, isCurrent });
   const stateChip = `<span class="stage-chip ${esc(state.tone)}" title="${esc(state.title || '')}">${esc(state.label)}</span>`;
   const changesNote = verdict && verdict.state === 'changes' && verdict.note
     ? `<span class="stage-note" title="${esc(verdict.note)}">"${esc(verdict.note)}"</span>`
@@ -4625,11 +4651,6 @@ function stageRowHtml(o, m, plan) {
   const askCell = m.key === 'apr' && !actual && allowed
     ? `<button type="button" class="stage-btn warn" data-act="stage-changes" data-id="${esc(o.id)}">Need changes</button>`
     : '';
-  // A step nobody has taken yet can be taken by the person looking at it. The
-  // office no longer has to put a name on it first.
-  const takeIt = !actual && allowed && !onStage.length && !gated
-    ? `<button type="button" class="stage-btn take" data-act="stage-claim" data-id="${esc(o.id)}" data-stage="${m.key}">Accept</button>`
-    : '';
   // A step that is done stays done. Taking it back is an admin act with a reason
   // written down, not a button beside the tick that anybody can press by
   // accident - except Design before it has been approved: that work is the
@@ -4637,6 +4658,11 @@ function stageRowHtml(o, m, plan) {
   // somebody fixes a wrong upload without the office being involved.
   const mayWithdraw = m.key === 'des' && actual && (!verdict || verdict.state !== 'approved') && mine;
   const mayReopen = actual && FULL_ROLES.includes(S.d.me.role);
+  const taken = onStage.length > 0;
+  // One button per row. A step nobody has taken offers Accept to the people who
+  // may take it; once it has a name, the button closes the step and belongs to
+  // that name (or to an admin). A step further down the line offers nothing -
+  // it is not open yet, and a button there invites work out of order.
   const actCell = actual
     ? mayWithdraw
       ? `<button type="button" class="stage-btn" data-act="stage-clear" data-id="${esc(o.id)}" data-stage="${m.key}">Withdraw</button>`
@@ -4644,25 +4670,30 @@ function stageRowHtml(o, m, plan) {
         ? `<button type="button" class="stage-btn" data-act="stage-reopen" data-id="${esc(o.id)}" data-stage="${m.key}" data-name="${esc(m.label)}">Reopen</button>`
         : '<span class="date-none">-</span>'
     : gated
-      ? `<span class="date-none" title="Mark Production start first">Start first</span>`
-      : canDo
-        ? `<button type="button" class="stage-btn ok" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}">${icon('check')}${m.key === 'apr' ? 'Approve' : 'Mark done'}</button>`
-        : `<span class="date-none" title="${esc(asg.name ? asg.name + ' marks this one' : m.dept + ' team')}">-</span>`;
+      ? `<span class="act-hint" title="Mark Production start first">Start first</span>`
+      : !isCurrent
+        ? '<span class="date-none">-</span>'
+        : allowed && (!taken ? full : mine || full)
+          ? `<button type="button" class="stage-btn ok" data-act="stage-set" data-id="${esc(o.id)}" data-stage="${m.key}">${icon('check')}${m.key === 'apr' ? 'Approve' : 'Mark done'}</button>`
+          : allowed && !taken
+            ? `<button type="button" class="stage-btn take" data-act="stage-claim" data-id="${esc(o.id)}" data-stage="${m.key}">Accept</button>`
+            : `<span class="act-hint" title="${esc(asg.name ? asg.name + ' marks this one' : m.dept + ' team')}">-</span>`;
 
-  return `<div class="stage-row ${actual ? 'done' : ''} ${current ? 'current' : ''}">
+  return `<div class="stage-row ${actual ? 'done' : ''} ${isCurrent ? 'current' : ''}">
     <div class="stage-cell">
       <span class="stage-no">${actual ? icon('check') : esc(String(seq))}</span>
       <span class="stage-text">
         <span class="stage-name">${esc(m.label)}</span>
-        <span class="stage-meta"><span class="stage-meta-txt">(${esc(m.actual)})</span>${stageCountdown(o, m.key)}${stateChip}</span>
+        <span class="stage-sub">(${esc(m.actual)})</span>
         ${changesNote}
       </span>
     </div>
+    <div class="stage-state" data-lbl="State">${stateChip}</div>
     <div class="stage-team" data-lbl="Team" title="${esc(m.dept)}">${esc(m.dept)}</div>
     <div class="stage-plan" data-lbl="Planned">${planCell}</div>
     <div class="stage-done-cell" data-lbl="Done">${doneCell}</div>
     <div class="stage-who" data-lbl="Assigned to">${asgCell}</div>
-    <div class="stage-act">${takeIt}${askCell}${actCell}</div>
+    <div class="stage-act">${askCell}${actCell}</div>
   </div>`;
 }
 
@@ -4676,24 +4707,26 @@ function stageRowHtml(o, m, plan) {
  * same as "done": the first sends the order on, the second puts it back in a
  * designer's hands.
  */
-function stageChip(o, m, actual, onStage) {
+function stageChip(o, m, actual, onStage, view) {
   const verdict = m.key === 'apr' ? (o.apr && o.apr.apr) || null : null;
-  if (m.key === 'apr' && verdict && verdict.state) {
-    if (verdict.state === 'changes') return { label: 'Changes requested', tone: 'bad', title: verdict.note || '' };
-    if (verdict.state === 'approved') return { label: 'Approved', tone: 'done' };
-    return { label: 'Awaiting approval', tone: 'wait' };
+  const state = verdict && verdict.state;
+  // A drawing sent back is not "waiting": somebody has work to redo, and the
+  // points to answer are the reason. That tone outranks everything else.
+  if (state === 'changes') {
+    return m.key === 'des'
+      ? { label: 'Changes needed', tone: 'bad', title: verdict.note || '' }
+      : { label: 'Changes requested', tone: 'bad', title: verdict.note || '' };
   }
-  if (m.key === 'des' && verdict && verdict.state === 'changes') return { label: 'Changes needed', tone: 'bad', title: verdict.note || '' };
   if (actual) {
-    if (m.key === 'apr') return { label: 'Approved', tone: 'done' };
-    if (m.key === 'ps') return { label: 'Started', tone: 'done' };
-    if (m.key === 'qc') return { label: 'Cleared', tone: 'done' };
-    if (m.key === 'dsp') return { label: 'Dispatched', tone: 'done' };
-    return { label: 'Done', tone: 'done' };
+    const words = { sal: 'Done', des: 'Done', apr: 'Approved', mat: 'Done', ps: 'Started', pf: 'Done', qc: 'Cleared', dsp: 'Dispatched' };
+    return { label: words[m.key] || 'Done', tone: 'done' };
   }
-  if ((onStage || []).length) return { label: m.key === 'ps' ? 'Ready to start' : 'In progress', tone: 'on' };
-  const current = o.live && o.live.stageNo === m.no;
-  return current ? { label: 'Waiting', tone: 'wait' } : { label: 'Waiting', tone: 'idle' };
+  if (m.key === 'apr' && state === 'pending') return { label: 'Awaiting approval', tone: 'wait' };
+  // Reading the pipeline in order: a step above this one still open means this
+  // one has not started, whatever names happen to be sitting on it.
+  if (view && view.earlierOpen) return { label: 'Not started', tone: 'idle' };
+  if ((onStage || []).length) return { label: m.key === 'ps' ? 'In production' : 'In progress', tone: 'on' };
+  return { label: 'Waiting', tone: 'wait' };
 }
 
 /**
@@ -9017,6 +9050,7 @@ function modal(opts) {
   const form = $('#modalForm');
   wirePwMeters(host);
   wireDeptPickers(host);
+  syncDesignersField(form);
   // The Add-user card carries the password it will set, in a field, following the
   // name as it is typed. The field is there to be read and copied before the mail
   // goes - and to be typed over, which is what "password dalne ka option hi nahi
@@ -9287,7 +9321,10 @@ function orderModal(existing) {
       }
       // The ticked designers travel as ids; the server drops any account that has
       // since been switched off rather than refusing the whole order.
-      data.designers = pickedDesigners(form);
+      const ready = String(data.design_ready || '') === 'yes';
+      const designers = ready ? pickedDesigners(form) : [];
+      if (ready && !designers.length) throw new Error('Tick the designers who made the drawing');
+      data.designers = designers;
       // Move the screen before the network answers. An edit previews its new
       // values on the row; a new order cannot be invented (the server owns the
       // id and the derived dates), so it waits for the delta instead.
@@ -17410,6 +17447,8 @@ document.addEventListener('change', async (ev) => {
   const form = pick.closest('form');
   const box = form && form.querySelector(`[data-custom-for="${pick.dataset.pick}"]`);
   if (box) box.hidden = pick.value !== '__custom__';
+  // "Already done?" decides whether the designer names are asked for at all.
+  if (pick.dataset.pick === 'design_ready') syncDesignersField(form);
 });
 
 document.addEventListener('change', async (ev) => {
