@@ -25,7 +25,7 @@ export type AccessAction = (typeof ACCESS_ACTIONS)[number];
  * all", and a page tick must never answer yes to that.
  */
 export const WORK_PAGES = [
-  'page_dashboard', 'page_orders', 'page_design_board', 'page_dispatch', 'page_reports',
+  'page_dashboard', 'page_orders', 'page_dispatch', 'page_reports',
   'page_customers', 'page_capacity', 'page_analytics',
 ] as const;
 export const ADMIN_PAGES = [
@@ -103,7 +103,7 @@ export const DEFAULT_ACCESS: AccessMap = {
  * to gain the tick the role already had, or the upgrade itself would take order
  * entry away from every Sales editor - the opposite of a fix.
  */
-export const ACCESS_VERSION = 7;
+export const ACCESS_VERSION = 6;
 
 /**
  * Bring a stored settings row up to the Access rules in this build.
@@ -182,26 +182,6 @@ export function withAccessVersion<S extends {
     for (const role of Object.keys(access)) {
       const list = access[role] || [];
       if (list.includes('apr') && !list.includes('das')) access[role] = [...list, 'das'];
-    }
-  }
-  // v6 → v7: the Design Board screen. A new work page, so it is handed to every
-  // role that already had the work pages - the same way v3 gave the original
-  // screens out. Without this an existing workspace would upgrade and find a
-  // page nothing was ticked for, and the admin would have to find and tick it
-  // by hand before anybody could open it. The tick only grants visibility; what
-  // a person may *do* on the page is the existing design action ticks, unchanged.
-  if (from < 7) {
-    for (const role of Object.keys(access)) {
-      const list = access[role] || [];
-      // Everyone who had any work page keeps the Design Board; roles with no
-      // stored list at all are left to the default below.
-      const hasWorkPage = list.some((k) => String(k).startsWith('page_') && k !== 'page_design_board');
-      if (hasWorkPage && !list.includes('page_design_board')) access[role] = [...list, 'page_design_board'];
-    }
-    // A role present only in the defaults (a brand-new custom role) still gets it.
-    for (const role of Object.keys(DEFAULT_ACCESS)) {
-      const list = access[role] || [];
-      if (!list.includes('page_design_board')) access[role] = [...list, 'page_design_board'];
     }
   }
   return { ...s, access, accessVersion: ACCESS_VERSION };

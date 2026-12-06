@@ -980,7 +980,6 @@ const FULL_ROLES = ['owner', 'admin', 'manager'];
 const VIEWS = {
   dashboard: { title: 'Dashboard', sub: 'Sales · Orders · Management', icon: 'grid' },
   orders: { title: 'Orders', sub: 'Every order with its stage, forecast and buffer', icon: 'box' },
-  design: { title: 'Design Board', sub: 'The Design & BOM step, from the pool to the TL verdict', icon: 'pencil' },
   dispatch: { title: 'Dispatch log', sub: 'Batches, vehicles, invoices and e-way bills', icon: 'truck' },
   capacity: { title: 'Capacity plan', sub: 'Working-day load against plant capacity', icon: 'chart' },
   users: { title: 'Users & roles', sub: 'Who can see what, and who can change it', icon: 'users' },
@@ -2084,7 +2083,6 @@ function render() {
   const html = ({
     dashboard: viewDashboard,
     orders: viewOrders,
-    design: viewDesignBoard,
     dispatch: viewDispatch,
     capacity: viewCapacity,
     users: viewUsers,
@@ -2400,7 +2398,7 @@ function renderNav() {
   // exactly the list the admin handed this account - nothing is drawn that the
   // screen behind it would refuse to open.
   const items = [
-    { id: 'dashboard' }, { id: 'orders' }, { id: 'design' }, { id: 'dispatch' }, { id: 'reports' }, { id: 'customers' },
+    { id: 'dashboard' }, { id: 'orders' }, { id: 'dispatch' }, { id: 'reports' }, { id: 'customers' },
     { id: 'capacity' }, { id: 'analytics' },
     { sep: 'Administration' },
     { id: 'users' },
@@ -4905,269 +4903,6 @@ function closeDrawer() {
   host.__html = null;
 }
 
-/* ── design board ────────────────────────────────────────────
- * The Design & BOM step, working view for the designers and the Design TL.
- *
- * This is not a second job list: it reads the same `orders` and `order_stages`
- * the Stages screen reads, which is why it syncs with no new machinery - the
- * existing 20-second revision check carries every change, and the WebSocket
- * pushes them. Nothing about the planner, capacity or dispatch changes.
- *
- * Status is derived from what the pipeline already stores:
- *   pool       - design open, nobody assigned (waiting to be picked up)
- *   accepted   - someone is on it, not started yet
- *   active     - designer pressed Start (in progress for N days)
- *   review     - design done, waiting for the TL's verdict
- *   changes    - TL asked for changes, the note is shown to the designer
- *   done       - TL approved; the order moves to Material procurement
- *
- * The two facts the pipeline did not carry before this screen - when design
- * started (`dboard.started_at`) and how many revisions (`dboard.revision`) -
- * ride the snapshot and the delta like every other order field, because they
- * live on `order_stages` and the Worker puts them on the order in `enrich`.
- */
-
-const DESIGN_CAP = 3; // open orders a designer is shown as full (a soft meter, never a block)
-
-/** Pure: the design status of one order, from the stage data on it. */
-function designStatus(o) {
-  const team = (o && o.asg && o.asg.des && o.asg.des.all) || [];
-  const apr = (o && o.apr && o.apr.apr) || {};
-  const a = (o && o.a) || {};
-  const dboard = (o && o.dboard) || { started_at: null, revision: 0 };
-  const desDone = !!a.des;
-  const aprState = apr.state || null;
-  if (desDone && aprState === 'approved') return 'done';
-  if (desDone && aprState === 'changes') return 'changes';
-  if (desDone) return 'review';
-  if (dboard.started_at) return 'active';
-  if (team.length) return 'accepted';
-  return 'pool';
-}
-
-const DESIGN_LABEL = {
-  pool: 'Unassigned', accepted: 'Accepted', active: 'In progress',
-  review: 'Awaiting TL', changes: 'Changes', done: 'Approved',
-};
-
-/** Who this order's design is on, as names. */
-function designTeam(o) {
-  const team = (o && o.asg && o.asg.des && o.asg.des.all) || [];
-  return team.map((p) => p.name || p.sub).filter(Boolean);
-}
-
-/** Is the current account one of the people on this order's design? */
-function designIsMine(o) {
-  const me = S.d && S.d.me;
-  const team = (o && o.asg && o.asg.des && o.asg.des.all) || [];
-  return !!me && team.some((p) => p.sub === me.sub);
-}
-
-function designJob(o) {
-  const st = designStatus(o);
-  const today = (S.d && S.d.today) || new Date().toISOString().slice(0, 10);
-  const plan = (o && o.live && o.live.plan) || null;
-  const desDue = plan ? plan.des : null;
-  const daysLeft = desDue ? daysBetween(today, desDue) : null; // b - a: negative = late
-  const started = (o && o.dboard && o.dboard.started_at) || null;
-  const working = started ? Math.max(0, daysBetween(started, today)) : 0;
-  const rev = (o && o.dboard && Number(o.dboard.revision)) || 0;
-  const confDays = o && o.conf_date ? Math.max(0, daysBetween(o.conf_date, today)) : 0;
-  // Time used of the allowed time: only once there is a start and a deadline.
-  let pct = 0;
-  if (started && desDue) {
-    const total = daysBetween(started, desDue);
-    if (total > 0) pct = Math.max(0, Math.min(100, Math.round((working / total) * 100)));
-  }
-  const late = st !== 'done' && daysLeft != null && daysLeft < 0;
-  return {
-    o, st, daysLeft, working, rev, confDays, pct, late, started_at: started,
-    team: designTeam(o), mine: designIsMine(o),
-    note: (o && o.apr && o.apr.apr && o.apr.apr.note) || null,
-  };
-}
-
-function viewDesignBoard() {
-  if (!S.d) return '<div class="empty">Loading…</div>';
-  const me = S.d.me || {};
-  const isTL = cap('apr');
-  const isDesigner = cap('des');
-
-  // The designers the TL can assign to and the Board draws columns for: the
-  // Design department's working designers, in the office's own order. The TL
-  // (a manager) does not get a column of their own - the Board is one column
-  // per person doing the drawing. Anyone actually on a design is added even if
-  // they were granted the floor from another department, so the columns reflect
-  // who is really carrying the work.
-  const designers = (S.d.users || []).filter((u) => {
-    if (!u || u.active === false) return false;
-    const role = String(u.role || '');
-    if (role === 'owner' || role === 'admin' || role === 'manager') return false;
-    return deptListOf(u).map(foldDeptUi).includes('Design');
-  });
-  const designerSubs = new Set(designers.map((u) => u.sub));
-  // Plus anyone actually on a design, in case a manager was granted the floor.
-  for (const o of S.d.orders || []) {
-    for (const p of designTeam(o)) {
-      const u = (S.d.users || []).find((x) => (x.name || x.email) === p);
-      if (u && u.sub) designerSubs.add(u.sub);
-    }
-  }
-  const designerList = (S.d.users || []).filter((u) => u && designerSubs.has(u.sub));
-
-  const jobs = (S.d.orders || []).map(designJob);
-  const byStatus = (s) => jobs.filter((j) => j.st === s);
-  const counts = {
-    pool: byStatus('pool').length,
-    inProgress: byStatus('accepted').length + byStatus('active').length,
-    review: byStatus('review').length,
-    late: jobs.filter((j) => j.late).length,
-  };
-
-  // Tab set follows what this account may do: the TL sees the board and the
-  // approvals, a designer sees the pool and their own work, anyone with only
-  // read access sees the full list.
-  const tabs = isTL
-    ? [['board', 'Board'], ['pool', 'Pool'], ['review', 'Approvals'], ['all', 'All orders']]
-    : isDesigner
-      ? [['pool', 'Pool'], ['mine', 'My work'], ['all', 'All orders']]
-      : [['all', 'All orders']];
-  const valid = tabs.map((t) => t[0]);
-  if (!S.designTab || !valid.includes(S.designTab)) S.designTab = valid[0];
-  const tab = S.designTab;
-
-  const stat = (label, n, iconName, bg, fg) =>
-    `<div class="stat"><div class="si" style="background:var(--${bg});color:var(--${fg})">${icon(iconName)}</div>` +
-    `<div><b>${n}</b><small>${esc(label)}</small></div></div>`;
-
-  const tabBtn = (id, label, n) =>
-    `<button type="button" role="tab" aria-selected="${id === tab}" data-act="design-tab" data-tab="${id}">` +
-    `${esc(label)}${n ? `<i>${n}</i>` : ''}</button>`;
-
-  const tabBar = `<div class="dtabs" role="tablist">${tabs.map((t) => {
-    const n = t[0] === 'pool' ? counts.pool : t[0] === 'review' ? counts.review : t[0] === 'mine'
-      ? jobs.filter((j) => j.mine && j.st !== 'done').length : 0;
-    return tabBtn(t[0], t[1], n);
-  }).join('')}</div>`;
-
-  const counters = `<div class="dstats">` +
-    stat('Pool', counts.pool, 'filter', 'accent-soft', 'accent') +
-    stat('In progress', counts.inProgress, 'play', 'info-soft', 'info') +
-    stat('In review', counts.review, 'eye', 'ok-soft', 'ok') +
-    stat('Late', counts.late, 'clock', 'bad-soft', 'bad') +
-    `</div>`;
-
-  const av = (name) => {
-    const ini = initials(name, '');
-    return `<span class="av" title="${esc(name)}">${esc(ini)}</span>`;
-  };
-  const teamStack = (team) => team.length
-    ? `<span class="stk">${team.map((n) => av(n)).join('')}</span>`
-    : '<span class="muted">-</span>';
-
-  // The stage pipeline: Design & BOM → TL approval → Material. Done steps are
-  // green, the current one is coloured, the rest are waiting.
-  const pipeline = (j) => {
-    const step = j.st === 'done' ? 3 : j.st === 'review' || j.st === 'changes' ? 2 : 1;
-    const names = ['Design & BOM', 'TL approval', 'Material'];
-    return `<div class="dpipe">${names.map((x, i) =>
-      `<span class="${i + 1 < step ? 'd' : i + 1 === step ? 'c' : ''}">${esc(x)}</span>`).join('')}</div>`;
-  };
-
-  const dueChip = (j) => {
-    if (j.st === 'done') return '<span class="muted">Done</span>';
-    if (j.late) return `<span class="late">${Math.abs(j.daysLeft)} ${Math.abs(j.daysLeft) === 1 ? 'day' : 'days'} late</span>`;
-    if (j.daysLeft == null) return '<span class="muted">No date</span>';
-    if (j.daysLeft === 0) return '<span>Due today</span>';
-    return `<span>${j.daysLeft} ${j.daysLeft === 1 ? 'day' : 'days'} left</span>`;
-  };
-
-  const card = (j, actions) => {
-    const meta = `<span class="chip c-${j.st}">${DESIGN_LABEL[j.st]}</span>${teamStack(j.team)}` +
-      (j.rev ? `<span class="chip">Drawing R${j.rev}</span>` : '') +
-      `<span class="muted">Confirmed ${j.confDays === 0 ? 'today' : j.confDays + 'd ago'}</span>`;
-    const extra = j.st !== 'done' && j.st !== 'accepted' && j.started_at
-      ? `<span>Working ${j.working}d</span>` : '';
-    const note = j.st === 'changes' && j.note
-      ? `<div class="dnote"><b>TL asked for changes (R${j.rev}):</b> ${esc(j.note)}</div>` : '';
-    const prog = j.st !== 'done'
-      ? `<div class="dbar"><i class="${j.late ? 'l' : ''}" style="width:${j.pct}%"></i></div>` : '';
-    const tile = av(j.o.customer || '?');
-    return `<div class="djob s-${j.st}${j.late ? ' l' : ''}">` +
-      `<div class="dtile">${tile}</div>` +
-      `<div class="dbody">` +
-      `<h3><small>${esc(j.o.id)}</small>${esc(j.o.customer || '-')}</h3>` +
-      `<p>${esc(j.o.project || j.o.structure_type || '-')}</p>` +
-      `<div class="dmeta">${meta}${dueChip(j)}${extra}</div>` +
-      pipeline(j) + prog + note +
-      `</div><div class="dact">${actions || ''}</div></div>`;
-  };
-
-  const btn = (act, id, label, cls, extra) =>
-    `<button type="button" class="btn ${cls || 'small'}" data-act="${act}" data-id="${esc(id)}" ${extra || ''}>${esc(label)}</button>`;
-
-  // Per-tab bodies.
-  const views = {
-    pool: () => {
-      const list = byStatus('pool');
-      if (!list.length) return `<div class="empty"><div class="eic">${icon('filter')}</div>The pool is empty. Orders appear here once Sales hands them over.</div>`;
-      return list.map((j) => {
-        const assign = isTL && designerList.length
-          ? `<select class="dassign" data-assign="${esc(j.o.id)}" aria-label="Assign to">` +
-            `<option value="">Assign to…</option>${designerList.map((u) => `<option value="${esc(u.sub)}">${esc(u.name || u.email)}</option>`).join('')}</select>`
-          : '';
-        const accept = isDesigner ? btn('stage-claim', j.o.id, 'Accept', 'primary small', 'data-stage="des"') : '';
-        return card(j, accept + assign);
-      }).join('');
-    },
-    mine: () => {
-      const list = jobs.filter((j) => j.mine && j.st !== 'done');
-      if (!list.length) return `<div class="empty"><div class="eic">${icon('play')}</div>No orders on your plate. Accept one from the Pool.</div>`;
-      return list.map((j) => {
-        const started = !!(j.o.dboard && j.o.dboard.started_at);
-        const start = !started ? btn('design-start', j.o.id, 'Start', 'primary small') : '';
-        const submit = (started || j.st === 'accepted') ? btn('stage-set', j.o.id, 'Submit to TL', 'ok small', 'data-stage="des"') : '';
-        return card(j, start + submit);
-      }).join('');
-    },
-    board: () => {
-      if (!designerList.length) return `<div class="empty"><div class="eic">${icon('users')}</div>No designers on the roster yet.</div>`;
-      return `<div class="dcols">` + designerList.map((u) => {
-        const mine = jobs.filter((j) => j.st !== 'done' && j.team.includes(u.name || u.email));
-        const dots = Array.from({ length: DESIGN_CAP }, (_, k) => `<i class="${k < mine.length ? 'f' : ''}"></i>`).join('');
-        const over = mine.length >= DESIGN_CAP;
-        return `<div class="dcol">` +
-          `<div class="dch"><span class="av">${esc(initials(u.name || u.email, ''))}</span>` +
-          `<div><b>${esc(u.name || u.email)}</b><small>${mine.length} open</small></div>` +
-          `<span class="dcap${over ? ' hi' : ''}" title="Workload (soft)">${dots}</span></div>` +
-          (mine.length ? mine.map((j) => card(j, '')).join('') : `<div class="empty small">Free, can take a new order</div>`) +
-          `</div>`;
-      }).join('') + `</div>`;
-    },
-    review: () => {
-      const list = byStatus('review');
-      if (!list.length) return `<div class="empty"><div class="eic">${icon('eye')}</div>Nothing waiting for approval.</div>`;
-      return list.map((j) => card(j,
-        btn('stage-set', j.o.id, 'Approve', 'ok small', 'data-stage="apr"') +
-        btn('stage-changes', j.o.id, 'Need changes', 'warn small'))).join('');
-    },
-    all: () => {
-      const rows = jobs.slice().sort((a, b) => (a.st === 'done' ? 1 : 0) - (b.st === 'done' ? 1 : 0) || a.o.id.localeCompare(b.o.id));
-      return `<div class="dtw"><table><thead><tr>` +
-        `<th>Order</th><th>Customer</th><th>Structure</th><th>Status</th><th>Designers</th><th>Deadline</th>` +
-        `</tr></thead><tbody>` + rows.map((j) =>
-          `<tr><td><b>${esc(j.o.id)}</b></td><td>${esc(j.o.customer || '-')}</td>` +
-          `<td>${esc(j.o.project || j.o.structure_type || '-')}</td>` +
-          `<td><span class="chip c-${j.st}">${DESIGN_LABEL[j.st]}</span></td>` +
-          `<td>${teamStack(j.team)}</td>` +
-          `<td class="${j.late ? 'late-td' : ''}">${j.st === 'done' ? 'Done' : j.late ? Math.abs(j.daysLeft) + 'd late' : (j.daysLeft == null ? '-' : j.daysLeft + 'd')}</td>` +
-          `</tr>`).join('') + `</tbody></table></div>`;
-    },
-  };
-
-  return `<div class="dboard">` + counters + tabBar + `<div class="dview">${(views[tab] || views.all)()}</div></div>`;
-}
-
 /* ── dispatch log ──────────────────────────────────────────── */
 function viewDispatch() {
   const rows = S.d.dispatches;
@@ -6883,7 +6618,6 @@ const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
 const ACCESS_PAGES = [
   ['page_dashboard', 'Dashboard', 'Work pages'],
   ['page_orders', 'Orders', 'Work pages'],
-  ['page_design_board', 'Design Board', 'Work pages'],
   ['page_dispatch', 'Dispatch log', 'Work pages'],
   ['page_reports', 'Reports', 'Work pages'],
   ['page_customers', 'Customers', 'Work pages'],
@@ -6895,7 +6629,7 @@ const ACCESS_PAGES = [
   ['page_sessions', 'Sessions & devices', 'Administration'],
 ];
 const PAGE_OF_VIEW = {
-  dashboard: 'page_dashboard', orders: 'page_orders', design: 'page_design_board', dispatch: 'page_dispatch',
+  dashboard: 'page_dashboard', orders: 'page_orders', dispatch: 'page_dispatch',
   reports: 'page_reports', report: 'page_reports', customers: 'page_customers',
   capacity: 'page_capacity', analytics: 'page_analytics', users: 'page_users',
   settings: 'page_settings', activity: 'page_activity', sessions: 'page_sessions',
@@ -16376,45 +16110,6 @@ const ACTIONS = {
       el.disabled = false;
     }
   },
-  // Switching tabs inside the Design Board is local state, not a write: it
-  // just repaints the same snapshot.
-  'design-tab': (el) => {
-    S.designTab = el.dataset.tab;
-    render();
-  },
-  // The Design Board's one new write: the designer starts the Design & BOM
-  // step. Idempotent on the server, so a double-press is harmless; the button
-  // disappears once the start is recorded.
-  'design-start': async (el) => {
-    const id = el.dataset.id;
-    el.disabled = true;
-    try {
-      const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/des/start`, 'POST', {});
-      apply(res); render();
-      toast('Design started', 'ok');
-    } catch (e) {
-      toast(e.message, 'err');
-      el.disabled = false;
-    }
-  },
-  // The TL drops a designer onto a pooled order. One name replaces the team
-  // (the order had nobody on it), which is the assign endpoint's `sub` form.
-  // Dispatched from a `change` listener, not the click one: a <select> reports
-  // its new value on change, and reading it on click would race the choice.
-  'design-assign': async (el) => {
-    const id = el.dataset.assign;
-    const sub = el.value;
-    if (!id || !sub) return;
-    el.disabled = true;
-    try {
-      const res = await api(`/api/orders/${encodeURIComponent(id)}/stages/des/assign`, 'POST', { sub });
-      apply(res); render();
-      toast('Assigned', 'ok');
-    } catch (e) {
-      toast(e.message, 'err');
-      el.disabled = false;
-    }
-  },
   // The picker is drawn by us, so opening and closing it is ours to handle too.
   'act-menu-open': (el) => {
     const wrap = el.closest('.act-menu');
@@ -17679,14 +17374,6 @@ document.addEventListener('click', async (ev) => {
   ev.stopPropagation();
   if (!['notif', 'account', 'theme'].includes(el.dataset.act)) closePanels();
   await fn(el);
-});
-
-/* The Design Board's assign dropdown reports its choice on change, not click. */
-document.addEventListener('change', async (ev) => {
-  const el = ev.target && ev.target.closest ? ev.target.closest('.dassign') : null;
-  if (!el || el.disabled) return;
-  const fn = ACTIONS['design-assign'];
-  if (fn) await fn(el);
 });
 
 /* Focusing a stage date field is the signal that somebody is working on it. */
