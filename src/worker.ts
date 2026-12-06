@@ -202,6 +202,7 @@ import {
   listStageRequests,
   readAssignees,
   setStageApproval,
+  setStageHold,
   type Action,
   type StageAssignee,
   type StageRequestKind,
@@ -1963,6 +1964,56 @@ async function tellApprovers(c: any, id: string, order: any, by: User) {
       `${id} - ${order?.customer || 'customer'} · design & BOM is done, approval is waiting.`, id).catch(() => {});
   }
 }
+
+/**
+ * A step on hold, and off it again.
+ *
+ * The shop stops for reasons that are nobody's fault - a payment the customer
+ * has not made, a site that is not ready, a drawing sitting with an outside
+ * consultant. Marking the step done would be a lie and leaving it alone chases
+ * the wrong person every morning, so the step says so itself: it keeps its place
+ * and its date, and the reason is written on it. The alert sweep reads the same
+ * flag and stops chasing while the hold stands.
+ */
+app.post('/api/orders/:id/stages/:stage/hold', async (c) => {
+  const stage = c.req.param('stage') as StageKey;
+  if (!(STAGES as readonly string[]).includes(stage)) return c.json({ error: 'bad_stage' }, 400);
+  const denied = guard(c, stage as Action);
+  if (denied) return denied;
+
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+
+  const body = await jsonBody(c);
+  const on = body.hold !== false;
+  const u: User = c.get('user');
+  const row = await c.env.DB
+    .prepare('SELECT assigned_sub, assigned_name, assigned_list, actual_date FROM order_stages WHERE order_id = ? AND stage = ?')
+    .bind(id, stage)
+    .first<any>();
+  if (row?.actual_date) {
+    return c.json({ error: 'stage_done', message: 'This step is finished - there is nothing to hold.' }, 409);
+  }
+  const onStage = readAssignees(row);
+  const full = u.role === 'owner' || u.role === 'admin' || u.role === 'manager';
+  // The people on the step hold it and release it. Anybody else has to be given
+  // the step first, so a hold cannot arrive from outside the department.
+  if (onStage.length && !onStage.some((p) => p.sub === u.sub) && !full) {
+    return c.json({ error: 'not_assigned', message: 'Only the people on this step can hold it.' }, 403);
+  }
+  const note = str(body.note, 200);
+  if (on && !note) {
+    return c.json({ error: 'note_required', message: 'Write why this step is on hold.' }, 400);
+  }
+  await setStageHold(c.env.DB, id, stage, on, note, u.sub);
+  const label = STAGE_META.find((m) => m.key === stage)?.label || stage;
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name || u.email || null }, 'order', id,
+    on ? 'stage_hold' : 'stage_resume',
+    on ? `${label.slice(0, 80)} on hold: ${note}` : `${label.slice(0, 80)} off hold`);
+
+  return c.json({ ok: true, ...await receipt(c) });
+});
 
 // Accept a stage: the person it belongs to puts their own name on it.
 //
@@ -4812,6 +4863,10 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
     const stageKey = meta?.key;
     const days = o.live.daysLeft;
     if (days === null || days === undefined || !stageKey) continue;
+    // A step on hold has already said why it is not moving: chasing the people
+    // on it every morning for a delay the customer caused is how an alert list
+    // stops being read at all.
+    if (o.hold && o.hold[stageKey]) continue;
 
     const assigned = o.asg?.[stageKey]?.sub ? bySub.get(o.asg[stageKey]!.sub!) : null;
 

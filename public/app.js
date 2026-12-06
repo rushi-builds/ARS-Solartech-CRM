@@ -861,6 +861,7 @@ const ICONS = {
   reopen: '<path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/>',
   withdraw: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12h7"/>',
   play: '<path d="M9 6.5l8 5.5-8 5.5z"/>',
+  pause: '<rect x="7.2" y="5" width="3.2" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.2" height="14" rx="1.2"/>',
   warn: '<path d="M12 4.5l8.5 15H3.5z"/><path d="M12 10v4"/><path d="M12 17h.01"/>',
   calendar: '<rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/>',
   user: '<circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/>',
@@ -4455,6 +4456,20 @@ function pickFilterHtml(count, label) {
 }
 
 /**
+ * The people on a step, in at most two lines.
+ *
+ * A table is one height all the way down, so a step worked by three people
+ * cannot print three names on its row. Two are written out in full - the last of
+ * them with "+1" after it - and the rest stay in the menu, ticked, and in the
+ * cell's title. Nobody is dropped from the record; only from the row.
+ */
+function whoLines(list) {
+  const shown = (list || []).slice(0, 2);
+  const more = (list || []).length - shown.length;
+  return shown.map((n, i) => `<span class="who-line" title="${esc(n)}"><span class="avatar xs">${esc(initials(n))}</span><span class="who-name">${esc(n)}</span>${more && i === shown.length - 1 ? `<span class="who-more">+${more}</span>` : ''}</span>`).join('');
+}
+
+/**
  * Who works this step - a picker drawn by us rather than a native <select>.
  *
  * The native menu cannot be rounded, cannot show an avatar and drops a grey
@@ -4482,10 +4497,7 @@ function stagePickHtml(o, m, team, asg) {
     <button type="button" class="pick-btn${names.length ? ' set' : ''}" data-act="pick-open"
       aria-haspopup="listbox" aria-expanded="false" title="${esc(names.length ? names.join(', ') : 'Who works this step')}">
       ${names.length
-        // Every name on its own line, the first with its face. A step shared by
-        // three people is three names, not "Ravi +2" - the shop reads who is on
-        // the job, not how many are missing from the line.
-        ? `<span class="who-stack pick-stack" title="${esc(names.join(', '))}">${names.map((n) => `<span class="who-line"><span class="avatar xs">${esc(initials(n))}</span><span class="who-name">${esc(n)}</span></span>`).join('')}${names.length > 2 ? `<span class="who-more">+${names.length - 2}</span>` : ''}</span>${icon('chevron')}`
+        ? `<span class="who-stack pick-stack" title="${esc(names.join(', '))}">${whoLines(names)}</span>${icon('chevron')}`
         : `${icon('user')}<span class="pick-lbl">${esc(label)}</span>${icon('chevron')}`}
     </button>
     <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
@@ -4611,6 +4623,8 @@ function stageRowHtml(o, m, plan) {
     return true;
   });
   const asg = (o.asg || {})[m.key] || {};
+  // A step the shop has paused, with the sentence that says why.
+  const hold = (o.hold || {})[m.key] || null;
   const by = (o.verif || {})[m.key] || {};
   const onStage = Array.isArray(asg.all) ? asg.all : asg.sub ? [{ sub: asg.sub, name: asg.name }] : [];
   const mine = onStage.some((p) => p.sub === S.d.me.sub);
@@ -4626,8 +4640,9 @@ function stageRowHtml(o, m, plan) {
   const earlierOpen = S.d.meta.stages.slice(0, Math.max(0, idx)).some((st) => !(o.a || {})[st.key]);
   const isCurrent = !actual && !earlierOpen;
 
-  const planCell = `<span class="date-chip">${icon('calendar')}<span class="date-txt">${esc(planned ? fmt(planned) : '-')}</span></span>
-    ${stageCountdown(o, m.key)}`;
+  // The date alone. How long is left belongs with the state, not under the date,
+  // because "3d late" is a fact about the step and not about the calendar.
+  const planCell = `<span class="date-chip">${icon('calendar')}<span class="date-txt">${esc(planned ? fmt(planned) : '-')}</span></span>`;
   // The date and the person are one fact: this was signed on that day by them.
   const signer = actual ? by.name || asg.name || '' : '';
   const doneCell = actual
@@ -4641,16 +4656,10 @@ function stageRowHtml(o, m, plan) {
   // Every name is written, so nothing is hidden from the markup; the row shows
   // two and says how many more there are, because a row that grows with the
   // third name makes the table change height as you read it.
-  const nameStack = (list, tone) => {
-    const more = list.length > 2 ? list.length - 2 : 0;
-    return `<span class="who-stack${tone ? ' ' + tone : ''}" title="${esc(list.join(', '))}">${list
-      .map((n) => `<span class="who-line" title="${esc(n)}"><span class="avatar xs">${esc(initials(n))}</span><span class="who-name">${esc(n)}</span></span>`)
-      .join('')}${more ? `<span class="who-more">+${more}</span>` : ''}</span>`;
-  };
   const asgCell = allowed && !actual
     ? stagePickHtml(o, m, team, asg)
     : teamNames.length
-      ? nameStack(teamNames, actual ? 'was' : '')
+      ? `<span class="who-stack${actual ? ' was' : ''}" title="${esc(teamNames.join(', '))}">${whoLines(teamNames)}</span>`
       : `<span class="who-line muted">${esc(actual ? '-' : m.dept + ' team')}</span>`;
 
   // Production completion is not a tick anybody may give before the shop has
@@ -4659,10 +4668,19 @@ function stageRowHtml(o, m, plan) {
   const gated = m.key === 'pf' && !actual && !psDone;
   const verdict = m.key === 'apr' ? (o.apr && o.apr.apr) || null : null;
   const state = stageChip(o, m, actual, onStage, { earlierOpen, isCurrent });
+  // On hold outranks whatever the pipeline would have said: the step is open,
+  // somebody is on it, and the reason it is not moving is written down.
+  const held = !actual && !!hold;
+  const shown = held ? { label: 'On Hold', tone: 'hold', title: hold.note || '' } : state;
   // An icon beside the word, because a status is read before it is read: a tick,
-  // a clock, or a warning triangle.
-  const stateIcon = state.tone === 'done' ? 'check' : state.tone === 'bad' ? 'warn' : state.tone === 'idle' ? 'clock' : 'clock';
-  const stateChip = `<span class="stage-chip ${esc(state.tone)}" title="${esc(state.title || '')}">${icon(stateIcon)}<span>${esc(state.label)}</span></span>`;
+  // a clock, a warning triangle, or two bars for a paused step.
+  const stateIcon = shown.tone === 'done' ? 'check' : shown.tone === 'bad' ? 'warn' : shown.tone === 'hold' ? 'pause' : 'clock';
+  const stateChip = `<span class="stage-chip ${esc(shown.tone)}" title="${esc(shown.title || '')}">${icon(stateIcon)}<span>${esc(shown.label)}</span></span>`;
+  // How long is left sits under the state, in words: a second box beside the
+  // date made the row look like a form.
+  const stateCell = `${stateChip}${held
+    ? '<span class="cd hold">on hold</span>'
+    : stageCountdown(o, m.key)}`;
   const changesNote = verdict && verdict.state === 'changes' && verdict.note
     ? `<span class="stage-note" title="${esc(verdict.note)}">"${esc(verdict.note)}"</span>`
     : '';
@@ -4683,10 +4701,15 @@ function stageRowHtml(o, m, plan) {
     act.push({ label: 'Start First', act: 'stage-start-first', icon: 'play', tone: 'ok', extra: `data-ps="${esc(o.id)}"` });
   } else if (m.key === 'apr' && !actual && allowed) {
     act.push({ label: 'Approve', act: 'stage-set', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}" data-stage="apr"` });
-    act.push({ label: 'Need Changes', act: 'stage-changes', icon: 'reopen', tone: 'warn', extra: `data-id="${esc(o.id)}"` });
+    act.push({ label: 'Need Changes', act: 'stage-changes', icon: 'reopen', tone: 'bad', extra: `data-id="${esc(o.id)}"` });
   } else if (!actual && isCurrent) {
     if (allowed && (onStage.length ? (mine || full) : full)) {
       act.push({ label: 'Mark Done', act: 'stage-set', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
+      // The pause, or the release from it: a step that has said why it is not
+      // moving has to be able to say it is moving again.
+      act.push(held
+        ? { label: 'Resume', act: 'stage-resume', icon: 'play', tone: 'hold', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` }
+        : { label: 'On Hold', act: 'stage-hold', icon: 'pause', tone: 'hold', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}" data-name="${esc(m.label)}"` });
     } else if (allowed && !onStage.length) {
       act.push({ label: 'Accept', act: 'stage-claim', icon: 'user', tone: 'take', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
     }
@@ -4712,14 +4735,14 @@ function stageRowHtml(o, m, plan) {
       </div>`
     : '<span class="date-none">-</span>';
 
-  return `<div class="stage-row ${actual ? 'done' : ''} ${isCurrent ? 'current' : ''}">
+  return `<div class="stage-row ${actual ? 'done' : ''} ${isCurrent ? 'current' : ''} ${held ? 'held' : ''}">
     <div class="stage-rail" data-lbl="#"><span class="stage-dot ${actual ? 'ok' : isCurrent ? 'now' : ''}">${actual ? icon('check') : esc(String(seq))}</span></div>
     <div class="stage-cell">
       <span class="stage-name">${esc(m.label)}</span>
       <span class="stage-sub">(${esc(m.actual)})</span>
       ${changesNote}
     </div>
-    <div class="stage-state" data-lbl="Status">${stateChip}</div>
+    <div class="stage-state" data-lbl="Status">${stateCell}</div>
     <div class="stage-plan" data-lbl="Planned">${planCell}</div>
     <div class="stage-who" data-lbl="Assigned to">${asgCell}</div>
     <div class="stage-done-cell" data-lbl="Done">${doneCell}</div>
@@ -16092,6 +16115,44 @@ const ACTIONS = {
         toast('Sent back to Design with your note', 'ok');
       },
     });
+  },
+  // "On hold" is a sentence, not a switch: the reason is the whole value of it.
+  // The step keeps its place and its date; what stops is the clock.
+  'stage-hold': (el) => {
+    const { id, stage, name } = el.dataset;
+    modal({
+      title: `Put ${name || 'this step'} on hold?`,
+      sub: 'The step keeps its place and its planned date. Reminder mails for it stop until it is resumed.',
+      submit: 'Put it on hold',
+      body: `<label class="field"><span>Why is it on hold?</span>
+        <textarea name="note" rows="3" maxlength="200" required autofocus
+          placeholder="e.g. customer has not released the advance; the panel layout is with their consultant"></textarea></label>`,
+      onSubmit: async (data) => {
+        const note = String(data.note || '').trim();
+        if (note.length < 3) { toast('Write why it is on hold', 'err'); return; }
+        const res = await apiWithDelta(
+          `/api/orders/${encodeURIComponent(id)}/stages/${encodeURIComponent(stage)}/hold`, 'POST', { hold: true, note },
+        );
+        closeModal(); apply(res); render();
+        if (S.open === id) openDrawer(id, true);
+        toast('On hold - the reason is on the row', 'ok');
+      },
+    });
+  },
+  'stage-resume': async (el) => {
+    const { id, stage } = el.dataset;
+    el.disabled = true;
+    try {
+      const res = await apiWithDelta(
+        `/api/orders/${encodeURIComponent(id)}/stages/${encodeURIComponent(stage)}/hold`, 'POST', { hold: false },
+      );
+      apply(res); render();
+      if (S.open === id) openDrawer(id, true);
+      toast('Off hold - the clock is running again', 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+      el.disabled = false;
+    }
   },
   // Taking a step that nobody has picked up. Two designers may share it: this
   // adds your name instead of replacing whoever is already on it.
