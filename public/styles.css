@@ -1316,7 +1316,10 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   /* # · Stage/Task · Status · Planned · Assigned · Done · Progress · Action.
      Every track is fixed except the name, so the columns line up and the row
      heights are the same all the way down. */
-  grid-template-columns: 24px minmax(0, 1fr) 120px 90px 186px 94px 62px 106px;
+  /* The name column takes a little less than half the slack and Assigned to
+     takes the rest, which pulls Status and the dates left - the reference has
+     them roughly a third of the way across, not two fifths. */
+  grid-template-columns: 24px minmax(0, 0.9fr) 104px 108px minmax(0, 1.1fr) 100px 64px 108px;
   column-gap: 8px;
   align-items: center;
 }
