@@ -1086,6 +1086,63 @@ export async function setStageApproval(
     .run();
 }
 
+/**
+ * The designer pressed Start on the Design & BOM step.
+ *
+ * Records when the work began and who began it. `actual_date` is the *finish*;
+ * this is the *start*, and the difference is what the Design Board's
+ * "working for N days" reads. Idempotent: pressing Start twice does not move
+ * the start time or write a second audit line - the first start is the fact.
+ * Returns the stored start date so the caller can answer without a re-read.
+ */
+export async function startDesignStage(
+  db: D1Database,
+  orderId: string,
+  stage: StageKey,
+  by: string,
+  name: string | null,
+): Promise<string | null> {
+  const at = nowISO();
+  // Only the Design & BOM step has a start: the desk's "In progress" is this
+  // step's start. Guarded here so a stray call cannot stamp a start on a stage
+  // that has no such concept.
+  if (stage !== 'des') return null;
+  await db
+    .prepare(
+      `INSERT INTO order_stages (order_id, stage, started_at, started_by, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(order_id, stage) DO UPDATE SET
+         started_at = COALESCE(started_at, excluded.started_at),
+         started_by = COALESCE(started_by, excluded.started_by),
+         updated_by = excluded.updated_by,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(orderId, stage, at, by, by, at)
+    .run();
+  return at;
+}
+
+/**
+ * One more revision on this drawing's design.
+ *
+ * Called when the Design TL asks for changes. The counter is never reset, so the
+ * number the desk shows is the total revisions the drawing has gone through.
+ * Fires on the apr row, where the change note already lives.
+ */
+export async function bumpDesignRevision(db: D1Database, orderId: string, stage: StageKey): Promise<void> {
+  if (stage !== 'apr') return;
+  await db
+    .prepare(
+      `INSERT INTO order_stages (order_id, stage, revision_count, updated_by, updated_at)
+       VALUES (?, ?, 1, 'system', ?)
+       ON CONFLICT(order_id, stage) DO UPDATE SET
+         revision_count = revision_count + 1,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(orderId, stage, nowISO())
+    .run();
+}
+
 /** Drop date values that are not real calendar days (see listOrderRows). */
 export function scrubOrderDates(row: any) {
   for (const k of ['po_date', 'conf_date', 'due_date']) {
@@ -1109,6 +1166,11 @@ export type StageRow = {
   changes_note?: string | null;
   changes_by?: string | null;
   changes_at?: string | null;
+  /** Design Board: when the designer began the Design & BOM step. */
+  started_at?: string | null;
+  started_by?: string | null;
+  /** Design Board: how many times the TL has asked for changes (R-number). */
+  revision_count?: number | null;
 };
 
 /** The Design TL's verdict on a drawing, and the points behind a change ask. */
@@ -1162,7 +1224,7 @@ export function readAssignees(r: {
 
 export async function listStageRows(db: D1Database): Promise<StageRow[]> {
   const { results } = await db
-    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name, approval_state, changes_note, changes_by, changes_at FROM order_stages')
+    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name, approval_state, changes_note, changes_by, changes_at, started_at, started_by, revision_count FROM order_stages')
     .all<StageRow>();
   // Same defence as listOrderRows: a legacy stage date is ignored, not fatal.
   return (results || []).map((r) => {
@@ -1190,7 +1252,7 @@ export async function listStagesForOrders(db: D1Database, ids: string[]): Promis
   const { results } = await db
     .prepare(
       `SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name,
-              approval_state, changes_note, changes_by, changes_at
+              approval_state, changes_note, changes_by, changes_at, started_at, started_by, revision_count
          FROM order_stages WHERE order_id IN (${inList(wanted)})`,
     )
     .bind(...wanted)
@@ -1257,7 +1319,10 @@ export async function listDispatchRows(db: D1Database): Promise<DispatchRow[]> {
 export type EnrichedOrder = OrderRow & {
   a: Actuals;
   asg: Record<string, StageAsg>;
+  apr: Record<string, StageApproval>;
   verif: Record<string, { name: string | null; at: string | null; sub?: string | null }>;
+  /** Design Board: when Design & BOM was started, and the drawing's revision count. */
+  dboard: { started_at: string | null; started_by: string | null; revision: number };
   live: ReturnType<typeof liveStatus>;
 };
 
@@ -1273,6 +1338,13 @@ export function enrich(
   const asg: Record<string, Record<string, StageAsg>> = {};
   const approval: Record<string, Record<string, StageApproval>> = {};
   const verif: Record<string, Record<string, { name: string | null; at: string | null; sub?: string | null }>> = {};
+  // The Design Board's two facts, carried on the order so the screen needs no
+  // second read. `started_at` is when the designer began Design & BOM (null
+  // until they press Start, and on every order that predates the board); the
+  // revision is how many times the TL has asked for changes. Both are read
+  // before the `actual_date` guard below, because a design can be started and
+  // not yet finished - and that is exactly the state the board shows.
+  const dboard: Record<string, { started_at: string | null; started_by: string | null; revision: number }> = {};
   for (const r of stageRows) {
     const onStage = readAssignees(r);
     if (onStage.length) {
@@ -1287,6 +1359,14 @@ export function enrich(
         by: r.changes_by || null,
         at: r.changes_at || null,
       };
+    }
+    if (r.stage === 'des') {
+      dboard[r.order_id] = dboard[r.order_id] || { started_at: null, started_by: null, revision: 0 };
+      dboard[r.order_id].started_at = r.started_at || dboard[r.order_id].started_at;
+      dboard[r.order_id].started_by = r.started_by || dboard[r.order_id].started_by;
+    } else if (r.stage === 'apr') {
+      dboard[r.order_id] = dboard[r.order_id] || { started_at: null, started_by: null, revision: 0 };
+      dboard[r.order_id].revision = Number(r.revision_count) || 0;
     }
     if (!r.actual_date) continue;
     if (!actuals[r.order_id]) actuals[r.order_id] = {};
@@ -1309,6 +1389,7 @@ export function enrich(
       asg: asg[o.id] || {},
       apr: approval[o.id] || {},
       verif: verif[o.id] || {},
+      dboard: dboard[o.id] || { started_at: null, started_by: null, revision: 0 },
       live: liveStatus(o as PlanOrder, a, dispatched[o.id] || 0, settings, heads, today),
     };
   });
