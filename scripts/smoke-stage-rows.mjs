@@ -94,8 +94,34 @@ const result = window.eval(`(() => {
   const apr = stageRowHtml({ ...order, a: { sal: '2026-11-04', des: '2026-11-20' }, apr: { apr: { state: 'pending' } } },
     { key: 'apr', no: 2, label: 'Design approval', actual: 'Design TL', dept: 'Design' }, { apr: '2026-11-24' });
 
+  // The picker is a multi-select. Ticking a second name has to keep the first,
+  // leave the list open, and say both names on the button behind it - the bug
+  // this guards is the one where the menu closed on every tick and the second
+  // click landed on the name that was already there.
+  const pickHost = document.createElement('div');
+  const solo = { sub: 'designer', name: 'R. Designer', all: [{ sub: 'designer', name: 'R. Designer' }] };
+  pickHost.innerHTML = stagePickHtml(order, stage, S.d.deptPeople, solo);
+  document.body.appendChild(pickHost);
+  const menuEl = pickHost.querySelector('.pick-menu');
+  menuEl.hidden = false;
+  const optFor = (sub) => Array.from(pickHost.querySelectorAll('.pick-opt[data-sub]')).find((b) => b.dataset.sub === sub);
+  optFor('other').click();
+  const multi = {
+    bothTicked: optFor('designer').getAttribute('aria-selected') === 'true'
+      && optFor('other').getAttribute('aria-selected') === 'true',
+    stillOpen: !menuEl.hidden,
+    namesOnButton: (() => {
+      const t = pickHost.querySelector('.pick-btn').textContent;
+      return /R\. Designer/.test(t) && /P\. Other/.test(t);
+    })(),
+  };
+  optFor('other').click();
+  multi.removesOnSecondClick = optFor('other').getAttribute('aria-selected') === 'false'
+    && optFor('designer').getAttribute('aria-selected') === 'true';
+  pickHost.remove();
+
   cap = original;
-  return { html, head, completed, later, late, held, three, apr };
+  return { html, head, completed, later, late, held, three, apr, multi };
 })()`);
 
 const box = (html) => {
@@ -250,7 +276,13 @@ if (!/Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) probl
   const late = laterHost.querySelector('.stage-row');
   const chip = late.querySelector('.stage-chip')?.textContent || '';
   if (!/Not Started/.test(chip)) problems.push('a step below an open one is not "Not Started" (' + chip + ')');
-  if (late.querySelector('.stage-act .stage-btn')) problems.push('a step that has not come up yet offers a button');
+  // Every open row carries the same control - the shop read an empty action cell
+  // as a broken table.
+  const laterBtn = late.querySelector('.stage-act .act-btn');
+  if (!laterBtn) problems.push('a step further down the line has no action control');
+  else if (!/Mark Done/.test(laterBtn.textContent)) problems.push('a later step does not offer Mark Done (' + laterBtn.textContent + ')');
+  const laterOpts = Array.from(late.querySelectorAll('.stage-act .act-opt')).map((o) => o.dataset.act);
+  if (!laterOpts.includes('stage-hold')) problems.push('a later step has no On Hold in its menu');
   if (late.classList.contains('current')) problems.push('a step that has not come up yet is drawn as current');
 }
 
@@ -307,6 +339,14 @@ if (!/Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) probl
   if (!/S\. Third/.test(threeRow.querySelector('.stage-who .who-stack')?.getAttribute('title') || '')) {
     problems.push('the hidden third name is not in the cell title');
   }
+}
+
+/* ── the picker is a multi-select ───────────────────────────── */
+{
+  if (!result.multi.bothTicked) problems.push('ticking a second name drops the first');
+  if (!result.multi.stillOpen) problems.push('the picker closes on every tick, so a team cannot be picked');
+  if (!result.multi.namesOnButton) problems.push('the button behind the picker does not name everybody ticked');
+  if (!result.multi.removesOnSecondClick) problems.push('clicking a ticked name again does not take them off');
 }
 
 if (problems.length) {

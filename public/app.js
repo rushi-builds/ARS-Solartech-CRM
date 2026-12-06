@@ -4697,22 +4697,29 @@ function stageRowHtml(o, m, plan) {
   // buttons said different things on different rows. One control, one label for
   // the thing this row is asking for, and the rest of the steps behind a caret.
   const act = [];
+  // Every open row carries the same control. A row further down the line used
+  // to show nothing at all - the order "has not come up yet" - and the shop read
+  // that as a broken table, so the button is there on all eight and says what it
+  // would do: Mark Done, with the pause behind its caret.
+  const mayMark = allowed && (onStage.length ? (mine || full) : true);
+  const holdOpt = held
+    ? { label: 'Resume', act: 'stage-resume', icon: 'play', tone: 'hold', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` }
+    : { label: 'On Hold', act: 'stage-hold', icon: 'pause', tone: 'hold', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}" data-name="${esc(m.label)}"` };
   if (gated) {
     act.push({ label: 'Start First', act: 'stage-start-first', icon: 'play', tone: 'ok', extra: `data-ps="${esc(o.id)}"` });
+    act.push(holdOpt);
   } else if (m.key === 'apr' && !actual && allowed) {
     act.push({ label: 'Approve', act: 'stage-set', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}" data-stage="apr"` });
     act.push({ label: 'Need Changes', act: 'stage-changes', icon: 'reopen', tone: 'bad', extra: `data-id="${esc(o.id)}"` });
-  } else if (!actual && isCurrent) {
-    if (allowed && (onStage.length ? (mine || full) : full)) {
-      act.push({ label: 'Mark Done', act: 'stage-set', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
-      // The pause, or the release from it: a step that has said why it is not
-      // moving has to be able to say it is moving again.
-      act.push(held
-        ? { label: 'Resume', act: 'stage-resume', icon: 'play', tone: 'hold', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` }
-        : { label: 'On Hold', act: 'stage-hold', icon: 'pause', tone: 'hold', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}" data-name="${esc(m.label)}"` });
-    } else if (allowed && !onStage.length) {
+    act.push(holdOpt);
+  } else if (!actual && mayMark) {
+    act.push({ label: 'Mark Done', act: 'stage-set', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
+    if (!onStage.length) {
       act.push({ label: 'Accept', act: 'stage-claim', icon: 'user', tone: 'take', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
     }
+    // The pause, or the release from it: a step that has said why it is not
+    // moving has to be able to say it is moving again.
+    act.push(holdOpt);
   }
   if (actual) {
     const mayWithdraw = m.key === 'des' && (!verdict || verdict.state !== 'approved') && mine;
@@ -4868,6 +4875,77 @@ function closeActMenus() {
     const btn = wrap.querySelector('.act-btn');
     if (btn) btn.setAttribute('aria-expanded', 'false');
   });
+}
+
+/**
+ * Repaint the closed picker from its own ticked options.
+ *
+ * The menu stays open while names are added, so the button behind it has to say
+ * what the list says - otherwise the row reads "one person" until the drawer is
+ * reopened, and the second name looks like it did not take.
+ */
+function paintPick(pick) {
+  const btn = pick && pick.querySelector('.pick-btn');
+  if (!btn) return;
+  const names = Array.from(pick.querySelectorAll('.pick-opt[data-sub]'))
+    .filter((o) => o.dataset.sub && o.getAttribute('aria-selected') === 'true')
+    .map((o) => (o.querySelector('span:last-child')?.textContent || '').trim())
+    .filter(Boolean);
+  btn.classList.toggle('set', names.length > 0);
+  btn.title = names.length ? names.join(', ') : 'Who works this step';
+  btn.innerHTML = names.length
+    ? `<span class="who-stack pick-stack" title="${esc(names.join(', '))}">${whoLines(names)}</span>${icon('chevron')}`
+    : `${icon('user')}<span class="pick-lbl">Who works this?</span>${icon('chevron')}`;
+}
+
+/**
+ * Save the ticked team 250ms after the last tick.
+ *
+ * One call for the whole list rather than one per name: three designers are one
+ * write, and a person who ticks two names before the first answer comes back
+ * still ends up with both on the step.
+ */
+const assignSaves = new WeakMap();
+function queueAssignSave(pick) {
+  const first = pick.querySelector('.pick-opt[data-stage]');
+  if (!first) return;
+  const { order, stage } = first.dataset;
+  const subs = Array.from(pick.querySelectorAll('.pick-opt[data-sub]'))
+    .filter((o) => o.dataset.sub && o.getAttribute('aria-selected') === 'true')
+    .map((o) => o.dataset.sub);
+  clearTimeout(assignSaves.get(pick));
+  assignSaves.set(pick, setTimeout(async () => {
+    try {
+      const res = await api(`/api/orders/${encodeURIComponent(order)}/stages/${encodeURIComponent(stage)}/assign`, 'POST', { subs });
+      apply(res);
+      refreshRowState(pick, order, stage);
+    } catch (e) {
+      toast(e.message, 'err');
+      if (S.open === order) openDrawer(order, true);
+    }
+  }, 250));
+}
+
+/**
+ * The chip and the bar on the row, after a name was added or taken off.
+ *
+ * The picker itself is left alone - the menu is still open - but the state it
+ * feeds ("Waiting" / "In Progress", and the bar) has to move with it.
+ */
+function refreshRowState(pick, orderId, stageKey) {
+  const holder = pick && pick.closest('.stage-row');
+  const o = (S.d.orders || []).find((x) => x.id === orderId);
+  const m = ((S.d.meta && S.d.meta.stages) || []).find((x) => x.key === stageKey);
+  if (!holder || !o || !m) return;
+  const fresh = document.createElement('div');
+  fresh.innerHTML = stageRowHtml(o, m, (o.live && o.live.plan) || {});
+  const src = fresh.firstElementChild;
+  if (!src) return;
+  for (const sel of ['.stage-state', '.stage-progress']) {
+    const a = holder.querySelector(sel);
+    const b = src.querySelector(sel);
+    if (a && b) a.innerHTML = b.innerHTML;
+  }
 }
 
 function closePicks() {
@@ -16213,23 +16291,27 @@ const ACTIONS = {
   // Ticking a name adds them to the step, ticking them again takes them off.
   // Two or three people on one stage is the normal case, so this is a list and
   // not a choice.
-  'assign-toggle': async (el) => {
-    const { order, stage, sub } = el.dataset;
+  // Ticking a name is a multi-select: the menu stays open, the tick lands at
+  // once, and the whole team is saved together. Closing the picker after every
+  // name made a shared step look like it could only hold one person - the second
+  // click landed on the name that was already ticked and took it off again.
+  'assign-toggle': (el) => {
+    const pick = el.closest('.pick');
+    if (!pick) return;
     const on = el.getAttribute('aria-selected') === 'true';
-    closePicks();
-    try {
-      const body = el.dataset.clear ? { subs: [] } : on ? { remove: sub } : { add: sub };
-      const res = await api(
-        `/api/orders/${encodeURIComponent(order)}/stages/${encodeURIComponent(stage)}/assign`,
-        'POST',
-        body,
-      );
-      apply(res); render(); if (S.open === order) openDrawer(order, true);
-      toast('Stage assignment saved', 'ok');
-    } catch (e) {
-      toast(e.message, 'err');
-      if (S.open) openDrawer(S.open, true);
-    }
+    const clear = !!el.dataset.clear;
+    const target = el.dataset.sub || '';
+    pick.querySelectorAll('.pick-opt[data-sub]').forEach((o) => {
+      const tick = clear
+        ? o.dataset.sub === ''
+        : o.dataset.sub === target
+          ? !on
+          : o.getAttribute('aria-selected') === 'true';
+      o.setAttribute('aria-selected', tick ? 'true' : 'false');
+      o.classList.toggle('on', tick);
+    });
+    paintPick(pick);
+    queueAssignSave(pick);
   },
   // Nobody is put on a step by somebody else's click: the request waits for them.
   'stage-request': async (el) => {
