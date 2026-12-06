@@ -44,8 +44,8 @@ const { DEFAULT_ACCESS, PAGE_ACTIONS, WORK_PAGES, ADMIN_PAGES, ACCESS_VERSION, w
 
 console.log('\nthe screens are their own ticks, grouped like the menu');
 {
-  ok(Array.isArray(PAGE_ACTIONS) && PAGE_ACTIONS.length === 11, 'eleven screens', String(PAGE_ACTIONS.length));
-  ok(WORK_PAGES.length === 7 && ADMIN_PAGES.length === 4, 'seven work pages and four under Administration',
+  ok(Array.isArray(PAGE_ACTIONS) && PAGE_ACTIONS.length === 12, 'twelve screens', String(PAGE_ACTIONS.length));
+  ok(WORK_PAGES.length === 8 && ADMIN_PAGES.length === 4, 'eight work pages and four under Administration',
     `${WORK_PAGES.length} + ${ADMIN_PAGES.length}`);
   for (const page of ['page_dashboard', 'page_orders', 'page_activity', 'page_sessions']) {
     ok(PAGE_ACTIONS.includes(page), `${page} is one of them`);
@@ -77,7 +77,7 @@ console.log('\nAdministration starts with the admin');
 
 console.log('\nthe upgrade adds the ticks instead of taking screens away');
 {
-  ok(ACCESS_VERSION === 6, 'the matrix rules are on version 6 (Design reassign arrives with approval)', String(ACCESS_VERSION));
+  ok(ACCESS_VERSION === 7, 'the matrix rules are on version 7 (the Design Board screen arrives with the Design & BOM step)', String(ACCESS_VERSION));
   const old = withAccessVersion({
     access: { owner: ['order', 'page_users'], admin: ['order'], manager: ['order'], editor: ['order', 'des'], viewer: [] },
     accessVersion: 2,
@@ -239,7 +239,7 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
 console.log('\nthe card shows both groups, and every page is a box');
 {
   const card = appJs.slice(appJs.indexOf('const ACCESS_PAGES'), appJs.indexOf('const PAGE_OF_VIEW'));
-  for (const label of ['Dashboard', 'Orders', 'Dispatch log', 'Reports', 'Customers', 'Capacity plan', 'Analytics']) {
+  for (const label of ['Dashboard', 'Orders', 'Design Board', 'Dispatch log', 'Reports', 'Customers', 'Capacity plan', 'Analytics']) {
     ok(card.includes(`'${label}'`), `${label} is a tick`);
   }
   ok(/'Users & roles', 'Administration'/.test(card), 'Users & roles sits under Administration');

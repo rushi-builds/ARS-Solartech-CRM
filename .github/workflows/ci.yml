@@ -40,6 +40,14 @@ jobs:
       # head's three figures and every column of a row, in the mock's order.
       - name: Smoke-test the order book screen
         run: npm run smoke:order-book
+      # The Design Board is the designers' working view of the Design & BOM step:
+      # the pool, the designer's own work with Start and Submit, the TL's board
+      # and the approvals queue. It reads the same stage data the Stages screen
+      # reads, so its status has to be derived from exactly the fields the
+      # pipeline stores - and the two it adds (when design started, the revision
+      # count) have to ride the snapshot like every other order field.
+      - name: Smoke-test the design board
+        run: npm run smoke:design-board
       # Guards the bug this suite was written for: a request with no timeout and
       # an in-flight flag with no clock left the chip reading "syncing" forever
       # and stopped the poll for the life of the page. Runs the real app.js
