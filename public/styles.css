@@ -5740,19 +5740,39 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
    blue for the two working states (Accepted, In progress), green for done,
    red for late or sent back. */
 
-.dboard { display: flex; flex-direction: column; gap: 16px; }
+/* ── Design Desk ────────────────────────────────────────────────────────────
+   The designers' working view of the Design & BOM step.
+
+   Clean and light: one fresh green does the heavy lifting (the header badge,
+   the primary buttons, the done states, the pipeline, the time bar, the
+   avatars and the workload meter), the status chips stay neutral with a
+   single status dot, and the colour is only carried where it means
+   something - amber for the waiting states, blue for the working states,
+   red for late and the sent-back note. */
+
+.dboard {
+  display: flex; flex-direction: column; gap: 16px;
+  /* The board's own clean green, kept lighter than the theme's for both
+     looks: white ink on it in the light look, dark ink in the dark one. */
+  --des-ok: #17a35b; --des-ok-ink: #ffffff;
+  --des-ok-soft: rgba(23, 163, 91, 0.1); --des-ok-line: rgba(23, 163, 91, 0.3);
+}
+html[data-theme="dark"] .dboard {
+  --des-ok: #33cf97; --des-ok-ink: #052416;
+  --des-ok-soft: rgba(51, 207, 151, 0.14); --des-ok-line: rgba(51, 207, 151, 0.32);
+}
 
 /* Header: what the board is, and who is looking at it */
 .dhero { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
 .dhero-l { display: flex; gap: 16px; align-items: center; }
 .dhi {
-  width: 56px; height: 56px; border-radius: 16px; flex: none;
-  background: var(--ok); color: var(--ok-ink);
+  width: 54px; height: 54px; border-radius: 15px; flex: none;
+  background: var(--des-ok); color: var(--des-ok-ink);
   display: grid; place-items: center;
-  box-shadow: 0 8px 18px rgba(15, 157, 105, 0.28);
+  box-shadow: 0 8px 18px rgba(23, 163, 91, 0.28);
 }
-.dhi svg { width: 28px; height: 28px; }
-.dh1 { font-size: 28px; letter-spacing: -.035em; margin: 0; line-height: 1.1; color: var(--text); }
+.dhi svg { width: 27px; height: 27px; }
+.dh1 { font-size: 27px; letter-spacing: -.035em; margin: 0; line-height: 1.1; color: var(--text); }
 .dsub { color: var(--text-2); margin: 4px 0 0; max-width: 60ch; font-size: 13.5px; }
 
 /* The "View as" switch */
@@ -5766,19 +5786,19 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   border: 0; background: none; padding: 7px 13px; border-radius: 10px;
   cursor: pointer; color: var(--text-2); font-weight: 700; font-size: 13px;
 }
-.dseg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.dseg button[aria-pressed="true"] { background: var(--des-ok); color: var(--des-ok-ink); }
 
-/* The four counters */
+/* The four counters: soft tinted tiles, calm numbers */
 .dstats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
 .dstats .stat {
   display: flex; gap: 13px; align-items: center;
   background: var(--surface); border: 1px solid var(--line);
-  border-radius: 16px; padding: 15px 16px; box-shadow: var(--shadow-sm);
+  border-radius: 15px; padding: 14px 16px; box-shadow: var(--shadow-sm);
 }
-.dstats .stat .si { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; flex: none; }
-.dstats .stat .si svg { width: 21px; height: 21px; }
-.dstats .stat b { display: block; font-size: 26px; letter-spacing: -.03em; line-height: 1.1; color: var(--text); }
-.dstats .stat small { color: var(--text-3); font-weight: 600; }
+.dstats .stat .si { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; flex: none; }
+.dstats .stat .si svg { width: 20px; height: 20px; }
+.dstats .stat b { display: block; font-size: 25px; letter-spacing: -.03em; line-height: 1.1; color: var(--text); }
+.dstats .stat small { color: var(--text-3); font-weight: 600; font-size: 12.5px; }
 
 /* Pill tabs with a count on the tabs that carry a queue */
 .dtabs { display: inline-flex; max-width: 100%; gap: 2px; padding: 4px; background: var(--surface-2); border-radius: 13px; overflow-x: auto; }
@@ -5787,34 +5807,34 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   cursor: pointer; color: var(--text-2); font-weight: 700; font-size: 13.5px; white-space: nowrap;
 }
 .dtabs button[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18); }
-.dtabs button i { font-style: normal; background: var(--accent); color: var(--accent-ink); border-radius: 99px; padding: 0 7px; margin-left: 7px; font-size: 12px; font-weight: 700; }
+.dtabs button i { font-style: normal; background: var(--des-ok-soft); color: var(--des-ok); border-radius: 99px; padding: 0 7px; margin-left: 7px; font-size: 12px; font-weight: 700; }
 
-/* Job cards: a colour stripe down the left edge */
+/* Job cards: a thin status stripe down the left edge */
 .djob {
   position: relative;
   display: grid; grid-template-columns: 46px 1fr auto;
   gap: 14px; align-items: center;
   background: var(--surface); border: 1px solid var(--line);
-  border-radius: 16px; padding: 15px 16px 15px 20px;
+  border-radius: 15px; padding: 14px 16px 14px 20px;
   box-shadow: var(--shadow-sm); overflow: hidden;
 }
 .djob::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--line); }
 .djob.s-pool::before, .djob.s-review::before { background: var(--accent); }
 .djob.s-accepted::before, .djob.s-active::before { background: var(--info); }
-.djob.s-changes::before { background: var(--accent); }
-.djob.s-done::before { background: var(--ok); }
+.djob.s-changes::before { background: var(--warn); }
+.djob.s-done::before { background: var(--des-ok); }
 .djob.l::before { background: var(--bad); }
 
 .dtile {
-  width: 46px; height: 46px; border-radius: 13px; flex: none;
+  width: 44px; height: 44px; border-radius: 12px; flex: none;
   background: var(--surface-2); color: var(--text-2);
-  display: grid; place-items: center; font-weight: 800; font-size: 15px;
+  display: grid; place-items: center; font-weight: 800; font-size: 14.5px;
 }
-.djob h3 { margin: 0; font-size: 16px; letter-spacing: -.01em; color: var(--text); }
+.djob h3 { margin: 0; font-size: 15.5px; letter-spacing: -.01em; color: var(--text); }
 .djob h3 small { color: var(--text-3); font-weight: 600; font-size: 12px; margin-right: 8px; }
 .djob p { margin: 1px 0 8px; color: var(--text-2); font-size: 13px; }
 
-.dmeta { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; color: var(--text-3); font-size: 13px; font-weight: 500; }
+.dmeta { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; color: var(--text-2); font-size: 13px; font-weight: 500; }
 .dmeta .dmuted { color: var(--text-3); }
 .dmeta .late { color: var(--bad-ink); font-weight: 700; }
 
@@ -5824,7 +5844,7 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .dstk .dav:first-child { margin-left: 0; }
 .dav {
   width: 26px; height: 26px; border-radius: 99px; flex: none;
-  background: var(--ok-soft); color: var(--ok-ink);
+  background: var(--des-ok-soft); color: var(--des-ok);
   display: inline-grid; place-items: center; font-size: 10.5px; font-weight: 800;
 }
 .dav.sm { width: 24px; height: 24px; font-size: 10px; }
@@ -5832,24 +5852,24 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 
 /* The stage pipeline: Design & BOM, TL approval, Material */
 .dstp { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
-.dstp span { font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 7px; background: var(--surface-2); color: var(--text-3); }
-.dstp span.d { background: var(--ok-soft); color: var(--ok-ink); }
-.dstp span.c { background: var(--ok); color: var(--ok-ink); }
+.dstp span { font-size: 12.5px; font-weight: 700; padding: 3px 10px; border-radius: 8px; background: var(--surface-2); color: var(--text-3); }
+.dstp span.d { background: var(--des-ok-soft); color: var(--des-ok); }
+.dstp span.c { background: var(--des-ok); color: var(--des-ok-ink); }
 
-/* The time bar: time used of the allowed time */
+/* The time bar: time used of the allowed time, in the board's green */
 .dpbar { height: 6px; border-radius: 4px; background: var(--surface-2); margin-top: 10px; max-width: 340px; overflow: hidden; }
-.dpbar i { display: block; height: 100%; border-radius: 4px; background: var(--info); }
+.dpbar i { display: block; height: 100%; border-radius: 4px; background: var(--des-ok); }
 .dpbar i.l { background: var(--bad); }
 
 /* The TL's note, carried back to the designer */
-.dnote { background: var(--bad-soft); color: var(--bad-ink); border-radius: 10px; padding: 7px 11px; margin-top: 9px; font-size: 13px; max-width: 62ch; }
+.dnote { background: var(--bad-soft); color: var(--bad-ink); border-radius: 10px; padding: 8px 11px; margin-top: 9px; font-size: 13px; max-width: 62ch; }
 .dnote b { font-weight: 700; }
 
 /* The actions on the right of a card */
 .dact { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .dboard .btn { padding: 8px 14px; font-size: 13px; border-radius: 11px; font-weight: 700; }
 .dboard .btn svg { width: 14px; height: 14px; }
-.dboard .btn.primary { background: var(--ok); color: var(--ok-ink); border-color: transparent; box-shadow: 0 4px 12px rgba(15, 157, 105, 0.25); }
+.dboard .btn.primary { background: var(--des-ok); color: var(--des-ok-ink); border-color: transparent; box-shadow: 0 4px 12px rgba(23, 163, 91, 0.28); }
 .dboard .btn.primary:hover { filter: brightness(1.06); }
 .dboard .btn.danger { color: var(--bad-ink); border-color: var(--bad-line); background: var(--bad-soft); }
 .dassign {
@@ -5858,47 +5878,51 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   background: var(--surface-2); color: var(--text); border: 1px solid var(--line);
 }
 
-/* Status chips, carrying a dot of the status colour */
+/* Status chips: neutral face, one status dot */
 .djob .chip, .dtw .chip {
   display: inline-flex; gap: 6px; align-items: center;
-  border-radius: 99px; padding: 2px 10px;
+  border-radius: 99px; padding: 3px 10px;
   font-size: 12.5px; font-weight: 700; background: var(--surface-2); color: var(--text-2);
 }
-.djob .chip::before, .dtw .chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.c-pool, .c-review { background: var(--accent-soft); color: var(--accent-ink); }
-.c-accepted, .c-active { background: var(--info-soft); color: var(--info-ink); }
-.c-changes { background: var(--warn-soft); color: var(--warn-ink); }
-.c-done { background: var(--ok-soft); color: var(--ok-ink); }
+.djob .chip::before, .dtw .chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
+.c-pool, .c-review { color: var(--accent-ink); }
+.c-pool::before, .c-review::before { background: var(--accent); }
+.c-accepted, .c-active { color: var(--info-ink); }
+.c-accepted::before, .c-active::before { background: var(--info); }
+.c-changes { color: var(--warn-ink); }
+.c-changes::before { background: var(--warn); }
+.c-done { color: var(--des-ok); }
+.c-done::before { background: var(--des-ok); }
 
 /* The TL's board: one column per designer */
 .dcols { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; align-items: start; }
-.dcol { background: var(--surface-2); border-radius: 18px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.dcol { background: var(--surface-2); border-radius: 17px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .dch { display: flex; gap: 11px; align-items: center; padding: 4px 4px 12px; }
 .dch b { display: block; font-size: 15px; color: var(--text); }
 .dch small { color: var(--text-3); font-size: 12px; }
 .dcap { display: flex; gap: 4px; margin-left: auto; }
 .dcap i { width: 16px; height: 6px; border-radius: 3px; background: var(--line); }
-.dcap i.f { background: var(--ok); }
+.dcap i.f { background: var(--des-ok); }
 .dcap.hi i.f { background: var(--accent); }
 .dcol .djob { grid-template-columns: 1fr; padding: 13px 14px 13px 18px; }
 .dcol .dtile { display: none; }
 
 /* An empty state: a dashed box with an icon */
-.dempty { display: grid; justify-items: center; gap: 8px; color: var(--text-3); padding: 34px 20px; text-align: center; border: 1.5px dashed var(--line); border-radius: 16px; background: var(--surface); }
+.dempty { display: grid; justify-items: center; gap: 8px; color: var(--text-3); padding: 34px 20px; text-align: center; border: 1.5px dashed var(--line); border-radius: 15px; background: var(--surface); }
 .dempty.col { padding: 18px 12px; }
 .dempty .eic { width: 46px; height: 46px; border-radius: 99px; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); }
 .dempty .eic svg { width: 22px; height: 22px; }
 
 /* The full list, as a table */
-.dtw { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-sm); overflow-x: auto; }
+.dtw { background: var(--surface); border: 1px solid var(--line); border-radius: 15px; box-shadow: var(--shadow-sm); overflow-x: auto; }
 .dtw table { width: 100%; border-collapse: collapse; }
-.dtw th, .dtw td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; font-size: 13px; }
-.dtw th { color: var(--text-3); font-weight: 600; font-size: 13px; background: var(--surface-2); }
+.dtw th, .dtw td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; font-size: 13px; }
+.dtw th { color: var(--text-3); font-weight: 600; font-size: 12.5px; background: var(--surface-2); }
 .dtw tr:last-child td { border-bottom: 0; }
 .dtw tbody tr:hover td { background: var(--surface-2); }
 .dtw td.late-td { color: var(--bad-ink); font-weight: 700; }
 
-.dfoot { margin-top: 26px; color: var(--text-3); font-size: 13px; }
+.dfoot { margin-top: 24px; color: var(--text-3); font-size: 12.5px; }
 
 @media (max-width: 720px) {
   .dstats { grid-template-columns: repeat(2, 1fr); }
