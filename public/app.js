@@ -4666,7 +4666,7 @@ function stageRowHtml(o, m, plan) {
   // started: the row offers the start instead of refusing later.
   const psDone = !!(o.a && o.a.ps);
   const gated = m.key === 'pf' && !actual && !psDone;
-  const verdict = m.key === 'apr' ? (o.apr && o.apr.apr) || null : null;
+  const verdict = (o.apr || {})[m.key] || null;
   const state = stageChip(o, m, actual, onStage, { earlierOpen, isCurrent });
   // On hold outranks whatever the pipeline would have said: the step is open,
   // somebody is on it, and the reason it is not moving is written down.
@@ -4685,6 +4685,7 @@ function stageRowHtml(o, m, plan) {
     ? `<span class="stage-note" title="${esc(verdict.note)}">"${esc(verdict.note)}"</span>`
     : '';
 
+
   // How far this one step has got. Three honest points, not an invented curve:
   // nobody on it yet, somebody is on it, signed off.
   const pct = actual ? 100 : state.tone === 'idle' ? 0 : state.tone === 'bad' ? 25 : onStage.length ? 55 : 10;
@@ -4697,38 +4698,50 @@ function stageRowHtml(o, m, plan) {
   // buttons said different things on different rows. One control, one label for
   // the thing this row is asking for, and the rest of the steps behind a caret.
   const act = [];
-  // Every open row carries the same control. A row further down the line used
-  // to show nothing at all - the order "has not come up yet" - and the shop read
-  // that as a broken table, so the button is there on all eight and says what it
-  // would do: Mark Done, with the pause behind its caret.
+  // Every open row carries the same three choices, in the same order - Mark
+  // Done, On Hold, Need Changes - because a shop reads one column the same way
+  // eight times. A row further down the line used to show nothing at all; now
+  // it offers the button and says what it is waiting for.
   const mayMark = allowed && (onStage.length ? (mine || full) : true);
+  // The step in front of this one that is still open, if there is one. Until it
+  // is done this row cannot be signed off: a drawing cannot be approved before
+  // it is drawn, and a batch cannot be inspected before it is made.
+  const firstOpenAbove = S.d.meta.stages.slice(0, Math.max(0, idx))
+    .find((st) => !(o.a || {})[st.key]);
+  const waitLabel = firstOpenAbove ? (firstOpenAbove.label || firstOpenAbove.actual || 'the step above') : '';
+  const blockedExtra = `data-wait="${esc(waitLabel)}"`;
+  const doneOpt = (label, tone) => (firstOpenAbove
+    ? { label, act: 'stage-blocked', icon: 'check', tone: `${tone} blocked`, extra: `${blockedExtra} data-name="${esc(m.label)}"` }
+    : { label, act: 'stage-set', icon: 'check', tone, extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
   const holdOpt = held
     ? { label: 'Resume', act: 'stage-resume', icon: 'play', tone: 'hold', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` }
     : { label: 'On Hold', act: 'stage-hold', icon: 'pause', tone: 'hold', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}" data-name="${esc(m.label)}"` };
+  const changesOpt = {
+    label: 'Need Changes', act: 'stage-changes', icon: 'reopen', tone: 'bad',
+    extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}" data-name="${esc(m.label)}"`,
+  };
   if (gated) {
     act.push({ label: 'Start First', act: 'stage-start-first', icon: 'play', tone: 'ok', extra: `data-ps="${esc(o.id)}"` });
-    act.push(holdOpt);
-  } else if (m.key === 'apr' && !actual && allowed) {
-    act.push({ label: 'Approve', act: 'stage-set', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}" data-stage="apr"` });
-    act.push({ label: 'Need Changes', act: 'stage-changes', icon: 'reopen', tone: 'bad', extra: `data-id="${esc(o.id)}"` });
-    act.push(holdOpt);
+    act.push(holdOpt, changesOpt);
   } else if (!actual && mayMark) {
-    act.push({ label: 'Mark Done', act: 'stage-set', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
+    act.push(m.key === 'apr' ? doneOpt('Approve', 'ok') : doneOpt('Mark Done', 'ok'));
+    // The pause, or the release from it: a step that has said why it is not
+    // moving has to be able to say it is moving again. These two are always the
+    // second and third line, whatever else the row has to offer.
+    act.push(holdOpt, changesOpt);
     if (!onStage.length) {
       act.push({ label: 'Accept', act: 'stage-claim', icon: 'user', tone: 'take', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
     }
-    // The pause, or the release from it: a step that has said why it is not
-    // moving has to be able to say it is moving again.
-    act.push(holdOpt);
   }
   if (actual) {
     const mayWithdraw = m.key === 'des' && (!verdict || verdict.state !== 'approved') && mine;
     const mayReopen = full;
-    if (mayWithdraw) act.push({ label: 'Withdraw', act: 'stage-clear', icon: 'withdraw', tone: '', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
     if (mayReopen) act.push({ label: 'Reopen', act: 'stage-reopen', icon: 'reopen', tone: '', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}" data-name="${esc(m.label)}"` });
+    act.push(changesOpt);
+    if (mayWithdraw) act.push({ label: 'Withdraw', act: 'stage-clear', icon: 'withdraw', tone: '', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
   }
-  // Always a menu, even for one action: the row keeps one shape, and the button
-  // never turns into a plain link on some rows and a dropdown on others.
+  // Always a menu, and the menu repeats the button's own choice first: the three
+  // lines the shop asked for are the same three lines on every row.
   const actCell = act.length
     ? `<div class="act-menu">
         <button type="button" class="act-btn ${esc(act[0].tone)}" data-act="act-menu-open"
@@ -4769,20 +4782,19 @@ function stageRowHtml(o, m, plan) {
  * designer's hands.
  */
 function stageChip(o, m, actual, onStage, view) {
-  const verdict = m.key === 'apr' ? (o.apr && o.apr.apr) || null : null;
+  // Any step can be sent back with a note, not only the approval: QC finds a
+  // crack, Dispatch finds a bent frame. The note is the reason and it outranks
+  // whatever the pipeline would otherwise have said.
+  const verdict = (o.apr || {})[m.key] || null;
   const state = verdict && verdict.state;
-  // A drawing sent back is not "waiting": somebody has work to redo, and the
-  // points to answer are the reason. That tone outranks everything else.
   if (state === 'changes') {
-    return m.key === 'des'
-      ? { label: 'Changes Needed', tone: 'bad', title: verdict.note || '' }
-      : { label: 'Changes Requested', tone: 'bad', title: verdict.note || '' };
+    return { label: m.key === 'apr' ? 'Changes Requested' : 'Changes Needed', tone: 'bad', title: verdict.note || '' };
   }
   if (actual) {
     const words = { sal: 'Done', des: 'Done', apr: 'Approved', mat: 'Done', ps: 'Started', pf: 'Done', qc: 'Cleared', dsp: 'Dispatched' };
     return { label: words[m.key] || 'Done', tone: 'done' };
   }
-  if (m.key === 'apr' && state === 'pending') return { label: 'Awaiting Approval', tone: 'wait' };
+  if (m.key === 'apr' && state === 'pending') return { label: 'Awaiting', tone: 'wait' };
   // Reading the pipeline in order: a step above this one still open means this
   // one has not started, whatever names happen to be sitting on it.
   if (view && view.earlierOpen) return { label: 'Not Started', tone: 'idle' };
@@ -16170,27 +16182,42 @@ const ACTIONS = {
       },
     });
   },
-  // "Need changes" is a note, not a tick: the designer only has what is written
-  // here, so the words come first and the design reopens with them.
+  // The step cannot be signed off while the work in front of it is still open.
+  // The button says which step it is waiting for instead of letting the click do
+  // nothing, and the server refuses the same thing from an old tab.
+  'stage-blocked': (el) => {
+    const wait = el.dataset.wait || 'the step above';
+    toast(`${wait} is still open - finish that first`, 'err');
+  },
+  // "Need changes" is a note, not a tick: the people on the step only have what
+  // is written here. On the approval it sends the drawing back to its designer;
+  // on any other step it says the work has to be redone, and the step wears
+  // Changes Needed until it is marked again.
   'stage-changes': (el) => {
-    const id = el.dataset.id;
+    const { id, stage, name } = el.dataset;
+    const onApr = !stage || stage === 'apr';
     modal({
-      title: 'What needs to change?',
-      sub: 'The designer sees this note on the Design & BOM row, and the order goes back to them.',
+      title: onApr ? 'What needs to change?' : `What needs to change in ${name || 'this step'}?`,
+      sub: onApr
+        ? 'The designer sees this note on the Design & BOM row, and the order goes back to them.'
+        : 'The note goes to whoever is on this step, and the step says Changes Needed until it is redone.',
       submit: 'Send it back',
       submitClass: 'primary',
       body: `<label class="field"><span>Points to fix</span>
         <textarea name="note" rows="4" maxlength="1200" required autofocus
           placeholder="e.g. BOM row 3 - MS angle 50x50 is missing; drawing shows 6 purlins, quote says 7"></textarea>
-        <small class="sub-line">At least a few words - an empty "need changes" leaves the designer guessing.</small></label>`,
+        <small class="sub-line">At least a few words - an empty "need changes" leaves them guessing.</small></label>`,
       onSubmit: async (data) => {
         const note = String(data.note || '').trim();
         if (note.length < 3) { toast('Write what needs to change', 'err'); return; }
-        const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/apr/changes`, 'POST', { note });
+        const url = onApr
+          ? `/api/orders/${encodeURIComponent(id)}/stages/apr/changes`
+          : `/api/orders/${encodeURIComponent(id)}/stages/${encodeURIComponent(stage)}/rework`;
+        const res = await apiWithDelta(url, 'POST', { note });
         closeModal();
         apply(res); render();
         if (S.open === id) openDrawer(id, true);
-        toast('Sent back to Design with your note', 'ok');
+        toast(onApr ? 'Sent back to Design with your note' : 'Sent back with your note', 'ok');
       },
     });
   },

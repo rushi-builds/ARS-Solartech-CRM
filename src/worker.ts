@@ -1830,16 +1830,27 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
     return c.json({ error: 'not_assigned', message: `${who} ${onStage.length > 1 ? 'are' : 'is'} handling this stage` }, 403);
   }
 
-  // Production completion is not a separate event that anybody may declare: it
-  // follows a start. Marking it before the shop has started let a batch read as
-  // finished while nothing had begun, and the two rows disagreed on every
-  // report. Start first, then completion - and completion carries the starter's
-  // team, because the people who started the batch are the people who finish it.
-  if (stage === 'pf' && d && !actuals.ps) {
-    return c.json({
-      error: 'production_not_started',
-      message: 'Mark Production start first - completion follows it.',
-    }, 409);
+  // A step cannot be signed off while the work in front of it is still open.
+  // The old rule only knew about production start and completion, so QC could be
+  // cleared before production had begun and Design approval could be given for a
+  // drawing that had never been made - the table then said the order was further
+  // along than it was, and every report built on it was wrong.
+  //
+  // The order is the pipeline's own order (sal, des, apr, mat, ps, pf, qc, dsp),
+  // so this cannot drift from the screen: the first step still open above this
+  // one is named in the refusal, because "not allowed" without the reason reads
+  // as a broken button.
+  if (d && !body.force) {
+    const ahead = STAGES.slice(0, STAGES.indexOf(stage as StageKey)).filter((k) => !actuals[k]);
+    if (ahead.length) {
+      const firstOpen = ahead[0];
+      const label = STAGE_META.find((m) => m.key === firstOpen)?.label || firstOpen;
+      return c.json({
+        error: 'order_out_of_step',
+        message: `${label} is still open - finish that first.`,
+        waiting_on: firstOpen,
+      }, 409);
+    }
   }
 
   // Taking a done date off is a decision with a reason, not a stray click: the
@@ -1913,6 +1924,13 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
           `${id} - ${order?.customer || 'customer'} · your drawing was approved, it goes to Purchase.`, id).catch(() => {});
       }
     } else await setStageApproval(c.env.DB, id, 'apr', null, null, u.sub);
+  }
+  // A step that was sent back and is now redone has answered the note: the mark
+  // comes off with the new date, or the row would keep saying "changes needed"
+  // beside a green tick. Design keeps its own ladder (`des` feeds the approval),
+  // and the approval itself is written above.
+  if (d && stage !== 'apr' && stage !== 'des') {
+    await setStageApproval(c.env.DB, id, stage, null, null, u.sub);
   }
   if (stage === 'des') {
     if (d) {
@@ -2085,6 +2103,77 @@ app.post('/api/orders/:id/stages/apr/changes', async (c) => {
     await notifyUser(c, t, 'Design changes needed',
       `${id} - ${note.trim().slice(0, 240)}`, id).catch(() => {});
   }
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+/**
+ * "This work has to be redone" - on any step, not only on the approval.
+ *
+ * Design approval already had this: a note, mailed to the designer, and the
+ * drawing back in their hands. The rest of the shop needs the same sentence -
+ * QC finds a crack in a batch, Paint finds a wrong RAL, Dispatch finds a bent
+ * frame - so the note and the ask are the same on every row. The step keeps its
+ * place; it wears "Changes Needed" until the work is redone and marked again.
+ *
+ * A finished step is reopened by the same act only for an admin, owner or
+ * manager: taking a done date off is the one thing that must not be a stray
+ * click, and the note is what goes in Activity.
+ */
+app.post('/api/orders/:id/stages/:stage/rework', async (c) => {
+  const stage = c.req.param('stage') as StageKey;
+  if (!(STAGES as readonly string[]).includes(stage)) return c.json({ error: 'bad_stage' }, 400);
+  const me: User = c.get('user');
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  // The person who finds the fault is usually the one *after* the step: QC finds
+  // the crack in what Production finished, Dispatch finds the bent frame in what
+  // QC cleared. So the ask is open to the step's own people, the team of the step
+  // that follows it, and an admin - not only to whoever may tick the step.
+  const nextStage = STAGES[STAGES.indexOf(stage) + 1];
+  const isFull = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
+  if (!isFull && !caps[stage] && !(nextStage && caps[nextStage])) {
+    return c.json({ error: 'forbidden', message: 'You cannot send this step back' }, 403);
+  }
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare('SELECT id, customer FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+
+  const body = await jsonBody(c);
+  const note = str(body.note, 1200);
+  if (!note || note.trim().length < 3) {
+    return c.json({ error: 'note_required', message: 'Write what needs to change - that note is all they get.' }, 400);
+  }
+  const u: User = c.get('user');
+  const full = u.role === 'owner' || u.role === 'admin' || u.role === 'manager';
+  const row = await c.env.DB
+    .prepare('SELECT assigned_sub, assigned_name, assigned_list, actual_date FROM order_stages WHERE order_id = ? AND stage = ?')
+    .bind(id, stage)
+    .first<any>();
+  const onStage = readAssignees(row);
+
+  await setStageApproval(c.env.DB, id, stage, 'changes', note.trim(), u.sub);
+  // The date comes off only for an admin-class account: everybody else has said
+  // what is wrong, and the person who owns the step can pick it up from there.
+  let reopened = false;
+  if (row?.actual_date && full) {
+    await setStage(c.env.DB, id, stage, null, null, u.sub, null);
+    reopened = true;
+  }
+  const label = STAGE_META.find((m) => m.key === stage)?.label || stage;
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name || u.email || null }, 'order', id, 'changes_requested',
+    `${label}: ${note.trim().slice(0, 160)}${reopened ? ' (reopened)' : ''}`);
+
+  const settings = await getSettings(c.env.DB);
+  const people = await listUsers(c.env.DB);
+  const dept = STAGE_META.find((m) => m.key === stage)?.dept || '';
+  const targets = onStage.length
+    ? people.filter((p) => onStage.some((d) => d.sub === p.sub))
+    : people.filter((p) => p.active && sameDept(dept, departmentOf(p)));
+  for (const t of targets) {
+    if (t.sub === u.sub || mailSilent(settings, t)) continue;
+    await notifyUser(c, t, `${label} needs changes`, `${id} - ${note.trim().slice(0, 240)}`, id).catch(() => {});
+  }
+  if (reopened) await handoffAlert(c.env.DB, id, u).catch(() => {});
+
   return c.json({ ok: true, ...await receipt(c) });
 });
 

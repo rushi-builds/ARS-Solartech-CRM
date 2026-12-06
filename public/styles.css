@@ -1658,6 +1658,13 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .act-btn:hover { background: #eef6f1; }
 .act-btn svg:last-child { color: #7d8a82; }
 .act-btn.take { border-style: dashed; color: var(--text-2); }
+/* A step whose work above it is still open: the button is there, it says what it
+   would do, and it is quiet - the click explains which step it is waiting for. */
+.act-btn.blocked {
+  border-color: #e3e8e5; color: #9aa49e; background: var(--surface);
+}
+.act-btn.blocked svg { color: #b4bdb8; }
+.act-btn.blocked:hover { background: var(--surface-2); border-color: #d6ded9; }
 .act-btn.warn { border-color: var(--warn-line, #efd9a8); color: var(--warn-ink, #8a5b0a); }
 .act-menu.open .act-btn { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
 .act-list {
@@ -1680,6 +1687,8 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .act-opt.hold svg { color: #d99a2b; }
 .act-opt.bad { color: #b04a2b; }
 .act-opt.bad svg { color: #cf6a45; }
+.act-opt.blocked { color: #9aa49e; }
+.act-opt.blocked svg { color: #b4bdb8; }
 .act-opt.warn { color: var(--warn-ink, #8a5b0a); }
 .act-opt.warn svg { color: var(--warn-ink, #8a5b0a); }
 

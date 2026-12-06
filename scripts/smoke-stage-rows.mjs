@@ -37,7 +37,7 @@ const result = window.eval(`(() => {
     ],
     meta: { stages: [
       { key: 'sal', no: 0, label: 'Sales handover', actual: 'Order confirmed', dept: 'Sales' },
-      { key: 'des', no: 1 },
+      { key: 'des', no: 1, label: 'Design & BOM', actual: 'Designer', dept: 'Design' },
       { key: 'mat', no: 3, label: 'Material procurement', actual: 'Material planning', dept: 'Purchase' },
     ] },
   };
@@ -338,6 +338,36 @@ if (!/Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) probl
   else if (!/\+1/.test(threeRow.querySelector('.stage-who .who-more').textContent)) problems.push('the count is not +1');
   if (!/S\. Third/.test(threeRow.querySelector('.stage-who .who-stack')?.getAttribute('title') || '')) {
     problems.push('the hidden third name is not in the cell title');
+  }
+}
+
+/* ── the menu is the same three lines on every row ───────────── */
+{
+  const labels = Array.from(row.querySelectorAll('.stage-act .act-opt')).map((o) => o.textContent.trim());
+  const want = ['Mark Done', 'On Hold', 'Need Changes'];
+  want.forEach((w, i) => {
+    if (labels[i] !== w) problems.push(`menu line ${i + 1} is "${labels[i] || '-'}", expected "${w}"`);
+  });
+  if (!row.querySelector('.stage-act .act-opt[data-act="stage-set"]')) problems.push('the menu does not open the same act as the button');
+  if (!row.querySelector('.stage-act .act-opt[data-act="stage-hold"]')) problems.push('the menu has no On Hold');
+  const changes = row.querySelector('.stage-act .act-opt[data-act="stage-changes"]');
+  if (!changes) problems.push('the menu has no Need Changes');
+  else if (!changes.dataset.stage) problems.push('Need Changes does not say which step it is about');
+  else if (!changes.classList.contains('bad')) problems.push('Need Changes is not red');
+
+  // A row whose work above it is still open keeps the same three lines, but the
+  // Mark Done line knows which step it is waiting for.
+  const lateMenu = Array.from(box(result.later).querySelectorAll('.stage-act .act-opt'));
+  const lateFirst = lateMenu[0];
+  if (!lateFirst) problems.push('a later row has no menu');
+  else {
+    if (lateFirst.textContent.trim() !== 'Mark Done') problems.push('a later row does not start its menu with Mark Done');
+    if (lateFirst.dataset.act !== 'stage-blocked') problems.push('a later row can be signed off before the step above it');
+    if (!/Design & BOM/.test(lateFirst.dataset.wait || '')) {
+      problems.push('a blocked step does not name the step it is waiting for (' + (lateFirst.dataset.wait || '') + ')');
+    }
+    if (!lateMenu[1] || lateMenu[1].textContent.trim() !== 'On Hold') problems.push('a later row has no On Hold second');
+    if (!lateMenu[2] || lateMenu[2].textContent.trim() !== 'Need Changes') problems.push('a later row has no Need Changes third');
   }
 }
 
