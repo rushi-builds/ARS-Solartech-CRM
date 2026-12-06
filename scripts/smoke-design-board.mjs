@@ -101,7 +101,7 @@ const snapSales = {
 };
 
 function renderFor(snap) {
-  window.eval(`S.designTab = null; S.d = ${JSON.stringify(snap)};`);
+  window.eval(`S.designTab = null; S.designRole = ''; S.d = ${JSON.stringify(snap)};`);
   return window.eval('viewDesignBoard()');
 }
 
@@ -213,6 +213,43 @@ console.log('\nsales sees the full list and nothing to do');
   ok(!d.querySelector('button[data-act="design-start"]'), 'no start button for sales');
 }
 
+console.log('\nthe header, the counters and the tabs are drawn the way the shop drew them');
+{
+  window.eval(`S.d = ${JSON.stringify(snapTL)};`);
+  const d = window.document.createElement('div');
+  d.innerHTML = window.eval('viewDesignBoard()');
+
+  // The hero: a badge, the "Design Desk" title and the "View as" switch.
+  ok(!!d.querySelector('.dhero'), 'the board has a header');
+  ok(!!d.querySelector('.dhi'), 'the header carries an icon badge');
+  ok(/Design Desk/.test(d.querySelector('.dh1').textContent), 'the header says Design Desk', d.querySelector('.dh1').textContent);
+  const segs = [...d.querySelectorAll('.dseg button')];
+  ok(segs.length === 3, 'the header carries a three-way View-as switch', String(segs.length));
+  ok(segs.some((b) => b.dataset.role === 'tl' && b.getAttribute('aria-pressed') === 'true'),
+    'the Design TL persona is the pressed one for the TL account');
+
+  // The counters carry their icon tiles.
+  ok(d.querySelectorAll('.dstats .stat .si svg').length === 4, 'each counter has an icon tile');
+  ok(/Pool/.test(d.querySelector('.dstats').textContent) && /In progress/.test(d.querySelector('.dstats').textContent)
+    && /In review/.test(d.querySelector('.dstats').textContent) && /Late/.test(d.querySelector('.dstats').textContent),
+    'the four counters are labelled');
+}
+
+console.log('\nthe View-as switch repaints the same snapshot for another persona');
+{
+  window.eval(`S.d = ${JSON.stringify(snapDesigner)};`);
+  const d = window.document.createElement('div');
+  d.innerHTML = window.eval('viewDesignBoard()');
+  const designerSeg = [...d.querySelectorAll('.dseg button')].find((b) => b.dataset.role === 'designer');
+  ok(designerSeg && designerSeg.getAttribute('aria-pressed') === 'true', 'the designer account starts on the Designer persona');
+  window.eval(`S.designRole = 'tl';`);
+  d.innerHTML = window.eval('viewDesignBoard()');
+  const tlTabs = [...d.querySelectorAll('.dtabs button')].map((b) => b.textContent.replace(/\s+/g, ' ').trim());
+  ok(tlTabs.length === 4 && tlTabs[0] === 'Board', 'switching to the TL persona shows the board tabs', tlTabs.join(' / '));
+  const tlSeg = [...d.querySelectorAll('.dseg button')].find((b) => b.dataset.role === 'tl');
+  ok(tlSeg && tlSeg.getAttribute('aria-pressed') === 'true', 'the TL persona is the pressed one after switching');
+}
+
 console.log('\nthe stage pipeline and progress bar render from the status');
 {
   window.eval(`S.d = ${JSON.stringify(snapTL)};`);
@@ -221,13 +258,16 @@ console.log('\nthe stage pipeline and progress bar render from the status');
   const d = window.document.createElement('div');
   d.innerHTML = window.eval('viewDesignBoard()');
   const reviewRow = [...d.querySelectorAll('.djob')].find((c) => /Agale/.test(c.textContent));
-  ok(!!reviewRow.querySelector('.dpipe'), 'a card carries the stage pipeline');
+  ok(!!reviewRow.querySelector('.dstp'), 'a card carries the stage pipeline');
   ok(/TL approval/.test(reviewRow.textContent), 'the pipeline names the TL step');
+  ok(reviewRow.classList.contains('s-review'), 'the card carries its status class for the stripe');
+  ok(!!reviewRow.querySelector('.chip.c-review'), 'the card carries the status chip');
+  ok(!!reviewRow.querySelector('.dstk .dav'), 'the card carries the designer avatars');
   // The board carries the in-progress Kulkarni card in d1's column.
   window.eval(`S.designTab = 'board';`);
   d.innerHTML = window.eval('viewDesignBoard()');
   const activeCard = [...d.querySelectorAll('.djob')].find((c) => /Kulkarni/.test(c.textContent));
-  ok(!!activeCard.querySelector('.dbar'), 'an in-progress card carries a progress bar');
+  ok(!!activeCard.querySelector('.dpbar'), 'an in-progress card carries a progress bar');
   ok(/Working/.test(activeCard.textContent), 'and says how long it has been working');
 }
 
@@ -241,14 +281,20 @@ console.log('\nthe design board is a registered page, tickable in Access control
   ok(inNav === 'Design Board', 'the view has a title for the sidebar');
 }
 
-console.log('\nthe css carries the board, its chips and its pipeline');
+console.log('\nthe css carries the board, its cards and its colour story');
 {
   ok(/\.dboard\s*\{/.test(css), 'the board container is styled');
+  ok(/\.dhero\s*\{/.test(css), 'the header is styled');
+  ok(/\.dseg\s*\{/.test(css), 'the View-as switch is styled');
   ok(/\.djob\s*\{/.test(css), 'a job card is styled');
-  ok(/\.dpipe\s*\{/.test(css), 'the stage pipeline is styled');
-  ok(/\.dbar\s*\{/.test(css), 'the progress bar is styled');
+  ok(/\.djob::before/.test(css), 'the job card carries its left colour stripe');
+  ok(/\.dstp\s*\{/.test(css), 'the stage pipeline is styled');
+  ok(/\.dpbar\s*\{/.test(css), 'the progress bar is styled');
+  ok(/\.dstk\s*\{/.test(css), 'the avatar stack is styled');
+  ok(/\.dcol\s*\{/.test(css), 'the designer columns are styled');
   ok(/\.c-done\s*\{/.test(css), 'the done chip has a colour');
-  ok(/\.s-changes\s*\{/.test(css), 'the changes state has a colour');
+  ok(/\.s-changes/.test(css), 'the changes state has a colour');
+  ok(/\.dempty\s*\{/.test(css), 'the empty state is styled');
 }
 
 console.log(`\n${bad ? 'FAILED' : 'all checks passed'} (${bad} failing)`);
