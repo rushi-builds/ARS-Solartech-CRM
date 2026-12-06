@@ -242,6 +242,21 @@ try {
     check(back.apr?.apr?.state === 'approved' && Boolean(back.a?.apr), 'and it can be approved again');
   }
 
+  console.log('a step cannot be signed off while the work above it is open');
+  {
+    // Design is approved; material has not been bought yet. QC and dispatch are
+    // two and three steps away, and neither may be declared done first.
+    const jump = await tick('qc', 'qc');
+    check(jump.status === 409, 'QC before the steps above it is refused', `HTTP ${jump.status}`);
+    check(/Material procurement is still open/.test(jump.json.message || ''),
+      'and the refusal names the step it is waiting for', jump.json.message || '');
+    const far = await tick('owner', 'dsp');
+    check(far.status === 409, 'so is dispatch', `HTTP ${far.status}`);
+
+    const mat = await tick('purchase', 'mat');
+    check(mat.status === 200, 'Material procurement is marked', `HTTP ${mat.status}`);
+  }
+
   console.log('Production needs an explicit start, and completion follows it');
   {
     const early = await tick('production', 'pf');
@@ -256,6 +271,18 @@ try {
     const o2 = await orderNow();
     check(teamOn(o2, 'pf').length === teamOn(o2, 'ps').length,
       'and the completion row carries the starter team', `${teamOn(o2, 'pf').join(',')} vs ${teamOn(o2, 'ps').join(',')}`);
+  }
+
+  console.log('any step can be sent back with a note, not just the approval');
+  {
+    const text = 'production batch has a wrong RAL on the frame';
+    const rework = await api('qc')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/pf/rework`, { note: text });
+    check(rework.status === 200, 'QC sends production back with a note', `HTTP ${rework.status}`);
+    const o = await orderNow();
+    check(o.apr?.pf?.state === 'changes', 'the step says changes were asked for', JSON.stringify(o.apr?.pf));
+    check((o.apr?.pf?.note || '').includes('RAL'), 'and keeps the note', o.apr?.pf?.note || '');
+    const mute = await api('qc')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/pf/rework`, { note: '' });
+    check(mute.status === 400, 'an empty note is refused', `HTTP ${mute.status}`);
   }
 
   console.log('"design already made" opens the order with Design done');
