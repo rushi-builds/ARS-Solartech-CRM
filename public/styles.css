@@ -1557,7 +1557,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .who-stack { display: grid; gap: 1px; min-width: 0; }
 .stage-who .who-stack {
   font-size: 11px; line-height: 1.42;
-  min-height: 26px; padding: 3px 8px;
+  min-height: 40px; padding: 4px 9px; align-content: center;
   border: 1px solid #e6ebe7; border-radius: 8px; background: var(--surface);
 }
 /* Two names, then "+1" in the second line. The rest are still in the menu,
@@ -1623,11 +1623,19 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 
 /* ASSIGNED TO - person, or the picker that picks the person. */
+/* Assigned to is one field on every row - one name, three names, or nobody yet
+   all draw the same box at the same width and the same height. A pill that grew
+   with the name made the column look ragged down the table. */
 .stage-who { min-width: 0; display: flex; }
+.stage-who { gap: 0; }
+.stage-who > .pick,
+.stage-who > .who-stack,
+.stage-who > .who-line { flex: 1 1 auto; width: 100%; }
 .who-line { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 11.5px; color: var(--text-2); }
 .who-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .who-line.muted { color: var(--text-3); }
 .who-stack.was .who-name { color: var(--text-3); }
+.stage-row.done .stage-who .who-stack { background: var(--surface-2); border-color: #e6ebe7; }
 .who-stack.was .avatar { opacity: .75; }
 .act-hint { font-size: 11px; color: var(--text-3); }
 
@@ -1704,12 +1712,17 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 /* Inside a stage row the picker is a small pill - a face, a name, a caret -
    and everywhere else it keeps the field look the Access control and Team
    screens read it as. */
+.stage-who .pick { width: 100%; }
 .stage-who .pick-btn {
-  padding: 4px 8px; border-radius: 8px; border-color: #e6ebe7; background: var(--surface);
-  font-size: 11.5px;
+  width: 100%; min-height: 40px; padding: 4px 9px; border-radius: 8px;
+  border-color: #e6ebe7; background: var(--surface); font-size: 11.5px;
+  align-items: center;
 }
 .stage-who .pick-btn:hover { border-color: #cfd9d2; background: #fbfcfb; }
-.stage-who .pick-btn > svg:last-child { color: #8b968f; }
+/* The caret sits at the right edge of the box, not after the name, so every row
+   lines up whether the name is "Om" or "Rohan Suryawanshi". */
+.stage-who .pick-btn > svg:last-child { margin-left: auto; color: #8b968f; }
+.stage-who .pick-lbl { color: var(--text-3); }
 .pick-btn.set { color: var(--text); font-weight: 600; }
 .pick-btn > svg { width: 12px; height: 12px; flex: none; color: var(--text-3); }
 .pick-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -5624,7 +5637,8 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   .stage-plan { grid-area: plan; }
   .stage-done-cell { grid-area: done; justify-self: end; text-align: right; }
   .stage-who { grid-area: who; flex-direction: column; align-items: flex-start; gap: 3px; }
-  .stage-who .who-stack { border: 0; padding: 0; }
+  .stage-who .who-stack { border: 0; padding: 0; min-height: 0; background: none; }
+  .stage-who .pick-btn, .stage-who .pick { width: auto; min-height: 36px; }
   .stage-state { grid-area: state; justify-items: start; }
   .stage-progress { grid-area: prog; }
   .stage-act { grid-area: act; justify-self: end; align-self: end; }
