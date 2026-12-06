@@ -861,6 +861,7 @@ const ICONS = {
   reopen: '<path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/>',
   withdraw: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12h7"/>',
   play: '<path d="M9 6.5l8 5.5-8 5.5z"/>',
+  warn: '<path d="M12 4.5l8.5 15H3.5z"/><path d="M12 10v4"/><path d="M12 17h.01"/>',
   calendar: '<rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/>',
   user: '<circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/>',
   // The chevron on every picker, so a closed control reads as a list.
@@ -4183,10 +4184,10 @@ function openDrawer(id, silent) {
     <div class="card tight" style="margin-bottom:14px;padding-bottom:6px">
       <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('check')}</span>
-          <div><p class="h-eyebrow">Progress</p><h3>Stages</h3></div></div>
+          <div><p class="h-eyebrow">Project Progress</p><h3>Stages</h3></div></div>
         ${o.live.daysOverdue > 0
-          ? `<span class="badge amber">${o.live.daysOverdue} day(s) overdue at ${esc(o.live.stage)}</span>`
-          : `<span class="badge green">On schedule</span>`}
+          ? `<span class="stage-badge late">${icon('clock')}${o.live.daysOverdue} day(s) overdue at ${esc(o.live.stage)}</span>`
+          : `<span class="stage-badge ok">${icon('check')}On schedule</span>`}
       </div>
       <div class="stage-wrap">
         ${stageHeadHtml()}
@@ -4437,8 +4438,8 @@ function paintNoteCount(orderId) {
  */
 function stageHeadHtml() {
   return `<div class="stage-head">
-    <span>#</span><span>Stage / Task</span><span>Planned date</span>
-    <span>Assigned to</span><span>Done date</span><span>Progress</span><span>Action</span>
+    <span>#</span><span>Stage / Task</span><span>Status</span><span>Planned Date</span>
+    <span>Assigned To</span><span>Done Date</span><span>Progress</span><span>Action</span>
   </div>`;
 }
 
@@ -4658,7 +4659,10 @@ function stageRowHtml(o, m, plan) {
   const gated = m.key === 'pf' && !actual && !psDone;
   const verdict = m.key === 'apr' ? (o.apr && o.apr.apr) || null : null;
   const state = stageChip(o, m, actual, onStage, { earlierOpen, isCurrent });
-  const stateChip = `<span class="stage-chip ${esc(state.tone)}" title="${esc(state.title || '')}">${esc(state.label)}</span>`;
+  // An icon beside the word, because a status is read before it is read: a tick,
+  // a clock, or a warning triangle.
+  const stateIcon = state.tone === 'done' ? 'check' : state.tone === 'bad' ? 'warn' : state.tone === 'idle' ? 'clock' : 'clock';
+  const stateChip = `<span class="stage-chip ${esc(state.tone)}" title="${esc(state.title || '')}">${icon(stateIcon)}<span>${esc(state.label)}</span></span>`;
   const changesNote = verdict && verdict.state === 'changes' && verdict.note
     ? `<span class="stage-note" title="${esc(verdict.note)}">"${esc(verdict.note)}"</span>`
     : '';
@@ -4676,13 +4680,13 @@ function stageRowHtml(o, m, plan) {
   // the thing this row is asking for, and the rest of the steps behind a caret.
   const act = [];
   if (gated) {
-    act.push({ label: 'Start first', act: 'stage-start-first', icon: 'play', tone: 'ok', extra: `data-ps="${esc(o.id)}"` });
+    act.push({ label: 'Start First', act: 'stage-start-first', icon: 'play', tone: 'ok', extra: `data-ps="${esc(o.id)}"` });
   } else if (m.key === 'apr' && !actual && allowed) {
     act.push({ label: 'Approve', act: 'stage-set', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}" data-stage="apr"` });
-    act.push({ label: 'Need changes', act: 'stage-changes', icon: 'reopen', tone: 'warn', extra: `data-id="${esc(o.id)}"` });
+    act.push({ label: 'Need Changes', act: 'stage-changes', icon: 'reopen', tone: 'warn', extra: `data-id="${esc(o.id)}"` });
   } else if (!actual && isCurrent) {
     if (allowed && (onStage.length ? (mine || full) : full)) {
-      act.push({ label: 'Mark done', act: 'stage-set', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
+      act.push({ label: 'Mark Done', act: 'stage-set', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
     } else if (allowed && !onStage.length) {
       act.push({ label: 'Accept', act: 'stage-claim', icon: 'user', tone: 'take', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
     }
@@ -4712,9 +4716,10 @@ function stageRowHtml(o, m, plan) {
     <div class="stage-rail" data-lbl="#"><span class="stage-dot ${actual ? 'ok' : isCurrent ? 'now' : ''}">${actual ? icon('check') : esc(String(seq))}</span></div>
     <div class="stage-cell">
       <span class="stage-name">${esc(m.label)}</span>
-      <span class="stage-sub">(${esc(m.actual)}) ${stateChip}</span>
+      <span class="stage-sub">(${esc(m.actual)})</span>
       ${changesNote}
     </div>
+    <div class="stage-state" data-lbl="Status">${stateChip}</div>
     <div class="stage-plan" data-lbl="Planned">${planCell}</div>
     <div class="stage-who" data-lbl="Assigned to">${asgCell}</div>
     <div class="stage-done-cell" data-lbl="Done">${doneCell}</div>
@@ -4740,18 +4745,18 @@ function stageChip(o, m, actual, onStage, view) {
   // points to answer are the reason. That tone outranks everything else.
   if (state === 'changes') {
     return m.key === 'des'
-      ? { label: 'Changes needed', tone: 'bad', title: verdict.note || '' }
-      : { label: 'Changes requested', tone: 'bad', title: verdict.note || '' };
+      ? { label: 'Changes Needed', tone: 'bad', title: verdict.note || '' }
+      : { label: 'Changes Requested', tone: 'bad', title: verdict.note || '' };
   }
   if (actual) {
     const words = { sal: 'Done', des: 'Done', apr: 'Approved', mat: 'Done', ps: 'Started', pf: 'Done', qc: 'Cleared', dsp: 'Dispatched' };
     return { label: words[m.key] || 'Done', tone: 'done' };
   }
-  if (m.key === 'apr' && state === 'pending') return { label: 'Awaiting approval', tone: 'wait' };
+  if (m.key === 'apr' && state === 'pending') return { label: 'Awaiting Approval', tone: 'wait' };
   // Reading the pipeline in order: a step above this one still open means this
   // one has not started, whatever names happen to be sitting on it.
-  if (view && view.earlierOpen) return { label: 'Not started', tone: 'idle' };
-  if ((onStage || []).length) return { label: m.key === 'ps' ? 'In production' : 'In progress', tone: 'on' };
+  if (view && view.earlierOpen) return { label: 'Not Started', tone: 'idle' };
+  if ((onStage || []).length) return { label: m.key === 'ps' ? 'In Production' : 'In Progress', tone: 'on' };
   return { label: 'Waiting', tone: 'wait' };
 }
 

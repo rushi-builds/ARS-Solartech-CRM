@@ -85,10 +85,10 @@ else {
   // the chips line up from row to row.
   // Six columns: the team column went, and its width went to the stage name and
   // the assignees - the two things that were being cut off.
-  // # · Stage/Task · Planned · Assigned · Done · Progress · Action. The state
-  // rides on the sub-name line now, and the numbers have a rail of their own.
-  const want = ['#', 'stage / task', 'planned date', 'assigned to', 'done date', 'progress', 'action'];
-  if (labels.length !== 7) problems.push('header has ' + labels.length + ' columns, expected 7');
+  // # · Stage/Task · Status · Planned · Assigned · Done · Progress · Action:
+  // eight columns, the status among them, the numbers on a rail of their own.
+  const want = ['#', 'stage / task', 'status', 'planned date', 'assigned to', 'done date', 'progress', 'action'];
+  if (labels.length !== 8) problems.push('header has ' + labels.length + ' columns, expected 8');
   want.forEach((w, i) => { if (labels[i] !== w) problems.push(`header column ${i + 1} is "${labels[i]}", expected "${w}"`); });
 }
 
@@ -97,7 +97,7 @@ const host = box(result.html);
 const row = host.querySelector('.stage-row');
 if (!row) problems.push('no stage row rendered');
 if (!row.classList.contains('current')) problems.push('current stage is not highlighted');
-const cells = ['.stage-rail', '.stage-cell', '.stage-plan', '.stage-done-cell', '.stage-who', '.stage-progress', '.stage-act'];
+const cells = ['.stage-rail', '.stage-cell', '.stage-state', '.stage-plan', '.stage-done-cell', '.stage-who', '.stage-progress', '.stage-act'];
 cells.forEach((c) => { if (!row.querySelector(c)) problems.push('pending row is missing its ' + c + ' cell'); });
 
 const chip = row.querySelector('.stage-plan .date-chip .date-txt');
@@ -150,7 +150,7 @@ if (!doneBtn) problems.push('Mark done control missing');
 else {
   if (!doneBtn.classList.contains('ok')) problems.push('Mark done is not in the green style');
   if (!doneBtn.querySelector('svg')) problems.push('Mark done has no icon');
-  if (!/Mark done/.test(doneBtn.textContent)) problems.push('Mark done label missing');
+  if (!/Mark Done/.test(doneBtn.textContent)) problems.push('Mark Done label missing');
   if (doneBtn.dataset.act !== 'act-menu-open') problems.push('the action is not a menu');
   if (!doneBtn.querySelector('svg:last-child')) problems.push('the menu has no caret');
 }
@@ -171,7 +171,8 @@ const metaTxt = row.querySelector('.stage-sub')?.textContent || '';
 if (!/\(Design TL\)/.test(metaTxt)) problems.push('sub-name is not shown in brackets under the title (' + metaTxt + ')');
 const stateChip = row.querySelector('.stage-chip');
 if (!stateChip) problems.push('the row has no state chip');
-else if (!/In progress/.test(stateChip.textContent)) problems.push('a shared step is not "In progress" (' + stateChip.textContent + ')');
+else if (!/In Progress/.test(stateChip.textContent)) problems.push('a shared step is not "In Progress" (' + stateChip.textContent + ')');
+else if (!stateChip.querySelector('svg')) problems.push('the status chip has no icon');
 
 /* ── a finished stage ───────────────────────────────────────── */
 const doneHost = box(result.completed);
@@ -217,7 +218,7 @@ if (!/Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) probl
   const laterHost = box(result.later);
   const late = laterHost.querySelector('.stage-row');
   const chip = late.querySelector('.stage-chip')?.textContent || '';
-  if (!/Not started/.test(chip)) problems.push('a step below an open one is not "Not started" (' + chip + ')');
+  if (!/Not Started/.test(chip)) problems.push('a step below an open one is not "Not Started" (' + chip + ')');
   if (late.querySelector('.stage-act .stage-btn')) problems.push('a step that has not come up yet offers a button');
   if (late.classList.contains('current')) problems.push('a step that has not come up yet is drawn as current');
 }
