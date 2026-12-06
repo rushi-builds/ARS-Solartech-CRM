@@ -1281,17 +1281,40 @@ async function deliverOne(
       }, 15000);
       if (!res.ok) throw new Error(`WhatsApp returned ${res.status}`);
     } else {
-      if (!settings.notify.webhook) throw new Error('Webhook URL is not set');
-      const res = await timedFetch(settings.notify.webhook, {
+      const webhookUrl = settings.notify.webhook || '';
+      if (!webhookUrl) throw new Error('Webhook URL is not set');
+      // Microsoft Teams Incoming Webhooks accept only a MessageCard / Adaptive
+      // Card envelope, not a bare JSON object. Detect a Teams URL by its host
+      // and send the shape Teams expects; every other gateway keeps the plain
+      // {channel, to, title, text, at} contract the rest of the app relies on.
+      const isTeams = /webhook\.office\.com|outlook\.office\.com\/webhook|office\.com\/webhook/i.test(webhookUrl);
+      const webhookBody = isTeams
+        ? {
+            '@type': 'MessageCard',
+            '@context': 'http://schema.org/extensions',
+            summary: n.title,
+            themeColor: '0078D4',
+            title: n.title,
+            text: n.body,
+            sections: [
+              {
+                activityTitle: 'ARS Solartech CRM',
+                facts: n.target ? [{ name: 'Channel / To', value: String(n.target) }] : [],
+                markdown: true,
+              },
+            ],
+          }
+        : {
+            channel: n.channel,
+            to: n.target,
+            title: n.title,
+            text: n.body,
+            at: new Date().toISOString(),
+          };
+      const res = await timedFetch(webhookUrl, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          channel: n.channel,
-          to: n.target,
-          title: n.title,
-          text: n.body,
-          at: new Date().toISOString(),
-        }),
+        body: JSON.stringify(webhookBody),
       }, 10000);
       if (!res.ok) throw new Error(`Webhook returned ${res.status}`);
     }

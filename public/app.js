@@ -7622,7 +7622,7 @@ function viewSettings() {
       </label>
     </div>
     ${canEdit ? '<div class="form-actions" style="justify-content:flex-start"><button class="btn primary" data-act="save-alerts">Save alert settings</button></div>' : ''}
-    <p class="sub-line" style="margin:0 18px 14px">The bell always works. Email is configured above; WhatsApp needs WHATSAPP_TOKEN and WHATSAPP_PHONE_ID on the Worker; the webhook receives JSON <span class="mono">{to, title, text}</span> for any SMS/WhatsApp gateway. Missing keys are recorded as a failed send, never a lost alert.</p>
+    <p class="sub-line" style="margin:0 18px 14px">The bell always works. Email is configured above; WhatsApp needs WHATSAPP_TOKEN and WHATSAPP_PHONE_ID on the Worker; webhook supports Microsoft Teams Incoming Webhooks (MessageCard) automatically. Missing keys are recorded as a failed send, never a lost alert.</p>
     <div class="table-wrap">
       <table>
         <thead><tr><th>When</th><th>Channel</th><th>To</th><th>Alert</th><th>Status</th></tr></thead>
