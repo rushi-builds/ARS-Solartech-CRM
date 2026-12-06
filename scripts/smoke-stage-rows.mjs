@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 
 const source = readFileSync('public/app.js', 'utf8');
+const styles = readFileSync('public/styles.css', 'utf8');
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {
   url: 'https://crm.test/',
   runScripts: 'dangerously',
@@ -377,6 +378,18 @@ if (!/Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) probl
   if (!result.multi.stillOpen) problems.push('the picker closes on every tick, so a team cannot be picked');
   if (!result.multi.namesOnButton) problems.push('the button behind the picker does not name everybody ticked');
   if (!result.multi.removesOnSecondClick) problems.push('clicking a ticked name again does not take them off');
+}
+
+/* ── one field, one size, on every row ──────────────────────── */
+{
+  // The assigned-to box is the widest thing in the row after the name, and it
+  // used to size itself to the name inside it: a short name made a short card
+  // and the column came out ragged. One width, one height, whoever is on it.
+  if (!/\.stage-who \.pick-btn \{[^}]*width: 100%/.test(styles)) problems.push('the assigned-to button does not fill its column');
+  if (!/\.stage-who \.pick-btn \{[^}]*min-height: 40px/.test(styles)) problems.push('the assigned-to button has no one height');
+  if (!/\.stage-who \.who-stack \{[^}]*min-height: 40px/.test(styles)) problems.push('the names on a done row are not the same box as the picker');
+  if (!/\.stage-who \.pick-btn > svg:last-child \{[^}]*margin-left: auto/.test(styles)) problems.push('the caret does not sit at the field edge');
+  if (!/\.stage-who > \.pick,[\s\S]{0,120}width: 100%/.test(styles)) problems.push('the picker wrapper does not fill the cell');
 }
 
 if (problems.length) {
