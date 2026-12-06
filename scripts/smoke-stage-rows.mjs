@@ -63,8 +63,39 @@ const result = window.eval(`(() => {
   order.a.des = '2026-11-24';
   order.verif = { des: { sub: 'checker', name: 'R. Checker' } };
   const completed = stageRowHtml(order, stage, { des: '2026-12-03' });
+
+  // The step is overdue: the words that say so belong with the state, not under
+  // the date, because \"3d late\" is a fact about the step and not the calendar.
+  order.a = { sal: '2026-11-04' };
+  order.verif = {};
+  order.live = { stageNo: 1, rag: 'AMBER', countdown: { des: -3 } };
+  const late = stageRowHtml(order, stage, { des: '2026-11-21' });
+
+  // The shop has paused the step, with a sentence saying why.
+  order.hold = { des: { at: '2026-11-20', by: 'me', note: 'customer has not released the advance' } };
+  const held = stageRowHtml(order, stage, { des: '2026-11-21' });
+  delete order.hold;
+
+  // Three people on one step: the row keeps one height, so two are written and
+  // the third is counted, never cut off mid-name.
+  order.live = { stageNo: 1, rag: 'GREEN', countdown: { des: 3 } };
+  order.asg = { des: { sub: 'designer', name: 'R. Designer', all: [
+    { sub: 'designer', name: 'R. Designer' },
+    { sub: 'other', name: 'P. Other' },
+    { sub: 'third', name: 'S. Third' },
+  ] } };
+  const three = stageRowHtml(order, stage, { des: '2026-12-03' });
+  order.asg = { des: { sub: 'designer', name: 'R. Designer', all: [
+    { sub: 'designer', name: 'R. Designer' },
+    { sub: 'other', name: 'P. Other' },
+  ] } };
+
+  // The approval row: Approve in green, Need changes in red.
+  const apr = stageRowHtml({ ...order, a: { sal: '2026-11-04', des: '2026-11-20' }, apr: { apr: { state: 'pending' } } },
+    { key: 'apr', no: 2, label: 'Design approval', actual: 'Design TL', dept: 'Design' }, { apr: '2026-11-24' });
+
   cap = original;
-  return { html, head, completed, later };
+  return { html, head, completed, later, late, held, three, apr };
 })()`);
 
 const box = (html) => {
@@ -221,6 +252,61 @@ if (!/Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) probl
   if (!/Not Started/.test(chip)) problems.push('a step below an open one is not "Not Started" (' + chip + ')');
   if (late.querySelector('.stage-act .stage-btn')) problems.push('a step that has not come up yet offers a button');
   if (late.classList.contains('current')) problems.push('a step that has not come up yet is drawn as current');
+}
+
+/* ── how long is left, under the state ──────────────────────── */
+{
+  const st = row.querySelector('.stage-state');
+  if (!/3d left/.test(st?.textContent || '')) problems.push('the countdown is not under the state (' + (st?.textContent || '') + ')');
+  if (/\dd (left|late)/.test(row.querySelector('.stage-plan')?.textContent || '')) {
+    problems.push('the countdown is still sitting under the planned date');
+  }
+  const lateRow = box(result.late).querySelector('.stage-row');
+  if (!/3d late/.test(lateRow.querySelector('.stage-state')?.textContent || '')) {
+    problems.push('an overdue step does not say how late it is, under its state');
+  }
+  if (!lateRow.querySelector('.stage-state .cd.late')) problems.push('the late line has no late styling');
+}
+
+/* ── on hold ────────────────────────────────────────────────── */
+{
+  const heldRow = box(result.held).querySelector('.stage-row');
+  if (!heldRow.classList.contains('held')) problems.push('a held row is not marked held');
+  const chip = heldRow.querySelector('.stage-state .stage-chip');
+  if (!chip || !chip.classList.contains('hold')) problems.push('a held step does not wear the hold chip');
+  else if (!/On Hold/.test(chip.textContent)) problems.push('the hold chip does not say On Hold (' + chip.textContent + ')');
+  else if (!chip.querySelector('svg')) problems.push('the hold chip has no pause icon');
+  if (!/on hold/i.test(heldRow.querySelector('.stage-state')?.textContent || '')) {
+    problems.push('a held step does not say it is on hold under its state');
+  }
+  const opts = Array.from(heldRow.querySelectorAll('.stage-act .act-opt'));
+  if (!opts.some((o) => o.dataset.act === 'stage-resume')) problems.push('a held step cannot be resumed');
+  if (opts.some((o) => o.dataset.act === 'stage-hold')) problems.push('a held step still offers to hold itself again');
+}
+
+/* ── the action menu is coloured by what it does ─────────────── */
+{
+  const doneOpt = row.querySelector('.stage-act .act-opt[data-act="stage-set"]');
+  if (!doneOpt || !doneOpt.classList.contains('ok')) problems.push('Mark Done is not green in the menu');
+  const holdOpt = row.querySelector('.stage-act .act-opt[data-act="stage-hold"]');
+  if (!holdOpt) problems.push('the menu has no On Hold');
+  else if (!holdOpt.classList.contains('hold')) problems.push('On Hold is not in its own warm tone');
+  if (!holdOpt.querySelector('svg')) problems.push('On Hold has no icon');
+  const changes = box(result.apr).querySelector('.stage-act .act-opt[data-act="stage-changes"]');
+  if (!changes) problems.push('the approval row has no Need Changes');
+  else if (!changes.classList.contains('bad')) problems.push('Need Changes is not red in the menu');
+}
+
+/* ── three people on one step, one height ───────────────────── */
+{
+  const threeRow = box(result.three).querySelector('.stage-row');
+  const lines = threeRow.querySelectorAll('.stage-who .who-line');
+  if (lines.length !== 2) problems.push('three names are written as ' + lines.length + ' lines, expected 2');
+  if (!threeRow.querySelector('.stage-who .who-more')) problems.push('the third person is not counted on the second line');
+  else if (!/\+1/.test(threeRow.querySelector('.stage-who .who-more').textContent)) problems.push('the count is not +1');
+  if (!/S\. Third/.test(threeRow.querySelector('.stage-who .who-stack')?.getAttribute('title') || '')) {
+    problems.push('the hidden third name is not in the cell title');
+  }
 }
 
 if (problems.length) {

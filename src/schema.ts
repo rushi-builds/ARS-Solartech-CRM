@@ -134,6 +134,13 @@ export const ALTERS: string[] = [
   `ALTER TABLE order_stages ADD COLUMN changes_note TEXT`,
   `ALTER TABLE order_stages ADD COLUMN changes_by TEXT`,
   `ALTER TABLE order_stages ADD COLUMN changes_at TEXT`,
+  // On hold: a step the shop cannot work right now - the customer is waiting on
+  // a payment, the site is not ready, the drawing is with somebody outside. The
+  // step keeps its place in the pipeline and its planned date; what stops is the
+  // clock, so nobody is chased for a delay that has a reason written next to it.
+  `ALTER TABLE order_stages ADD COLUMN hold_at TEXT`,
+  `ALTER TABLE order_stages ADD COLUMN hold_by TEXT`,
+  `ALTER TABLE order_stages ADD COLUMN hold_note TEXT`,
   `ALTER TABLE orders ADD COLUMN approval TEXT NOT NULL DEFAULT 'pending'`,
   `ALTER TABLE orders ADD COLUMN approved_by TEXT`,
   `ALTER TABLE orders ADD COLUMN approved_at TEXT`,
@@ -608,7 +615,13 @@ const REVISION_TABLES = [
 // designer has to answer. Four columns on order_stages hold that - the state,
 // the note, who asked and when - so the ask survives the fix and the order's
 // history keeps what was actually said.
-export const SCHEMA_VERSION = 26;
+//
+// 28: `hold_at`, `hold_by` and `hold_note` on `order_stages` - a step can be put
+// on hold with a sentence saying why, and the alert sweep skips it while the
+// hold stands. 27 is skipped on purpose: a design board shipped on top of it and
+// was taken back out, so any workspace that ran that build already reads 27 and
+// must still be given these three columns.
+export const SCHEMA_VERSION = 28;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

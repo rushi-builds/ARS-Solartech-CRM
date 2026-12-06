@@ -1316,14 +1316,14 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   /* # · Stage/Task · Status · Planned · Assigned · Done · Progress · Action.
      Every track is fixed except the name, so the columns line up and the row
      heights are the same all the way down. */
-  grid-template-columns: 28px minmax(0, 1fr) 128px 100px 168px 104px 78px 116px;
-  column-gap: 10px;
+  grid-template-columns: 24px minmax(0, 1fr) 120px 90px 186px 94px 62px 106px;
+  column-gap: 8px;
   align-items: center;
 }
 /* The column header is a band, not eight floating words: a tinted strip that
    reads as the top of the table. */
 .stage-head {
-  margin: 0 0 8px; padding: 8px 12px;
+  margin: 0 0 8px; padding: 8px 12px 8px 5px;
   border-radius: 10px;
   background: var(--ok-soft, #eef7f1);
 }
@@ -1333,6 +1333,9 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .stage-head span:last-child { text-align: right; }
 .stage-head span:nth-child(2) { padding-left: 2px; }
+/* The state column is a chip with a line under it, so its header sits over the
+   chip rather than in the middle of the two. */
+.stage-head span:nth-child(3) { padding-left: 1px; }
 
 .stage-list { display: grid; gap: 6px; }
 /* ── Settings → Planning, as drawn ─────────────────────────────
@@ -1468,8 +1471,8 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   position: relative;
   /* One height for every row, whatever is inside it: a table whose steps change
      height as you read it is not a table. */
-  min-height: 60px;
-  padding: 7px 12px; border: 1px solid #e8ece9; border-radius: 11px;
+  min-height: 62px;
+  padding: 7px 12px 7px 5px; border: 1px solid #e8ece9; border-radius: 11px;
   background: var(--surface); transition: border-color .16s, background .16s;
 }
 .stage-row:hover { border-color: var(--line-2); }
@@ -1493,7 +1496,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-row.done .stage-rail::before { background: #8ed09f; }
 .stage-dot {
   position: relative; z-index: 1;
-  width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none;
+  width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; flex: none;
   font-size: 11px; font-weight: 600; color: #79827c;
   background: var(--surface); border: 1.5px solid #dfe5e1;
   font-variant-numeric: tabular-nums;
@@ -1525,7 +1528,10 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
    state, and it is the only place the state is written. Four tones: done is the
    green of a signed sheet, bad is a drawing sent back, wait is the amber of
    something sitting with somebody, and idle is grey. */
-.stage-state { min-width: 0; display: flex; align-items: center; }
+/* The state, and how long is left under it: the chip is what the row is, the
+   line below is how it is going. Both live in one column so the dates stay a
+   plain pair of dates. */
+.stage-state { min-width: 0; display: grid; gap: 2px; align-content: center; }
 .stage-sub .stage-chip { flex: none; }
 /* The chip in its own column, sized to fit "Awaiting Approval" at 11px. */
 .stage-state .stage-chip { width: 100%; }
@@ -1542,27 +1548,25 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-chip.wait { color: #a8701a; background: #fdf4e4; }
 .stage-chip.on { color: #1f6f8b; background: #e9f4f8; }
 .stage-chip.idle { color: #6f7a74; background: #f3f5f4; }
+.stage-chip.hold { color: #9a6a12; background: #fbf3e2; }
 
 /* Names, one per line. A stage shared by three people is three names. */
 .who-stack { display: grid; gap: 1px; min-width: 0; }
 .stage-who .who-stack {
-  font-size: 11px; line-height: 1.5;
+  font-size: 11px; line-height: 1.42;
   min-height: 26px; padding: 3px 8px;
   border: 1px solid #e6ebe7; border-radius: 8px; background: var(--surface);
-  max-height: 34px; overflow: hidden;
 }
-/* Two names, then "+1". The rest are still in the menu, ticked, and in the
-   title of the cell - hidden from the row so the rows keep one height, not
-   dropped from the record. */
-.stage-who .who-stack .who-line:nth-child(n+3),
-.pick-stack .who-line:nth-child(n+3) { display: none; }
+/* Two names, then "+1" in the second line. The rest are still in the menu,
+   ticked, and in the title of the cell - kept off the row so the rows keep one
+   height, not dropped from the record. */
 .who-more {
   font-size: 9.5px; font-weight: 700; color: var(--text-3);
   letter-spacing: .02em; line-height: 1.4;
 }
-.pick-stack .who-more { padding-left: 2px; }
+.who-more { margin-left: 1px; }
 .pick-stack .who-line { min-width: 0; }
-.pick-stack .who-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-stack .who-name { white-space: nowrap; }
 /* Under a finished step: who signed it, and - in grey - who it was given to. */
 .who-sub { font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
 .who-assigned {
@@ -1595,17 +1599,19 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .date-chip.ok svg { color: var(--ok-ink); }
 .stage-row.done .stage-plan .date-chip { background: var(--surface-2); color: var(--text-2); }
 .date-none { color: var(--text-3); font-size: 12px; }
-/* "2 late" / "6d left" - the countdown, under the date it counts to, in words
-   only: a second box beside the date box made the row look like a form. */
-.stage-plan .cd,
-.stage-plan .cd.today,
-.stage-plan .cd.late {
-  display: block; margin: 3px 0 0; padding: 0; border: 0; background: none;
+/* "3d late" / "5d left" - the countdown, in words under the state it belongs
+   to: a second box beside the date made the row look like a form. */
+.stage-state .cd,
+.stage-state .cd.today,
+.stage-state .cd.late,
+.stage-state .cd.hold {
+  display: block; margin: 0; padding: 0; border: 0; background: none;
   border-radius: 0; font-size: 9.5px; font-weight: 700; letter-spacing: .05em;
   text-transform: uppercase; color: var(--text-3); white-space: nowrap;
 }
-.stage-plan .cd.today { color: var(--warn-ink, #8a5b0a); }
-.stage-plan .cd.late { color: var(--bad-ink, #9d2c1d); }
+.stage-state .cd.today { color: #a8701a; }
+.stage-state .cd.late { color: #b04a2b; }
+.stage-state .cd.hold { color: #9a6a12; }
 /* Who signed it, under the day it was signed - one fact, one place. */
 .done-by {
   display: block; margin-top: 3px; max-width: 100%;
@@ -1643,9 +1649,9 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .act-btn svg { width: 13px; height: 13px; flex: none; }
 .act-btn:hover { background: var(--surface-2); border-color: var(--text-3); }
-.act-btn.ok { border-color: #cfe6d8; color: #1f7a4d; background: #f2faf5; }
+.act-btn.ok { border-color: #cfe6d8; color: #1f7a4d; background: var(--surface); }
 .act-btn.ok svg { color: #2f9e5f; }
-.act-btn.ok:hover { background: #e8f6ee; }
+.act-btn.ok:hover { background: #f2faf5; }
 .act-btn:hover { background: #eef6f1; }
 .act-btn svg:last-child { color: #7d8a82; }
 .act-btn.take { border-style: dashed; color: var(--text-2); }
@@ -1665,7 +1671,12 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .act-opt svg { width: 13px; height: 13px; flex: none; color: var(--text-3); }
 .act-opt:hover { background: var(--surface-2); }
-.act-opt.ok svg { color: var(--ok-ink); }
+.act-opt.ok { color: #1f7a4d; }
+.act-opt.ok svg { color: #2f9e5f; }
+.act-opt.hold { color: #a8701a; }
+.act-opt.hold svg { color: #d99a2b; }
+.act-opt.bad { color: #b04a2b; }
+.act-opt.bad svg { color: #cf6a45; }
 .act-opt.warn { color: var(--warn-ink, #8a5b0a); }
 .act-opt.warn svg { color: var(--warn-ink, #8a5b0a); }
 
@@ -5586,6 +5597,7 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
     grid-template-columns: 30px minmax(0, 1fr) auto;
     grid-template-areas:
       "rail cell cell"
+      "rail state state"
       "rail plan done"
       "rail who who"
       "rail prog act";
@@ -5600,12 +5612,11 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   .stage-plan { grid-area: plan; }
   .stage-done-cell { grid-area: done; justify-self: end; text-align: right; }
   .stage-who { grid-area: who; flex-direction: column; align-items: flex-start; gap: 3px; }
-  .stage-who .who-stack { max-height: none; }
-  .stage-who .who-stack .who-line:nth-child(n+3),
-  .pick-stack .who-line:nth-child(n+3) { display: inline-flex; }
-  .who-more { display: none; }
+  .stage-who .who-stack { border: 0; padding: 0; }
+  .stage-state { grid-area: state; justify-items: start; }
   .stage-progress { grid-area: prog; }
   .stage-act { grid-area: act; justify-self: end; align-self: end; }
+  .stage-state::before,
   .stage-plan::before,
   .stage-done-cell::before,
   .stage-who::before,

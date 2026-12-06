@@ -1065,6 +1065,27 @@ export async function listOrderRows(db: D1Database): Promise<OrderRow[]> {
  * it stays on the order after the fix, so the next person reading the row knows
  * what was asked rather than only that something was.
  */
+export async function setStageHold(
+  db: D1Database,
+  orderId: string,
+  stage: StageKey,
+  on: boolean,
+  note: string | null,
+  by: string,
+) {
+  const at = nowISO();
+  await db
+    .prepare(
+      `INSERT INTO order_stages (order_id, stage, hold_at, hold_by, hold_note, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(order_id, stage) DO UPDATE SET hold_at = excluded.hold_at,
+         hold_by = excluded.hold_by, hold_note = excluded.hold_note,
+         updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+    )
+    .bind(orderId, stage, on ? at : null, on ? by : null, on ? note : null, by, at)
+    .run();
+}
+
 export async function setStageApproval(
   db: D1Database,
   orderId: string,
@@ -1109,6 +1130,10 @@ export type StageRow = {
   changes_note?: string | null;
   changes_by?: string | null;
   changes_at?: string | null;
+  /** Set while the step is on hold; the note says why. */
+  hold_at?: string | null;
+  hold_by?: string | null;
+  hold_note?: string | null;
 };
 
 /** The Design TL's verdict on a drawing, and the points behind a change ask. */
@@ -1162,7 +1187,7 @@ export function readAssignees(r: {
 
 export async function listStageRows(db: D1Database): Promise<StageRow[]> {
   const { results } = await db
-    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name, approval_state, changes_note, changes_by, changes_at FROM order_stages')
+    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name, approval_state, changes_note, changes_by, changes_at, hold_at, hold_by, hold_note FROM order_stages')
     .all<StageRow>();
   // Same defence as listOrderRows: a legacy stage date is ignored, not fatal.
   return (results || []).map((r) => {
@@ -1190,7 +1215,7 @@ export async function listStagesForOrders(db: D1Database, ids: string[]): Promis
   const { results } = await db
     .prepare(
       `SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name,
-              approval_state, changes_note, changes_by, changes_at
+              approval_state, changes_note, changes_by, changes_at, hold_at, hold_by, hold_note
          FROM order_stages WHERE order_id IN (${inList(wanted)})`,
     )
     .bind(...wanted)
@@ -1257,7 +1282,10 @@ export async function listDispatchRows(db: D1Database): Promise<DispatchRow[]> {
 export type EnrichedOrder = OrderRow & {
   a: Actuals;
   asg: Record<string, StageAsg>;
+  apr: Record<string, StageApproval>;
   verif: Record<string, { name: string | null; at: string | null; sub?: string | null }>;
+  /** Steps the shop has put on hold, with the reason and who held it. */
+  hold: Record<string, { at: string; by: string | null; note: string | null }>;
   live: ReturnType<typeof liveStatus>;
 };
 
@@ -1272,6 +1300,7 @@ export function enrich(
   const actuals: Record<string, Actuals> = {};
   const asg: Record<string, Record<string, StageAsg>> = {};
   const approval: Record<string, Record<string, StageApproval>> = {};
+  const hold: Record<string, Record<string, { at: string; by: string | null; note: string | null }>> = {};
   const verif: Record<string, Record<string, { name: string | null; at: string | null; sub?: string | null }>> = {};
   for (const r of stageRows) {
     const onStage = readAssignees(r);
@@ -1287,6 +1316,12 @@ export function enrich(
         by: r.changes_by || null,
         at: r.changes_at || null,
       };
+    }
+    // A hold is read before the date check: the step is still open, and this is
+    // the reason it is not moving.
+    if (r.hold_at && !r.actual_date) {
+      hold[r.order_id] = hold[r.order_id] || {};
+      hold[r.order_id][r.stage] = { at: r.hold_at, by: r.hold_by || null, note: r.hold_note || null };
     }
     if (!r.actual_date) continue;
     if (!actuals[r.order_id]) actuals[r.order_id] = {};
@@ -1308,6 +1343,7 @@ export function enrich(
       a,
       asg: asg[o.id] || {},
       apr: approval[o.id] || {},
+      hold: hold[o.id] || {},
       verif: verif[o.id] || {},
       live: liveStatus(o as PlanOrder, a, dispatched[o.id] || 0, settings, heads, today),
     };
