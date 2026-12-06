@@ -99,6 +99,13 @@ CREATE TABLE IF NOT EXISTS order_stages (
   assigned_list TEXT,                            -- JSON array of {sub, name}: the whole team on the step
   done_sub     TEXT,
   done_name    TEXT,
+  approval_state TEXT,                           -- pending | changes | approved
+  changes_note TEXT,                             -- the TL's change points
+  changes_by TEXT,
+  changes_at TEXT,
+  started_at   TEXT,                             -- Design Board: when the designer pressed Start
+  started_by   TEXT,
+  revision_count INTEGER NOT NULL DEFAULT 0,     -- how many times the TL asked for changes (R-number)
   updated_by   TEXT,
   updated_at   TEXT,
   PRIMARY KEY (order_id, stage)
