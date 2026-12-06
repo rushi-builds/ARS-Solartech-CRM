@@ -1301,19 +1301,35 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
    what keep the columns straight - an `auto` track would let every row size
    itself and the column would come out ragged. */
 .stage-wrap { padding-bottom: 2px; }
+/* The one line above the table: either the order is on time, or the day the
+   step in front of the shop has been waiting is named. */
+.stage-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 11px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 650; white-space: nowrap;
+}
+.stage-badge svg { width: 13px; height: 13px; flex: none; }
+.stage-badge.ok { color: #207d4c; background: #e9f7ef; border: 1px solid #d3ecdd; }
+.stage-badge.late { color: #b04a2b; background: #fdf0eb; border: 1px solid #f7d9cf; }
 .stage-head, .stage-row {
   display: grid;
-  /* # · Stage/Task · Planned · Assigned · Done · Progress · Action. Every track
-     is fixed except the name, so the columns line up and the row heights are
-     the same all the way down. */
-  grid-template-columns: 30px minmax(0, 1fr) 96px 176px 104px 76px 124px;
-  column-gap: 12px;
+  /* # · Stage/Task · Status · Planned · Assigned · Done · Progress · Action.
+     Every track is fixed except the name, so the columns line up and the row
+     heights are the same all the way down. */
+  grid-template-columns: 28px minmax(0, 1fr) 128px 100px 168px 104px 78px 116px;
+  column-gap: 10px;
   align-items: center;
 }
-.stage-head { padding: 0 12px 7px 12px; }
+/* The column header is a band, not eight floating words: a tinted strip that
+   reads as the top of the table. */
+.stage-head {
+  margin: 0 0 8px; padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--ok-soft, #eef7f1);
+}
 .stage-head span {
-  font-size: 10px; font-weight: 700; letter-spacing: .05em;
-  text-transform: uppercase; color: var(--text-3);
+  font-size: 9.5px; font-weight: 700; letter-spacing: .08em;
+  text-transform: uppercase; color: #4a7c60;
 }
 .stage-head span:last-child { text-align: right; }
 .stage-head span:nth-child(2) { padding-left: 2px; }
@@ -1452,15 +1468,16 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   position: relative;
   /* One height for every row, whatever is inside it: a table whose steps change
      height as you read it is not a table. */
-  min-height: 62px;
-  padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px;
+  min-height: 60px;
+  padding: 7px 12px; border: 1px solid #e8ece9; border-radius: 11px;
   background: var(--surface); transition: border-color .16s, background .16s;
 }
 .stage-row:hover { border-color: var(--line-2); }
-.stage-row.done { background: var(--surface-2); }
+.stage-row.done { background: var(--panel-2); }
 .stage-row.current {
-  border-color: var(--info-line);
-  background: var(--surface-2);
+  border-color: #f6d9a8;
+  background: linear-gradient(90deg, #fffaf1, #fffdf9 55%, var(--surface));
+  box-shadow: 0 1px 0 #fdf3e2;
 }
 
 /* STAGE - the number, then what the step is called and what it stands for. */
@@ -1473,31 +1490,31 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .stage-row:first-child .stage-rail::before { top: 50%; }
 .stage-row:last-child .stage-rail::before { bottom: 50%; }
-.stage-row.done .stage-rail::before { background: var(--ok-line, #bfe3cf); }
+.stage-row.done .stage-rail::before { background: #8ed09f; }
 .stage-dot {
   position: relative; z-index: 1;
-  width: 27px; height: 27px; border-radius: 99px; display: grid; place-items: center; flex: none;
-  font-size: 11.5px; font-weight: 650; color: var(--text-2);
-  background: var(--surface); border: 1.5px solid var(--line-2);
+  width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none;
+  font-size: 11px; font-weight: 600; color: #79827c;
+  background: var(--surface); border: 1.5px solid #dfe5e1;
   font-variant-numeric: tabular-nums;
 }
-.stage-dot svg { width: 14px; height: 14px; }
-.stage-dot.ok { background: var(--ok-soft, #eaf7f0); border-color: var(--ok-line, #bfe3cf); color: var(--ok-ink, #1f7a4d); }
+.stage-dot svg { width: 15px; height: 15px; }
+.stage-dot.ok { background: #2f9e5f; border-color: #2f9e5f; color: #fff; }
 .stage-dot.now {
-  background: var(--info); border-color: var(--info); color: var(--info-ink);
-  box-shadow: 0 0 0 3px var(--info-soft);
+  background: var(--surface); border-color: #f0a93a; color: #b9761a;
+  box-shadow: 0 0 0 3px #fdf3e2;
 }
 .stage-cell { display: grid; gap: 1px; min-width: 0; }
 .stage-text { display: grid; gap: 1px; min-width: 0; }
 .stage-name {
-  font-size: 13.5px; font-weight: 650; letter-spacing: -0.01em; color: var(--text);
+  font-size: 13px; font-weight: 650; letter-spacing: -0.01em; color: var(--text);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .stage-row.done .stage-name { color: var(--text-2); font-weight: 600; }
 /* The sub-name says who does the work, on its own line, small and quiet. */
 .stage-sub {
   display: flex; align-items: center; gap: 6px; min-width: 0;
-  font-size: 11px; color: var(--text-3); line-height: 1.3;
+  font-size: 10.5px; color: var(--text-3); line-height: 1.3;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .stage-meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--text-3); line-height: 1.4; }
@@ -1510,23 +1527,28 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
    something sitting with somebody, and idle is grey. */
 .stage-state { min-width: 0; display: flex; align-items: center; }
 .stage-sub .stage-chip { flex: none; }
+/* The chip in its own column, sized to fit "Awaiting Approval" at 11px. */
+.stage-state .stage-chip { width: 100%; }
 .stage-chip {
-  display: inline-flex; align-items: center; max-width: 100%;
-  padding: 2px 8px; border-radius: 7px; border: 1px solid transparent;
-  font-size: 10px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase;
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
+  padding: 3px 8px; border-radius: 7px; border: 1px solid transparent;
+  font-size: 11px; font-weight: 600; letter-spacing: 0; text-transform: none;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  color: var(--text-2); background: var(--surface-2);
+  color: #5c6660; background: #f2f5f3;
 }
-.stage-chip.done { color: var(--ok-ink, #1f7a4d); background: var(--ok-soft, #eaf7f0); }
-.stage-chip.bad { color: var(--bad-ink, #9d2c1d); background: var(--bad-soft, #fdeeec); }
-.stage-chip.wait { color: var(--warn-ink, #8a5b0a); background: var(--warn-soft, #fdf5e3); }
-.stage-chip.on { color: var(--accent-text); background: var(--accent-soft); }
-.stage-chip.idle { color: var(--text-3); background: transparent; border-color: var(--line); }
+.stage-chip svg { width: 12px; height: 12px; flex: none; }
+.stage-chip.done { color: #207d4c; background: #e9f7ef; }
+.stage-chip.bad { color: #b04a2b; background: #fdf0eb; }
+.stage-chip.wait { color: #a8701a; background: #fdf4e4; }
+.stage-chip.on { color: #1f6f8b; background: #e9f4f8; }
+.stage-chip.idle { color: #6f7a74; background: #f3f5f4; }
 
 /* Names, one per line. A stage shared by three people is three names. */
 .who-stack { display: grid; gap: 1px; min-width: 0; }
 .stage-who .who-stack {
-  font-size: 11.5px; line-height: 1.5;
+  font-size: 11px; line-height: 1.5;
+  min-height: 26px; padding: 3px 8px;
+  border: 1px solid #e6ebe7; border-radius: 8px; background: var(--surface);
   max-height: 34px; overflow: hidden;
 }
 /* Two names, then "+1". The rest are still in the menu, ticked, and in the
@@ -1535,7 +1557,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-who .who-stack .who-line:nth-child(n+3),
 .pick-stack .who-line:nth-child(n+3) { display: none; }
 .who-more {
-  font-size: 10px; font-weight: 700; color: var(--text-3);
+  font-size: 9.5px; font-weight: 700; color: var(--text-3);
   letter-spacing: .02em; line-height: 1.4;
 }
 .pick-stack .who-more { padding-left: 2px; }
@@ -1549,7 +1571,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 /* The points the designer has to answer. One line, the whole note on hover. */
 .stage-note {
-  display: block; margin-top: 3px; font-size: 11px; color: var(--text-3);
+  display: block; margin-top: 2px; font-size: 10.5px; color: var(--text-3);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 42ch;
 }
 
@@ -1562,8 +1584,8 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 /* PLANNED / DONE DATE - the same box in both columns, so the pair reads as a
    before and after: quiet outline for the plan, green for what happened. */
 .date-chip {
-  display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px;
-  border-radius: 8px; border: 1px solid var(--line); background: var(--surface);
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px;
+  border-radius: 7px; border: 1px solid var(--line-2); background: var(--surface);
   font-size: 11.5px; font-weight: 600; color: var(--text);
   font-variant-numeric: tabular-nums; white-space: nowrap; max-width: 100%;
 }
@@ -1579,7 +1601,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-plan .cd.today,
 .stage-plan .cd.late {
   display: block; margin: 3px 0 0; padding: 0; border: 0; background: none;
-  border-radius: 0; font-size: 10px; font-weight: 700; letter-spacing: .03em;
+  border-radius: 0; font-size: 9.5px; font-weight: 700; letter-spacing: .05em;
   text-transform: uppercase; color: var(--text-3); white-space: nowrap;
 }
 .stage-plan .cd.today { color: var(--warn-ink, #8a5b0a); }
@@ -1587,7 +1609,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 /* Who signed it, under the day it was signed - one fact, one place. */
 .done-by {
   display: block; margin-top: 3px; max-width: 100%;
-  font-size: 10.5px; color: var(--text-3); line-height: 1.25;
+  font-size: 10px; color: var(--text-3); line-height: 1.25;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
@@ -1602,28 +1624,30 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 
 /* PROGRESS - how far this one step has got. Three honest points: nobody on it,
    somebody on it, signed off. No invented curve. */
-.stage-progress { display: grid; gap: 5px; min-width: 0; }
-.pg-txt { font-size: 11px; font-weight: 650; color: var(--text-2); font-variant-numeric: tabular-nums; }
-.pg-bar { display: block; height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
-.pg-fill { display: block; height: 100%; border-radius: 999px; background: var(--info); }
-.pg-fill.full { background: var(--ok, #2f8f5b); }
-.pg-fill.back { background: var(--bad, #c0392b); }
-.stage-row.done .pg-txt { color: var(--ok-ink, #1f7a4d); }
+.stage-progress { display: grid; gap: 4px; min-width: 0; }
+.pg-txt { font-size: 11px; font-weight: 700; color: #3f4a44; font-variant-numeric: tabular-nums; }
+.pg-bar { display: block; height: 6px; border-radius: 999px; background: #ecefed; overflow: hidden; }
+.pg-fill { display: block; height: 100%; border-radius: 999px; background: #e8a33d; transition: width .2s; }
+.pg-fill.full { background: #2f9e5f; }
+.pg-fill.back { background: #d1704f; }
+.stage-row.done .pg-txt { color: #207d4c; }
 
 /* ── the action, one control with a menu behind its caret */
 .act-menu { position: relative; display: flex; justify-content: flex-end; }
 .act-btn {
   display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
-  padding: 4px 8px; border-radius: 7px; border: 1px solid var(--line-2);
-  background: var(--surface); color: var(--text);
+  padding: 5px 9px; border-radius: 8px; border: 1px solid #cfe6d8;
+  background: #f2faf5; color: #1f7a4d;
   font-size: 11.5px; font-weight: 600; cursor: pointer;
   transition: background .15s, border-color .15s, color .15s;
 }
 .act-btn svg { width: 13px; height: 13px; flex: none; }
 .act-btn:hover { background: var(--surface-2); border-color: var(--text-3); }
-.act-btn.ok { border-color: var(--ok-line); color: var(--ok-ink); }
-.act-btn.ok svg { color: var(--ok-ink); }
-.act-btn.ok:hover { background: var(--ok-soft); }
+.act-btn.ok { border-color: #cfe6d8; color: #1f7a4d; background: #f2faf5; }
+.act-btn.ok svg { color: #2f9e5f; }
+.act-btn.ok:hover { background: #e8f6ee; }
+.act-btn:hover { background: #eef6f1; }
+.act-btn svg:last-child { color: #7d8a82; }
 .act-btn.take { border-style: dashed; color: var(--text-2); }
 .act-btn.warn { border-color: var(--warn-line, #efd9a8); color: var(--warn-ink, #8a5b0a); }
 .act-menu.open .act-btn { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
@@ -1647,13 +1671,22 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 
 .pick { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
 .pick-btn {
-  display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
-  padding: 3px 6px; border-radius: 7px; border: 1px solid transparent;
-  background: none; color: var(--text-2);
-  font-size: 11.5px; font-weight: 500; text-align: left; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 6px 8px; border-radius: 9px; border: 1px solid var(--line-2);
+  background: var(--surface); color: var(--text-2);
+  font-size: 12px; font-weight: 500; text-align: left; cursor: pointer;
   transition: border-color .15s, background .15s, color .15s;
 }
-.pick-btn:hover { border-color: var(--line-2); background: var(--surface-2); }
+.pick-btn:hover { border-color: var(--text-3); background: var(--surface-2); }
+/* Inside a stage row the picker is a small pill - a face, a name, a caret -
+   and everywhere else it keeps the field look the Access control and Team
+   screens read it as. */
+.stage-who .pick-btn {
+  padding: 4px 8px; border-radius: 8px; border-color: #e6ebe7; background: var(--surface);
+  font-size: 11.5px;
+}
+.stage-who .pick-btn:hover { border-color: #cfd9d2; background: #fbfcfb; }
+.stage-who .pick-btn > svg:last-child { color: #8b968f; }
 .pick-btn.set { color: var(--text); font-weight: 600; }
 .pick-btn > svg { width: 12px; height: 12px; flex: none; color: var(--text-3); }
 .pick-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -5720,214 +5753,4 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 @media (max-width: 360px) {
   .gate-panel { padding-inline: 17px; }
   .gate-form .note { text-align: left; }
-}
-
-/* ── design board ─────────────────────────────────────────────────────
- * The Design & BOM step as a working view. It reuses the chip, avatar and
- * button classes the rest of the app uses, so it reads as the same system;
- * only the layout below is new. The colour tokens are the app's own:
- * accent (amber) for waiting, info (blue) for in hand, ok (green) for done,
- * bad (red) for late or sent back.
- */
-/* ── Design Desk ────────────────────────────────────────────────────────────
-   The designers' working view of the Design & BOM step, drawn the way the
-   shop drew it: a header with a "View as" switch, four coloured counters,
-   pill tabs with queue counts, job cards with a colour stripe down the left,
-   the stage pipeline, the time bar and the TL's note, and the TL's board of
-   one column per designer.
-
-   The colour story: amber for the two waiting states (Pool, Awaiting TL),
-   blue for the two working states (Accepted, In progress), green for done,
-   red for late or sent back. */
-
-/* ── Design Desk ────────────────────────────────────────────────────────────
-   The designers' working view of the Design & BOM step.
-
-   Clean and light: one fresh green does the heavy lifting (the header badge,
-   the primary buttons, the done states, the pipeline, the time bar, the
-   avatars and the workload meter), the status chips stay neutral with a
-   single status dot, and the colour is only carried where it means
-   something - amber for the waiting states, blue for the working states,
-   red for late and the sent-back note. */
-
-.dboard {
-  display: flex; flex-direction: column; gap: 16px;
-  /* The board's own clean green, kept lighter than the theme's for both
-     looks: white ink on it in the light look, dark ink in the dark one. */
-  --des-ok: #17a35b; --des-ok-ink: #ffffff;
-  --des-ok-soft: rgba(23, 163, 91, 0.1); --des-ok-line: rgba(23, 163, 91, 0.3);
-}
-html[data-theme="dark"] .dboard {
-  --des-ok: #33cf97; --des-ok-ink: #052416;
-  --des-ok-soft: rgba(51, 207, 151, 0.14); --des-ok-line: rgba(51, 207, 151, 0.32);
-}
-
-/* Header: what the board is, and who is looking at it */
-.dhero { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
-.dhero-l { display: flex; gap: 16px; align-items: center; }
-.dhi {
-  width: 54px; height: 54px; border-radius: 15px; flex: none;
-  background: var(--des-ok); color: var(--des-ok-ink);
-  display: grid; place-items: center;
-  box-shadow: 0 8px 18px rgba(23, 163, 91, 0.28);
-}
-.dhi svg { width: 27px; height: 27px; }
-.dh1 { font-size: 27px; letter-spacing: -.035em; margin: 0; line-height: 1.1; color: var(--text); }
-.dsub { color: var(--text-2); margin: 4px 0 0; max-width: 60ch; font-size: 13.5px; }
-
-/* The "View as" switch */
-.dseg {
-  display: flex; gap: 2px; padding: 4px;
-  border: 1px solid var(--line); border-radius: 14px;
-  background: var(--surface); box-shadow: var(--shadow-sm);
-}
-.dseg button {
-  display: flex; gap: 8px; align-items: center;
-  border: 0; background: none; padding: 7px 13px; border-radius: 10px;
-  cursor: pointer; color: var(--text-2); font-weight: 700; font-size: 13px;
-}
-.dseg button[aria-pressed="true"] { background: var(--des-ok); color: var(--des-ok-ink); }
-
-/* The four counters: soft tinted tiles, calm numbers */
-.dstats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-.dstats .stat {
-  display: flex; gap: 13px; align-items: center;
-  background: var(--surface); border: 1px solid var(--line);
-  border-radius: 15px; padding: 14px 16px; box-shadow: var(--shadow-sm);
-}
-.dstats .stat .si { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; flex: none; }
-.dstats .stat .si svg { width: 20px; height: 20px; }
-.dstats .stat b { display: block; font-size: 25px; letter-spacing: -.03em; line-height: 1.1; color: var(--text); }
-.dstats .stat small { color: var(--text-3); font-weight: 600; font-size: 12.5px; }
-
-/* Pill tabs with a count on the tabs that carry a queue */
-.dtabs { display: inline-flex; max-width: 100%; gap: 2px; padding: 4px; background: var(--surface-2); border-radius: 13px; overflow-x: auto; }
-.dtabs button {
-  border: 0; background: none; padding: 8px 15px; border-radius: 10px;
-  cursor: pointer; color: var(--text-2); font-weight: 700; font-size: 13.5px; white-space: nowrap;
-}
-.dtabs button[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18); }
-.dtabs button i { font-style: normal; background: var(--des-ok-soft); color: var(--des-ok); border-radius: 99px; padding: 0 7px; margin-left: 7px; font-size: 12px; font-weight: 700; }
-
-/* Job cards: a thin status stripe down the left edge */
-.djob {
-  position: relative;
-  display: grid; grid-template-columns: 46px 1fr auto;
-  gap: 14px; align-items: center;
-  background: var(--surface); border: 1px solid var(--line);
-  border-radius: 15px; padding: 14px 16px 14px 20px;
-  box-shadow: var(--shadow-sm); overflow: hidden;
-}
-.djob::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--line); }
-.djob.s-pool::before, .djob.s-review::before { background: var(--accent); }
-.djob.s-accepted::before, .djob.s-active::before { background: var(--info); }
-.djob.s-changes::before { background: var(--warn); }
-.djob.s-done::before { background: var(--des-ok); }
-.djob.l::before { background: var(--bad); }
-
-.dtile {
-  width: 44px; height: 44px; border-radius: 12px; flex: none;
-  background: var(--surface-2); color: var(--text-2);
-  display: grid; place-items: center; font-weight: 800; font-size: 14.5px;
-}
-.djob h3 { margin: 0; font-size: 15.5px; letter-spacing: -.01em; color: var(--text); }
-.djob h3 small { color: var(--text-3); font-weight: 600; font-size: 12px; margin-right: 8px; }
-.djob p { margin: 1px 0 8px; color: var(--text-2); font-size: 13px; }
-
-.dmeta { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; color: var(--text-2); font-size: 13px; font-weight: 500; }
-.dmeta .dmuted { color: var(--text-3); }
-.dmeta .late { color: var(--bad-ink); font-weight: 700; }
-
-/* The designer avatars, stacked */
-.dstk { display: inline-flex; }
-.dstk .dav { margin-left: -7px; border: 2px solid var(--surface); }
-.dstk .dav:first-child { margin-left: 0; }
-.dav {
-  width: 26px; height: 26px; border-radius: 99px; flex: none;
-  background: var(--des-ok-soft); color: var(--des-ok);
-  display: inline-grid; place-items: center; font-size: 10.5px; font-weight: 800;
-}
-.dav.sm { width: 24px; height: 24px; font-size: 10px; }
-.dav.lg { width: 38px; height: 38px; border-radius: 99px; font-size: 13px; }
-
-/* The stage pipeline: Design & BOM, TL approval, Material */
-.dstp { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
-.dstp span { font-size: 12.5px; font-weight: 700; padding: 3px 10px; border-radius: 8px; background: var(--surface-2); color: var(--text-3); }
-.dstp span.d { background: var(--des-ok-soft); color: var(--des-ok); }
-.dstp span.c { background: var(--des-ok); color: var(--des-ok-ink); }
-
-/* The time bar: time used of the allowed time, in the board's green */
-.dpbar { height: 6px; border-radius: 4px; background: var(--surface-2); margin-top: 10px; max-width: 340px; overflow: hidden; }
-.dpbar i { display: block; height: 100%; border-radius: 4px; background: var(--des-ok); }
-.dpbar i.l { background: var(--bad); }
-
-/* The TL's note, carried back to the designer */
-.dnote { background: var(--bad-soft); color: var(--bad-ink); border-radius: 10px; padding: 8px 11px; margin-top: 9px; font-size: 13px; max-width: 62ch; }
-.dnote b { font-weight: 700; }
-
-/* The actions on the right of a card */
-.dact { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
-.dboard .btn { padding: 8px 14px; font-size: 13px; border-radius: 11px; font-weight: 700; }
-.dboard .btn svg { width: 14px; height: 14px; }
-.dboard .btn.primary { background: var(--des-ok); color: var(--des-ok-ink); border-color: transparent; box-shadow: 0 4px 12px rgba(23, 163, 91, 0.28); }
-.dboard .btn.primary:hover { filter: brightness(1.06); }
-.dboard .btn.danger { color: var(--bad-ink); border-color: var(--bad-line); background: var(--bad-soft); }
-.dassign {
-  font: inherit; font-size: 13px; font-weight: 600;
-  padding: 8px 11px; border-radius: 11px; cursor: pointer;
-  background: var(--surface-2); color: var(--text); border: 1px solid var(--line);
-}
-
-/* Status chips: neutral face, one status dot */
-.djob .chip, .dtw .chip {
-  display: inline-flex; gap: 6px; align-items: center;
-  border-radius: 99px; padding: 3px 10px;
-  font-size: 12.5px; font-weight: 700; background: var(--surface-2); color: var(--text-2);
-}
-.djob .chip::before, .dtw .chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
-.c-pool, .c-review { color: var(--accent-ink); }
-.c-pool::before, .c-review::before { background: var(--accent); }
-.c-accepted, .c-active { color: var(--info-ink); }
-.c-accepted::before, .c-active::before { background: var(--info); }
-.c-changes { color: var(--warn-ink); }
-.c-changes::before { background: var(--warn); }
-.c-done { color: var(--des-ok); }
-.c-done::before { background: var(--des-ok); }
-
-/* The TL's board: one column per designer */
-.dcols { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; align-items: start; }
-.dcol { background: var(--surface-2); border-radius: 17px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
-.dch { display: flex; gap: 11px; align-items: center; padding: 4px 4px 12px; }
-.dch b { display: block; font-size: 15px; color: var(--text); }
-.dch small { color: var(--text-3); font-size: 12px; }
-.dcap { display: flex; gap: 4px; margin-left: auto; }
-.dcap i { width: 16px; height: 6px; border-radius: 3px; background: var(--line); }
-.dcap i.f { background: var(--des-ok); }
-.dcap.hi i.f { background: var(--accent); }
-.dcol .djob { grid-template-columns: 1fr; padding: 13px 14px 13px 18px; }
-.dcol .dtile { display: none; }
-
-/* An empty state: a dashed box with an icon */
-.dempty { display: grid; justify-items: center; gap: 8px; color: var(--text-3); padding: 34px 20px; text-align: center; border: 1.5px dashed var(--line); border-radius: 15px; background: var(--surface); }
-.dempty.col { padding: 18px 12px; }
-.dempty .eic { width: 46px; height: 46px; border-radius: 99px; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); }
-.dempty .eic svg { width: 22px; height: 22px; }
-
-/* The full list, as a table */
-.dtw { background: var(--surface); border: 1px solid var(--line); border-radius: 15px; box-shadow: var(--shadow-sm); overflow-x: auto; }
-.dtw table { width: 100%; border-collapse: collapse; }
-.dtw th, .dtw td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; font-size: 13px; }
-.dtw th { color: var(--text-3); font-weight: 600; font-size: 12.5px; background: var(--surface-2); }
-.dtw tr:last-child td { border-bottom: 0; }
-.dtw tbody tr:hover td { background: var(--surface-2); }
-.dtw td.late-td { color: var(--bad-ink); font-weight: 700; }
-
-.dfoot { margin-top: 24px; color: var(--text-3); font-size: 12.5px; }
-
-@media (max-width: 720px) {
-  .dstats { grid-template-columns: repeat(2, 1fr); }
-  .dh1 { font-size: 24px; }
-  .djob { grid-template-columns: 1fr; }
-  .dtile { display: none; }
-  .dact { justify-content: flex-start; }
 }

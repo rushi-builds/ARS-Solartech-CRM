@@ -134,19 +134,6 @@ export const ALTERS: string[] = [
   `ALTER TABLE order_stages ADD COLUMN changes_note TEXT`,
   `ALTER TABLE order_stages ADD COLUMN changes_by TEXT`,
   `ALTER TABLE order_stages ADD COLUMN changes_at TEXT`,
-  // The Design Board: when a designer pressed Start on the Design & BOM step.
-  // `actual_date` is when the work *finished*; this is when it *began*, and it
-  // is what makes "in progress for N days" a fact rather than a guess. Null on
-  // every order that predates the Design Board, and the status read treats null
-  // exactly like "not started" - so existing rows are unaffected.
-  `ALTER TABLE order_stages ADD COLUMN started_at TEXT`,
-  `ALTER TABLE order_stages ADD COLUMN started_by TEXT`,
-  // How many times the Design TL has asked for changes on this drawing. Each
-  // "need changes" increments it; it is never reset, so the final R-number the
-  // desk shows is the count of revisions the drawing went through. Stored as a
-  // counter rather than a history table because the desk shows the number, and
-  // the latest change note already lives in `changes_note`.
-  `ALTER TABLE order_stages ADD COLUMN revision_count INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE orders ADD COLUMN approval TEXT NOT NULL DEFAULT 'pending'`,
   `ALTER TABLE orders ADD COLUMN approved_by TEXT`,
   `ALTER TABLE orders ADD COLUMN approved_at TEXT`,
@@ -621,15 +608,7 @@ const REVISION_TABLES = [
 // designer has to answer. Four columns on order_stages hold that - the state,
 // the note, who asked and when - so the ask survives the fix and the order's
 // history keeps what was actually said.
-//
-// 27: the Design Board. Two columns on `order_stages` record when a designer
-// began the Design & BOM step (`started_at`, `started_by`) - distinct from the
-// completion date, so "in progress for N days" is real - and one counter
-// (`revision_count`) records how many times the TL has asked for changes, so
-// the desk can show Drawing R1, R2, ... without a separate history table. All
-// three are nullable/defaulted, so every existing order reads as "not started,
-// zero revisions" and nothing about the pipeline changes.
-export const SCHEMA_VERSION = 27;
+export const SCHEMA_VERSION = 26;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

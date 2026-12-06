@@ -202,8 +202,6 @@ import {
   listStageRequests,
   readAssignees,
   setStageApproval,
-  startDesignStage,
-  bumpDesignRevision,
   type Action,
   type StageAssignee,
   type StageRequestKind,
@@ -1913,19 +1911,6 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
         await notifyUser(c, target, 'Design approved',
           `${id} - ${order?.customer || 'customer'} · your drawing was approved, it goes to Purchase.`, id).catch(() => {});
       }
-      // The Sales owner who handed the order over hears it moved on too. The
-      // designer is told because it is their work; Sales is told because the
-      // order is no longer theirs to chase - it has left Design and is on its
-      // way to Purchase. Skipped silently if the owner is the approver or has
-      // muted mail, and never blocks the approval itself.
-      const salesOwner = str(order?.sales_owner, 60);
-      if (salesOwner && salesOwner !== u.sub) {
-        const soTarget = people.find((x) => x.sub === salesOwner);
-        if (soTarget && soTarget.active && !mailSilent(settings, soTarget)) {
-          await notifyUser(c, soTarget, 'Design approved',
-            `${id} - ${order?.customer || 'customer'} · the design is approved, the order moves to Material procurement.`, id).catch(() => {});
-        }
-      }
     } else await setStageApproval(c.env.DB, id, 'apr', null, null, u.sub);
   }
   if (stage === 'des') {
@@ -2009,50 +1994,6 @@ app.post('/api/orders/:id/stages/:stage/claim', async (c) => {
 });
 
 /**
- * Designer presses Start on the Design & BOM step.
- *
- * This is the Design Board's one new write. `actual_date` is when the work
- * *finishes*; this records when it *began*, which is what makes the desk's
- * "working for N days" a real number rather than a guess, and what lets the TL
- * see a job is in progress before it is done.
- *
- * The gate is the same as closing the step: the person has to be on the step
- * (or be owner/admin/manager). Starting is accepting the work in front of you,
- * so it is not something a stranger may do. It is idempotent - a second Start
- * does not move the start time or write a second audit line - and it does not
- * close anything: Submit is still the designer marking the step done.
- */
-app.post('/api/orders/:id/stages/des/start', async (c) => {
-  const denied = guard(c, 'des');
-  if (denied) return denied;
-  const id = c.req.param('id');
-  const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
-  if (!order) return c.json({ error: 'not_found' }, 404);
-
-  const u: User = c.get('user');
-  const row = await c.env.DB
-    .prepare('SELECT assigned_sub, assigned_list, started_at FROM order_stages WHERE order_id = ? AND stage = ?')
-    .bind(id, 'des')
-    .first<any>();
-  // Already started: the first start is the fact. Say so rather than re-stamp.
-  if (row?.started_at) return c.json({ ok: true, started_at: row.started_at, already: true, ...await receipt(c) });
-
-  // Same rule as closing the step: the team on the step owns it. The list is
-  // the team, not a queue, so any member may start it.
-  const onStage = readAssignees(row);
-  const full = u.role === 'owner' || u.role === 'admin' || u.role === 'manager';
-  if (onStage.length && !onStage.some((p) => p.sub === u.sub) && !full) {
-    const who = onStage.map((p) => p.name || p.sub).join(', ');
-    return c.json({ error: 'not_assigned', message: `${who} ${onStage.length > 1 ? 'are' : 'is'} handling this stage` }, 403);
-  }
-
-  const startedAt = await startDesignStage(c.env.DB, id, 'des', u.sub, u.name || u.email || null);
-  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'design_start',
-    `Design & BOM started - ${startedAt}`);
-  return c.json({ ok: true, started_at: startedAt, ...await receipt(c) });
-});
-
-/**
  * Design approval says no, in words.
  *
  * "Need changes" is not a tick that clears a date: the designer has to know
@@ -2081,9 +2022,6 @@ app.post('/api/orders/:id/stages/apr/changes', async (c) => {
   const designers = readAssignees(desRow);
   await setStage(c.env.DB, id, 'des', null, null, u.sub, null);
   await setStageApproval(c.env.DB, id, 'apr', 'changes', note.trim(), u.sub);
-  // One more revision on this drawing. The counter is never reset, so the
-  // Design Board's "Drawing R#" is the total revisions it has gone through.
-  await bumpDesignRevision(c.env.DB, id, 'apr');
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'changes_requested',
     `Design changes requested: ${note.trim().slice(0, 160)}`);
   const settings = await getSettings(c.env.DB);

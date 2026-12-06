@@ -841,8 +841,6 @@ const ICONS = {
   phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.4"/><path d="M11 18.5h2"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
   filter: '<path d="M3 5h18"/><path d="M6.5 12h11"/><path d="M10 19h4"/>',
-  inbox: '<path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/>',
-  alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>',
   download: '<path d="M12 3v12"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M4 20h16"/>',
   upload: '<path d="M12 16V4"/><path d="M7.5 9.5L12 5l4.5 4.5"/><path d="M4 20h16"/>',
   docUp: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 17v-4.5"/><path d="M9.8 14.7L12 12.5l2.2 2.2"/>',
@@ -863,6 +861,7 @@ const ICONS = {
   reopen: '<path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/>',
   withdraw: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12h7"/>',
   play: '<path d="M9 6.5l8 5.5-8 5.5z"/>',
+  warn: '<path d="M12 4.5l8.5 15H3.5z"/><path d="M12 10v4"/><path d="M12 17h.01"/>',
   calendar: '<rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/>',
   user: '<circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/>',
   // The chevron on every picker, so a closed control reads as a list.
@@ -905,13 +904,6 @@ const S = {
   d: null, view: 'dashboard', q: '', status: 'all', rag: 'all', stage: 'all', open: null,
   // An order a link asked for, opened once the snapshot that holds it arrives.
   openIntent: null,
-  /**
-   * Which Design Desk persona the board is being viewed as: 'sales',
-   * 'designer' or 'tl'. The account's own role is the default; the "View as"
-   * switch in the board's header only repaints the same snapshot, and every
-   * write is still gated server-side on the real account.
-   */
-  designRole: '',
   /**
    * Which settings drawers are open.
    *
@@ -988,7 +980,6 @@ const FULL_ROLES = ['owner', 'admin', 'manager'];
 const VIEWS = {
   dashboard: { title: 'Dashboard', sub: 'Sales · Orders · Management', icon: 'grid' },
   orders: { title: 'Orders', sub: 'Every order with its stage, forecast and buffer', icon: 'box' },
-  design: { title: 'Design Board', sub: 'The Design & BOM step, from the pool to the TL verdict', icon: 'pencil' },
   dispatch: { title: 'Dispatch log', sub: 'Batches, vehicles, invoices and e-way bills', icon: 'truck' },
   capacity: { title: 'Capacity plan', sub: 'Working-day load against plant capacity', icon: 'chart' },
   users: { title: 'Users & roles', sub: 'Who can see what, and who can change it', icon: 'users' },
@@ -2092,7 +2083,6 @@ function render() {
   const html = ({
     dashboard: viewDashboard,
     orders: viewOrders,
-    design: viewDesignBoard,
     dispatch: viewDispatch,
     capacity: viewCapacity,
     users: viewUsers,
@@ -2408,7 +2398,7 @@ function renderNav() {
   // exactly the list the admin handed this account - nothing is drawn that the
   // screen behind it would refuse to open.
   const items = [
-    { id: 'dashboard' }, { id: 'orders' }, { id: 'design' }, { id: 'dispatch' }, { id: 'reports' }, { id: 'customers' },
+    { id: 'dashboard' }, { id: 'orders' }, { id: 'dispatch' }, { id: 'reports' }, { id: 'customers' },
     { id: 'capacity' }, { id: 'analytics' },
     { sep: 'Administration' },
     { id: 'users' },
@@ -4194,10 +4184,10 @@ function openDrawer(id, silent) {
     <div class="card tight" style="margin-bottom:14px;padding-bottom:6px">
       <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('check')}</span>
-          <div><p class="h-eyebrow">Progress</p><h3>Stages</h3></div></div>
+          <div><p class="h-eyebrow">Project Progress</p><h3>Stages</h3></div></div>
         ${o.live.daysOverdue > 0
-          ? `<span class="badge amber">${o.live.daysOverdue} day(s) overdue at ${esc(o.live.stage)}</span>`
-          : `<span class="badge green">On schedule</span>`}
+          ? `<span class="stage-badge late">${icon('clock')}${o.live.daysOverdue} day(s) overdue at ${esc(o.live.stage)}</span>`
+          : `<span class="stage-badge ok">${icon('check')}On schedule</span>`}
       </div>
       <div class="stage-wrap">
         ${stageHeadHtml()}
@@ -4448,8 +4438,8 @@ function paintNoteCount(orderId) {
  */
 function stageHeadHtml() {
   return `<div class="stage-head">
-    <span>#</span><span>Stage / Task</span><span>Planned date</span>
-    <span>Assigned to</span><span>Done date</span><span>Progress</span><span>Action</span>
+    <span>#</span><span>Stage / Task</span><span>Status</span><span>Planned Date</span>
+    <span>Assigned To</span><span>Done Date</span><span>Progress</span><span>Action</span>
   </div>`;
 }
 
@@ -4669,7 +4659,10 @@ function stageRowHtml(o, m, plan) {
   const gated = m.key === 'pf' && !actual && !psDone;
   const verdict = m.key === 'apr' ? (o.apr && o.apr.apr) || null : null;
   const state = stageChip(o, m, actual, onStage, { earlierOpen, isCurrent });
-  const stateChip = `<span class="stage-chip ${esc(state.tone)}" title="${esc(state.title || '')}">${esc(state.label)}</span>`;
+  // An icon beside the word, because a status is read before it is read: a tick,
+  // a clock, or a warning triangle.
+  const stateIcon = state.tone === 'done' ? 'check' : state.tone === 'bad' ? 'warn' : state.tone === 'idle' ? 'clock' : 'clock';
+  const stateChip = `<span class="stage-chip ${esc(state.tone)}" title="${esc(state.title || '')}">${icon(stateIcon)}<span>${esc(state.label)}</span></span>`;
   const changesNote = verdict && verdict.state === 'changes' && verdict.note
     ? `<span class="stage-note" title="${esc(verdict.note)}">"${esc(verdict.note)}"</span>`
     : '';
@@ -4687,13 +4680,13 @@ function stageRowHtml(o, m, plan) {
   // the thing this row is asking for, and the rest of the steps behind a caret.
   const act = [];
   if (gated) {
-    act.push({ label: 'Start first', act: 'stage-start-first', icon: 'play', tone: 'ok', extra: `data-ps="${esc(o.id)}"` });
+    act.push({ label: 'Start First', act: 'stage-start-first', icon: 'play', tone: 'ok', extra: `data-ps="${esc(o.id)}"` });
   } else if (m.key === 'apr' && !actual && allowed) {
     act.push({ label: 'Approve', act: 'stage-set', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}" data-stage="apr"` });
-    act.push({ label: 'Need changes', act: 'stage-changes', icon: 'reopen', tone: 'warn', extra: `data-id="${esc(o.id)}"` });
+    act.push({ label: 'Need Changes', act: 'stage-changes', icon: 'reopen', tone: 'warn', extra: `data-id="${esc(o.id)}"` });
   } else if (!actual && isCurrent) {
     if (allowed && (onStage.length ? (mine || full) : full)) {
-      act.push({ label: 'Mark done', act: 'stage-set', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
+      act.push({ label: 'Mark Done', act: 'stage-set', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
     } else if (allowed && !onStage.length) {
       act.push({ label: 'Accept', act: 'stage-claim', icon: 'user', tone: 'take', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
     }
@@ -4723,9 +4716,10 @@ function stageRowHtml(o, m, plan) {
     <div class="stage-rail" data-lbl="#"><span class="stage-dot ${actual ? 'ok' : isCurrent ? 'now' : ''}">${actual ? icon('check') : esc(String(seq))}</span></div>
     <div class="stage-cell">
       <span class="stage-name">${esc(m.label)}</span>
-      <span class="stage-sub">(${esc(m.actual)}) ${stateChip}</span>
+      <span class="stage-sub">(${esc(m.actual)})</span>
       ${changesNote}
     </div>
+    <div class="stage-state" data-lbl="Status">${stateChip}</div>
     <div class="stage-plan" data-lbl="Planned">${planCell}</div>
     <div class="stage-who" data-lbl="Assigned to">${asgCell}</div>
     <div class="stage-done-cell" data-lbl="Done">${doneCell}</div>
@@ -4751,18 +4745,18 @@ function stageChip(o, m, actual, onStage, view) {
   // points to answer are the reason. That tone outranks everything else.
   if (state === 'changes') {
     return m.key === 'des'
-      ? { label: 'Changes needed', tone: 'bad', title: verdict.note || '' }
-      : { label: 'Changes requested', tone: 'bad', title: verdict.note || '' };
+      ? { label: 'Changes Needed', tone: 'bad', title: verdict.note || '' }
+      : { label: 'Changes Requested', tone: 'bad', title: verdict.note || '' };
   }
   if (actual) {
     const words = { sal: 'Done', des: 'Done', apr: 'Approved', mat: 'Done', ps: 'Started', pf: 'Done', qc: 'Cleared', dsp: 'Dispatched' };
     return { label: words[m.key] || 'Done', tone: 'done' };
   }
-  if (m.key === 'apr' && state === 'pending') return { label: 'Awaiting approval', tone: 'wait' };
+  if (m.key === 'apr' && state === 'pending') return { label: 'Awaiting Approval', tone: 'wait' };
   // Reading the pipeline in order: a step above this one still open means this
   // one has not started, whatever names happen to be sitting on it.
-  if (view && view.earlierOpen) return { label: 'Not started', tone: 'idle' };
-  if ((onStage || []).length) return { label: m.key === 'ps' ? 'In production' : 'In progress', tone: 'on' };
+  if (view && view.earlierOpen) return { label: 'Not Started', tone: 'idle' };
+  if ((onStage || []).length) return { label: m.key === 'ps' ? 'In Production' : 'In Progress', tone: 'on' };
   return { label: 'Waiting', tone: 'wait' };
 }
 
@@ -4907,300 +4901,6 @@ function closeDrawer() {
   // same order again found "nothing to paint" and left an empty drawer: the row
   // was clickable and every click did nothing until the page was reloaded.
   host.__html = null;
-}
-
-/* ── design board ────────────────────────────────────────────
- * The Design & BOM step, working view for the designers and the Design TL.
- *
- * This is not a second job list: it reads the same `orders` and `order_stages`
- * the Stages screen reads, which is why it syncs with no new machinery - the
- * existing 20-second revision check carries every change, and the WebSocket
- * pushes them. Nothing about the planner, capacity or dispatch changes.
- *
- * Status is derived from what the pipeline already stores:
- *   pool       - design open, nobody assigned (waiting to be picked up)
- *   accepted   - someone is on it, not started yet
- *   active     - designer pressed Start (in progress for N days)
- *   review     - design done, waiting for the TL's verdict
- *   changes    - TL asked for changes, the note is shown to the designer
- *   done       - TL approved; the order moves to Material procurement
- *
- * The two facts the pipeline did not carry before this screen - when design
- * started (`dboard.started_at`) and how many revisions (`dboard.revision`) -
- * ride the snapshot and the delta like every other order field, because they
- * live on `order_stages` and the Worker puts them on the order in `enrich`.
- */
-
-const DESIGN_CAP = 3; // open orders a designer is shown as full (a soft meter, never a block)
-
-/** Pure: the design status of one order, from the stage data on it. */
-function designStatus(o) {
-  const team = (o && o.asg && o.asg.des && o.asg.des.all) || [];
-  const apr = (o && o.apr && o.apr.apr) || {};
-  const a = (o && o.a) || {};
-  const dboard = (o && o.dboard) || { started_at: null, revision: 0 };
-  const desDone = !!a.des;
-  const aprState = apr.state || null;
-  if (desDone && aprState === 'approved') return 'done';
-  if (desDone && aprState === 'changes') return 'changes';
-  if (desDone) return 'review';
-  if (dboard.started_at) return 'active';
-  if (team.length) return 'accepted';
-  return 'pool';
-}
-
-const DESIGN_LABEL = {
-  pool: 'Unassigned', accepted: 'Accepted', active: 'In progress',
-  review: 'Awaiting TL', changes: 'Changes', done: 'Approved',
-};
-
-/** Who this order's design is on, as names. */
-function designTeam(o) {
-  const team = (o && o.asg && o.asg.des && o.asg.des.all) || [];
-  return team.map((p) => p.name || p.sub).filter(Boolean);
-}
-
-/** Is the current account one of the people on this order's design? */
-function designIsMine(o) {
-  const me = S.d && S.d.me;
-  const team = (o && o.asg && o.asg.des && o.asg.des.all) || [];
-  return !!me && team.some((p) => p.sub === me.sub);
-}
-
-function designJob(o) {
-  const st = designStatus(o);
-  const today = (S.d && S.d.today) || new Date().toISOString().slice(0, 10);
-  const plan = (o && o.live && o.live.plan) || null;
-  const desDue = plan ? plan.des : null;
-  const daysLeft = desDue ? daysBetween(today, desDue) : null; // b - a: negative = late
-  const started = (o && o.dboard && o.dboard.started_at) || null;
-  const working = started ? Math.max(0, daysBetween(started, today)) : 0;
-  const rev = (o && o.dboard && Number(o.dboard.revision)) || 0;
-  const confDays = o && o.conf_date ? Math.max(0, daysBetween(o.conf_date, today)) : 0;
-  // Time used of the allowed time: only once there is a start and a deadline.
-  let pct = 0;
-  if (started && desDue) {
-    const total = daysBetween(started, desDue);
-    if (total > 0) pct = Math.max(0, Math.min(100, Math.round((working / total) * 100)));
-  }
-  const late = st !== 'done' && daysLeft != null && daysLeft < 0;
-  return {
-    o, st, daysLeft, working, rev, confDays, pct, late, started_at: started,
-    team: designTeam(o), mine: designIsMine(o),
-    note: (o && o.apr && o.apr.apr && o.apr.apr.note) || null,
-  };
-}
-
-function viewDesignBoard() {
-  if (!S.d) return '<div class="empty">Loading…</div>';
-  const me = S.d.me || {};
-  const isTL = cap('apr');
-  const isDesigner = cap('des');
-
-  // The designers the TL can assign to and the Board draws columns for: the
-  // Design department's working designers, in the office's own order. The TL
-  // (a manager) does not get a column of their own - the Board is one column
-  // per person doing the drawing. Anyone actually on a design is added even if
-  // they were granted the floor from another department, so the columns reflect
-  // who is really carrying the work.
-  const designers = (S.d.users || []).filter((u) => {
-    if (!u || u.active === false) return false;
-    const role = String(u.role || '');
-    if (role === 'owner' || role === 'admin' || role === 'manager') return false;
-    return deptListOf(u).map(foldDeptUi).includes('Design');
-  });
-  const designerSubs = new Set(designers.map((u) => u.sub));
-  // Plus anyone actually on a design, in case a manager was granted the floor.
-  for (const o of S.d.orders || []) {
-    for (const p of designTeam(o)) {
-      const u = (S.d.users || []).find((x) => (x.name || x.email) === p);
-      if (u && u.sub) designerSubs.add(u.sub);
-    }
-  }
-  const designerList = (S.d.users || []).filter((u) => u && designerSubs.has(u.sub));
-
-  const jobs = (S.d.orders || []).map(designJob);
-  const byStatus = (s) => jobs.filter((j) => j.st === s);
-  const counts = {
-    pool: byStatus('pool').length,
-    inProgress: byStatus('accepted').length + byStatus('active').length,
-    review: byStatus('review').length,
-    late: jobs.filter((j) => j.late).length,
-  };
-
-  // Which persona the header's "View as" switch is showing. The account's own
-  // role is the default; switching only repaints the same snapshot, and every
-  // write below is still gated server-side on the real account.
-  const role = S.designRole || (isTL ? 'tl' : isDesigner ? 'designer' : 'sales');
-  const TABS = {
-    sales: [['all', 'All orders']],
-    designer: [['pool', 'Pool'], ['mine', 'My work'], ['all', 'All orders']],
-    tl: [['board', 'Board'], ['pool', 'Pool'], ['review', 'Approvals'], ['all', 'All orders']],
-  };
-  const tabs = TABS[role];
-  const valid = tabs.map((t) => t[0]);
-  if (!S.designTab || !valid.includes(S.designTab)) S.designTab = valid[0];
-  const tab = S.designTab;
-
-  // ── The header: what the board is, and who is looking at it ──────────────
-  const roleBtn = (r, label, ini) =>
-    `<button type="button" data-act="design-role" data-role="${r}" aria-pressed="${role === r}">` +
-    `<span class="dav sm">${ini}</span><span>${label}</span></button>`;
-  const roleSeg = `<div class="dseg" role="group" aria-label="View as">` +
-    roleBtn('sales', 'Sales (view)', 'SC') +
-    roleBtn('designer', 'Designer', 'DS') +
-    roleBtn('tl', 'Design TL', 'TL') + `</div>`;
-  const hero = `<div class="dhero">` +
-    `<div class="dhero-l"><div class="dhi">${icon('pencil')}</div>` +
-    `<div><h1 class="dh1">Design Desk</h1>` +
-    `<p class="dsub">Structural design tracking for ARS Solartech orders. Jobs come straight ` +
-    `from the Design &amp; BOM and Design approval stages, so nothing is entered twice.</p></div></div>` +
-    roleSeg + `</div>`;
-
-  // ── The four counters ─────────────────────────────────────────────────────
-  const stat = (label, n, iconName, bg, fg) =>
-    `<div class="stat"><div class="si" style="background:var(--${bg});color:var(--${fg})">${icon(iconName)}</div>` +
-    `<div><b>${n}</b><small>${esc(label)}</small></div></div>`;
-  const counters = `<div class="dstats">` +
-    stat('Pool', counts.pool, 'inbox', 'accent-soft', 'accent') +
-    stat('In progress', counts.inProgress, 'play', 'info-soft', 'info') +
-    stat('In review', counts.review, 'eye', 'ok-soft', 'ok') +
-    stat('Late', counts.late, 'alert', 'bad-soft', 'bad') +
-    `</div>`;
-
-  // ── The tab bar, with a count on the tabs that carry a queue ─────────────
-  const tabCount = (id) => id === 'pool' ? counts.pool
-    : id === 'review' ? counts.review
-      : id === 'mine' ? jobs.filter((j) => j.mine && j.st !== 'done').length : 0;
-  const tabBar = `<div class="dtabs" role="tablist">${tabs.map((t) =>
-    `<button type="button" role="tab" aria-selected="${t[0] === tab}" data-act="design-tab" data-tab="${t[0]}">` +
-    `${esc(t[1])}${tabCount(t[0]) ? `<i>${tabCount(t[0])}</i>` : ''}</button>`).join('')}</div>`;
-
-  // ── Small shared pieces of a job card ──────────────────────────────────────
-  const av = (name) => {
-    const ini = initials(name, '');
-    return `<span class="dav" title="${esc(name)}">${esc(ini)}</span>`;
-  };
-  const teamStack = (team) => team.length
-    ? `<span class="dstk">${team.map((n) => av(n)).join('')}</span>`
-    : '<span class="dmuted">-</span>';
-
-  // The stage pipeline: Design & BOM → TL approval → Material. Done steps are
-  // green, the current one is solid, the rest are waiting.
-  const pipeline = (j) => {
-    const step = j.st === 'done' ? 3 : j.st === 'review' || j.st === 'changes' ? 2 : 1;
-    const names = ['Design & BOM', 'TL approval', 'Material'];
-    return `<div class="dstp">${names.map((x, i) =>
-      `<span class="${i + 1 < step ? 'd' : i + 1 === step ? 'c' : ''}">${esc(x)}</span>`).join('')}</div>`;
-  };
-
-  const dueChip = (j) => {
-    if (j.st === 'done') return '<span class="dmuted">Done</span>';
-    if (j.late) return `<span class="late">${Math.abs(j.daysLeft)} ${Math.abs(j.daysLeft) === 1 ? 'day' : 'days'} late</span>`;
-    if (j.daysLeft == null) return '<span class="dmuted">No date</span>';
-    if (j.daysLeft === 0) return '<span>Due today</span>';
-    return `<span>${j.daysLeft} ${j.daysLeft === 1 ? 'day' : 'days'} left</span>`;
-  };
-
-  const btn = (act, id, label, cls, extra) =>
-    `<button type="button" class="btn ${cls || 'small'}" data-act="${act}" data-id="${esc(id)}" ${extra || ''}>${esc(label)}</button>`;
-
-  // One job card, the way the shop drew it: a colour stripe down the left,
-  // the customer's initials as a tile, the order and structure, the status
-  // chips, the team, the stage pipeline, the time bar and the TL's note.
-  const card = (j, actions, compact) => {
-    const meta = `<span class="chip c-${j.st}">${DESIGN_LABEL[j.st]}</span>${teamStack(j.team)}` +
-      `<span class="chip">Drawing R${j.rev}</span>` +
-      `<span>Confirmed ${j.confDays === 0 ? 'today' : j.confDays + 'd ago'}</span>`;
-    const extra = j.st !== 'done' && j.st !== 'accepted' && j.started_at
-      ? `<span>Working ${j.working}d</span>` : '';
-    const note = j.st === 'changes' && j.note
-      ? `<div class="dnote"><b>TL asked for changes (R${j.rev}):</b> ${esc(j.note)}</div>` : '';
-    const prog = j.st !== 'done'
-      ? `<div class="dpbar" title="Time used of the allowed time"><i class="${j.late ? 'l' : ''}" style="width:${j.pct}%"></i></div>` : '';
-    const tile = compact ? '' : `<div class="dtile">${av(j.o.customer || '?')}</div>`;
-    const act = compact && !actions ? '' : `<div class="dact">${actions || ''}</div>`;
-    return `<div class="djob s-${j.st}${j.late ? ' l' : ''}">${tile}` +
-      `<div class="dbody">` +
-      `<h3><small>${esc(j.o.id)}</small>${esc(j.o.customer || '-')}</h3>` +
-      `<p>${esc(j.o.project || j.o.structure_type || '-')}</p>` +
-      `<div class="dmeta">${meta}${dueChip(j)}${extra}</div>` +
-      pipeline(j) + prog + note +
-      `</div>${act}</div>`;
-  };
-
-  const empty = (iconName, text, cls) =>
-    `<div class="dempty ${cls || ''}"><div class="eic">${icon(iconName)}</div>${esc(text)}</div>`;
-
-  // ── Per-tab bodies ────────────────────────────────────────────────────────
-  const views = {
-    pool: () => {
-      const list = byStatus('pool');
-      if (!list.length) return empty('inbox', 'The pool is empty. Orders appear here once Sales hands them over.');
-      return list.map((j) => {
-        let actions = '';
-        if (role === 'designer') actions = btn('stage-claim', j.o.id, 'Accept', 'primary', 'data-stage="des"');
-        else if (role === 'tl' && designerList.length) {
-          actions = `<select class="dassign" data-assign="${esc(j.o.id)}" aria-label="Assign to">` +
-            `<option value="">Assign to…</option>${designerList.map((u) =>
-              `<option value="${esc(u.sub)}">${esc(u.name || u.email)}</option>`).join('')}</select>`;
-        }
-        return card(j, actions);
-      }).join('');
-    },
-    mine: () => {
-      const list = jobs.filter((j) => j.mine && j.st !== 'done');
-      if (!list.length) return empty('check', 'No orders on your plate. Accept one from the Pool.');
-      return list.map((j) => {
-        const started = !!(j.o.dboard && j.o.dboard.started_at);
-        let actions = '';
-        if (j.st === 'accepted') actions = btn('design-start', j.o.id, 'Start work', 'primary');
-        else if (j.st === 'active' || j.st === 'changes') actions = btn('stage-set', j.o.id, 'Submit to TL', 'primary', 'data-stage="des"');
-        else if (j.st === 'review') actions = '<span class="chip c-review">Waiting for TL approval</span>';
-        return card(j, actions);
-      }).join('');
-    },
-    board: () => {
-      if (!designerList.length) return empty('users', 'No designers on the roster yet.');
-      return `<div class="dcols">` + designerList.map((u) => {
-        const mine = jobs.filter((j) => j.st !== 'done' && j.team.includes(u.name || u.email));
-        const dots = Array.from({ length: DESIGN_CAP }, (_, k) => `<i class="${k < mine.length ? 'f' : ''}"></i>`).join('');
-        const over = mine.length >= DESIGN_CAP;
-        return `<div class="dcol">` +
-          `<div class="dch"><span class="dav lg">${esc(initials(u.name || u.email, ''))}</span>` +
-          `<div><b>${esc(u.name || u.email)}</b><small>${mine.length} open</small></div>` +
-          `<span class="dcap${over ? ' hi' : ''}" title="Workload (soft)">${dots}</span></div>` +
-          (mine.length ? mine.map((j) => card(j, '', true)).join('') : empty('check', 'Free, can take a new order', 'col')) +
-          `</div>`;
-      }).join('') + `</div>`;
-    },
-    review: () => {
-      const list = byStatus('review');
-      if (!list.length) return empty('eye', 'Nothing waiting for approval.');
-      return list.map((j) => card(j,
-        btn('stage-set', j.o.id, 'Approve', 'primary', 'data-stage="apr"') +
-        btn('stage-changes', j.o.id, 'Need changes', 'danger'))).join('');
-    },
-    all: () => {
-      const rows = jobs.slice().sort((a, b) => (a.st === 'done' ? 1 : 0) - (b.st === 'done' ? 1 : 0) || a.o.id.localeCompare(b.o.id));
-      return `<div class="dtw"><table><thead><tr>` +
-        `<th>Order</th><th>Customer</th><th>Structure</th><th>Status</th><th>Designers</th><th>Deadline</th>` +
-        `</tr></thead><tbody>` + rows.map((j) =>
-          `<tr><td><b>${esc(j.o.id)}</b></td><td>${esc(j.o.customer || '-')}</td>` +
-          `<td>${esc(j.o.project || j.o.structure_type || '-')}</td>` +
-          `<td><span class="chip c-${j.st}">${DESIGN_LABEL[j.st]}</span></td>` +
-          `<td>${teamStack(j.team)}</td>` +
-          `<td class="${j.late ? 'late-td' : ''}">${j.st === 'done' ? 'Done' : j.late ? Math.abs(j.daysLeft) + 'd late' : (j.daysLeft == null ? '-' : j.daysLeft + 'd')}</td>` +
-          `</tr>`).join('') + `</tbody></table></div>`;
-    },
-  };
-
-  const foot = `<p class="dfoot">This reads the same order stages as the Stages screen, so an ` +
-    `approval here moves the order to Material procurement automatically, and everyone sees ` +
-    `changes within about 20 seconds.</p>`;
-
-  return `<div class="dboard">` + hero + counters + tabBar +
-    `<div class="dview">${(views[tab] || views.all)()}</div>` + foot + `</div>`;
 }
 
 /* ── dispatch log ──────────────────────────────────────────── */
@@ -6918,7 +6618,6 @@ const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
 const ACCESS_PAGES = [
   ['page_dashboard', 'Dashboard', 'Work pages'],
   ['page_orders', 'Orders', 'Work pages'],
-  ['page_design_board', 'Design Board', 'Work pages'],
   ['page_dispatch', 'Dispatch log', 'Work pages'],
   ['page_reports', 'Reports', 'Work pages'],
   ['page_customers', 'Customers', 'Work pages'],
@@ -6930,7 +6629,7 @@ const ACCESS_PAGES = [
   ['page_sessions', 'Sessions & devices', 'Administration'],
 ];
 const PAGE_OF_VIEW = {
-  dashboard: 'page_dashboard', orders: 'page_orders', design: 'page_design_board', dispatch: 'page_dispatch',
+  dashboard: 'page_dashboard', orders: 'page_orders', dispatch: 'page_dispatch',
   reports: 'page_reports', report: 'page_reports', customers: 'page_customers',
   capacity: 'page_capacity', analytics: 'page_analytics', users: 'page_users',
   settings: 'page_settings', activity: 'page_activity', sessions: 'page_sessions',
@@ -16411,52 +16110,6 @@ const ACTIONS = {
       el.disabled = false;
     }
   },
-  // Switching tabs inside the Design Board is local state, not a write: it
-  // just repaints the same snapshot.
-  'design-tab': (el) => {
-    S.designTab = el.dataset.tab;
-    render();
-  },
-  // The header's "View as" switch picks which persona's screen to paint: the
-  // same snapshot, a different tab set and a different set of buttons. It is
-  // a preview only - the server still gates every write on the real account.
-  'design-role': (el) => {
-    S.designRole = el.dataset.role;
-    render();
-  },
-  // The Design Board's one new write: the designer starts the Design & BOM
-  // step. Idempotent on the server, so a double-press is harmless; the button
-  // disappears once the start is recorded.
-  'design-start': async (el) => {
-    const id = el.dataset.id;
-    el.disabled = true;
-    try {
-      const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/des/start`, 'POST', {});
-      apply(res); render();
-      toast('Design started', 'ok');
-    } catch (e) {
-      toast(e.message, 'err');
-      el.disabled = false;
-    }
-  },
-  // The TL drops a designer onto a pooled order. One name replaces the team
-  // (the order had nobody on it), which is the assign endpoint's `sub` form.
-  // Dispatched from a `change` listener, not the click one: a <select> reports
-  // its new value on change, and reading it on click would race the choice.
-  'design-assign': async (el) => {
-    const id = el.dataset.assign;
-    const sub = el.value;
-    if (!id || !sub) return;
-    el.disabled = true;
-    try {
-      const res = await api(`/api/orders/${encodeURIComponent(id)}/stages/des/assign`, 'POST', { sub });
-      apply(res); render();
-      toast('Assigned', 'ok');
-    } catch (e) {
-      toast(e.message, 'err');
-      el.disabled = false;
-    }
-  },
   // The picker is drawn by us, so opening and closing it is ours to handle too.
   'act-menu-open': (el) => {
     const wrap = el.closest('.act-menu');
@@ -17721,14 +17374,6 @@ document.addEventListener('click', async (ev) => {
   ev.stopPropagation();
   if (!['notif', 'account', 'theme'].includes(el.dataset.act)) closePanels();
   await fn(el);
-});
-
-/* The Design Board's assign dropdown reports its choice on change, not click. */
-document.addEventListener('change', async (ev) => {
-  const el = ev.target && ev.target.closest ? ev.target.closest('.dassign') : null;
-  if (!el || el.disabled) return;
-  const fn = ACTIONS['design-assign'];
-  if (fn) await fn(el);
 });
 
 /* Focusing a stage date field is the signal that somebody is working on it. */
