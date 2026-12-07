@@ -4,7 +4,13 @@
 // provider, so the app runs entirely inside one Cloudflare account.
 
 export const SESSION_COOKIE = 'ars_session';
-const SESSION_DAYS = 30;
+/**
+ * Internal business dashboard compromise: long enough that a normal employee
+ * signs in about once a week, short enough that a forgotten or copied browser
+ * session does not stay useful for a month. This is an absolute lifetime, not a
+ * password lifetime: expiry signs the person out and never changes their password.
+ */
+export const SESSION_DAYS = 7;
 // Cloudflare Workers' WebCrypto rejects PBKDF2 iteration counts above 100,000
 // ("Pbkdf2 failed: iteration counts above 100000 are not supported").
 const ITERATIONS = 100_000;
