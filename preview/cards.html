@@ -1,0 +1,324 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Cards that open - preview</title><link rel="stylesheet" href="styles.css" />
+<style>
+ body { margin:0; padding:22px; background:#eef2ef; font-family:var(--font,system-ui,sans-serif); }
+ .frame { max-width:1080px; margin:0 auto 10px; background:var(--surface-2,#f4f7f4); border:1px solid #e4eae6; border-radius:16px; padding:16px; }
+ .cap { max-width:1080px; margin:0 auto 7px; font-size:12.5px; line-height:1.5; color:#6b6b6b; }
+ .cap b { color:#2c3a33; }
+ .head { max-width:1080px; margin:0 auto 14px; }
+ .head h1 { margin:0 0 4px; font-size:21px; letter-spacing:-.02em; color:#1f2a24; }
+ .head p { margin:0; font-size:12.5px; color:#6b6b6b; }
+ .kpi-go { cursor: default; }
+</style></head><body>
+<div class="head"><h1>Dashboard</h1><p>Har card apni list kholta hai - page aur filter saath me, taaki list wahi ho jo figure ne gina.</p></div>
+<p class="cap"><b>Chaaron cards aur hero ke teen figure</b> - Active orders / Late / Delayed / On track. Hover par card uthta hai; Delayed me ek step ka late hona hai, rag colour nahi.</p>
+<div class="frame">
+  <section class="hero">
+    <div class="hero-copy">
+      <p class="h-eyebrow">Operations control tower</p>
+      <h2 class="h-title">Good afternoon, Amol</h2>
+      <p class="h-sub">6 live orders · bottleneck at <strong>Design</strong> · 27 MT still to dispatch</p>
+    </div>
+    <div class="h-stats">
+      <button type="button" class="h-stat h-go" data-act="kpi-go" data-go="{&quot;view&quot;:&quot;orders&quot;,&quot;status&quot;:&quot;open&quot;}"
+              title="Show Open orders"><span>Open orders</span><strong data-count="6" data-count-key="hero-open">6</strong></button><button type="button" class="h-stat h-go" data-act="kpi-go" data-go="{&quot;view&quot;:&quot;orders&quot;,&quot;status&quot;:&quot;open&quot;}"
+              title="Show Balance"><span>Balance</span><strong data-count="27" data-count-dec="1" data-count-key="hero-balance" data-count-suffix=" MT">27.0 MT</strong></button><button type="button" class="h-stat h-go" data-act="kpi-go" data-go="{&quot;view&quot;:&quot;orders&quot;,&quot;status&quot;:&quot;open&quot;,&quot;late&quot;:true}"
+              title="Show Late stages"><span>Late stages</span><strong data-count="4" data-count-key="hero-late">4</strong></button>
+    </div>
+  </section>
+
+  <div class="grid cols-4">
+    <button type="button" class="kpi-go" data-act="kpi-go" data-go="{&quot;view&quot;:&quot;orders&quot;,&quot;status&quot;:&quot;open&quot;}"
+    title="Show Active orders"><div class="card kpi accent">
+    <div class="k-top"><span class="k-label">Active orders</span><span class="k-dot"></span></div>
+    <div class="k-value" data-count="6" data-count-key="Active orders">6</div>
+    <div class="k-foot">33 MT in the pipeline</div>
+    <span class="k-tag">open orders</span>
+  </div></button>
+    <button type="button" class="kpi-go" data-act="kpi-go" data-go="{&quot;view&quot;:&quot;orders&quot;,&quot;status&quot;:&quot;open&quot;,&quot;rag&quot;:&quot;RED&quot;}"
+    title="Show Late"><div class="card kpi red">
+    <div class="k-top"><span class="k-label">Late</span><span class="k-dot"></span></div>
+    <div class="k-value" data-count="2" data-count-key="Late">2</div>
+    <div class="k-foot">forecast misses the due date</div>
+    <span class="k-tag">past due</span>
+  </div></button>
+    <button type="button" class="kpi-go" data-act="kpi-go" data-go="{&quot;view&quot;:&quot;orders&quot;,&quot;status&quot;:&quot;open&quot;,&quot;late&quot;:true}"
+    title="Show Delayed"><div class="card kpi amber">
+    <div class="k-top"><span class="k-label">Delayed</span><span class="k-dot"></span></div>
+    <div class="k-value" data-count="4" data-count-key="Delayed">4</div>
+    <div class="k-foot">stages past their planned date</div>
+    <span class="k-tag">past plan</span>
+  </div></button>
+    <button type="button" class="kpi-go" data-act="kpi-go" data-go="{&quot;view&quot;:&quot;orders&quot;,&quot;status&quot;:&quot;open&quot;,&quot;rag&quot;:&quot;GREEN&quot;}"
+    title="Show On track"><div class="card kpi green">
+    <div class="k-top"><span class="k-label">On track</span><span class="k-dot"></span></div>
+    <div class="k-value" data-count="2" data-count-key="On track">2</div>
+    <div class="k-foot">0 dispatched / closed</div>
+    <span class="k-tag">on schedule</span>
+  </div></button>
+  </div>
+
+  <div class="card flush" style="margin-top:14px">
+    <div class="card-head">
+      <div class="lead">
+        <span class="head-ico grey"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg></span>
+        <div><p class="h-eyebrow">Today</p><h3>Who does what next</h3></div>
+      </div>
+      <div class="inline">
+        <span class="hint">0 late · 0 due today</span>
+        <span class="scope-switch">
+      <button type="button" class="scope-btn on" data-act="today-scope" data-scope="all">Everyone</button>
+      <button type="button" class="scope-btn" data-act="today-scope" data-scope="mine">Mine</button>
+    </span>
+      </div>
+    </div>
+    <div class="today-list">
+      <button class="today-row" type="button" data-act="open-order" data-id="ARS-2627-101">
+          <span class="t-when ">-</span>
+          <span class="t-main">
+            <span class="t-title">Bharat Forge <span class="mono t-id">ARS-2627-101</span></span>
+            <span class="t-sub">Designer · Design · unassigned</span>
+          </span>
+          <span class="badge red">Late</span>
+        </button><button class="today-row" type="button" data-act="open-order" data-id="ARS-2627-102">
+          <span class="t-when ">-</span>
+          <span class="t-main">
+            <span class="t-title">Tata Motors <span class="mono t-id">ARS-2627-102</span></span>
+            <span class="t-sub">Designer · Design · unassigned</span>
+          </span>
+          <span class="badge red">Late</span>
+        </button><button class="today-row" type="button" data-act="open-order" data-id="ARS-2627-103">
+          <span class="t-when ">-</span>
+          <span class="t-main">
+            <span class="t-title">Cummins <span class="mono t-id">ARS-2627-103</span></span>
+            <span class="t-sub">Designer · Design · unassigned</span>
+          </span>
+          <span class="badge amber">At risk</span>
+        </button><button class="today-row" type="button" data-act="open-order" data-id="ARS-2627-104">
+          <span class="t-when ">-</span>
+          <span class="t-main">
+            <span class="t-title">Godrej <span class="mono t-id">ARS-2627-104</span></span>
+            <span class="t-sub">Designer · Design · unassigned</span>
+          </span>
+          <span class="badge green">On track</span>
+        </button><button class="today-row" type="button" data-act="open-order" data-id="ARS-2627-105">
+          <span class="t-when ">-</span>
+          <span class="t-main">
+            <span class="t-title">Thermax <span class="mono t-id">ARS-2627-105</span></span>
+            <span class="t-sub">Designer · Design · unassigned</span>
+          </span>
+          <span class="badge green">On track</span>
+        </button><button class="today-row" type="button" data-act="open-order" data-id="ARS-2627-106">
+          <span class="t-when ">-</span>
+          <span class="t-main">
+            <span class="t-title">Kirloskar Oil <span class="mono t-id">ARS-2627-106</span></span>
+            <span class="t-sub">Designer · Design · unassigned</span>
+          </span>
+          <span class="badge amber">At risk</span>
+        </button>
+    </div>
+    
+  </div>
+
+  <div class="card" style="margin-top:14px">
+      <div class="card-head">
+        <div class="lead">
+          <span class="head-ico grey"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg></span>
+          <div><p class="h-eyebrow">Flow</p><h3>Pipeline by department</h3></div>
+        </div>
+        <span class="hint">6 active · bottleneck: Design</span>
+      </div>
+      <div class="flow">
+        <button class="flow-node active" type="button" data-act="open-stage" data-stage="1" title="Show Design orders">
+            <span class="fn-top"><span class="fn-no">1</span><span class="fn-count">6</span></span>
+            <span class="fn-name">Design</span>
+            <span class="fn-dept">Design</span>
+            <span class="fn-bar"><i style="width:100%"></i></span>
+            <span class="fn-mt">18 MT</span>
+          </button><button class="flow-node active" type="button" data-act="open-stage" data-stage="2" title="Show Approval orders">
+            <span class="fn-top"><span class="fn-no">2</span><span class="fn-count">4</span></span>
+            <span class="fn-name">Approval</span>
+            <span class="fn-dept">Design</span>
+            <span class="fn-bar"><i style="width:67%"></i></span>
+            <span class="fn-mt">12 MT</span>
+          </button><button class="flow-node active" type="button" data-act="open-stage" data-stage="3" title="Show Material orders">
+            <span class="fn-top"><span class="fn-no">3</span><span class="fn-count">3</span></span>
+            <span class="fn-name">Material</span>
+            <span class="fn-dept">Purchase</span>
+            <span class="fn-bar"><i style="width:50%"></i></span>
+            <span class="fn-mt">9 MT</span>
+          </button><button class="flow-node active" type="button" data-act="open-stage" data-stage="4" title="Show Production orders">
+            <span class="fn-top"><span class="fn-no">4</span><span class="fn-count">2</span></span>
+            <span class="fn-name">Production</span>
+            <span class="fn-dept">Production</span>
+            <span class="fn-bar"><i style="width:33%"></i></span>
+            <span class="fn-mt">6 MT</span>
+          </button>
+      </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+      <div class="card-head">
+        <div class="lead">
+          <span class="head-ico grey"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg></span>
+          <div><p class="h-eyebrow">Attention</p><h3>Needs attention</h3></div>
+        </div>
+        <span class="hint">0 SOP flags</span>
+      </div>
+      <div class="empty">Nothing is late. Every stage is inside its planned date.</div>
+  </div>
+
+  <div class="card tight" style="margin-top:14px">
+      <div class="card-head"><div class="lead"><span class="head-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/></svg></span><div><p class="h-eyebrow">Shortcuts</p><h3>Quick actions</h3></div></div></div>
+      <div class="action-grid">
+        <button class="action-tile" data-act="new-order" >
+          <span class="ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/></svg></span><span><strong>New order</strong><small>From a customer PO</small></span>
+        </button>
+        <button class="action-tile" data-act="new-dispatch" >
+          <span class="ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="6.5" width="12" height="9" rx="1.5"/><path d="M13.5 10h4l3 3v2.5h-7z"/><circle cx="6" cy="18" r="1.8"/><circle cx="17.5" cy="18" r="1.8"/></svg></span><span><strong>Dispatch entry</strong><small>Batch, vehicle, invoice</small></span>
+        </button>
+        <button class="action-tile" data-act="import">
+          <span class="ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7.5 9.5L12 5l4.5 4.5"/><path d="M4 20h16"/></svg></span><span><strong>Import sheet</strong><small>Excel, Word, PDF or CSV</small></span>
+        </button>
+        <button class="action-tile" data-act="export">
+          <span class="ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg></span><span><strong>Export</strong><small>Orders + dispatches</small></span>
+        </button>
+      </div>
+      <p class="sub-line" style="margin-top:12px">Balance to dispatch: <strong style="color:var(--text)">27 MT</strong> across 6 open orders.</p>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="card-head">
+      <div class="lead">
+        <span class="head-ico grey"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg></span>
+        <div><p class="h-eyebrow">Load</p><h3>Capacity · next 8 weeks</h3></div>
+      </div>
+      <a class="btn ghost small" href="#/capacity">Open plan</a>
+    </div>
+    <div class="week-grid">
+      
+    </div>
+  </div></div>
+<p class="cap"><b>Delayed par click</b> - order book khulta hai <b>Late step</b> switch jalaya hua: teen orders, wahi teen jo card ne gine. Switch dobara dabao to poora book wapas.</p>
+<div class="frame">
+  <div class="ob-tool">
+    <label class="ob-search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input class="search" id="q" placeholder="Search customer, project, order no…" value="" />
+    </label>
+    <select id="fStatus" class="ob-sel">
+      <option value="all" >All status</option><option value="open" selected>Open</option><option value="closed" >Closed</option><option value="cancelled" >Cancelled</option>
+    </select>
+    <select id="fRag" class="ob-sel">
+      <option value="all" selected>Any timeline</option><option value="RED" >Late</option><option value="AMBER" >At risk</option><option value="GREEN" >On track</option><option value="CLOSED" >Closed</option>
+    </select>
+    <select id="fStage" class="ob-sel">
+      <option value="all" selected>Any stage</option>
+      <option value="1" >1 · Design &amp; BOM</option>
+    </select>
+    <button type="button" class="ob-chip on" data-act="ord-late-step"
+      aria-pressed="true"
+      title="Show every step again">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg> Late step <b>4</b>
+    </button>
+    <span class="pill ob-shown">4 shown</span>
+    
+    <span class="ob-gap"></span>
+    <button class="btn accept small" data-act="import" title="Read an order sheet into the book"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7.5 9.5L12 5l4.5 4.5"/><path d="M4 20h16"/></svg> Import order</button>
+    <button class="btn amber small" data-act="new-order" >+ New order</button>
+  </div>
+
+  
+  <div class="card flush order-book">
+    <div class="card-head ob-head">
+      <div class="lead">
+        <span class="head-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/></svg></span>
+        <div>
+          <p class="h-eyebrow">Order book</p>
+          <h3>4 orders</h3>
+        </div>
+      </div>
+      <div class="strip">
+        <span class="stat"><b>20</b>MT to dispatch</span>
+        <span class="stat"><b>4</b>open</span>
+        <span class="stat late"><b>2</b>late</span>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="rows-as-cards">
+        <thead><tr>
+          <th class="pick"><input type="checkbox" id="pickAll"  title="Select all shown" /></th>
+          <th>Order</th><th>Customer / project</th><th class="num">MT</th><th>Confirmed</th><th>Due</th>
+          <th>With whom</th><th>Forecast dispatch</th><th class="num">Buffer</th><th>Progress</th><th>Status</th>
+        </tr></thead>
+        <tbody>
+          <tr class="clickable " data-act="open-order" data-id="ARS-2627-101">
+    <td class="pick"><input type="checkbox" data-pick="ARS-2627-101"  /></td>
+    <td data-label="Order"><div class="cell-id"><span class="oid">OC/26-27/201</span><span class="dots" title="2 of 8 milestones done"><i class="on"></i><i class="on"></i><i class="now"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></span></div>
+      <small class="sub-line mono">ARS-2627-101</small>
+      
+      </td>
+    <td data-label="Customer"><span class="cust">Bharat Forge</span>
+      <small class="sub-line">Roof 1 · taken by Amol</small></td>
+    <td class="num" data-label="MT">3<small class="unit">MT</small></td>
+    <td data-label="Confirmed">-</td>
+    <td data-label="Due">20 Dec 26</td>
+    <td data-label="With whom"><span class="cust">Design</span><small class="sub-line">Design · Neha</small></td>
+    <td data-label="Forecast">18 Dec 26</td>
+    <td class="num" data-label="Buffer"><span class="badge green">4d</span></td>
+    <td data-label="Progress"><span class="prog"><span class="bar blue"><i style="width:30%"></i></span><b>30%</b></span></td>
+    <td data-label="Status"><span class="badge red">Late</span></td>
+  </tr><tr class="clickable " data-act="open-order" data-id="ARS-2627-102">
+    <td class="pick"><input type="checkbox" data-pick="ARS-2627-102"  /></td>
+    <td data-label="Order"><div class="cell-id"><span class="oid">OC/26-27/202</span><span class="dots" title="2 of 8 milestones done"><i class="on"></i><i class="on"></i><i class="now"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></span></div>
+      <small class="sub-line mono">ARS-2627-102</small>
+      
+      </td>
+    <td data-label="Customer"><span class="cust">Tata Motors</span>
+      <small class="sub-line">Roof 2 · taken by Amol</small></td>
+    <td class="num" data-label="MT">4<small class="unit">MT</small></td>
+    <td data-label="Confirmed">-</td>
+    <td data-label="Due">20 Dec 26</td>
+    <td data-label="With whom"><span class="cust">Design</span><small class="sub-line">Design · Neha</small></td>
+    <td data-label="Forecast">18 Dec 26</td>
+    <td class="num" data-label="Buffer"><span class="badge green">4d</span></td>
+    <td data-label="Progress"><span class="prog"><span class="bar blue"><i style="width:30%"></i></span><b>30%</b></span></td>
+    <td data-label="Status"><span class="badge red">Late</span></td>
+  </tr><tr class="clickable " data-act="open-order" data-id="ARS-2627-103">
+    <td class="pick"><input type="checkbox" data-pick="ARS-2627-103"  /></td>
+    <td data-label="Order"><div class="cell-id"><span class="oid">OC/26-27/203</span><span class="dots" title="2 of 8 milestones done"><i class="on"></i><i class="on"></i><i class="now"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></span></div>
+      <small class="sub-line mono">ARS-2627-103</small>
+      
+      </td>
+    <td data-label="Customer"><span class="cust">Cummins</span>
+      <small class="sub-line">Roof 3 · taken by Amol</small></td>
+    <td class="num" data-label="MT">5<small class="unit">MT</small></td>
+    <td data-label="Confirmed">-</td>
+    <td data-label="Due">20 Dec 26</td>
+    <td data-label="With whom"><span class="cust">Design</span><small class="sub-line">Design · Neha</small></td>
+    <td data-label="Forecast">18 Dec 26</td>
+    <td class="num" data-label="Buffer"><span class="badge green">4d</span></td>
+    <td data-label="Progress"><span class="prog"><span class="bar blue"><i style="width:30%"></i></span><b>30%</b></span></td>
+    <td data-label="Status"><span class="badge amber">At risk</span></td>
+  </tr><tr class="clickable " data-act="open-order" data-id="ARS-2627-106">
+    <td class="pick"><input type="checkbox" data-pick="ARS-2627-106"  /></td>
+    <td data-label="Order"><div class="cell-id"><span class="oid">OC/26-27/206</span><span class="dots" title="2 of 8 milestones done"><i class="on"></i><i class="on"></i><i class="now"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></span></div>
+      <small class="sub-line mono">ARS-2627-106</small>
+      
+      </td>
+    <td data-label="Customer"><span class="cust">Kirloskar Oil</span>
+      <small class="sub-line">Roof 6 · taken by Amol</small></td>
+    <td class="num" data-label="MT">8<small class="unit">MT</small></td>
+    <td data-label="Confirmed">-</td>
+    <td data-label="Due">20 Dec 26</td>
+    <td data-label="With whom"><span class="cust">Design</span><small class="sub-line">Design · Neha</small></td>
+    <td data-label="Forecast">18 Dec 26</td>
+    <td class="num" data-label="Buffer"><span class="badge green">4d</span></td>
+    <td data-label="Progress"><span class="prog"><span class="bar blue"><i style="width:30%"></i></span><b>30%</b></span></td>
+    <td data-label="Status"><span class="badge amber">At risk</span></td>
+  </tr>
+        </tbody>
+      </table>
+    </div>
+  </div></div>
+</body></html>

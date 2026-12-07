@@ -196,6 +196,11 @@ jobs:
       # the forgetting-when-it-closes.
       - name: Smoke-test the quick look at a drawing
         run: npm run smoke:look
+      # A card that says "Delayed 3" has to open those three. This checks both
+      # directions: the four figures reach their rows, and a total with no list
+      # behind it stays a card rather than a button that goes nowhere.
+      - name: Smoke-test the cards that open their own list
+        run: npm run smoke:card-links
       # The drawer had a bare heading here, a table there and a three-column
       # strip at the bottom. It is one card shape now; this holds it to that.
       - name: Smoke-test the order drawer, section by section

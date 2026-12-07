@@ -6107,3 +6107,51 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
 .dsg-why-txt small { font-size: 10.5px; color: var(--text-3); }
+
+/* ── a card that opens the list it counts ─────────────────────────
+   The figure and the rows behind it are one thing: "Delayed 6" over a list
+   nobody can reach is a number to write on paper. The card keeps its own look;
+   the button around it only adds the reach and the lift. */
+.kpi-go {
+  display: block; width: 100%; padding: 0; margin: 0; border: 0;
+  background: none; text-align: left; cursor: pointer; border-radius: 16px;
+  -webkit-tap-highlight-color: transparent;
+}
+.kpi-go .card.kpi {
+  transition: transform .14s ease, border-color .14s ease, box-shadow .14s ease;
+}
+.kpi-go:hover .card.kpi {
+  transform: translateY(-1px);
+  border-color: var(--accent-line);
+  box-shadow: 0 8px 22px rgba(20, 28, 24, .07);
+}
+.kpi-go:active .card.kpi { transform: translateY(0); }
+.kpi-go:focus-visible { outline: none; }
+.kpi-go:focus-visible .card.kpi {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* The same reach for the three figures in the dashboard hero. */
+.h-stat.h-go {
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+  transition: border-color .14s ease, background .14s ease, transform .14s ease;
+}
+.h-stat.h-go:hover { transform: translateY(-1px); border-color: var(--accent-line); }
+.h-stat.h-go:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+/* "Late step" on the order book: a switch, not a fourth dropdown, because it is
+   a yes/no question and the answer is already in the table. */
+.ob-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 11px 7px 9px; border-radius: 999px; cursor: pointer;
+  font: inherit; font-size: 12px; font-weight: 550; color: var(--text-2);
+  background: var(--surface); border: 1px solid var(--line-2);
+  transition: color .14s, background .14s, border-color .14s;
+}
+.ob-chip svg { width: 13px; height: 13px; opacity: .7; }
+.ob-chip b { font-weight: 700; font-variant-numeric: tabular-nums; }
+.ob-chip:hover { color: var(--text); }
+.ob-chip.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-line); }
+.ob-chip.on svg { opacity: 1; }
+.ob-chip:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
