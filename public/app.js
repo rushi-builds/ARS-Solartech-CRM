@@ -4456,17 +4456,18 @@ function pickFilterHtml(count, label) {
 }
 
 /**
- * The people on a step, in at most two lines.
+ * The people on a step, in one line.
  *
- * A table is one height all the way down, so a step worked by three people
- * cannot print three names on its row. Two are written out in full - the last of
- * them with "+1" after it - and the rest stay in the menu, ticked, and in the
- * cell's title. Nobody is dropped from the record; only from the row.
+ * The field never changes shape: the first name is written out and the rest are
+ * counted - "Rohan Suryawanshi +2" - because two names stacked in the box made
+ * a shared step look like a different control. Everybody is in the picker,
+ * ticked, and in the title. Nobody is dropped from the record; only from the row.
  */
 function whoLines(list) {
-  const shown = (list || []).slice(0, 2);
-  const more = (list || []).length - shown.length;
-  return shown.map((n, i) => `<span class="who-line" title="${esc(n)}"><span class="avatar xs">${esc(initials(n))}</span><span class="who-name">${esc(n)}</span>${more && i === shown.length - 1 ? `<span class="who-more">+${more}</span>` : ''}</span>`).join('');
+  const names = list || [];
+  const first = names[0] || '';
+  const more = names.length - 1;
+  return `<span class="who-line" title="${esc(names.join(', '))}"><span class="avatar xs">${esc(initials(first))}</span><span class="who-name">${esc(first)}</span>${more > 0 ? `<span class="who-more" title="${esc(names.slice(1).join(', '))}">+${more}</span>` : ''}</span>`;
 }
 
 /**
@@ -4662,10 +4663,9 @@ function stageRowHtml(o, m, plan) {
       ? `<span class="who-stack${actual ? ' was' : ''}" title="${esc(teamNames.join(', '))}">${whoLines(teamNames)}</span>`
       : `<span class="who-line muted">${esc(actual ? '-' : m.dept + ' team')}</span>`;
 
-  // Production completion is not a tick anybody may give before the shop has
-  // started: the row offers the start instead of refusing later.
-  const psDone = !!(o.a && o.a.ps);
-  const gated = m.key === 'pf' && !actual && !psDone;
+  // Production completion before the start is refused by the pipeline order like
+  // every other step: the row says Mark Done and the click names what it waits
+  // for, instead of swapping its label for a second, different action.
   const verdict = (o.apr || {})[m.key] || null;
   const state = stageChip(o, m, actual, onStage, { earlierOpen, isCurrent });
   // On hold outranks whatever the pipeline would have said: the step is open,
@@ -4720,10 +4720,7 @@ function stageRowHtml(o, m, plan) {
     label: 'Need Changes', act: 'stage-changes', icon: 'reopen', tone: 'bad',
     extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}" data-name="${esc(m.label)}"`,
   };
-  if (gated) {
-    act.push({ label: 'Start First', act: 'stage-start-first', icon: 'play', tone: 'ok', extra: `data-ps="${esc(o.id)}"` });
-    act.push(holdOpt, changesOpt);
-  } else if (!actual && mayMark) {
+  if (!actual && mayMark) {
     act.push(m.key === 'apr' ? doneOpt('Approve', 'ok') : doneOpt('Mark Done', 'ok'));
     // The pause, or the release from it: a step that has said why it is not
     // moving has to be able to say it is moving again. These two are always the

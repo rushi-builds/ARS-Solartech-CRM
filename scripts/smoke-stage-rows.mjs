@@ -111,9 +111,9 @@ const result = window.eval(`(() => {
     bothTicked: optFor('designer').getAttribute('aria-selected') === 'true'
       && optFor('other').getAttribute('aria-selected') === 'true',
     stillOpen: !menuEl.hidden,
-    namesOnButton: (() => {
+    firstAndCountOnButton: (() => {
       const t = pickHost.querySelector('.pick-btn').textContent;
-      return /R\. Designer/.test(t) && /P\. Other/.test(t);
+      return t.includes('R. Designer') && t.includes('+1');
     })(),
   };
   optFor('other').click();
@@ -177,10 +177,13 @@ if (!pickBtn) problems.push('picker button missing');
 else {
   if (!pickBtn.querySelector('svg')) problems.push('picker button has no chevron/user icon');
   if (!/R\. Designer/.test(pickBtn.textContent)) problems.push('picker does not show the current person');
-  // The step is shared, and a shared step says so by naming both people, one
-  // per line - "R. Designer +1" made the office ask who the other one was.
-  if (!/P\. Other/.test(pickBtn.textContent)) problems.push('a shared step does not list the second person');
-  if (/\+\d/.test(pickBtn.textContent)) problems.push('the picker still counts people instead of naming them');
+  // One line, whatever the team: the first name, then how many more are on it.
+  // Two names stacked in the field made a shared step look like another control.
+  if (!/\+1/.test(pickBtn.textContent)) problems.push('a shared step does not count the second person');
+  if (pickBtn.querySelectorAll('.who-line').length !== 1) problems.push('the field grew a second line for a shared step');
+  if (!/P\. Other/.test(pickBtn.querySelector('.who-line')?.getAttribute('title') || '')) {
+    problems.push('the other names on the step are not in the field title');
+  }
   if (pickBtn.getAttribute('aria-haspopup') !== 'listbox') problems.push('picker does not advertise itself as a list');
 }
 const menu = row.querySelector('.stage-who .pick-menu');
@@ -246,7 +249,8 @@ else if (!/03 Dec 26/.test(planChip.textContent)) problems.push('finished plan c
 if (doneRow.querySelector('.stage-who .pick')) problems.push('a finished step must not offer the picker');
 // Every name on the step is stacked in Assigned to, one per line.
 const doneWho = doneRow.querySelectorAll('.stage-who .who-line');
-if (doneWho.length !== 2) problems.push('a shared finished step should list both names, got ' + doneWho.length);
+if (doneWho.length !== 1) problems.push('a shared finished step should stay one line, got ' + doneWho.length);
+if (!/\+1/.test(doneRow.querySelector('.stage-who')?.textContent || '')) problems.push('a shared finished step does not count the other person');
 if (!/R\. Designer/.test(doneRow.querySelector('.stage-who')?.textContent || '')) problems.push('the team is not listed on a finished step');
 // ...and the person who signed it is with the day they signed it - date and
 // name are one fact, in one cell.
@@ -334,9 +338,9 @@ if (!/Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) probl
 {
   const threeRow = box(result.three).querySelector('.stage-row');
   const lines = threeRow.querySelectorAll('.stage-who .who-line');
-  if (lines.length !== 2) problems.push('three names are written as ' + lines.length + ' lines, expected 2');
-  if (!threeRow.querySelector('.stage-who .who-more')) problems.push('the third person is not counted on the second line');
-  else if (!/\+1/.test(threeRow.querySelector('.stage-who .who-more').textContent)) problems.push('the count is not +1');
+  if (lines.length !== 1) problems.push('three names are written as ' + lines.length + ' lines, expected 1');
+  if (!threeRow.querySelector('.stage-who .who-more')) problems.push('the other people on the step are not counted');
+  else if (!/\+2/.test(threeRow.querySelector('.stage-who .who-more').textContent)) problems.push('the count is not +2');
   if (!/S\. Third/.test(threeRow.querySelector('.stage-who .who-stack')?.getAttribute('title') || '')) {
     problems.push('the hidden third name is not in the cell title');
   }
@@ -376,7 +380,7 @@ if (!/Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) probl
 {
   if (!result.multi.bothTicked) problems.push('ticking a second name drops the first');
   if (!result.multi.stillOpen) problems.push('the picker closes on every tick, so a team cannot be picked');
-  if (!result.multi.namesOnButton) problems.push('the button behind the picker does not name everybody ticked');
+  if (!result.multi.firstAndCountOnButton) problems.push('the button behind the picker does not name the first person and count the rest');
   if (!result.multi.removesOnSecondClick) problems.push('clicking a ticked name again does not take them off');
 }
 

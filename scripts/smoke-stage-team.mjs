@@ -107,12 +107,14 @@ const mineOpts = Array.from(mine.querySelectorAll('.pick-opt'));
 if (mineOpts.length !== 3) problems.push('menu should offer clear + 2 designers, got ' + mineOpts.length);
 const shared = parse(result.shared);
 const sharedBtn = shared.querySelector('.pick-btn');
-// Both names, one per line. Counting them hid who the second person was.
-if (!/Om Tale/.test(sharedBtn?.textContent || '') || !/Pratham Tauta/.test(sharedBtn?.textContent || '')) {
-  problems.push('a shared step does not name both people ("' + (sharedBtn?.textContent || '').trim() + '")');
+// One line, whatever the team: the first name, then how many more are on it.
+// Both names are still there - on the field's title and in the open menu - but
+// the box itself never changes shape.
+if (!/Om Tale/.test(sharedBtn?.textContent || '')) {
+  problems.push('a shared step does not name the person on it ("' + (sharedBtn?.textContent || '').trim() + '")');
 }
-if (/\+\d/.test(sharedBtn?.textContent || '')) problems.push('a shared step still counts instead of naming');
-else if (!/Om Tale, Pratham Tauta/.test(sharedBtn.getAttribute('title') || '')) problems.push('the picker does not name both people');
+if (!/\+1/.test(sharedBtn?.textContent || '')) problems.push('a shared step does not count the second person');
+if (!/Om Tale, Pratham Tauta/.test(sharedBtn.getAttribute('title') || '')) problems.push('the picker does not name both people');
 const on = Array.from(shared.querySelectorAll('.pick-opt')).filter((o) => o.getAttribute('aria-selected') === 'true');
 if (on.length !== 2) problems.push('both people on the step are not shown as on it (' + on.length + ')');
 const clear = Array.from(shared.querySelectorAll('.pick-opt')).find((o) => o.dataset.clear === '1');
