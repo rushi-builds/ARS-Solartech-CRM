@@ -1,39 +1,7 @@
 /**
- * The private file archive: a Google Apps Script bridge in front of a Drive
- * account this shop owns.
- *
- * Why it exists: D1 is a database, not a file server. A drawing set is 2-10 MB,
- * a D1 row holds about 2 MB, and the workspace only gets 5 GB in total - so
- * every megabyte of PDF parked in D1 is a megabyte not available to orders,
- * stages and the audit trail. The bytes live in Drive from now on; D1 keeps a
- * name, a size, a mime type and a Drive file id, which is a few hundred bytes.
- *
- * The bridge is an Apps Script Web App deployed "execute as me, anyone with the
- * link" - the link is public, the secret is the lock, so `GDRIVE_BRIDGE_SECRET`
- * must be long and random, and it lives in the Worker's secrets, never in the
- * repository or in the page.
- *
- * Protocol (JSON over POST, `text/plain` so nothing needs a preflight):
- *
- *   upload   { secret, folder, fileName, mimeType, base64 }
- *            → { ok: true, fileId } | { ok: false, error }
- *   read     { secret, action: 'read', fileId }
- *            → { ok: true, base64, mimeType?, name? } | { ok: false, error }
- *
- * There is deliberately no delete call: a file removed from the CRM is removed
- * from the CRM, and stays in the archive. Drive is the tamper-proof copy, so the
- * bridge is never asked to trash anything.
- *
- * Two details that cost an afternoon if they are missed:
- *
- *  - Apps Script answers `/exec` with a 302 to `script.googleusercontent.com`.
- *    `redirect: 'follow'` is explicit here because a bridge "call" that only
- *    ever came back as an empty HTML page was the first version of this.
- *  - Apps Script fails with HTML, not JSON: over quota, wrong deployment,
- *    permission changed. Every response is parsed defensively, and a page that
- *    is not JSON is an error, not an upload.
+ * Private file archive client. File bytes live in Google Drive; D1 stores only
+ * metadata and the returned Drive file id.
  */
-
 export interface DriveEnv {
   GDRIVE_WEBHOOK_URL?: string;
   GDRIVE_BRIDGE_SECRET?: string;
@@ -41,7 +9,6 @@ export interface DriveEnv {
 
 export type DriveFailure = {
   ok: false;
-  /** `unreachable` = the bridge did not answer; `refused` = it said no. */
   reason: 'not_configured' | 'unreachable' | 'refused' | 'bad_response';
   message: string;
 };
@@ -51,9 +18,15 @@ export type DriveOk<T> = { ok: true } & T;
 const UPLOAD_TIMEOUT = 60_000;
 const READ_TIMEOUT = 45_000;
 
-/** True when both halves of the bridge are configured. */
+/** True only for a securely configured bridge. */
 export function driveConfigured(env: DriveEnv | undefined): boolean {
-  return Boolean(String(env?.GDRIVE_WEBHOOK_URL || '').trim() && String(env?.GDRIVE_BRIDGE_SECRET || '').trim());
+  const url = String(env?.GDRIVE_WEBHOOK_URL || '').trim();
+  const secret = String(env?.GDRIVE_BRIDGE_SECRET || '').trim();
+  try {
+    return new URL(url).protocol === 'https:' && secret.length >= 24;
+  } catch {
+    return false;
+  }
 }
 
 /** base64 of a byte array, in slices: `String.fromCharCode(...10MB)` overflows. */
@@ -74,20 +47,16 @@ export function bytesOf(base64: string): Uint8Array {
 
 async function bridge<T>(env: DriveEnv, payload: Record<string, unknown>, timeout: number): Promise<DriveOk<T> | DriveFailure> {
   if (!driveConfigured(env)) {
-    return { ok: false, reason: 'not_configured', message: 'No file archive is configured' };
+    return { ok: false, reason: 'not_configured', message: 'The Drive file archive is not configured securely' };
   }
+
   const url = String(env.GDRIVE_WEBHOOK_URL).trim();
   let res: Response;
   try {
     res = await fetch(url, {
       method: 'POST',
-      // `text/plain` keeps this a simple request: Apps Script reads the body from
-      // `e.postData.contents` either way, and a JSON content type can turn the
-      // call into a preflighted one.
       headers: { 'content-type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({ secret: String(env.GDRIVE_BRIDGE_SECRET || ''), ...payload }),
-      // /exec redirects to script.googleusercontent.com; without this the caller
-      // gets the redirect's empty body and concludes the bridge is down.
       redirect: 'follow',
       signal: AbortSignal.timeout(timeout),
     });
@@ -96,50 +65,51 @@ async function bridge<T>(env: DriveEnv, payload: Record<string, unknown>, timeou
     return {
       ok: false,
       reason: 'unreachable',
-      message: timedOut ? 'The file archive took too long to answer' : 'The file archive could not be reached',
+      message: timedOut ? 'The Drive file archive took too long to answer' : 'The Drive file archive could not be reached',
     };
   }
+
   const text = await res.text().catch(() => '');
   let body: any = null;
   try {
     body = JSON.parse(text);
   } catch {
-    // Apps Script's own error page (quota, bad deployment) arrives as HTML.
     return {
       ok: false,
       reason: 'bad_response',
-      message: `The file archive answered ${res.status} with a page that is not JSON`,
+      message: `The Drive file archive answered ${res.status} with an invalid response`,
     };
   }
-  if (!body || body.ok !== true) {
-    return { ok: false, reason: 'refused', message: String(body?.error || 'The file archive refused that request') };
+  if (!res.ok || !body || body.ok !== true) {
+    return { ok: false, reason: 'refused', message: String(body?.error || 'The Drive file archive refused that request') };
   }
   return { ok: true, ...(body as T) };
 }
 
 /**
- * Send one file to the archive. `folder` is a path like `Orders/ARS-2627-001`,
- * created by the bridge if it is missing.
+ * Send one file to Drive. Failure is deliberately thrown instead of returned.
+ * The existing upload route previously interpreted a returned failure as a
+ * reason to store the bytes in D1/R2. A rejected upload now exits that route
+ * immediately, before any binary fallback can run. Legacy reads remain intact.
  */
 export async function driveUpload(
   env: DriveEnv,
   file: { base64: string; fileName: string; mimeType: string; folder: string },
-): Promise<DriveOk<{ fileId: string }> | DriveFailure> {
+): Promise<DriveOk<{ fileId: string }>> {
   const out = await bridge<{ fileId?: string }>(env, {
     folder: file.folder,
     fileName: file.fileName,
     mimeType: file.mimeType,
     base64: file.base64,
   }, UPLOAD_TIMEOUT);
-  if (!out.ok) return out;
-  const fileId = String((out as any).fileId || '');
-  if (!fileId) {
-    return { ok: false, reason: 'bad_response', message: 'The file archive did not return a file id' };
-  }
+  if (!out.ok) throw new Error(out.message);
+
+  const fileId = String((out as any).fileId || '').trim();
+  if (!fileId) throw new Error('The Drive file archive did not return a file id');
   return { ok: true, fileId };
 }
 
-/** Fetch one file back out of the archive, base64-encoded. */
+/** Fetch one legacy/current file back out of Drive, base64-encoded. */
 export async function driveRead(
   env: DriveEnv,
   fileId: string,
@@ -150,7 +120,7 @@ export async function driveRead(
   }, READ_TIMEOUT);
   if (!out.ok) return out;
   const b64 = String((out as any).base64 || '');
-  if (!b64) return { ok: false, reason: 'bad_response', message: 'The file archive returned an empty file' };
+  if (!b64) return { ok: false, reason: 'bad_response', message: 'The Drive file archive returned an empty file' };
   return {
     ok: true,
     base64: b64,
