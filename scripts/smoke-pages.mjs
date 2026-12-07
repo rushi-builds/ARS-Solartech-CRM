@@ -44,8 +44,8 @@ const { DEFAULT_ACCESS, PAGE_ACTIONS, WORK_PAGES, ADMIN_PAGES, ACCESS_VERSION, w
 
 console.log('\nthe screens are their own ticks, grouped like the menu');
 {
-  ok(Array.isArray(PAGE_ACTIONS) && PAGE_ACTIONS.length === 11, 'eleven screens', String(PAGE_ACTIONS.length));
-  ok(WORK_PAGES.length === 7 && ADMIN_PAGES.length === 4, 'seven work pages and four under Administration',
+  ok(Array.isArray(PAGE_ACTIONS) && PAGE_ACTIONS.length === 12, 'twelve screens', String(PAGE_ACTIONS.length));
+  ok(WORK_PAGES.length === 8 && ADMIN_PAGES.length === 4, 'eight work pages and four under Administration',
     `${WORK_PAGES.length} + ${ADMIN_PAGES.length}`);
   for (const page of ['page_dashboard', 'page_orders', 'page_activity', 'page_sessions']) {
     ok(PAGE_ACTIONS.includes(page), `${page} is one of them`);
@@ -77,7 +77,7 @@ console.log('\nAdministration starts with the admin');
 
 console.log('\nthe upgrade adds the ticks instead of taking screens away');
 {
-  ok(ACCESS_VERSION === 6, 'the matrix rules are on version 6 (Design reassign arrives with approval)', String(ACCESS_VERSION));
+  ok(ACCESS_VERSION === 7, 'the matrix rules are on version 7 (the Design desk arrives with Orders)', String(ACCESS_VERSION));
   const old = withAccessVersion({
     access: { owner: ['order', 'page_users'], admin: ['order'], manager: ['order'], editor: ['order', 'des'], viewer: [] },
     accessVersion: 2,
@@ -100,6 +100,27 @@ console.log('\nthe upgrade adds the ticks instead of taking screens away');
   ok(custom.access['store keeper'].includes('page_orders') &&
     !custom.access['store keeper'].includes('page_activity'),
     'a custom role gets the work pages and nothing from Administration');
+
+  // v6 -> v7: the Design desk. It follows Orders rather than being handed to
+  // everybody, and a list that was written without Orders - a floor kept to the
+  // dispatch log, or one person shown only Customers - stays as narrow as it was.
+  const v6 = withAccessVersion({
+    access: { owner: ['page_orders', 'page_settings'], viewer: ['page_customers'] },
+    accessDept: { Design: ['page_orders', 'des'], Dispatch: ['page_dispatch'] },
+    accessPeople: { u1: ['page_orders'], u2: ['page_reports'] },
+    accessVersion: 6,
+  });
+  ok(v6.access.owner.includes('page_design'), 'a role that could open Orders gains the Design desk');
+  ok(!v6.access.viewer.includes('page_design'), 'a role without Orders is left exactly as narrow as it was');
+  ok(v6.accessDept.Design.includes('page_design'), 'a department rule that had Orders gains it too');
+  ok(!v6.accessDept.Dispatch.includes('page_design'), 'a department rule without Orders does not');
+  ok(v6.accessPeople.u1.includes('page_design') && !v6.accessPeople.u2.includes('page_design'),
+    'and a person\'s own list follows the same rule');
+  const before = { accessDept: { Design: ['page_orders'] }, accessPeople: { u1: ['page_orders'] } };
+  const untouched = withAccessVersion({ ...before, accessVersion: 6 });
+  ok(untouched.accessDept !== before.accessDept && before.accessDept.Design.length === 1 &&
+    before.accessPeople.u1.length === 1,
+    'the upgrade writes new maps instead of editing the stored row in place');
 }
 
 console.log('\nthe sidebar is the list of ticks, and nothing else');

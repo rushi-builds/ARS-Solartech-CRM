@@ -1,0 +1,187 @@
+/**
+ * The Design desk.
+ *
+ * The design department's own page, and the thing it must never do: become a
+ * second copy of the stage table. A designer sees what is on their desk, what is
+ * in the pool and an Accept button; the TL sees the queue, the load on each
+ * designer, and the picker on every row. Both views are drawn by the same
+ * function from the same order data, so these checks are about the two sides of
+ * that one page.
+ *
+ * It also pins the wiring that is easy to forget: a page is four places in the
+ * app (VIEWS, the render table, the nav, the hash fallback) plus the access tick
+ * and the server's page list. A missing one is a tab that silently bounces back
+ * to the dashboard.
+ */
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+
+const source = readFileSync('public/app.js', 'utf8');
+const plan = readFileSync('src/plan.ts', 'utf8');
+const styles = readFileSync('public/styles.css', 'utf8');
+
+const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+  url: 'https://crm.test/',
+  runScripts: 'dangerously',
+});
+const { window } = dom;
+window.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: 'unauthorized' }) });
+const script = window.document.createElement('script');
+script.textContent = source;
+window.document.body.appendChild(script);
+
+const result = window.eval(`(() => {
+  const stage = { key: 'des', no: 1, actual: 'Designer', label: 'Design & BOM', dept: 'Design' };
+  const orders = [
+    // Nothing decided yet, nobody on it: the pool.
+    { id: 'ARS-2627-009', customer: 'Kirloskar Oil', status: 'open', kwp: 120.5, mt: 4.2,
+      priority: 'Normal', a: {}, apr: {}, asg: {},
+      live: { stageNo: 1, countdown: { des: 3 }, plan: { des: '2026-12-06' } } },
+    // Drawn, with a name: mine.
+    { id: 'ARS-2627-011', customer: 'Bharat Forge', status: 'open', kwp: 250, mt: 9,
+      priority: 'High', a: {}, apr: {}, asg: { des: { sub: 'om', name: 'Om Tale', all: [{ sub: 'om', name: 'Om Tale' }] } },
+      live: { stageNo: 1, countdown: { des: -2 }, plan: { des: '2026-12-01' } } },
+    // Design done, waiting on the TL.
+    { id: 'ARS-2627-012', customer: 'Tata Motors', status: 'open', kwp: 90, mt: 3,
+      priority: 'Normal', a: { des: '2026-12-01' }, apr: {}, asg: { des: { sub: 'pratham', name: 'Pratham Tauta', all: [{ sub: 'pratham', name: 'Pratham Tauta' }] } },
+      live: { stageNo: 2, countdown: { des: null }, plan: { des: '2026-12-01' } } },
+    // Approved, and sent back for changes on a later drawing revision.
+    { id: 'ARS-2627-013', customer: 'Cummins', status: 'open', kwp: 60, mt: 2,
+      priority: 'Normal', a: { des: '2026-11-28', apr: '2026-11-30' }, apr: { des: { state: 'changes' } },
+      asg: { des: { sub: 'pratham', name: 'Pratham Tauta', all: [{ sub: 'pratham', name: 'Pratham Tauta' }] } },
+      live: { stageNo: 2, countdown: { des: null }, plan: { des: '2026-11-28' } } },
+  ];
+  const people = [
+    { dept: 'Design', sub: 'om', name: 'Om Tale' },
+    { dept: 'Design', sub: 'pratham', name: 'Pratham Tauta' },
+    { dept: 'Purchase', sub: 'vp', name: 'Vishal Patil' },
+  ];
+  const boot = (me, caps) => {
+    S.d = { me, today: '2026-12-03', deptPeople: people, orders, stageRequests: [],
+      meta: { stages: [stage] } };
+    S.designTab = null;
+    cap = (k) => caps.includes(k);
+  };
+  const original = cap;
+
+  boot({ sub: 'om', role: 'editor', dept: 'Design' }, ['des']);
+  const designer = viewDesign();
+  S.designTab = 'pool';
+  const designerPool = viewDesign();
+
+  boot({ sub: 'pratham', role: 'editor', dept: 'Design' }, ['apr', 'das']);
+  const tl = viewDesign();
+  S.designTab = 'all';
+  const tlAll = viewDesign();
+
+  // A Purchase editor holding Design reassign: the tick is not a passport.
+  boot({ sub: 'vp', role: 'editor', dept: 'Purchase' }, ['apr', 'das']);
+  const foreign = viewDesign();
+
+  // The tab is a tick, and then a floor: the tick alone must not put a design
+  // desk in front of Sales, and unticking must close it for the designers too.
+  cap = original;
+  const gate = (role, dept, capsMap) => {
+    S.d = { me: { sub: 'x', role, dept }, capabilities: capsMap };
+    return canPage('design');
+  };
+  const gates = {
+    sales: gate('editor', 'Sales', { page_design: true, des: false, apr: false, das: false }),
+    designer: gate('editor', 'Design', { page_design: true, des: true }),
+    tl: gate('editor', 'Design', { page_design: true, das: true }),
+    noTick: gate('editor', 'Design', { page_design: false, des: true }),
+    owner: gate('owner', 'Management', { page_design: true }),
+  };
+  return { designer, designerPool, tl, tlAll, foreign, gates };
+})()`);
+
+const problems = [];
+const parse = (html) => {
+  const el = window.document.createElement('div');
+  el.innerHTML = html;
+  return el;
+};
+
+/* ── the designer's side ─────────────────────────────────────── */
+const me = parse(result.designer);
+const text = me.textContent || '';
+if (!/My work/.test(text)) problems.push('the desk has no "My work" tab');
+// The pool order is his to take, and taking it is one button - not a menu.
+// What he is asked to see on his own work: days, kWp, weight, and the plan.
+if (!/ARS-2627-011/.test(text)) problems.push('a drawing on the designer does not appear on his desk');
+if (!/250 kWp/.test(text)) problems.push('a drawing does not show its kWp');
+if (!/9 MT/.test(text)) problems.push('a drawing does not show its weight');
+if (!/2d late/.test(text)) problems.push('a drawing past its date does not say by how much');
+// Dates are read, not decoded: "01 Dec 26", the same shape as the stage table.
+if (!/01 Dec 26/.test(text)) problems.push('a drawing does not show its planned date');
+// A drawing already with somebody else is not his to take.
+if (me.querySelector('[data-act="stage-claim"][data-id="ARS-2627-011"]')) {
+  problems.push('a drawing already with a designer can still be accepted by somebody else');
+}
+
+/* ── the pool ────────────────────────────────────────────────── */
+const pool = parse(result.designerPool);
+const poolText = pool.textContent || '';
+const take = pool.querySelector('[data-act="stage-claim"][data-stage="des"][data-id="ARS-2627-009"]');
+if (!take) problems.push('a drawing in the pool has no Accept button');
+else if (!/Accept/.test(take.textContent || '')) problems.push('the button on a pool drawing does not say Accept');
+if (!/120\.5 kWp/.test(poolText)) problems.push('a pool drawing does not show its kWp');
+if (!/4\.2 MT/.test(poolText)) problems.push('a pool drawing does not show its weight');
+if (!/3d left/.test(poolText)) problems.push('a pool drawing does not say how long is left');
+if (!/06 Dec 26/.test(poolText)) problems.push('a pool drawing does not show its planned date');
+// A designer without the reassign tick takes work, he does not hand it out.
+if (/assign-toggle/.test(result.designerPool)) {
+  problems.push('a designer without Design reassign can put a name on somebody else');
+}
+
+/* ── the TL's side ───────────────────────────────────────────── */
+const tl = parse(result.tl);
+const tlText = tl.textContent || '';
+if (!/Approvals/.test(tlText)) problems.push('the TL has no approval queue tab');
+if (!/Awaiting approval/.test(tlText)) problems.push('the TL is not shown what is waiting on them');
+if (!/All design/.test(tlText)) problems.push('the TL has no view of every drawing');
+const tabs = Array.from(tl.querySelectorAll('[data-act="dsg-tab"]')).map((b) => b.getAttribute('data-tab'));
+if (tabs.join(',') !== 'mine,pool,approve,all') problems.push('the TL tabs are wrong: ' + tabs.join(','));
+// The queue is the one he starts on - he came to approve, not to draw.
+if (!tl.querySelector('[data-act="dsg-tab"][data-tab="approve"][aria-selected="true"]')) {
+  problems.push('the TL does not land on the approval queue');
+}
+const tlAll = parse(result.tlAll);
+if (!/With the designers/.test(tlAll.textContent || '')) problems.push('the all-design view does not show the load');
+if (!/Pratham Tauta/.test(tlAll.textContent || '')) problems.push('the load list does not name the designers');
+// On every drawing, the names are his to move.
+if (!/assign-toggle/.test(result.tlAll)) problems.push('the TL cannot move a drawing between designers');
+if (!/ARS-2627-009/.test(result.tlAll)) problems.push('a pool drawing is missing from the all-design view');
+
+/* ── a tick belongs to a floor ───────────────────────────────── */
+if (/assign-toggle/.test(result.foreign)) {
+  problems.push('another department holding Design reassign can move Design names');
+}
+
+/* ── the wiring a new page needs ─────────────────────────────── */
+if (!/design: \{ title: 'Design'/.test(source)) problems.push('the Design page is not in VIEWS');
+if (!/design: viewDesign/.test(source)) problems.push('the Design page is not in the render table');
+if (!/\{ id: 'design' \}/.test(source)) problems.push('the Design page is not in the sidebar');
+const fallbacks = source.match(/'dashboard', 'orders', 'design', 'dispatch'/g) || [];
+if (fallbacks.length !== 2) problems.push('a hash fallback list does not know the Design page (' + fallbacks.length + ')');
+if (!/\['page_design', 'Design', 'Work pages'\]/.test(source)) {
+  problems.push('the Design page has no tick on the Access screen');
+}
+if (!/design: 'page_design'/.test(source)) problems.push('the Design page is not tied to its tick');
+if (!/'page_design'/.test(plan)) problems.push('the server has no page_design');
+if (!/ACCESS_VERSION = 7/.test(plan)) problems.push('the access rules were not versioned for the new page');
+if (!result.gates.designer) problems.push('a designer cannot open the Design desk');
+if (!result.gates.tl) problems.push('a TL cannot open the Design desk');
+if (result.gates.sales) problems.push('a Sales editor is handed a Design desk where every button refuses');
+if (result.gates.noTick) problems.push('unticking the Design page does not close it for the floor');
+if (!result.gates.owner) problems.push('the owner cannot look at the Design desk');
+if (!styles.includes('.dsg-row') || !styles.includes('.dsg-who')) problems.push('the desk has no styles');
+if (!/\.dsg-who \{ width: 186px/.test(styles)) problems.push('the desk picker is not the stage table width');
+
+if (problems.length) {
+  console.error('FAIL - design desk smoke test:');
+  for (const p of problems) console.error('  • ' + p);
+  process.exit(1);
+}
+console.log('ok - the Design desk gives the designer his work and the TL the queue');
+process.exit(0);

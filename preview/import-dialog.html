@@ -1,0 +1,65 @@
+<!doctype html><html lang="en" data-theme="light"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Import orders dialog</title>
+<link rel="stylesheet" href="../public/styles.css">
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f4f2ee; padding: 28px; }
+  .modal-host { position: static; pointer-events: auto; }
+  .modal-backdrop { position: static; background: none; padding: 0; }
+</style></head>
+<body><div class="modal-host open" id="modal">
+  <div class="modal-backdrop">
+    <form class="modal wide imp-modal" id="modalForm" autocomplete="off">
+      <button type="button" class="modal-x" data-modal-close="" aria-label="Close">✕</button>
+      <div class="imp-head-row">
+      <span class="imp-head-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5"></path><path d="M12 17v-4.5"></path><path d="M9.8 14.7L12 12.5l2.2 2.2"></path></svg></span>
+      <div>
+        <h3>Import orders</h3>
+        <p class="modal-sub">Adds new orders only — existing ones stay untouched</p>
+      </div>
+    </div>
+      
+    
+    <div class="imp-wizard" id="ordImpWizard">
+      <div class="imp-pane imp-pane-scan" id="ordImpPaneScan">
+        <div class="imp-box imp-upload" id="ordImpBox" role="button" tabindex="0" aria-label="Choose a file to import">
+          <span class="imp-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"></path><path d="M7.5 9.5L12 5l4.5 4.5"></path><path d="M4 20h16"></path></svg></span>
+          <strong>Upload PDF, Excel, or Word file</strong>
+          <small>Drag &amp; drop here or click to browse (.pdf, .xlsx, .docx)</small>
+          <span class="imp-formats"><i>PDF</i><i>XLSX</i><i>DOCX</i><i>CSV</i></span>
+          <input type="file" id="ordImpFile" accept=".xlsx,.xlsm,.xls,.csv,.tsv,.txt,.docx,.doc,.pdf" hidden="">
+        </div>
+        <div class="imp-scan imp-scan-stage" id="ordImpScan" hidden="">
+          <div class="imp-stage-tag">Step 1 · Scanning</div>
+          <div class="imp-dial-wrap">
+            <svg class="imp-dial" viewBox="0 0 128 128" role="img" aria-label="Document match">
+              <circle class="imp-dial-track" cx="64" cy="64" r="54"></circle>
+              <circle class="imp-dial-arc" id="ordImpArc" cx="64" cy="64" r="54" stroke-dasharray="339.3" stroke-dashoffset="339.3"></circle>
+            </svg>
+            <div class="imp-dial-txt"><b id="ordImpPct">0%</b><span>Matched</span></div>
+          </div>
+          <p class="imp-dial-count" id="ordImpCount">Reading the document...</p>
+          <div class="imp-scan-top">
+            <span class="imp-ring" aria-hidden="true"></span>
+            <span class="imp-scan-file" id="ordImpScanFile"></span>
+          </div>
+          <div class="imp-chips" id="ordImpChips"></div>
+          <span class="imp-bar"><i id="ordImpBar"></i></span>
+          <p class="imp-step" id="ordImpStep"></p>
+        </div>
+        <div class="imp-done" id="ordImpDone" hidden=""></div>
+      </div>
+      <div class="imp-success" id="ordImpSuccess" hidden=""></div>
+    </div>
+    <div class="imp-template" id="ordImpTemplate">
+      <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5"></path></svg> Need the exact column format?</span>
+      <a class="btn ghost small" href="#" id="tplLink">Download template</a>
+    </div>
+      <div class="form-actions">
+        <p class="form-foot-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.4-3 8-7 9-4-1-7-4.6-7-9V6z"></path><path d="M9 12l2 2 4-4"></path></svg><span>Your file is encrypted, safe, and private to your team.</span></p>
+        <button type="button" class="btn ghost" data-modal-close="">Cancel</button>
+        <button type="submit" class="btn accept">Import orders</button>
+      </div>
+    </form>
+  </div>
+</div></body></html>

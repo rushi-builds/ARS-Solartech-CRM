@@ -25,7 +25,7 @@ export type AccessAction = (typeof ACCESS_ACTIONS)[number];
  * all", and a page tick must never answer yes to that.
  */
 export const WORK_PAGES = [
-  'page_dashboard', 'page_orders', 'page_dispatch', 'page_reports',
+  'page_dashboard', 'page_orders', 'page_design', 'page_dispatch', 'page_reports',
   'page_customers', 'page_capacity', 'page_analytics',
 ] as const;
 export const ADMIN_PAGES = [
@@ -103,7 +103,7 @@ export const DEFAULT_ACCESS: AccessMap = {
  * to gain the tick the role already had, or the upgrade itself would take order
  * entry away from every Sales editor - the opposite of a fix.
  */
-export const ACCESS_VERSION = 6;
+export const ACCESS_VERSION = 7;
 
 /**
  * Bring a stored settings row up to the Access rules in this build.
@@ -183,6 +183,32 @@ export function withAccessVersion<S extends {
       const list = access[role] || [];
       if (list.includes('apr') && !list.includes('das')) access[role] = [...list, 'das'];
     }
+  }
+  // v6 -> v7: the Design desk, a page of its own. The front door is a tick like
+  // every other screen, and a page nobody was given is a page nobody can open -
+  // an upgrade would have shipped a tab that was greyed out for the whole shop.
+  // So the new page follows Orders: whoever may open the order book may open the
+  // drawings that come out of it. A list without Orders was written narrow on
+  // purpose, and it stays narrow. The same rule is applied to department rules
+  // and to personal lists, because either of those can replace the role's list.
+  if (from < 7) {
+    // Copied, never edited in place: the caller still holds the stored row, and a
+    // rule written straight into it makes "nothing changed" and "the upgrade
+    // changed it" the same object - so the save that should follow is skipped.
+    const copy = (map: Record<string, string[]> | undefined): Record<string, string[]> => {
+      const out: Record<string, string[]> = {};
+      for (const [k, list] of Object.entries(map || {})) out[k] = Array.isArray(list) ? [...list] : [];
+      return out;
+    };
+    const give = (list: string[]) => {
+      if (list.includes('page_orders') && !list.includes('page_design')) list.push('page_design');
+    };
+    for (const list of Object.values(access)) if (Array.isArray(list)) give(list);
+    const accessDept = copy(s.accessDept);
+    const accessPeople = copy(s.accessPeople);
+    for (const list of Object.values(accessDept)) give(list);
+    for (const list of Object.values(accessPeople)) give(list);
+    return { ...s, access, accessDept, accessPeople, accessVersion: ACCESS_VERSION };
   }
   return { ...s, access, accessVersion: ACCESS_VERSION };
 }

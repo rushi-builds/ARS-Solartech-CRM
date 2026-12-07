@@ -1,0 +1,800 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Stages panel - preview</title><link rel="stylesheet" href="styles.css" />
+<style>
+ body { margin:0; padding:22px; background:#eef2ef; font-family:var(--font,system-ui,sans-serif); }
+ .frame { max-width:1160px; margin:0 auto 18px; background:var(--surface,#fff); border:1px solid #e4eae6; border-radius:16px; padding:14px 16px 16px; }
+ .sec-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:2px 2px 12px; }
+ .sec-head h3 { margin:2px 0 0; font-size:20px; letter-spacing:-.02em; }
+ .note { max-width:1160px; margin:0 auto 12px; font-size:12.5px; color:#6b6b6b; }
+ .act-list[role="menu"]:not([hidden]) { position: static; margin-top:5px; }
+</style></head><body>
+<p class="note">Preview - asli markup aur asli styles.css se. Assigned to ab chhota fixed column (186px), ek hi card - naam, +N aur caret usi box ke andar.</p>
+<div class="frame">
+  <div class="sec-head"><div><p class="h-eyebrow">Project Progress</p><h3>Stages</h3></div><span class="stage-badge late"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>3 day(s) overdue at Design & BOM</span></div>
+  <div class="stage-wrap"><div class="stage-head">
+    <span>#</span><span>Stage / Task</span><span>Status</span><span>Planned Date</span>
+    <span>Assigned To</span><span>Done Date</span><span>Progress</span><span>Action</span>
+  </div><div class="stage-list"><div class="stage-row done  ">
+    <div class="stage-rail" data-lbl="#"><span class="stage-dot ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg></span></div>
+    <div class="stage-cell">
+      <span class="stage-name">Sales handover</span>
+      <span class="stage-sub">(Order confirmed)</span>
+      
+    </div>
+    <div class="stage-state" data-lbl="Status"><span class="stage-chip done" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Done</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">01 Dec 26</span></span></div>
+    <div class="stage-who" data-lbl="Assigned to"><span class="who-stack was" title="Suraj Chaudhari"><span class="who-line" title="Suraj Chaudhari"><span class="avatar xs">SC</span><span class="who-name">Suraj Chaudhari</span></span></span></div>
+    <div class="stage-done-cell" data-lbl="Done"><span class="date-chip ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span class="date-txt">03 Dec 26</span></span>
+       <span class="done-by" title="Done by Suraj Chaudhari">by Suraj Chaudhari</span></div>
+    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">100%</span>
+    <span class="pg-bar"><i class="pg-fill full" style="width:100%"></i></span></div>
+    <div class="stage-act"><div class="act-menu">
+        <button type="button" class="act-btn " data-act="act-menu-open"
+          aria-haspopup="menu" aria-expanded="false" title="Reopen / Need Changes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Reopen</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+        </button>
+        <div class="act-list" role="menu" hidden>
+          <button type="button" class="act-opt " role="menuitem" data-act="stage-reopen" data-id="ARS-2627-001" data-stage="sal" data-name="Sales handover">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Reopen</span>
+          </button>
+          <button type="button" class="act-opt bad" role="menuitem" data-act="stage-changes" data-id="ARS-2627-001" data-stage="sal" data-name="Sales handover">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Need Changes</span>
+          </button></div>
+      </div></div>
+  </div><div class="stage-row  current ">
+    <div class="stage-rail" data-lbl="#"><span class="stage-dot now">2</span></div>
+    <div class="stage-cell">
+      <span class="stage-name">Design &amp; BOM</span>
+      <span class="stage-sub">(Designer)</span>
+      
+    </div>
+    <div class="stage-state" data-lbl="Status"><span class="stage-chip on" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>In Progress</span></span><span class="cd late">3d late</span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">03 Dec 26</span></span></div>
+    <div class="stage-who" data-lbl="Assigned to"><div class="pick">
+    <button type="button" class="pick-btn set" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="Om Tale, Shubham Udgave, Rohan Suryawanshi">
+      <span class="who-stack pick-stack" title="Om Tale, Shubham Udgave, Rohan Suryawanshi"><span class="who-line" title="Om Tale, Shubham Udgave, Rohan Suryawanshi"><span class="avatar xs">OT</span><span class="who-name">Om Tale</span><span class="who-more" title="Shubham Udgave, Rohan Suryawanshi">+2</span></span></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      
+      <button type="button" class="pick-opt" role="option"
+        aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="des" data-sub="" data-clear="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
+      </button>
+      
+        <button type="button" class="pick-opt on" role="option"
+          aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="des" data-sub="om">
+          <span class="avatar xs">OT</span><span>Om Tale</span>
+        </button>
+        <button type="button" class="pick-opt on" role="option"
+          aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="des" data-sub="su">
+          <span class="avatar xs">SU</span><span>Shubham Udgave</span>
+        </button>
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="des" data-sub="pt">
+          <span class="avatar xs">PT</span><span>Pratham Tauta</span>
+        </button>
+      
+      
+    </div>
+    
+  </div></div>
+    <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
+    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">55%</span>
+    <span class="pg-bar"><i class="pg-fill " style="width:55%"></i></span></div>
+    <div class="stage-act"><div class="act-menu">
+        <button type="button" class="act-btn ok" data-act="act-menu-open"
+          aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+        </button>
+        <div class="act-list" role="menu" hidden>
+          <button type="button" class="act-opt ok" role="menuitem" data-act="stage-set" data-id="ARS-2627-001" data-stage="des">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span>
+          </button>
+          <button type="button" class="act-opt hold" role="menuitem" data-act="stage-hold" data-id="ARS-2627-001" data-stage="des" data-name="Design &amp; BOM">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.2" y="5" width="3.2" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.2" height="14" rx="1.2"/></svg><span>On Hold</span>
+          </button>
+          <button type="button" class="act-opt bad" role="menuitem" data-act="stage-changes" data-id="ARS-2627-001" data-stage="des" data-name="Design &amp; BOM">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Need Changes</span>
+          </button></div>
+      </div></div>
+  </div><div class="stage-row   ">
+    <div class="stage-rail" data-lbl="#"><span class="stage-dot ">3</span></div>
+    <div class="stage-cell">
+      <span class="stage-name">Design approval</span>
+      <span class="stage-sub">(Design TL)</span>
+      
+    </div>
+    <div class="stage-state" data-lbl="Status"><span class="stage-chip wait" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Awaiting</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">05 Dec 26</span></span></div>
+    <div class="stage-who" data-lbl="Assigned to"><div class="pick">
+    <button type="button" class="pick-btn set" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="Pratham Tauta, Saurabh Ambekar">
+      <span class="who-stack pick-stack" title="Pratham Tauta, Saurabh Ambekar"><span class="who-line" title="Pratham Tauta, Saurabh Ambekar"><span class="avatar xs">PT</span><span class="who-name">Pratham Tauta</span><span class="who-more" title="Saurabh Ambekar">+1</span></span></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      
+      <button type="button" class="pick-opt" role="option"
+        aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="apr" data-sub="" data-clear="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
+      </button>
+      
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="apr" data-sub="om">
+          <span class="avatar xs">OT</span><span>Om Tale</span>
+        </button>
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="apr" data-sub="su">
+          <span class="avatar xs">SU</span><span>Shubham Udgave</span>
+        </button>
+        <button type="button" class="pick-opt on" role="option"
+          aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="apr" data-sub="pt">
+          <span class="avatar xs">PT</span><span>Pratham Tauta</span>
+        </button>
+      
+      
+    </div>
+    
+  </div></div>
+    <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
+    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">55%</span>
+    <span class="pg-bar"><i class="pg-fill " style="width:55%"></i></span></div>
+    <div class="stage-act"><div class="act-menu">
+        <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
+          aria-haspopup="menu" aria-expanded="false" title="Approve / On Hold / Need Changes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Approve</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+        </button>
+        <div class="act-list" role="menu" hidden>
+          <button type="button" class="act-opt ok blocked" role="menuitem" data-act="stage-blocked" data-wait="Design &amp; BOM" data-name="Design approval">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Approve</span>
+          </button>
+          <button type="button" class="act-opt hold" role="menuitem" data-act="stage-hold" data-id="ARS-2627-001" data-stage="apr" data-name="Design approval">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.2" y="5" width="3.2" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.2" height="14" rx="1.2"/></svg><span>On Hold</span>
+          </button>
+          <button type="button" class="act-opt bad" role="menuitem" data-act="stage-changes" data-id="ARS-2627-001" data-stage="apr" data-name="Design approval">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Need Changes</span>
+          </button></div>
+      </div></div>
+  </div><div class="stage-row   ">
+    <div class="stage-rail" data-lbl="#"><span class="stage-dot ">4</span></div>
+    <div class="stage-cell">
+      <span class="stage-name">Material procurement</span>
+      <span class="stage-sub">(Material planning)</span>
+      
+    </div>
+    <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">11 Dec 26</span></span></div>
+    <div class="stage-who" data-lbl="Assigned to"><div class="pick">
+    <button type="button" class="pick-btn set" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="Saurabh Ambekar">
+      <span class="who-stack pick-stack" title="Saurabh Ambekar"><span class="who-line" title="Saurabh Ambekar"><span class="avatar xs">SA</span><span class="who-name">Saurabh Ambekar</span></span></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      
+      <button type="button" class="pick-opt" role="option"
+        aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="mat" data-sub="" data-clear="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
+      </button>
+      
+        <button type="button" class="pick-opt on" role="option"
+          aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="mat" data-sub="sa">
+          <span class="avatar xs">SA</span><span>Saurabh Ambekar</span>
+        </button>
+      
+      
+    </div>
+    
+  </div></div>
+    <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
+    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
+    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
+    <div class="stage-act"><div class="act-menu">
+        <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
+          aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+        </button>
+        <div class="act-list" role="menu" hidden>
+          <button type="button" class="act-opt ok blocked" role="menuitem" data-act="stage-blocked" data-wait="Design &amp; BOM" data-name="Material procurement">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span>
+          </button>
+          <button type="button" class="act-opt hold" role="menuitem" data-act="stage-hold" data-id="ARS-2627-001" data-stage="mat" data-name="Material procurement">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.2" y="5" width="3.2" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.2" height="14" rx="1.2"/></svg><span>On Hold</span>
+          </button>
+          <button type="button" class="act-opt bad" role="menuitem" data-act="stage-changes" data-id="ARS-2627-001" data-stage="mat" data-name="Material procurement">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Need Changes</span>
+          </button></div>
+      </div></div>
+  </div><div class="stage-row   ">
+    <div class="stage-rail" data-lbl="#"><span class="stage-dot ">5</span></div>
+    <div class="stage-cell">
+      <span class="stage-name">Production start</span>
+      <span class="stage-sub">(Production)</span>
+      
+    </div>
+    <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">12 Dec 26</span></span></div>
+    <div class="stage-who" data-lbl="Assigned to"><div class="pick">
+    <button type="button" class="pick-btn" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="Who works this step">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span class="pick-lbl">Who works this?</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      
+      <button type="button" class="pick-opt on" role="option"
+        aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="ps" data-sub="" data-clear="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
+      </button>
+      
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="ps" data-sub="vp">
+          <span class="avatar xs">VP</span><span>Vishal Patil</span>
+        </button>
+      
+      
+    </div>
+    
+  </div></div>
+    <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
+    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
+    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
+    <div class="stage-act"><div class="act-menu">
+        <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
+          aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes / Accept">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+        </button>
+        <div class="act-list" role="menu" hidden>
+          <button type="button" class="act-opt ok blocked" role="menuitem" data-act="stage-blocked" data-wait="Design &amp; BOM" data-name="Production start">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span>
+          </button>
+          <button type="button" class="act-opt hold" role="menuitem" data-act="stage-hold" data-id="ARS-2627-001" data-stage="ps" data-name="Production start">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.2" y="5" width="3.2" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.2" height="14" rx="1.2"/></svg><span>On Hold</span>
+          </button>
+          <button type="button" class="act-opt bad" role="menuitem" data-act="stage-changes" data-id="ARS-2627-001" data-stage="ps" data-name="Production start">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Need Changes</span>
+          </button>
+          <button type="button" class="act-opt take" role="menuitem" data-act="stage-claim" data-id="ARS-2627-001" data-stage="ps">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Accept</span>
+          </button></div>
+      </div></div>
+  </div><div class="stage-row   ">
+    <div class="stage-rail" data-lbl="#"><span class="stage-dot ">6</span></div>
+    <div class="stage-cell">
+      <span class="stage-name">Production completion</span>
+      <span class="stage-sub">(Production)</span>
+      
+    </div>
+    <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">12 Dec 26</span></span></div>
+    <div class="stage-who" data-lbl="Assigned to"><div class="pick">
+    <button type="button" class="pick-btn set" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="Vishal Patil">
+      <span class="who-stack pick-stack" title="Vishal Patil"><span class="who-line" title="Vishal Patil"><span class="avatar xs">VP</span><span class="who-name">Vishal Patil</span></span></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      
+      <button type="button" class="pick-opt" role="option"
+        aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="pf" data-sub="" data-clear="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
+      </button>
+      
+        <button type="button" class="pick-opt on" role="option"
+          aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="pf" data-sub="vp">
+          <span class="avatar xs">VP</span><span>Vishal Patil</span>
+        </button>
+      
+      
+    </div>
+    
+  </div></div>
+    <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
+    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
+    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
+    <div class="stage-act"><div class="act-menu">
+        <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
+          aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+        </button>
+        <div class="act-list" role="menu" hidden>
+          <button type="button" class="act-opt ok blocked" role="menuitem" data-act="stage-blocked" data-wait="Design &amp; BOM" data-name="Production completion">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span>
+          </button>
+          <button type="button" class="act-opt hold" role="menuitem" data-act="stage-hold" data-id="ARS-2627-001" data-stage="pf" data-name="Production completion">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.2" y="5" width="3.2" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.2" height="14" rx="1.2"/></svg><span>On Hold</span>
+          </button>
+          <button type="button" class="act-opt bad" role="menuitem" data-act="stage-changes" data-id="ARS-2627-001" data-stage="pf" data-name="Production completion">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Need Changes</span>
+          </button></div>
+      </div></div>
+  </div><div class="stage-row   ">
+    <div class="stage-rail" data-lbl="#"><span class="stage-dot ">7</span></div>
+    <div class="stage-cell">
+      <span class="stage-name">QC inspection</span>
+      <span class="stage-sub">(Quality inspection)</span>
+      
+    </div>
+    <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">14 Dec 26</span></span></div>
+    <div class="stage-who" data-lbl="Assigned to"><div class="pick">
+    <button type="button" class="pick-btn" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="Who works this step">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span class="pick-lbl">Who works this?</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      
+      <button type="button" class="pick-opt on" role="option"
+        aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="qc" data-sub="" data-clear="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
+      </button>
+      
+      <span class="pick-empty">Nobody in this team yet</span>
+      
+    </div>
+    
+  </div></div>
+    <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
+    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
+    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
+    <div class="stage-act"><div class="act-menu">
+        <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
+          aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes / Accept">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+        </button>
+        <div class="act-list" role="menu" hidden>
+          <button type="button" class="act-opt ok blocked" role="menuitem" data-act="stage-blocked" data-wait="Design &amp; BOM" data-name="QC inspection">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span>
+          </button>
+          <button type="button" class="act-opt hold" role="menuitem" data-act="stage-hold" data-id="ARS-2627-001" data-stage="qc" data-name="QC inspection">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.2" y="5" width="3.2" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.2" height="14" rx="1.2"/></svg><span>On Hold</span>
+          </button>
+          <button type="button" class="act-opt bad" role="menuitem" data-act="stage-changes" data-id="ARS-2627-001" data-stage="qc" data-name="QC inspection">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Need Changes</span>
+          </button>
+          <button type="button" class="act-opt take" role="menuitem" data-act="stage-claim" data-id="ARS-2627-001" data-stage="qc">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Accept</span>
+          </button></div>
+      </div></div>
+  </div><div class="stage-row   ">
+    <div class="stage-rail" data-lbl="#"><span class="stage-dot ">8</span></div>
+    <div class="stage-cell">
+      <span class="stage-name">Dispatch</span>
+      <span class="stage-sub">(Packing &amp; dispatch)</span>
+      
+    </div>
+    <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">15 Dec 26</span></span></div>
+    <div class="stage-who" data-lbl="Assigned to"><div class="pick">
+    <button type="button" class="pick-btn" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="Who works this step">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span class="pick-lbl">Who works this?</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      
+      <button type="button" class="pick-opt on" role="option"
+        aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="dsp" data-sub="" data-clear="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
+      </button>
+      
+      <span class="pick-empty">Nobody in this team yet</span>
+      
+    </div>
+    
+  </div></div>
+    <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
+    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
+    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
+    <div class="stage-act"><div class="act-menu">
+        <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
+          aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes / Accept">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+        </button>
+        <div class="act-list" role="menu" hidden>
+          <button type="button" class="act-opt ok blocked" role="menuitem" data-act="stage-blocked" data-wait="Design &amp; BOM" data-name="Dispatch">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span>
+          </button>
+          <button type="button" class="act-opt hold" role="menuitem" data-act="stage-hold" data-id="ARS-2627-001" data-stage="dsp" data-name="Dispatch">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.2" y="5" width="3.2" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.2" height="14" rx="1.2"/></svg><span>On Hold</span>
+          </button>
+          <button type="button" class="act-opt bad" role="menuitem" data-act="stage-changes" data-id="ARS-2627-001" data-stage="dsp" data-name="Dispatch">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Need Changes</span>
+          </button>
+          <button type="button" class="act-opt take" role="menuitem" data-act="stage-claim" data-id="ARS-2627-001" data-stage="dsp">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Accept</span>
+          </button></div>
+      </div></div>
+  </div></div></div>
+</div>
+<div class="frame">
+  <div class="sec-head"><div><p class="h-eyebrow">Dropdown</p><h3>Khula hua</h3></div></div>
+  <div class="stage-wrap"><div class="stage-head">
+    <span>#</span><span>Stage / Task</span><span>Status</span><span>Planned Date</span>
+    <span>Assigned To</span><span>Done Date</span><span>Progress</span><span>Action</span>
+  </div><div class="stage-list"><div class="stage-row done  ">
+    <div class="stage-rail" data-lbl="#"><span class="stage-dot ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg></span></div>
+    <div class="stage-cell">
+      <span class="stage-name">Sales handover</span>
+      <span class="stage-sub">(Order confirmed)</span>
+      
+    </div>
+    <div class="stage-state" data-lbl="Status"><span class="stage-chip done" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Done</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">01 Dec 26</span></span></div>
+    <div class="stage-who" data-lbl="Assigned to"><span class="who-stack was" title="Suraj Chaudhari"><span class="who-line" title="Suraj Chaudhari"><span class="avatar xs">SC</span><span class="who-name">Suraj Chaudhari</span></span></span></div>
+    <div class="stage-done-cell" data-lbl="Done"><span class="date-chip ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span class="date-txt">03 Dec 26</span></span>
+       <span class="done-by" title="Done by Suraj Chaudhari">by Suraj Chaudhari</span></div>
+    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">100%</span>
+    <span class="pg-bar"><i class="pg-fill full" style="width:100%"></i></span></div>
+    <div class="stage-act"><div class="act-menu">
+        <button type="button" class="act-btn " data-act="act-menu-open"
+          aria-haspopup="menu" aria-expanded="false" title="Reopen / Need Changes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Reopen</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+        </button>
+        <div class="act-list" role="menu">
+          <button type="button" class="act-opt " role="menuitem" data-act="stage-reopen" data-id="ARS-2627-001" data-stage="sal" data-name="Sales handover">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Reopen</span>
+          </button>
+          <button type="button" class="act-opt bad" role="menuitem" data-act="stage-changes" data-id="ARS-2627-001" data-stage="sal" data-name="Sales handover">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Need Changes</span>
+          </button></div>
+      </div></div>
+  </div><div class="stage-row  current ">
+    <div class="stage-rail" data-lbl="#"><span class="stage-dot now">2</span></div>
+    <div class="stage-cell">
+      <span class="stage-name">Design &amp; BOM</span>
+      <span class="stage-sub">(Designer)</span>
+      
+    </div>
+    <div class="stage-state" data-lbl="Status"><span class="stage-chip on" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>In Progress</span></span><span class="cd late">3d late</span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">03 Dec 26</span></span></div>
+    <div class="stage-who" data-lbl="Assigned to"><div class="pick">
+    <button type="button" class="pick-btn set" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="Om Tale, Shubham Udgave, Rohan Suryawanshi">
+      <span class="who-stack pick-stack" title="Om Tale, Shubham Udgave, Rohan Suryawanshi"><span class="who-line" title="Om Tale, Shubham Udgave, Rohan Suryawanshi"><span class="avatar xs">OT</span><span class="who-name">Om Tale</span><span class="who-more" title="Shubham Udgave, Rohan Suryawanshi">+2</span></span></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      
+      <button type="button" class="pick-opt" role="option"
+        aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="des" data-sub="" data-clear="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
+      </button>
+      
+        <button type="button" class="pick-opt on" role="option"
+          aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="des" data-sub="om">
+          <span class="avatar xs">OT</span><span>Om Tale</span>
+        </button>
+        <button type="button" class="pick-opt on" role="option"
+          aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="des" data-sub="su">
+          <span class="avatar xs">SU</span><span>Shubham Udgave</span>
+        </button>
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="des" data-sub="pt">
+          <span class="avatar xs">PT</span><span>Pratham Tauta</span>
+        </button>
+      
+      
+    </div>
+    
+  </div></div>
+    <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
+    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">55%</span>
+    <span class="pg-bar"><i class="pg-fill " style="width:55%"></i></span></div>
+    <div class="stage-act"><div class="act-menu">
+        <button type="button" class="act-btn ok" data-act="act-menu-open"
+          aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+        </button>
+        <div class="act-list" role="menu" hidden>
+          <button type="button" class="act-opt ok" role="menuitem" data-act="stage-set" data-id="ARS-2627-001" data-stage="des">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span>
+          </button>
+          <button type="button" class="act-opt hold" role="menuitem" data-act="stage-hold" data-id="ARS-2627-001" data-stage="des" data-name="Design &amp; BOM">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.2" y="5" width="3.2" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.2" height="14" rx="1.2"/></svg><span>On Hold</span>
+          </button>
+          <button type="button" class="act-opt bad" role="menuitem" data-act="stage-changes" data-id="ARS-2627-001" data-stage="des" data-name="Design &amp; BOM">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Need Changes</span>
+          </button></div>
+      </div></div>
+  </div><div class="stage-row   ">
+    <div class="stage-rail" data-lbl="#"><span class="stage-dot ">3</span></div>
+    <div class="stage-cell">
+      <span class="stage-name">Design approval</span>
+      <span class="stage-sub">(Design TL)</span>
+      
+    </div>
+    <div class="stage-state" data-lbl="Status"><span class="stage-chip wait" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Awaiting</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">05 Dec 26</span></span></div>
+    <div class="stage-who" data-lbl="Assigned to"><div class="pick">
+    <button type="button" class="pick-btn set" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="Pratham Tauta, Saurabh Ambekar">
+      <span class="who-stack pick-stack" title="Pratham Tauta, Saurabh Ambekar"><span class="who-line" title="Pratham Tauta, Saurabh Ambekar"><span class="avatar xs">PT</span><span class="who-name">Pratham Tauta</span><span class="who-more" title="Saurabh Ambekar">+1</span></span></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      
+      <button type="button" class="pick-opt" role="option"
+        aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="apr" data-sub="" data-clear="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
+      </button>
+      
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="apr" data-sub="om">
+          <span class="avatar xs">OT</span><span>Om Tale</span>
+        </button>
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="apr" data-sub="su">
+          <span class="avatar xs">SU</span><span>Shubham Udgave</span>
+        </button>
+        <button type="button" class="pick-opt on" role="option"
+          aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="apr" data-sub="pt">
+          <span class="avatar xs">PT</span><span>Pratham Tauta</span>
+        </button>
+      
+      
+    </div>
+    
+  </div></div>
+    <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
+    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">55%</span>
+    <span class="pg-bar"><i class="pg-fill " style="width:55%"></i></span></div>
+    <div class="stage-act"><div class="act-menu">
+        <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
+          aria-haspopup="menu" aria-expanded="false" title="Approve / On Hold / Need Changes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Approve</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+        </button>
+        <div class="act-list" role="menu" hidden>
+          <button type="button" class="act-opt ok blocked" role="menuitem" data-act="stage-blocked" data-wait="Design &amp; BOM" data-name="Design approval">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Approve</span>
+          </button>
+          <button type="button" class="act-opt hold" role="menuitem" data-act="stage-hold" data-id="ARS-2627-001" data-stage="apr" data-name="Design approval">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.2" y="5" width="3.2" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.2" height="14" rx="1.2"/></svg><span>On Hold</span>
+          </button>
+          <button type="button" class="act-opt bad" role="menuitem" data-act="stage-changes" data-id="ARS-2627-001" data-stage="apr" data-name="Design approval">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Need Changes</span>
+          </button></div>
+      </div></div>
+  </div><div class="stage-row   ">
+    <div class="stage-rail" data-lbl="#"><span class="stage-dot ">4</span></div>
+    <div class="stage-cell">
+      <span class="stage-name">Material procurement</span>
+      <span class="stage-sub">(Material planning)</span>
+      
+    </div>
+    <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">11 Dec 26</span></span></div>
+    <div class="stage-who" data-lbl="Assigned to"><div class="pick">
+    <button type="button" class="pick-btn set" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="Saurabh Ambekar">
+      <span class="who-stack pick-stack" title="Saurabh Ambekar"><span class="who-line" title="Saurabh Ambekar"><span class="avatar xs">SA</span><span class="who-name">Saurabh Ambekar</span></span></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      
+      <button type="button" class="pick-opt" role="option"
+        aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="mat" data-sub="" data-clear="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
+      </button>
+      
+        <button type="button" class="pick-opt on" role="option"
+          aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="mat" data-sub="sa">
+          <span class="avatar xs">SA</span><span>Saurabh Ambekar</span>
+        </button>
+      
+      
+    </div>
+    
+  </div></div>
+    <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
+    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
+    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
+    <div class="stage-act"><div class="act-menu">
+        <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
+          aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+        </button>
+        <div class="act-list" role="menu" hidden>
+          <button type="button" class="act-opt ok blocked" role="menuitem" data-act="stage-blocked" data-wait="Design &amp; BOM" data-name="Material procurement">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span>
+          </button>
+          <button type="button" class="act-opt hold" role="menuitem" data-act="stage-hold" data-id="ARS-2627-001" data-stage="mat" data-name="Material procurement">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.2" y="5" width="3.2" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.2" height="14" rx="1.2"/></svg><span>On Hold</span>
+          </button>
+          <button type="button" class="act-opt bad" role="menuitem" data-act="stage-changes" data-id="ARS-2627-001" data-stage="mat" data-name="Material procurement">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Need Changes</span>
+          </button></div>
+      </div></div>
+  </div><div class="stage-row   ">
+    <div class="stage-rail" data-lbl="#"><span class="stage-dot ">5</span></div>
+    <div class="stage-cell">
+      <span class="stage-name">Production start</span>
+      <span class="stage-sub">(Production)</span>
+      
+    </div>
+    <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">12 Dec 26</span></span></div>
+    <div class="stage-who" data-lbl="Assigned to"><div class="pick">
+    <button type="button" class="pick-btn" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="Who works this step">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span class="pick-lbl">Who works this?</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      
+      <button type="button" class="pick-opt on" role="option"
+        aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="ps" data-sub="" data-clear="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
+      </button>
+      
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="ps" data-sub="vp">
+          <span class="avatar xs">VP</span><span>Vishal Patil</span>
+        </button>
+      
+      
+    </div>
+    
+  </div></div>
+    <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
+    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
+    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
+    <div class="stage-act"><div class="act-menu">
+        <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
+          aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes / Accept">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+        </button>
+        <div class="act-list" role="menu" hidden>
+          <button type="button" class="act-opt ok blocked" role="menuitem" data-act="stage-blocked" data-wait="Design &amp; BOM" data-name="Production start">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span>
+          </button>
+          <button type="button" class="act-opt hold" role="menuitem" data-act="stage-hold" data-id="ARS-2627-001" data-stage="ps" data-name="Production start">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.2" y="5" width="3.2" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.2" height="14" rx="1.2"/></svg><span>On Hold</span>
+          </button>
+          <button type="button" class="act-opt bad" role="menuitem" data-act="stage-changes" data-id="ARS-2627-001" data-stage="ps" data-name="Production start">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Need Changes</span>
+          </button>
+          <button type="button" class="act-opt take" role="menuitem" data-act="stage-claim" data-id="ARS-2627-001" data-stage="ps">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Accept</span>
+          </button></div>
+      </div></div>
+  </div><div class="stage-row   ">
+    <div class="stage-rail" data-lbl="#"><span class="stage-dot ">6</span></div>
+    <div class="stage-cell">
+      <span class="stage-name">Production completion</span>
+      <span class="stage-sub">(Production)</span>
+      
+    </div>
+    <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">12 Dec 26</span></span></div>
+    <div class="stage-who" data-lbl="Assigned to"><div class="pick">
+    <button type="button" class="pick-btn set" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="Vishal Patil">
+      <span class="who-stack pick-stack" title="Vishal Patil"><span class="who-line" title="Vishal Patil"><span class="avatar xs">VP</span><span class="who-name">Vishal Patil</span></span></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      
+      <button type="button" class="pick-opt" role="option"
+        aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="pf" data-sub="" data-clear="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
+      </button>
+      
+        <button type="button" class="pick-opt on" role="option"
+          aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="pf" data-sub="vp">
+          <span class="avatar xs">VP</span><span>Vishal Patil</span>
+        </button>
+      
+      
+    </div>
+    
+  </div></div>
+    <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
+    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
+    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
+    <div class="stage-act"><div class="act-menu">
+        <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
+          aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+        </button>
+        <div class="act-list" role="menu" hidden>
+          <button type="button" class="act-opt ok blocked" role="menuitem" data-act="stage-blocked" data-wait="Design &amp; BOM" data-name="Production completion">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span>
+          </button>
+          <button type="button" class="act-opt hold" role="menuitem" data-act="stage-hold" data-id="ARS-2627-001" data-stage="pf" data-name="Production completion">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.2" y="5" width="3.2" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.2" height="14" rx="1.2"/></svg><span>On Hold</span>
+          </button>
+          <button type="button" class="act-opt bad" role="menuitem" data-act="stage-changes" data-id="ARS-2627-001" data-stage="pf" data-name="Production completion">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Need Changes</span>
+          </button></div>
+      </div></div>
+  </div><div class="stage-row   ">
+    <div class="stage-rail" data-lbl="#"><span class="stage-dot ">7</span></div>
+    <div class="stage-cell">
+      <span class="stage-name">QC inspection</span>
+      <span class="stage-sub">(Quality inspection)</span>
+      
+    </div>
+    <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">14 Dec 26</span></span></div>
+    <div class="stage-who" data-lbl="Assigned to"><div class="pick">
+    <button type="button" class="pick-btn" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="Who works this step">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span class="pick-lbl">Who works this?</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      
+      <button type="button" class="pick-opt on" role="option"
+        aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="qc" data-sub="" data-clear="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
+      </button>
+      
+      <span class="pick-empty">Nobody in this team yet</span>
+      
+    </div>
+    
+  </div></div>
+    <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
+    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
+    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
+    <div class="stage-act"><div class="act-menu">
+        <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
+          aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes / Accept">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+        </button>
+        <div class="act-list" role="menu" hidden>
+          <button type="button" class="act-opt ok blocked" role="menuitem" data-act="stage-blocked" data-wait="Design &amp; BOM" data-name="QC inspection">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span>
+          </button>
+          <button type="button" class="act-opt hold" role="menuitem" data-act="stage-hold" data-id="ARS-2627-001" data-stage="qc" data-name="QC inspection">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.2" y="5" width="3.2" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.2" height="14" rx="1.2"/></svg><span>On Hold</span>
+          </button>
+          <button type="button" class="act-opt bad" role="menuitem" data-act="stage-changes" data-id="ARS-2627-001" data-stage="qc" data-name="QC inspection">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Need Changes</span>
+          </button>
+          <button type="button" class="act-opt take" role="menuitem" data-act="stage-claim" data-id="ARS-2627-001" data-stage="qc">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Accept</span>
+          </button></div>
+      </div></div>
+  </div><div class="stage-row   ">
+    <div class="stage-rail" data-lbl="#"><span class="stage-dot ">8</span></div>
+    <div class="stage-cell">
+      <span class="stage-name">Dispatch</span>
+      <span class="stage-sub">(Packing &amp; dispatch)</span>
+      
+    </div>
+    <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">15 Dec 26</span></span></div>
+    <div class="stage-who" data-lbl="Assigned to"><div class="pick">
+    <button type="button" class="pick-btn" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="Who works this step">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span class="pick-lbl">Who works this?</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      
+      <button type="button" class="pick-opt on" role="option"
+        aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-001" data-stage="dsp" data-sub="" data-clear="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
+      </button>
+      
+      <span class="pick-empty">Nobody in this team yet</span>
+      
+    </div>
+    
+  </div></div>
+    <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
+    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
+    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
+    <div class="stage-act"><div class="act-menu">
+        <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
+          aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes / Accept">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+        </button>
+        <div class="act-list" role="menu" hidden>
+          <button type="button" class="act-opt ok blocked" role="menuitem" data-act="stage-blocked" data-wait="Design &amp; BOM" data-name="Dispatch">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Mark Done</span>
+          </button>
+          <button type="button" class="act-opt hold" role="menuitem" data-act="stage-hold" data-id="ARS-2627-001" data-stage="dsp" data-name="Dispatch">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.2" y="5" width="3.2" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.2" height="14" rx="1.2"/></svg><span>On Hold</span>
+          </button>
+          <button type="button" class="act-opt bad" role="menuitem" data-act="stage-changes" data-id="ARS-2627-001" data-stage="dsp" data-name="Dispatch">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg><span>Need Changes</span>
+          </button>
+          <button type="button" class="act-opt take" role="menuitem" data-act="stage-claim" data-id="ARS-2627-001" data-stage="dsp">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Accept</span>
+          </button></div>
+      </div></div>
+  </div></div></div>
+</div>
+</body></html>
