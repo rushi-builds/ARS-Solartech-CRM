@@ -5912,3 +5912,29 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 @media (max-width: 720px) {
   .dsg-acts { justify-content: flex-start; }
 }
+
+/* Who gets the work: one row per step, read like the chase card beside it so the
+   two planning rules look like the same kind of decision. */
+.asg-rows { display: grid; gap: 6px; margin-top: 10px; }
+.asg-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 200px) minmax(0, 180px);
+  align-items: center; gap: 8px 10px;
+  padding: 7px 9px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface-2);
+}
+.asg-name { font-size: 12.5px; font-weight: 600; color: var(--text); display: grid; min-width: 0; }
+.asg-name small { font-size: 10.5px; font-weight: 500; color: var(--text-3); }
+.asg-field { display: inline-flex; min-width: 0; }
+.asg-field select {
+  width: 100%; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line-2);
+  background: var(--surface); color: var(--text); font: inherit; font-size: 12px;
+}
+.asg-who[hidden] { display: none; }
+.asg-who select { border-color: var(--accent-soft); }
+@media (max-width: 820px) {
+  .asg-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .asg-row .asg-name { grid-column: 1 / -1; }
+}
+@media (max-width: 560px) {
+  .asg-row { grid-template-columns: minmax(0, 1fr); }
+}

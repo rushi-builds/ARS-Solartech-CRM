@@ -149,6 +149,31 @@ through either tick (`des` or `das`), the same two ways in that assigning has. A
 `das` tick belongs to the Design floor, so another department holding it opens
 neither the picker nor the button.
 
+### Who gets the work
+
+A step that is nobody's sits until somebody takes it. **Settings → Planning → Who
+gets the work** lets the shop say otherwise, step by step, for the five steps that
+are somebody's day job - Design & BOM, Material, Production, Packing and Dispatch:
+
+* **Off** (the default) - nothing is written; the step waits for whoever accepts it.
+* **Pool** - left to the floor, the way it worked before the rule existed.
+* **Least busy on the floor** - the person with the fewest unfinished steps, so the
+  order goes where there is room. Ties go to whoever was given work longest ago,
+  and somebody with nothing at all goes first, which is how a new designer gets
+  work on day one. Inactive accounts, owners and admins are never picked.
+* **A named person** - that one person, every time.
+
+The rule fires when a step becomes live: the order is taken in (with no designer
+named), or the step above it is finished. It writes into the same stage row a
+person's **Accept** would, so the desk, the drawer, the planned dates and the chase
+mail all read one record. It never assigns over somebody - a person who has already
+accepted a step keeps it - and a named person whose account is switched off falls
+back to the least busy on that floor rather than leaving the work in the air.
+
+The mail follows the name: the hand-over mail goes to the one person the step was
+given to, not the whole floor. Approval and QC are not on the card at all: they are
+a signature, and a pool is what a signature is.
+
 ### "Design already done?"
 
 Both ways in - the **New order** dialog and **Import orders** - ask the same

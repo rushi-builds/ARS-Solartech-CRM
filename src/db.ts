@@ -511,6 +511,9 @@ export async function getSettings(db: D1Database): Promise<Settings> {
       accessDept: { ...(parsed.accessDept || {}) },
       accessCustom: Array.isArray(parsed.accessCustom) ? parsed.accessCustom : [],
       accessVersion: Number(parsed.accessVersion || 0),
+      // Read step by step: a row saved before this existed keeps working, and a
+      // step the shop has not set yet is Off rather than a rule nobody wrote.
+      assign: { ...DEFAULT_SETTINGS.assign, ...(parsed.assign || {}) },
     };
     // Read through the upgrade, so a row written before the matrix governed
     // order shows the tick its editors already had instead of a lie. The whole

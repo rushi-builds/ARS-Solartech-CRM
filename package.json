@@ -35,6 +35,7 @@
     "smoke:stage-workflow": "node scripts/smoke-stage-workflow.mjs",
     "smoke:stage-team": "node scripts/smoke-stage-team.mjs",
     "smoke:stage-team-api": "node scripts/smoke-stage-team-api.mjs",
+    "smoke:assign-rules": "node scripts/smoke-assign-rules.mjs",
     "smoke:design-desk": "node scripts/smoke-design-desk.mjs",
     "smoke:person-access": "node scripts/smoke-person-access.mjs",
     "smoke:login-gate": "node scripts/smoke-login-gate.mjs",

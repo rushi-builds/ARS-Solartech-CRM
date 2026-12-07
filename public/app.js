@@ -7005,6 +7005,20 @@ function canPage(view) {
   }
   return true;
 }
+/**
+ * The five steps that are somebody's day job, in pipeline order. Approval and QC
+ * are not here on purpose: a pool is what they are.
+ */
+const ASSIGN_STAGE_ROWS = [
+  { key: 'des' }, { key: 'mat' }, { key: 'ps' }, { key: 'pf' }, { key: 'dsp' },
+];
+const ASSIGN_MODES = [
+  { id: 'off', label: 'Off - nobody is put on it' },
+  { id: 'pool', label: 'Pool - whoever accepts' },
+  { id: 'busy', label: 'Least busy on the floor' },
+  { id: 'named', label: 'A named person' },
+];
+
 const ACCESS_PRESET_ROLES = ['owner', 'admin', 'manager', 'editor', 'viewer'];
 
 /** Everything tickable: the built-ins, then whatever the admin invented. */
@@ -8968,6 +8982,40 @@ function viewSettings() {
             </div>`;
           }).join('')}
         </div>
+      </div>
+
+      <div class="card set-card" data-assign-card>
+        <p class="set-eyebrow">Assignment</p>
+        <h3 class="set-h">Who gets the work</h3>
+        <p class="set-sub">A step that is nobody's sits until somebody takes it. Say who should get
+          it the moment it becomes live: the least busy person on that floor, one named person, or
+          leave it in the pool for whoever accepts. Approval and QC are always a pool - they are a
+          signature, not a queue of one.</p>
+        <div class="asg-rows">
+          ${ASSIGN_STAGE_ROWS.map((row) => {
+            const st = (S.d.meta.stages || []).find((m) => m.key === row.key) || { label: row.key, dept: '' };
+            const rule = (s.assign || {})[row.key] || { mode: 'off' };
+            const mode = ASSIGN_MODES.some((m) => m.id === rule.mode) ? rule.mode : 'off';
+            const team = (S.d.deptPeople || []).filter((p) => p.sub && p.dept === st.dept);
+            const who = team.find((p) => p.sub === rule.sub);
+            return `<div class="asg-row">
+              <span class="asg-name">${esc(st.label)}<small>${esc(st.dept)}</small></span>
+              <label class="asg-field">
+                <select data-assign="${esc(row.key)}" ${canEdit ? '' : 'disabled'}>
+                  ${ASSIGN_MODES.map((m) => `<option value="${m.id}"${m.id === mode ? ' selected' : ''}>${m.label}</option>`).join('')}
+                </select>
+              </label>
+              <label class="asg-field asg-who"${mode === 'named' ? '' : ' hidden'}>
+                <select data-assign-sub="${esc(row.key)}" ${canEdit ? '' : 'disabled'}>
+                  <option value="">Pick a person</option>
+                  ${team.map((p) => `<option value="${esc(p.sub)}"${who && who.sub === p.sub ? ' selected' : ''}>${esc(p.name || p.email)}</option>`).join('')}
+                </select>
+              </label>
+            </div>`;
+          }).join('')}
+        </div>
+        <p class="set-note">A step somebody has already accepted is never reassigned. A named person
+          who is switched off falls back to the least busy on that floor.</p>
       </div>
 
       <div class="card set-card">
@@ -17026,6 +17074,18 @@ const ACTIONS = {
       row[which === 'days' ? 'days' : 'mailEvery'] = Number(input.value);
       stageSla[key] = row;
     });
+    // Who gets the work, read off the same card. A named rule with no person is
+    // saved as least busy: a rule that assigns to nobody is not a rule.
+    const assign = { ...(S.d.settings.assign || {}) };
+    $$('[data-assign]').forEach((sel) => {
+      const key = sel.dataset.assign;
+      const row = sel.closest('.asg-row');
+      const who = row && row.querySelector('[data-assign-sub]');
+      const asked = ['off', 'pool', 'busy', 'named'].includes(sel.value) ? sel.value : 'off';
+      const sub = who ? who.value : '';
+      const mode = asked === 'named' && !sub ? 'busy' : asked;
+      assign[key] = { mode, sub: mode === 'named' ? sub : null };
+    });
     const body = {
       dur,
       cap: capVal ? Number(capVal.value) : S.d.settings.cap,
@@ -17035,6 +17095,7 @@ const ACTIONS = {
       access: S.d.settings.access,
       notify: S.d.settings.notify,
       stageSla,
+      assign,
     };
     try {
       const res = await apiWithDelta('/api/settings', 'PUT', body);
@@ -17938,6 +17999,15 @@ document.addEventListener('change', async (ev) => {
       toast(e.message, 'err');
       if (S.open) openDrawer(S.open, true);
     }
+    return;
+  }
+  // The assignment rule on Settings -> Planning. Changing it only shows or hides
+  // the person picker; the rule is saved with the rest of the card.
+  const asgRule = ev.target.closest('[data-assign]');
+  if (asgRule) {
+    const row = asgRule.closest('.asg-row');
+    const who = row && row.querySelector('.asg-who');
+    if (who) who.hidden = asgRule.value !== 'named';
     return;
   }
   const pick = ev.target.closest('[data-pick]');
