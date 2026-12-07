@@ -417,6 +417,33 @@ try {
     });
   }
 
+  console.log('a morning of drawings, one name, one request');
+  {
+    const users = ((await owner('GET', '/api/bootstrap')).json.users || []);
+    const neha = users.find((u) => u.email === 'design1@test.local');
+    const both = [];
+    for (const name of ['Bulk A Co', 'Bulk B Co']) {
+      const made = await owner('POST', '/api/orders', { customer: name, conf_date: '2026-11-14', mt: 1, design_ready: 'no' });
+      both.push(made.json.id);
+    }
+    const put = await owner('POST', '/api/orders/bulk', { ids: both, action: 'assign', stage: 'des', sub: neha.sub });
+    check(put.status === 200, 'two drawings are given to one designer in one request', `HTTP ${put.status}`);
+    check(put.json.changed === 2, 'and both are counted', String(put.json.changed));
+    const after = (await owner('GET', '/api/bootstrap')).json;
+    const onBoth = both.every((id) => {
+      const o = (after.orders || []).find((x) => x.id === id) || {};
+      const all = (o.asg?.des?.all || []).map((p) => p.sub);
+      return all.length === 1 && all[0] === neha.sub;
+    });
+    check(onBoth, 'both design rows carry her name');
+    // The bulk door is the same door: a floor that cannot assign Design cannot
+    // assign ten either.
+    const door = await api('production')('POST', '/api/orders/bulk', { ids: both, action: 'assign', stage: 'des', sub: neha.sub });
+    check(door.status === 403, 'another floor cannot bulk-assign drawings', `HTTP ${door.status}`);
+    // The snapshot carries how many files sit behind each order.
+    check((after.orders || []).every((o) => typeof o.files === 'number'), 'every order carries its file count');
+  }
+
   console.log('the two Design ticks are separate');
   {
     const boot = (await owner('GET', '/api/bootstrap')).json;

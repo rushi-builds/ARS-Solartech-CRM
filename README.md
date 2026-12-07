@@ -131,6 +131,18 @@ the same lists - the figure and the tab are one thing, not two.
 * **All design** - every open drawing with the load on each designer beside it,
   and the picker on every row, for the TL who hands work out.
 
+The sidebar entry carries a count of what is waiting on you there - the TL's
+approval queue if he approves, otherwise your own drawings - so the floor does not
+have to open the page to find out there is one. **Late only** narrows whichever
+list is in front of you (pool, yours, the queue) to the drawings past their date,
+and an empty list says so. The approval rows also count the files attached to the
+order, so the TL can see there is a drawing behind the decision before he makes it.
+
+A TL can tick several drawings and give them to one designer in one move: the
+selection is one request, one notification, and the boxes only appear on rows he
+can actually move. The approval queue never carries them - that queue is a
+decision, not a list of names.
+
 The page is a tick like any other (**Settings → Access control → Design**). On
 upgrade it follows Orders: whoever could open the order book gains the Design desk,
 and a list written without Orders stays as narrow as it was. Beyond the tick, the

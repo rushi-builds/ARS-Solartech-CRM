@@ -1760,6 +1760,24 @@ export type Attachment = {
 };
 
 /** Everything except the blob, which is fetched separately on download. */
+/**
+ * How many files sit on each order - one grouped query for the whole book.
+ *
+ * The desk asks this on every row and the drawer asks it again per order; doing
+ * it per order would be a query per card on a page of cards. The snapshot puts
+ * the answer on each order, so a count costs one read.
+ */
+export async function attachmentCounts(db: D1Database): Promise<Record<string, number>> {
+  const { results } = await db
+    .prepare('SELECT order_id, COUNT(*) AS n FROM attachments WHERE order_id IS NOT NULL GROUP BY order_id')
+    .all<{ order_id: string; n: number }>();
+  const out: Record<string, number> = {};
+  for (const r of results || []) {
+    if (r && r.order_id) out[String(r.order_id)] = Number(r.n) || 0;
+  }
+  return out;
+}
+
 export async function listAttachments(
   db: D1Database,
   where: { orderId?: string; customerId?: string },

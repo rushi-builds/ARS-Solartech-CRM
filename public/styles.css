@@ -5938,3 +5938,88 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 @media (max-width: 560px) {
   .asg-row { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ── Design desk: a badge, a filter, a box, a count of files ──────── */
+
+/* The number waiting for you on that page, so the floor does not have to open
+   the desk to find out there is one. Accent tokens only: it is the same chip in
+   every theme. */
+.nav a .nav-count {
+  margin-left: auto; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+  color: var(--accent); background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.nav a.active .nav-count { color: #1c1407; background: linear-gradient(180deg, var(--accent-2), var(--accent)); box-shadow: none; }
+
+/* One line above the list: what you ticked on the left, the late switch on the
+   right. It only exists when one of them does something. */
+.dsg-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 0 2px; }
+.dsg-bar:empty { display: none; }
+.dsg-sel {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-right: auto; padding: 5px 6px 5px 11px; border-radius: 11px;
+  background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.dsg-sel-n { font-size: 11.5px; font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
+.dsg-sel-team select {
+  font: inherit; font-size: 11.5px; padding: 5px 7px; border-radius: 8px;
+  border: 1px solid var(--line-2); background: var(--surface); color: var(--text);
+  max-width: 168px;
+}
+.dsg-bar .btn.small { padding: 5px 10px; }
+.dsg-filter {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 10px 5px 8px; border-radius: 999px; cursor: pointer;
+  font: inherit; font-size: 11.5px; font-weight: 550; color: var(--text-2);
+  background: var(--surface-2); border: 1px solid var(--line-2);
+  transition: color .15s, background .15s, border-color .15s;
+}
+.dsg-filter svg { width: 13px; height: 13px; opacity: .75; }
+.dsg-filter b {
+  font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text-3);
+  padding-left: 6px; margin-left: 1px; border-left: 1px solid var(--line-2);
+}
+.dsg-filter:hover { color: var(--text); border-color: var(--line-3, var(--line-2)); }
+.dsg-filter.on {
+  color: var(--accent); background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+.dsg-filter.on svg { opacity: 1; }
+.dsg-filter.on b { color: var(--accent); border-left-color: var(--accent-line); }
+
+/* The box that makes a morning's work one click. */
+.dsg-row.pickable { grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; }
+.dsg-check {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; flex: none; cursor: pointer;
+}
+.dsg-check input { position: absolute; inset: 0; opacity: 0; cursor: pointer; margin: 0; }
+.dsg-check i {
+  width: 16px; height: 16px; border-radius: 5px; border: 1px solid var(--line-2);
+  background: var(--surface); display: inline-flex; align-items: center; justify-content: center;
+  font-style: normal; font-size: 10px; font-weight: 700; color: transparent;
+  transition: background .12s, border-color .12s, color .12s;
+}
+.dsg-check input:checked + i {
+  background: var(--accent); border-color: var(--accent); color: #1c1407;
+}
+.dsg-check input:focus-visible + i { box-shadow: 0 0 0 3px var(--accent-soft); }
+
+/* How many files sit behind the drawing: the TL can see there is something to
+   open before he approves it. */
+.dsg-files {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; font-weight: 600; color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.dsg-files svg { width: 12px; height: 12px; opacity: .8; }
+
+@media (max-width: 620px) {
+  .dsg-sel { width: 100%; }
+  .dsg-bar .dsg-filter { margin-left: 0; }
+  .dsg-row.pickable { grid-template-columns: auto minmax(0, 1fr); }
+  .dsg-row.pickable .dsg-side { grid-column: 1 / -1; justify-content: flex-start; }
+}

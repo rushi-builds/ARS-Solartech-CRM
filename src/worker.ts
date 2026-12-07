@@ -141,6 +141,7 @@ import {
   listTagsForOrders,
   deleteUserAccount,
   analytics,
+  attachmentCounts,
   listAttachments,
   countAttachments,
   saveAttachment,
@@ -1543,13 +1544,14 @@ async function snapshot(c: any) {
   // department or role, and the middleware copy is from before that write.
   const user: User = (await getUser(env.DB, c.get('user').sub)) || c.get('user');
   const db = env.DB;
-  const [settings, orders, stages, dispatches, stakeholders, users] = await Promise.all([
+  const [settings, orders, stages, dispatches, stakeholders, users, fileCounts] = await Promise.all([
     getSettings(db),
     listOrderRows(db),
     listStageRows(db),
     listDispatchRows(db),
     listStakeholders(db),
     listUsers(db),
+    attachmentCounts(db),
   ]);
   const roster = await deptRoster(db);
   const heads = headsFrom(roster);
@@ -1588,7 +1590,11 @@ async function snapshot(c: any) {
     },
     capabilities: caps,
     settings,
-    orders: enriched.map((o) => ({ ...forClient(o), tags: tags[o.id] || [], qc: qc[o.id] || null })),
+    // `files` is the count of what is attached to the order - the desk shows it
+    // so the TL knows there is a drawing to open before he approves one.
+    orders: enriched.map((o) => ({
+      ...forClient(o), tags: tags[o.id] || [], qc: qc[o.id] || null, files: fileCounts[o.id] || 0,
+    })),
     tags: await listAllTags(db),
     dispatches,
     stakeholders,
@@ -8282,6 +8288,49 @@ app.post('/api/orders/bulk', async (c) => {
       .bind(tag, ...ids)
       .run();
     changed = Number((res as any)?.meta?.changes ?? 0);
+  } else if (action === 'assign') {
+    // A morning's drawings, one request: the Design TL ticks ten rows and picks
+    // a name. Same permission as the single-door assign, so the bulk path cannot
+    // become a way round the floor rule the picker obeys.
+    const stage = String(body.stage || 'des') as StageKey;
+    if (!(STAGES as readonly string[]).includes(stage)) return c.json({ error: 'bad_stage' }, 400);
+    if (stage === 'des') {
+      if (!caps.des && !caps.das) return guard(c, 'des');
+    } else {
+      const denied = guard(c, stage as Action);
+      if (denied) return denied;
+    }
+    const sub = str(body.sub, 60);
+    const target = sub ? await getUser(c.env.DB, sub) : null;
+    if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
+    const bulkSettings = await getSettings(c.env.DB);
+    const full = ['owner', 'admin', 'manager'].includes(String(u.role || '').toLowerCase());
+    if (!full && !sharesDept(target, u) && !hasStageAccess(target, stage, bulkSettings)) {
+      return c.json({ error: 'wrong_dept', message: 'That person does not work this step - give them access to it in Access control first' }, 400);
+    }
+    const label = STAGE_META.find((m) => m.key === stage)?.label || stage;
+    const who = { sub: target.sub, name: target.name || target.email || null };
+    for (const id of ids) {
+      const exists = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+      if (!exists) continue;
+      const row = await c.env.DB
+        .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+        .bind(id, stage)
+        .first<any>();
+      const before = readAssignees(row);
+      if (before.length === 1 && before[0].sub === who.sub) continue;
+      await assignStage(c.env.DB, id, stage, [who], u.sub);
+      await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'assign', `${label}: ${who.name || who.sub}`);
+      changed++;
+    }
+    // One bell for ten drawings, not ten bells: it is one decision.
+    if (changed) {
+      await notifyUser(c, target, changed === 1 ? `${label} is on you` : `${changed} drawings are on you`,
+        `${label}: ${ids.slice(0, 4).join(', ')}${ids.length > 4 ? ` and ${ids.length - 4} more` : ''}. Open ARS for the planned dates.`, ids[0]).catch(() => {});
+    }
+    await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', null, 'bulk',
+      `${changed} drawing(s) given to ${who.name || who.sub}`);
+    return c.json({ ok: true, changed, ...await receipt(c) });
   } else if (action === 'delete') {
     if (!caps.delete) return c.json({ error: 'forbidden', message: 'You cannot delete orders' }, 403);
     for (const id of ids) {

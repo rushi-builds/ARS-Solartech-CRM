@@ -2,13 +2,21 @@
 <title>Design desk - preview</title><link rel="stylesheet" href="styles.css" />
 <style>
  body { margin:0; padding:22px; background:#eef2ef; font-family:var(--font,system-ui,sans-serif); }
- .frame { max-width:1080px; margin:0 auto 18px; background:var(--surface,#fff); border:1px solid #e4eae6; border-radius:16px; padding:16px 18px 18px; }
- .cap { max-width:1080px; margin:0 auto 8px; font-size:12.5px; color:#6b6b6b; }
+ .frame { max-width:1080px; margin:0 auto 10px; background:var(--surface,#fff); border:1px solid #e4eae6; border-radius:16px; padding:14px 16px 16px; }
+ .cap { max-width:1080px; margin:0 auto 7px; font-size:12.5px; line-height:1.5; color:#6b6b6b; }
  .cap b { color:#2c3a33; }
- .page-head h1 { margin:0 0 3px; font-size:22px; letter-spacing:-.02em; }
+ .head { max-width:1080px; margin:0 auto 14px; }
+ .head h1 { margin:0 0 4px; font-size:21px; letter-spacing:-.02em; color:#1f2a24; }
+ .head p { margin:0; font-size:12.5px; color:#6b6b6b; }
+ .bar { max-width:1080px; margin:0 auto 6px; display:flex; gap:8px; align-items:center; font-size:11.5px; color:#8a938d; }
+ .badge { display:inline-flex; align-items:center; justify-content:center; min-width:18px; height:18px; padding:0 5px;
+   border-radius:999px; font-size:10.5px; font-weight:700; color:#b8791a; background:rgba(245,165,36,.13);
+   box-shadow: inset 0 0 0 1px rgba(245,165,36,.34); }
 </style></head><body>
-<p class="cap"><b>Design TL - Open orders</b> - TL do kaam kar sakta hai: <b>Assign to</b> se kisi ko de, ya khud <b>Accept</b> kar le (jaise baaki designers).</p>
-<div class="frame"><div class="page-head"><h1>Design desk</h1><p class="sub">Drawings on the desk, in the pool and waiting on the TL</p></div>
+<div class="head"><h1>Design desk</h1><p>Nav badge, Late only, file count, and a morning's drawings in one move.</p></div>
+<p class="cap"><span class="badge">1</span> &nbsp;<b>Sidebar</b> - TL ke liye approval queue, designer ke liye apne drawings.</p>
+<p class="cap"><b>All design, two ticked</b> - TL ne do drawings chuni, <b>Assign</b> ek hi request me, ek hi bell.</p>
+<div class="frame">
   <div class="grid cols-4">
     <button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="mine"
         aria-current="false"
@@ -19,10 +27,10 @@
     
   </div></button>
     <button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="pool"
-        aria-current="true"
+        aria-current="false"
         title="Show Open orders"><div class="card kpi amber">
     <div class="k-top"><span class="k-label">Open orders</span><span class="k-dot"></span></div>
-    <div class="k-value" data-count="2" data-count-key="Open orders">2</div>
+    <div class="k-value" data-count="3" data-count-key="Open orders">3</div>
     <div class="k-foot">waiting to be taken</div>
     
   </div></button>
@@ -30,7 +38,7 @@
         aria-current="false"
         title="Show Approvals"><div class="card kpi blue">
     <div class="k-top"><span class="k-label">Awaiting approval</span><span class="k-dot"></span></div>
-    <div class="k-value" data-count="2" data-count-key="Awaiting approval">2</div>
+    <div class="k-value" data-count="1" data-count-key="Awaiting approval">1</div>
     <div class="k-foot">drawn, waiting on the TL</div>
     
   </div></button>
@@ -49,31 +57,105 @@
       <div class="lead"><span class="head-ico grey"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4.2L19 9.2a2.1 2.1 0 0 0-3-3L5.2 17z"/><path d="M14.6 7.6l2.9 2.9"/></svg></span>
         <div><p class="h-eyebrow">Design desk</p><h3>Design &amp; BOM</h3></div></div>
       <div class="set-tabs" role="tablist" aria-label="Design desk">
-        <button type="button" class="set-tab on"
-          role="tab" aria-selected="true"
-          data-act="dsg-tab" data-tab="pool">Open orders <span class="tab-n">2</span></button><button type="button" class="set-tab"
+        <button type="button" class="set-tab"
+          role="tab" aria-selected="false"
+          data-act="dsg-tab" data-tab="pool">Open orders <span class="tab-n">3</span></button><button type="button" class="set-tab"
           role="tab" aria-selected="false"
           data-act="dsg-tab" data-tab="mine">My work <span class="tab-n">0</span></button><button type="button" class="set-tab"
           role="tab" aria-selected="false"
-          data-act="dsg-tab" data-tab="approve">Approvals <span class="tab-n">2</span></button><button type="button" class="set-tab"
-          role="tab" aria-selected="false"
+          data-act="dsg-tab" data-tab="approve">Approvals <span class="tab-n">1</span></button><button type="button" class="set-tab on"
+          role="tab" aria-selected="true"
           data-act="dsg-tab" data-tab="all">All design <span class="tab-n">3</span></button>
       </div>
     </div>
+    <div class="dsg-bar">
+      <div class="dsg-sel">
+        <span class="dsg-sel-n">2 selected</span>
+        <label class="dsg-sel-team">
+          <select data-dsg-bulk aria-label="Give the selected drawings to">
+            <option value="">Assign to…</option>
+            <option value="neha">Neha</option><option value="ravi">Ravi</option><option value="om">Om Tale</option>
+          </select>
+        </label>
+        <button type="button" class="btn small primary" data-act="dsg-bulk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg> Assign</button>
+        <button type="button" class="btn small ghost" data-act="dsg-clear">Clear</button>
+      </div>
+      <button type="button" class="dsg-filter" data-act="dsg-late"
+        aria-pressed="false"
+        title="Show only the drawings that are late">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Late only</span><b>1</b>
+      </button>
+    </div>
     
-    <div class="dsg-list"><div class="dsg-row">
+    <div class="dsg-list"><div class="dsg-row pickable">
+      <label class="dsg-check" title="Select ARS-2627-101">
+        <input type="checkbox" data-dsg-pick="ARS-2627-101" checked />
+        <i aria-hidden="true">&#10003;</i></label>
       <div class="dsg-main">
         <div class="dsg-line">
-          <button type="button" class="dsg-id" data-act="open-order" data-id="ARS-2627-015">ARS-2627-015</button>
-          <span class="dsg-cust" title="Godrej Process">Godrej Process</span>
+          <button type="button" class="dsg-id" data-act="open-order" data-id="ARS-2627-101">ARS-2627-101</button>
+          <span class="dsg-cust" title="Kirloskar Oil">Kirloskar Oil</span>
           <span class="stage-chip idle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not started</span></span>
         </div>
         <div class="dsg-meta">
-          <span>180 kWp</span><span class="dot">·</span>
-          <span>6.4 MT</span><span class="dot">·</span>
-          <span class="dsg-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg>02 Dec 26</span>
-          <span class="dsg-when late">1d late</span>
+          <span>120.5 kWp</span><span class="dot">·</span>
+          <span>4.2 MT</span><span class="dot">·</span>
+          <span class="dsg-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg>24 Nov 26</span>
+          <span class="dsg-when late">3d late</span>
           
+          <span class="dsg-files" title="2 files attached to ARS-2627-101"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.6l-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/></svg>2</span>
+          <span class="badge grey">Urgent</span>
+        </div>
+      </div>
+      <div class="dsg-side">
+        <div class="dsg-who stage-who"><div class="pick">
+    <button type="button" class="pick-btn" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="Who works this step">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span class="pick-lbl">Assign to</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      
+      <button type="button" class="pick-opt on" role="option"
+        aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-101" data-stage="des" data-sub="" data-clear="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
+      </button>
+      
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-101" data-stage="des" data-sub="neha">
+          <span class="avatar xs">N</span><span>Neha</span>
+        </button>
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-101" data-stage="des" data-sub="ravi">
+          <span class="avatar xs">R</span><span>Ravi</span>
+        </button>
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-101" data-stage="des" data-sub="om">
+          <span class="avatar xs">OT</span><span>Om Tale</span>
+        </button>
+      
+      
+    </div>
+    
+  </div></div>
+            <button type="button" class="btn small primary" data-act="stage-claim" data-id="ARS-2627-101" data-stage="des"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg> Accept</button>
+      </div>
+    </div><div class="dsg-row pickable">
+      <label class="dsg-check" title="Select ARS-2627-102">
+        <input type="checkbox" data-dsg-pick="ARS-2627-102" checked />
+        <i aria-hidden="true">&#10003;</i></label>
+      <div class="dsg-main">
+        <div class="dsg-line">
+          <button type="button" class="dsg-id" data-act="open-order" data-id="ARS-2627-102">ARS-2627-102</button>
+          <span class="dsg-cust" title="Bharat Forge">Bharat Forge</span>
+          <span class="stage-chip idle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not started</span></span>
+        </div>
+        <div class="dsg-meta">
+          <span>250 kWp</span><span class="dot">·</span>
+          <span>9 MT</span><span class="dot">·</span>
+          <span class="dsg-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg>28 Nov 26</span>
+          <span class="dsg-when ">1d left</span>
+          
+          <span class="dsg-files" title="4 files attached to ARS-2627-102"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.6l-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/></svg>4</span>
           <span class="badge grey">High</span>
         </div>
       </div>
@@ -86,42 +168,46 @@
     <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
       
       <button type="button" class="pick-opt on" role="option"
-        aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-015" data-stage="des" data-sub="" data-clear="1">
+        aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-102" data-stage="des" data-sub="" data-clear="1">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
       </button>
       
         <button type="button" class="pick-opt" role="option"
-          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-015" data-stage="des" data-sub="om">
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-102" data-stage="des" data-sub="neha">
+          <span class="avatar xs">N</span><span>Neha</span>
+        </button>
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-102" data-stage="des" data-sub="ravi">
+          <span class="avatar xs">R</span><span>Ravi</span>
+        </button>
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-102" data-stage="des" data-sub="om">
           <span class="avatar xs">OT</span><span>Om Tale</span>
-        </button>
-        <button type="button" class="pick-opt" role="option"
-          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-015" data-stage="des" data-sub="pratham">
-          <span class="avatar xs">PT</span><span>Pratham Tauta</span>
-        </button>
-        <button type="button" class="pick-opt" role="option"
-          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-015" data-stage="des" data-sub="suraj">
-          <span class="avatar xs">SC</span><span>Suraj Chaudhari</span>
         </button>
       
       
     </div>
     
   </div></div>
-            <button type="button" class="btn small primary" data-act="stage-claim" data-id="ARS-2627-015" data-stage="des"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg> Accept</button>
+            <button type="button" class="btn small primary" data-act="stage-claim" data-id="ARS-2627-102" data-stage="des"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg> Accept</button>
       </div>
-    </div><div class="dsg-row">
+    </div><div class="dsg-row pickable">
+      <label class="dsg-check" title="Select ARS-2627-103">
+        <input type="checkbox" data-dsg-pick="ARS-2627-103"  />
+        <i aria-hidden="true">&#10003;</i></label>
       <div class="dsg-main">
         <div class="dsg-line">
-          <button type="button" class="dsg-id" data-act="open-order" data-id="ARS-2627-009">ARS-2627-009</button>
-          <span class="dsg-cust" title="Kirloskar Oil Engines">Kirloskar Oil Engines</span>
+          <button type="button" class="dsg-id" data-act="open-order" data-id="ARS-2627-103">ARS-2627-103</button>
+          <span class="dsg-cust" title="Tata Motors">Tata Motors</span>
           <span class="stage-chip idle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not started</span></span>
         </div>
         <div class="dsg-meta">
-          <span>120.5 kWp</span><span class="dot">·</span>
-          <span>4.2 MT</span><span class="dot">·</span>
-          <span class="dsg-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg>08 Dec 26</span>
-          <span class="dsg-when ">1d left</span>
+          <span>90 kWp</span><span class="dot">·</span>
+          <span>3 MT</span><span class="dot">·</span>
+          <span class="dsg-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg>01 Dec 26</span>
+          <span class="dsg-when ">4d left</span>
           
+          <span class="dsg-files" title="6 files attached to ARS-2627-103"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.6l-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/></svg>6</span>
           
         </div>
       </div>
@@ -134,47 +220,251 @@
     <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
       
       <button type="button" class="pick-opt on" role="option"
-        aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-009" data-stage="des" data-sub="" data-clear="1">
+        aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-103" data-stage="des" data-sub="" data-clear="1">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
       </button>
       
         <button type="button" class="pick-opt" role="option"
-          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-009" data-stage="des" data-sub="om">
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-103" data-stage="des" data-sub="neha">
+          <span class="avatar xs">N</span><span>Neha</span>
+        </button>
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-103" data-stage="des" data-sub="ravi">
+          <span class="avatar xs">R</span><span>Ravi</span>
+        </button>
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-103" data-stage="des" data-sub="om">
           <span class="avatar xs">OT</span><span>Om Tale</span>
-        </button>
-        <button type="button" class="pick-opt" role="option"
-          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-009" data-stage="des" data-sub="pratham">
-          <span class="avatar xs">PT</span><span>Pratham Tauta</span>
-        </button>
-        <button type="button" class="pick-opt" role="option"
-          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-009" data-stage="des" data-sub="suraj">
-          <span class="avatar xs">SC</span><span>Suraj Chaudhari</span>
         </button>
       
       
     </div>
     
   </div></div>
-            <button type="button" class="btn small primary" data-act="stage-claim" data-id="ARS-2627-009" data-stage="des"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg> Accept</button>
+            <button type="button" class="btn small primary" data-act="stage-claim" data-id="ARS-2627-103" data-stage="des"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg> Accept</button>
       </div>
     </div></div>
   </div></div>
-<p class="cap"><b>Designer - Open orders</b> - sirf Accept; naam badalna TL ka kaam hai.</p>
-<div class="frame"><div class="page-head"><h1>Design desk</h1><p class="sub">Drawings on the desk, in the pool and waiting on the TL</p></div>
+<p class="cap"><b>Late only (3)</b> - switch jo list ke saamne hai use chhanta hai; jo late hai wahi dikhta hai.</p>
+<div class="frame">
   <div class="grid cols-4">
     <button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="mine"
         aria-current="false"
         title="Show My work"><div class="card kpi accent">
     <div class="k-top"><span class="k-label">My work</span><span class="k-dot"></span></div>
-    <div class="k-value" data-count="1" data-count-key="My work">1</div>
-    <div class="k-foot">drawing on your desk</div>
+    <div class="k-value" data-count="0" data-count-key="My work">0</div>
+    <div class="k-foot">drawings on your desk</div>
+    
+  </div></button>
+    <button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="pool"
+        aria-current="false"
+        title="Show Open orders"><div class="card kpi amber">
+    <div class="k-top"><span class="k-label">Open orders</span><span class="k-dot"></span></div>
+    <div class="k-value" data-count="3" data-count-key="Open orders">3</div>
+    <div class="k-foot">waiting to be taken</div>
+    
+  </div></button>
+    <button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="approve"
+        aria-current="false"
+        title="Show Approvals"><div class="card kpi blue">
+    <div class="k-top"><span class="k-label">Awaiting approval</span><span class="k-dot"></span></div>
+    <div class="k-value" data-count="1" data-count-key="Awaiting approval">1</div>
+    <div class="k-foot">drawn, waiting on the TL</div>
+    
+  </div></button>
+    <button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="approve"
+        aria-current="false"
+        title="Show Approvals"><div class="card kpi green">
+    <div class="k-top"><span class="k-label">Changes needed</span><span class="k-dot"></span></div>
+    <div class="k-value" data-count="0" data-count-key="Changes needed">0</div>
+    <div class="k-foot">sent back with points</div>
+    
+  </div></button>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="dsg-head">
+      <div class="lead"><span class="head-ico grey"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4.2L19 9.2a2.1 2.1 0 0 0-3-3L5.2 17z"/><path d="M14.6 7.6l2.9 2.9"/></svg></span>
+        <div><p class="h-eyebrow">Design desk</p><h3>Design &amp; BOM</h3></div></div>
+      <div class="set-tabs" role="tablist" aria-label="Design desk">
+        <button type="button" class="set-tab"
+          role="tab" aria-selected="false"
+          data-act="dsg-tab" data-tab="pool">Open orders <span class="tab-n">3</span></button><button type="button" class="set-tab"
+          role="tab" aria-selected="false"
+          data-act="dsg-tab" data-tab="mine">My work <span class="tab-n">0</span></button><button type="button" class="set-tab"
+          role="tab" aria-selected="false"
+          data-act="dsg-tab" data-tab="approve">Approvals <span class="tab-n">1</span></button><button type="button" class="set-tab on"
+          role="tab" aria-selected="true"
+          data-act="dsg-tab" data-tab="all">All design <span class="tab-n">3</span></button>
+      </div>
+    </div>
+    <div class="dsg-bar">
+      
+      <button type="button" class="dsg-filter on" data-act="dsg-late"
+        aria-pressed="true"
+        title="Show every drawing again">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Late only</span><b>1</b>
+      </button>
+    </div>
+    
+    <div class="dsg-list"><div class="dsg-row pickable">
+      <label class="dsg-check" title="Select ARS-2627-101">
+        <input type="checkbox" data-dsg-pick="ARS-2627-101"  />
+        <i aria-hidden="true">&#10003;</i></label>
+      <div class="dsg-main">
+        <div class="dsg-line">
+          <button type="button" class="dsg-id" data-act="open-order" data-id="ARS-2627-101">ARS-2627-101</button>
+          <span class="dsg-cust" title="Kirloskar Oil">Kirloskar Oil</span>
+          <span class="stage-chip idle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not started</span></span>
+        </div>
+        <div class="dsg-meta">
+          <span>120.5 kWp</span><span class="dot">·</span>
+          <span>4.2 MT</span><span class="dot">·</span>
+          <span class="dsg-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg>24 Nov 26</span>
+          <span class="dsg-when late">3d late</span>
+          
+          <span class="dsg-files" title="2 files attached to ARS-2627-101"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.6l-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/></svg>2</span>
+          <span class="badge grey">Urgent</span>
+        </div>
+      </div>
+      <div class="dsg-side">
+        <div class="dsg-who stage-who"><div class="pick">
+    <button type="button" class="pick-btn" data-act="pick-open"
+      aria-haspopup="listbox" aria-expanded="false" title="Who works this step">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span class="pick-lbl">Assign to</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+    </button>
+    <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
+      
+      <button type="button" class="pick-opt on" role="option"
+        aria-selected="true" data-act="assign-toggle" data-order="ARS-2627-101" data-stage="des" data-sub="" data-clear="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg><span>Nobody yet</span>
+      </button>
+      
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-101" data-stage="des" data-sub="neha">
+          <span class="avatar xs">N</span><span>Neha</span>
+        </button>
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-101" data-stage="des" data-sub="ravi">
+          <span class="avatar xs">R</span><span>Ravi</span>
+        </button>
+        <button type="button" class="pick-opt" role="option"
+          aria-selected="false" data-act="assign-toggle" data-order="ARS-2627-101" data-stage="des" data-sub="om">
+          <span class="avatar xs">OT</span><span>Om Tale</span>
+        </button>
+      
+      
+    </div>
+    
+  </div></div>
+            <button type="button" class="btn small primary" data-act="stage-claim" data-id="ARS-2627-101" data-stage="des"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg> Accept</button>
+      </div>
+    </div></div>
+  </div></div>
+<p class="cap"><b>Approvals</b> - decision ki row par files ka count, taaki pata ho ki drawing saamne hai.</p>
+<div class="frame">
+  <div class="grid cols-4">
+    <button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="mine"
+        aria-current="false"
+        title="Show My work"><div class="card kpi accent">
+    <div class="k-top"><span class="k-label">My work</span><span class="k-dot"></span></div>
+    <div class="k-value" data-count="0" data-count-key="My work">0</div>
+    <div class="k-foot">drawings on your desk</div>
+    
+  </div></button>
+    <button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="pool"
+        aria-current="false"
+        title="Show Open orders"><div class="card kpi amber">
+    <div class="k-top"><span class="k-label">Open orders</span><span class="k-dot"></span></div>
+    <div class="k-value" data-count="3" data-count-key="Open orders">3</div>
+    <div class="k-foot">waiting to be taken</div>
+    
+  </div></button>
+    <button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="approve"
+        aria-current="true"
+        title="Show Approvals"><div class="card kpi blue">
+    <div class="k-top"><span class="k-label">Awaiting approval</span><span class="k-dot"></span></div>
+    <div class="k-value" data-count="1" data-count-key="Awaiting approval">1</div>
+    <div class="k-foot">drawn, waiting on the TL</div>
+    
+  </div></button>
+    <button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="approve"
+        aria-current="true"
+        title="Show Approvals"><div class="card kpi green">
+    <div class="k-top"><span class="k-label">Changes needed</span><span class="k-dot"></span></div>
+    <div class="k-value" data-count="0" data-count-key="Changes needed">0</div>
+    <div class="k-foot">sent back with points</div>
+    
+  </div></button>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="dsg-head">
+      <div class="lead"><span class="head-ico grey"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4.2L19 9.2a2.1 2.1 0 0 0-3-3L5.2 17z"/><path d="M14.6 7.6l2.9 2.9"/></svg></span>
+        <div><p class="h-eyebrow">Design desk</p><h3>Design &amp; BOM</h3></div></div>
+      <div class="set-tabs" role="tablist" aria-label="Design desk">
+        <button type="button" class="set-tab"
+          role="tab" aria-selected="false"
+          data-act="dsg-tab" data-tab="pool">Open orders <span class="tab-n">3</span></button><button type="button" class="set-tab"
+          role="tab" aria-selected="false"
+          data-act="dsg-tab" data-tab="mine">My work <span class="tab-n">0</span></button><button type="button" class="set-tab on"
+          role="tab" aria-selected="true"
+          data-act="dsg-tab" data-tab="approve">Approvals <span class="tab-n">1</span></button><button type="button" class="set-tab"
+          role="tab" aria-selected="false"
+          data-act="dsg-tab" data-tab="all">All design <span class="tab-n">3</span></button>
+      </div>
+    </div>
+    <div class="dsg-bar">
+      
+      <button type="button" class="dsg-filter" data-act="dsg-late"
+        aria-pressed="false"
+        title="Show only the drawings that are late">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Late only</span><b>0</b>
+      </button>
+    </div>
+    
+    <div class="dsg-list"><div class="dsg-row">
+      
+      <div class="dsg-main">
+        <div class="dsg-line">
+          <button type="button" class="dsg-id" data-act="open-order" data-id="ARS-2627-104">ARS-2627-104</button>
+          <span class="dsg-cust" title="Cummins">Cummins</span>
+          <span class="stage-chip wait"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>With the TL</span></span>
+        </div>
+        <div class="dsg-meta">
+          <span>60 kWp</span><span class="dot">·</span>
+          <span>2 MT</span><span class="dot">·</span>
+          <span class="dsg-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg>25 Nov 26</span>
+          
+          <span class="dsg-by" title="Drawn by Ravi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg>Ravi</span>
+          <span class="dsg-files" title="5 files attached to ARS-2627-104"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.6l-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/></svg>5</span>
+          
+        </div>
+      </div>
+      <div class="dsg-side">
+        <div class="dsg-acts">
+              <button type="button" class="btn small primary" data-act="stage-set" data-id="ARS-2627-104" data-stage="apr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg> Approve</button>
+              <button type="button" class="btn small ghost" data-act="stage-changes" data-id="ARS-2627-104" data-stage="apr" data-name="Design approval"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"/><path d="M4 4.5V10h5.5"/></svg> Changes</button>
+            </div>
+      </div>
+    </div></div>
+  </div></div>
+<p class="cap"><b>Designer ka desk, Late only</b> - pool me se sirf wo drawing jo <b>3 din late</b> hai; baaki on time wale chhup gaye.</p>
+<div class="frame">
+  <div class="grid cols-4">
+    <button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="mine"
+        aria-current="false"
+        title="Show My work"><div class="card kpi accent">
+    <div class="k-top"><span class="k-label">My work</span><span class="k-dot"></span></div>
+    <div class="k-value" data-count="0" data-count-key="My work">0</div>
+    <div class="k-foot">drawings on your desk</div>
     
   </div></button>
     <button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="pool"
         aria-current="true"
         title="Show Open orders"><div class="card kpi amber">
     <div class="k-top"><span class="k-label">Open orders</span><span class="k-dot"></span></div>
-    <div class="k-value" data-count="2" data-count-key="Open orders">2</div>
+    <div class="k-value" data-count="3" data-count-key="Open orders">3</div>
     <div class="k-foot">waiting to be taken</div>
     
   </div></button>
@@ -182,7 +472,7 @@
         aria-current="false"
         title="Show My work"><div class="card kpi blue">
     <div class="k-top"><span class="k-label">In progress</span><span class="k-dot"></span></div>
-    <div class="k-value" data-count="1" data-count-key="In progress">1</div>
+    <div class="k-value" data-count="0" data-count-key="In progress">0</div>
     <div class="k-foot">being drawn right now</div>
     
   </div></button>
@@ -203,51 +493,167 @@
       <div class="set-tabs" role="tablist" aria-label="Design desk">
         <button type="button" class="set-tab on"
           role="tab" aria-selected="true"
-          data-act="dsg-tab" data-tab="pool">Open orders <span class="tab-n">2</span></button><button type="button" class="set-tab"
+          data-act="dsg-tab" data-tab="pool">Open orders <span class="tab-n">3</span></button><button type="button" class="set-tab"
           role="tab" aria-selected="false"
-          data-act="dsg-tab" data-tab="mine">My work <span class="tab-n">1</span></button>
+          data-act="dsg-tab" data-tab="mine">My work <span class="tab-n">0</span></button>
       </div>
+    </div>
+    <div class="dsg-bar">
+      
+      <button type="button" class="dsg-filter on" data-act="dsg-late"
+        aria-pressed="true"
+        title="Show every drawing again">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Late only</span><b>1</b>
+      </button>
     </div>
     
     <div class="dsg-list"><div class="dsg-row">
+      
       <div class="dsg-main">
         <div class="dsg-line">
-          <button type="button" class="dsg-id" data-act="open-order" data-id="ARS-2627-015">ARS-2627-015</button>
-          <span class="dsg-cust" title="Godrej Process">Godrej Process</span>
-          <span class="stage-chip idle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not started</span></span>
-        </div>
-        <div class="dsg-meta">
-          <span>180 kWp</span><span class="dot">·</span>
-          <span>6.4 MT</span><span class="dot">·</span>
-          <span class="dsg-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg>02 Dec 26</span>
-          <span class="dsg-when late">1d late</span>
-          
-          <span class="badge grey">High</span>
-        </div>
-      </div>
-      <div class="dsg-side">
-        <span class="dsg-none">Nobody yet</span>
-            <button type="button" class="btn small primary" data-act="stage-claim" data-id="ARS-2627-015" data-stage="des"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg> Accept</button>
-      </div>
-    </div><div class="dsg-row">
-      <div class="dsg-main">
-        <div class="dsg-line">
-          <button type="button" class="dsg-id" data-act="open-order" data-id="ARS-2627-009">ARS-2627-009</button>
-          <span class="dsg-cust" title="Kirloskar Oil Engines">Kirloskar Oil Engines</span>
+          <button type="button" class="dsg-id" data-act="open-order" data-id="ARS-2627-101">ARS-2627-101</button>
+          <span class="dsg-cust" title="Kirloskar Oil">Kirloskar Oil</span>
           <span class="stage-chip idle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not started</span></span>
         </div>
         <div class="dsg-meta">
           <span>120.5 kWp</span><span class="dot">·</span>
           <span>4.2 MT</span><span class="dot">·</span>
-          <span class="dsg-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg>08 Dec 26</span>
+          <span class="dsg-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg>24 Nov 26</span>
+          <span class="dsg-when late">3d late</span>
+          
+          <span class="dsg-files" title="2 files attached to ARS-2627-101"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.6l-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/></svg>2</span>
+          <span class="badge grey">Urgent</span>
+        </div>
+      </div>
+      <div class="dsg-side">
+        <span class="dsg-none">Nobody yet</span>
+            <button type="button" class="btn small primary" data-act="stage-claim" data-id="ARS-2627-101" data-stage="des"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg> Accept</button>
+      </div>
+    </div></div>
+  </div></div>
+<p class="cap" style="margin-bottom:22px"><b>Designer ka pool</b> - bina reassign tick ke na box, na picker: sirf Accept.</p>
+<div class="frame">
+  <div class="grid cols-4">
+    <button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="mine"
+        aria-current="false"
+        title="Show My work"><div class="card kpi accent">
+    <div class="k-top"><span class="k-label">My work</span><span class="k-dot"></span></div>
+    <div class="k-value" data-count="0" data-count-key="My work">0</div>
+    <div class="k-foot">drawings on your desk</div>
+    
+  </div></button>
+    <button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="pool"
+        aria-current="true"
+        title="Show Open orders"><div class="card kpi amber">
+    <div class="k-top"><span class="k-label">Open orders</span><span class="k-dot"></span></div>
+    <div class="k-value" data-count="3" data-count-key="Open orders">3</div>
+    <div class="k-foot">waiting to be taken</div>
+    
+  </div></button>
+    <button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="mine"
+        aria-current="false"
+        title="Show My work"><div class="card kpi blue">
+    <div class="k-top"><span class="k-label">In progress</span><span class="k-dot"></span></div>
+    <div class="k-value" data-count="0" data-count-key="In progress">0</div>
+    <div class="k-foot">being drawn right now</div>
+    
+  </div></button>
+    <button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="mine"
+        aria-current="false"
+        title="Show My work"><div class="card kpi green">
+    <div class="k-top"><span class="k-label">Changes needed</span><span class="k-dot"></span></div>
+    <div class="k-value" data-count="0" data-count-key="Changes needed">0</div>
+    <div class="k-foot">sent back with points</div>
+    
+  </div></button>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="dsg-head">
+      <div class="lead"><span class="head-ico grey"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4.2L19 9.2a2.1 2.1 0 0 0-3-3L5.2 17z"/><path d="M14.6 7.6l2.9 2.9"/></svg></span>
+        <div><p class="h-eyebrow">Design desk</p><h3>Design &amp; BOM</h3></div></div>
+      <div class="set-tabs" role="tablist" aria-label="Design desk">
+        <button type="button" class="set-tab on"
+          role="tab" aria-selected="true"
+          data-act="dsg-tab" data-tab="pool">Open orders <span class="tab-n">3</span></button><button type="button" class="set-tab"
+          role="tab" aria-selected="false"
+          data-act="dsg-tab" data-tab="mine">My work <span class="tab-n">0</span></button>
+      </div>
+    </div>
+    <div class="dsg-bar">
+      
+      <button type="button" class="dsg-filter" data-act="dsg-late"
+        aria-pressed="false"
+        title="Show only the drawings that are late">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Late only</span><b>1</b>
+      </button>
+    </div>
+    
+    <div class="dsg-list"><div class="dsg-row">
+      
+      <div class="dsg-main">
+        <div class="dsg-line">
+          <button type="button" class="dsg-id" data-act="open-order" data-id="ARS-2627-101">ARS-2627-101</button>
+          <span class="dsg-cust" title="Kirloskar Oil">Kirloskar Oil</span>
+          <span class="stage-chip idle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not started</span></span>
+        </div>
+        <div class="dsg-meta">
+          <span>120.5 kWp</span><span class="dot">·</span>
+          <span>4.2 MT</span><span class="dot">·</span>
+          <span class="dsg-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg>24 Nov 26</span>
+          <span class="dsg-when late">3d late</span>
+          
+          <span class="dsg-files" title="2 files attached to ARS-2627-101"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.6l-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/></svg>2</span>
+          <span class="badge grey">Urgent</span>
+        </div>
+      </div>
+      <div class="dsg-side">
+        <span class="dsg-none">Nobody yet</span>
+            <button type="button" class="btn small primary" data-act="stage-claim" data-id="ARS-2627-101" data-stage="des"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg> Accept</button>
+      </div>
+    </div><div class="dsg-row">
+      
+      <div class="dsg-main">
+        <div class="dsg-line">
+          <button type="button" class="dsg-id" data-act="open-order" data-id="ARS-2627-102">ARS-2627-102</button>
+          <span class="dsg-cust" title="Bharat Forge">Bharat Forge</span>
+          <span class="stage-chip idle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not started</span></span>
+        </div>
+        <div class="dsg-meta">
+          <span>250 kWp</span><span class="dot">·</span>
+          <span>9 MT</span><span class="dot">·</span>
+          <span class="dsg-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg>28 Nov 26</span>
           <span class="dsg-when ">1d left</span>
           
+          <span class="dsg-files" title="4 files attached to ARS-2627-102"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.6l-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/></svg>4</span>
+          <span class="badge grey">High</span>
+        </div>
+      </div>
+      <div class="dsg-side">
+        <span class="dsg-none">Nobody yet</span>
+            <button type="button" class="btn small primary" data-act="stage-claim" data-id="ARS-2627-102" data-stage="des"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg> Accept</button>
+      </div>
+    </div><div class="dsg-row">
+      
+      <div class="dsg-main">
+        <div class="dsg-line">
+          <button type="button" class="dsg-id" data-act="open-order" data-id="ARS-2627-103">ARS-2627-103</button>
+          <span class="dsg-cust" title="Tata Motors">Tata Motors</span>
+          <span class="stage-chip idle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not started</span></span>
+        </div>
+        <div class="dsg-meta">
+          <span>90 kWp</span><span class="dot">·</span>
+          <span>3 MT</span><span class="dot">·</span>
+          <span class="dsg-date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg>01 Dec 26</span>
+          <span class="dsg-when ">4d left</span>
+          
+          <span class="dsg-files" title="6 files attached to ARS-2627-103"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.6l-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/></svg>6</span>
           
         </div>
       </div>
       <div class="dsg-side">
         <span class="dsg-none">Nobody yet</span>
-            <button type="button" class="btn small primary" data-act="stage-claim" data-id="ARS-2627-009" data-stage="des"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg> Accept</button>
+            <button type="button" class="btn small primary" data-act="stage-claim" data-id="ARS-2627-103" data-stage="des"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/></svg> Accept</button>
       </div>
     </div></div>
   </div></div>

@@ -42,7 +42,7 @@ const result = window.eval(`(() => {
       priority: 'High', a: {}, apr: {}, asg: { des: { sub: 'om', name: 'Om Tale', all: [{ sub: 'om', name: 'Om Tale' }] } },
       live: { stageNo: 1, countdown: { des: -2 }, plan: { des: '2026-12-01' } } },
     // Design done, waiting on the TL.
-    { id: 'ARS-2627-012', customer: 'Tata Motors', status: 'open', kwp: 90, mt: 3,
+    { id: 'ARS-2627-012', customer: 'Tata Motors', status: 'open', kwp: 90, mt: 3, files: 3,
       priority: 'Normal', a: { des: '2026-12-01' }, apr: {}, asg: { des: { sub: 'pratham', name: 'Pratham Tauta', all: [{ sub: 'pratham', name: 'Pratham Tauta' }] } },
       live: { stageNo: 2, countdown: { des: null }, plan: { des: '2026-12-01' } } },
     // Approved, and sent back for changes on a later drawing revision.
@@ -80,6 +80,19 @@ const result = window.eval(`(() => {
   const tlQueue = viewDesign();
 
   // A Purchase editor holding Design reassign: the tick is not a passport.
+  // What the sidebar counts: the queue for a TL, his own drawings for a
+  // designer. A badge on a page you cannot act on is a red dot that never goes.
+  boot({ sub: 'om', role: 'editor', dept: 'Design' }, ['des']);
+  const badge = { designer: designBadge() };
+  boot({ sub: 'pratham', role: 'editor', dept: 'Design' }, ['apr', 'das']);
+  badge.tl = designBadge();
+  badge.queueLength = (viewDesign().match(/data-tab="approve"/g) || []).length;
+  // "Late only" is a switch on the list in front of you.
+  S.designTab = 'all';
+  S.designLate = true;
+  const tlLate = viewDesign();
+  S.designLate = false;
+
   boot({ sub: 'vp', role: 'editor', dept: 'Purchase' }, ['apr', 'das']);
   const foreign = viewDesign();
 
@@ -97,7 +110,18 @@ const result = window.eval(`(() => {
     noTick: gate('editor', 'Design', { page_design: false, des: true }),
     owner: gate('owner', 'Management', { page_design: true }),
   };
-  return { designer, designerPool, designerMine, tl, tlAll, tlQueue, foreign, gates };
+  // A TL who ticks rows gets the toolbar that turns a morning's drawings into
+  // one decision.
+  boot({ sub: 'pratham', role: 'editor', dept: 'Design' }, ['apr', 'das']);
+  S.designTab = 'all';
+  S.dsgPicked = new Set(['ARS-2627-009', 'ARS-2627-011']);
+  const tlBulk = viewDesign();
+  S.dsgPicked = new Set();
+  boot({ sub: 'om', role: 'editor', dept: 'Design' }, ['des']);
+  S.designTab = 'all';
+  const designerAll = designTabOrPool();
+  function designTabOrPool() { S.designTab = 'pool'; return viewDesign(); }
+  return { designer, designerPool, designerMine, tl, tlAll, tlQueue, foreign, gates, badge, tlLate, tlBulk, designerAll };
 })()`);
 
 const problems = [];
@@ -214,6 +238,44 @@ if (result.gates.noTick) problems.push('unticking the Design page does not close
 if (!result.gates.owner) problems.push('the owner cannot look at the Design desk');
 if (!styles.includes('.dsg-row') || !styles.includes('.dsg-who')) problems.push('the desk has no styles');
 if (!styles.includes('.dsg-kpi')) problems.push('the cards are not styled as a way in');
+
+/* ── what the sidebar says, and the switch above the list ────── */
+if (result.badge.designer !== 1) problems.push('the badge does not count the designer\'s own drawings (' + result.badge.designer + ')');
+if (result.badge.tl !== 1) problems.push('the badge does not count the TL\'s approval queue (' + result.badge.tl + ')');
+if (!/nav-count/.test(source) || !/designBadge\(\)/.test(source)) problems.push('the sidebar has no count for the Design desk');
+if (!styles.includes('.nav a .nav-count')) problems.push('the sidebar count has no style');
+// Late only: one order is two days late, and the switch must leave only that one.
+const late = parse(result.tlLate).textContent || '';
+if (/ARS-2627-009/.test(late)) problems.push('"Late only" still shows a drawing that is on time');
+if (!/ARS-2627-011/.test(late)) problems.push('"Late only" hides the drawing that is late');
+if (!/Late only/.test(late)) problems.push('the desk has no late switch');
+if (!/data-act="dsg-late"/.test(result.tlLate)) problems.push('the late switch is not wired');
+// Empty is not broken: the list says why it is empty.
+{
+  const none = window.eval('(() => { S.designLate = true; const html = viewDesign(); S.designLate = false; return html; })()');
+  if (!/Nothing is late/.test(none)) problems.push('an empty "Late only" list does not say nothing is late');
+}
+
+/* ── files behind the drawing, on the queue the TL reads ─────── */
+if (!/dsg-files/.test(result.tlQueue)) problems.push('the approval rows do not say how many files are attached');
+if (!/class="dsg-files"[^>]*>.*?>3</.test(result.tlQueue)) problems.push('the file count is not the order\'s count');
+if (!/attachmentCounts/.test(readFileSync('src/worker.ts', 'utf8'))) problems.push('the file count is not read into the snapshot');
+const workerSrc = readFileSync('src/worker.ts', 'utf8');
+if (!styles.includes('.dsg-files')) problems.push('the file chip has no style');
+
+/* ── several drawings, one name ──────────────────────────────── */
+if (!/data-dsg-pick="ARS-2627-009"/.test(result.tlAll)) problems.push('the TL cannot tick a drawing to hand it on');
+if (/data-dsg-pick/.test(result.designerAll)) problems.push('a designer without the reassign tick is given a bulk box');
+if (/data-dsg-pick/.test(result.tlQueue)) problems.push('the approval queue has bulk boxes instead of decisions');
+if (!/2 selected/.test(result.tlBulk)) problems.push('ticking two drawings does not say two are selected');
+if (!/data-dsg-bulk/.test(result.tlBulk)) problems.push('the selection has no person to give them to');
+if (!/data-act="dsg-bulk"/.test(result.tlBulk)) problems.push('the selection cannot be assigned');
+if (!/data-act="dsg-clear"/.test(result.tlBulk)) problems.push('the selection cannot be cleared');
+if (!/apiWithDelta\('\/api\/orders\/bulk', 'POST', \{ ids, action: 'assign', stage: 'des', sub \}\)/.test(source)) {
+  problems.push('the bulk assign is not one request');
+}
+if (!/action === 'assign'/.test(workerSrc)) problems.push('the server has no bulk assign');
+if (!styles.includes('.dsg-row.pickable')) problems.push('the tick has no room in the row');
 
 /* ── the intake answer was already there, and it has to keep working ── */
 const worker = readFileSync('src/worker.ts', 'utf8');
