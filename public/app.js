@@ -6033,6 +6033,17 @@ function designDue(o) {
 }
 
 /**
+ * A person's name from their sub, for the one place a row carries a sub and
+ * nothing else: the note on a drawing that was sent back says who asked.
+ */
+function nameOfSub(sub) {
+  if (!sub) return '';
+  const people = [...((S.d && S.d.deptPeople) || []), ...((S.d && S.d.users) || [])];
+  const hit = people.find((p) => p && p.sub === sub);
+  return hit ? String(hit.name || hit.email || '') : '';
+}
+
+/**
  * What the Design desk counts in the sidebar.
  *
  * The number that is worth a badge is the work waiting for *this* person on that
@@ -6081,6 +6092,10 @@ function viewDesign() {
     { id: 'pool', label: 'Open orders', count: pool.length, show: true },
     { id: 'mine', label: 'My work', count: mine.length, show: true },
     { id: 'approve', label: 'Approvals', count: withTl.length, show: mayApprove },
+    // Sent back with points is its own list, not the approval queue with a
+    // different card above it: these are drawings that need work doing, and a
+    // figure that names a list has to open that list.
+    { id: 'changes', label: 'Changes needed', count: changes.length, show: true },
     { id: 'all', label: 'All design', count: open.length, show: mayAssign || mayApprove },
   ].filter((t) => t.show);
   // It opens on the pool, every time: the first question of a design floor is
@@ -6089,8 +6104,10 @@ function viewDesign() {
   const wanted = S.designTab || 'pool';
   const tab = tabs.some((t) => t.id === wanted) ? wanted : tabs[0].id;
   const isApproval = tab === 'approve';
+  const isChanges = tab === 'changes';
 
-  const list = tab === 'mine' ? mine : tab === 'pool' ? pool : tab === 'approve' ? withTl : open;
+  const list = tab === 'mine' ? mine : tab === 'pool' ? pool
+    : tab === 'approve' ? withTl : tab === 'changes' ? changes : open;
   const urgency = (o) => {
     const d = (o.live && o.live.countdown || {}).des;
     return d === null || d === undefined ? 9999 : d;
@@ -6123,6 +6140,7 @@ function viewDesign() {
     mine: ['Nothing on your desk', 'A drawing you accept lands here, with its planned date.'],
     pool: ['No order is waiting for a designer', 'New orders arrive here the moment Sales takes them.'],
     approve: ['Nothing waiting for approval', 'A drawing shows up here the moment its designer submits it.'],
+    changes: ['Nothing needs changes', 'A drawing sent back with points sits here until it is redrawn.'],
     all: ['No drawing is open', 'Every order on the book has its design finished and approved.'],
   }[tab];
 
@@ -6145,6 +6163,18 @@ function viewDesign() {
       : '';
     // A TL handing out a morning's drawings should not click ten times. The box
     // is on the rows he can move, and only when he can move them.
+    // What was asked for, on the row itself: the note is the whole reason the
+    // drawing is on this list, and hunting for it in the drawer is how a point
+    // gets missed twice.
+    const apr = ((o.apr || {}).des) || {};
+    const why = isChanges && apr.note
+      ? `<div class="dsg-why">${icon('reopen')}
+          <div class="dsg-why-txt">
+            <b title="${esc(apr.note)}">${esc(apr.note)}</b>
+            <small>${esc(nameOfSub(apr.by) || 'Design TL')}${apr.at ? ` · ${fmt(String(apr.at).slice(0, 10))}` : ''}</small>
+          </div>
+        </div>`
+      : '';
     const pickable = assignRight && !isApproval;
     const isPicked = (S.dsgPicked || new Set()).has(o.id);
     return `<div class="dsg-row${pickable ? ' pickable' : ''}">
@@ -6167,6 +6197,7 @@ function viewDesign() {
             title="Look at the ${o.files === 1 ? 'file' : o.files + ' files'} on ${esc(o.id)}">${icon('paperclip')}${o.files}</button>` : ''}
           ${(o.priority && o.priority !== 'Normal') ? `<span class="badge grey">${esc(o.priority)}</span>` : ''}
         </div>
+        ${why}
       </div>
       <div class="dsg-side">
         ${isApproval
@@ -6205,7 +6236,7 @@ function viewDesign() {
     ${card('mine', kpiTile('My work', mine.length, mine.length === 1 ? 'drawing on your desk' : 'drawings on your desk', 'accent'))}
     ${card('pool', kpiTile('Open orders', pool.length, 'waiting to be taken', pool.length ? 'amber' : 'green'))}
     ${card(mayApprove ? 'approve' : 'mine', waiting)}
-    ${card(mayApprove ? 'approve' : 'mine', kpiTile('Changes needed', changes.length, 'sent back with points', changes.length ? 'red' : 'green'))}
+    ${card('changes', kpiTile('Changes needed', changes.length, 'sent back with points', changes.length ? 'red' : 'green'))}
   </div>
 
   <div class="card" style="margin-top:14px">

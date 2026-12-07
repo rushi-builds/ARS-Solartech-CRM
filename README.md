@@ -113,8 +113,8 @@ sign-in, and checks that a change reaches a tab that is not looking at it.
 **Design** in the sidebar is the design floor's own screen, not a document: it sits
 between Orders and the Dispatch log because it is worked the same way every day.
 
-The tabs are in the order the work arrives, and the four cards above them open
-the same lists - the figure and the tab are one thing, not two.
+The tabs are in the order the work arrives, and every card above them opens the
+list it counts - the figure and the tab are one thing, not two.
 
 * **Open orders** - the pool: orders whose drawing nobody has taken, with
   **Accept** for a designer and the picker for a TL, who assigns instead of
@@ -128,14 +128,18 @@ the same lists - the figure and the tab are one thing, not two.
   first, each row carrying the decision itself: **Approve**, or **Changes** with
   the points that are wrong. The name of the designer who drew it sits in the
   line above.
+* **Changes needed** - the drawings that were sent back, each row carrying the
+  note itself, who asked for it and when. It is a list of work to do, not the
+  approval queue with a different number on it, so its card opens it and nothing
+  else.
 * **All design** - every open drawing with the load on each designer beside it,
   and the picker on every row, for the TL who hands work out.
 
 The sidebar entry carries a count of what is waiting on you there - the TL's
 approval queue if he approves, otherwise your own drawings - so the floor does not
 have to open the page to find out there is one. **Late only** narrows whichever
-list is in front of you (pool, yours, the queue) to the drawings past their date,
-and an empty list says so. The approval rows also count the files attached to the
+list is in front of you (pool, yours, the queue, the sent-back one) to the drawings
+past their date, and an empty list says so. The approval rows also count the files attached to the
 order, so the TL can see there is a drawing behind the decision before he makes it.
 
 A TL can tick several drawings and give them to one designer in one move: the
