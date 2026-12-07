@@ -1316,17 +1316,19 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   /* # · Stage/Task · Status · Planned · Assigned · Done · Progress · Action.
      Every track is fixed except the name, so the columns line up and the row
      heights are the same all the way down. */
-  /* Assigned to is a fixed, narrow field - wide enough for the longest name in
-     the plant, no wider - and the name column takes all the slack, which keeps
-     Status and the dates where the reference has them. */
-  grid-template-columns: 24px minmax(0, 1fr) 104px 108px 186px 100px 64px 118px;
+  /* The three controls - both dates and the action - are one width, and the
+     name field is the same box a shade wider so the longest name still reads;
+     the name column takes all the slack. One gap for every seam. */
+  grid-template-columns: 24px minmax(0, 1fr) 112px 136px 144px 136px 64px 136px;
   column-gap: 8px;
   align-items: center;
 }
 /* The column header is a band, not eight floating words: a tinted strip that
    reads as the top of the table. */
 .stage-head {
-  margin: 0 0 8px; padding: 8px 12px 8px 5px;
+  /* The band carries no border, the rows do: 6/13px keeps the header tracks on
+     the same pixels as the rows' tracks (1px border + 5/12px). */
+  margin: 0 0 8px; padding: 8px 13px 8px 6px;
   border-radius: 10px;
   background: var(--ok-soft, #eef7f1);
 }
@@ -1334,11 +1336,10 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   font-size: 9.5px; font-weight: 700; letter-spacing: .08em;
   text-transform: uppercase; color: #4a7c60;
 }
-.stage-head span:last-child { text-align: right; }
-.stage-head span:nth-child(2) { padding-left: 2px; }
-/* The state column is a chip with a line under it, so its header sits over the
-   chip rather than in the middle of the two. */
-.stage-head span:nth-child(3) { padding-left: 1px; }
+/* Every title sits in the middle of its own column, directly over the box it
+   names; only the step's name reads from the left, because it is a name. */
+.stage-head span { text-align: center; }
+.stage-head span:nth-child(2) { text-align: left; }
 
 .stage-list { display: grid; gap: 6px; }
 /* ── Settings → Planning, as drawn ─────────────────────────────
@@ -1678,6 +1679,21 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .act-btn.blocked svg { color: #b4bdb8; }
 .act-btn.blocked:hover { background: var(--surface-2); border-color: #d6ded9; }
 .act-btn.warn { border-color: var(--warn-line, #efd9a8); color: var(--warn-ink, #8a5b0a); }
+
+/* ── One width, one middle ─────────────────────────────────────
+   Status, the two dates, the name, the bar and the action are all the same box
+   at the same width, each centred in its column, so the table reads straight
+   down instead of zig-zagging through six different left edges. The phone card
+   stacks these and turns them back to the left - see the 640px block. */
+.stage-state { justify-items: center; text-align: center; }
+.stage-state .stage-chip { justify-content: center; }
+.stage-plan { text-align: center; }
+.stage-plan .date-chip,
+.stage-done-cell .date-chip { width: 100%; justify-content: center; }
+.stage-done-cell { text-align: center; }
+.stage-who { justify-content: center; }
+.stage-progress { justify-items: center; text-align: center; }
+.stage-act { display: flex; justify-content: center; }
 .act-menu.open .act-btn { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
 .act-list {
   position: absolute; z-index: 9; top: calc(100% + 5px); right: 0;
@@ -1805,12 +1821,12 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
    cell, so it carries the row. */
 .stage-who .avatar.xs { width: 22px; height: 22px; font-size: 9.5px; }
 
-/* Below this the six columns no longer fit: let the table scroll sideways
-   rather than squeeze the dates into unreadable stubs. */
-@media (max-width: 900px) {
+/* The table lives in a drawer that is 1080px at its widest, so below a 1128px
+   window the six columns no longer fit: let the table scroll sideways rather
+   than squeeze the step's name into a stub. */
+@media (max-width: 1128px) {
   .stage-wrap { overflow-x: auto; }
-  .stage-head, .stage-wrap .stage-list { min-width: 800px; }
-  .stage-head span:last-child, .stage-act { justify-content: flex-end; }
+  .stage-head, .stage-wrap .stage-list { min-width: 960px; }
 }
 
 /* ── what happened to today's mail ───────────────────────────── */
@@ -5644,12 +5660,19 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   .stage-sub { white-space: normal; overflow: visible; flex-wrap: wrap; }
   .stage-plan { grid-area: plan; }
   .stage-done-cell { grid-area: done; justify-self: end; text-align: right; }
-  .stage-who { grid-area: who; flex-direction: column; align-items: flex-start; gap: 3px; }
+  /* The table centres every box under its title; a phone card has no titles, so
+     each field goes back to reading from the left edge. */
+  .stage-plan { text-align: left; }
+  .stage-plan .date-chip { width: auto; justify-content: flex-start; }
+  .stage-done-cell .date-chip { width: auto; justify-content: flex-end; }
+  .stage-progress { justify-items: start; text-align: left; }
+  .stage-who { grid-area: who; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 3px; }
   .stage-who .who-stack { border: 0; padding: 0; min-height: 0; background: none; }
   .stage-who .pick-btn, .stage-who .pick { width: auto; min-height: 36px; }
-  .stage-state { grid-area: state; justify-items: start; }
+  .stage-state { grid-area: state; justify-items: start; text-align: left; }
+  .stage-state .stage-chip { justify-content: flex-start; }
   .stage-progress { grid-area: prog; }
-  .stage-act { grid-area: act; justify-self: end; align-self: end; }
+  .stage-act { grid-area: act; justify-self: end; align-self: end; justify-content: flex-end; }
   .stage-state::before,
   .stage-plan::before,
   .stage-done-cell::before,
