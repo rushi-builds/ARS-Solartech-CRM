@@ -191,6 +191,11 @@ jobs:
       # not start handing out work on the morning a workspace upgrades.
       - name: Smoke-test who gets the work
         run: npm run smoke:assign-rules
+      # A TL has to see the drawing to approve it. The viewer is one click and
+      # the decision is under the drawing; this holds the file, the stepping and
+      # the forgetting-when-it-closes.
+      - name: Smoke-test the quick look at a drawing
+        run: npm run smoke:look
       # The drawer had a bare heading here, a table there and a three-column
       # strip at the bottom. It is one card shape now; this holds it to that.
       - name: Smoke-test the order drawer, section by section

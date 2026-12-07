@@ -182,6 +182,20 @@ mail all read one record. It never assigns over somebody - a person who has alre
 accepted a step keeps it - and a named person whose account is switched off falls
 back to the least busy on that floor rather than leaving the work in the air.
 
+### Seeing the drawing
+
+A TL approves drawings, so he has to see them. The file count on an approval row
+(and **Look** on any drawing in the order drawer) opens the drawing over the page:
+a PDF framed, a picture shown, a spreadsheet with a link because it cannot be read
+in place. Left and right (or the arrows in the header) step through everything
+attached to that order, and **Open** puts it in its own tab for printing.
+
+When the drawing is waiting on this person, **Approve** and **Changes** sit under
+it - the same stage row the row buttons write, so there is one record and one
+place the decision was made. The file itself comes from the same session-checked
+route the Files card uses, so nobody's reach changes: the viewer is a frame around
+a link that was already allowed.
+
 The mail follows the name: the hand-over mail goes to the one person the step was
 given to, not the whole floor. Approval and QC are not on the card at all: they are
 a signature, and a pool is what a signature is.
