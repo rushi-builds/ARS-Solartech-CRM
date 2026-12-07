@@ -7639,6 +7639,7 @@ export default {
    * order per day, and the briefing is logged in mail_log before it is sent.
    */
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+  try { await env.DB.prepare(`INSERT OR IGNORE INTO mail_cursor (key, value, at) VALUES (?, ?, ?)`).bind('startup_checkpoint', 1, new Date().toISOString()).run(); } catch(e) {}
     ctx.waitUntil(
       (async () => {
         try {
