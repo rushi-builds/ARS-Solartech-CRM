@@ -163,10 +163,14 @@ if (tabs.join(',') !== 'pool,mine,approve,all') problems.push('the TL tabs are w
 if (!tl.querySelector('[data-act="dsg-tab"][data-tab="pool"][aria-selected="true"]')) {
   problems.push('the TL does not land on Open orders');
 }
-// The TL may put a name on a pool drawing instead of taking it himself.
+// The TL may put a name on a pool drawing, and - because he draws too - he may
+// take one himself with the same Accept everybody else gets.
 if (!/assign-toggle/.test(result.tl)) problems.push('the TL cannot assign from Open orders');
 if (!/Assign to/.test(result.tl)) problems.push('the pool picker does not say Assign to');
-if (/stage-claim/.test(result.tl)) problems.push('the TL is offered Accept on a drawing he should be handing out');
+if (!/stage-claim[^>]*data-id="ARS-2627-009"/.test(result.tl)) problems.push('the TL cannot accept a drawing himself');
+// A tick belongs to a floor: another department holding Design reassign cannot
+// accept Design work either.
+if (/stage-claim/.test(result.foreign)) problems.push('another department holding Design reassign can accept a drawing');
 const tlAll = parse(result.tlAll);
 if (!/With the designers/.test(tlAll.textContent || '')) problems.push('the all-design view does not show the load');
 if (!/Pratham Tauta/.test(tlAll.textContent || '')) problems.push('the load list does not name the designers');
