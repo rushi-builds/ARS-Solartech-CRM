@@ -4,8 +4,15 @@
 // provider, so the app runs entirely inside one Cloudflare account.
 
 export const SESSION_COOKIE = 'ars_session';
-/** Absolute session lifetime. This signs users out; it never changes passwords. */
+/**
+ * Internal business dashboard compromise: long enough that a normal employee
+ * signs in about once a week, short enough that a forgotten or copied browser
+ * session does not stay useful for a month. This is an absolute lifetime, not a
+ * password lifetime: expiry signs the person out and never changes their password.
+ */
 export const SESSION_DAYS = 7;
+// Cloudflare Workers' WebCrypto rejects PBKDF2 iteration counts above 100,000
+// ("Pbkdf2 failed: iteration counts above 100000 are not supported").
 const ITERATIONS = 100_000;
 const MAX_ITERATIONS = 100_000;
 
@@ -36,17 +43,20 @@ async function pbkdf2(password: string, salt: Uint8Array, iterations: number): P
   return new Uint8Array(bits);
 }
 
+/** Returns `pbkdf2$<iterations>$<salt>$<hash>`. */
 export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const hash = await pbkdf2(password, salt, ITERATIONS);
   return `pbkdf2$${ITERATIONS}$${b64(salt)}$${b64(hash)}`;
 }
 
+/** Constant-time-ish comparison of a candidate password with a stored hash. */
 export async function verifyPassword(password: string, stored: string | null): Promise<boolean> {
   if (!stored) return false;
   const parts = stored.split('$');
   if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false;
   const iterations = Number(parts[1]) || ITERATIONS;
+  // Older hashes were stored with 150k iterations, which Workers cannot derive.
   if (iterations > MAX_ITERATIONS) return false;
   const salt = fromB64(parts[2]);
   const expected = fromB64(parts[3]);
@@ -57,6 +67,7 @@ export async function verifyPassword(password: string, stored: string | null): P
   return diff === 0;
 }
 
+/** Opaque session token + the SHA-256 hash that is stored in D1. */
 export async function newSessionToken(): Promise<{ token: string; tokenHash: string }> {
   const token = b64url(crypto.getRandomValues(new Uint8Array(32)));
   return { token, tokenHash: await sha256(token) };
@@ -89,10 +100,15 @@ export function clearSessionCookie(origin: string): string {
   return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
 }
 
+/** Basic same-origin guard for state-changing requests. */
 export function sameOrigin(request: Request, expectedOrigin: string): boolean {
   const origin = request.headers.get('Origin');
   if (!origin) return request.headers.get('Sec-Fetch-Site') !== 'cross-site';
-  try { return new URL(origin).origin === new URL(expectedOrigin).origin; } catch { return false; }
+  try {
+    return new URL(origin).origin === new URL(expectedOrigin).origin;
+  } catch {
+    return false;
+  }
 }
 
 export function validEmail(v: unknown): string | null {
@@ -111,7 +127,9 @@ export function standardPassword(name?: string | null, email?: string | null): s
   const source = String(name || '').trim() || String(email || '').split('@')[0] || '';
   const first = source.split(/[\s._-]+/).filter(Boolean)[0] || '';
   const letters = first.replace(/[^A-Za-z0-9]/g, '');
-  const word = letters ? letters.charAt(0).toUpperCase() + letters.slice(1).toLowerCase() : 'User';
+  const word = letters
+    ? letters.charAt(0).toUpperCase() + letters.slice(1).toLowerCase()
+    : 'User';
   return `${word}@123`;
 }
 
@@ -119,7 +137,9 @@ export function passwordProblem(pw: unknown): string | null {
   const s = String(pw ?? '');
   if (s.length < 8) return 'Password must be at least 8 characters';
   if (s.length > 200) return 'Password is too long';
-  if (WEAK_PASSWORDS.has(s.toLowerCase().trim())) return 'That password is too common. Pick something only you would know.';
+  if (WEAK_PASSWORDS.has(s.toLowerCase().trim())) {
+    return 'That password is too common. Pick something only you would know.';
+  }
   if (/^(.)\1+$/.test(s)) return 'A password cannot be one character repeated';
   return null;
 }
@@ -145,10 +165,20 @@ export function passwordScore(pw: unknown): number {
 export function describeAgent(ua: string | null): string {
   const s = String(ua || '');
   if (!s) return 'Unknown device';
-  const browser = /Edg\//.test(s) ? 'Edge' : /OPR\//.test(s) ? 'Opera' : /Chrome\//.test(s) ? 'Chrome'
-    : /Firefox\//.test(s) ? 'Firefox' : /Safari\//.test(s) ? 'Safari'
-    : /curl|node|wrangler/i.test(s) ? 'Script' : 'Browser';
-  const os = /Windows/.test(s) ? 'Windows' : /Android/.test(s) ? 'Android'
-    : /iPhone|iPad/.test(s) ? 'iOS' : /Mac OS X/.test(s) ? 'macOS' : /Linux/.test(s) ? 'Linux' : '';
+  const browser =
+    /Edg\//.test(s) ? 'Edge'
+    : /OPR\//.test(s) ? 'Opera'
+    : /Chrome\//.test(s) ? 'Chrome'
+    : /Firefox\//.test(s) ? 'Firefox'
+    : /Safari\//.test(s) ? 'Safari'
+    : /curl|node|wrangler/i.test(s) ? 'Script'
+    : 'Browser';
+  const os =
+    /Windows/.test(s) ? 'Windows'
+    : /Android/.test(s) ? 'Android'
+    : /iPhone|iPad/.test(s) ? 'iOS'
+    : /Mac OS X/.test(s) ? 'macOS'
+    : /Linux/.test(s) ? 'Linux'
+    : '';
   return os ? `${browser} on ${os}` : browser;
 }
