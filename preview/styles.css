@@ -5891,7 +5891,10 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 
 /* A card on the Design desk is a way into its own list: the figure and the tab
    are the same thing, and clicking the number is the shortest path to the rows
-   behind it. The card keeps its own look - it is the button that is invisible. */
+   behind it. The card keeps its own look - it is the button that is invisible.
+   One way only: the tab says which list is open, and the card never lights up
+   to agree with it. A card wearing a ring for a tab somebody pressed is a second
+   "you are here" that points at a different place. */
 .dsg-kpi {
   display: block; width: 100%; padding: 0; border: 0; background: none;
   font: inherit; text-align: left; cursor: pointer; border-radius: 14px;
@@ -5899,7 +5902,6 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .dsg-kpi .card { height: 100%; transition: border-color .16s ease, box-shadow .16s ease; }
 .dsg-kpi:hover .card { border-color: #cfd9d2; box-shadow: var(--shadow-sm); }
 .dsg-kpi:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.dsg-kpi[aria-current="true"] .card { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .dsg-kpi.flat { cursor: default; }
 
 /* The TL's queue: two decisions per row, the same height as the picker they
