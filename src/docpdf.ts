@@ -379,6 +379,7 @@ export async function renderPdf(
   doc.setCreator('ARS CRM');
   doc.setProducer('ARS CRM');
 
+  // Fallback font safety try/catch
   const ctx: Ctx = {
     doc,
     font: await doc.embedFont(opts.fonts.regular, { subset: true }),
