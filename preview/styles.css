@@ -6023,3 +6023,72 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   .dsg-row.pickable { grid-template-columns: auto minmax(0, 1fr); }
   .dsg-row.pickable .dsg-side { grid-column: 1 / -1; justify-content: flex-start; }
 }
+
+/* ── the quick look at a drawing ─────────────────────────────────
+   A frame around a file that was already allowed, plus the two buttons the
+   queue exists for. It is deliberately the widest dialog in the app: a drawing
+   read at 640 px is a drawing a person scrolls and squints at. */
+.modal.look {
+  width: min(1080px, 96vw); max-width: none;
+  padding: 0; overflow: hidden; display: flex; flex-direction: column;
+  max-height: 92vh; max-height: 92dvh;
+}
+.look-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding: 13px 14px 12px 18px; border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.look-title { min-width: 0; display: grid; gap: 2px; }
+.look-title b {
+  font-size: 13.5px; font-weight: 650; letter-spacing: -0.01em; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.look-title small { font-size: 11.5px; color: var(--text-3); }
+.look-tools { display: flex; align-items: center; gap: 6px; flex: none; }
+.look-tools .icon-btn { width: 30px; height: 30px; font-size: 17px; }
+.look-tools .btn.small { padding: 5px 10px; }
+.look-x { position: static; width: 30px; height: 30px; font-size: 15px; }
+
+.look-body {
+  flex: 1 1 auto; min-height: 0; overflow: auto;
+  background: var(--surface-3); display: grid; place-items: center;
+}
+.look-frame { width: 100%; height: min(70vh, 720px); border: 0; background: #fff; display: block; }
+.look-img {
+  max-width: 100%; max-height: min(70vh, 720px); display: block;
+  margin: 0 auto; background: #fff;
+}
+.look-wait {
+  display: grid; place-items: center; gap: 7px; text-align: center;
+  padding: 56px 22px; color: var(--text-2);
+}
+.look-wait b { font-size: 13.5px; color: var(--text); font-weight: 600; }
+.look-wait span { font-size: 12px; color: var(--text-3); max-width: 42ch; line-height: 1.5; }
+.look-wait .btn { margin-top: 6px; }
+
+.look-foot {
+  display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+  padding: 12px 14px 12px 18px; border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.look-foot-txt {
+  margin-right: auto; display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--text-2);
+}
+.look-foot-txt svg { width: 14px; height: 14px; opacity: .7; }
+
+/* The chip on a desk row is a way in now, not a label. */
+button.dsg-files {
+  font: inherit; border: 0; background: none; padding: 2px 5px 2px 3px;
+  border-radius: 7px; cursor: pointer;
+}
+button.dsg-files:hover { background: var(--hover); color: var(--text-2); }
+button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+
+@media (max-width: 620px) {
+  .modal.look { width: 100vw; max-height: 100dvh; height: 100dvh; border-radius: 0; }
+  .look-frame { height: 100%; min-height: 60dvh; }
+  .look-body { place-items: stretch; }
+  .look-foot { flex-wrap: wrap; }
+  .look-foot .btn { flex: 1 1 auto; justify-content: center; }
+}

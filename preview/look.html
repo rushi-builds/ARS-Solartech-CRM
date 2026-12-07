@@ -1,0 +1,66 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Quick look - preview</title><link rel="stylesheet" href="styles.css" />
+<style>
+ body { margin:0; padding:22px; background:#eef2ef; font-family:var(--font,system-ui,sans-serif); }
+ .stagew { max-width:1080px; margin:0 auto 6px; font-size:12.5px; line-height:1.5; color:#6b6b6b; }
+ .stagew b { color:#2c3a33; }
+ .host { position:relative; max-width:1080px; margin:0 auto 22px; border-radius:16px; overflow:hidden;
+   border:1px solid #e4eae6; background:var(--surface,#fff); min-height:430px; padding:18px; }
+ .host::before { content:""; position:absolute; inset:0; background:radial-gradient(120% 80% at 50% 0%, rgba(255,255,255,.6), rgba(40,48,44,.45)); }
+ .host .modal-host { position:relative; }
+ .host .modal-backdrop { background:transparent; padding:0; display:block; }
+ .host .modal.look { max-height:none; position:relative; margin:0; }
+</style></head><body>
+<p class="stagew"><b>Drawings, seen before they are signed.</b> Approval row ka file count ab ek button hai - drawing usi page par khulti hai, aur faisla uske neeche.</p>
+<p class="stagew"><b>GA drawing rev B</b> - PDF frame me, 1 of 3 files, neeche <b>Changes</b> aur <b>Approve</b>. Arrows se agli file.</p>
+<div class="host"><div class="modal-host open"><div class="modal-backdrop"><form class="modal wide look" id="modalForm" autocomplete="off">
+      
+      <h3></h3>
+      
+      <div class="look-head">
+    <div class="look-title">
+      <b>GA drawing rev B.pdf</b>
+      <small>ARS-2627-301 · Kirloskar Oil · 277 KB · 1 of 3</small>
+    </div>
+    <div class="look-tools">
+      <button type="button" class="icon-btn" data-act="look-step" data-to="-1" title="The file before this one" aria-label="Previous file">‹</button>
+        <button type="button" class="icon-btn" data-act="look-step" data-to="1" title="The next file" aria-label="Next file">›</button>
+      <a class="btn ghost small" href="/api/attachments/f1/file?view=1" target="_blank" rel="noopener" title="Open it in its own tab - easier to print">Open</a>
+        <a class="btn ghost small" href="/api/attachments/f1/file" download="">Download</a>
+      <button type="button" class="modal-x look-x" data-modal-close="" aria-label="Close">✕</button>
+    </div>
+  </div><div class="look-body"><img class="look-img" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5MDAgNTYwIj4KICA8cmVjdCB3aWR0aD0iOTAwIiBoZWlnaHQ9IjU2MCIgZmlsbD0iI2ZmZmZmZiIvPgogIDxyZWN0IHg9IjQwIiB5PSI0MCIgd2lkdGg9IjgyMCIgaGVpZ2h0PSI0ODAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2M5Y2ZjYSIgc3Ryb2tlLXdpZHRoPSIyIi8+CiAgPGcgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMjQzMDI5IiBzdHJva2Utd2lkdGg9IjIuMiI+CiAgICA8cmVjdCB4PSI5MCIgeT0iMTIwIiB3aWR0aD0iMTUwIiBoZWlnaHQ9Ijg2Ii8+PHJlY3QgeD0iMjYwIiB5PSIxMjAiIHdpZHRoPSIxNTAiIGhlaWdodD0iODYiLz4KICAgIDxyZWN0IHg9IjQzMCIgeT0iMTIwIiB3aWR0aD0iMTUwIiBoZWlnaHQ9Ijg2Ii8+PHJlY3QgeD0iOTAiIHk9IjIzMCIgd2lkdGg9IjE1MCIgaGVpZ2h0PSI4NiIvPgogICAgPHJlY3QgeD0iMjYwIiB5PSIyMzAiIHdpZHRoPSIxNTAiIGhlaWdodD0iODYiLz48cmVjdCB4PSI0MzAiIHk9IjIzMCIgd2lkdGg9IjE1MCIgaGVpZ2h0PSI4NiIvPgogIDwvZz4KICA8cmVjdCB4PSI2MDAiIHk9IjEyMCIgd2lkdGg9IjIyMCIgaGVpZ2h0PSIxOTYiIGZpbGw9IiNlZWY0ZWYiIHN0cm9rZT0iIzhmYTU5NiIgc3Ryb2tlLXdpZHRoPSIxLjQiLz4KICA8ZyBmaWxsPSIjOGE5MzhkIiBmb250LWZhbWlseT0idWktc2Fucy1zZXJpZixzeXN0ZW0tdWkiIGZvbnQtc2l6ZT0iMTMiPgogICAgPHRleHQgeD0iOTAiIHk9IjEwOCI+TU9EVUxFIEZJRUxEIC0gNiB4IDU0NSBXcDwvdGV4dD4KICAgIDx0ZXh0IHg9IjkwIiB5PSIzNTIiPlRJTFQgMTUgZGVnIC0gUk9XIEdBUCAxLjIgbTwvdGV4dD4KICAgIDx0ZXh0IHg9IjYyMCIgeT0iMjEyIiBmb250LXNpemU9IjEyIj5JTlZFUlRFUjwvdGV4dD4KICAgIDx0ZXh0IHg9IjYyMCIgeT0iMjMyIiBmb250LXNpemU9IjEyIj4yNSBrVyB4IDU8L3RleHQ+CiAgPC9nPgogIDxwYXRoIGQ9Ik05MCAzNzUgSDU4MCIgc3Ryb2tlPSIjOGE5MzhkIiBzdHJva2Utd2lkdGg9IjEuMiIvPgogIDxwYXRoIGQ9Ik03ODUgMTIwIFYzMzAiIHN0cm9rZT0iIzhhOTM4ZCIgc3Ryb2tlLXdpZHRoPSIxLjIiLz4KICA8ZyBmaWxsPSIjNWQ2YTYyIiBmb250LWZhbWlseT0idWktc2Fucy1zZXJpZixzeXN0ZW0tdWkiIGZvbnQtc2l6ZT0iMTEiPgogICAgPHRleHQgeD0iMzAwIiB5PSIzOTIiPjEyIDQwMCBtbTwvdGV4dD4KICAgIDx0ZXh0IHg9IjkwIiB5PSI0NzUiPkFSUyBTT0xBUlRFQ0ggLSBHQSBEUkFXSU5HIC0gUkVWIEIgLSAyNi0xMS0yMDI2IC0gU0NBTEUgMTo1MDwvdGV4dD4KICA8L2c+Cjwvc3ZnPg==" alt="GA drawing rev B"></div><div class="look-foot">
+        <span class="look-foot-txt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3.5 2"></path></svg>This drawing is waiting on you.</span>
+        <button type="button" class="btn small ghost" data-act="stage-changes" data-id="ARS-2627-301" data-stage="apr" data-name="Design approval"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"></path><path d="M4 4.5V10h5.5"></path></svg> Changes</button>
+        <button type="button" class="btn small primary" data-act="look-approve" data-id="ARS-2627-301"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"></circle><path d="M8.3 12.3l2.6 2.5 4.8-5.1"></path></svg> Approve</button>
+      </div>
+      
+    </form></div></div></div>
+<p class="stagew"><b>Jo file screen par nahi khul sakti</b> - spreadsheet par saaf likha hai, aur ek tab me kholne ka raasta diya hai.</p>
+<div class="host"><div class="modal-host open"><div class="modal-backdrop"><form class="modal wide look" id="modalForm" autocomplete="off">
+      
+      <h3></h3>
+      
+      <div class="look-head">
+    <div class="look-title">
+      <b>cut-list.xlsx</b>
+      <small>ARS-2627-301 · Kirloskar Oil · 12 KB · 3 of 3</small>
+    </div>
+    <div class="look-tools">
+      <button type="button" class="icon-btn" data-act="look-step" data-to="-1" title="The file before this one" aria-label="Previous file">‹</button>
+        <button type="button" class="icon-btn" data-act="look-step" data-to="1" title="The next file" aria-label="Next file">›</button>
+      <a class="btn ghost small" href="/api/attachments/f3/file?view=1" target="_blank" rel="noopener" title="Open it in its own tab - easier to print">Open</a>
+        <a class="btn ghost small" href="/api/attachments/f3/file" download="">Download</a>
+      <button type="button" class="modal-x look-x" data-modal-close="" aria-label="Close">✕</button>
+    </div>
+  </div><div class="look-body"><div class="look-wait"><b>cut-list.xlsx</b>
+              <span>This one cannot be read on screen. Open it in a tab, or download it.</span>
+              <a class="btn small" href="/api/attachments/f3/file?view=1" target="_blank" rel="noopener">Open in a tab</a></div></div><div class="look-foot">
+        <span class="look-foot-txt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3.5 2"></path></svg>This drawing is waiting on you.</span>
+        <button type="button" class="btn small ghost" data-act="stage-changes" data-id="ARS-2627-301" data-stage="apr" data-name="Design approval"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2.3 6"></path><path d="M4 4.5V10h5.5"></path></svg> Changes</button>
+        <button type="button" class="btn small primary" data-act="look-approve" data-id="ARS-2627-301"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"></circle><path d="M8.3 12.3l2.6 2.5 4.8-5.1"></path></svg> Approve</button>
+      </div>
+      
+    </form></div></div></div>
+<p class="stagew" style="margin-bottom:24px">File same session-checked route se aati hai jo Files card use karta hai: kisi ka reach nahi badla.</p>
+</body></html>

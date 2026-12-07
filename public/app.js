@@ -963,6 +963,8 @@ const S = {
   todayScope: 'all',
   analytics: { data: null, loading: false, lastFetch: 0, failedAt: 0, error: '' },
   files: { orderId: null, rows: null, loading: false, maxBytes: 10 * 1024 * 1024, archive: 'd1' },
+  // The quick look: one drawing on screen, the decision under it.
+  look: { orderId: null, fileId: null, rows: null, error: '' },
   // The QC sheet for the order in the drawer: its lines, its photos, and whether
   // this person may tick them (the server's answer, not a guess).
   qc: { orderId: null, items: [], note: '', photos: [], canCheck: false, loading: false, writing: false, dirty: false, seq: 0 },
@@ -3318,7 +3320,12 @@ function attachmentsHtml(orderId) {
           ? `<button class="btn primary small" data-act="file-ok" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="You looked at it - this is the right file">Verify</button>
              <button class="btn ghost small" data-act="file-no" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="Send it back with a reason">Send back</button>`
           : ''}
-        <a class="btn ghost small" href="/api/attachments/${esc(f.id)}/file?view=1" target="_blank" rel="noopener" title="Open the file in a new tab">View</a>
+        ${canLook(f)
+          // The drawing opens over the drawer, not in a tab: looking at it and
+          // deciding about it are one act, and a tab is a place to lose the
+          // order you were in the middle of.
+          ? `<button type="button" class="btn ghost small" data-act="look" data-id="${esc(orderId)}" data-file="${esc(f.id)}" title="Look at it here">Look</button>`
+          : `<a class="btn ghost small" href="/api/attachments/${esc(f.id)}/file?view=1" target="_blank" rel="noopener" title="Open the file in a new tab">View</a>`}
         <a class="btn ghost small" href="/api/attachments/${esc(f.id)}/file" download title="Save a copy">Download</a>
         <button class="icon-btn" data-act="del-file" data-id="${esc(f.id)}" data-order="${esc(orderId)}" title="Remove">×</button>
       </div>
@@ -3341,6 +3348,127 @@ function paintFiles(orderId, rows) {
   S.files.loading = false;
   const host = document.querySelector(`[data-files="${orderId}"]`);
   if (host) host.innerHTML = attachmentsHtml(orderId);
+}
+
+/* ── a quick look at the drawing ────────────────────────────────
+   The TL approves a drawing, so he has to see the drawing. The way to see it
+   used to be: open the order, scroll to Files, open the PDF in a new tab, come
+   back, find your place in the queue again. This is one click, with the decision
+   under the drawing instead of three screens away from it.
+
+   The file itself comes from the same session-checked route the Files card uses,
+   so nothing about who may read a drawing changes: the viewer is a frame around
+   a link that was already allowed. */
+
+/** Can this file be read on screen, or does it have to be opened elsewhere? */
+function canLook(f) {
+  if (!f) return false;
+  const mime = String(f.mime || '').toLowerCase();
+  const name = String(f.filename || '').toLowerCase();
+  return /^image\//.test(mime) || /^application\/pdf/.test(mime)
+    || /\.(pdf|png|jpe?g|webp|gif|bmp|svg)$/.test(name);
+}
+
+/** Which file is in the frame right now. */
+function lookAt() {
+  const L = S.look || {};
+  const rows = Array.isArray(L.rows) ? L.rows : [];
+  if (!rows.length) return { rows, at: -1, file: null };
+  const found = rows.findIndex((f) => f && f.id === L.fileId);
+  const at = found >= 0 ? found : 0;
+  return { rows, at, file: rows[at] };
+}
+
+/**
+ * Open the viewer on an order, at a file if one was named.
+ *
+ * The frame is drawn at once with the file it was asked for, and the rest of the
+ * list arrives behind it - a TL clicking the drawing should not wait for the PO
+ * photograph's metadata to find out the drawing is there.
+ */
+async function lookOpen(orderId, fileId) {
+  if (!orderId) return;
+  S.look = { orderId, fileId: fileId || null, rows: null, error: '' };
+  lookRender();
+  try {
+    const res = await api('/api/attachments?order=' + encodeURIComponent(orderId));
+    // Closed, or opened on another order while this was in flight: the answer
+    // belongs to a screen that is no longer there.
+    if (!S.look || S.look.orderId !== orderId) return;
+    S.look.rows = res.attachments || [];
+    if (!S.look.fileId) {
+      const first = S.look.rows.find(canLook) || S.look.rows[0];
+      S.look.fileId = first ? first.id : null;
+    }
+  } catch (e) {
+    if (S.look && S.look.orderId === orderId) S.look.error = e.message || 'The files could not be read';
+  }
+  lookRender();
+}
+
+/** Next or previous file in the same order. */
+function lookStep(delta) {
+  const { rows, at } = lookAt();
+  if (rows.length < 2 || at < 0) return;
+  const next = rows[(at + delta + rows.length) % rows.length];
+  S.look.fileId = next.id;
+  lookRender();
+}
+
+function lookRender() {
+  const L = S.look || {};
+  if (!L.orderId) return;
+  const o = (S.d.orders || []).find((x) => x.id === L.orderId) || { id: L.orderId };
+  const { rows, at, file } = lookAt();
+  const view = file ? `/api/attachments/${encodeURIComponent(file.id)}/file?view=1` : '';
+  const save = file ? `/api/attachments/${encodeURIComponent(file.id)}/file` : '';
+  const isImage = !!file && (/^image\//i.test(String(file.mime || ''))
+    || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(String(file.filename || '')));
+  const waiting = !!(o.a && o.a.des && !o.a.apr);
+  const decide = waiting && cap('apr');
+
+  const body = L.rows === null
+    ? '<div class="look-wait"><b>Reading the files…</b><span>One moment.</span></div>'
+    : L.error
+      ? `<div class="look-wait"><b>${esc(L.error)}</b><span>The order itself is fine - try again, or open the drawer.</span></div>`
+      : !file
+        ? '<div class="look-wait"><b>Nothing is attached to this order yet</b><span>Attach the drawing from the order drawer.</span></div>'
+        : canLook(file)
+          ? (isImage
+            ? `<img class="look-img" src="${view}" alt="${esc(file.filename)}" />`
+            : `<iframe class="look-frame" src="${view}" title="${esc(file.filename)}"></iframe>`)
+          : `<div class="look-wait"><b>${esc(file.filename)}</b>
+              <span>This one cannot be read on screen. Open it in a tab, or download it.</span>
+              <a class="btn small" href="${view}" target="_blank" rel="noopener">Open in a tab</a></div>`;
+
+  const head = `<div class="look-head">
+    <div class="look-title">
+      <b>${esc(file ? file.filename : 'Files')}</b>
+      <small>${esc(o.id)}${o.customer ? ` · ${esc(o.customer)}` : ''}${file ? ` · ${fmtBytes(file.size)}` : ''}${rows.length > 1 ? ` · ${at + 1} of ${rows.length}` : ''}</small>
+    </div>
+    <div class="look-tools">
+      ${rows.length > 1 ? `<button type="button" class="icon-btn" data-act="look-step" data-to="-1" title="The file before this one" aria-label="Previous file">&#8249;</button>
+        <button type="button" class="icon-btn" data-act="look-step" data-to="1" title="The next file" aria-label="Next file">&#8250;</button>` : ''}
+      ${file ? `<a class="btn ghost small" href="${view}" target="_blank" rel="noopener" title="Open it in its own tab - easier to print">Open</a>
+        <a class="btn ghost small" href="${save}" download>Download</a>` : ''}
+      <button type="button" class="modal-x look-x" data-modal-close aria-label="Close">&#10005;</button>
+    </div>
+  </div>`;
+
+  const foot = decide
+    ? `<div class="look-foot">
+        <span class="look-foot-txt">${icon('clock')}This drawing is waiting on you.</span>
+        <button type="button" class="btn small ghost" data-act="stage-changes" data-id="${esc(o.id)}" data-stage="apr" data-name="Design approval">${icon('reopen')} Changes</button>
+        <button type="button" class="btn small primary" data-act="look-approve" data-id="${esc(o.id)}">${icon('check')} Approve</button>
+      </div>`
+    : '';
+
+  modal({
+    wide: true, plain: true, closeX: false, className: 'look',
+    headHtml: '',
+    body: head + `<div class="look-body">${body}</div>` + foot,
+    onSubmit: () => {},
+  });
 }
 
 async function loadAttachments(orderId) {
@@ -6035,7 +6163,8 @@ function viewDesign() {
           <span class="dsg-date">${icon('calendar')}${esc(plan ? fmt(plan) : '-')}</span>
           ${due.text ? `<span class="dsg-when ${esc(due.tone)}">${esc(due.text)}</span>` : ''}
           ${isApproval ? byLine : ''}
-          ${o.files ? `<span class="dsg-files" title="${o.files} file${o.files === 1 ? '' : 's'} attached to ${esc(o.id)}">${icon('paperclip')}${o.files}</span>` : ''}
+          ${o.files ? `<button type="button" class="dsg-files" data-act="look" data-id="${esc(o.id)}"
+            title="Look at the ${o.files === 1 ? 'file' : o.files + ' files'} on ${esc(o.id)}">${icon('paperclip')}${o.files}</button>` : ''}
           ${(o.priority && o.priority !== 'Normal') ? `<span class="badge grey">${esc(o.priority)}</span>` : ''}
         </div>
       </div>
@@ -9370,6 +9499,9 @@ document.addEventListener('toggle', (ev) => {
 }, true);
 
 function closeModal() {
+  // The viewer forgets its order with the panel: a stale id would let an arrow
+  // key step through files on a screen that is no longer there.
+  if (S.look) S.look.orderId = null;
   const host = $('#modal');
   if (pendingPasswordResolve) { const r = pendingPasswordResolve; pendingPasswordResolve = null; r(null); }
   host.classList.remove('open');
@@ -16547,6 +16679,30 @@ const ACTIONS = {
     S.designTab = el.dataset.tab || 'pool';
     render();
   },
+  // The drawing, on screen, with the decision under it.
+  'look': (el) => {
+    lookOpen(el.dataset.id, el.dataset.file || '');
+  },
+  'look-step': (el) => {
+    lookStep(Number(el.dataset.to) || 1);
+  },
+  // Approving from the viewer is the same act as approving from the row - the
+  // same endpoint, the same date - so nothing about the queue changes except
+  // that the person has actually seen what he is signing.
+  'look-approve': async (el) => {
+    const id = el.dataset.id;
+    el.disabled = true;
+    try {
+      const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/apr`, 'POST', { date: S.d.today });
+      closeModal();
+      apply(res);
+      render();
+      toast('Drawing approved', 'ok', 'Approved');
+    } catch (e) {
+      el.disabled = false;
+      toast(e.message, 'err');
+    }
+  },
   // The switch above the list. It narrows what is in front of you - the pool,
   // your own desk, the TL's queue - rather than adding a fifth tab for a
   // question that applies to all of them.
@@ -18570,6 +18726,12 @@ document.addEventListener('keydown', (ev) => {
       paletteRun(PALETTE.index);
       return;
     }
+  }
+  // Left and right step through the files of the drawing on screen. Only while
+  // the viewer is the panel that is open, and never inside a field.
+  if (document.querySelector('.modal.look') && !PLAINTEXT.includes(document.activeElement && document.activeElement.tagName)) {
+    if (ev.key === 'ArrowRight') { ev.preventDefault(); lookStep(1); return; }
+    if (ev.key === 'ArrowLeft') { ev.preventDefault(); lookStep(-1); return; }
   }
   if (ev.key === 'Escape') { closeModal(); closeDrawer(); }
   // A single "/" focuses the search box on the screen you are on.
