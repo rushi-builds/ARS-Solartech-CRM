@@ -5913,10 +5913,13 @@ function designDue(o) {
  */
 function designBadge() {
   if (!S.d || !Array.isArray(S.d.orders)) return 0;
-  const orders = S.d.orders.filter((o) => o.status === 'open');
-  if (cap('apr')) return orders.filter((o) => o.a && o.a.des && !o.a.apr).length;
+  // Drawn from whatever the snapshot holds: a row without a done-map is a row
+  // with nothing done, not a reason to throw on every page in the app.
+  const done = (o) => o.a || {};
+  const orders = S.d.orders.filter((o) => o && o.status === 'open');
+  if (cap('apr')) return orders.filter((o) => done(o).des && !done(o).apr).length;
   const me = (S.d.me || {}).sub;
-  return orders.filter((o) => !o.a.des && designPeople(o).some((p) => p.sub === me)).length;
+  return orders.filter((o) => !done(o).des && designPeople(o).some((p) => p.sub === me)).length;
 }
 
 /**

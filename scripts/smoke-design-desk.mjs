@@ -287,6 +287,16 @@ if (!/New drawing to take/.test(worker)) problems.push('the pool mail has no wor
 if (!/tellDesignFloor\(c, waiting, u\)/.test(worker)) problems.push('an import batch does not tell the design floor once');
 if (!/\.dsg-who \{ width: 186px/.test(styles)) problems.push('the desk picker is not the stage table width');
 
+// The badge is drawn on every page, from whatever the snapshot holds. A row
+// without a done-map must count as nothing done, not throw on the dashboard.
+{
+  const bare = window.eval(`(() => {
+    S.d = { me: { sub: 'x', role: 'editor', dept: 'Design' }, orders: [{ id: 'A', status: 'open' }], meta: { stages: [] } };
+    try { return designBadge(); } catch (e) { return 'threw: ' + e.message; }
+  })()`);
+  if (bare !== 0) problems.push('the sidebar badge cannot read a bare order row (' + bare + ')');
+}
+
 if (problems.length) {
   console.error('FAIL - design desk smoke test:');
   for (const p of problems) console.error('  • ' + p);
