@@ -953,6 +953,11 @@ const S = {
   notes: { orderId: null, rows: null, loading: false, verdict: null },
   // Bulk selection on the orders table.
   picked: new Set(),
+  // Bulk selection on the Design desk, and the "late only" switch above the
+  // list. Both live in the session, not the DOM, so the twenty-second poll
+  // cannot throw away a selection the TL is halfway through making.
+  dsgPicked: new Set(),
+  designLate: false,
   // "Who does what next" answers two questions with one list: what the plant has
   // to do, and what *I* have to do. The scope is the switch between them.
   todayScope: 'all',
@@ -2421,8 +2426,12 @@ function renderNav() {
     if (it.sep) return `<div class="nav-sep" ${it.hide ? 'hidden' : ''}>${esc(it.sep)}</div>`;
     const v = VIEWS[it.id];
     const show = canPage(it.id);
+    // The Design desk carries the number of things waiting for this person on
+    // it, so the floor does not have to open the page to find out there is one.
+    const n = it.id === 'design' ? designBadge() : 0;
+    const badge = n > 0 ? `<b class="nav-count" title="${n} waiting on the Design desk">${n > 99 ? '99+' : n}</b>` : '';
     return `<a href="#/${it.id}" class="${S.view === it.id ? 'active' : ''}" ${show ? '' : 'hidden'}>
-      ${icon(v.icon)}<span class="lbl">${esc(v.title)}</span></a>`;
+      ${icon(v.icon)}<span class="lbl">${esc(v.title)}</span>${badge}</a>`;
   }).join('');
 }
 
@@ -5896,6 +5905,24 @@ function designDue(o) {
 }
 
 /**
+ * What the Design desk counts in the sidebar.
+ *
+ * The number that is worth a badge is the work waiting for *this* person on that
+ * page: the TL's approval queue if he approves, otherwise his own drawings. A
+ * badge on a page you cannot act on is a red dot that never goes away.
+ */
+function designBadge() {
+  if (!S.d || !Array.isArray(S.d.orders)) return 0;
+  // Drawn from whatever the snapshot holds: a row without a done-map is a row
+  // with nothing done, not a reason to throw on every page in the app.
+  const done = (o) => o.a || {};
+  const orders = S.d.orders.filter((o) => o && o.status === 'open');
+  if (cap('apr')) return orders.filter((o) => done(o).des && !done(o).apr).length;
+  const me = (S.d.me || {}).sub;
+  return orders.filter((o) => !done(o).des && designPeople(o).some((p) => p.sub === me)).length;
+}
+
+/**
  * The desk.
  *
  * Three lists, because there are three questions a design department asks: what
@@ -5940,7 +5967,17 @@ function viewDesign() {
     const d = (o.live && o.live.countdown || {}).des;
     return d === null || d === undefined ? 9999 : d;
   };
-  const shown = list.slice().sort((a, b) => urgency(a) - urgency(b) || String(a.id).localeCompare(String(b.id)));
+  const ordered = list.slice().sort((a, b) => urgency(a) - urgency(b) || String(a.id).localeCompare(String(b.id)));
+  // "Late only" is a switch on the list in front of you, not a fourth tab: the
+  // same question is asked of the pool, of your own desk and of the TL's queue.
+  const lateAll = ordered.filter((o) => urgency(o) < 0);
+  const late = !!S.designLate;
+  const shown = late ? lateAll : ordered;
+  // The selection is a set of order ids that survives the poll, and it is read
+  // back against the list on screen so a drawing that moved off this tab does
+  // not stay ticked out of sight.
+  const shownIds = new Set(shown.map((o) => o.id));
+  const picked = [...(S.dsgPicked || [])].filter((id) => shownIds.has(id));
 
   // Who is carrying what, for the TL: the list is only useful if it says where
   // the work already sits.
@@ -5978,7 +6015,14 @@ function viewDesign() {
     const byLine = people.length
       ? `<span class="dsg-by" title="Drawn by ${esc(people.map((p) => p.name || p.sub).join(', '))}">${icon('user')}${esc(people.map((p) => (p.name || p.sub || '').split(' ')[0]).filter(Boolean).join(', '))}</span>`
       : '';
-    return `<div class="dsg-row">
+    // A TL handing out a morning's drawings should not click ten times. The box
+    // is on the rows he can move, and only when he can move them.
+    const pickable = assignRight && !isApproval;
+    const isPicked = (S.dsgPicked || new Set()).has(o.id);
+    return `<div class="dsg-row${pickable ? ' pickable' : ''}">
+      ${pickable ? `<label class="dsg-check" title="Select ${esc(o.id)}">
+        <input type="checkbox" data-dsg-pick="${esc(o.id)}" ${isPicked ? 'checked' : ''} />
+        <i aria-hidden="true">&#10003;</i></label>` : ''}
       <div class="dsg-main">
         <div class="dsg-line">
           <button type="button" class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(o.id)}</button>
@@ -5991,6 +6035,7 @@ function viewDesign() {
           <span class="dsg-date">${icon('calendar')}${esc(plan ? fmt(plan) : '-')}</span>
           ${due.text ? `<span class="dsg-when ${esc(due.tone)}">${esc(due.text)}</span>` : ''}
           ${isApproval ? byLine : ''}
+          ${o.files ? `<span class="dsg-files" title="${o.files} file${o.files === 1 ? '' : 's'} attached to ${esc(o.id)}">${icon('paperclip')}${o.files}</span>` : ''}
           ${(o.priority && o.priority !== 'Normal') ? `<span class="badge grey">${esc(o.priority)}</span>` : ''}
         </div>
       </div>
@@ -6044,10 +6089,28 @@ function viewDesign() {
           data-act="dsg-tab" data-tab="${esc(t.id)}">${esc(t.label)} <span class="tab-n">${t.count}</span></button>`).join('')}
       </div>
     </div>
+    <div class="dsg-bar">
+      ${picked.length ? `<div class="dsg-sel">
+        <span class="dsg-sel-n">${picked.length} selected</span>
+        <label class="dsg-sel-team">
+          <select data-dsg-bulk aria-label="Give the selected drawings to">
+            <option value="">Assign to…</option>
+            ${team.map((p) => `<option value="${esc(p.sub)}">${esc(p.name || p.email || p.sub)}</option>`).join('')}
+          </select>
+        </label>
+        <button type="button" class="btn small primary" data-act="dsg-bulk">${icon('user')} Assign</button>
+        <button type="button" class="btn small ghost" data-act="dsg-clear">Clear</button>
+      </div>` : ''}
+      <button type="button" class="dsg-filter${late ? ' on' : ''}" data-act="dsg-late"
+        aria-pressed="${late ? 'true' : 'false'}"
+        title="${late ? 'Show every drawing again' : 'Show only the drawings that are late'}">
+        ${icon('clock')}<span>Late only</span><b>${lateAll.length}</b>
+      </button>
+    </div>
     ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the designers</span>${loadChips}</div>` : ''}
     ${shown.length
       ? `<div class="dsg-list">${shown.map(rowHtml).join('')}</div>`
-      : `<div class="dsg-empty"><strong>${esc(empty[0])}</strong><span>${esc(empty[1])}</span></div>`}
+      : `<div class="dsg-empty"><strong>${esc(late ? 'Nothing is late' : empty[0])}</strong><span>${esc(late ? 'Every drawing on this list is on time.' : empty[1])}</span></div>`}
   </div>`;
 }
 
@@ -16484,6 +16547,43 @@ const ACTIONS = {
     S.designTab = el.dataset.tab || 'pool';
     render();
   },
+  // The switch above the list. It narrows what is in front of you - the pool,
+  // your own desk, the TL's queue - rather than adding a fifth tab for a
+  // question that applies to all of them.
+  'dsg-late': () => {
+    S.designLate = !S.designLate;
+    render();
+  },
+  'dsg-clear': () => {
+    S.dsgPicked = new Set();
+    render();
+  },
+  // Several drawings, one name. One request and one bell: it is one decision,
+  // and ten POSTs would have been ten mails to the same person.
+  'dsg-bulk': async (el) => {
+    const sel = document.querySelector('[data-dsg-bulk]');
+    const sub = sel ? String(sel.value || '') : '';
+    const ids = [...(S.dsgPicked || new Set())];
+    if (!ids.length) return;
+    if (!sub) {
+      toast('Pick who should get them first', 'warn', 'Assign');
+      if (sel) sel.focus();
+      return;
+    }
+    const who = (stageTeam(designStage()).find((p) => p.sub === sub) || {}).name || 'the designer';
+    el.disabled = true;
+    try {
+      const res = await apiWithDelta('/api/orders/bulk', 'POST', { ids, action: 'assign', stage: 'des', sub });
+      S.dsgPicked = new Set();
+      apply(res);
+      render();
+      const n = Number(res.changed) || ids.length;
+      toast(`${n} drawing${n === 1 ? '' : 's'} given to ${who}`, 'ok', 'Assigned');
+    } catch (e) {
+      el.disabled = false;
+      toast(e.message, 'err');
+    }
+  },
   'stage-blocked': (el) => {
     const wait = el.dataset.wait || 'the step above';
     toast(`${wait} is still open - finish that first`, 'err');
@@ -18312,6 +18412,17 @@ document.addEventListener('change', async (ev) => {
     const id = ev.target.dataset.pick;
     if (ev.target.checked) S.picked.add(id);
     else S.picked.delete(id);
+    render();
+    return;
+  }
+  // A box on the Design desk. The set is replaced rather than mutated so the
+  // session copy never shares an object with a repaint that is halfway done.
+  if (ev.target.dataset && ev.target.dataset.dsgPick) {
+    const id = ev.target.dataset.dsgPick;
+    const set = new Set(S.dsgPicked || []);
+    if (ev.target.checked) set.add(id);
+    else set.delete(id);
+    S.dsgPicked = set;
     render();
     return;
   }
