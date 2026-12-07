@@ -423,6 +423,8 @@ app.post('/api/auth/setup', async (c) => {
     return c.json({ error: 'setup_closed', message: 'An admin account already exists. Ask them for an account.' }, 403);
   }
   const body = await jsonBody(c);
+  const valErr = validateBody(body, ['customer']);
+  if (valErr) return c.json({ error: 'bad_request', message: valErr }, 400);
   const email = validEmail(body.email);
   if (!email) return c.json({ error: 'bad_email', message: 'Enter a valid email address' }, 400);
   const problem = passwordProblem(body.password);
@@ -936,6 +938,15 @@ app.use('/api/*', async (c, next) => {
  * request "succeed" while throwing away everything the caller sent.
  * An empty body still means {} (logout and a few PATCHes rely on that).
  */
+function validateBody(body: Record<string, any>, required: string[]): string | null {
+  for (const k of required) {
+    if (body[k] === undefined || body[k] === null || String(body[k]).trim() === '') {
+      return `Missing required field: ${k}`;
+    }
+  }
+  return null;
+}
+
 async function jsonBody(c: any): Promise<Record<string, any>> {
   const raw = await c.req.text();
   if (!raw.trim()) return {};
