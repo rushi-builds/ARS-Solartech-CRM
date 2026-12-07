@@ -389,8 +389,8 @@ if (!/Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) probl
   // used to size itself to the name inside it: a short name made a short card
   // and the column came out ragged. One width, one height, whoever is on it.
   if (!/\.stage-who \.pick-btn \{[^}]*width: 100%/.test(styles)) problems.push('the assigned-to button does not fill its column');
-  if (!/\.stage-who \.pick-btn \{[^}]*min-height: 36px/.test(styles)) problems.push('the assigned-to button has no one height');
-  if (!/\.stage-who \.who-stack \{[^}]*min-height: 36px/.test(styles)) problems.push('the names on a done row are not the same box as the picker');
+  if (!/\.stage-who \.pick-btn \{[^}]*min-height: 32px/.test(styles)) problems.push('the assigned-to button has no one height');
+  if (!/\.stage-who \.who-stack \{[^}]*min-height: 32px/.test(styles)) problems.push('the names on a done row are not the same box as the picker');
   if (!/\.stage-who \.pick-btn > svg:last-child \{[^}]*margin-left: auto/.test(styles)) problems.push('the caret does not sit at the field edge');
   if (!/\.stage-who > \.pick,[\s\S]{0,120}width: 100%/.test(styles)) problems.push('the picker wrapper does not fill the cell');
   // One card, not two: the names inside the picker carry no box of their own,
@@ -404,21 +404,28 @@ if (!/Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) probl
   // and the titles sat over the left edge of them, so the table read as a form.
   // Every control is now one width, every title sits in the middle of its own
   // column, and the two dates and the action are the same box as each other.
-  const grid = styles.match(/\.stage-head, \.stage-row \{[^}]*grid-template-columns:\s*24px minmax\(0, 1fr\) ([^;]+);/);
+  const grid = styles.match(/\.stage-head, \.stage-row \{[^}]*grid-template-columns:\s*([^;]+);/);
   const tracks = grid ? grid[1].trim().split(/\s+/) : [];
-  // status · planned · assigned · done · action
-  if (tracks.join(' ') !== '112px 112px 148px 112px 126px') {
-    problems.push('the stage table columns are not the five fixed even ones (' + tracks.join(' ') + ')');
+  // rail · name · status · planned · assigned · done · action
+  if (tracks.join(' ') !== '22px 220px 108px 100px 130px 100px 114px') {
+    problems.push('the stage table columns are not the seven fixed ones (' + tracks.join(' ') + ')');
   }
-  if (tracks.length === 5) {
-    // Both dates are one width, the action is a shade narrower - and no track
-    // is left over where the progress bar used to be.
-    if (tracks[1] !== tracks[3]) problems.push('the planned and done dates are different widths');
-    if (parseInt(tracks[4], 10) >= 136) problems.push('the action box did not get narrower than it was');
-    if (parseInt(tracks[4], 10) > 128) problems.push('the action box is wider than the date it sits beside');
-    if (parseInt(tracks[2], 10) <= parseInt(tracks[1], 10)) problems.push('the name field is not the widest control');
+  // Every track is a fixed width: a name column that eats the slack is what put
+  // one huge hole after "Stage / Task" and crowded everything else to the right.
+  if (tracks.some((t) => /fr|%|minmax|auto/.test(t))) {
+    problems.push('a column is still flexible, so the seams cannot be equal (' + tracks.join(' ') + ')');
   }
-  if (!/grid-template-columns: 24px[^;]*;\s*\n\s*column-gap: 8px;/.test(styles)) {
+  if (tracks.length === 7) {
+    if (tracks[3] !== tracks[5]) problems.push('the planned and done dates are different widths');
+    if (parseInt(tracks[6], 10) >= 136) problems.push('the action box did not get narrower than it was');
+    if (parseInt(tracks[4], 10) <= parseInt(tracks[3], 10)) problems.push('the name field is not the widest control');
+    if (parseInt(tracks[1], 10) > 240) problems.push('the step-name column is wide enough to open a hole after it');
+  }
+  // The slack goes into the seams in equal parts, not into one column.
+  if (!/grid-template-columns: 22px[^;]*;\s*\n\s*column-gap: 8px;\s*\n\s*justify-content: space-between;/.test(styles)) {
+    problems.push('the leftover width is not shared out evenly between the columns');
+  }
+  if (!/grid-template-columns: 22px[^;]*;\s*\n\s*column-gap: 8px;/.test(styles)) {
     problems.push('the table does not use one gap for every seam');
   }
   // The band has no border, the rows do - so its padding is 6/13px to keep the
