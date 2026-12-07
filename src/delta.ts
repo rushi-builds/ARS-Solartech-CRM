@@ -106,7 +106,7 @@ const ENTITY_SCOPE: Record<string, Scope[]> = {
 };
 
 /** Above this many distinct rows, a full snapshot is the cheaper payload. */
-const MAX_IDS = 120;
+const MAX_IDS = 200;
 
 /** Newest events travel as-is; the activity feed only shows the newest ones. */
 const MAX_EVENTS = 60;
