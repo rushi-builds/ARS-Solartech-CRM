@@ -37,7 +37,7 @@ export const DOC_FIELDS: Record<string, string[]> = {
     'transport.vehicle', 'transport.transporter', 'transport.lr', 'transport.eway', 'transport.driver',
     'refs.ourRef', 'refs.buyerOrder',
     'bank.name', 'bank.account', 'bank.ifsc', 'bank.branch', 'bank.upi',
-    'terms', 'declaration', 'notes', 'signatory',
+    'terms', 'declaration', 'notes', 'signatory', 'challanRemark',
   ],
   order: [
     'buyer.name', 'buyer.address', 'buyer.gstin', 'buyer.phone', 'buyer.email',
@@ -102,6 +102,7 @@ export const DOC_FIELD_LABELS: Record<string, DocField[]> = {
     { key: 'declaration', label: 'Declaration', multiline: true },
     { key: 'notes', label: 'Notes', multiline: true },
     { key: 'signatory', label: 'Signatory line' },
+    { key: 'challanRemark', label: 'Challan remark' },
   ],
   order: [
     { key: 'order.project', label: 'Project' },
@@ -489,7 +490,7 @@ export async function buildInvoice(db: D1Database, dispatchId: string): Promise<
   const firmName = company.name || 'ARS Solartech';
   const buyer = buyerBlock(customer, order && order.customer);
   const docNo = d.invoice ? String(d.invoice) : `ARS/DC/${d.order_id}${d.batch ? '/' + d.batch : ''}`;
-  const title = !priced ? 'DELIVERY CHALLAN'
+  const title = !priced ? 'DELIVERY CHALLAN / PACKING LIST'
     : !d.adate ? 'PROFORMA INVOICE'
       : company.gstin ? 'TAX INVOICE' : 'INVOICE';
 
@@ -562,6 +563,7 @@ export async function buildInvoice(db: D1Database, dispatchId: string): Promise<
     declaration: t('declaration') || String(company.declaration || ''),
     notes: t('notes'),
     signatory: t('signatory') || 'Authorised signatory',
+    challanRemark: t('challanRemark') || '-',
     stamp: stampText(),
   };
 
@@ -859,3 +861,4 @@ export async function deliverMail(env: {
 }
 
 export { b64, round2, splitTax, inr, gstOf, amountInWords };
+
