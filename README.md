@@ -63,6 +63,19 @@ identity provider, so it runs in any Cloudflare account.
 8. Capacity is *working-day* overlap × MT per day per week, so weekends and
    holidays are never counted as capacity.
 
+### Every figure is a way in
+
+A card that says **Delayed 3** opens those three. The four cards on the dashboard
+and the three figures in its hero carry their page and their filters: **Active
+orders** opens the open book, **Late** the red ones, **On track** the green ones,
+and **Delayed** - which means a step past its planned date, not the forecast
+colour - opens the order book with the **Late step** switch on. That switch sits
+in the order toolbar, so the figure can be undone in one click rather than by
+hunting for the filter that trapped you.
+
+A card that is only a total - "Quantity 214 MT" over the same table it is already
+on - stays a card. A button that goes nowhere is worse than a plain one.
+
 ## Staying current
 
 There is no reload button: the workspace keeps itself live, like any other

@@ -79,10 +79,11 @@ console.log('the toolbar is the mock: pills on the page, two colours on the righ
   const amber = tool.querySelector('.btn.amber');
   ok(!!amber && /New order/.test(amber.textContent), '+ New order is the soft amber button');
   ok(!!amber && /data-act="new-order"/.test(amber.outerHTML), 'and still opens the new-order form');
-  // Exactly the mock: nothing else in the toolbar.
+  // Exactly the mock, plus the one switch the dashboard's Delayed card needs:
+  // "only the orders whose live step is past its date". Nothing else.
   const labels = [...tool.querySelectorAll('button, a')].map((b) => b.textContent.replace(/\s+/g, ' ').trim());
-  ok(labels.join(' | ') === 'Import order | + New order',
-    'and the toolbar carries nothing but those two', labels.join(' | '));
+  ok(labels.join(' | ') === 'Late step | Import order | + New order',
+    'and the toolbar carries nothing but those three', labels.join(' | '));
   ok(!/Save view|\bReport\b|\bExport\b/.test(tool.textContent),
     'no Save view, Report or Export beside them');
 }

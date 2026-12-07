@@ -903,7 +903,7 @@ const icon = (name) => {
 const LIKE_QUEUE = new Map();
 
 const S = {
-  d: null, view: 'dashboard', q: '', status: 'all', rag: 'all', stage: 'all', open: null,
+  d: null, view: 'dashboard', q: '', status: 'all', rag: 'all', stage: 'all', lateStep: false, open: null,
   // An order a link asked for, opened once the snapshot that holds it arrives.
   openIntent: null,
   /**
@@ -2713,10 +2713,12 @@ function viewDashboard() {
 
   const top = stages.reduce((a, b) => (b.count > a.count ? b : a), stages[0] || { count: 0, stage: '-' });
   const peak = Math.max(1, ...stages.map((s) => s.count));
+  // Each figure carries where it is counted from, because a number with no way
+  // to the rows behind it is a number to write on paper.
   const heroStats = [
-    ['Open orders', k.active, 0, '', 'hero-open'],
-    ['Balance', k.balanceMt, 1, ' MT', 'hero-balance'],
-    ['Late stages', k.overdue, 0, '', 'hero-late'],
+    ['Open orders', k.active, 0, '', 'hero-open', { view: 'orders', status: 'open' }],
+    ['Balance', k.balanceMt, 1, ' MT', 'hero-balance', { view: 'orders', status: 'open' }],
+    ['Late stages', k.overdue, 0, '', 'hero-late', { view: 'orders', status: 'open', late: true }],
   ];
 
   return `
@@ -2727,15 +2729,25 @@ function viewDashboard() {
       <p class="h-sub">${k.active} live order${k.active === 1 ? '' : 's'} · bottleneck at <strong>${esc(top.stage || '-')}</strong> · ${n1(k.balanceMt)} MT still to dispatch</p>
     </div>
     <div class="h-stats">
-      ${heroStats.map(([l, v, dec, suffix, key]) => `<div class="h-stat"><span>${esc(l)}</span><strong${countAttrs(v, dec, key, suffix)}>${countLabel(v, dec, suffix)}</strong></div>`).join('')}
+      ${heroStats.map(([l, v, dec, suffix, key, go]) => {
+        const inner = `<span>${esc(l)}</span><strong${countAttrs(v, dec, key, suffix)}>${countLabel(v, dec, suffix)}</strong>`;
+        return go
+          ? `<button type="button" class="h-stat h-go" data-act="kpi-go" data-go="${esc(JSON.stringify(go))}"
+              title="Show ${esc(l)}">${inner}</button>`
+          : `<div class="h-stat">${inner}</div>`;
+      }).join('')}
     </div>
   </section>
 
   <div class="grid cols-4">
-    ${kpiTile('Active orders', k.active, `${n1(k.activeMt)} MT in the pipeline`, 'accent', 'open orders')}
-    ${kpiTile('Late', k.red, 'forecast misses the due date', 'red', 'past due')}
-    ${kpiTile('Delayed', k.overdue, 'stages past their planned date', 'amber', 'past plan')}
-    ${kpiTile('On track', k.green, `${k.closed} dispatched / closed`, 'green', 'on schedule')}
+    ${kpiTile('Active orders', k.active, `${n1(k.activeMt)} MT in the pipeline`, 'accent', 'open orders',
+      { view: 'orders', status: 'open' })}
+    ${kpiTile('Late', k.red, 'forecast misses the due date', 'red', 'past due',
+      { view: 'orders', status: 'open', rag: 'RED' })}
+    ${kpiTile('Delayed', k.overdue, 'stages past their planned date', 'amber', 'past plan',
+      { view: 'orders', status: 'open', late: true })}
+    ${kpiTile('On track', k.green, `${k.closed} dispatched / closed`, 'green', 'on schedule',
+      { view: 'orders', status: 'open', rag: 'GREEN' })}
   </div>
 
   ${todayBoard()}
@@ -2899,7 +2911,16 @@ function countUpNumbers(root, restart = false) {
   }
 }
 
-function kpiTile(label, value, foot, tone, hint) {
+/**
+ * A figure, and where the figures behind it live.
+ *
+ * `go` is `{ view, status, rag, stage, late }` - the filters the destination
+ * should open with. A tile with a destination is a button, because a card that
+ * says "Late 4" over a list nobody can reach is a number to write on paper. A
+ * tile that is a total with no list behind it stays a card: a fake button is
+ * worse than a plain one.
+ */
+function kpiTile(label, value, foot, tone, hint, go) {
   // A figure counts even when it arrives with its unit beside it: "12 MT" rises
   // as 12 with the unit standing still, and "12.5" keeps its half instead of
   // rounding to 13. What is written straight through is a figure the app has
@@ -2913,12 +2934,34 @@ function kpiTile(label, value, foot, tone, hint) {
   const unit = big ? ` ${big[2]}` : '';
   const dec = figure && figure.includes('.') ? figure.split('.')[1].length : 0;
   const numeric = Number.isFinite(num);
-  return `<div class="card kpi ${tone}">
+  const tile = `<div class="card kpi ${tone}">
     <div class="k-top"><span class="k-label">${esc(label)}</span><span class="k-dot"></span></div>
     <div class="k-value"${numeric ? countAttrs(num, dec, label, unit) : ''}>${numeric ? countLabel(num, dec, unit) : esc(raw)}</div>
     <div class="k-foot">${esc(foot)}</div>
     ${hint ? `<span class="k-tag">${esc(hint)}</span>` : ''}
   </div>`;
+  if (!go) return tile;
+  return `<button type="button" class="kpi-go" data-act="kpi-go" data-go="${esc(JSON.stringify(go))}"
+    title="Show ${esc(label)}">${tile}</button>`;
+}
+
+/**
+ * Take a card's destination: set the filters first, then change the page, so the
+ * list is drawn with them the first time and never flashes the whole book.
+ */
+function goWhere(go) {
+  if (!go || !go.view) return;
+  if (go.view === 'orders') {
+    S.status = go.status || 'open';
+    S.rag = go.rag || 'all';
+    S.stage = go.stage || 'all';
+    // "Delayed" means a step past its planned date, which is not the same
+    // question as the rag colour: one is the forecast, the other is today.
+    S.lateStep = !!go.late;
+    S.q = '';
+  }
+  location.hash = '#/' + go.view;
+  render();
 }
 
 function actionLabel(a) {
@@ -2971,6 +3014,10 @@ function filteredOrders() {
     if (S.status !== 'all' && (o.status || 'open') !== S.status) return false;
     if (S.rag !== 'all' && o.live.rag !== S.rag) return false;
     if (S.stage !== 'all' && String(o.live.stageNo) !== S.stage) return false;
+    // A step that is past its planned date. Not the rag colour - that is the
+    // forecast - so it is its own switch, and the dashboard's Delayed card is
+    // the way in.
+    if (S.lateStep && !(Number((o.live || {}).daysOverdue) > 0)) return false;
     if (!q) return true;
     return [o.id, o.ref, o.customer, o.project, o.sales_owner, o.remarks].filter(Boolean).join(' ').toLowerCase().includes(q);
   });
@@ -3006,6 +3053,11 @@ function viewOrders() {
       ${S.d.meta.stages.filter((s, i, a) => a.findIndex((x) => x.no === s.no) === i)
         .map((s) => opt(String(s.no), (s.no === 0 ? '0 · ' : s.no + ' · ') + (s.label || s.actual || ''), S.stage)).join('')}
     </select>
+    <button type="button" class="ob-chip${S.lateStep ? ' on' : ''}" data-act="ord-late-step"
+      aria-pressed="${S.lateStep ? 'true' : 'false'}"
+      title="${S.lateStep ? 'Show every step again' : 'Only orders whose live step is past its planned date'}">
+      ${icon('clock')} Late step${S.lateStep ? ` <b>${rows.length}</b>` : ''}
+    </button>
     <span class="pill ob-shown">${rows.length} shown</span>
     ${S.picked.size ? `<div class="bulk-bar">
       <b>${S.picked.size}</b> selected
@@ -17788,6 +17840,18 @@ const ACTIONS = {
     S.status = 'open';
     location.hash = '#/orders';
     render();
+  },
+  // The card's own switch, on the page it opened: the dashboard says "Delayed 6",
+  // and the figure is still there to be undone in one click.
+  'ord-late-step': () => {
+    S.lateStep = !S.lateStep;
+    render();
+  },
+  // Any card that names a list: set the filters, then go there.
+  'kpi-go': (el) => {
+    let go = {};
+    try { go = JSON.parse(el.dataset.go || '{}'); } catch { go = {}; }
+    goWhere(go);
   },
   'custom-role': (el) => customRoleModal(el.dataset.id, el.dataset.name || '', el.dataset.current || ''),
   'approve-order': async (el) => {
