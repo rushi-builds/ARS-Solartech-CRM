@@ -47,7 +47,8 @@ const result = window.eval(`(() => {
       live: { stageNo: 2, countdown: { des: null }, plan: { des: '2026-12-01' } } },
     // Approved, and sent back for changes on a later drawing revision.
     { id: 'ARS-2627-013', customer: 'Cummins', status: 'open', kwp: 60, mt: 2,
-      priority: 'Normal', a: { des: '2026-11-28', apr: '2026-11-30' }, apr: { des: { state: 'changes' } },
+      priority: 'Normal', a: { des: '2026-11-28', apr: '2026-11-30' },
+      apr: { des: { state: 'changes', note: 'Panel layout does not match the SLD - fix row 2 and the earthing', by: 'pratham', at: '2026-12-02T09:10:00Z' } },
       asg: { des: { sub: 'pratham', name: 'Pratham Tauta', all: [{ sub: 'pratham', name: 'Pratham Tauta' }] } },
       live: { stageNo: 2, countdown: { des: null }, plan: { des: '2026-11-28' } } },
   ];
@@ -78,6 +79,8 @@ const result = window.eval(`(() => {
   const tlAll = viewDesign();
   S.designTab = 'approve';
   const tlQueue = viewDesign();
+  S.designTab = 'changes';
+  const tlChanges = viewDesign();
 
   // A Purchase editor holding Design reassign: the tick is not a passport.
   // What the sidebar counts: the queue for a TL, his own drawings for a
@@ -121,7 +124,7 @@ const result = window.eval(`(() => {
   S.designTab = 'all';
   const designerAll = designTabOrPool();
   function designTabOrPool() { S.designTab = 'pool'; return viewDesign(); }
-  return { designer, designerPool, designerMine, tl, tlAll, tlQueue, foreign, gates, badge, tlLate, tlBulk, designerAll };
+  return { designer, designerPool, designerMine, tl, tlAll, tlQueue, tlChanges, foreign, gates, badge, tlLate, tlBulk, designerAll };
 })()`);
 
 const problems = [];
@@ -165,13 +168,13 @@ if (/assign-toggle/.test(result.designerPool)) {
 // The ordering the floor asked for: the pool, then your own work, then the
 // queue. It is the order of the cards above the list as well.
 const designerTabs = Array.from(pool.querySelectorAll('.set-tabs .set-tab')).map((b) => b.getAttribute('data-tab'));
-if (designerTabs.join(',') !== 'pool,mine') problems.push('the designer tabs are out of order: ' + designerTabs.join(','));
+if (designerTabs.join(',') !== 'pool,mine,changes') problems.push('the designer tabs are out of order: ' + designerTabs.join(','));
 if (!pool.querySelector('[data-act="dsg-tab"][data-tab="pool"][aria-selected="true"]')) {
   problems.push('the desk does not open on Open orders');
 }
 // A card that carries a number opens the list it counts.
 const cardTabs = Array.from(pool.querySelectorAll('.dsg-kpi')).map((b) => b.getAttribute('data-tab'));
-if (cardTabs.join(',') !== 'mine,pool,mine,mine') problems.push('the cards do not open their own list: ' + cardTabs.join(','));
+if (cardTabs.join(',') !== 'mine,pool,mine,changes') problems.push('the cards do not open their own list: ' + cardTabs.join(','));
 if (!pool.querySelectorAll('.dsg-kpi[data-act="dsg-tab"]').length) problems.push('the cards are not clickable');
 
 /* ── the TL's side ───────────────────────────────────────────── */
@@ -181,7 +184,7 @@ if (!/Approvals/.test(tlText)) problems.push('the TL has no approval queue tab')
 if (!/Awaiting approval/.test(tlText)) problems.push('the TL is not shown what is waiting on them');
 if (!/All design/.test(tlText)) problems.push('the TL has no view of every drawing');
 const tabs = Array.from(tl.querySelectorAll('.set-tab[data-act="dsg-tab"]')).map((b) => b.getAttribute('data-tab'));
-if (tabs.join(',') !== 'pool,mine,approve,all') problems.push('the TL tabs are wrong: ' + tabs.join(','));
+if (tabs.join(',') !== 'pool,mine,approve,changes,all') problems.push('the TL tabs are wrong: ' + tabs.join(','));
 // Open orders first, and the desk opens there - the pool is what a TL looks at
 // before he starts handing work out.
 if (!tl.querySelector('[data-act="dsg-tab"][data-tab="pool"][aria-selected="true"]')) {
@@ -213,6 +216,36 @@ else {
   if (/data-act="pick-open"/.test(parse(result.tlQueue).innerHTML)) problems.push('a queue row still carries a picker next to its decision');
 }
 if (!/ARS-2627-009/.test(result.tlAll)) problems.push('a pool drawing is missing from the all-design view');
+
+/* ── sent back with points is a list of its own ──────────────── */
+const changes = parse(result.tlChanges);
+const changesText = changes.textContent || '';
+if (!/Changes needed/.test(changesText)) problems.push('there is no list of drawings that need changes');
+if (changes.querySelector('.set-tab[data-tab="changes"]')?.getAttribute('aria-selected') !== 'true') {
+  problems.push('the Changes needed card does not land on a changes list of its own');
+}
+const changesRows = changes.querySelectorAll('.dsg-list .dsg-row');
+if (changesRows.length !== 1) problems.push('the changes list is not the drawings that were sent back (' + changesRows.length + ')');
+if (!/ARS-2627-013/.test(changesText)) problems.push('a drawing sent back is missing from the changes list');
+if (/ARS-2627-012/.test(changesText)) problems.push('the changes list shows a drawing that is merely waiting for approval');
+// The note is the reason the row is here, so it is on the row.
+if (!/Panel layout does not match the SLD/.test(changesText)) problems.push('the row does not say what needs to change');
+if (!/Pratham/.test(changesText)) problems.push('the row does not say who asked');
+if (!/02 Dec 26/.test(changesText)) problems.push('the row does not say when');
+if (!/class="dsg-why"/.test(result.tlChanges)) problems.push('the note is not drawn as the reason behind the row');
+if (!styles.includes('.dsg-why')) problems.push('the note on a sent-back row has no style');
+// A list with nothing on it says so, in its own words.
+{
+  const none = window.eval(`(() => {
+    const keep = S.d.orders;
+    S.d.orders = keep.map((o) => (o.id === 'ARS-2627-013' ? { ...o, apr: { des: { state: 'approved' } } } : o));
+    S.designTab = 'changes';
+    const html = viewDesign();
+    S.d.orders = keep;
+    return html;
+  })()`);
+  if (!/Nothing needs changes/.test(none)) problems.push('an empty changes list does not say nothing needs changes');
+}
 
 /* ── a tick belongs to a floor ───────────────────────────────── */
 if (/assign-toggle/.test(result.foreign)) {

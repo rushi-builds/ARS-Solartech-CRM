@@ -6092,3 +6092,18 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .look-foot { flex-wrap: wrap; }
   .look-foot .btn { flex: 1 1 auto; justify-content: center; }
 }
+
+/* What was asked for, on the row that was sent back. Amber-red, not a second
+   card: it is the reason behind the row, not another thing to read first. */
+.dsg-why {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 7px 10px 8px; border-radius: 10px;
+  background: var(--bad-soft); box-shadow: inset 0 0 0 1px var(--bad-line);
+}
+.dsg-why svg { width: 14px; height: 14px; flex: none; margin-top: 2px; color: var(--bad-ink); opacity: .85; }
+.dsg-why-txt { min-width: 0; display: grid; gap: 2px; }
+.dsg-why-txt b {
+  font-size: 12px; font-weight: 550; line-height: 1.45; color: var(--text);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.dsg-why-txt small { font-size: 10.5px; color: var(--text-3); }
