@@ -4652,7 +4652,7 @@ function stageTeam(m) {
  */
 function stageHeadHtml() {
   return `<div class="stage-head">
-    <span>#</span><span>Stage / Task</span><span>Status</span><span>Planned Date</span>
+    <span>#</span><span>Stage / Task</span><span>Status</span><span class="stage-gap" aria-hidden="true"></span><span>Planned Date</span>
     <span>Assigned To</span><span>Done Date</span><span>Action</span>
   </div>`;
 }
@@ -4988,6 +4988,9 @@ function stageRowHtml(o, m, plan) {
       ${changesNote}
     </div>
     <div class="stage-state" data-lbl="Status">${stateCell}</div>
+    <!-- The spacer: what the step is and what state it is in read on the left;
+         the dates, the people and the action sit together on the right. -->
+    <div class="stage-gap" aria-hidden="true"></div>
     <div class="stage-plan" data-lbl="Planned">${planCell}</div>
     <div class="stage-who" data-lbl="Assigned to">${asgCell}</div>
     <div class="stage-done-cell" data-lbl="Done">${doneCell}</div>
