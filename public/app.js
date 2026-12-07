@@ -4653,7 +4653,7 @@ function stageTeam(m) {
 function stageHeadHtml() {
   return `<div class="stage-head">
     <span>#</span><span>Stage / Task</span><span>Status</span><span>Planned Date</span>
-    <span>Assigned To</span><span>Done Date</span><span>Progress</span><span>Action</span>
+    <span>Assigned To</span><span>Done Date</span><span>Action</span>
   </div>`;
 }
 
@@ -4914,12 +4914,11 @@ function stageRowHtml(o, m, plan) {
     ? `<span class="stage-note" title="${esc(verdict.note)}">"${esc(verdict.note)}"</span>`
     : '';
 
-
-  // How far this one step has got. Three honest points, not an invented curve:
-  // nobody on it yet, somebody is on it, signed off.
-  const pct = actual ? 100 : state.tone === 'idle' ? 0 : state.tone === 'bad' ? 25 : onStage.length ? 55 : 10;
-  const progressCell = `<span class="pg-txt">${pct}%</span>
-    <span class="pg-bar"><i class="pg-fill ${pct === 100 ? 'full' : state.tone === 'bad' ? 'back' : ''}" style="width:${pct}%"></i></span>`;
+  // There is no progress bar on a step. The percentage it used to show was not
+  // measured - it was derived from the state (0, 10, 25, 55, 100) - so it said
+  // the same thing as the chip beside it, in a second language, and cost the
+  // row a whole column. The state chip is the truth; the order's own progress
+  // is in the drawer header.
 
   // ── the action, as one control with a menu
   //
@@ -4992,7 +4991,6 @@ function stageRowHtml(o, m, plan) {
     <div class="stage-plan" data-lbl="Planned">${planCell}</div>
     <div class="stage-who" data-lbl="Assigned to">${asgCell}</div>
     <div class="stage-done-cell" data-lbl="Done">${doneCell}</div>
-    <div class="stage-progress" data-lbl="Progress">${progressCell}</div>
     <div class="stage-act">${actCell}</div>
   </div>`;
 }
@@ -5165,10 +5163,11 @@ function queueAssignSave(pick) {
 }
 
 /**
- * The chip and the bar on the row, after a name was added or taken off.
+ * The state chip on the row, after a name was added or taken off.
  *
  * The picker itself is left alone - the menu is still open - but the state it
- * feeds ("Waiting" / "In Progress", and the bar) has to move with it.
+ * feeds ("Waiting" / "In Progress") has to move with it. The chip is the only
+ * thing that changes: the row carries no progress bar to re-draw.
  */
 function refreshRowState(pick, orderId, stageKey) {
   const holder = pick && pick.closest('.stage-row');
@@ -5179,11 +5178,9 @@ function refreshRowState(pick, orderId, stageKey) {
   fresh.innerHTML = stageRowHtml(o, m, (o.live && o.live.plan) || {});
   const src = fresh.firstElementChild;
   if (!src) return;
-  for (const sel of ['.stage-state', '.stage-progress']) {
-    const a = holder.querySelector(sel);
-    const b = src.querySelector(sel);
-    if (a && b) a.innerHTML = b.innerHTML;
-  }
+  const a = holder.querySelector('.stage-state');
+  const b = src.querySelector('.stage-state');
+  if (a && b) a.innerHTML = b.innerHTML;
 }
 
 function closePicks() {

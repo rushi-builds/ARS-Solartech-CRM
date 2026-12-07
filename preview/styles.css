@@ -1316,10 +1316,11 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   /* # · Stage/Task · Status · Planned · Assigned · Done · Progress · Action.
      Every track is fixed except the name, so the columns line up and the row
      heights are the same all the way down. */
-  /* The three controls - both dates and the action - are one width, and the
-     name field is the same box a shade wider so the longest name still reads;
-     the name column takes all the slack. One gap for every seam. */
-  grid-template-columns: 24px minmax(0, 1fr) 112px 136px 144px 136px 64px 136px;
+  /* Seven tracks: the rail, the step's name, then status, planned date, the
+     name field, done date and the action. The two dates and the action are one
+     width, so the controls read as a row of equal boxes; the name field is the
+     same box a shade wider for the people in it. One gap for every seam. */
+  grid-template-columns: 24px minmax(0, 1fr) 112px 112px 148px 112px 126px;
   column-gap: 8px;
   align-items: center;
 }
@@ -1557,9 +1558,9 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 /* Names, one per line. A stage shared by three people is three names. */
 .who-stack { display: grid; gap: 1px; min-width: 0; }
 .stage-who .who-stack {
-  font-size: 11px; line-height: 1.42;
-  min-height: 40px; padding: 4px 9px; align-content: center;
-  border: 1px solid #e6ebe7; border-radius: 8px; background: var(--surface);
+  font-size: 11.5px; line-height: 1.42;
+  min-height: 36px; padding: 0 10px; align-content: center;
+  border: 1px solid #e6ebe7; border-radius: 10px; background: var(--surface);
 }
 /* Two names, then "+1" in the second line. The rest are still in the menu,
    ticked, and in the title of the cell - kept off the row so the rows keep one
@@ -1592,12 +1593,13 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 /* PLANNED / DONE DATE - the same box in both columns, so the pair reads as a
    before and after: quiet outline for the plan, green for what happened. */
 .date-chip {
-  display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px;
-  border-radius: 7px; border: 1px solid var(--line-2); background: var(--surface);
-  font-size: 11.5px; font-weight: 600; color: var(--text);
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 36px; padding: 0 10px;
+  border-radius: 10px; border: 1px solid #e6ebe7; background: var(--surface);
+  font-size: 12px; font-weight: 600; color: var(--text);
   font-variant-numeric: tabular-nums; white-space: nowrap; max-width: 100%;
 }
-.date-chip svg { width: 12px; height: 12px; flex: none; color: var(--text-3); }
+.date-chip svg { width: 14px; height: 14px; flex: none; color: var(--text-3); }
 .date-chip .date-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .date-chip.ok { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok-ink); }
 .date-chip.ok svg { color: var(--ok-ink); }
@@ -1640,15 +1642,8 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .who-stack.was .avatar { opacity: .75; }
 .act-hint { font-size: 11px; color: var(--text-3); }
 
-/* PROGRESS - how far this one step has got. Three honest points: nobody on it,
-   somebody on it, signed off. No invented curve. */
-.stage-progress { display: grid; gap: 4px; min-width: 0; }
-.pg-txt { font-size: 11px; font-weight: 700; color: #3f4a44; font-variant-numeric: tabular-nums; }
-.pg-bar { display: block; height: 6px; border-radius: 999px; background: #ecefed; overflow: hidden; }
-.pg-fill { display: block; height: 100%; border-radius: 999px; background: #e8a33d; transition: width .2s; }
-.pg-fill.full { background: #2f9e5f; }
-.pg-fill.back { background: #d1704f; }
-.stage-row.done .pg-txt { color: #207d4c; }
+/* A step carries no progress bar: the percentage was derived from the state
+   chip beside it, so it was the same fact twice - and a column wide. */
 
 /* ── the action, one control with a menu behind its caret */
 /* The action is one box of one size on every row: "Mark Done", "Approve" and
@@ -1658,17 +1653,16 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .act-menu { position: relative; display: flex; width: 100%; }
 .act-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap;
-  width: 100%; padding: 5px 8px; border-radius: 8px; border: 1px solid #cfe6d8;
-  background: #f2faf5; color: #1f7a4d;
-  font-size: 11.5px; font-weight: 600; cursor: pointer;
+  width: 100%; min-height: 36px; padding: 0 6px; border-radius: 10px;
+  border: 1px solid #cbe7d6; background: #f1faf4; color: #1a7a4c;
+  font-size: 12.5px; font-weight: 650; letter-spacing: -.005em; cursor: pointer;
   transition: background .15s, border-color .15s, color .15s;
 }
-.act-btn svg { width: 13px; height: 13px; flex: none; }
-.act-btn:hover { background: var(--surface-2); border-color: var(--text-3); }
-.act-btn.ok { border-color: #cfe6d8; color: #1f7a4d; background: var(--surface); }
+.act-btn svg { width: 15px; height: 15px; flex: none; }
+.act-btn:hover { background: #e6f6ec; border-color: #b6ddc6; }
+.act-btn.ok { border-color: #cbe7d6; color: #1a7a4c; background: #f1faf4; }
 .act-btn.ok svg { color: #2f9e5f; }
-.act-btn.ok:hover { background: #f2faf5; }
-.act-btn:hover { background: #eef6f1; }
+.act-btn.ok:hover { background: #e6f6ec; }
 .act-btn svg:last-child { color: #7d8a82; }
 .act-btn.take { border-style: dashed; color: var(--text-2); }
 /* A step whose work above it is still open: the button is there, it says what it
@@ -1683,7 +1677,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 /* ── One width, one middle ─────────────────────────────────────
    Status, the two dates, the name, the bar and the action are all the same box
    at the same width, each centred in its column, so the table reads straight
-   down instead of zig-zagging through six different left edges. The phone card
+   down instead of zig-zagging through five different left edges. The phone card
    stacks these and turns them back to the left - see the 640px block. */
 .stage-state { justify-items: center; text-align: center; }
 .stage-state .stage-chip { justify-content: center; }
@@ -1692,7 +1686,6 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-done-cell .date-chip { width: 100%; justify-content: center; }
 .stage-done-cell { text-align: center; }
 .stage-who { justify-content: center; }
-.stage-progress { justify-items: center; text-align: center; }
 .stage-act { display: flex; justify-content: center; }
 .act-menu.open .act-btn { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
 .act-list {
@@ -1738,9 +1731,9 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-who .pick-stack { border: 0; background: none; padding: 0; min-height: 0; }
 .stage-who .pick { width: 100%; }
 .stage-who .pick-btn {
-  width: 100%; min-height: 40px; padding: 4px 9px; border-radius: 8px;
-  border-color: #e6ebe7; background: var(--surface); font-size: 11.5px;
-  align-items: center;
+  width: 100%; min-height: 36px; padding: 0 10px; border-radius: 10px;
+  border-color: #e6ebe7; background: var(--surface); font-size: 12px;
+  align-items: center; justify-content: center;
 }
 .stage-who .pick-btn:hover { border-color: #cfd9d2; background: #fbfcfb; }
 /* The caret sits at the right edge of the box, not after the name, so every row
@@ -5648,8 +5641,7 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
       "rail cell cell"
       "rail state state"
       "rail plan done"
-      "rail who who"
-      "rail prog act";
+      "rail who act";
     row-gap: 8px;
     column-gap: 10px;
     padding: 12px 12px 12px 8px;
@@ -5665,19 +5657,16 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   .stage-plan { text-align: left; }
   .stage-plan .date-chip { width: auto; justify-content: flex-start; }
   .stage-done-cell .date-chip { width: auto; justify-content: flex-end; }
-  .stage-progress { justify-items: start; text-align: left; }
   .stage-who { grid-area: who; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 3px; }
   .stage-who .who-stack { border: 0; padding: 0; min-height: 0; background: none; }
   .stage-who .pick-btn, .stage-who .pick { width: auto; min-height: 36px; }
   .stage-state { grid-area: state; justify-items: start; text-align: left; }
   .stage-state .stage-chip { justify-content: flex-start; }
-  .stage-progress { grid-area: prog; }
   .stage-act { grid-area: act; justify-self: end; align-self: end; justify-content: flex-end; }
   .stage-state::before,
   .stage-plan::before,
   .stage-done-cell::before,
-  .stage-who::before,
-  .stage-progress::before {
+  .stage-who::before {
     content: attr(data-lbl);
     display: block;
     margin-bottom: 3px;
