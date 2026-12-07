@@ -4,9 +4,8 @@
 // provider, so the app runs entirely inside one Cloudflare account.
 
 export const SESSION_COOKIE = 'ars_session';
-const SESSION_DAYS = 30;
-// Cloudflare Workers' WebCrypto rejects PBKDF2 iteration counts above 100,000
-// ("Pbkdf2 failed: iteration counts above 100000 are not supported").
+/** Absolute session lifetime. This signs users out; it never changes passwords. */
+export const SESSION_DAYS = 7;
 const ITERATIONS = 100_000;
 const MAX_ITERATIONS = 100_000;
 
@@ -37,20 +36,17 @@ async function pbkdf2(password: string, salt: Uint8Array, iterations: number): P
   return new Uint8Array(bits);
 }
 
-/** Returns `pbkdf2$<iterations>$<salt>$<hash>`. */
 export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const hash = await pbkdf2(password, salt, ITERATIONS);
   return `pbkdf2$${ITERATIONS}$${b64(salt)}$${b64(hash)}`;
 }
 
-/** Constant-time-ish comparison of a candidate password with a stored hash. */
 export async function verifyPassword(password: string, stored: string | null): Promise<boolean> {
   if (!stored) return false;
   const parts = stored.split('$');
   if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false;
   const iterations = Number(parts[1]) || ITERATIONS;
-  // Older hashes were stored with 150k iterations, which Workers cannot derive.
   if (iterations > MAX_ITERATIONS) return false;
   const salt = fromB64(parts[2]);
   const expected = fromB64(parts[3]);
@@ -61,7 +57,6 @@ export async function verifyPassword(password: string, stored: string | null): P
   return diff === 0;
 }
 
-/** Opaque session token + the SHA-256 hash that is stored in D1. */
 export async function newSessionToken(): Promise<{ token: string; tokenHash: string }> {
   const token = b64url(crypto.getRandomValues(new Uint8Array(32)));
   return { token, tokenHash: await sha256(token) };
@@ -94,15 +89,10 @@ export function clearSessionCookie(origin: string): string {
   return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
 }
 
-/** Basic same-origin guard for state-changing requests. */
 export function sameOrigin(request: Request, expectedOrigin: string): boolean {
   const origin = request.headers.get('Origin');
   if (!origin) return request.headers.get('Sec-Fetch-Site') !== 'cross-site';
-  try {
-    return new URL(origin).origin === new URL(expectedOrigin).origin;
-  } catch {
-    return false;
-  }
+  try { return new URL(origin).origin === new URL(expectedOrigin).origin; } catch { return false; }
 }
 
 export function validEmail(v: unknown): string | null {
@@ -110,11 +100,6 @@ export function validEmail(v: unknown): string | null {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s) && s.length <= 160 ? s : null;
 }
 
-/**
- * Passwords that turn up at the top of every breach list. Blocking these is the
- * single cheapest way to stop an account being guessed, and it costs the user
- * nothing because they are already told to pick something else.
- */
 const WEAK_PASSWORDS = new Set([
   'password', 'password1', 'password123', 'passw0rd', '12345678', '123456789',
   '1234567890', 'qwerty123', 'qwertyuiop', 'abc12345', 'iloveyou', 'admin123',
@@ -122,26 +107,11 @@ const WEAK_PASSWORDS = new Set([
   'india123', 'pune1234', 'sunshine1', 'football', 'baseball', 'superman',
 ]);
 
-/**
- * The password every new account gets: first name, capital letter, @123.
- *
- * The shop's own rule, written down so nobody has to type a password into a
- * mail again: `Amit@123` for Amit Pawar, `Ktm@123` for ktm. It is derived from
- * the name the account already has, so it is the same word whichever screen or
- * button sends the welcome - and it is set on the account at the same moment it
- * is mailed, so the mail can never print a password that does not open the door.
- *
- * Deliberately not run through `passwordProblem`: the rule is the office's, and
- * a three-letter name ("Ktm@123") is shorter than the eight a typed password
- * would need to be.
- */
 export function standardPassword(name?: string | null, email?: string | null): string {
   const source = String(name || '').trim() || String(email || '').split('@')[0] || '';
   const first = source.split(/[\s._-]+/).filter(Boolean)[0] || '';
   const letters = first.replace(/[^A-Za-z0-9]/g, '');
-  const word = letters
-    ? letters.charAt(0).toUpperCase() + letters.slice(1).toLowerCase()
-    : 'User';
+  const word = letters ? letters.charAt(0).toUpperCase() + letters.slice(1).toLowerCase() : 'User';
   return `${word}@123`;
 }
 
@@ -149,26 +119,11 @@ export function passwordProblem(pw: unknown): string | null {
   const s = String(pw ?? '');
   if (s.length < 8) return 'Password must be at least 8 characters';
   if (s.length > 200) return 'Password is too long';
-  if (WEAK_PASSWORDS.has(s.toLowerCase().trim())) {
-    return 'That password is too common. Pick something only you would know.';
-  }
+  if (WEAK_PASSWORDS.has(s.toLowerCase().trim())) return 'That password is too common. Pick something only you would know.';
   if (/^(.)\1+$/.test(s)) return 'A password cannot be one character repeated';
   return null;
 }
 
-/** 0-4, for the strength meter in the UI. Length matters more than symbols. */
-/**
- * The check for a password somebody *typed*, on the one route that does not
- * need one.
- *
- * An account is created with the office rule when no password is given, so "no
- * password" is not a short password - it is the normal case. `passwordProblem`
- * reads `undefined` as `''` and calls it too short, which is how "Vishal@123",
- * eight-plus characters visible in the field, came back as "Password must be at
- * least 8 characters": the field held the rule's own word, the browser left it to
- * the server exactly as designed, and the server measured the empty string that
- * arrived instead of the rule it was about to apply.
- */
 export function typedPasswordProblem(pw: unknown): string | null {
   const s = String(pw ?? '').trim();
   return s ? passwordProblem(s) : null;
@@ -187,24 +142,13 @@ export function passwordScore(pw: unknown): number {
   return Math.min(4, score);
 }
 
-/** A short, human label for a session row: browser + OS, best effort. */
 export function describeAgent(ua: string | null): string {
   const s = String(ua || '');
   if (!s) return 'Unknown device';
-  const browser =
-    /Edg\//.test(s) ? 'Edge'
-    : /OPR\//.test(s) ? 'Opera'
-    : /Chrome\//.test(s) ? 'Chrome'
-    : /Firefox\//.test(s) ? 'Firefox'
-    : /Safari\//.test(s) ? 'Safari'
-    : /curl|node|wrangler/i.test(s) ? 'Script'
-    : 'Browser';
-  const os =
-    /Windows/.test(s) ? 'Windows'
-    : /Android/.test(s) ? 'Android'
-    : /iPhone|iPad/.test(s) ? 'iOS'
-    : /Mac OS X/.test(s) ? 'macOS'
-    : /Linux/.test(s) ? 'Linux'
-    : '';
+  const browser = /Edg\//.test(s) ? 'Edge' : /OPR\//.test(s) ? 'Opera' : /Chrome\//.test(s) ? 'Chrome'
+    : /Firefox\//.test(s) ? 'Firefox' : /Safari\//.test(s) ? 'Safari'
+    : /curl|node|wrangler/i.test(s) ? 'Script' : 'Browser';
+  const os = /Windows/.test(s) ? 'Windows' : /Android/.test(s) ? 'Android'
+    : /iPhone|iPad/.test(s) ? 'iOS' : /Mac OS X/.test(s) ? 'macOS' : /Linux/.test(s) ? 'Linux' : '';
   return os ? `${browser} on ${os}` : browser;
 }
