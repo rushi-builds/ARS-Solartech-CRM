@@ -50,6 +50,10 @@ export type DriveOk<T> = { ok: true } & T;
 
 const UPLOAD_TIMEOUT = 60_000;
 const READ_TIMEOUT = 45_000;
+// 25 MiB of file data is about 33.4 MiB after base64, plus a small JSON shell.
+// Stop before the Worker's 128 MiB memory cap can become the archive's limit.
+const MAX_BRIDGE_RESPONSE_CHARS = 36 * 1024 * 1024;
+const DRIVE_ID = /^[A-Za-z0-9_-]{10,100}$/;
 
 /** True when both halves of the bridge are configured. */
 export function driveConfigured(env: DriveEnv | undefined): boolean {
@@ -99,7 +103,14 @@ async function bridge<T>(env: DriveEnv, payload: Record<string, unknown>, timeou
       message: timedOut ? 'The file archive took too long to answer' : 'The file archive could not be reached',
     };
   }
+  const declared = Number(res.headers.get('content-length') || 0);
+  if (declared > MAX_BRIDGE_RESPONSE_CHARS) {
+    return { ok: false, reason: 'bad_response', message: 'The file archive returned too much data' };
+  }
   const text = await res.text().catch(() => '');
+  if (text.length > MAX_BRIDGE_RESPONSE_CHARS) {
+    return { ok: false, reason: 'bad_response', message: 'The file archive returned too much data' };
+  }
   let body: any = null;
   try {
     body = JSON.parse(text);
@@ -112,7 +123,11 @@ async function bridge<T>(env: DriveEnv, payload: Record<string, unknown>, timeou
     };
   }
   if (!body || body.ok !== true) {
-    return { ok: false, reason: 'refused', message: String(body?.error || 'The file archive refused that request') };
+    // The script returns generic errors on purpose. Do not echo arbitrary text
+    // from a compromised bridge into the UI or logs.
+    const known = new Set(['not allowed', 'bad request', 'no file', 'file too large', 'archive error']);
+    const raw = String(body?.error || '');
+    return { ok: false, reason: 'refused', message: known.has(raw) ? raw : 'The file archive refused that request' };
   }
   return { ok: true, ...(body as T) };
 }
@@ -133,8 +148,8 @@ export async function driveUpload(
   }, UPLOAD_TIMEOUT);
   if (!out.ok) return out;
   const fileId = String((out as any).fileId || '');
-  if (!fileId) {
-    return { ok: false, reason: 'bad_response', message: 'The file archive did not return a file id' };
+  if (!DRIVE_ID.test(fileId)) {
+    return { ok: false, reason: 'bad_response', message: 'The file archive did not return a valid file id' };
   }
   return { ok: true, fileId };
 }
@@ -144,6 +159,9 @@ export async function driveRead(
   env: DriveEnv,
   fileId: string,
 ): Promise<DriveOk<{ base64: string; mimeType: string | null; name: string | null }> | DriveFailure> {
+  if (!DRIVE_ID.test(String(fileId || ''))) {
+    return { ok: false, reason: 'refused', message: 'The file archive refused that request' };
+  }
   const out = await bridge<{ base64?: string; mimeType?: string; name?: string }>(env, {
     action: 'read',
     fileId,
@@ -151,10 +169,13 @@ export async function driveRead(
   if (!out.ok) return out;
   const b64 = String((out as any).base64 || '');
   if (!b64) return { ok: false, reason: 'bad_response', message: 'The file archive returned an empty file' };
+  if (b64.length > MAX_BRIDGE_RESPONSE_CHARS) {
+    return { ok: false, reason: 'bad_response', message: 'The file archive returned too much data' };
+  }
   return {
     ok: true,
     base64: b64,
-    mimeType: (out as any).mimeType ? String((out as any).mimeType) : null,
-    name: (out as any).name ? String((out as any).name) : null,
+    mimeType: (out as any).mimeType ? String((out as any).mimeType).slice(0, 120) : null,
+    name: (out as any).name ? String((out as any).name).replace(/[\\/\r\n\t]/g, '_').slice(0, 180) : null,
   };
 }
