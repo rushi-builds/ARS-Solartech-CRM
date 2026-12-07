@@ -310,6 +310,26 @@ try {
     const fresh = (boot2.orders || []).find((x) => x.id === o2.json.id) || {};
     check(!fresh.a?.des, 'a drawing still to be made leaves Design open', JSON.stringify(fresh.a || {}));
     check(!fresh.apr?.apr?.state, 'and asks nobody for approval yet', JSON.stringify(fresh.apr || {}));
+
+    // "Done" without a name is not an answer: a drawing nobody made cannot be
+    // approved, and a box that says it is finished puts a ghost on the pipeline.
+    const nameless = await owner('POST', '/api/orders', {
+      customer: 'Nameless Drawing Co', conf_date: '2026-11-10', mt: 2, design_ready: 'yes',
+    });
+    check(nameless.status === 400, 'a drawing marked done with nobody named is refused', `HTTP ${nameless.status}`);
+    check(/designer/i.test(String(nameless.json?.message || '')), 'and asks for the designer who made it', String(nameless.json?.message || ''));
+
+    // The same answer can be given later, from the edit sheet: the drawing was
+    // made before the order and is only now being recorded.
+    const late = await owner('PATCH', `/api/orders/${encodeURIComponent(o2.json.id)}`, {
+      design_ready: 'yes', designers: [design1],
+    });
+    check(late.status === 200, 'an order edited to "design done" is saved', `HTTP ${late.status}`);
+    const boot3 = (await owner('GET', '/api/bootstrap')).json;
+    const after = (boot3.orders || []).find((x) => x.id === o2.json.id) || {};
+    check(Boolean(after.a?.des), 'and its Design is done now', JSON.stringify(after.a || {}));
+    check((after.asg?.des?.all || []).some((p) => p.sub === design1), 'with the name that made it', JSON.stringify(after.asg?.des || {}));
+    check(after.apr?.apr?.state === 'pending', 'and the TL is asked for approval', JSON.stringify(after.apr || {}));
   }
 
   console.log('the two Design ticks are separate');
