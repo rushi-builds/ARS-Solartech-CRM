@@ -397,8 +397,58 @@ if (!/Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) probl
   // One card, not two: the names inside the picker carry no box of their own,
   // and the column is narrow enough that the field does not look half empty.
   if (!/\.stage-who \.pick-stack \{[^}]*border: 0/.test(styles)) problems.push('the names inside the picker draw a second box');
-  if (!/grid-template-columns: 24px minmax\(0, 1fr\) 104px 108px 186px 100px 64px 118px/.test(styles)) {
-    problems.push('the assigned-to column is not the narrow fixed one');
+}
+
+/* ── one width, one middle ─────────────────────────────────── */
+{
+  // The user's note on the table: the boxes under the titles were three widths
+  // and the titles sat over the left edge of them, so the table read as a form.
+  // Every control is now one width, every title sits in the middle of its own
+  // column, and the two dates and the action are the same box as each other.
+  const grid = styles.match(/\.stage-head, \.stage-row \{[^}]*grid-template-columns:\s*24px minmax\(0, 1fr\) ([^;]+);/);
+  const tracks = grid ? grid[1].trim().split(/\s+/) : [];
+  // status · planned · assigned · done · progress · action
+  if (tracks.join(' ') !== '112px 136px 144px 136px 64px 136px') {
+    problems.push('the stage table columns are not the six fixed even ones (' + tracks.join(' ') + ')');
+  }
+  // Both dates and the action are one width - the three boxes the eye compares
+  // across the row; the name field is the same box, a shade wider for long names.
+  if (tracks.length === 6 && !(tracks[1] === tracks[3] && tracks[3] === tracks[5])) {
+    problems.push('the planned date, the done date and the action are three different widths');
+  }
+  if (tracks.length === 6 && Math.abs(parseInt(tracks[2], 10) - parseInt(tracks[1], 10)) > 8) {
+    problems.push('the name field is a different kind of box from the dates (' + tracks[2] + ')');
+  }
+  if (!/grid-template-columns: 24px[^;]*;\s*\n\s*column-gap: 8px;/.test(styles)) {
+    problems.push('the table does not use one gap for every seam');
+  }
+  // The band has no border, the rows do - so its padding is 6/13px to keep the
+  // header tracks on the same pixels as the row tracks.
+  if (!/\.stage-head \{[^}]*padding: 8px 13px 8px 6px/.test(styles)) {
+    problems.push('the header band is offset from the rows it names');
+  }
+  // Every title is centred over its own box; the step's name reads from the left.
+  if (!/\.stage-head span \{[^}]*text-align: center/.test(styles)) problems.push('the column titles are not centred over their boxes');
+  if (!/\.stage-head span:nth-child\(2\) \{ text-align: left; \}/.test(styles)) problems.push('the step name is centred instead of reading from the left');
+  if (/\.stage-head span:last-child \{[^}]*text-align: right/.test(styles)) problems.push('the action title is still pushed to the right edge');
+  // The cells hold the same line: the dates and the action fill their column,
+  // the name picker, the state and the bar sit in the middle of theirs.
+  if (!/\.stage-plan \.date-chip,\s*\n\s*\.stage-done-cell \.date-chip \{ width: 100%; justify-content: center; \}/.test(styles)) {
+    problems.push('the two dates are not the same box as the action');
+  }
+  if (!/\.stage-state \{ justify-items: center; text-align: center; \}/.test(styles)) problems.push('the state is not centred in its column');
+  if (!/\.stage-who \{ justify-content: center; \}/.test(styles)) problems.push('the assigned-to field is not centred in its column');
+  if (!/\.stage-act \{ display: flex; justify-content: center; \}/.test(styles)) problems.push('the action is not centred in its column');
+  if (!/\.stage-progress \{ justify-items: center; text-align: center; \}/.test(styles)) problems.push('the progress bar is not centred under its title');
+  // The done date's dash is a middle, not a left margin.
+  if (!/\.stage-done-cell \{ text-align: center; \}/.test(styles)) problems.push('the done date (and its dash) is not centred');
+  // ...and the phone card, which has no titles, reads from the left again.
+  if (!/\.stage-state \{ grid-area: state; justify-items: start; text-align: left; \}/.test(styles)) {
+    problems.push('the phone card keeps the table\'s centring on the state');
+  }
+  if (!/\.stage-plan \{ text-align: left; \}/.test(styles)) problems.push('the phone card centres the date under nothing');
+  if (!/\.stage-plan \.date-chip \{ width: auto; justify-content: flex-start; \}/.test(styles)) {
+    problems.push('the phone card stretches the date chip across the line');
   }
 }
 

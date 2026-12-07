@@ -76,6 +76,18 @@ hunting for the filter that trapped you.
 A card that is only a total - "Quantity 214 MT" over the same table it is already
 on - stays a card. A button that goes nowhere is worse than a plain one.
 
+### One width, one middle
+
+The stage table is a table, not a form. Six fixed columns sit beside the step's
+name: status 112px, planned date 136px, assigned-to 144px, done date 136px,
+progress 64px, action 136px - one width for the two dates and the action, the
+same box a shade wider for the names, and one gap (8px) at every seam. Each
+control fills its column, and each title sits in the middle of the column
+directly above it, so the eye runs straight down the table. The done date's dash
+is centred with it instead of hanging off the left edge. Below 640px the row is
+a phone card again: the titles are gone, so every field goes back to reading
+from the left, and the table never holds a desktop minimum width.
+
 ## Staying current
 
 There is no reload button: the workspace keeps itself live, like any other
