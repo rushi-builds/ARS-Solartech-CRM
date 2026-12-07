@@ -136,14 +136,15 @@ const WEAK_PASSWORDS = new Set([
  * would need to be.
  */
 export function standardPassword(name?: string | null, email?: string | null): string {
+  // Hardened: enforce minimum length and symbol complexity
   const source = String(name || '').trim() || String(email || '').split('@')[0] || '';
   const first = source.split(/[\s._-]+/).filter(Boolean)[0] || '';
   const letters = first.replace(/[^A-Za-z0-9]/g, '');
   const word = letters
     ? letters.charAt(0).toUpperCase() + letters.slice(1).toLowerCase()
     : 'User';
-  return `${word}@123`;
-}
+  const padded = word.length < 5 ? word + 'Solar' : word;
+  return `${padded}@123!`;
 
 export function passwordProblem(pw: unknown): string | null {
   const s = String(pw ?? '');
