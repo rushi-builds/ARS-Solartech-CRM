@@ -10,7 +10,9 @@ await rm('dist', { recursive: true, force: true });
 await mkdir('dist', { recursive: true });
 
 await build({
-  entryPoints: ['src/worker.ts'],
+  // src/entry.ts is a thin security layer that re-exports everything in
+  // src/worker.ts. To roll it back, point this at 'src/worker.ts' again.
+  entryPoints: ['src/entry.ts'],
   outfile: 'dist/worker.js',
   bundle: true,
   format: 'esm',
