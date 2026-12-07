@@ -330,14 +330,32 @@ function tableRow(
     const boxW = c.w - pad * 2;
     if (c.align === 'right') {
       textAt(ctx, cell.text, x + pad, ctx.y - 13, { size: 8, align: 'right', width: boxW, bold: c.bold });
-    } else {
-      const ls = wrap(ctx.font, 8, cell.text, boxW);
-      ls.forEach((line, n) => textAt(ctx, line, left, ctx.y - 13 - n * 10.4, { size: 8, bold: c.bold }));
+  } else {
+    // Unpriced load: header block and T&C
+    fillBox(ctx, M, ctx.y - 60, A4.w - 2 * M, 60, SOFT, LINE);
+    textAt(ctx, 'CHALLAN NO.', M + 8, ctx.y - 14, { size: 8, color: GREY });
+    textAt(ctx, 'To:', M + 8, ctx.y - 14, { size: 8, bold: true, color: INK });
+    textAt(ctx, t('buyer.name'), M + 8, ctx.y - 14, { size: 8, bold: true, color: INK });
+    textAt(ctx, 'Ch. No.:', M + 8, ctx.y - 10, { size: 8, color: GREY });
+    textAt(ctx, vehicle ? vehicle[1] : '-', M + 8, ctx.y - 10, { size: 8, bold: true, color: INK });
+    textAt(ctx, 'Date:', M + 8, ctx.y - 4, { size: 8, color: GREY });
+    if (dayText(d.adate || d.pdate)) textAt(ctx, dayText(d.adate || d.pdate), M + 8, ctx.y - 4, { size: 8, bold: true, color: INK });
+    ctx.y -= 66;
+    textAt(ctx, 'Total Quantity: ' + num(m.qty, 2), M + 8, ctx.y - 12, { size: 8, bold: true });
+    ctx.y -= 30;
+    const hasTandC = t('terms') || String(company.terms || '');
+    if (hasTandC) {
+      const tcLines = t('terms').split('\n');
+      const shown = tcLines.slice(0, 3).map((l, i) => `${i + 1}. ${l.trim()}`).filter(Boolean);
+      if (shown.length > 0) {
+        const tcBoxH = shown.length * 10 + 20;
+        ensure(ctx, tcBoxH + 10, () => {});
+        fillBox(ctx, M, ctx.y - tcBoxH, A4.w - 2 * M, tcBoxH, WHITE, LINE);
+        textAt(ctx, 'TERMS & CONDITIONS', M + 8, ctx.y - 12, { size: 6.8, bold: true, color: LIGHT });
+        shown.forEach((l, i) => textAt(ctx, l, M + 8, ctx.y - 22 - i * 10, { size: 7.4, color: GREY }));
+        ctx.y -= tcBoxH + 10;
+      }
     }
-    if (cell.sub) {
-      subLines[i].forEach((line, n) => textAt(ctx, line, x + pad, ctx.y - 13 - lines * 10.4 - n * 9.2, { size: 7.2, color: GREY }));
-    }
-    x += c.w;
   });
   ctx.y -= h;
   rule(ctx, ctx.y, 0.4, LINE);
@@ -427,12 +445,10 @@ function drawInvoice(ctx: Ctx, m: InvoiceModel, logo?: PDFImage): void {
   // Item table.
   const cols: Col[] = m.priced
     ? [
-      { label: '#', w: 22 },
-      { label: 'Description of supply', w: 205 },
-      { label: 'HSN / SAC', w: 52 },
-      { label: 'Qty (MT)', w: 50, align: 'right' },
-      { label: 'Rate', w: 62, align: 'right' },
-      { label: 'GST', w: 36, align: 'right' },
+      { label: 'Sr. No.', w: 14 },
+      { label: 'Particulars', w: 250 },
+      { label: 'Qty.', w: 40, align: 'right' },
+      { label: 'Remark', w: 180 },
       { label: 'Amount', w: 96, align: 'right' },
     ]
     : [
@@ -456,9 +472,7 @@ function drawInvoice(ctx: Ctx, m: InvoiceModel, logo?: PDFImage): void {
       { text: m.item.name, sub: m.item.note },
       { text: m.item.hsn || '-' },
       { text: num(m.qty, 2) },
-      { text: inr(m.rate) },
-      { text: m.gst === null ? 'not set' : `${m.gst}%` },
-      { text: inr(m.basic) },
+      { text: (m as any).challanRemark || '-' },
     ]
     : [
       { text: '1' },
