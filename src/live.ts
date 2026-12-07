@@ -75,6 +75,9 @@ function readAttachment(ws: WebSocket): Attachment | null {
   }
 }
 
+// Live sync presence awareness
+export type PresenceState = { sub: string; activeAt: string };
+
 export class LiveDurableObject extends DurableObject<LiveEnv> {
   /**
    * Deliberately empty. After hibernation the runtime calls this, and anything
