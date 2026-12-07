@@ -502,9 +502,9 @@ function drawInvoice(ctx: Ctx, m: InvoiceModel, logo?: PDFImage): void {
     // A challan has no value to total: say why, in the space where the totals
     // would be, rather than leaving a hole the reader has to interpret.
     fillBox(ctx, M, ctx.y - 34, A4.w - 2 * M, 34, SOFT, LINE);
-    textAt(ctx, 'This load travels without a value: no rate is recorded on the order, so this sheet is a',
+    textAt(ctx, 'DELIVERY CHALLAN - Item details & quantity dispatched',
       M + 8, ctx.y - 14, { size: 8, color: GREY });
-    textAt(ctx, `delivery challan. Add the rate on order ${m.orderId} to raise a tax invoice against it.`,
+    textAt(ctx, 'Add the rate on the order to raise a tax invoice against it later.',
       M + 8, ctx.y - 25, { size: 8, color: GREY });
     ctx.y -= 46;
   }
