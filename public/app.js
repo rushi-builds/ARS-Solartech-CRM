@@ -862,6 +862,7 @@ const ICONS = {
   withdraw: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12h7"/>',
   play: '<path d="M9 6.5l8 5.5-8 5.5z"/>',
   pause: '<rect x="7.2" y="5" width="3.2" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.2" height="14" rx="1.2"/>',
+  pen: '<path d="M4 20h4.2L19 9.2a2.1 2.1 0 0 0-3-3L5.2 17z"/><path d="M14.6 7.6l2.9 2.9"/>',
   warn: '<path d="M12 4.5l8.5 15H3.5z"/><path d="M12 10v4"/><path d="M12 17h.01"/>',
   calendar: '<rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/>',
   user: '<circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/>',
@@ -990,6 +991,7 @@ const VIEWS = {
   customers: { title: 'Customers', sub: 'The customer master behind every order', icon: 'building' },
   analytics: { title: 'Analytics', sub: 'Throughput, department cycle times and delivery performance', icon: 'chart' },
   kit: { title: 'Dispatch kit', sub: 'The paperwork for one lorry load', icon: 'truck' },
+  design: { title: 'Design', sub: 'Drawings on the desk, in the pool and waiting on the TL', icon: 'pen' },
   reports: { title: 'Reports', sub: 'The documents that leave the building - print, or save as PDF', icon: 'file' },
   // The report itself is a document rather than a page: it carries which one,
   // and for an order file which order. Like the kit it is not in the nav.
@@ -2012,7 +2014,7 @@ function render() {
     // A hand-typed hash, or a tick the admin took away while this tab was open.
     // Nothing behind it is drawn, and nothing is fetched for it.
     const was = VIEWS[S.view] ? VIEWS[S.view].title : 'That screen';
-    const fallback = ['dashboard', 'orders', 'dispatch', 'reports', 'customers',
+    const fallback = ['dashboard', 'orders', 'design', 'dispatch', 'reports', 'customers',
       'capacity', 'analytics', 'users', 'settings', 'activity', 'sessions']
       .find((v) => canPage(v));
     if (fallback) {
@@ -2084,6 +2086,7 @@ function render() {
   const html = ({
     dashboard: viewDashboard,
     orders: viewOrders,
+    design: viewDesign,
     dispatch: viewDispatch,
     capacity: viewCapacity,
     users: viewUsers,
@@ -2399,7 +2402,7 @@ function renderNav() {
   // exactly the list the admin handed this account - nothing is drawn that the
   // screen behind it would refuse to open.
   const items = [
-    { id: 'dashboard' }, { id: 'orders' }, { id: 'dispatch' }, { id: 'reports' }, { id: 'customers' },
+    { id: 'dashboard' }, { id: 'orders' }, { id: 'design' }, { id: 'dispatch' }, { id: 'reports' }, { id: 'customers' },
     { id: 'capacity' }, { id: 'analytics' },
     { sep: 'Administration' },
     { id: 'users' },
@@ -4434,6 +4437,27 @@ function paintNoteCount(orderId) {
 }
 
 /**
+ * Who may be put on a step: the step's own department, and nobody else.
+ *
+ * Access control decides what a person may *do*; the department decides whose
+ * names appear in whose list. The stage table and the Design desk both read this
+ * one list, so the two screens can never offer different people.
+ */
+function stageTeam(m) {
+  const seen = new Set();
+  return (S.d.deptPeople || []).filter((p) => {
+    if (!p.sub || p.account === false) return false;
+    const role = String(p.role || '').toLowerCase();
+    if (role === 'admin' || role === 'superadmin' || role === 'owner') return false;
+    const works = (p.depts || []).some((d) => foldDeptUi(d) === foldDeptUi(m.dept))
+      || foldDeptUi(p.dept) === foldDeptUi(m.dept);
+    if (!works || seen.has(p.sub)) return false;
+    seen.add(p.sub);
+    return true;
+  });
+}
+
+/**
  * The column names above the rows. Written once, so the header and the rows can
  * never drift apart.
  */
@@ -4471,6 +4495,26 @@ function whoLines(list) {
 }
 
 /**
+ * Whether this account may move the names on a step of its own floor.
+ *
+ * Three ways in, and no more: a manager, somebody already working the step (a
+ * team is a list, so a colleague on it may add one more), and the TL - the
+ * `das` tick, "Design reassign" - who moves drawings between designers without
+ * having to draw them. That last one is scoped to the step's own floor, because
+ * a tick is a permission, not a passport: Purchase holding it must not be able
+ * to write a designer's name onto a drawing. Everybody else asks.
+ */
+function stageAssignRight(m, onIt) {
+  if (FULL_ROLES.includes(S.d.me.role)) return true;
+  if (onIt) return true;
+  if (m.key !== 'des' || !cap('das')) return false;
+  // The TL is on the floor the step belongs to. `me.depts` is the stored string
+  // of extra floors, not a list, so it is not read here; a person who looks after
+  // a second floor is a manager, and a manager is `full`.
+  return foldDeptUi(S.d.me.dept) === foldDeptUi(m.dept);
+}
+
+/**
  * Who works this step - a picker drawn by us rather than a native <select>.
  *
  * The native menu cannot be rounded, cannot show an avatar and drops a grey
@@ -4486,9 +4530,9 @@ function stagePickHtml(o, m, team, asg) {
   const label = names[0] || 'Who works this?';
   const mine = all.some((p) => p.sub === S.d.me.sub);
   const full = FULL_ROLES.includes(S.d.me.role);
-  // Whoever is already on the step may add a colleague to it; a manager may too.
-  // Everybody else asks instead of writing a name onto somebody's desk.
-  const canAssign = full || mine;
+  // Whoever is already on the step may add a colleague to it; a manager may too;
+  // the TL may move drawings between designers. Everybody else asks.
+  const canAssign = full || mine || stageAssignRight(m, false);
   const waiting = (S.d.stageRequests || [])
     .filter((r) => r.order_id === o.id && r.stage === m.key);
   const attr = `data-order="${esc(o.id)}" data-stage="${m.key}"`;
@@ -4612,17 +4656,7 @@ function stageRowHtml(o, m, plan) {
   // Purchase offers purchase, Production offers production. Access control
   // decides *what* a person may do, not who appears in somebody else's list -
   // an admin or the owner is never a candidate for a step's work.
-  const seenTeam = new Set();
-  const team = (S.d.deptPeople || []).filter((p) => {
-    if (!p.sub || p.account === false) return false;
-    const role = String(p.role || '').toLowerCase();
-    if (role === 'admin' || role === 'superadmin' || role === 'owner') return false;
-    const works = (p.depts || []).some((d) => foldDeptUi(d) === foldDeptUi(m.dept))
-      || foldDeptUi(p.dept) === foldDeptUi(m.dept);
-    if (!works || seenTeam.has(p.sub)) return false;
-    seenTeam.add(p.sub);
-    return true;
-  });
+  const team = stageTeam(m);
   const asg = (o.asg || {})[m.key] || {};
   // A step the shop has paused, with the sentence that says why.
   const hold = (o.hold || {})[m.key] || null;
@@ -5817,6 +5851,171 @@ function customersFromOrders() {
   return [...by.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 }
 
+/* ── the Design desk ──────────────────────────────────────────
+   The designer's own screen, and the TL's board, on one page: what is on your
+   desk, what is still in the pool for anybody to take, and which drawings are
+   waiting on the TL. It reads the same stage rows the order's Stages card reads,
+   so a name accepted here is the name that appears on the pipeline - there is no
+   second place to keep in step. */
+
+/** The Design & BOM step, as the plan model defines it. */
+function designStage() {
+  return ((S.d.meta && S.d.meta.stages) || []).find((m) => m.key === 'des')
+    || { key: 'des', no: 1, label: 'Design & BOM', actual: 'Designer', dept: 'Design' };
+}
+
+/** Everybody on a drawing, however the row happens to be written. */
+function designPeople(o) {
+  const a = ((o.asg || {}).des) || {};
+  if (Array.isArray(a.all) && a.all.length) return a.all.filter((p) => p && p.sub);
+  return a.sub ? [{ sub: a.sub, name: a.name }] : [];
+}
+
+/** Where this drawing has got to, in the words the desk uses. */
+function designState(o) {
+  if ((((o.apr || {}).des) || {}).state === 'changes') return { label: 'Changes needed', tone: 'bad', icon: 'warn' };
+  if (o.a && o.a.apr) return { label: 'Approved', tone: 'done', icon: 'check' };
+  if (o.a && o.a.des) return { label: 'With the TL', tone: 'wait', icon: 'clock' };
+  if (designPeople(o).length) return { label: 'In progress', tone: 'on', icon: 'clock' };
+  return { label: 'Not started', tone: 'idle', icon: 'clock' };
+}
+
+/** How long is left on the drawing - the same number the Stages card shows. */
+function designDue(o) {
+  const d = (o.live && o.live.countdown || {}).des;
+  if (d === null || d === undefined) return { text: '', tone: '' };
+  if (d < 0) return { text: `${Math.abs(d)}d late`, tone: 'late' };
+  if (d === 0) return { text: 'due today', tone: 'today' };
+  return { text: `${d}d left`, tone: '' };
+}
+
+/**
+ * The desk.
+ *
+ * Three lists, because there are three questions a design department asks: what
+ * is mine, what is nobody's yet, and what is the TL holding. A designer sees the
+ * first two; the TL sees the queue and every drawing, with the load on each
+ * designer beside it.
+ */
+function viewDesign() {
+  const m = designStage();
+  const team = stageTeam(m);
+  const me = (S.d.me || {}).sub;
+  const full = FULL_ROLES.includes(S.d.me.role);
+  const mayApprove = cap('apr');
+  const mayAssign = stageAssignRight(m, false);
+  // A closed order has nothing left to draw, so it is not on this screen.
+  const orders = (S.d.orders || []).filter((o) => o.status === 'open');
+  const open = orders.filter((o) => !o.a.des);
+  const mine = open.filter((o) => designPeople(o).some((p) => p.sub === me));
+  const pool = open.filter((o) => !designPeople(o).length);
+  const withTl = orders.filter((o) => o.a.des && !o.a.apr);
+  const changes = orders.filter((o) => (((o.apr || {}).des) || {}).state === 'changes');
+  const drawing = open.filter((o) => designPeople(o).length);
+
+  // The tab the person is on. A designer starts on their own work; an approver
+  // who does not draw starts on the queue in front of them.
+  const tabs = [
+    { id: 'mine', label: 'My work', count: mine.length, show: true },
+    { id: 'pool', label: 'Open orders', count: pool.length, show: true },
+    { id: 'approve', label: 'Approvals', count: withTl.length, show: mayApprove },
+    { id: 'all', label: 'All design', count: open.length, show: mayAssign || mayApprove },
+  ].filter((t) => t.show);
+  // A designer with an empty desk starts where the work is; the moment something
+  // is on it, that is the first thing they should see.
+  const wanted = S.designTab
+    || (cap('des') ? (mine.length ? 'mine' : 'pool') : (mayApprove ? 'approve' : 'pool'));
+  const tab = tabs.some((t) => t.id === wanted) ? wanted : tabs[0].id;
+
+  const list = tab === 'mine' ? mine : tab === 'pool' ? pool : tab === 'approve' ? withTl : open;
+  const urgency = (o) => {
+    const d = (o.live && o.live.countdown || {}).des;
+    return d === null || d === undefined ? 9999 : d;
+  };
+  const shown = list.slice().sort((a, b) => urgency(a) - urgency(b) || String(a.id).localeCompare(String(b.id)));
+
+  // Who is carrying what, for the TL: the list is only useful if it says where
+  // the work already sits.
+  const load = new Map();
+  for (const o of open) {
+    for (const p of designPeople(o)) {
+      const key = p.name || p.sub;
+      load.set(key, (load.get(key) || 0) + 1);
+    }
+  }
+  const loadChips = [...load.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([name, n]) => `<span class="dsg-load">${esc(name)} <b>${n}</b></span>`).join('');
+
+  const empty = {
+    mine: ['Nothing on your desk', 'A drawing you accept lands here, with its planned date.'],
+    pool: ['No order is waiting for a designer', 'New orders arrive here the moment Sales takes them.'],
+    approve: ['Nothing waiting for approval', 'A drawing shows up here the moment its designer submits it.'],
+    all: ['No drawing is open', 'Every order on the book has its design finished and approved.'],
+  }[tab];
+
+  const rowHtml = (o) => {
+    const st = designState(o);
+    const due = designDue(o);
+    const plan = ((o.live || {}).plan || {}).des;
+    const people = designPeople(o);
+    const onIt = people.some((p) => p.sub === me);
+    const assignRight = stageAssignRight(m, onIt);
+    const canTake = !o.a.des && !people.length && (cap('des') || full);
+    return `<div class="dsg-row">
+      <div class="dsg-main">
+        <div class="dsg-line">
+          <button type="button" class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(o.id)}</button>
+          <span class="dsg-cust" title="${esc(o.customer || 'Customer')}">${esc(o.customer || 'Customer')}</span>
+          <span class="stage-chip ${esc(st.tone)}">${icon(st.icon)}<span>${esc(st.label)}</span></span>
+        </div>
+        <div class="dsg-meta">
+          <span>${esc(n1(o.kwp))} kWp</span><span class="dot">·</span>
+          <span>${esc(n1(o.mt))} MT</span><span class="dot">·</span>
+          <span class="dsg-date">${icon('calendar')}${esc(plan ? fmt(plan) : '-')}</span>
+          ${due.text ? `<span class="dsg-when ${esc(due.tone)}">${esc(due.text)}</span>` : ''}
+          ${(o.priority && o.priority !== 'Normal') ? `<span class="badge grey">${esc(o.priority)}</span>` : ''}
+        </div>
+      </div>
+      <div class="dsg-side">
+        ${people.length || assignRight
+          ? `<div class="dsg-who stage-who">${assignRight
+              ? stagePickHtml(o, m, team, (o.asg || {}).des || {})
+              : `<span class="who-stack">${whoLines(people.map((p) => p.name || p.sub))}</span>`}</div>`
+          : '<span class="dsg-none">Nobody yet</span>'}
+        ${canTake ? `<button type="button" class="btn small primary" data-act="stage-claim" data-id="${esc(o.id)}" data-stage="des">${icon('user')} Accept</button>` : ''}
+      </div>
+    </div>`;
+  };
+
+  const tiles = cap('apr')
+    ? kpiTile('Awaiting approval', withTl.length, 'drawn, waiting on the TL', withTl.length ? 'blue' : 'green')
+    : kpiTile('In progress', drawing.length, 'being drawn right now', 'blue');
+
+  return `
+  <div class="grid cols-4">
+    ${kpiTile('My work', mine.length, mine.length === 1 ? 'drawing on your desk' : 'drawings on your desk', 'accent')}
+    ${kpiTile('Open orders', pool.length, 'waiting to be taken', pool.length ? 'amber' : 'green')}
+    ${tiles}
+    ${kpiTile('Changes needed', changes.length, 'sent back with points', changes.length ? 'red' : 'green')}
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="dsg-head">
+      <div class="lead"><span class="head-ico grey">${icon('pen')}</span>
+        <div><p class="h-eyebrow">Design desk</p><h3>${esc(m.label)}</h3></div></div>
+      <div class="set-tabs" role="tablist" aria-label="Design desk">
+        ${tabs.map((t) => `<button type="button" class="set-tab${t.id === tab ? ' on' : ''}"
+          role="tab" aria-selected="${t.id === tab ? 'true' : 'false'}"
+          data-act="dsg-tab" data-tab="${esc(t.id)}">${esc(t.label)} <span class="tab-n">${t.count}</span></button>`).join('')}
+      </div>
+    </div>
+    ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the designers</span>${loadChips}</div>` : ''}
+    ${shown.length
+      ? `<div class="dsg-list">${shown.map(rowHtml).join('')}</div>`
+      : `<div class="dsg-empty"><strong>${esc(empty[0])}</strong><span>${esc(empty[1])}</span></div>`}
+  </div>`;
+}
+
 function viewCustomers() {
   const C = S.customers;
   // This page used to open on "Loading customers…" and stay there until the
@@ -6728,6 +6927,7 @@ const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
 const ACCESS_PAGES = [
   ['page_dashboard', 'Dashboard', 'Work pages'],
   ['page_orders', 'Orders', 'Work pages'],
+  ['page_design', 'Design', 'Work pages'],
   ['page_dispatch', 'Dispatch log', 'Work pages'],
   ['page_reports', 'Reports', 'Work pages'],
   ['page_customers', 'Customers', 'Work pages'],
@@ -6739,7 +6939,7 @@ const ACCESS_PAGES = [
   ['page_sessions', 'Sessions & devices', 'Administration'],
 ];
 const PAGE_OF_VIEW = {
-  dashboard: 'page_dashboard', orders: 'page_orders', dispatch: 'page_dispatch',
+  dashboard: 'page_dashboard', orders: 'page_orders', design: 'page_design', dispatch: 'page_dispatch',
   reports: 'page_reports', report: 'page_reports', customers: 'page_customers',
   capacity: 'page_capacity', analytics: 'page_analytics', users: 'page_users',
   settings: 'page_settings', activity: 'page_activity', sessions: 'page_sessions',
@@ -6756,7 +6956,19 @@ function canPage(view) {
   // while the deploy lands: a key that is absent means "no opinion, show it".
   // An explicit false - the server's own answer - is what hides a page.
   if (!(key in caps)) return true;
-  return !!caps[key];
+  if (!caps[key]) return false;
+  // The Design desk is one floor's desk, so the tick is not the whole answer: a
+  // Sales editor holding it would open a screen where every button refuses them.
+  // It opens for the people who draw, approve or hand out drawings, and for
+  // management. Unticking the page still closes it for all of them - the tick
+  // stays the outer door, this only keeps the room from being shown to the wrong
+  // floor. A snapshot that has not arrived yet is not a reason to hide a tab.
+  if (view === 'design' && S.d && S.d.me) {
+    const me = S.d.me;
+    const works = cap('des') || cap('apr') || cap('das') || FULL_ROLES.includes(me.role);
+    if (!works) return false;
+  }
+  return true;
 }
 const ACCESS_PRESET_ROLES = ['owner', 'admin', 'manager', 'editor', 'viewer'];
 
@@ -16182,6 +16394,13 @@ const ACTIONS = {
   // The step cannot be signed off while the work in front of it is still open.
   // The button says which step it is waiting for instead of letting the click do
   // nothing, and the server refuses the same thing from an old tab.
+  // A tab on the Design desk. It lives in the state, not in the DOM, so the
+  // poll that repaints every twenty seconds cannot throw the person back to
+  // the first tab while they are reading the third.
+  'dsg-tab': (el) => {
+    S.designTab = el.dataset.tab || 'mine';
+    render();
+  },
   'stage-blocked': (el) => {
     const wait = el.dataset.wait || 'the step above';
     toast(`${wait} is still open - finish that first`, 'err');
@@ -18095,7 +18314,7 @@ function routeFromHash() {
   // is even asked for. `render` checks again, because a tick can be taken away
   // while a tab is open.
   if (S.d && !canPage(want)) {
-    const fallback = ['dashboard', 'orders', 'dispatch', 'reports', 'customers',
+    const fallback = ['dashboard', 'orders', 'design', 'dispatch', 'reports', 'customers',
       'capacity', 'analytics', 'users', 'settings', 'activity', 'sessions']
       .find((v) => canPage(v)) || 'dashboard';
     S.view = fallback;

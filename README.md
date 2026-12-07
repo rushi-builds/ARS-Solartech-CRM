@@ -108,6 +108,35 @@ every role, it compares what each account's capabilities say with the status the
 same call returns, flips a personal permission and re-reads it without a fresh
 sign-in, and checks that a change reaches a tab that is not looking at it.
 
+## The Design desk
+
+**Design** in the sidebar is the design floor's own screen, not a document: it sits
+between Orders and the Dispatch log because it is worked the same way every day.
+
+* **My work** - every drawing with the person's name on it, with the kWp, the
+  weight, the planned date the planner set, and how many days are left (or how
+  many it is late by).
+* **Open orders** - orders whose drawing nobody has taken, with **Accept**. Accept
+  writes the person's name onto the Design row of the stage table; there is no
+  second record to keep in step, and the order drawer behind it is the same one
+  Orders opens.
+* **Approvals** - drawings that are done and waiting on the Design TL, oldest and
+  tightest first. What was raised, by whom, and the history are in the order.
+* **All design** - every open drawing with the load on each designer beside it,
+  and the picker on every row, for the TL who hands work out.
+
+The page is a tick like any other (**Settings → Access control → Design**). On
+upgrade it follows Orders: whoever could open the order book gains the Design desk,
+and a list written without Orders stays as narrow as it was. Beyond the tick, the
+tab opens for the floor that can use it - `des` (draw), `apr` (approve) or `das`
+(Design reassign) - and for management.
+
+A **Design TL** is a Design-floor account with `apr` and `das`. The two are
+deliberately separate: approving a drawing does not have to be the person who
+moves it between designers. A designer without `das` can accept work and add a
+colleague to a drawing they are already on, but cannot put somebody else's name on
+one.
+
 ### Handing out the keys asks for a password
 
 Granting **Owner** or **Admin**, or making somebody a **department super admin**

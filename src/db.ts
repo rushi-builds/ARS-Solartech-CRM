@@ -137,12 +137,13 @@ export function isDeptSuperAdmin(u: { dept?: string | null; dept_admin?: number 
 // editable matrix, which stays the authority for the broader actions.
 const STAGE_DEPT: Record<string, string> = {
   sal: 'Sales',
-  des: 'Design', apr: 'Design', mat: 'Purchase', ps: 'Production', pf: 'Production',
+  des: 'Design', apr: 'Design', das: 'Design',
+  mat: 'Purchase', ps: 'Production', pf: 'Production',
   qc: 'QA / QC', dsp: 'Dispatch', disp: 'Dispatch',
 };
 
 /** Departments that never had a preset keep the stage-level default. */
-const STAGE_ACTIONS: Action[] = ['sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'];
+const STAGE_ACTIONS: Action[] = ['sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'];
 
 /**
  * The matrix's own answer to "does it hand this person `action` on purpose?".
@@ -413,7 +414,11 @@ export function capabilities(
   // everybody. Everything else - the union across the departments he works - is
   // the same rule the multi-department screens already follow.
   const deptRules = grantsFor(u, deptAccess, grants);
-  const all: string[] = ['order', 'ovr', 'settings', 'users', 'delete', 'approve', 'sal', 'des', 'apr', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp', 'send'];
+  // `das` is here for the same reason the others are: a tick nobody can read is
+  // a tick that does nothing. It shipped in the action list and in the Access
+  // screen, but not in this map, so "Design reassign" was granted, stored,
+  // drawn, and then answered `undefined` to every question asked of it.
+  const all: string[] = ['order', 'ovr', 'settings', 'users', 'delete', 'approve', 'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp', 'send'];
   const out: Record<string, boolean> = {};
   for (const a of all) out[a] = can(u, a, access, people, deptRules);
   // The screens travel with the powers, so the browser never has to work out a

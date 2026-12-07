@@ -5799,3 +5799,92 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   .gate-panel { padding-inline: 17px; }
   .gate-form .note { text-align: left; }
 }
+
+/* ── the Design desk ─────────────────────────────────────────
+   The design department's own screen: one row per drawing, read left to right
+   the way the work moves - which order, for whom, what size, when it is planned
+   - and on the right the same picker the stage table uses, so there is one habit
+   to learn and not two. Soft surfaces only: the row is a line, not a box. */
+.dsg-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap; margin-bottom: 4px;
+}
+.dsg-head .lead { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.dsg-head .lead > div { min-width: 0; }
+.dsg-head h3 { font-family: var(--display); font-size: 14px; font-weight: 600; letter-spacing: -0.015em; }
+.dsg-head .h-eyebrow { margin-bottom: 2px; }
+.dsg-head .set-tabs { margin-bottom: 0; }
+/* The count rides inside the tab. It is the number the tab is for, so it stays
+   legible on a phone while the label folds away. */
+.set-tabs .tab-n {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 650; font-variant-numeric: tabular-nums;
+  color: var(--text-3); background: var(--surface-3);
+}
+.set-tab.on .tab-n { color: var(--accent); background: var(--accent-soft); }
+
+.dsg-loads {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  padding: 12px 0 4px;
+}
+.dsg-load-lbl {
+  font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
+  color: var(--text-3); margin-right: 2px;
+}
+.dsg-load {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11.5px; color: var(--text-2);
+  background: var(--surface-2); border: 1px solid var(--line-2);
+  border-radius: 999px; padding: 3px 9px;
+}
+.dsg-load b { font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
+
+.dsg-list { display: grid; }
+.dsg-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center; gap: 14px;
+  padding: 12px 0; border-top: 1px solid var(--line);
+}
+.dsg-list > .dsg-row:first-child { border-top: 0; }
+.dsg-main { min-width: 0; display: grid; gap: 5px; }
+.dsg-line { display: flex; align-items: center; gap: 9px; min-width: 0; flex-wrap: wrap; }
+.dsg-id {
+  font: inherit; font-size: 12.5px; font-weight: 650; letter-spacing: -0.005em;
+  color: var(--accent); background: none; border: 0; padding: 0; border-radius: 4px;
+  cursor: pointer;
+}
+.dsg-id:hover { text-decoration: underline; }
+.dsg-id:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dsg-cust {
+  font-size: 12.5px; font-weight: 500; color: var(--text);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dsg-meta {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  font-size: 11.5px; color: var(--text-3);
+}
+.dsg-meta .dot { opacity: .5; }
+.dsg-date { display: inline-flex; align-items: center; gap: 4px; }
+.dsg-date svg { width: 12px; height: 12px; opacity: .75; }
+.dsg-when { font-size: 11px; font-weight: 600; color: var(--text-2); }
+.dsg-when.today { color: #a8701a; }
+.dsg-when.late { color: #b04a2b; }
+
+.dsg-side { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+/* The same width as the column in the stage table: a name and the count beside
+   it, never a box that stretches because a customer name is long. */
+.dsg-who { width: 186px; flex: none; }
+.dsg-side .btn.small { flex: none; }
+.dsg-none { font-size: 11.5px; color: var(--text-3); }
+
+.dsg-empty { padding: 26px 0 12px; display: grid; gap: 4px; justify-items: center; text-align: center; }
+.dsg-empty strong { font-size: 13px; font-weight: 600; color: var(--text); }
+.dsg-empty span { font-size: 12px; color: var(--text-3); max-width: 42ch; }
+
+@media (max-width: 720px) {
+  .dsg-row { grid-template-columns: minmax(0, 1fr); gap: 10px; align-items: stretch; }
+  .dsg-side { justify-content: flex-start; flex-wrap: wrap; }
+  .dsg-who { width: 100%; flex: 1 1 100%; }
+  .dsg-head .set-tabs { width: 100%; }
+}
