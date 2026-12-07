@@ -78,16 +78,20 @@ on - stays a card. A button that goes nowhere is worse than a plain one.
 
 ### One width, one middle
 
-The stage table is a table, not a form. Five fixed columns sit beside the step's
-name: status 112px, planned date 112px, assigned-to 148px, done date 112px,
-action 126px - one width for the two dates, a hair wider for the action so its
-label reads, the same box a shade wider for the people, and one gap (8px) at
-every seam. The date, the name field and the action are one control in three
-places: 36px tall, a 10px corner, a hairline edge - the dates and the action
-quiet, the action in a light green. Each control fills its column, and each
-title sits in the middle of the column directly above it, so the eye runs
-straight down the table. The done date's dash is centred with it instead of
-hanging off the left edge.
+The stage table is a table, not a form. Seven fixed columns: 22px rail, a 220px
+step name, then status 108px, planned date 100px, assigned-to 130px, done date
+100px and action 114px. Every track is a fixed width - no column eats the slack,
+which is what used to open one huge hole after "Stage / Task" and crowd the rest
+against the right edge. What is left over goes into the seams in equal parts
+(`justify-content: space-between`, with 8px as the floor when the drawer is
+narrow), so every gap on the row is the same gap.
+
+The date, the name field and the action are one control in three places: 32px
+tall, a 9px corner, a hairline edge, 11.5-12px of text with its icon - the dates
+and the name field quiet, the action on a light green. Each control fills its
+column, and each title sits in the middle of the column directly above it, so
+the eye runs straight down the table. The done date's dash is centred with it
+instead of hanging off the left edge.
 
 There is no progress column. A step's percentage was derived from its state chip
 (0, 10, 25, 55, 100), so it said the same thing twice and cost the row a whole
