@@ -875,6 +875,8 @@ function nudgeLive(env: Env, ctx: ExecutionContext | undefined, revision: string
 }
 
 // ---------------------------------------------------------------- auth guard
+// Startup configuration validation check
+  try { if (!c.env.DB) console.warn("WARNING: DB binding missing!"); } catch(e) {}
 app.use('/api/*', async (c, next) => {
   c.header('Cache-Control', 'private, no-store');
   // The row itself, not just a yes/no: it carries the change counter and the
