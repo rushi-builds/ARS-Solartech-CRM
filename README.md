@@ -143,6 +143,12 @@ moves it between designers. A designer without `das` can accept work and add a
 colleague to a drawing they are already on, but cannot put somebody else's name on
 one.
 
+A TL who intends to draw gets the same **Accept** button, beside his picker -
+accepting is the same act for him, his name on the row - and the server allows it
+through either tick (`des` or `das`), the same two ways in that assigning has. A
+`das` tick belongs to the Design floor, so another department holding it opens
+neither the picker nor the button.
+
 ### "Design already done?"
 
 Both ways in - the **New order** dialog and **Import orders** - ask the same

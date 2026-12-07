@@ -332,6 +332,22 @@ try {
     check(after.apr?.apr?.state === 'pending', 'and the TL is asked for approval', JSON.stringify(after.apr || {}));
   }
 
+  console.log('a TL draws too: accepting a drawing is the same act for him');
+  {
+    const mine = await owner('POST', '/api/orders', {
+      customer: 'TL Takes This Co', conf_date: '2026-11-12', mt: 1, design_ready: 'no',
+    });
+    check(mine.status === 200, 'a drawing nobody has taken exists', `HTTP ${mine.status}`);
+    const tlSub = ((await owner('GET', '/api/bootstrap')).json.users || [])
+      .find((u) => u.email === 'tl@test.local')?.sub || '';
+    const claim = await api('tl')('POST', `/api/orders/${encodeURIComponent(mine.json.id)}/stages/des/claim`, {});
+    check(claim.status === 200, 'the TL accepts it like anybody else', `HTTP ${claim.status}`);
+    const boot = (await owner('GET', '/api/bootstrap')).json;
+    const taken = (boot.orders || []).find((o) => o.id === mine.json.id) || {};
+    check((taken.asg?.des?.all || []).some((p) => p.sub === tlSub),
+      'and his name is on the Design row', JSON.stringify(taken.asg?.des || {}));
+  }
+
   console.log('the two Design ticks are separate');
   {
     const boot = (await owner('GET', '/api/bootstrap')).json;

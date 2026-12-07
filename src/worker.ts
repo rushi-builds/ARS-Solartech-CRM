@@ -2135,8 +2135,18 @@ app.post('/api/orders/:id/stages/:stage/hold', async (c) => {
 app.post('/api/orders/:id/stages/:stage/claim', async (c) => {
   const stage = c.req.param('stage') as StageKey;
   if (!(STAGES as readonly string[]).includes(stage)) return c.json({ error: 'bad_stage' }, 400);
-  const denied = guard(c, stage as Action);
-  if (denied) return denied;
+  // The same two ways in as assigning Design: working the drawing (`des`) and
+  // moving it between designers (`das`). A TL who draws is a designer with an
+  // extra tick, so taking a drawing nobody has accepted is his to do as well -
+  // the work is the same work, and refusing it would send him to the picker to
+  // do exactly this by hand.
+  if (stage === 'des') {
+    const caps: Record<string, boolean> = c.get('caps') || {};
+    if (!caps.des && !caps.das) return guard(c, 'des');
+  } else {
+    const denied = guard(c, stage as Action);
+    if (denied) return denied;
+  }
   const id = c.req.param('id');
   const order = await c.env.DB.prepare('SELECT id, customer FROM orders WHERE id = ?').bind(id).first<any>();
   if (!order) return c.json({ error: 'not_found' }, 404);

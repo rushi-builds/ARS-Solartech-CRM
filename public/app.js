@@ -5968,7 +5968,11 @@ function viewDesign() {
     const people = designPeople(o);
     const onIt = people.some((p) => p.sub === me);
     const assignRight = stageAssignRight(m, onIt);
-    const canTake = !o.a.des && !people.length && (cap('des') || full);
+    // A TL may draw too. Accepting is the same act for him as for anybody else -
+    // his name on the row - so the button is there whenever he can work the
+    // drawing, or move it on his own floor. The floor check is the same one the
+    // picker uses, so a `das` tick held by another department opens nothing.
+    const canTake = !o.a.des && !people.length && (cap('des') || stageAssignRight(m, false));
     // Who made it, named on the queue rows: those rows carry the decision
     // instead of the picker, so the name has to live in the line above.
     const byLine = people.length
