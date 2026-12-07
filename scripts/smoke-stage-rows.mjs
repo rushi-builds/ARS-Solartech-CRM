@@ -394,6 +394,12 @@ if (!/Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) probl
   if (!/\.stage-who \.who-stack \{[^}]*min-height: 40px/.test(styles)) problems.push('the names on a done row are not the same box as the picker');
   if (!/\.stage-who \.pick-btn > svg:last-child \{[^}]*margin-left: auto/.test(styles)) problems.push('the caret does not sit at the field edge');
   if (!/\.stage-who > \.pick,[\s\S]{0,120}width: 100%/.test(styles)) problems.push('the picker wrapper does not fill the cell');
+  // One card, not two: the names inside the picker carry no box of their own,
+  // and the column is narrow enough that the field does not look half empty.
+  if (!/\.stage-who \.pick-stack \{[^}]*border: 0/.test(styles)) problems.push('the names inside the picker draw a second box');
+  if (!/grid-template-columns: 24px minmax\(0, 1fr\) 104px 108px 186px 100px 64px 118px/.test(styles)) {
+    problems.push('the assigned-to column is not the narrow fixed one');
+  }
 }
 
 if (problems.length) {
