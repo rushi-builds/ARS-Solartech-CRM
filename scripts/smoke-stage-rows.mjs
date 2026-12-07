@@ -143,10 +143,12 @@ else {
   // the chips line up from row to row.
   // Six columns: the team column went, and its width went to the stage name and
   // the assignees - the two things that were being cut off.
-  // # · Stage/Task · Status · Planned · Assigned · Done · Progress · Action:
-  // eight columns, the status among them, the numbers on a rail of their own.
-  const want = ['#', 'stage / task', 'status', 'planned date', 'assigned to', 'done date', 'progress', 'action'];
-  if (labels.length !== 8) problems.push('header has ' + labels.length + ' columns, expected 8');
+  // # · Stage/Task · Status · Planned · Assigned · Done · Action: seven columns.
+  // Progress is gone: a step's percentage was derived from its state chip, so
+  // it was the same fact twice, drawn in a column of its own.
+  const want = ['#', 'stage / task', 'status', 'planned date', 'assigned to', 'done date', 'action'];
+  if (labels.length !== 7) problems.push('header has ' + labels.length + ' columns, expected 7');
+  if (labels.includes('progress')) problems.push('the progress column is back in the header');
   want.forEach((w, i) => { if (labels[i] !== w) problems.push(`header column ${i + 1} is "${labels[i]}", expected "${w}"`); });
 }
 
@@ -155,7 +157,7 @@ const host = box(result.html);
 const row = host.querySelector('.stage-row');
 if (!row) problems.push('no stage row rendered');
 if (!row.classList.contains('current')) problems.push('current stage is not highlighted');
-const cells = ['.stage-rail', '.stage-cell', '.stage-state', '.stage-plan', '.stage-done-cell', '.stage-who', '.stage-progress', '.stage-act'];
+const cells = ['.stage-rail', '.stage-cell', '.stage-state', '.stage-plan', '.stage-done-cell', '.stage-who', '.stage-act'];
 cells.forEach((c) => { if (!row.querySelector(c)) problems.push('pending row is missing its ' + c + ' cell'); });
 
 const chip = row.querySelector('.stage-plan .date-chip .date-txt');
@@ -215,13 +217,10 @@ else {
   if (doneBtn.dataset.act !== 'act-menu-open') problems.push('the action is not a menu');
   if (!doneBtn.querySelector('svg:last-child')) problems.push('the menu has no caret');
 }
-// Progress is a number with a bar, on every row.
-const pg = row.querySelector('.stage-progress');
-if (!pg) problems.push('progress cell missing');
-else {
-  if (!/%/.test(pg.querySelector('.pg-txt')?.textContent || '')) problems.push('progress has no percentage');
-  if (!pg.querySelector('.pg-bar .pg-fill')) problems.push('progress has no bar');
-}
+// No progress cell on any row - the state chip is the only place a step's
+// state is written, and the drawer header carries the order's own progress.
+if (row.querySelector('.stage-progress')) problems.push('the row still carries a progress bar');
+if (row.querySelector('.pg-txt, .pg-bar')) problems.push('a progress number/bar survived on the row');
 // The numbers sit on a rail, so the eight steps read as one journey.
 if (!row.querySelector('.stage-rail .stage-dot')) problems.push('the rail dot is missing');
 if (host.querySelectorAll('.stage-row').length !== 1) problems.push('expected exactly one stage row');
@@ -390,8 +389,8 @@ if (!/Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) probl
   // used to size itself to the name inside it: a short name made a short card
   // and the column came out ragged. One width, one height, whoever is on it.
   if (!/\.stage-who \.pick-btn \{[^}]*width: 100%/.test(styles)) problems.push('the assigned-to button does not fill its column');
-  if (!/\.stage-who \.pick-btn \{[^}]*min-height: 40px/.test(styles)) problems.push('the assigned-to button has no one height');
-  if (!/\.stage-who \.who-stack \{[^}]*min-height: 40px/.test(styles)) problems.push('the names on a done row are not the same box as the picker');
+  if (!/\.stage-who \.pick-btn \{[^}]*min-height: 36px/.test(styles)) problems.push('the assigned-to button has no one height');
+  if (!/\.stage-who \.who-stack \{[^}]*min-height: 36px/.test(styles)) problems.push('the names on a done row are not the same box as the picker');
   if (!/\.stage-who \.pick-btn > svg:last-child \{[^}]*margin-left: auto/.test(styles)) problems.push('the caret does not sit at the field edge');
   if (!/\.stage-who > \.pick,[\s\S]{0,120}width: 100%/.test(styles)) problems.push('the picker wrapper does not fill the cell');
   // One card, not two: the names inside the picker carry no box of their own,
@@ -407,17 +406,17 @@ if (!/Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) probl
   // column, and the two dates and the action are the same box as each other.
   const grid = styles.match(/\.stage-head, \.stage-row \{[^}]*grid-template-columns:\s*24px minmax\(0, 1fr\) ([^;]+);/);
   const tracks = grid ? grid[1].trim().split(/\s+/) : [];
-  // status · planned · assigned · done · progress · action
-  if (tracks.join(' ') !== '112px 136px 144px 136px 64px 136px') {
-    problems.push('the stage table columns are not the six fixed even ones (' + tracks.join(' ') + ')');
+  // status · planned · assigned · done · action
+  if (tracks.join(' ') !== '112px 112px 148px 112px 126px') {
+    problems.push('the stage table columns are not the five fixed even ones (' + tracks.join(' ') + ')');
   }
-  // Both dates and the action are one width - the three boxes the eye compares
-  // across the row; the name field is the same box, a shade wider for long names.
-  if (tracks.length === 6 && !(tracks[1] === tracks[3] && tracks[3] === tracks[5])) {
-    problems.push('the planned date, the done date and the action are three different widths');
-  }
-  if (tracks.length === 6 && Math.abs(parseInt(tracks[2], 10) - parseInt(tracks[1], 10)) > 8) {
-    problems.push('the name field is a different kind of box from the dates (' + tracks[2] + ')');
+  if (tracks.length === 5) {
+    // Both dates are one width, the action is a shade narrower - and no track
+    // is left over where the progress bar used to be.
+    if (tracks[1] !== tracks[3]) problems.push('the planned and done dates are different widths');
+    if (parseInt(tracks[4], 10) >= 136) problems.push('the action box did not get narrower than it was');
+    if (parseInt(tracks[4], 10) > 128) problems.push('the action box is wider than the date it sits beside');
+    if (parseInt(tracks[2], 10) <= parseInt(tracks[1], 10)) problems.push('the name field is not the widest control');
   }
   if (!/grid-template-columns: 24px[^;]*;\s*\n\s*column-gap: 8px;/.test(styles)) {
     problems.push('the table does not use one gap for every seam');
@@ -439,7 +438,7 @@ if (!/Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) probl
   if (!/\.stage-state \{ justify-items: center; text-align: center; \}/.test(styles)) problems.push('the state is not centred in its column');
   if (!/\.stage-who \{ justify-content: center; \}/.test(styles)) problems.push('the assigned-to field is not centred in its column');
   if (!/\.stage-act \{ display: flex; justify-content: center; \}/.test(styles)) problems.push('the action is not centred in its column');
-  if (!/\.stage-progress \{ justify-items: center; text-align: center; \}/.test(styles)) problems.push('the progress bar is not centred under its title');
+  if (/\.stage-progress|\bp\.pg-bar\b|\.pg-txt/.test(styles)) problems.push('the progress bar styles are still in the sheet');
   // The done date's dash is a middle, not a left margin.
   if (!/\.stage-done-cell \{ text-align: center; \}/.test(styles)) problems.push('the done date (and its dash) is not centred');
   // ...and the phone card, which has no titles, reads from the left again.

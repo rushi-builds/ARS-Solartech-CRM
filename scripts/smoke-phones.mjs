@@ -86,11 +86,13 @@ console.log('the phone layouts that already existed are still there');
   ok(/\.table-wrap \{/.test(css) && /\.table-wrap \{[^}]*overflow/.test(css),
     'and the tables that stay tables scroll inside their own box');
   ok(/\.stage-head \{ display: none; \}/.test(css), 'the stage header gives way to the card layout');
-  // The number rail runs down the left of the card, the step and its button on
-  // top, then its state, the dates, the names, and the progress beside the
-  // action.
-  ok(/"rail cell cell"\s+"rail state state"\s+"rail plan done"\s+"rail who who"\s+"rail prog act"/.test(css),
-    'a step stacks: rail, then title, state, dates, who, progress and the button');
+  // The number rail runs down the left of the card, the step on top, then its
+  // state, the dates, and the names with the one button beside them. There is
+  // no progress row: the table dropped that column, and the phone card never
+  // invents a field the table does not have.
+  ok(/"rail cell cell"\s+"rail state state"\s+"rail plan done"\s+"rail who act"/.test(css),
+    'a step stacks: rail, then title, state, dates, names and the button');
+  ok(!/stage-progress/.test(css), 'the phone card carries no progress row the table dropped');
   ok(/\.stage-wrap \.stage-list \{ min-width: 0; \}/.test(css), 'and nothing keeps a desktop width');
   ok(/\.gate \{[^}]*url\(gate-bg\.jpg\) center \/ cover/.test(block('(max-width: 640px)')),
     'the phone sign-in sits on the solar-farm photograph');

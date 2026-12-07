@@ -8,12 +8,12 @@
  .note { max-width:1160px; margin:0 auto 12px; font-size:12.5px; color:#6b6b6b; }
  .act-list[role="menu"]:not([hidden]) { position: static; margin-top:5px; }
 </style></head><body>
-<p class="note">Preview - asli markup aur asli styles.css se. Ab har box ek hi width (donon dates 136px, action 136px, naam 144px), titles apne box ke theek upar middle me, aur done-date ka dash bhi middle me.</p>
+<p class="note">Preview - asli markup aur asli styles.css se. Progress column hata diya (wo status chip hi dobara keh raha tha). Donon dates 112px, action 126px (12.5px label, light green), naam 148px - sab boxes 36px unche, ek hi 10px corner, titles apne box ke theek upar middle me.</p>
 <div class="frame">
   <div class="sec-head"><div><p class="h-eyebrow">Project Progress</p><h3>Stages</h3></div><span class="stage-badge late"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>3 day(s) overdue at Design & BOM</span></div>
   <div class="stage-wrap"><div class="stage-head">
     <span>#</span><span>Stage / Task</span><span>Status</span><span>Planned Date</span>
-    <span>Assigned To</span><span>Done Date</span><span>Progress</span><span>Action</span>
+    <span>Assigned To</span><span>Done Date</span><span>Action</span>
   </div><div class="stage-list"><div class="stage-row done  ">
     <div class="stage-rail" data-lbl="#"><span class="stage-dot ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg></span></div>
     <div class="stage-cell">
@@ -26,8 +26,6 @@
     <div class="stage-who" data-lbl="Assigned to"><span class="who-stack was" title="Suraj Chaudhari"><span class="who-line" title="Suraj Chaudhari"><span class="avatar xs">SC</span><span class="who-name">Suraj Chaudhari</span></span></span></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-chip ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span class="date-txt">03 Dec 26</span></span>
        <span class="done-by" title="Done by Suraj Chaudhari">by Suraj Chaudhari</span></div>
-    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">100%</span>
-    <span class="pg-bar"><i class="pg-fill full" style="width:100%"></i></span></div>
     <div class="stage-act"><div class="act-menu">
         <button type="button" class="act-btn " data-act="act-menu-open"
           aria-haspopup="menu" aria-expanded="false" title="Reopen / Need Changes">
@@ -80,8 +78,6 @@
     
   </div></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
-    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">55%</span>
-    <span class="pg-bar"><i class="pg-fill " style="width:55%"></i></span></div>
     <div class="stage-act"><div class="act-menu">
         <button type="button" class="act-btn ok" data-act="act-menu-open"
           aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes">
@@ -137,8 +133,6 @@
     
   </div></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
-    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">55%</span>
-    <span class="pg-bar"><i class="pg-fill " style="width:55%"></i></span></div>
     <div class="stage-act"><div class="act-menu">
         <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
           aria-haspopup="menu" aria-expanded="false" title="Approve / On Hold / Need Changes">
@@ -186,8 +180,6 @@
     
   </div></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
-    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
-    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
     <div class="stage-act"><div class="act-menu">
         <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
           aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes">
@@ -235,8 +227,6 @@
     
   </div></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
-    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
-    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
     <div class="stage-act"><div class="act-menu">
         <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
           aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes / Accept">
@@ -287,8 +277,6 @@
     
   </div></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
-    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
-    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
     <div class="stage-act"><div class="act-menu">
         <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
           aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes">
@@ -332,8 +320,6 @@
     
   </div></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
-    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
-    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
     <div class="stage-act"><div class="act-menu">
         <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
           aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes / Accept">
@@ -380,8 +366,6 @@
     
   </div></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
-    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
-    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
     <div class="stage-act"><div class="act-menu">
         <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
           aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes / Accept">
@@ -407,7 +391,7 @@
   <div class="sec-head"><div><p class="h-eyebrow">Dropdown</p><h3>Khula hua</h3></div></div>
   <div class="stage-wrap"><div class="stage-head">
     <span>#</span><span>Stage / Task</span><span>Status</span><span>Planned Date</span>
-    <span>Assigned To</span><span>Done Date</span><span>Progress</span><span>Action</span>
+    <span>Assigned To</span><span>Done Date</span><span>Action</span>
   </div><div class="stage-list"><div class="stage-row done  ">
     <div class="stage-rail" data-lbl="#"><span class="stage-dot ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg></span></div>
     <div class="stage-cell">
@@ -420,8 +404,6 @@
     <div class="stage-who" data-lbl="Assigned to"><span class="who-stack was" title="Suraj Chaudhari"><span class="who-line" title="Suraj Chaudhari"><span class="avatar xs">SC</span><span class="who-name">Suraj Chaudhari</span></span></span></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-chip ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span class="date-txt">03 Dec 26</span></span>
        <span class="done-by" title="Done by Suraj Chaudhari">by Suraj Chaudhari</span></div>
-    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">100%</span>
-    <span class="pg-bar"><i class="pg-fill full" style="width:100%"></i></span></div>
     <div class="stage-act"><div class="act-menu">
         <button type="button" class="act-btn " data-act="act-menu-open"
           aria-haspopup="menu" aria-expanded="false" title="Reopen / Need Changes">
@@ -474,8 +456,6 @@
     
   </div></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
-    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">55%</span>
-    <span class="pg-bar"><i class="pg-fill " style="width:55%"></i></span></div>
     <div class="stage-act"><div class="act-menu">
         <button type="button" class="act-btn ok" data-act="act-menu-open"
           aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes">
@@ -531,8 +511,6 @@
     
   </div></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
-    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">55%</span>
-    <span class="pg-bar"><i class="pg-fill " style="width:55%"></i></span></div>
     <div class="stage-act"><div class="act-menu">
         <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
           aria-haspopup="menu" aria-expanded="false" title="Approve / On Hold / Need Changes">
@@ -580,8 +558,6 @@
     
   </div></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
-    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
-    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
     <div class="stage-act"><div class="act-menu">
         <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
           aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes">
@@ -629,8 +605,6 @@
     
   </div></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
-    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
-    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
     <div class="stage-act"><div class="act-menu">
         <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
           aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes / Accept">
@@ -681,8 +655,6 @@
     
   </div></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
-    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
-    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
     <div class="stage-act"><div class="act-menu">
         <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
           aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes">
@@ -726,8 +698,6 @@
     
   </div></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
-    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
-    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
     <div class="stage-act"><div class="act-menu">
         <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
           aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes / Accept">
@@ -774,8 +744,6 @@
     
   </div></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-none">-</span></div>
-    <div class="stage-progress" data-lbl="Progress"><span class="pg-txt">0%</span>
-    <span class="pg-bar"><i class="pg-fill " style="width:0%"></i></span></div>
     <div class="stage-act"><div class="act-menu">
         <button type="button" class="act-btn ok blocked" data-act="act-menu-open"
           aria-haspopup="menu" aria-expanded="false" title="Mark Done / On Hold / Need Changes / Accept">

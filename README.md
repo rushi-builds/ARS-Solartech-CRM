@@ -78,15 +78,23 @@ on - stays a card. A button that goes nowhere is worse than a plain one.
 
 ### One width, one middle
 
-The stage table is a table, not a form. Six fixed columns sit beside the step's
-name: status 112px, planned date 136px, assigned-to 144px, done date 136px,
-progress 64px, action 136px - one width for the two dates and the action, the
-same box a shade wider for the names, and one gap (8px) at every seam. Each
-control fills its column, and each title sits in the middle of the column
-directly above it, so the eye runs straight down the table. The done date's dash
-is centred with it instead of hanging off the left edge. Below 640px the row is
-a phone card again: the titles are gone, so every field goes back to reading
-from the left, and the table never holds a desktop minimum width.
+The stage table is a table, not a form. Five fixed columns sit beside the step's
+name: status 112px, planned date 112px, assigned-to 148px, done date 112px,
+action 126px - one width for the two dates, a hair wider for the action so its
+label reads, the same box a shade wider for the people, and one gap (8px) at
+every seam. The date, the name field and the action are one control in three
+places: 36px tall, a 10px corner, a hairline edge - the dates and the action
+quiet, the action in a light green. Each control fills its column, and each
+title sits in the middle of the column directly above it, so the eye runs
+straight down the table. The done date's dash is centred with it instead of
+hanging off the left edge.
+
+There is no progress column. A step's percentage was derived from its state chip
+(0, 10, 25, 55, 100), so it said the same thing twice and cost the row a whole
+column; the chip is the truth, and the order's own progress is in the drawer
+header. Below 640px the row is a phone card again: the titles are gone, so every
+field goes back to reading from the left, and the table never holds a desktop
+minimum width.
 
 ## Staying current
 
