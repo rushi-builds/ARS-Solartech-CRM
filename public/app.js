@@ -6277,9 +6277,12 @@ function viewDesign() {
   // A figure that names a list opens that list. Each card is the same tab with a
   // number on it, so the number is a way in rather than a thing to read and then
   // go hunting for. A card whose list this account cannot see stays a card.
+  //
+  // The card never marks itself as the one you are on: the tab above the list
+  // says that, and a card lighting up for a tab somebody pressed gives the desk
+  // two answers to "where am I", one of them round the wrong way.
   const card = (tabId, html) => (tabs.some((t) => t.id === tabId)
     ? `<button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="${tabId}"
-        aria-current="${tabId === tab ? 'true' : 'false'}"
         title="Show ${esc(tabs.find((t) => t.id === tabId).label)}">${html}</button>`
     : `<div class="dsg-kpi flat">${html}</div>`);
 

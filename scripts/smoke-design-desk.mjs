@@ -176,6 +176,10 @@ if (!pool.querySelector('[data-act="dsg-tab"][data-tab="pool"][aria-selected="tr
 const cardTabs = Array.from(pool.querySelectorAll('.dsg-kpi')).map((b) => b.getAttribute('data-tab'));
 if (cardTabs.join(',') !== 'mine,pool,mine,changes') problems.push('the cards do not open their own list: ' + cardTabs.join(','));
 if (!pool.querySelectorAll('.dsg-kpi[data-act="dsg-tab"]').length) problems.push('the cards are not clickable');
+// One way only. Pressing a tab is how the list is chosen, and the tab says so;
+// a card that lights up to agree points at a second "you are here".
+if (pool.querySelector('.dsg-kpi[aria-current]')) problems.push('a desk card marks itself as the list you are on');
+if (styles.includes('.dsg-kpi[aria-current')) problems.push('a desk card lights up when a tab is pressed');
 
 /* ── the TL's side ───────────────────────────────────────────── */
 const tl = parse(result.tl);
