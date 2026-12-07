@@ -113,15 +113,21 @@ sign-in, and checks that a change reaches a tab that is not looking at it.
 **Design** in the sidebar is the design floor's own screen, not a document: it sits
 between Orders and the Dispatch log because it is worked the same way every day.
 
+The tabs are in the order the work arrives, and the four cards above them open
+the same lists - the figure and the tab are one thing, not two.
+
+* **Open orders** - the pool: orders whose drawing nobody has taken, with
+  **Accept** for a designer and the picker for a TL, who assigns instead of
+  taking. Accept writes the person's name onto the Design row of the stage table;
+  there is no second record to keep in step, and the order drawer behind it is
+  the same one Orders opens.
 * **My work** - every drawing with the person's name on it, with the kWp, the
   weight, the planned date the planner set, and how many days are left (or how
   many it is late by).
-* **Open orders** - orders whose drawing nobody has taken, with **Accept**. Accept
-  writes the person's name onto the Design row of the stage table; there is no
-  second record to keep in step, and the order drawer behind it is the same one
-  Orders opens.
-* **Approvals** - drawings that are done and waiting on the Design TL, oldest and
-  tightest first. What was raised, by whom, and the history are in the order.
+* **Approvals** - drawings that are done and waiting on the Design TL, tightest
+  first, each row carrying the decision itself: **Approve**, or **Changes** with
+  the points that are wrong. The name of the designer who drew it sits in the
+  line above.
 * **All design** - every open drawing with the load on each designer beside it,
   and the picker on every row, for the TL who hands work out.
 
@@ -136,6 +142,25 @@ deliberately separate: approving a drawing does not have to be the person who
 moves it between designers. A designer without `das` can accept work and add a
 colleague to a drawing they are already on, but cannot put somebody else's name on
 one.
+
+### "Design already done?"
+
+Both ways in - the **New order** dialog and **Import orders** - ask the same
+question, because a drawing made before the order is a real order and a drawing
+that still has to be made is work nobody has taken yet.
+
+* **Yes** - name the designer who made it (chips in the form; a `designer` column
+  in a sheet). Design opens finished, dated the ERP confirmation date, with that
+  name on the step, and the TL is mailed that the drawing is waiting for approval.
+  Yes without a name is refused (`designers_required`): a drawing nobody made
+  cannot be approved, and marking it done would put a ghost on the pipeline.
+* **No** - Design opens as work. It appears in **Open orders** on the Design desk
+  and the design floor gets one mail per order - for an import batch, one mail for
+  the batch, not one per row.
+
+The same answer can be given later: editing an order into "design done" records
+it on the pipeline, once, and leaves an order whose Design is already finished
+alone.
 
 ### Handing out the keys asks for a password
 

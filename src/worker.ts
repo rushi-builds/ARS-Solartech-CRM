@@ -1707,6 +1707,49 @@ async function openSalesHandover(db: D1Database, id: string, u: User) {
 }
 
 /**
+ * A drawing that already belongs to somebody: the designers Sales named at
+ * intake. They get the one mail - a pool mail would offer the whole floor work
+ * that is not theirs to take.
+ */
+async function tellDesignTeam(c: any, id: string, customer: string | null | undefined, team: StageAssignee[], by: User) {
+  if (!team.length) return;
+  const settings = await getSettings(c.env.DB);
+  for (const p of team) {
+    if (p.sub === by.sub) continue;
+    const person = await getUser(c.env.DB, p.sub);
+    if (!person || !person.active || mailSilent(settings, person)) continue;
+    await notifyUser(c, person, 'New drawing on your desk',
+      `${id} - ${customer || 'customer'} · design is on you. Open the Design desk for the planned date.`, id).catch(() => {});
+  }
+}
+
+/**
+ * A drawing nobody has taken yet, and therefore everybody's.
+ *
+ * Design works as a pool: the person who accepts the order owns the drawing.
+ * A pool only works if the pool is told, so the floor gets one mail per order -
+ * or one mail for a whole import batch, because two hundred mails is not a
+ * notification, it is a reason to switch mail off.
+ */
+async function tellDesignFloor(c: any, items: { id: string; customer?: string | null }[], by: User) {
+  if (!items.length) return;
+  const settings = await getSettings(c.env.DB);
+  const people = await listUsers(c.env.DB);
+  const custom = (settings.accessCustom || []).map((d) => d.key);
+  const many = items.length > 1;
+  const what = many
+    ? `${items.length} drawings are waiting in Design: ${items.slice(0, 4).map((o) => `${o.id} (${o.customer || 'customer'})`).join(', ')}${items.length > 4 ? ` and ${items.length - 4} more` : ''}`
+    : `${items[0].id} - ${items[0].customer || 'customer'} · design has not started. Open the Design desk and accept it.`;
+  for (const p of people) {
+    if (!p.active || p.sub === by.sub || mailSilent(settings, p)) continue;
+    const caps = capabilities(p, settings.access, settings.accessPeople, custom,
+      settings.accessDept, settings.accessGrants);
+    if (!caps.des) continue;
+    await notifyUser(c, p, many ? 'New drawings to take' : 'New drawing to take', what, items[0].id).catch(() => {});
+  }
+}
+
+/**
  * "Design already done" - Sales telling us the drawing exists.
  *
  * Then the Design step is not work waiting to be accepted: it was done before
@@ -1733,20 +1776,30 @@ async function openDesignAlreadyDone(c: any, id: string, by: User, conf: string 
     `Design was already done - ${team.map((p) => p.name).filter(Boolean).join(', ') || 'designers not named'} · approval asked`);
 }
 
-/** The designers picked at intake, on the Design step before anyone is asked. */
-async function seedStageTeam(db: D1Database, id: string, stage: StageKey, subs: any, by: User) {
+/**
+ * The names in a form, as accounts that can actually be put on a step.
+ *
+ * A stale account is dropped rather than fatal: the order still has to exist
+ * even if one of the people has since been switched off. The caller gets the
+ * list back because "Design is already done" is only a fact when somebody's
+ * name is on it.
+ */
+async function resolveStageTeam(db: D1Database, subs: any): Promise<StageAssignee[]> {
   const wanted = (Array.isArray(subs) ? subs : [])
     .map((s: any) => String(s || '').trim())
     .filter(Boolean)
     .slice(0, 8);
-  if (!wanted.length) return;
   const people: StageAssignee[] = [];
   for (const sub of wanted) {
     const p = await getUser(db, sub);
-    // A stale account in a saved form is dropped, not fatal: the order still
-    // has to exist even if one of the names has since been deactivated.
     if (p && p.active) people.push({ sub: p.sub, name: p.name || p.email || null });
   }
+  return people;
+}
+
+/** The designers picked at intake, on the Design step before anyone is asked. */
+async function seedStageTeam(db: D1Database, id: string, stage: StageKey, subs: any, by: User) {
+  const people = await resolveStageTeam(db, subs);
   if (people.length) await assignStage(db, id, stage, people, by.sub);
 }
 
@@ -1759,15 +1812,36 @@ app.post('/api/orders', async (c) => {
   const exists = await c.env.DB.prepare('SELECT 1 AS x FROM orders WHERE id = ?').bind(id).first();
   if (exists) return c.json({ error: 'duplicate_id', message: `Order ${id} already exists` }, 409);
 
+  // "Design is done" is a fact only when a designer's name is on it. Resolved
+  // before anything is written, so the refusal costs nothing: an order that says
+  // the drawing exists but cannot say who made it is the ghost this answers.
+  //
+  // Names given with a drawing still to be made are kept too: the order is then
+  // that designer's work, not the pool's, and it appears on their desk already.
+  const designDone = String(body.design_ready || '') === 'yes';
+  const designTeam = await resolveStageTeam(c.env.DB, body.designers);
+  if (designDone && !designTeam.length) {
+    return c.json({
+      error: 'designers_required',
+      message: 'Design is marked done - name the designer who made the drawing.',
+    }, 400);
+  }
+
   await saveOrder(c.env.DB, id, { ...body, status: str(body.status) || 'open' }, c.get('user').sub, true);
   const u: User = c.get('user');
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'create',
     `${u.name || u.email || 'user'} created order ${id} for ${str(body.customer) || 'customer'}`);
   await openSalesHandover(c.env.DB, id, u);
-  await seedStageTeam(c.env.DB, id, 'des', body.designers, u);
-  // The two answers Sales gives at intake decide where the order starts.
-  if (String(body.design_ready || '') === 'yes') {
+  if (designTeam.length) await assignStage(c.env.DB, id, 'des', designTeam, u.sub);
+  // The answer Sales gives at intake decides where the order starts: finished
+  // and waiting on the TL, open for the designers it names, or open for the
+  // whole floor. The mail goes where the work went, and nowhere else.
+  if (designDone) {
     await openDesignAlreadyDone(c, id, u, str(body.conf_date, 20) || null);
+  } else if (designTeam.length) {
+    await tellDesignTeam(c, id, str(body.customer), designTeam, u).catch(() => {});
+  } else {
+    await tellDesignFloor(c, [{ id, customer: str(body.customer) }], u).catch(() => {});
   }
   return c.json({ ok: true, id, ...await receipt(c) });
 });
@@ -1779,8 +1853,27 @@ app.patch('/api/orders/:id', async (c) => {
   const exists = await c.env.DB.prepare('SELECT 1 AS x FROM orders WHERE id = ?').bind(id).first();
   if (!exists) return c.json({ error: 'not_found' }, 404);
   const body = await jsonBody(c);
+  const designDone = String(body.design_ready || '') === 'yes';
+  const wanted = designDone && Array.isArray(body.designers)
+    ? await resolveStageTeam(c.env.DB, body.designers) : [];
+  if (designDone && Array.isArray(body.designers) && !wanted.length) {
+    return c.json({
+      error: 'designers_required',
+      message: 'Design is marked done - name the designer who made the drawing.',
+    }, 400);
+  }
   await saveOrder(c.env.DB, id, body, c.get('user').sub, false);
   const u: User = c.get('user');
+  // The intake answer is not a note: a drawing that was made before the order
+  // and is only now being recorded takes its place on the pipeline here, and
+  // only once - an order whose Design is already finished keeps its date.
+  if (wanted.length) await assignStage(c.env.DB, id, 'des', wanted, u.sub);
+  if (designDone) {
+    const done = await c.env.DB
+      .prepare("SELECT actual_date FROM order_stages WHERE order_id = ? AND stage = 'des'")
+      .bind(id).first<{ actual_date: string | null }>();
+    if (!done?.actual_date) await openDesignAlreadyDone(c, id, u, str(body.conf_date, 20) || null);
+  }
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'update', `${u.name || 'user'} updated order ${id}`);
   return c.json({ ok: true, ...await receipt(c) });
 });
@@ -4119,6 +4212,9 @@ app.post('/api/import', async (c) => {
   let created = 0;
   const skipped: string[] = [];
   const problems: { row: number; text: string; reason: string }[] = [];
+  // Orders that arrived with no drawing: one mail to the design floor at the end
+  // of the batch, not one per row.
+  const waiting: { id: string; customer: string }[] = [];
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i] || {};
     const customer = str(r.customer, 200);
@@ -4179,18 +4275,29 @@ app.post('/api/import', async (c) => {
       // for the office to assign rather than guessed.
       const namedDesigners = String(r.designers || '')
         .split(/[,;/|]+/).map((x) => x.trim()).filter(Boolean).slice(0, 8);
-      if (namedDesigners.length) {
-        const team: StageAssignee[] = [];
-        for (const ref of namedDesigners) {
-          const target = await resolveUserRef(c.env.DB, ref);
-          if (target && target.active) team.push({ sub: target.sub, name: target.name || target.email || null });
-        }
-        if (team.length) await assignStage(c.env.DB, id, 'des', team, u.sub);
+      const team: StageAssignee[] = [];
+      for (const ref of namedDesigners) {
+        const target = await resolveUserRef(c.env.DB, ref);
+        if (target && target.active) team.push({ sub: target.sub, name: target.name || target.email || null });
       }
+      if (team.length) await assignStage(c.env.DB, id, 'des', team, u.sub);
       // The sheet's own answer decides it here too: a batch whose drawings are
-      // already made does not open on Design.
+      // already made does not open on Design. "Already made" with no designer
+      // named is not that answer - it is an order whose drawing nobody can
+      // vouch for, so it opens in the pool and the row says why.
       if (String(r.design_ready || '') === 'yes') {
-        await openDesignAlreadyDone(c, id, u, str(r.conf_date, 20) || null);
+        if (team.length) {
+          await openDesignAlreadyDone(c, id, u, str(r.conf_date, 20) || null);
+        } else {
+          waiting.push({ id, customer });
+          problems.push({
+            row: i + 1,
+            text: label,
+            reason: 'design marked done but no designer matched - left open in Design',
+          });
+        }
+      } else {
+        waiting.push({ id, customer });
       }
       created++;
     } catch (err) {
@@ -4201,6 +4308,9 @@ app.post('/api/import', async (c) => {
       problems.push({ row: i + 1, text: label, reason: `save failed: ${why}` });
     }
   }
+  // The whole batch, in one mail. A dry run tells nobody anything: it wrote
+  // nothing, so there is nothing to take.
+  if (!dryRun && waiting.length) await tellDesignFloor(c, waiting, u).catch(() => {});
   const summary = dryRun
     ? `${rows.length} rows checked, ${problems.length} problem(s)`
     : `${created} orders imported, ${skipped.length} skipped`;

@@ -64,15 +64,20 @@ const result = window.eval(`(() => {
   };
   const original = cap;
 
+  // The desk opens on the pool, so that is the first thing drawn for anybody.
   boot({ sub: 'om', role: 'editor', dept: 'Design' }, ['des']);
   const designer = viewDesign();
   S.designTab = 'pool';
   const designerPool = viewDesign();
+  S.designTab = 'mine';
+  const designerMine = viewDesign();
 
   boot({ sub: 'pratham', role: 'editor', dept: 'Design' }, ['apr', 'das']);
   const tl = viewDesign();
   S.designTab = 'all';
   const tlAll = viewDesign();
+  S.designTab = 'approve';
+  const tlQueue = viewDesign();
 
   // A Purchase editor holding Design reassign: the tick is not a passport.
   boot({ sub: 'vp', role: 'editor', dept: 'Purchase' }, ['apr', 'das']);
@@ -92,7 +97,7 @@ const result = window.eval(`(() => {
     noTick: gate('editor', 'Design', { page_design: false, des: true }),
     owner: gate('owner', 'Management', { page_design: true }),
   };
-  return { designer, designerPool, tl, tlAll, foreign, gates };
+  return { designer, designerPool, designerMine, tl, tlAll, tlQueue, foreign, gates };
 })()`);
 
 const problems = [];
@@ -103,7 +108,7 @@ const parse = (html) => {
 };
 
 /* ── the designer's side ─────────────────────────────────────── */
-const me = parse(result.designer);
+const me = parse(result.designerMine);
 const text = me.textContent || '';
 if (!/My work/.test(text)) problems.push('the desk has no "My work" tab');
 // The pool order is his to take, and taking it is one button - not a menu.
@@ -133,6 +138,17 @@ if (!/06 Dec 26/.test(poolText)) problems.push('a pool drawing does not show its
 if (/assign-toggle/.test(result.designerPool)) {
   problems.push('a designer without Design reassign can put a name on somebody else');
 }
+// The ordering the floor asked for: the pool, then your own work, then the
+// queue. It is the order of the cards above the list as well.
+const designerTabs = Array.from(pool.querySelectorAll('.set-tabs .set-tab')).map((b) => b.getAttribute('data-tab'));
+if (designerTabs.join(',') !== 'pool,mine') problems.push('the designer tabs are out of order: ' + designerTabs.join(','));
+if (!pool.querySelector('[data-act="dsg-tab"][data-tab="pool"][aria-selected="true"]')) {
+  problems.push('the desk does not open on Open orders');
+}
+// A card that carries a number opens the list it counts.
+const cardTabs = Array.from(pool.querySelectorAll('.dsg-kpi')).map((b) => b.getAttribute('data-tab'));
+if (cardTabs.join(',') !== 'mine,pool,mine,mine') problems.push('the cards do not open their own list: ' + cardTabs.join(','));
+if (!pool.querySelectorAll('.dsg-kpi[data-act="dsg-tab"]').length) problems.push('the cards are not clickable');
 
 /* ── the TL's side ───────────────────────────────────────────── */
 const tl = parse(result.tl);
@@ -140,17 +156,34 @@ const tlText = tl.textContent || '';
 if (!/Approvals/.test(tlText)) problems.push('the TL has no approval queue tab');
 if (!/Awaiting approval/.test(tlText)) problems.push('the TL is not shown what is waiting on them');
 if (!/All design/.test(tlText)) problems.push('the TL has no view of every drawing');
-const tabs = Array.from(tl.querySelectorAll('[data-act="dsg-tab"]')).map((b) => b.getAttribute('data-tab'));
-if (tabs.join(',') !== 'mine,pool,approve,all') problems.push('the TL tabs are wrong: ' + tabs.join(','));
-// The queue is the one he starts on - he came to approve, not to draw.
-if (!tl.querySelector('[data-act="dsg-tab"][data-tab="approve"][aria-selected="true"]')) {
-  problems.push('the TL does not land on the approval queue');
+const tabs = Array.from(tl.querySelectorAll('.set-tab[data-act="dsg-tab"]')).map((b) => b.getAttribute('data-tab'));
+if (tabs.join(',') !== 'pool,mine,approve,all') problems.push('the TL tabs are wrong: ' + tabs.join(','));
+// Open orders first, and the desk opens there - the pool is what a TL looks at
+// before he starts handing work out.
+if (!tl.querySelector('[data-act="dsg-tab"][data-tab="pool"][aria-selected="true"]')) {
+  problems.push('the TL does not land on Open orders');
 }
+// The TL may put a name on a pool drawing instead of taking it himself.
+if (!/assign-toggle/.test(result.tl)) problems.push('the TL cannot assign from Open orders');
+if (!/Assign to/.test(result.tl)) problems.push('the pool picker does not say Assign to');
+if (/stage-claim/.test(result.tl)) problems.push('the TL is offered Accept on a drawing he should be handing out');
 const tlAll = parse(result.tlAll);
 if (!/With the designers/.test(tlAll.textContent || '')) problems.push('the all-design view does not show the load');
 if (!/Pratham Tauta/.test(tlAll.textContent || '')) problems.push('the load list does not name the designers');
 // On every drawing, the names are his to move.
 if (!/assign-toggle/.test(result.tlAll)) problems.push('the TL cannot move a drawing between designers');
+// The queue is a decision: approve it, or send it back with the points.
+const queue = parse(result.tlQueue).querySelector('.dsg-list');
+if (!queue) problems.push('the approval queue is empty for the TL');
+else {
+  if (!queue.querySelector('[data-act="stage-set"][data-stage="apr"]')) problems.push('a drawing waiting on the TL has no Approve button');
+  if (!queue.querySelector('[data-act="stage-changes"][data-stage="apr"]')) problems.push('a drawing waiting on the TL cannot be sent back');
+  if (!/With the TL/.test(queue.textContent || '')) problems.push('the queue does not say the drawing is with the TL');
+  // The name of the person who drew it lives in the line above, because the
+  // right-hand side of a queue row is the decision.
+  if (!/Pratham/.test(queue.textContent || '')) problems.push('the queue does not say who drew it');
+  if (/data-act="pick-open"/.test(parse(result.tlQueue).innerHTML)) problems.push('a queue row still carries a picker next to its decision');
+}
 if (!/ARS-2627-009/.test(result.tlAll)) problems.push('a pool drawing is missing from the all-design view');
 
 /* ── a tick belongs to a floor ───────────────────────────────── */
@@ -159,12 +192,12 @@ if (/assign-toggle/.test(result.foreign)) {
 }
 
 /* ── the wiring a new page needs ─────────────────────────────── */
-if (!/design: \{ title: 'Design'/.test(source)) problems.push('the Design page is not in VIEWS');
+if (!/design: \{ title: 'Design desk'/.test(source)) problems.push('the Design page is not in VIEWS');
 if (!/design: viewDesign/.test(source)) problems.push('the Design page is not in the render table');
 if (!/\{ id: 'design' \}/.test(source)) problems.push('the Design page is not in the sidebar');
 const fallbacks = source.match(/'dashboard', 'orders', 'design', 'dispatch'/g) || [];
 if (fallbacks.length !== 2) problems.push('a hash fallback list does not know the Design page (' + fallbacks.length + ')');
-if (!/\['page_design', 'Design', 'Work pages'\]/.test(source)) {
+if (!/\['page_design', 'Design desk', 'Work pages'\]/.test(source)) {
   problems.push('the Design page has no tick on the Access screen');
 }
 if (!/design: 'page_design'/.test(source)) problems.push('the Design page is not tied to its tick');
@@ -176,6 +209,16 @@ if (result.gates.sales) problems.push('a Sales editor is handed a Design desk wh
 if (result.gates.noTick) problems.push('unticking the Design page does not close it for the floor');
 if (!result.gates.owner) problems.push('the owner cannot look at the Design desk');
 if (!styles.includes('.dsg-row') || !styles.includes('.dsg-who')) problems.push('the desk has no styles');
+if (!styles.includes('.dsg-kpi')) problems.push('the cards are not styled as a way in');
+
+/* ── the intake answer was already there, and it has to keep working ── */
+const worker = readFileSync('src/worker.ts', 'utf8');
+if (!/function designReadyField/.test(source)) problems.push('the new-order form no longer asks whether the design is done');
+if (!/data-pick="design_ready"/.test(source)) problems.push('the answer is not wired to the designer chips');
+if (!/designers_required/.test(worker)) problems.push('a drawing marked done with nobody named is not refused');
+if (!/tellDesignFloor/.test(worker)) problems.push('the design floor is never told about a drawing waiting in the pool');
+if (!/New drawing to take/.test(worker)) problems.push('the pool mail has no wording');
+if (!/tellDesignFloor\(c, waiting, u\)/.test(worker)) problems.push('an import batch does not tell the design floor once');
 if (!/\.dsg-who \{ width: 186px/.test(styles)) problems.push('the desk picker is not the stage table width');
 
 if (problems.length) {

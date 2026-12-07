@@ -991,7 +991,7 @@ const VIEWS = {
   customers: { title: 'Customers', sub: 'The customer master behind every order', icon: 'building' },
   analytics: { title: 'Analytics', sub: 'Throughput, department cycle times and delivery performance', icon: 'chart' },
   kit: { title: 'Dispatch kit', sub: 'The paperwork for one lorry load', icon: 'truck' },
-  design: { title: 'Design', sub: 'Drawings on the desk, in the pool and waiting on the TL', icon: 'pen' },
+  design: { title: 'Design desk', sub: 'Drawings on the desk, in the pool and waiting on the TL', icon: 'pen' },
   reports: { title: 'Reports', sub: 'The documents that leave the building - print, or save as PDF', icon: 'file' },
   // The report itself is a document rather than a page: it carries which one,
   // and for an order file which order. Like the kit it is not in the nav.
@@ -4521,13 +4521,13 @@ function stageAssignRight(m, onIt) {
  * system list over a dark panel, so the closed control and the list are both
  * ours. The value is applied on choose, exactly like the old select did.
  */
-function stagePickHtml(o, m, team, asg) {
+function stagePickHtml(o, m, team, asg, emptyLabel) {
   // The whole team on the step. A stage is worked by two or three people here, so
   // every name is kept and the button says how many more there are.
   const all = (Array.isArray(asg.all) ? asg.all : asg.sub ? [{ sub: asg.sub, name: asg.name }] : [])
     .filter((p) => p && p.sub);
   const names = all.map((p) => p.name || p.sub).filter(Boolean);
-  const label = names[0] || 'Who works this?';
+  const label = names[0] || emptyLabel || 'Who works this?';
   const mine = all.some((p) => p.sub === S.d.me.sub);
   const full = FULL_ROLES.includes(S.d.me.role);
   // Whoever is already on the step may add a colleague to it; a manager may too;
@@ -4564,20 +4564,25 @@ function stagePickHtml(o, m, team, asg) {
 }
 
 /**
- * "Design pehle se bani hai?" - the one answer that decides whether the Design
- * step opens with a name on it or with work to do.
+ * "Design already done?" - the one answer that decides whether the Design step
+ * opens finished, with the designer's name on it, or opens as work nobody has
+ * taken yet.
+ *
+ * Two answers, no third: "not decided" read like a box that could be left alone,
+ * and a drawing that is neither ready nor waiting is the ghost the shop kept
+ * chasing. Yes needs a name beside it; No is honest and needs nothing.
  */
 function designReadyField(v) {
-  const opt = (value, text) => `<option value="${value}"${v === value ? ' selected' : ''}>${text}</option>`;
-  return `<label class="field"><span>Design already made?</span>
+  const yes = v === 'yes';
+  const opt = (value, text) => `<option value="${value}"${yes === (value === 'yes') ? ' selected' : ''}>${text}</option>`;
+  return `<label class="field"><span>Design already done?</span>
     <select name="design_ready" data-pick="design_ready">
-      ${opt('', 'Not decided yet')}
-      ${opt('yes', 'Yes - drawing is ready')}
       ${opt('no', 'No - a designer has to make it')}
+      ${opt('yes', 'Yes - the drawing is ready')}
     </select>
-    <small class="sub-line">${v === 'yes'
-      ? 'The order opens with Design done and goes straight to approval.'
-      : 'The order opens on Design, and every designer may accept it.'}</small></label>`;
+    <small class="sub-line">${yes
+      ? 'Design opens finished, dated the confirmation date, and the drawing goes straight to the TL for approval.'
+      : 'Design opens as work: it sits in Open orders on the Design desk until a designer accepts it.'}</small></label>`;
 }
 
 /** The Design team, ticked at intake: the step opens already knowing whose it is. */
@@ -4589,12 +4594,13 @@ function designersField(o) {
     .filter(Boolean);
   return `<div class="field wide" data-designers-field>
     <input type="hidden" name="designers_pick" value="${esc(JSON.stringify(chosen))}" />
+    <span>Who made it?</span>
     <div class="chip-picks">${team.map((p) => `
       <button type="button" class="chip-pick${chosen.includes(p.sub) ? ' on' : ''}" data-act="designer-toggle"
         data-sub="${esc(p.sub)}" aria-pressed="${chosen.includes(p.sub) ? 'true' : 'false'}">
         <span class="avatar xs">${esc(initials(p.name, p.email))}</span>${esc(p.name || p.email)}
       </button>`).join('')}</div>
-    <p class="field-hint">Who made the drawing. Their names go on Design as the people who did it, and the order asks for approval the moment it is saved.</p></div>`;
+    <p class="field-hint">Who made the drawing. Their names go on the Design row as the people who did it, and the order asks the TL for approval the moment it is saved.</p></div>`;
 }
 
 /** The ticked designers, as the ids the order is saved with. */
@@ -5913,19 +5919,21 @@ function viewDesign() {
   const changes = orders.filter((o) => (((o.apr || {}).des) || {}).state === 'changes');
   const drawing = open.filter((o) => designPeople(o).length);
 
-  // The tab the person is on. A designer starts on their own work; an approver
-  // who does not draw starts on the queue in front of them.
+  // The tabs, in the order the work arrives: the pool first (work nobody has
+  // taken), then what is already yours, then the queue, then everything. The
+  // order is the workflow, so it is also the order of the cards above.
   const tabs = [
-    { id: 'mine', label: 'My work', count: mine.length, show: true },
     { id: 'pool', label: 'Open orders', count: pool.length, show: true },
+    { id: 'mine', label: 'My work', count: mine.length, show: true },
     { id: 'approve', label: 'Approvals', count: withTl.length, show: mayApprove },
     { id: 'all', label: 'All design', count: open.length, show: mayAssign || mayApprove },
   ].filter((t) => t.show);
-  // A designer with an empty desk starts where the work is; the moment something
-  // is on it, that is the first thing they should see.
-  const wanted = S.designTab
-    || (cap('des') ? (mine.length ? 'mine' : 'pool') : (mayApprove ? 'approve' : 'pool'));
+  // It opens on the pool, every time: the first question of a design floor is
+  // "what is not taken yet". My work is one click away and still carries its
+  // count, so nothing is hidden by the choice.
+  const wanted = S.designTab || 'pool';
   const tab = tabs.some((t) => t.id === wanted) ? wanted : tabs[0].id;
+  const isApproval = tab === 'approve';
 
   const list = tab === 'mine' ? mine : tab === 'pool' ? pool : tab === 'approve' ? withTl : open;
   const urgency = (o) => {
@@ -5961,6 +5969,11 @@ function viewDesign() {
     const onIt = people.some((p) => p.sub === me);
     const assignRight = stageAssignRight(m, onIt);
     const canTake = !o.a.des && !people.length && (cap('des') || full);
+    // Who made it, named on the queue rows: those rows carry the decision
+    // instead of the picker, so the name has to live in the line above.
+    const byLine = people.length
+      ? `<span class="dsg-by" title="Drawn by ${esc(people.map((p) => p.name || p.sub).join(', '))}">${icon('user')}${esc(people.map((p) => (p.name || p.sub || '').split(' ')[0]).filter(Boolean).join(', '))}</span>`
+      : '';
     return `<div class="dsg-row">
       <div class="dsg-main">
         <div class="dsg-line">
@@ -5973,30 +5986,48 @@ function viewDesign() {
           <span>${esc(n1(o.mt))} MT</span><span class="dot">·</span>
           <span class="dsg-date">${icon('calendar')}${esc(plan ? fmt(plan) : '-')}</span>
           ${due.text ? `<span class="dsg-when ${esc(due.tone)}">${esc(due.text)}</span>` : ''}
+          ${isApproval ? byLine : ''}
           ${(o.priority && o.priority !== 'Normal') ? `<span class="badge grey">${esc(o.priority)}</span>` : ''}
         </div>
       </div>
       <div class="dsg-side">
-        ${people.length || assignRight
-          ? `<div class="dsg-who stage-who">${assignRight
-              ? stagePickHtml(o, m, team, (o.asg || {}).des || {})
-              : `<span class="who-stack">${whoLines(people.map((p) => p.name || p.sub))}</span>`}</div>`
-          : '<span class="dsg-none">Nobody yet</span>'}
-        ${canTake ? `<button type="button" class="btn small primary" data-act="stage-claim" data-id="${esc(o.id)}" data-stage="des">${icon('user')} Accept</button>` : ''}
+        ${isApproval
+          // The TL's queue is a decision, not a list of names: approve it, or
+          // send it back with the points that are wrong. The picker stays on
+          // the other tabs, where the question is who does this.
+          ? `<div class="dsg-acts">
+              <button type="button" class="btn small primary" data-act="stage-set" data-id="${esc(o.id)}" data-stage="apr">${icon('check')} Approve</button>
+              <button type="button" class="btn small ghost" data-act="stage-changes" data-id="${esc(o.id)}" data-stage="apr" data-name="Design approval">${icon('reopen')} Changes</button>
+            </div>`
+          : `${people.length || assignRight
+              ? `<div class="dsg-who stage-who">${assignRight
+                  ? stagePickHtml(o, m, team, (o.asg || {}).des || {}, 'Assign to')
+                  : `<span class="who-stack">${whoLines(people.map((p) => p.name || p.sub))}</span>`}</div>`
+              : '<span class="dsg-none">Nobody yet</span>'}
+            ${canTake ? `<button type="button" class="btn small primary" data-act="stage-claim" data-id="${esc(o.id)}" data-stage="des">${icon('user')} Accept</button>` : ''}`}
       </div>
     </div>`;
   };
 
-  const tiles = cap('apr')
+  const waiting = cap('apr')
     ? kpiTile('Awaiting approval', withTl.length, 'drawn, waiting on the TL', withTl.length ? 'blue' : 'green')
     : kpiTile('In progress', drawing.length, 'being drawn right now', 'blue');
 
+  // A figure that names a list opens that list. Each card is the same tab with a
+  // number on it, so the number is a way in rather than a thing to read and then
+  // go hunting for. A card whose list this account cannot see stays a card.
+  const card = (tabId, html) => (tabs.some((t) => t.id === tabId)
+    ? `<button type="button" class="dsg-kpi" data-act="dsg-tab" data-tab="${tabId}"
+        aria-current="${tabId === tab ? 'true' : 'false'}"
+        title="Show ${esc(tabs.find((t) => t.id === tabId).label)}">${html}</button>`
+    : `<div class="dsg-kpi flat">${html}</div>`);
+
   return `
   <div class="grid cols-4">
-    ${kpiTile('My work', mine.length, mine.length === 1 ? 'drawing on your desk' : 'drawings on your desk', 'accent')}
-    ${kpiTile('Open orders', pool.length, 'waiting to be taken', pool.length ? 'amber' : 'green')}
-    ${tiles}
-    ${kpiTile('Changes needed', changes.length, 'sent back with points', changes.length ? 'red' : 'green')}
+    ${card('mine', kpiTile('My work', mine.length, mine.length === 1 ? 'drawing on your desk' : 'drawings on your desk', 'accent'))}
+    ${card('pool', kpiTile('Open orders', pool.length, 'waiting to be taken', pool.length ? 'amber' : 'green'))}
+    ${card(mayApprove ? 'approve' : 'mine', waiting)}
+    ${card(mayApprove ? 'approve' : 'mine', kpiTile('Changes needed', changes.length, 'sent back with points', changes.length ? 'red' : 'green'))}
   </div>
 
   <div class="card" style="margin-top:14px">
@@ -6927,7 +6958,7 @@ const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
 const ACCESS_PAGES = [
   ['page_dashboard', 'Dashboard', 'Work pages'],
   ['page_orders', 'Orders', 'Work pages'],
-  ['page_design', 'Design', 'Work pages'],
+  ['page_design', 'Design desk', 'Work pages'],
   ['page_dispatch', 'Dispatch log', 'Work pages'],
   ['page_reports', 'Reports', 'Work pages'],
   ['page_customers', 'Customers', 'Work pages'],
@@ -9658,6 +9689,8 @@ function orderModal(existing) {
     ${field('Structure type', 'structure_type', o.structure_type)}
     ${field('kWp', 'kwp', o.kwp, 'number', 'step="0.01" min="0"')}
     ${field('Quantity (MT) *', 'mt', o.mt, 'number', 'step="0.001" min="0"')}
+    ${designReadyField(o.design_ready)}
+    ${designersField(o)}
     ${field('Rate ₹ per MT', 'rate', o.rate, 'number', 'step="0.01" min="0" placeholder="ex-works"')}
     ${field('GST %', 'gst', o.gst, 'number', 'step="0.01" min="0" max="50" placeholder="0 - 50"')}
     ${selectField('Priority', 'priority', o.priority || 'Medium', [['High', 'High'], ['Medium', 'Medium'], ['Low', 'Low']])}
@@ -9665,8 +9698,6 @@ function orderModal(existing) {
     ${field('ERP confirmation date', 'conf_date', o.conf_date, 'date')}
     ${field('Customer due date', 'due_date', o.due_date, 'date')}
     ${salesOwnerField('pushOwnerList', o.sales_owner)}
-    ${designReadyField(o.design_ready)}
-    ${designersField(o)}
     ${field('Design days override', 'o_des', o.o_des, 'number', `step="1" min="0" placeholder="${s.dur.des}"`)}
     ${field('Procurement days override', 'o_pro', o.o_pro, 'number', `step="1" min="0" placeholder="${s.dur.pro}"`)}
     ${field('Production days override', 'o_prd', o.o_prd, 'number', 'step="1" min="0" placeholder="auto"')}
@@ -16398,7 +16429,7 @@ const ACTIONS = {
   // poll that repaints every twenty seconds cannot throw the person back to
   // the first tab while they are reading the third.
   'dsg-tab': (el) => {
-    S.designTab = el.dataset.tab || 'mine';
+    S.designTab = el.dataset.tab || 'pool';
     render();
   },
   'stage-blocked': (el) => {
