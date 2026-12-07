@@ -450,6 +450,30 @@ export type CompanySettings = {
   sendReplyTo?: string;
 };
 
+/**
+ * The steps that are somebody's day job, and how a name gets onto them.
+ *
+ * Approval and QC are deliberately not here: they are a pool, the work is
+ * finished when whoever is free has looked at it, and a name on them means
+ * "this one person must sign" - which is the opposite of what a queue is for.
+ */
+export const ASSIGN_STAGES = ['des', 'mat', 'ps', 'pf', 'dsp'] as const;
+export type AssignMode = 'off' | 'pool' | 'busy' | 'named';
+export type AssignRule = { mode: AssignMode; sub?: string | null };
+
+/**
+ * Off until the shop says otherwise.
+ *
+ * Auto-assignment changes who owns work without anybody clicking, so it must
+ * never arrive switched on: a plant that upgrades on a Monday morning should not
+ * find its drawings handed out by a rule nobody wrote. One select per stage in
+ * Settings, and the rule starts working from the next hand-over.
+ */
+export const DEFAULT_ASSIGN: Record<string, AssignRule> = ASSIGN_STAGES.reduce(
+  (out, key) => { out[key] = { mode: 'off' as AssignMode, sub: null }; return out; },
+  {} as Record<string, AssignRule>,
+);
+
 export type Settings = {
   dur: { des: number; apr: number; pro: number; qc: number; dsp: number };
   cap: number;          // MT per working day
@@ -478,6 +502,12 @@ export type Settings = {
    * reminder every four hours is useful.
    */
   stageSla: Record<StageKey, { days: number; mailEvery: number }>;
+  /**
+   * Who gets the work when a step becomes live. Off / pool / least busy / a named
+   * person, per step, because a plant hands out drawings and lorry loads on
+   * different rules.
+   */
+  assign?: Record<string, AssignRule>;
   notify: NotifySettings;
   company: CompanySettings;
 };
@@ -497,6 +527,7 @@ export const DEFAULT_SETTINGS: Settings = {
   accessGrants: {},
   profileDepts: {},
   accessCustom: [],
+  assign: { ...DEFAULT_ASSIGN },
   stageSla: {
     sal: { days: 1, mailEvery: 5 },
     des: { days: 1, mailEvery: 5 },

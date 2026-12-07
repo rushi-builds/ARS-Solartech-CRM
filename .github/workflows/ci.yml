@@ -186,6 +186,11 @@ jobs:
         run: npm run smoke:theme
       - name: Smoke-test premium stage rows
         run: npm run smoke:stage-rows
+      # A step can be handed to the least busy person, a named one, or left in
+      # the pool - and Off stays the default, because a rule nobody wrote must
+      # not start handing out work on the morning a workspace upgrades.
+      - name: Smoke-test who gets the work
+        run: npm run smoke:assign-rules
       # The drawer had a bare heading here, a table there and a three-column
       # strip at the bottom. It is one card shape now; this holds it to that.
       - name: Smoke-test the order drawer, section by section

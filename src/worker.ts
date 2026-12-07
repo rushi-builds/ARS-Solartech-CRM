@@ -60,6 +60,7 @@ import { buildDelta, revisionValue, newestSeq } from './delta';
 import {
   ACCESS_ACTIONS,
   PAGE_ACTIONS,
+  ASSIGN_STAGES,
   DEFAULT_ACCESS,
   DEFAULT_SETTINGS,
   DEPTS,
@@ -80,6 +81,7 @@ import {
   planOrder,
   foldDept,
   sameDept,
+  type AssignMode,
   type CompanySettings,
   type Settings,
   type StageKey,
@@ -1841,7 +1843,17 @@ app.post('/api/orders', async (c) => {
   } else if (designTeam.length) {
     await tellDesignTeam(c, id, str(body.customer), designTeam, u).catch(() => {});
   } else {
-    await tellDesignFloor(c, [{ id, customer: str(body.customer) }], u).catch(() => {});
+    // Nobody was named at intake, so the step belongs to the pool - unless the
+    // shop has a rule for it, in which case it belongs to one person from the
+    // second the order exists.
+    const desMeta = STAGE_META.find((m) => m.key === 'des') || { key: 'des', label: 'Design & BOM', dept: 'Design' };
+    const auto = await assignForStage(c.env.DB, id, desMeta, await getSettings(c.env.DB), await listUsers(c.env.DB), u)
+      .catch(() => null);
+    if (auto) {
+      await tellDesignTeam(c, id, str(body.customer), [{ sub: auto.sub, name: auto.name || auto.email || null }], u).catch(() => {});
+    } else {
+      await tellDesignFloor(c, [{ id, customer: str(body.customer) }], u).catch(() => {});
+    }
   }
   return c.json({ ok: true, id, ...await receipt(c) });
 });
@@ -2869,6 +2881,16 @@ function sanitizeSettings(raw: any): Settings {
       };
       return out;
     }, {} as Settings['stageSla']),
+    // Who gets the work, step by step. Only the five steps that are somebody's
+    // day job can carry a rule, and only the four words the screen offers - a
+    // typo must not become a rule that assigns to nobody or to everybody.
+    assign: ASSIGN_STAGES.reduce((out, key) => {
+      const row = raw?.assign?.[key];
+      const mode = (['off', 'pool', 'busy', 'named'] as AssignMode[])
+        .includes(row?.mode as AssignMode) ? row.mode as AssignMode : 'off';
+      out[key] = { mode, sub: mode === 'named' ? (str(row?.sub, 60) || null) : null };
+      return out;
+    }, {} as Settings['assign']),
     notify: {
       email: !!raw?.notify?.email,
       whatsapp: !!raw?.notify?.whatsapp,
@@ -7407,6 +7429,85 @@ const AWAITING_VERIFY = new Set(['uploaded', 'verified', 'details_pending', 'che
  * Deliberately quiet: one alert per person per order per step per day (the
  * alerts table's key), and nothing at all when every step is done.
  */
+/**
+ * The person on a floor with the least work in front of them.
+ *
+ * Least busy, not fairest: the shop's question is "who can take this today",
+ * and the answer is the one whose name is on the fewest unfinished steps. Ties
+ * go to whoever was given work longest ago, so the same two people do not swap
+ * every order; a name that has never had anything sorts first, which is what
+ * makes a new designer get work at all.
+ *
+ * Inactive accounts are never picked, and neither is an owner or an admin: they
+ * run the place, they are not the floor's queue.
+ */
+async function leastBusyOn(db: D1Database, people: User[], dept: string): Promise<User | null> {
+  const team = people.filter((p) => p.active && p.sub && !['owner', 'admin'].includes(String(p.role || '').toLowerCase())
+    && departmentsOf(p).some((d) => sameDept(d, dept)));
+  if (!team.length) return null;
+  const rows = await db.prepare(
+    `SELECT os.assigned_sub AS assigned_sub, os.assigned_name AS assigned_name,
+            os.assigned_list AS assigned_list, os.updated_at AS at
+       FROM order_stages os JOIN orders o ON o.id = os.order_id
+      WHERE o.status = 'open' AND os.actual_date IS NULL`,
+  ).all<any>();
+  const open = new Map<string, number>();
+  const last = new Map<string, string>();
+  for (const r of rows.results || []) {
+    for (const p of readAssignees(r)) {
+      open.set(p.sub, (open.get(p.sub) || 0) + 1);
+      const at = String(r.at || '');
+      if (at && at > (last.get(p.sub) || '')) last.set(p.sub, at);
+    }
+  }
+  return team.slice().sort((a, b) => {
+    const byLoad = (open.get(a.sub) || 0) - (open.get(b.sub) || 0);
+    if (byLoad) return byLoad;
+    const byAge = String(last.get(a.sub) || '').localeCompare(String(last.get(b.sub) || ''));
+    if (byAge) return byAge;
+    return String(a.name || a.email || '').localeCompare(String(b.name || b.email || ''));
+  })[0] || null;
+}
+
+/**
+ * Put a name on a step before anybody asks.
+ *
+ * Called when a step becomes live - the hand-over above it is finished - and when
+ * an order is taken. Three of the four rules do nothing here: Off keeps the old
+ * behaviour, Pool leaves it to whoever accepts, and a step somebody has already
+ * been put on is never overwritten. The remaining rule is the whole feature:
+ * either the person the shop named for that step, or the least busy one.
+ */
+async function assignForStage(
+  db: D1Database,
+  orderId: string,
+  stage: { key: string; label: string; dept: string },
+  settings: Settings,
+  people: User[],
+  by: User,
+): Promise<User | null> {
+  if (!(ASSIGN_STAGES as readonly string[]).includes(stage.key)) return null;
+  const rule = (settings.assign || {})[stage.key];
+  if (!rule || rule.mode === 'off' || rule.mode === 'pool') return null;
+  const row = await db
+    .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+    .bind(orderId, stage.key)
+    .first<any>();
+  // A human decision outranks a rule: somebody already accepted this step, and
+  // assigning over them would quietly take work off a person's desk.
+  if (readAssignees(row).length) return null;
+  let pick: User | null = null;
+  if (rule.mode === 'named' && rule.sub) {
+    pick = people.find((p) => p.sub === rule.sub && p.active) || null;
+  }
+  if (!pick) pick = await leastBusyOn(db, people, stage.dept);
+  if (!pick) return null;
+  await assignStage(db, orderId, stage.key, [{ sub: pick.sub, name: pick.name || pick.email || null }], by.sub);
+  await logEvent(db, { sub: by.sub, name: by.name }, 'order', orderId, 'stage_auto_assign',
+    `${stage.label} assigned to ${pick.name || pick.email} (${rule.mode === 'named' ? 'named person' : 'least busy'})`);
+  return pick;
+}
+
 async function handoffAlert(db: D1Database, orderId: string, by: User) {
   const order = await db.prepare('SELECT * FROM orders WHERE id = ?').bind(orderId).first<any>();
   if (!order) return;
@@ -7419,8 +7520,17 @@ async function handoffAlert(db: D1Database, orderId: string, by: User) {
   if (!enriched || enriched.live.rag === 'CLOSED') return;
   const next = STAGE_META.find((m) => m.no === enriched.live.stageNo && !(enriched.a || {})[m.key]);
   if (!next) return;
-  const here = (stageRows.results || []).find((r) => r.stage === next.key);
   const people = await listUsers(db);
+  // The step is live: the shop's rule gets its chance before anybody is told.
+  // If it puts a name on it, the alert below goes to that one person instead of
+  // the whole floor - which is the whole point of assigning it.
+  await assignForStage(db, orderId, next, settings, people, by).catch(() => null);
+  // Re-read the row rather than the copy taken above: the rule may have just
+  // written a name into it, and the mail below has to follow that name.
+  const here = await db
+    .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+    .bind(orderId, next.key)
+    .first<any>();
   const targets = here?.assigned_sub
     ? people.filter((p) => p.sub === here.assigned_sub)
     : people.filter((p) => p.active && departmentsOf(p).some((d) => sameDept(next.dept, d)));

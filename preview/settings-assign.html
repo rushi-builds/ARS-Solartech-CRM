@@ -1,0 +1,170 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Who gets the work - preview</title><link rel="stylesheet" href="styles.css" />
+<style>
+ body { margin:0; padding:22px; background:#eef2ef; font-family:var(--font,system-ui,sans-serif); }
+ .frame { max-width:880px; margin:0 auto 6px; background:var(--surface,#fff); border:1px solid #e4eae6; border-radius:16px; padding:14px 16px 16px; }
+ .cap { max-width:880px; margin:0 auto 8px; font-size:12.5px; line-height:1.5; color:#6b6b6b; }
+ .cap b { color:#2c3a33; }
+ .frame .card.set-card { margin:0; border:0; box-shadow:none; padding:0; background:transparent; }
+ .hint { max-width:880px; margin:6px auto 18px; font-size:11.5px; color:#8a938d; }
+</style></head><body>
+<p class="cap"><b>Off (default)</b> - koi rule nahi: step pool me rehta hai, jise lena hai wo Accept karta hai.</p>
+<div class="frame"><div class="card set-card" data-assign-card="">
+        <p class="set-eyebrow">Assignment</p>
+        <h3 class="set-h">Who gets the work</h3>
+        <p class="set-sub">A step that is nobody's sits until somebody takes it. Say who should get
+          it the moment it becomes live: the least busy person on that floor, one named person, or
+          leave it in the pool for whoever accepts. Approval and QC are always a pool - they are a
+          signature, not a queue of one.</p>
+        <div class="asg-rows">
+          <div class="asg-row">
+              <span class="asg-name">Design &amp; BOM<small>Design</small></span>
+              <label class="asg-field">
+                <select data-assign="des">
+                  <option value="off" selected="">Off - nobody is put on it</option><option value="pool">Pool - whoever accepts</option><option value="busy">Least busy on the floor</option><option value="named">A named person</option>
+                </select>
+              </label>
+              <label class="asg-field asg-who" hidden="">
+                <select data-assign-sub="des">
+                  <option value="">Pick a person</option>
+                  <option value="d1">Neha</option><option value="d2">Ravi</option><option value="d3">Ankit</option>
+                </select>
+              </label>
+            </div><div class="asg-row">
+              <span class="asg-name">Material procurement<small>Purchase</small></span>
+              <label class="asg-field">
+                <select data-assign="mat">
+                  <option value="off" selected="">Off - nobody is put on it</option><option value="pool">Pool - whoever accepts</option><option value="busy">Least busy on the floor</option><option value="named">A named person</option>
+                </select>
+              </label>
+              <label class="asg-field asg-who" hidden="">
+                <select data-assign-sub="mat">
+                  <option value="">Pick a person</option>
+                  <option value="b1">Sagar</option>
+                </select>
+              </label>
+            </div><div class="asg-row">
+              <span class="asg-name">Production start<small>Production</small></span>
+              <label class="asg-field">
+                <select data-assign="ps">
+                  <option value="off" selected="">Off - nobody is put on it</option><option value="pool">Pool - whoever accepts</option><option value="busy">Least busy on the floor</option><option value="named">A named person</option>
+                </select>
+              </label>
+              <label class="asg-field asg-who" hidden="">
+                <select data-assign-sub="ps">
+                  <option value="">Pick a person</option>
+                  <option value="c1">Vikas</option>
+                </select>
+              </label>
+            </div><div class="asg-row">
+              <span class="asg-name">Production finish<small>Production</small></span>
+              <label class="asg-field">
+                <select data-assign="pf">
+                  <option value="off" selected="">Off - nobody is put on it</option><option value="pool">Pool - whoever accepts</option><option value="busy">Least busy on the floor</option><option value="named">A named person</option>
+                </select>
+              </label>
+              <label class="asg-field asg-who" hidden="">
+                <select data-assign-sub="pf">
+                  <option value="">Pick a person</option>
+                  <option value="c1">Vikas</option>
+                </select>
+              </label>
+            </div><div class="asg-row">
+              <span class="asg-name">Packing &amp; dispatch<small>Dispatch</small></span>
+              <label class="asg-field">
+                <select data-assign="dsp">
+                  <option value="off" selected="">Off - nobody is put on it</option><option value="pool">Pool - whoever accepts</option><option value="busy">Least busy on the floor</option><option value="named">A named person</option>
+                </select>
+              </label>
+              <label class="asg-field asg-who" hidden="">
+                <select data-assign-sub="dsp">
+                  <option value="">Pick a person</option>
+                  <option value="e1">Imran</option>
+                </select>
+              </label>
+            </div>
+        </div>
+        <p class="set-note">A step somebody has already accepted is never reassigned. A named person
+          who is switched off falls back to the least busy on that floor.</p>
+      </div></div>
+<p class="cap"><b>My pick</b> - Design: sirf <b>Ravi</b>. Material aur Production: <b>sabse khaali desk</b>. Packing &amp; dispatch: <b>Imran</b>. Approval aur QC card par nahi - wo hamesha pool hain.</p>
+<div class="frame"><div class="card set-card" data-assign-card="">
+        <p class="set-eyebrow">Assignment</p>
+        <h3 class="set-h">Who gets the work</h3>
+        <p class="set-sub">A step that is nobody's sits until somebody takes it. Say who should get
+          it the moment it becomes live: the least busy person on that floor, one named person, or
+          leave it in the pool for whoever accepts. Approval and QC are always a pool - they are a
+          signature, not a queue of one.</p>
+        <div class="asg-rows">
+          <div class="asg-row">
+              <span class="asg-name">Design &amp; BOM<small>Design</small></span>
+              <label class="asg-field">
+                <select data-assign="des">
+                  <option value="off">Off - nobody is put on it</option><option value="pool">Pool - whoever accepts</option><option value="busy">Least busy on the floor</option><option value="named" selected="">A named person</option>
+                </select>
+              </label>
+              <label class="asg-field asg-who">
+                <select data-assign-sub="des">
+                  <option value="">Pick a person</option>
+                  <option value="d1">Neha</option><option value="d2" selected="">Ravi</option><option value="d3">Ankit</option>
+                </select>
+              </label>
+            </div><div class="asg-row">
+              <span class="asg-name">Material procurement<small>Purchase</small></span>
+              <label class="asg-field">
+                <select data-assign="mat">
+                  <option value="off">Off - nobody is put on it</option><option value="pool">Pool - whoever accepts</option><option value="busy" selected="">Least busy on the floor</option><option value="named">A named person</option>
+                </select>
+              </label>
+              <label class="asg-field asg-who" hidden="">
+                <select data-assign-sub="mat">
+                  <option value="">Pick a person</option>
+                  <option value="b1">Sagar</option>
+                </select>
+              </label>
+            </div><div class="asg-row">
+              <span class="asg-name">Production start<small>Production</small></span>
+              <label class="asg-field">
+                <select data-assign="ps">
+                  <option value="off">Off - nobody is put on it</option><option value="pool">Pool - whoever accepts</option><option value="busy" selected="">Least busy on the floor</option><option value="named">A named person</option>
+                </select>
+              </label>
+              <label class="asg-field asg-who" hidden="">
+                <select data-assign-sub="ps">
+                  <option value="">Pick a person</option>
+                  <option value="c1">Vikas</option>
+                </select>
+              </label>
+            </div><div class="asg-row">
+              <span class="asg-name">Production finish<small>Production</small></span>
+              <label class="asg-field">
+                <select data-assign="pf">
+                  <option value="off" selected="">Off - nobody is put on it</option><option value="pool">Pool - whoever accepts</option><option value="busy">Least busy on the floor</option><option value="named">A named person</option>
+                </select>
+              </label>
+              <label class="asg-field asg-who" hidden="">
+                <select data-assign-sub="pf">
+                  <option value="">Pick a person</option>
+                  <option value="c1">Vikas</option>
+                </select>
+              </label>
+            </div><div class="asg-row">
+              <span class="asg-name">Packing &amp; dispatch<small>Dispatch</small></span>
+              <label class="asg-field">
+                <select data-assign="dsp">
+                  <option value="off">Off - nobody is put on it</option><option value="pool">Pool - whoever accepts</option><option value="busy">Least busy on the floor</option><option value="named" selected="">A named person</option>
+                </select>
+              </label>
+              <label class="asg-field asg-who">
+                <select data-assign-sub="dsp">
+                  <option value="">Pick a person</option>
+                  <option value="e1" selected="">Imran</option>
+                </select>
+              </label>
+            </div>
+        </div>
+        <p class="set-note">A step somebody has already accepted is never reassigned. A named person
+          who is switched off falls back to the least busy on that floor.</p>
+      </div></div>
+<p class="hint">Settings &rarr; Planning. Har step ka apna rule; jo step kisi ne Accept kar liya usko rule chhedta nahi.</p>
+</body></html>
