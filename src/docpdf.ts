@@ -452,12 +452,10 @@ function drawInvoice(ctx: Ctx, m: InvoiceModel, logo?: PDFImage): void {
       { label: 'Amount', w: 96, align: 'right' },
     ]
     : [
-      { label: '#', w: 22 },
-      { label: 'Description of supply', w: 235 },
-      { label: 'HSN / SAC', w: 52 },
-      { label: 'Qty (MT)', w: 50, align: 'right' },
-      { label: 'Dispatched on', w: 80, align: 'right' },
-      { label: 'Vehicle', w: 84, align: 'right' },
+      { label: 'Sr. No.', w: 14 },
+      { label: 'Particulars', w: 250 },
+      { label: 'Qty.', w: 40, align: 'right' },
+      { label: 'Remark', w: 180 },
     ];
   // Column widths were chosen for a 523pt content box; spread any slack into
   // the description so the table always reaches the right margin.
@@ -477,10 +475,8 @@ function drawInvoice(ctx: Ctx, m: InvoiceModel, logo?: PDFImage): void {
     : [
       { text: '1' },
       { text: m.item.name, sub: m.item.note },
-      { text: m.item.hsn || '-' },
       { text: num(m.qty, 2) },
-      { text: m.date },
-      { text: vehicle ? vehicle[1] : '-' },
+      { text: (m as any).challanRemark || '-' },
     ], M, () => {});
   ctx.y -= 12;
 
@@ -513,14 +509,13 @@ function drawInvoice(ctx: Ctx, m: InvoiceModel, logo?: PDFImage): void {
     ctx.y -= 4;
     line('Invoice total', inr(m.total), true);
   } else {
-    // A challan has no value to total: say why, in the space where the totals
-    // would be, rather than leaving a hole the reader has to interpret.
-    fillBox(ctx, M, ctx.y - 34, A4.w - 2 * M, 34, SOFT, LINE);
-    textAt(ctx, 'DELIVERY CHALLAN - Item details & quantity dispatched',
-      M + 8, ctx.y - 14, { size: 8, color: GREY });
-    textAt(ctx, 'Add the rate on the order to raise a tax invoice against it later.',
-      M + 8, ctx.y - 25, { size: 8, color: GREY });
-    ctx.y -= 46;
+    // Delivery Challan layout: professional header block, total quantity, and terms
+    fillBox(ctx, M, ctx.y - 44, A4.w - 2 * M, 44, SOFT, LINE);
+    textAt(ctx, 'DELIVERY CHALLAN / PACKING LIST - Quantity & Item Dispatched',
+      M + 8, ctx.y - 14, { size: 8, bold: true, color: INK });
+    textAt(ctx, 'Total Quantity: ' + num(m.qty, 2) + ' MT   |   Vehicle: ' + (vehicle ? vehicle[1] : '-'),
+      M + 8, ctx.y - 28, { size: 8, color: GREY });
+    ctx.y -= 54;
   }
 
   if (m.priced && m.total !== null) {

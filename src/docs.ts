@@ -37,7 +37,7 @@ export const DOC_FIELDS: Record<string, string[]> = {
     'transport.vehicle', 'transport.transporter', 'transport.lr', 'transport.eway', 'transport.driver',
     'refs.ourRef', 'refs.buyerOrder',
     'bank.name', 'bank.account', 'bank.ifsc', 'bank.branch', 'bank.upi',
-    'terms', 'declaration', 'notes', 'signatory', 'challanRemark',
+    'terms', 'declaration', 'notes', 'signatory', 'challanRemark', 'challanRemark',
   ],
   order: [
     'buyer.name', 'buyer.address', 'buyer.gstin', 'buyer.phone', 'buyer.email',
@@ -102,6 +102,7 @@ export const DOC_FIELD_LABELS: Record<string, DocField[]> = {
     { key: 'declaration', label: 'Declaration', multiline: true },
     { key: 'notes', label: 'Notes', multiline: true },
     { key: 'signatory', label: 'Signatory line' },
+    { key: 'challanRemark', label: 'Challan remark' },
     { key: 'challanRemark', label: 'Challan remark' },
   ],
   order: [
@@ -563,6 +564,7 @@ export async function buildInvoice(db: D1Database, dispatchId: string): Promise<
     declaration: t('declaration') || String(company.declaration || ''),
     notes: t('notes'),
     signatory: t('signatory') || 'Authorised signatory',
+    challanRemark: t('challanRemark') || '-',
     challanRemark: t('challanRemark') || '-',
     stamp: stampText(),
   };
