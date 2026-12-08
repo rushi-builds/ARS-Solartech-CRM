@@ -116,6 +116,11 @@ export function validEmail(v: unknown): string | null {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s) && s.length <= 160 ? s : null;
 }
 
+/**
+ * Passwords that turn up at the top of every breach list. Blocking these is the
+ * single cheapest way to stop an account being guessed, and it costs the user
+ * nothing because they are already told to pick something else.
+ */
 const WEAK_PASSWORDS = new Set([
   'password', 'password1', 'password123', 'passw0rd', '12345678', '123456789',
   '1234567890', 'qwerty123', 'qwertyuiop', 'abc12345', 'iloveyou', 'admin123',
@@ -123,6 +128,19 @@ const WEAK_PASSWORDS = new Set([
   'india123', 'pune1234', 'sunshine1', 'football', 'baseball', 'superman',
 ]);
 
+/**
+ * The password every new account gets: first name, capital letter, @123.
+ *
+ * The shop's own rule, written down so nobody has to type a password into a
+ * mail again: `Amit@123` for Amit Pawar, `Ktm@123` for ktm. It is derived from
+ * the name the account already has, so it is the same word whichever screen or
+ * button sends the welcome - and it is set on the account at the same moment it
+ * is mailed, so the mail can never print a password that does not open the door.
+ *
+ * Deliberately not run through `passwordProblem`: the rule is the office's, and
+ * a three-letter name ("Ktm@123") is shorter than the eight a typed password
+ * would need to be.
+ */
 export function standardPassword(name?: string | null, email?: string | null): string {
   const source = String(name || '').trim() || String(email || '').split('@')[0] || '';
   const first = source.split(/[\s._-]+/).filter(Boolean)[0] || '';
@@ -144,11 +162,24 @@ export function passwordProblem(pw: unknown): string | null {
   return null;
 }
 
+/**
+ * The check for a password somebody *typed*, on the one route that does not
+ * need one.
+ *
+ * An account is created with the office rule when no password is given, so "no
+ * password" is not a short password - it is the normal case. `passwordProblem`
+ * reads `undefined` as `''` and calls it too short, which is how "Vishal@123",
+ * eight-plus characters visible in the field, came back as "Password must be at
+ * least 8 characters": the field held the rule's own word, the browser left it to
+ * the server exactly as designed, and the server measured the empty string that
+ * arrived instead of the rule it was about to apply.
+ */
 export function typedPasswordProblem(pw: unknown): string | null {
   const s = String(pw ?? '').trim();
   return s ? passwordProblem(s) : null;
 }
 
+/** 0-4, for the strength meter in the UI. Length matters more than symbols. */
 export function passwordScore(pw: unknown): number {
   const s = String(pw ?? '');
   if (!s) return 0;
@@ -162,6 +193,7 @@ export function passwordScore(pw: unknown): number {
   return Math.min(4, score);
 }
 
+/** A short, human label for a session row: browser + OS, best effort. */
 export function describeAgent(ua: string | null): string {
   const s = String(ua || '');
   if (!s) return 'Unknown device';
