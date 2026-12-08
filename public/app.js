@@ -1860,12 +1860,42 @@ function showTwoStepGate() {
   const form = $('#gate2faSetup');
   if (form) form.hidden = false;
   const key = $('#gate2faKey');
+  const copy = $('#gate2faCopy');
   if (key && (!key.dataset.secret || key.dataset.secret === '')) {
     key.textContent = 'Making a key…';
     api('/api/account/2fa/start', 'POST', {}).then((res) => {
-      key.dataset.secret = res.secret;
-      key.textContent = String(res.secret).replace(/(.{4})/g, '$1 ').trim();
+      const secret = String(res.secret || '');
+      key.dataset.secret = secret;
+      // One box per group of four, so a narrow card can break between groups but
+      // never inside one - which is how "J7BN VYSA" ended up alone on a line and
+      // read like the end of the key.
+      key.replaceChildren(...(secret.match(/.{1,4}/g) || [secret]).map((group) => {
+        const span = document.createElement('span');
+        span.className = 'grp';
+        span.textContent = group;
+        return span;
+      }));
+      if (copy) copy.hidden = false;
     }).catch((e) => { key.textContent = e.message || 'Could not make a key'; });
+  }
+  if (copy && !copy.dataset.wired) {
+    copy.dataset.wired = '1';
+    copy.addEventListener('click', async () => {
+      const secret = key ? key.dataset.secret || '' : '';
+      if (!secret) return;
+      try {
+        await navigator.clipboard.writeText(secret);
+        toast('Key copied', 'ok');
+      } catch {
+        // No clipboard permission (or an insecure context): select the text so
+        // the person can copy it themselves rather than being told "no".
+        const range = document.createRange();
+        if (key) { range.selectNodeContents(key); }
+        const sel = window.getSelection();
+        if (sel && key) { sel.removeAllRanges(); sel.addRange(range); }
+        toast('Press Ctrl+C to copy the key', 'warn');
+      }
+    });
   }
   const field = form && form.querySelector('input[name=code]');
   if (field) { field.focus(); }
