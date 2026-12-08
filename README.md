@@ -136,6 +136,23 @@ countdown left, and the forecast dispatch slips by exactly the days the step is
 late. A buffer of three days is the tight line; below it the order is AMBER, and
 past its due date RED.
 
+### Every act answers the press
+
+"Mark done is fast" is not the same as "everything is fast". `smoke:every-act`
+reads the whole actions table - every one of the ~170 acts - and asks one question
+of each: is there a paint before the first `await`? A write that waits for the
+Worker before it shows anything is the dead second the shop complained about, and
+it does not matter whether the row is a stage, a note, a holiday, a switch on the
+Users screen or an access tick.
+
+Two things may answer by hand instead of through `optimistic()`: code that writes
+its own list and repaints (a note thread, a file card), and a **job** rather than a
+click - a test mail, a backfill, a whole-run digest. A job must carry
+`Working at once:` and answer the press before it waits, so the screen is never
+the slow part. Then the smoke *proves* it at run time: with every request hanging
+for ever, eleven of those actions still move their row, their thread, their
+switch, their calendar, their bell and their list on the same frame.
+
 ### The screen moves first
 
 Every act on a step - mark done, reopen, ask for changes, hold, resume, accept,

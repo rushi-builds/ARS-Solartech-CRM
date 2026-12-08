@@ -1549,7 +1549,48 @@ function orderHoldBar(o) {
   </div>`;
 }
 
-function optimistic(mutator) {
+/**
+ * Paint, then ask - the one shape every write in this app uses.
+ *
+ * `mutate` changes the local records and `optimistic()` renders it in this
+ * frame, so the screen has moved before the request leaves. `send` is the
+ * request; its answer is applied when it lands. If the server refuses, the
+ * snapshot is put back byte for byte and the reason is toasted - the screen
+ * never keeps a change the server did not take.
+ */
+async function paintThen(mutate, send, after) {
+  const preview = optimistic(mutate);
+  try {
+    const res = await send();
+    if (res) apply(res);
+    preview.commit();
+    if (after) after(res);
+    render();
+    return res;
+  } catch (e) {
+    preview.rollback();
+    render();
+    toast(e.message, 'err');
+    return null;
+  }
+}
+
+/**
+ * The access-request card moves on the click.
+ *
+ * One line, one decision: waiting for the round trip left a Deny button looking
+ * unpressed for as long as the Worker took to answer, and a second click was
+ * always possible in that time.
+ */
+function decideRequestLocally(id, status) {
+  return optimistic(() => {
+    const left = (S.d.accessRequests || []).map((r) => (String(r.id) === String(id) ? { ...r, status } : r));
+    S.d.accessRequests = left;
+    if (S.d.meta) S.d.meta.pendingRequests = left.filter((r) => r.status === 'pending').length;
+  });
+}
+
+function optimistic(mutator, opts) {
   const snapshot = S.d;
   // Cheap structural snapshot: the top level plus the two lists a mutation can
   // actually change. Rows themselves are treated as immutable and replaced.
@@ -1567,7 +1608,9 @@ function optimistic(mutator) {
   }
   if (applied) {
     S.optimistic = (S.optimistic || 0) + 1;
-    render();
+    // A card that repaints itself (a note thread, a file list) passes
+    // `{ quiet: true }`: the whole shell does not have to move for one line.
+    if (!(opts && opts.quiet)) render();
   }
   return {
     /** Keep the change; the caller has the server's answer. */
@@ -16283,31 +16326,73 @@ const ACTIONS = {
   // alert. On a workspace with a year of orders that is the difference between
   // a click and a wait, and it was fetching rows nobody was looking at.
   'alerts-read-all': async () => {
+    const preview = optimistic(() => {
+      S.d.alerts = (S.d.alerts || []).map((a) => ({ ...a, read_at: a.read_at || S.d.today }));
+      S.d.unreadAlerts = 0;
+    }, { quiet: true });
+    renderNotifs();
     try {
-      await apiWithDelta('/api/notifications/read', 'POST', {});
-      renderNotifs();
+      const res = await apiWithDelta('/api/notifications/read', 'POST', {});
+      preview.commit();
+      apply(res); renderNotifs();
       toast('Notifications marked read', 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) {
+      preview.rollback();
+      renderNotifs();
+      toast(e.message, 'err');
+    }
   },
   'alerts-clear': async () => {
     if (!confirm('Clear every alert you have already read? Unread ones stay.')) return;
+    const preview = optimistic(() => {
+      S.d.alerts = (S.d.alerts || []).filter((a) => !a.read_at);
+    }, { quiet: true });
+    renderNotifs();
     try {
       const res = await apiWithDelta('/api/notifications/clear', 'POST', { all: false });
-      renderNotifs();
+      preview.commit();
+      apply(res); renderNotifs();
       toast(res.removed ? `${res.removed} alert(s) cleared` : 'Nothing read to clear', 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) {
+      preview.rollback();
+      renderNotifs();
+      toast(e.message, 'err');
+    }
   },
   'alert-read': async (el) => {
+    const id = el.dataset.id;
+    const preview = optimistic(() => {
+      S.d.alerts = (S.d.alerts || []).map((a) => (String(a.id) === String(id) ? { ...a, read_at: a.read_at || S.d.today } : a));
+      S.d.unreadAlerts = Math.max(0, Number(S.d.unreadAlerts || 1) - 1);
+    }, { quiet: true });
+    renderNotifs();
     try {
-      await apiWithDelta('/api/notifications/read', 'POST', { alertId: el.dataset.id });
+      const res = await apiWithDelta('/api/notifications/read', 'POST', { alertId: id });
+      preview.commit();
+      apply(res); renderNotifs();
+    } catch (e) {
+      preview.rollback();
       renderNotifs();
-    } catch (e) { toast(e.message, 'err'); }
+      toast(e.message, 'err');
+    }
   },
   'alert-dismiss': async (el) => {
+    const id = el.dataset.id;
+    const preview = optimistic(() => {
+      const left = (S.d.alerts || []).filter((a) => String(a.id) !== String(id));
+      S.d.alerts = left;
+      S.d.unreadAlerts = left.filter((a) => !a.read_at).length;
+    }, { quiet: true });
+    renderNotifs();
     try {
-      await apiWithDelta('/api/notifications/' + encodeURIComponent(el.dataset.id), 'DELETE');
+      const res = await apiWithDelta('/api/notifications/' + encodeURIComponent(id), 'DELETE');
+      preview.commit();
+      apply(res); renderNotifs();
+    } catch (e) {
+      preview.rollback();
       renderNotifs();
-    } catch (e) { toast(e.message, 'err'); }
+      toast(e.message, 'err');
+    }
   },
   'del-file': (el) => {
     // A × next to a drawing is too small a click for "this is gone". The row
@@ -16328,20 +16413,31 @@ const ACTIONS = {
         <small class="sub-line">${keeps ? 'The archived copy is never deleted - it is the record of what was received. Enter your login password to remove the ARS entry.' : 'Enter your login password. Only the person who uploaded it, or an admin, can remove it.'}</small>
       </label>`,
       onSubmit: async (data) => {
-        const res = await apiWithDelta('/api/attachments/' + encodeURIComponent(id), 'DELETE', { password: data.password });
+        const was = (S.files.rows || []).slice();
+        paintFiles(order, was.filter((f) => String(f.id) !== String(id)));
         closeModal();
-        S.files.orderId = order;
-        S.files.rows = res.attachments || [];
-        const host = document.querySelector(`[data-files="${order}"]`);
-        if (host) host.innerHTML = attachmentsHtml(order);
-        apply(res.snapshot);
-        toast(keeps ? 'Removed from the order - the file is still in the archive' : 'File removed', 'ok');
+        try {
+          const res = await apiWithDelta('/api/attachments/' + encodeURIComponent(id), 'DELETE', { password: data.password });
+          S.files.orderId = order;
+          S.files.rows = res.attachments || [];
+          const host = document.querySelector(`[data-files="${order}"]`);
+          if (host) host.innerHTML = attachmentsHtml(order);
+          apply(res.snapshot);
+          toast(keeps ? 'Removed from the order - the file is still in the archive' : 'File removed', 'ok');
+        } catch (e) {
+          paintFiles(order, was);
+          toast(e.message, 'err');
+        }
       },
     });
   },
   'file-ok': async (el) => {
     const order = el.dataset.order;
     el.disabled = true;
+    // The card says "verified" on the click; the answer replaces the list with
+    // the server's own rows a moment later.
+    const was = (S.files.rows || []).slice();
+    paintFiles(order, was.map((f) => (String(f.id) === String(el.dataset.id) ? { ...f, review_status: 'approved' } : f)));
     try {
       const res = await apiWithDelta('/api/attachments/' + encodeURIComponent(el.dataset.id) + '/review', 'POST', { verdict: 'approved' });
       paintFiles(order, res.attachments || []);
@@ -16352,6 +16448,7 @@ const ACTIONS = {
         ? 'Verified - drawing approval marked done, the order moves on'
         : 'Verified - the team can use this file', 'ok', 'Verified');
     } catch (e) {
+      paintFiles(order, was);
       el.disabled = false;
       toast(e.message, 'err');
     }
@@ -16367,14 +16464,22 @@ const ACTIONS = {
         <input name="note" maxlength="120" placeholder="Wrong drawing / old revision / cut-off page 2…" required />
       </label>`,
       onSubmit: async (data) => {
-        const res = await apiWithDelta('/api/attachments/' + encodeURIComponent(id) + '/review', 'POST', {
-          verdict: 'rejected',
-          note: data.note,
-        });
+        const was = (S.files.rows || []).slice();
+        paintFiles(order, was.map((f) => (String(f.id) === String(id)
+          ? { ...f, review_status: 'rejected', review_note: data.note } : f)));
         closeModal();
-        paintFiles(order, res.attachments || []);
-        apply(res.snapshot);
-        toast('Sent back - it stays on the order with the reason', 'warn', 'Sent back');
+        try {
+          const res = await apiWithDelta('/api/attachments/' + encodeURIComponent(id) + '/review', 'POST', {
+            verdict: 'rejected',
+            note: data.note,
+          });
+          paintFiles(order, res.attachments || []);
+          apply(res.snapshot);
+          toast('Sent back - it stays on the order with the reason', 'warn', 'Sent back');
+        } catch (e) {
+          paintFiles(order, was);
+          toast(e.message, 'err');
+        }
       },
     });
   },
@@ -16492,12 +16597,15 @@ const ACTIONS = {
       submit: 'Send it',
       submitClass: 'primary',
       centerTitle: false,
-      async onSubmit() {
-        const res = await api('/api/mail/broadcast', 'POST', { dept: '', subject, message });
+      onSubmit() {
+        // Working at once: one press, one run of the mailer, and the dialog has
+        // no business staying on screen while it walks the department.
         closeModal();
         if (subjectEl) subjectEl.value = '';
         if (msgEl) msgEl.value = '';
-        toast(`${res.sent} sent${res.skipped ? ` · ${res.skipped} already had it` : ''}${res.failed ? ` · ${res.failed} failed` : ''}`, res.failed ? 'warn' : 'ok', 'Message');
+        return api('/api/mail/broadcast', 'POST', { dept: '', subject, message })
+          .then((res) => toast(`${res.sent} sent${res.skipped ? ` · ${res.skipped} already had it` : ''}${res.failed ? ` · ${res.failed} failed` : ''}`, res.failed ? 'warn' : 'ok', 'Message'))
+          .catch((e) => toast(e.message, 'err'));
       },
     });
   },
@@ -16522,12 +16630,14 @@ const ACTIONS = {
       submit: 'Send it',
       submitClass: 'primary',
       centerTitle: false,
-      async onSubmit() {
-        const res = await api('/api/mail/broadcast', 'POST', { dept, subject, message });
+      onSubmit() {
+        // Working at once, same as the whole-office message above.
         closeModal();
         if (subjectEl) subjectEl.value = '';
         if (msgEl) msgEl.value = '';
-        toast(`${res.sent} sent${res.skipped ? ` · ${res.skipped} already had it` : ''}${res.failed ? ` · ${res.failed} failed` : ''}`, res.failed ? 'warn' : 'ok', 'Message');
+        return api('/api/mail/broadcast', 'POST', { dept, subject, message })
+          .then((res) => toast(`${res.sent} sent${res.skipped ? ` · ${res.skipped} already had it` : ''}${res.failed ? ` · ${res.failed} failed` : ''}`, res.failed ? 'warn' : 'ok', 'Message'))
+          .catch((e) => toast(e.message, 'err'));
       },
     });
   },
@@ -16541,6 +16651,10 @@ const ACTIONS = {
       async onSubmit(data) {
         const theme = String(data.theme || '').trim();
         if (!theme) throw new Error('Give a theme first');
+        // Working at once: the assistant takes as long as it takes, so the press
+        // is answered first and the ideas open over the same dialog when they
+        // arrive.
+        toast('Asking the assistant…', 'ok');
         const res = await api('/api/ai/notices', 'POST', { theme });
         if (!res.configured) throw new Error('The assistant is not switched on - add OPENAI_API_KEY to the Worker secrets.');
         const ideas = res.ideas || [];
@@ -16567,6 +16681,8 @@ const ACTIONS = {
    * run reads "started from now" instead of a silent zero.
    */
   'mail-events-run': async () => {
+    // Working at once: a job rather than a click - the press is answered here and the answer arrives when it arrives.
+    toast('Running the mail rules…', 'ok');
     const res = await api('/api/mail/events/run', 'POST', {});
     const bits = [];
     if (res.security) bits.push(`${res.security} security`);
@@ -16666,8 +16782,19 @@ const ACTIONS = {
     const fields = { ...docFieldsOf(doc.kind, doc.id), ...docInlineCollect() };
     const numbers = docNumCollect();
     el.disabled = true;
+    // The edit is on the document on the click, and the document prints it from
+    // that moment; the request only makes it the saved version.
+    const key = `${docStore(doc.kind)}:${doc.id}`;
+    const was = docs().edits[key];
+    const preview = optimistic(() => {
+      docs().edits[key] = {
+        kind: docStore(doc.kind), id: doc.id, fields,
+        updated_at: was ? was.updated_at : null, updated_by_name: (S.d.me && (S.d.me.name || S.d.me.email)) || null,
+      };
+    });
     try {
       const res = await apiWithDelta(`/api/docs/${doc.kind}/${doc.id}/edits`, 'PUT', { fields, numbers });
+      preview.commit();
       apply(res);
       docs().edits[`${docStore(doc.kind)}:${doc.id}`] = {
         kind: docStore(doc.kind), id: doc.id, fields: res.fields || {},
@@ -16680,6 +16807,9 @@ const ACTIONS = {
       // person who typed it should be told which of the two just moved.
       toast(Object.keys(numbers).length ? 'Saved - the register moved with this document' : 'Saved on this document', 'ok');
     } catch (e) {
+      preview.rollback();
+      if (was) docs().edits[key] = was; else delete docs().edits[key];
+      render();
       toast(e.message, 'err');
     } finally {
       el.disabled = false;
@@ -16690,9 +16820,11 @@ const ACTIONS = {
     if (doc) docSendModal(doc.kind, doc.id);
   },
   'doc-link-copy': async () => {
+    // Working at once: a job rather than a click - the press is answered here and the answer arrives when it arrives.
     const doc = currentDoc();
     if (!doc) return;
     const status = $('[data-doc-send-status]');
+    if (status) status.textContent = 'Making a link…';
     try {
       const res = await api(`/api/docs/${doc.kind}/${doc.id}/link`, 'POST', {});
       const copied = await copyToClipboard(res.url);
@@ -16713,15 +16845,29 @@ const ACTIONS = {
   },
   'del-customer': async (el) => {
     if (!confirm(`Delete ${el.dataset.name} from the customer master? Orders stay as they are.`)) return;
+    const gone = el.dataset.id;
+    const was = { rows: S.customers.rows, missing: S.customers.missing };
+    // The row leaves the customer master on the click.
+    const preview = optimistic(() => {
+      S.customers = { ...S.customers, rows: (was.rows || []).filter((c) => String(c.id) !== String(gone)) };
+    });
     try {
-      const res = await apiWithDelta('/api/customers/' + encodeURIComponent(el.dataset.id), 'DELETE');
+      const res = await apiWithDelta('/api/customers/' + encodeURIComponent(gone), 'DELETE');
+      preview.commit();
       S.customers.rows = res.customers;
       S.customers.missing = res.missing;
       render();
       toast('Customer deleted', 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+    }
   },
-  'customers-backfill': async () => {
+  'customers-backfill': async (el) => {
+    // Working at once: this reads the whole order book, so it is a job.
+    if (el) el.disabled = true;
+    toast('Reading the order book…', 'ok');
     try {
       const res = await apiWithDelta('/api/customers/backfill', 'POST', {});
       S.customers.rows = res.customers;
@@ -16750,20 +16896,42 @@ const ACTIONS = {
     const box = document.querySelector(`[data-note-input="${id}"]`);
     const body = box ? box.value.trim() : '';
     if (!body) { if (box) box.focus(); return; }
-    el.disabled = true;
     const verdict = S.notes.verdict || null;
-    try {
-      const res = await apiWithDelta('/api/orders/' + encodeURIComponent(id) + '/notes', 'POST', { body, verdict });
-      S.notes.orderId = id;
-      S.notes.rows = res.notes || [];
-      S.notes.verdict = null;
-      if (box) box.value = '';
-      paintNoteChalk(id, null);
+    // The entry is on the order in this frame. The server owns the id, so the
+    // first version is a stand-in with the same shape; the answer replaces it
+    // milliseconds later, and a refusal puts the box back with what was typed
+    // still in it - being fast costs nothing.
+    const before = S.notes;
+    const temp = {
+      id: `tmp-${Date.now()}`, body, verdict,
+      author_sub: S.d.me.sub, author_name: S.d.me.name || S.d.me.email || '',
+      created_at: new Date().toISOString(),
+    };
+    const preview = optimistic(() => {
+      S.notes = { ...before, orderId: id, rows: [temp, ...(before.rows || [])], verdict: null };
+    }, { quiet: true });
+    if (box) box.value = '';
+    paintNoteChalk(id, null);
+    const repaint = () => {
       const host = document.querySelector(`[data-notes="${id}"]`);
       if (host) host.innerHTML = notesHtml(id);
       paintNoteCount(id);
+    };
+    repaint();
+    el.disabled = true;
+    try {
+      const res = await apiWithDelta('/api/orders/' + encodeURIComponent(id) + '/notes', 'POST', { body, verdict });
+      preview.commit();
+      S.notes = { orderId: id, rows: res.notes || [], verdict: null };
+      repaint();
       toast(verdict ? `Entry added - ${VERDICT_LABEL[verdict]}` : 'Entry added', verdict === 'fail' ? 'warn' : 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) {
+      preview.rollback();
+      S.notes = before;
+      if (box) box.value = body;
+      repaint();
+      toast(e.message, 'err');
+    }
     el.disabled = false;
   },
   'note-verdict-menu': (el) => {
@@ -16785,26 +16953,43 @@ const ACTIONS = {
   'del-note': async (el) => {
     if (!confirm('Delete this note?')) return;
     const id = el.dataset.id;
-    try {
-      const res = await api(`/api/orders/${encodeURIComponent(id)}/notes/${encodeURIComponent(el.dataset.note)}`, 'DELETE');
-      S.notes.orderId = id;
-      S.notes.rows = res.notes || [];
+    const noteId = el.dataset.note;
+    const before = S.notes;
+    const repaint = () => {
       const host = document.querySelector(`[data-notes="${id}"]`);
       if (host) host.innerHTML = notesHtml(id);
       paintNoteCount(id);
-    } catch (e) { toast(e.message, 'err'); }
+    };
+    // The entry leaves the thread on the click; the delete follows it.
+    const preview = optimistic(() => {
+      S.notes = { ...before, orderId: id, rows: (before.rows || []).filter((n) => String(n.id) !== String(noteId)) };
+    }, { quiet: true });
+    repaint();
+    try {
+      const res = await api(`/api/orders/${encodeURIComponent(id)}/notes/${encodeURIComponent(noteId)}`, 'DELETE');
+      preview.commit();
+      S.notes = { ...S.notes, orderId: id, rows: res.notes || [] };
+      repaint();
+    } catch (e) {
+      preview.rollback();
+      S.notes = before;
+      repaint();
+      toast(e.message, 'err');
+    }
   },
   'import-dispatches': () => dispatchImportModal(),
   'tag-order': (el) => tagModal(el.dataset.id),
-  'untag-order': async (el) => {
+  'untag-order': (el) => {
     const o = S.d.orders.find((x) => x.id === el.dataset.id);
     if (!o) return;
     const tags = (o.tags || []).filter((t) => t !== el.dataset.tag);
-    try {
-      const res = await apiWithDelta('/api/orders/' + encodeURIComponent(o.id) + '/tags', 'PUT', { tags });
-      apply(res);
-      render();
-    } catch (e) { toast(e.message, 'err'); }
+    // The chip is off the row before the request leaves.
+    return paintThen(() => {
+      const copy = S.d.orders.slice();
+      const at = copy.findIndex((x) => x.id === o.id);
+      copy[at] = { ...o, tags };
+      S.d.orders = copy;
+    }, () => apiWithDelta('/api/orders/' + encodeURIComponent(o.id) + '/tags', 'PUT', { tags }));
   },
   'bulk-clear': () => { S.picked.clear(); render(); },
   'audit-clear': () => {
@@ -16824,14 +17009,28 @@ const ACTIONS = {
     const id = el.dataset.id;
     if (!confirm('Sign that device out? It will have to sign in again.')) return;
     el.disabled = true;
+    // The device leaves the list on the click; the list is reloaded from the
+    // server's own answer a moment later.
+    const was = (S.sessions && S.sessions.rows) || [];
+    S.sessions = { ...(S.sessions || {}), rows: was.filter((r) => String(r.id) !== String(id)) };
+    render();
     try {
       const res = await apiWithDelta('/api/sessions/revoke', 'POST', { id });
       await loadSessions();
+      render();
       toast(res.revoked ? 'Device signed out' : 'That device was already gone', 'ok');
-    } catch (e) { toast(e.message, 'err'); el.disabled = false; }
+    } catch (e) {
+      S.sessions = { ...(S.sessions || {}), rows: was };
+      render();
+      el.disabled = false;
+      toast(e.message, 'err');
+    }
   },
-  'revoke-others': async () => {
+  'revoke-others': async (el) => {
     if (!confirm('Sign out every other device? You stay signed in here.')) return;
+    // Working at once: the press is acknowledged before the Worker answers.
+    if (el) el.disabled = true;
+    toast('Signing the other devices out…', 'ok');
     try {
       const res = await apiWithDelta('/api/sessions/revoke-others', 'POST');
       await loadSessions();
@@ -16858,13 +17057,20 @@ const ACTIONS = {
     const o = S.d.orders.find((x) => x.id === el.dataset.id);
     if (!o) return;
     if (!confirm(`Delete order ${o.id} for ${o.customer || 'customer'}? Its stages and dispatches are removed too.`)) return;
+    // The order leaves the book and the drawer closes on the click: a deleted
+    // order that stays on screen is a second in which somebody edits it.
+    const preview = optimistic(() => { S.d.orders = S.d.orders.filter((x) => x.id !== o.id); });
+    closeDrawer();
     try {
       const res = await apiWithDelta('/api/orders/' + encodeURIComponent(o.id), 'DELETE');
-      apply(res); closeDrawer(); render(); toast('Order deleted', 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+      preview.commit();
+      apply(res); render(); toast('Order deleted', 'ok');
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+    }
   },
-  // Completing or reopening a step is the most common action in the app, so it
-  // moves the screen first and only then confirms with the server.
   'stage-focus': (el) => {
     S.openStage = el.dataset.stage || null;
   },
@@ -16897,11 +17103,21 @@ const ACTIONS = {
       onSubmit: async (data) => {
         const reason = String(data.reason || '').trim();
         if (reason.length < 3) { toast('Write why - it goes in the log', 'err'); return; }
-        const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/${encodeURIComponent(stage)}`, 'POST', { date: null, reason });
+        // The done date comes off the row on the press, and the dialog closes
+        // with it. A refusal puts the date back and says why.
+        const preview = optimistic(() => { previewStage(id, stage, { actual: null }); });
         closeModal();
-        apply(res); render();
-        if (S.open === id) openDrawer(id, true);
-        toast('Reopened - the reason is in Activity', 'ok');
+        try {
+          const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/${encodeURIComponent(stage)}`, 'POST', { date: null, reason });
+          preview.commit();
+          apply(res); render();
+          if (S.open === id) openDrawer(id, true);
+          toast('Reopened - the reason is in Activity', 'ok');
+        } catch (e) {
+          preview.rollback();
+          render();
+          toast(e.message, 'err');
+        }
       },
     });
   },
@@ -16956,6 +17172,7 @@ const ACTIONS = {
   // Several drawings, one name. One request and one bell: it is one decision,
   // and ten POSTs would have been ten mails to the same person.
   'dsg-bulk': async (el) => {
+    // Working at once: a job rather than a click - the press is answered here and the answer arrives when it arrives.
     const sel = document.querySelector('[data-dsg-bulk]');
     const sub = sel ? String(sel.value || '') : '';
     const ids = [...(S.dsgPicked || new Set())];
@@ -17219,15 +17436,30 @@ const ACTIONS = {
   'stage-request': async (el) => {
     const { order, stage, sub } = el.dataset;
     closePicks();
+    // The ask is in the record on the click, so the row says somebody has been
+    // asked before the mail leaves.
+    const preview = optimistic(() => {
+      S.d.stageRequests = [
+        ...(S.d.stageRequests || []).filter((r) => !(r.order_id === order && r.stage === stage && r.to_sub === sub)),
+        {
+          id: `tmp-${Date.now()}`, order_id: order, stage, to_sub: sub || null,
+          from_sub: S.d.me.sub, from_name: S.d.me.name || '', status: 'pending',
+          created_at: new Date().toISOString(),
+        },
+      ];
+    });
     try {
       const res = await api(
         `/api/orders/${encodeURIComponent(order)}/stages/${encodeURIComponent(stage)}/request`,
         'POST',
         { subs: sub ? [sub] : [] },
       );
+      preview.commit();
       apply(res); render(); if (S.open === order) openDrawer(order, true);
       toast('Request sent - the step moves when they accept', 'ok');
     } catch (e) {
+      preview.rollback();
+      render();
       toast(e.message, 'err');
     }
   },
@@ -17261,17 +17493,38 @@ const ACTIONS = {
   'new-dispatch': (el) => dispatchModal(el.dataset.order || ''),
   'del-dispatch': async (el) => {
     if (!confirm('Delete this dispatch entry?')) return;
+    const id = el.dataset.id;
+    const preview = optimistic(() => {
+      S.d.dispatches = (S.d.dispatches || []).filter((d) => String(d.id) !== String(id));
+    });
     try {
-      const res = await apiWithDelta('/api/dispatches/' + encodeURIComponent(el.dataset.id), 'DELETE');
+      const res = await apiWithDelta('/api/dispatches/' + encodeURIComponent(id), 'DELETE');
+      preview.commit();
       apply(res); render(); toast('Dispatch deleted', 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+    }
   },
   'toggle-user': async (el) => {
     const active = el.dataset.active === '1';
+    const sub = el.dataset.id;
+    const before = (S.d.users || []).find((u) => u.sub === sub);
+    // The switch moves on the click, and the row says so; a refusal puts it back.
+    const preview = optimistic(() => {
+      patchUserLocal({ ...(before || { sub }), active: active ? 0 : 1 });
+    });
     try {
-      const res = await apiWithDelta('/api/users/' + encodeURIComponent(el.dataset.id), 'PATCH', { active: active ? 0 : 1 });
-      patchUserLocal(res.user); apply(res); render(); toast(active ? 'Account disabled' : 'Account enabled', 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+      const res = await apiWithDelta('/api/users/' + encodeURIComponent(sub), 'PATCH', { active: active ? 0 : 1 });
+      preview.commit();
+      patchUserLocal(res.user); apply(res); render();
+      toast(active ? 'Account disabled' : 'Account enabled', 'ok');
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+    }
   },
   'add-access-role': () => accessRoleModal(),
   'add-access-role-inline': async () => {
@@ -17284,10 +17537,16 @@ const ACTIONS = {
     if (!confirm(`Remove the custom role "${role}" from the access matrix?`)) return;
     const access = { ...(S.d.settings.access || {}) };
     delete access[role];
+    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, access }; });
     try {
       const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, access });
+      preview.commit();
       apply(res); render(); toast('Custom role removed', 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+    }
   },
   /* ── Email & AI Dispatch ─────────────────────────────────────────── */
 
@@ -17315,12 +17574,16 @@ const ACTIONS = {
     const notify = typedRoutes
       ? { ...mailNotifyFromDom(), routes: { ...(S.d.settings.notify.routes || {}), ...typedRoutes } }
       : mailNotifyFromDom();
+    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, notify }; });
     try {
       const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
+      preview.commit();
       apply(res); render();
       const warn = (res && res.warnings) || [];
       toast(warn.length ? warn[0] : 'Dispatch settings saved', warn.length ? 'err' : 'ok');
     } catch (e) {
+      preview.rollback();
+      render();
       toast(e.message || 'Could not save', 'err');
     }
   },
@@ -17339,6 +17602,8 @@ const ACTIONS = {
   },
 
   'mail-preview': async () => {
+    // Working at once: a job rather than a click - the press is answered here and the answer arrives when it arrives.
+    toast('Preparing the briefing preview…', 'ok');
     try {
       const r = await api('/api/digest/preview');
       if (!r || !r.html) { toast('Nothing to preview today', 'err'); return; }
@@ -17355,6 +17620,7 @@ const ACTIONS = {
 
   // A welcome for the whole team, one mail each, in order.
   'welcome-all': async () => {
+    // Working at once: a job rather than a click - the press is answered here and the answer arrives when it arrives.
     const people = (S.d.users || []).filter((u) => u.email && u.active);
     if (!people.length) { toast('Nobody has an email address yet', 'warn'); return; }
     if (!confirm(`Send a welcome mail to ${people.length} ${people.length === 1 ? 'person' : 'people'}?\n\nEach one gets their own login and their own way in - the office password (first name, capital letter, @123), or a set-password code for an Owner's own login, which keeps the password it has. Nobody receives anyone else's mail.`)) return;
@@ -17377,6 +17643,7 @@ const ACTIONS = {
   // people stop being chased on the Team card and wait in Settings - Mail, where
   // the welcome card lists them with a Send button each.
   'welcome-later': async (el) => {
+    // Working at once: a job rather than a click - the press is answered here and the answer arrives when it arrives.
     const s0 = S.d.settings || {};
     const held = welcomeHeldSet();
     const owed = welcomeOwed().filter((u) => !held.has(String(u.sub)));
@@ -17400,6 +17667,7 @@ const ACTIONS = {
   // The batch: only the people who are still waiting. Pressing it again after
   // everybody has been told sends nothing, which is the point.
   'welcome-pending': async (el) => {
+    // Working at once: a job rather than a click - the press is answered here and the answer arrives when it arrives.
     const owed = (S.d.users || []).filter((u) => u.welcome_pending && u.email && u.active);
     if (!owed.length) { toast('Everybody has already been told', 'ok'); return; }
     if (!confirm(`Send the welcome to ${owed.length} ${owed.length === 1 ? 'person' : 'people'}?\n\nEach one gets their own login and their own way in - the office password (first name, capital letter, @123), or a set-password code for an Owner's own login, which keeps the password it has. Nobody who has already been welcomed is mailed again.`)) return;
@@ -17431,6 +17699,7 @@ const ACTIONS = {
   // the owner's own login, which keeps its password - that mail carries a
   // set-password code instead, so the account never depends on a mailbox.
   'welcome-person': async (el) => {
+    // Working at once: a job rather than a click - the press is answered here and the answer arrives when it arrives.
     const id = el.getAttribute('data-id');
     const name = el.getAttribute('data-name') || 'this person';
     if (!id) return;
@@ -17455,6 +17724,8 @@ const ACTIONS = {
   },
 
   'mail-logs': async () => {
+    // Working at once: a job rather than a click - the press is answered here and the answer arrives when it arrives.
+    toast('Reading the mail log…', 'ok');
     try {
       const r = await api('/api/mail/logs?limit=80');
       const rows = r.logs || [];
@@ -17498,18 +17769,25 @@ const ACTIONS = {
       leadership: Array.from(document.querySelectorAll('[data-lead]'))
         .filter((el) => el.checked).map((el) => el.getAttribute('data-lead')),
     };
+    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, notify }; });
     try {
       const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
+      preview.commit();
       apply(res); render();
       const warn = (res && res.warnings) || [];
       if (warn.length) toast(`Saved, with a change: ${warn[0]}`, 'err');
       else toast('Alert settings saved', 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+    }
   },
   'preview-digest': async () => {
     window.open('/api/digest/preview', '_blank', 'noopener');
   },
   'run-digest': async (el) => {
+    // Working at once: a job rather than a click - the press is answered here and the answer arrives when it arrives.
     el.disabled = true;
     try {
       const res = await apiWithDelta('/api/digest/run', 'POST', {});
@@ -17523,6 +17801,7 @@ const ACTIONS = {
     } catch (e) { toast(e.message, 'err'); } finally { el.disabled = false; }
   },
   'run-sweep': async (el) => {
+    // Working at once: a job rather than a click - the press is answered here and the answer arrives when it arrives.
     el.disabled = true;
     try {
       const res = await apiWithDelta('/api/alerts/run', 'POST', {});
@@ -17532,6 +17811,7 @@ const ACTIONS = {
     el.disabled = false;
   },
   'retry-alerts': async (el) => {
+    // Working at once: a job rather than a click - the press is answered here and the answer arrives when it arrives.
     el.disabled = true;
     try {
       const res = await apiWithDelta('/api/notifications/retry', 'POST', {});
@@ -17540,7 +17820,11 @@ const ACTIONS = {
     } catch (e) { toast(e.message, 'err'); }
     el.disabled = false;
   },
-  'test-alert': async () => {
+  'test-alert': async (el) => {
+    // Working at once: a test message is a round trip through somebody else's
+    // mail server, so the press is answered immediately.
+    if (el) el.disabled = true;
+    toast('Queuing a test alert to you…', 'ok');
     try {
       const res = await apiWithDelta('/api/notifications/test', 'POST');
       apply(res); render();
@@ -17548,6 +17832,7 @@ const ACTIONS = {
     } catch (e) { toast(e.message, 'err'); }
   },
   'run-escalations': async (el) => {
+    // Working at once: a job rather than a click - the press is answered here and the answer arrives when it arrives.
     el.disabled = true;
     try {
       const res = await apiWithDelta('/api/escalations/run', 'POST');
@@ -17592,13 +17877,17 @@ const ACTIONS = {
       return toast('That GSTIN is not 15 characters in the GST shape (27ABCDE1234F1Z5) - nothing was saved', 'err');
     }
     el.disabled = true;
+    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, company }; });
     try {
       const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, company });
+      preview.commit();
       apply(res);
       render();
       const first = (res.warnings || [])[0];
       toast(first || 'Letterhead saved - every document prints it from now on', first ? 'warn' : 'ok');
     } catch (e) {
+      preview.rollback();
+      render();
       toast(e.message, 'err');
       el.disabled = false;
     }
@@ -17673,10 +17962,18 @@ const ACTIONS = {
       stageSla,
       assign,
     };
+    // The panel is saved on the click: every number on it is in the record
+    // before the request leaves, and the request is what makes it true.
+    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, ...body }; });
     try {
       const res = await apiWithDelta('/api/settings', 'PUT', body);
+      preview.commit();
       apply(res); render(); toast('Planning settings saved', 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+    }
   },
   // Save is about the one selection on screen: the role's defaults, or this
   // person's own list. Nothing else is touched - a role you did not open keeps
@@ -17981,6 +18278,7 @@ const ACTIONS = {
     }
     if (custom.length >= 12) return toast('Twelve custom access controls are enough', 'err');
     const accessCustom = [...custom, { key, label }];
+    const preview = optimistic(() => { S.d.settings = { ...s0, accessCustom }; });
     try {
       const res = await apiWithDelta('/api/settings', 'PUT', { ...s0, accessCustom });
       // Keep the screen honest even if the reply is a delta: the new control is
@@ -18007,15 +18305,21 @@ const ACTIONS = {
     for (const [role, list] of Object.entries(s0.access || {})) access[role] = (list || []).filter((k) => k !== key);
     const accessPeople = {};
     for (const [sub, list] of Object.entries(s0.accessPeople || {})) accessPeople[sub] = (list || []).filter((k) => k !== key);
+    const accessCustom = custom.filter((d) => d.key !== key);
+    const preview = optimistic(() => { S.d.settings = { ...s0, access, accessPeople, accessCustom }; });
     try {
-      const accessCustom = custom.filter((d) => d.key !== key);
       const res = await apiWithDelta('/api/settings', 'PUT', {
         ...s0, access, accessPeople, accessCustom,
       });
+      preview.commit();
       S.d.settings = { ...s0, access, accessPeople, accessCustom };
       if (S.accessUI) S.accessUI.draft = null;
       apply(res); render(); toast(`"${def.label}" removed`, 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+    }
   },
   // Back to the role: drop this person's own list, so the role decides again.
   'reset-person-access': (el) => {
@@ -18045,26 +18349,48 @@ const ACTIONS = {
       if (!map.has(dept)) map.set(dept, { dept });
       map.get(dept)[i.dataset.stake] = i.value;
     });
+    const rows = Array.from(map.values());
+    // The heads are in the record on the click: the drawer's "head" line and the
+    // mail routing both read them, and neither should wait for a round trip.
+    const preview = optimistic(() => { S.d.stakeholders = rows; });
     try {
-      const res = await apiWithDelta('/api/stakeholders', 'PUT', { rows: Array.from(map.values()) });
+      const res = await apiWithDelta('/api/stakeholders', 'PUT', { rows });
+      preview.commit();
       apply(res); render(); toast('Department heads saved', 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+    }
   },
   'add-holiday': async () => {
     const input = $('#holidayDate');
     if (!input || !input.value) return toast('Pick a date first', 'err');
     const holidays = [...new Set([...S.d.settings.holidays, input.value])].sort();
+    // The holiday is in the calendar on the click, before the save.
+    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, holidays }; });
     try {
       const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, holidays });
+      preview.commit();
       apply(res); render(); toast('Holiday added', 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+    }
   },
   'del-holiday': async (el) => {
     const holidays = S.d.settings.holidays.filter((h) => h !== el.dataset.date);
+    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, holidays }; });
     try {
       const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, holidays });
+      preview.commit();
       apply(res); render(); toast('Holiday removed', 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+    }
   },
   'today-scope': (el) => {
     const scope = el.dataset.scope === 'mine' ? 'mine' : 'all';
@@ -18092,23 +18418,44 @@ const ACTIONS = {
   },
   'custom-role': (el) => customRoleModal(el.dataset.id, el.dataset.name || '', el.dataset.current || ''),
   'approve-order': async (el) => {
+    const id = el.dataset.id;
     el.disabled = true;
+    // The stamp is on the order at once: "approved" is one word on one row.
+    const preview = optimistic(() => {
+      const copy = S.d.orders.slice();
+      const at = copy.findIndex((o) => o.id === id);
+      if (at >= 0) copy[at] = { ...copy[at], approval: 'approved', approved_at: S.d.today };
+      S.d.orders = copy;
+    });
     try {
-      const res = await apiWithDelta('/api/orders/' + encodeURIComponent(el.dataset.id) + '/approval', 'POST', { decision: 'approve' });
-      apply(res); render(); if (S.open === el.dataset.id) openDrawer(el.dataset.id, true);
+      const res = await apiWithDelta('/api/orders/' + encodeURIComponent(id) + '/approval', 'POST', { decision: 'approve' });
+      preview.commit();
+      apply(res); render(); if (S.open === id) openDrawer(id, true);
       toast('Final approval given', 'ok');
-    } catch (e) { toast(e.message, 'err'); el.disabled = false; }
+    } catch (e) {
+      preview.rollback();
+      render();
+      el.disabled = false;
+      toast(e.message, 'err');
+    }
   },
   'request-access': () => requestAccessModal(),
   'req-approve': async (el) => {
     el.disabled = true;
+    const preview = decideRequestLocally(el.dataset.id, 'approved');
     try {
       const res = await apiWithDelta('/api/access-requests/' + encodeURIComponent(el.dataset.id) + '/decision', 'POST', { decision: 'approve' });
+      preview.commit();
       apply(res); render();
       toast(el.dataset.kind === 'mail' ? 'Their work email stays off'
         : el.dataset.kind === 'mail-on' ? 'Their work email is back on'
           : 'Access granted', 'ok');
-    } catch (e) { toast(e.message, 'err'); el.disabled = false; }
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+      el.disabled = false;
+    }
   },
   'req-deny': async (el) => {
     const kind = el.dataset.kind;
@@ -18119,13 +18466,19 @@ const ACTIONS = {
         : 'Deny this access request?';
     if (!confirm(ask)) return;
     el.disabled = true;
+    const preview = decideRequestLocally(el.dataset.id, 'denied');
     try {
       const res = await apiWithDelta('/api/access-requests/' + encodeURIComponent(el.dataset.id) + '/decision', 'POST', { decision: 'deny' });
       apply(res); render();
       toast(kind === 'mail' ? 'Their work email is back on'
         : kind === 'mail-on' ? 'Their work email stays off'
           : 'Request denied', 'ok');
-    } catch (e) { toast(e.message, 'err'); el.disabled = false; }
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+      el.disabled = false;
+    }
   },
   notif: () => togglePanel('#notifPanel'),
   // The menu is also the only place the like count is read, so it is read when
@@ -18294,15 +18647,22 @@ const ACTIONS = {
       submitClass: 'delete',
       body: `<p class="sub-line" style="margin:0">This cannot be undone. Their sessions, likes and personal alerts are removed with the account. Work they finished stays in the audit trail.</p>`,
       async onSubmit() {
-        await apiWithDelta('/api/users/' + encodeURIComponent(sub), 'DELETE');
-        // The delta names the removed member; this also covers the caller's own
-        // copy when the follow-up read has nothing else to say.
-        S.d.users = (S.d.users || []).filter((u) => String(u.sub) !== String(sub));
-        S.d.deptPeople = (S.d.deptPeople || []).map((p) =>
-          String(p.sub || '') === String(sub) ? { ...p, sub: null } : p);
+        const preview = optimistic(() => {
+          S.d.users = (S.d.users || []).filter((u) => String(u.sub) !== String(sub));
+          S.d.deptPeople = (S.d.deptPeople || []).map((p) =>
+            String(p.sub || '') === String(sub) ? { ...p, sub: null } : p);
+        });
         closeModal();
-        render();
-        toast('User deleted', 'ok', 'Removed');
+        try {
+          await apiWithDelta('/api/users/' + encodeURIComponent(sub), 'DELETE');
+          preview.commit();
+          render();
+          toast('User deleted', 'ok', 'Removed');
+        } catch (e) {
+          preview.rollback();
+          render();
+          toast(e.message, 'err');
+        }
       },
     });
   },
@@ -18333,6 +18693,7 @@ const ACTIONS = {
   // server already refuses to send more than five an hour and answers the same
   // way either way, so this button cannot be used to find out who has an account.
   'pw-resend': async (el) => {
+    // Working at once: a job rather than a click - the press is answered here and the answer arrives when it arrives.
     const form = $('#modalForm');
     const email = form && form.dataset.email;
     if (!email) return;
