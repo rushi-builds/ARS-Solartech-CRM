@@ -194,9 +194,25 @@ past its due date RED.
   at least 24 characters. Anything else is treated as no archive, so a file is
   kept locally rather than posted to a door anybody can open - and a 500 from
   the bridge is a refusal even if the body says `ok`.
+- **Https, and only https, in every browser.** The first middleware answers a
+  plain-`http` request with a **308** to the same path over `https` — path and
+  query kept, so a link to one challan still opens that challan — and it runs
+  before every route because `run_worker_first` puts the HTML, the assets and
+  `/api/*` all through the Worker. Every https answer carries
+  `Strict-Transport-Security: max-age=31536000; includeSubDomains`, so Chrome,
+  Safari and Edge stop asking after the first visit, and the CSP carries
+  `upgrade-insecure-requests` so a forgotten absolute URL is fetched over https
+  instead of splitting the page into secure and insecure halves. Session cookies
+  are `Secure` on anything that came in over TLS, including the case where the
+  Worker sits behind a proxy that terminated TLS (`x-forwarded-proto`), where the
+  cookie and the origin guard used to compare against the wrong scheme.
+  Loopback is exempt, because `wrangler dev` cannot speak anything else and a
+  deployed Worker cannot reach a loopback address; mail and PDF links are forced
+  to https by the same rule, so a `MAIL_ORIGIN` typed as `http://` cannot put an
+  insecure button in an inbox.
 - Tests: `smoke:challan`, `smoke:whatsapp`, `smoke:2fa`, `smoke:typing`,
-  `smoke:signin-hardening`, plus the existing `smoke:delta` and `smoke:backup`,
-  all wired into CI and all run against a real `wrangler dev`.
+  `smoke:signin-hardening`, `smoke:https`, plus the existing `smoke:delta` and
+  `smoke:backup`, all wired into CI and all run against a real `wrangler dev`.
 - **A smaller delta for people who cannot write Settings.** A settings save used
   to send a 3.5KB row to every open tab, most of it the access matrix and the
   mail templates - drawn on one screen. A caller without the Settings power now

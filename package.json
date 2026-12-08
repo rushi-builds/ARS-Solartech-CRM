@@ -43,6 +43,7 @@
     "smoke:2fa": "node scripts/smoke-2fa.mjs",
     "smoke:typing": "node scripts/smoke-typing.mjs",
     "smoke:signin-hardening": "node scripts/smoke-signin-hardening.mjs",
+    "smoke:https": "node scripts/smoke-https.mjs",
     "smoke:stage-workflow": "node scripts/smoke-stage-workflow.mjs",
     "smoke:stage-team": "node scripts/smoke-stage-team.mjs",
     "smoke:stage-team-api": "node scripts/smoke-stage-team-api.mjs",
