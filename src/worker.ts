@@ -3,7 +3,7 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 
-import { ensureSchema, type RevisionRow } from './schema';
+import { SCHEMA_VERSION, ensureSchema, type RevisionRow } from './schema';
 
 // Schema setup is idempotent. It used to be memoised in a module-level flag,
 // which is cross-request state: the first request set it after an await, and a
@@ -25,6 +25,10 @@ import {
   sessionCookie,
   sessionExpiry,
   sha256,
+  newTotpSecret,
+  newRecoveryCode,
+  otpauthUrl,
+  totpVerify,
   validEmail,
   verifyPassword,
 } from './auth';
@@ -96,6 +100,16 @@ import {
   canSeeActivity,
   createAccessRequest,
   finishNotification,
+  recordWaReceipt,
+  queueNotification,
+  getNotificationStatus,
+  getTwoStep,
+  createLoginTicket,
+  takeLoginTicket,
+  setTotpSecret,
+  enableTotp,
+  spendRecovery,
+  disableTotp,
   listDeptAdmins,
   dashboard,
   decideAccessRequest,
@@ -251,6 +265,10 @@ export interface Env {
   WHATSAPP_TOKEN?: string;
   WHATSAPP_PHONE_ID?: string;
   WHATSAPP_URL?: string;
+  // Receipts: the token Meta echoes back on the handshake, and the app secret
+  // that signs the callbacks. Without both, the endpoint stays closed.
+  WHATSAPP_VERIFY_TOKEN?: string;
+  WHATSAPP_APP_SECRET?: string;
   // Floating assistant (OpenAI-compatible endpoint).
   OPENAI_API_KEY?: string;
   AI_BASE_URL?: string;
@@ -512,6 +530,29 @@ function clearLoginFails(keys: string[]) {
   for (const k of keys) LOGIN_FAILS.delete(k);
 }
 
+/**
+ * The last step of a sign-in, whichever door was used.
+ *
+ * One password, or a password and a code. Everything after that is the same:
+ * a session, the account's own dates, one audit row saying how they came in,
+ * and the snapshot the app boots from.
+ */
+async function completeSignIn(c: any, user: User, email: string, via = '') {
+  const using = via ? ` (${via})` : '';
+  await startSession(c, user);
+  // The account's own two dates, before the audit row. Sessions come and go, so
+  // this is the only honest answer to "when did they last sign in".
+  await touchSignIn(c.env.DB, user.sub);
+  // A sign-in is a session event, not a change to the person's account: filed
+  // under `session`, "who was here and when" has its own filter in the audit log
+  // instead of being mixed into edits of that person's row. The device and the
+  // address come with it, so an unfamiliar sign-in can be recognised.
+  await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'session', user.sub, 'signin',
+    `${user.name || email} signed in${using} · ${describeAgent(c.req.header('user-agent') || null)}${clientIp(c) ? ' · ' + clientIp(c) : ''}`);
+  c.set('user', user);
+  return c.json({ ok: true, me: user, snapshot: await snapshot(c) });
+}
+
 app.post('/api/auth/login', async (c) => {
   await ensureSchemaOnce(c.env.DB);
   if (!sameOrigin(c.req.raw, siteOrigin(c))) return c.json({ error: 'bad_origin' }, 403);
@@ -588,18 +629,74 @@ app.post('/api/auth/login', async (c) => {
       403,
     );
   }
-  await startSession(c, user);
-  // The account's own two dates, before the audit row. Sessions come and go, so
-  // this is the only honest answer to "when did they last sign in".
-  await touchSignIn(c.env.DB, user.sub);
-  // A sign-in is a session event, not a change to the person's account: filed
-  // under `session`, "who was here and when" has its own filter in the audit log
-  // instead of being mixed into edits of that person's row. The device and the
-  // address come with it, so an unfamiliar sign-in can be recognised.
-  await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'session', user.sub, 'signin',
-    `${user.name || email} signed in · ${describeAgent(c.req.header('user-agent') || null)}${clientIp(c) ? ' · ' + clientIp(c) : ''}`);
-  c.set('user', user);
-  return c.json({ ok: true, me: user, snapshot: await snapshot(c) });
+  // A right password is half a sign-in when two-step is on. The ticket is a row
+  // that can be used once in five minutes; the code is checked against it in
+  // the next request, and only then is a session made.
+  const two = await getTwoStep(c.env.DB, user.sub);
+  if (two && Number(two.totp_on) === 1) {
+    const ticket = await createLoginTicket(c.env.DB, user.sub);
+    return c.json({ ok: false, two_step: true, ticket, name: user.name || '', email: user.email || '' });
+  }
+  return completeSignIn(c, user, email);
+});
+
+/**
+ * The second step: the six digits, or one of the recovery codes.
+ *
+ * The ticket is burnt before anything is decided, so a code cannot be replayed
+ * from a browser's history - and a wrong code costs the ticket, which is the
+ * right price: the password is already typed, and a fresh one is a reload away.
+ */
+app.post('/api/auth/login/2fa', async (c) => {
+  await ensureSchemaOnce(c.env.DB);
+  if (!sameOrigin(c.req.raw, siteOrigin(c))) return c.json({ error: 'bad_origin' }, 403);
+  const body = await jsonBody(c);
+  const ticket = String(body.ticket || '');
+  const code = String(body.code || '').trim();
+  if (!ticket || !code) return c.json({ error: 'bad_code', message: 'Enter the six digits from the app, or a recovery code' }, 400);
+  const taken = await takeLoginTicket(c.env.DB, ticket);
+  if (!taken) {
+    return c.json({ error: 'ticket_expired', message: 'That took too long. Sign in again to get a fresh code.' }, 401);
+  }
+  const row = await getTwoStep(c.env.DB, taken.sub);
+  if (!row) return c.json({ error: 'ticket_expired', message: 'Sign in again' }, 401);
+  const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || 'local';
+  const keys = ['2fa:' + row.sub, 'ip:' + ip];
+  const wait = loginBlocked(keys);
+  if (wait > 0) {
+    return c.json({ error: 'too_many_attempts', message: `Too many attempts. Try again in ${Math.ceil(wait / 60)} minute(s).` }, 429);
+  }
+
+  const secret = String(row.totp_secret || '');
+  let how = '';
+  if (await totpVerify(secret, code)) {
+    how = 'two-step code';
+  } else {
+    // A recovery code is a way back in when the phone is in a drawer: one use,
+    // hashed at rest exactly like a password.
+    let list: string[] = [];
+    try { list = JSON.parse(String(row.totp_recovery || '[]')); } catch { list = []; }
+    const typed = code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const hash = await sha256(typed);
+    const idx = list.indexOf(hash);
+    if (idx >= 0) {
+      list.splice(idx, 1);
+      await spendRecovery(c.env.DB, row.sub, list);
+      how = `recovery code, ${list.length} left`;
+      await logEvent(c.env.DB, { sub: row.sub, name: row.name }, 'session', row.sub, 'signin',
+        `${row.name || row.email} signed in with a recovery code · ${list.length} left`);
+    }
+  }
+  if (!how) {
+    noteLoginFail(keys);
+    await logEvent(c.env.DB, { sub: row.sub, name: row.name }, 'session', row.sub, 'signin_fail',
+      `${row.name || row.email} typed a wrong two-step code · ${describeAgent(c.req.header('user-agent') || null)}${ip && ip !== 'local' ? ' · ' + ip : ''}`);
+    return c.json({ error: 'bad_code', message: 'That code is not right (or has just changed). Sign in again.' }, 401);
+  }
+  clearLoginFails(keys);
+  if (!row.active) return c.json({ error: 'account_disabled', message: 'This account is disabled' }, 403);
+  const user: User = await getUser(c.env.DB, row.sub);
+  return completeSignIn(c, user, String(row.email || ''), how);
 });
 
 app.post('/api/auth/logout', async (c) => {
@@ -894,6 +991,10 @@ function nudgeLive(env: Env, ctx: ExecutionContext | undefined, revision: string
 // ---------------------------------------------------------------- auth guard
 app.use('/api/*', async (c, next) => {
   c.header('Cache-Control', 'private, no-store');
+  // A provider's callback is not a person's request. Meta's receipts carry no
+  // session and cannot: they are authenticated by their own signature, checked
+  // in the route itself, and the route answers 401 to anything unsigned.
+  if (new URL(c.req.url).pathname.startsWith('/api/webhooks/')) return next();
   // The row itself, not just a yes/no: it carries the change counter and the
   // newest audit id, so the poll below does not pay for a second read of a row
   // this request has already paid for.
@@ -1362,6 +1463,7 @@ async function deliverOne(
   n: { id: string; channel: string; target: string | null; title: string; body: string; html?: string },
 ): Promise<void> {
   let error: string | null = null;
+  let waId: string | null = null;
   try {
     if (n.channel === 'email') {
       if (!env.RESEND_API_KEY) throw new Error('RESEND_API_KEY is not set on the Worker' + secretHint('RESEND_API_KEY'));
@@ -1386,17 +1488,35 @@ async function deliverOne(
         throw new Error('WHATSAPP_TOKEN / WHATSAPP_PHONE_ID are not set on the Worker' + secretHint('WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID'));
       }
       const to = String(n.target || '').replace(/[^0-9]/g, '');
-      const res = await timedFetch(`${env.WHATSAPP_URL || 'https://graph.facebook.com/v20.0'}/${env.WHATSAPP_PHONE_ID}/messages`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${env.WHATSAPP_TOKEN}`, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          to,
-          type: 'text',
-          text: { body: `${n.title}\n${n.body}` },
-        }),
-      }, 15000);
-      if (!res.ok) throw new Error(`WhatsApp returned ${res.status}`);
+      // A phone is a flaky thing to send to: one dropped connection is not a
+      // reason to tell a fitter that nothing was sent. One retry, a second
+      // later, and then the truth. Nothing becomes an email on its own - mail
+      // is for what somebody chose to mail, not a copy of every message.
+      const body = JSON.stringify({
+        messaging_product: 'whatsapp',
+        to,
+        type: 'text',
+        text: { body: `${n.title}\n${n.body}` },
+      });
+      let res: Response | null = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (attempt) await new Promise((r) => setTimeout(r, 1200));
+        res = await timedFetch(`${env.WHATSAPP_URL || 'https://graph.facebook.com/v20.0'}/${env.WHATSAPP_PHONE_ID}/messages`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${env.WHATSAPP_TOKEN}`, 'content-type': 'application/json' },
+          body,
+        }, 15000);
+        if (res.ok) break;
+        // 4xx is a decision about this message (a bad number, a rejected body):
+        // asking again would only spend a second on the same answer.
+        if (res.status >= 400 && res.status < 500) break;
+      }
+      if (!res || !res.ok) throw new Error(`WhatsApp returned ${res ? res.status : 'no response'} after 2 attempts`);
+      // The provider's own id is what a delivery receipt will name later.
+      try {
+        const sent = await res.json() as any;
+        waId = sent && sent.messages && sent.messages[0] ? String(sent.messages[0].id || '') : null;
+      } catch { /* a gateway that answers 200 with no body */ }
     } else {
       const webhookUrl = settings.notify.webhook || '';
       if (!webhookUrl) throw new Error('Webhook URL is not set');
@@ -1439,7 +1559,7 @@ async function deliverOne(
   } catch (e) {
     error = String((e as Error)?.message || e);
   }
-  await finishNotification(env.DB, n.id, error ? 'failed' : 'sent', error);
+  await finishNotification(env.DB, n.id, error ? 'failed' : 'sent', error, waId);
 }
 
 /**
@@ -4136,6 +4256,85 @@ app.post('/api/auth/password', async (c) => {
  * The body is a whitelist, not a filter. A `PATCH` that carried `role: 'owner'`
  * would otherwise be one typo away from a promotion.
  */
+/* ── two-step sign-in: setting it up, and switching it off ──────────────
+ * Nobody is enrolled by anybody else: a secret that an admin generated for you
+ * is a secret that admin still has. The person starts it, an app proves it with
+ * a code, and only then is it on. Recovery codes are shown once and stored as
+ * hashes - the same rule the passwords follow.
+ */
+
+async function twoStepState(c: any) {
+  const me: User = c.get('user');
+  const row = await getTwoStep(c.env.DB, me.sub);
+  let left = 0;
+  try { left = (JSON.parse(String(row?.totp_recovery || '[]')) as string[]).length; } catch { left = 0; }
+  return { on: Number(row?.totp_on) === 1, recovery_left: left, has_secret: !!row?.totp_secret };
+}
+
+app.get('/api/account/2fa', async (c) => c.json({ ...await twoStepState(c) }));
+
+app.post('/api/account/2fa/start', async (c) => {
+  const me: User = c.get('user');
+  const state = await twoStepState(c);
+  if (state.on) {
+    return c.json({ error: 'already_on', message: 'Two-step sign-in is already on for this account. Switch it off first to start again.' }, 400);
+  }
+  // A fresh secret every time: an abandoned attempt must not leave a secret
+  // lying about that the next attempt silently reuses.
+  const secret = newTotpSecret();
+  await setTotpSecret(c.env.DB, me.sub, secret);
+  return c.json({
+    ok: true,
+    secret,
+    // What an authenticator app reads. The settings screen shows the secret in
+    // groups of four so it can be typed by hand when a camera is not to hand.
+    otpauth: otpauthUrl(secret, me.email || me.sub),
+    account: me.email || me.sub,
+  });
+});
+
+app.post('/api/account/2fa/confirm', async (c) => {
+  const me: User = c.get('user');
+  const body = await jsonBody(c);
+  const row = await getTwoStep(c.env.DB, me.sub);
+  const secret = String(row?.totp_secret || '');
+  if (!secret) return c.json({ error: 'not_started', message: 'Start the setup first - there is no secret to check yet.' }, 400);
+  if (!(await totpVerify(secret, body.code))) {
+    return c.json({ error: 'bad_code', message: 'That code is not right. Check the phone\'s clock and try the next one.' }, 400);
+  }
+  const codes: string[] = Array.from({ length: 8 }, () => newRecoveryCode());
+  const hashed = await Promise.all(codes.map((x) => sha256(x.replace(/[^A-Z0-9]/gi, '').toUpperCase())));
+  await enableTotp(c.env.DB, me.sub, hashed);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', me.sub, '2fa',
+    `${me.name || me.email} switched on two-step sign-in`);
+  // The only time these are ever readable. They are not stored in clear.
+  return c.json({ ok: true, recovery: codes, ...await receipt(c) });
+});
+
+app.post('/api/account/2fa/off', async (c) => {
+  const me: User = c.get('user');
+  const body = await jsonBody(c);
+  const row = await getTwoStep(c.env.DB, me.sub);
+  const secret = String(row?.totp_secret || '');
+  const on = Number(row?.totp_on) === 1;
+  if (!on) return c.json({ ok: true, already_off: true });
+  // Switching it off is a security decision, so it costs a code - the current
+  // one, or a recovery code if the phone is gone.
+  let ok = await totpVerify(secret, body.code);
+  if (!ok) {
+    let list: string[] = [];
+    try { list = JSON.parse(String(row.totp_recovery || '[]')); } catch { list = []; }
+    const typed = String(body.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const idx = list.indexOf(await sha256(typed));
+    if (idx >= 0) { list.splice(idx, 1); await spendRecovery(c.env.DB, me.sub, list); ok = true; }
+  }
+  if (!ok) return c.json({ error: 'bad_code', message: 'Enter the current six digits, or a recovery code, to switch it off.' }, 400);
+  await disableTotp(c.env.DB, me.sub);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', me.sub, '2fa',
+    `${me.name || me.email} switched off two-step sign-in`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
 app.patch('/api/me', async (c) => {
   const me: User = c.get('user');
   const body = await jsonBody(c);
@@ -5742,6 +5941,12 @@ const BACKUP_HIDDEN: Record<string, string[]> = {
   notifications: ['html'],
 };
 
+/** Hex SHA-256 of a file body, for the manifest inside a backup. */
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes as unknown as ArrayBuffer);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 app.get('/api/backup', async (c) => {
   const u: User = c.get('user');
   // The same people who may read the activity log: a backup is the whole
@@ -5754,6 +5959,12 @@ app.get('/api/backup', async (c) => {
     return c.json({ error: 'forbidden', message: 'A backup is the whole workspace: it needs the Activity screen.' }, 403);
   }
   const db = c.env.DB;
+  // The audit row goes in *before* the tables are read, so it is inside the box
+  // it describes - and so the manifest's own counts are not one short of the
+  // workspace the moment the download finishes. A backup that cannot pass its
+  // own check would teach people to ignore the check.
+  await logEvent(db, { sub: u.sub, name: u.name }, 'workspace', null, 'backup',
+    `${u.name || 'user'} took a full backup`);
   const data: Record<string, Array<Record<string, unknown>>> = {};
   for (const table of BACKUP_TABLES) {
     let res: any;
@@ -5810,8 +6021,25 @@ app.get('/api/backup', async (c) => {
     files.push({ name, body: text(csvOf(data[table])) });
   }
 
-  await logEvent(db, { sub: u.sub, name: u.name }, 'workspace', null, 'backup',
-    `${u.name || 'user'} downloaded a full backup (${Object.values(data).reduce((n, r) => n + r.length, 0)} rows)`);
+  // A backup nobody checked is a hope. The manifest says, in numbers a restore
+  // can be held against, what was in the workspace at the moment it was taken -
+  // and a hash for every file, so a truncated download is not discovered a year
+  // later. It is one small file and it travels inside the zip.
+  const manifest = {
+    app: 'ARS Solartech',
+    format: 1,
+    schema_version: SCHEMA_VERSION,
+    taken_at: nowISO(),
+    taken_by: { sub: u.sub, name: u.name, email: u.email },
+    tables: Object.fromEntries(Object.entries(data).map(([t, rows]) => [t, rows.length])),
+    files: await Promise.all(files.map(async (f) => ({
+      name: f.name, bytes: f.body.byteLength, sha256: await sha256Hex(f.body),
+    }))),
+  };
+
+  // The manifest describes the files and is then the last file, so its own name
+  // is not in its own list: it is the one file whose hash cannot be inside it.
+  files.push({ name: 'manifest.json', body: text(JSON.stringify(manifest, null, 2)) });
 
   const zip = zipStore(files);
   return new Response(zip as unknown as BodyInit, {
@@ -5821,6 +6049,64 @@ app.get('/api/backup', async (c) => {
       'cache-control': 'private, no-store',
       'x-robots-tag': 'noindex, nofollow, noarchive',
     },
+  });
+});
+
+/**
+ * Does this backup still match the workspace?
+ *
+ * A backup is only worth the day it can be trusted. The zip carries a
+ * `manifest.json` - a row count for every table and a hash for every file - and
+ * this says, table by table, whether the workspace in front of you is the one
+ * that file describes. Before a restore it answers "is this the file I think it
+ * is"; after one it answers "did every row arrive".
+ *
+ * It is a read, so it needs the same power as the download itself.
+ */
+app.post('/api/backup/verify', async (c) => {
+  const caps = (c.get('caps') || {}) as Record<string, boolean>;
+  if (!caps.page_activity) {
+    return c.json({ error: 'forbidden', message: 'A backup is the whole workspace: it needs the Activity screen.' }, 403);
+  }
+  const body = await jsonBody(c).catch(() => ({} as Record<string, any>));
+  const manifest = body && body.manifest;
+  if (!manifest || typeof manifest !== 'object' || !manifest.tables || typeof manifest.tables !== 'object') {
+    return c.json({
+      error: 'bad_manifest',
+      message: 'That is not a backup manifest. Open the backup zip and pick the file called manifest.json.',
+    }, 400);
+  }
+  const db = c.env.DB;
+  const live: Record<string, number> = {};
+  for (const table of BACKUP_TABLES) {
+    try {
+      const row = await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>();
+      live[table] = Number(row?.n) || 0;
+    } catch { /* a table this workspace does not have yet */ }
+  }
+  const rows: Array<{ table: string; backup: number; live: number; same: boolean }> = [];
+  for (const [table, n] of Object.entries(manifest.tables as Record<string, unknown>)) {
+    const backup = Number(n) || 0;
+    rows.push({ table, backup, live: live[table] ?? 0, same: (live[table] ?? 0) === backup });
+  }
+  const differ = rows.filter((r) => !r.same);
+  const files = Array.isArray(manifest.files) ? manifest.files.filter((f: any) => f && f.name) : [];
+  await logEvent(db, { sub: (c.get('user') as any).sub, name: (c.get('user') as any).name },
+    'workspace', null, 'backup',
+    `checked backup ${manifest.taken_at || ''} - ${differ.length ? `${differ.length} table(s) differ` : 'every table matches'}`.trim());
+  return c.json({
+    ok: differ.length === 0,
+    taken_at: manifest.taken_at || null,
+    taken_by: manifest.taken_by || null,
+    schema_version: manifest.schema_version ?? null,
+    schema_now: SCHEMA_VERSION,
+    tables: rows,
+    differ: differ.map((r) => r.table),
+    files: files.map((f: any) => ({ name: String(f.name), sha256: String(f.sha256 || '') })),
+    // A count that matches is not the same as a row that matches, and saying so
+    // is cheaper than being believed about something this is not.
+    note: 'Counts only: every table is compared row for row in number, not in content.',
+    ...await receipt(c),
   });
 });
 
@@ -6032,6 +6318,27 @@ async function receipt(c: any) {
  * Every key that was not requested is left out entirely: that is what keeps the
  * payload small, and the client treats a missing key as "unchanged".
  */
+/**
+ * The settings a person who cannot open Settings still needs.
+ *
+ * Two decisions, both about what a delta is for: the access matrix and the mail
+ * templates are read by one screen, so sending them to everybody on every
+ * settings save is 2.6KB of payload nobody on that screen can use. The mute list
+ * is the one entry inside `notify` that is drawn outside it - "an admin muted
+ * you" shows on a person's own mail card - so that comes along.
+ */
+function settingsForNonAdmin(s: Settings): Record<string, unknown> {
+  const row: Record<string, unknown> = { ...s };
+  delete row.access;
+  delete row.accessPeople;
+  delete row.accessDept;
+  delete row.accessCustom;
+  delete row.accessGrants;
+  delete row.profileDepts;
+  row.notify = { mailMute: (s.notify && s.notify.mailMute) || [] };
+  return row;
+}
+
 async function expandDelta(c: any, changes: Record<string, any>) {
   const env = c.env as Env;
   const db = env.DB;
@@ -6073,10 +6380,18 @@ async function expandDelta(c: any, changes: Record<string, any>) {
   }
   if (changes.tags) out.tags = await listAllTags(db);
   if (changes.settings) {
-    out.settings = settings;
+    // Who may do what is the part of a settings change that reaches everybody;
+    // the mail templates (1.3KB) and the access matrix (1.2KB) are drawn only on
+    // the Settings screen, and together they are most of a 3.5KB row. A caller
+    // who cannot open that screen is sent the rest - branding, terms, durations,
+    // holidays - plus its own buttons in `capabilities`, which is what it acts
+    // on. The client merges the row it is given over the one it holds, so a key
+    // that is not sent is not a key that is deleted.
+    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+    out.settings = caps.settings ? settings : settingsForNonAdmin(settings);
     // The matrix just moved, so the caller's own powers moved with it - without
     // this, an admin who ticked a box kept the old buttons until a reload.
-    out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+    out.capabilities = caps;
   }
   // Work requests are a handful of rows and they change whenever a step changes
   // hands, so they ride along with every delta instead of needing a signal of
@@ -6600,6 +6915,69 @@ app.post('/api/notifications/retry', async (c) => {
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'notify', null, 'retry',
     `${sent} message(s) re-sent, ${still} still failing`);
   return c.json({ ok: true, sent, still, ...await receipt(c) });
+});
+
+/**
+ * Send one failed message again, by a channel a person chose.
+ *
+ * WhatsApp is the channel that fails on a real phone - a number that never
+ * joined, a 24-hour window, a template Meta did not approve. The honest answer
+ * to that is not "quietly mail a copy of everything": mail is for what somebody
+ * decided to mail. So a failed row can be handed to email here, once, by the
+ * person looking at it.
+ *
+ * The row keeps its history: `channel` becomes the channel that actually
+ * carried it, and the failure it replaced stays in `error` on the audit row.
+ */
+app.post('/api/notifications/:id/resend', async (c) => {
+  const denied = guard(c, 'settings');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const body = await jsonBody(c).catch(() => ({} as Record<string, any>));
+  const channel = String((body && body.channel) || 'email');
+  if (channel !== 'email') return c.json({ error: 'bad_channel', message: 'Only email can be chosen by hand today' }, 400);
+  const settings = await getSettings(c.env.DB);
+  if (!settings.notify.email) {
+    return c.json({ error: 'email_off', message: 'Email is switched off in Settings -> Mail, so there is nowhere to send it.' }, 400);
+  }
+  if (!c.env.RESEND_API_KEY) {
+    return c.json({ error: 'no_key', message: 'RESEND_API_KEY is not set on the Worker' + secretHint('RESEND_API_KEY') }, 400);
+  }
+  const id = c.req.param('id');
+  const row = await c.env.DB
+    .prepare('SELECT id, at, channel, target, title, body, status, error, sub, order_id, wa_id FROM notifications WHERE id = ?')
+    .bind(id)
+    .first<any>();
+  if (!row) return c.json({ error: 'not_found', message: 'That message is not in the outbox' }, 404);
+  // Where it goes: the account it was queued for, or the address in the row.
+  let to = '';
+  if (row.sub) {
+    const u = (await listUsers(c.env.DB)).find((x) => String(x.sub) === String(row.sub));
+    to = String((u && u.email) || '').trim();
+  }
+  if (!to && /^[^@\s]+@[^@\s]+$/.test(String(row.target || ''))) to = String(row.target).trim();
+  if (!to) {
+    return c.json({
+      error: 'no_address',
+      message: 'There is no email address for that message - the person has none on their account, and the row carries only a phone number.',
+    }, 400);
+  }
+  // The email is the same words, with a line that says where it came from.
+  const send = {
+    ...row,
+    channel: 'email',
+    target: to,
+    body: `${row.body || ''}\n\n(mailed instead of WhatsApp: ${row.error || 'the message did not go through'})`,
+  };
+  await c.env.DB.prepare("UPDATE notifications SET status = 'queued', channel = 'email', target = ? WHERE id = ?").bind(to, id).run();
+  await deliverOne(c.env, settings, send);
+  const after = await getNotificationStatus(c.env.DB, id);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'notify', row.order_id || null, 'resend',
+    `${me.name || 'user'} sent message ${id} by email instead of ${row.channel}`);
+  if (after !== 'sent') {
+    return c.json({ error: 'send_failed', message: 'The mail provider refused it too - see the outbox row for the reason.' }, 502);
+  }
+  return c.json({ ok: true, channel: 'email', to, ...await receipt(c) });
 });
 
 app.post('/api/notifications/test', async (c) => {
@@ -8599,8 +8977,26 @@ app.put('/api/docs/:kind/:id/edits', async (c) => {
   // request that only carries lines must not touch the register. Only what was
   // sent is written.
   const asked = body && body.fields;
+  const current = await getEdits(c.env.DB, store, id);
+  // Two people, one sheet. A save carries the `updated_at` of the version the
+  // screen was drawn from; if the stored copy has moved since, nothing is
+  // overwritten and the person is told whose version is on the paper. A caller
+  // that sends no base (the printed link, a script, an older tab) keeps the old
+  // last-writer-wins behaviour rather than being locked out.
+  const baseAt = body && typeof body.baseAt === 'string' ? body.baseAt : '';
+  if (asked !== undefined && baseAt && current.updated_at && String(current.updated_at) > baseAt) {
+    const mins = Math.max(0, Math.round((Date.now() - Date.parse(current.updated_at)) / 60000));
+    const when = mins < 1 ? 'a moment ago' : mins < 60 ? `${mins} minute${mins === 1 ? '' : 's'} ago` : `${Math.round(mins / 60)} hour(s) ago`;
+    return c.json({
+      error: 'stale_doc',
+      message: `${current.updated_by_name || 'Somebody else'} saved this document ${when}, after you opened it. Nothing was overwritten - reload to see their version, then type again.`,
+      by: current.updated_by_name || null,
+      at: current.updated_at,
+      fields: current.fields,
+    }, 409);
+  }
   const edits = asked === undefined
-    ? await getEdits(c.env.DB, store, id)
+    ? current
     : await saveEdits(c.env.DB, store, id, asked || {}, { sub: u.sub, name: u.name });
   if (asked && Object.keys(asked).length) touched.push(`${Object.keys(asked).length} line(s) edited`);
   else if (asked && !Object.keys(asked).length && !touched.length) touched.push('every typed line cleared');
@@ -8611,6 +9007,58 @@ app.put('/api/docs/:kind/:id/edits', async (c) => {
       `${u.name || 'user'} edited ${word} ${id}: ${touched.join(', ')}`);
   }
   return c.json({ ok: true, fields: edits.fields, updated_at: edits.updated_at, updated_by_name: edits.updated_by_name, ...await receipt(c) });
+});
+
+/**
+ * What happened after WhatsApp accepted a message.
+ *
+ * Meta posts a status callback to a URL you register with the app: `sent`,
+ * `delivered`, `read`, or a failure with a code. Until now the outbox said
+ * "sent" and nobody could tell whether a phone ever showed the message - which
+ * for a lorry leaving at 6am is the only part that matters.
+ *
+ * The URL is public by nature, so it is protected the way Meta protects it: the
+ * GET handshake needs the verify token, and the POST is refused unless the app
+ * secret is known and the payload is signed - no signature, no receipt.
+ */
+app.get('/api/webhooks/whatsapp', (c) => {
+  const q = c.req.query();
+  const token = String(c.env.WHATSAPP_VERIFY_TOKEN || '');
+  if (!token) return c.text('whatsapp receipts are not configured', 503);
+  if (q['hub.mode'] !== 'subscribe') return c.text('nothing to see', 400);
+  if (String(q['hub.verify_token'] || '') !== token) return c.text('forbidden', 403);
+  return c.text(String(q['hub.challenge'] || ''), 200);
+});
+
+app.post('/api/webhooks/whatsapp', async (c) => {
+  const secret = String(c.env.WHATSAPP_APP_SECRET || '');
+  if (!secret) return c.json({ error: 'not_configured' }, 503);
+  const raw = await c.req.text();
+  const given = (c.req.header('x-hub-signature-256') || '').trim();
+  const mac = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sigBytes = new Uint8Array(await crypto.subtle.sign('HMAC', mac, new TextEncoder().encode(raw)));
+  const expected = 'sha256=' + [...sigBytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+  if (!given || given !== expected) return c.json({ error: 'bad_signature' }, 401);
+  let payload: any = null;
+  try { payload = JSON.parse(raw); } catch { return c.json({ error: 'bad_json' }, 400); }
+  let kept = 0;
+  for (const entry of (payload && payload.entry) || []) {
+    for (const change of (entry.changes || [])) {
+      const value = (change && change.value) || {};
+      for (const st of (value.statuses || [])) {
+        const waId = String(st.id || '');
+        const status = String(st.status || '');
+        if (!waId || !status) continue;
+        const at = st.timestamp ? new Date(Number(st.timestamp) * 1000).toISOString() : nowISO();
+        const bad = st.errors && st.errors[0] ? `${st.errors[0].code || ''} ${st.errors[0].title || st.errors[0].message || ''}`.trim() : null;
+        await recordWaReceipt(c.env.DB, waId, status, at, bad);
+        kept += 1;
+      }
+    }
+  }
+  // Always 200: a non-2xx makes Meta retry the same callback for a day.
+  return c.json({ ok: true, kept });
 });
 
 /** The file itself, for a signed-in person who just wants the PDF. */

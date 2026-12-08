@@ -208,3 +208,108 @@ export function describeAgent(ua: string | null): string {
     : '';
   return os ? `${browser} on ${os}` : browser;
 }
+
+/* ── two-step sign-in (TOTP) ─────────────────────────────────
+ * The code an authenticator app shows, computed here rather than in a
+ * dependency: RFC 6238 is an HMAC over the time step, and the platform already
+ * has HMAC. Twenty bytes of secret, base32 as every app displays it, six digits,
+ * thirty seconds, and one step of slack either side for a phone whose clock is a
+ * few seconds off.
+ */
+
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+/** Base32, as an authenticator app prints it. Padding is dropped: it is noise. */
+export function base32(bytes: Uint8Array): string {
+  let bits = 0;
+  let value = 0;
+  let out = '';
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += B32[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += B32[(value << (5 - bits)) & 31];
+  return out;
+}
+
+export function fromBase32(text: string): Uint8Array {
+  const clean = String(text || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  const out: number[] = [];
+  let bits = 0;
+  let value = 0;
+  for (const ch of clean) {
+    const idx = B32.indexOf(ch);
+    if (idx < 0) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return new Uint8Array(out);
+}
+
+/** A new secret: 160 bits, the length RFC 4226 recommends for HMAC-SHA1. */
+export function newTotpSecret(): string {
+  const bytes = new Uint8Array(20);
+  crypto.getRandomValues(bytes);
+  return base32(bytes);
+}
+
+/** The six digits for one time step. */
+export async function totpAt(secret: string, atMs = Date.now()): Promise<string> {
+  const step = Math.floor(atMs / 30000);
+  const msg = new Uint8Array(8);
+  let n = step;
+  for (let i = 7; i >= 0; i -= 1) {
+    msg[i] = n & 0xff;
+    n = Math.floor(n / 256);
+  }
+  const key = await crypto.subtle.importKey(
+    'raw', fromBase32(secret) as unknown as ArrayBuffer, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign'],
+  );
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, msg as unknown as ArrayBuffer));
+  const off = mac[mac.length - 1] & 0x0f;
+  const bin = ((mac[off] & 0x7f) << 24) | (mac[off + 1] << 16) | (mac[off + 2] << 8) | mac[off + 3];
+  return String(bin % 1_000_000).padStart(6, '0');
+}
+
+/**
+ * Does this code belong to this secret, now?
+ *
+ * Comparison is constant-time-ish by construction: both sides are six digits
+ * and the loop does not stop early. One step of slack either side, which is what
+ * every authenticator app documents and what a phone with a slow clock needs.
+ */
+export async function totpVerify(secret: string, code: unknown, window = 1): Promise<boolean> {
+  const typed = String(code ?? '').replace(/\D/g, '');
+  if (!secret || typed.length !== 6) return false;
+  const now = Date.now();
+  for (let d = -window; d <= window; d += 1) {
+    const expected = await totpAt(secret, now + d * 30000);
+    let diff = 0;
+    for (let i = 0; i < 6; i += 1) diff |= expected.charCodeAt(i) ^ typed.charCodeAt(i);
+    if (diff === 0) return true;
+  }
+  return false;
+}
+
+/** The otpauth:// URI an authenticator app understands, from a scanned QR. */
+export function otpauthUrl(secret: string, account: string, issuer = 'ARS Solartech CRM'): string {
+  const label = encodeURIComponent(`${issuer}:${account}`);
+  const params = new URLSearchParams({ secret, issuer, algorithm: 'SHA1', digits: '6', period: '30' });
+  return `otpauth://totp/${label}?${params.toString()}`;
+}
+
+/** A recovery code: eight characters, read aloud and typed once. */
+export function newRecoveryCode(): string {
+  const bytes = new Uint8Array(5);
+  crypto.getRandomValues(bytes);
+  const raw = base32(bytes).replace(/[01OI]/g, '').slice(0, 8).padEnd(8, 'X');
+  return `${raw.slice(0, 4)}-${raw.slice(4)}`;
+}

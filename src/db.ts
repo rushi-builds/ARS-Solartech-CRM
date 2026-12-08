@@ -586,6 +586,77 @@ export async function findUserByEmail(db: D1Database, email: string): Promise<Au
     .first<AuthRow>();
 }
 
+/* ── two-step sign-in ────────────────────────────────────── */
+
+export type TwoStepRow = {
+  sub: string;
+  email: string | null;
+  name: string | null;
+  active: number | null;
+  role: string | null;
+  totp_secret: string | null;
+  totp_on: number | null;
+  totp_recovery: string | null;
+};
+
+export async function getTwoStep(db: D1Database, sub: string): Promise<TwoStepRow | null> {
+  return await db
+    .prepare('SELECT sub, email, name, active, role, totp_secret, totp_on, totp_recovery FROM users WHERE sub = ?')
+    .bind(sub)
+    .first<TwoStepRow>();
+}
+
+export async function getTwoStepByEmail(db: D1Database, email: string): Promise<TwoStepRow | null> {
+  return await db
+    .prepare('SELECT sub, email, name, active, role, totp_secret, totp_on, totp_recovery FROM users WHERE lower(email) = lower(?)')
+    .bind(email)
+    .first<TwoStepRow>();
+}
+
+/** Store a secret without switching two-step on: it is on only when a code proved it. */
+export async function setTotpSecret(db: D1Database, sub: string, secret: string | null): Promise<void> {
+  await db.prepare('UPDATE users SET totp_secret = ?, totp_on = 0, totp_recovery = NULL WHERE sub = ?').bind(secret, sub).run();
+}
+
+export async function enableTotp(db: D1Database, sub: string, recovery: string[]): Promise<void> {
+  await db.prepare('UPDATE users SET totp_on = 1, totp_recovery = ? WHERE sub = ?')
+    .bind(JSON.stringify(recovery), sub).run();
+}
+
+/** One recovery code is spent, the rest stay. */
+export async function spendRecovery(db: D1Database, sub: string, remaining: string[]): Promise<void> {
+  await db.prepare('UPDATE users SET totp_recovery = ? WHERE sub = ?').bind(JSON.stringify(remaining), sub).run();
+}
+
+export async function disableTotp(db: D1Database, sub: string): Promise<void> {
+  await db.prepare('UPDATE users SET totp_on = 0, totp_secret = NULL, totp_recovery = NULL WHERE sub = ?').bind(sub).run();
+}
+
+/**
+ * The five minutes between the password and the code.
+ *
+ * A row, not a signed string: it is single-use by construction, it can be
+ * revoked by deleting a row, and a stale tab cannot replay it from history.
+ */
+export async function createLoginTicket(db: D1Database, sub: string, ttlMs = 5 * 60 * 1000): Promise<string> {
+  const id = crypto.randomUUID();
+  const at = nowISO();
+  const exp = new Date(Date.now() + ttlMs).toISOString();
+  await db.prepare('DELETE FROM login_tickets WHERE expires_at < ?').bind(at).run();
+  await db.prepare('INSERT INTO login_tickets (id, sub, at, expires_at) VALUES (?, ?, ?, ?)').bind(id, sub, at, exp).run();
+  return id;
+}
+
+/** Read a ticket and burn it in the same breath: use once, whatever happens next. */
+export async function takeLoginTicket(db: D1Database, id: string): Promise<{ sub: string } | null> {
+  const row = await db.prepare('SELECT sub, expires_at, used_at FROM login_tickets WHERE id = ?').bind(id)
+    .first<{ sub: string; expires_at: string; used_at: string | null }>();
+  if (!row || row.used_at) return null;
+  if (Date.parse(row.expires_at) < Date.now()) return null;
+  await db.prepare('UPDATE login_tickets SET used_at = ? WHERE id = ?').bind(nowISO(), id).run();
+  return { sub: row.sub };
+}
+
 /** True when nobody has been created yet, i.e. the first-run setup screen. */
 export async function noUsersYet(db: D1Database): Promise<boolean> {
   const row = await db.prepare('SELECT COUNT(*) AS n FROM users').first<{ n: number }>();
@@ -2374,6 +2445,10 @@ export type NotificationRow = {
   error: string | null;
   sub: string | null;
   order_id: string | null;
+  /** The provider's id, once WhatsApp has accepted the message. */
+  wa_id?: string | null;
+  /** The furthest receipt the provider has sent back: sent, delivered, read. */
+  wa_status?: string | null;
 };
 
 export async function queueNotification(
@@ -2418,17 +2493,58 @@ export async function finishNotification(
   id: string,
   status: 'sent' | 'failed',
   error: string | null,
+  waId?: string | null,
 ): Promise<void> {
-  await db.prepare('UPDATE notifications SET status = ?, error = ? WHERE id = ?').bind(status, error, id).run();
+  await db
+    .prepare('UPDATE notifications SET status = ?, error = ?, wa_id = COALESCE(?, wa_id) WHERE id = ?')
+    .bind(status, error, waId || null, id)
+    .run();
+}
+
+/** A WhatsApp message moved on: the provider says sent, delivered or read. */
+export async function recordWaReceipt(
+  db: D1Database,
+  waId: string,
+  status: string,
+  at: string,
+  error: string | null,
+): Promise<void> {
+  await db
+    .prepare('INSERT OR IGNORE INTO wa_receipts (wa_id, status, at, error) VALUES (?, ?, ?, ?)')
+    .bind(waId, status, at, error)
+    .run();
+}
+
+/** The furthest receipt for each of these message ids, in one read. */
+export async function waStatuses(db: D1Database, ids: string[]): Promise<Record<string, string>> {
+  if (!ids.length) return {};
+  const { results } = await db
+    .prepare(`SELECT wa_id, MAX(CASE status WHEN 'read' THEN 3 WHEN 'delivered' THEN 2 WHEN 'sent' THEN 1 ELSE 0 END) AS rank
+                FROM wa_receipts WHERE wa_id IN (${ids.map(() => '?').join(',')}) GROUP BY wa_id`)
+    .bind(...ids)
+    .all<{ wa_id: string; rank: number }>();
+  const out: Record<string, string> = {};
+  for (const r of results || []) out[r.wa_id] = r.rank >= 3 ? 'read' : r.rank >= 2 ? 'delivered' : r.rank >= 1 ? 'sent' : '';
+  return out;
 }
 
 export async function listNotifications(db: D1Database, limit = 40, sub?: string): Promise<NotificationRow[]> {
-  const cols = 'id, at, channel, target, title, body, status, error, sub, order_id';
+  const cols = 'id, at, channel, target, title, body, status, error, sub, order_id, wa_id';
   const stmt = sub
     ? db.prepare(`SELECT ${cols} FROM notifications WHERE sub = ? ORDER BY at DESC LIMIT ?`).bind(sub, limit)
     : db.prepare(`SELECT ${cols} FROM notifications ORDER BY at DESC LIMIT ?`).bind(limit);
   const { results } = await stmt.all<NotificationRow>();
-  return results || [];
+  const rows = results || [];
+  // One extra read for the whole page, and only when something in it went by
+  // WhatsApp: "delivered" is a fact about a phone, not about a send.
+  const ids = [...new Set(rows.map((r) => r.wa_id).filter(Boolean))] as string[];
+  if (ids.length) {
+    try {
+      const statuses = await waStatuses(db, ids);
+      for (const row of rows) if (row.wa_id) row.wa_status = statuses[row.wa_id] || null;
+    } catch { /* a workspace from before the receipts table: no column, no problem */ }
+  }
+  return rows;
 }
 
 // ---------------- workload ----------------

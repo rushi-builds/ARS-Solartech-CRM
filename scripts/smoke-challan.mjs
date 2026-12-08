@@ -35,6 +35,8 @@ const ok = (cond, label, extra = '') => {
 const docpdf = readFileSync('src/docpdf.ts', 'utf8');
 const docs = readFileSync('src/docs.ts', 'utf8');
 const worker = readFileSync('src/worker.ts', 'utf8');
+const appjs = readFileSync('public/app.js', 'utf8');
+const live = readFileSync('src/live.ts', 'utf8');
 
 /* ── the webhook has two shapes, and picks between them ─────────────────── */
 console.log('\nthe webhook');
@@ -61,6 +63,17 @@ ok(/const remarkAt = remarkLines\.map/.test(docpdf)
   && /top - remarkAt\[i\]/.test(docpdf),
   'the box is sized from the lowest line it holds');
 ok(/add the rate on order|Add the rate on order/i.test(docpdf) === false, 'nor is it rewritten on the sheet');
+
+/* ── two people, one sheet ──────────────────────────────────────────────── */
+console.log('\ntwo people, one sheet');
+ok(/error: 'stale_doc'/.test(worker) && /String\(current\.updated_at\) > baseAt/.test(worker),
+  'a save built on an older copy is refused, not written over');
+ok(/const baseAt = body && typeof body.baseAt === 'string'/.test(worker), 'and the base is optional, so old callers still work');
+ok(/baseAt\s*\}\s*\)/.test(appjs) || /\{ fields, numbers, baseAt \}/.test(appjs), 'the editor sends the version it was drawn from');
+ok(/stale_doc' \|\| e\.status === 409\)\) loadDocs\(true\)/.test(appjs), 'and reloads the other person\'s version instead of retyping');
+ok(/doc: S\.docEdit && S\.docEdit\.kind && S\.docEdit\.id/.test(appjs), 'the pencil says which sheet this tab has open');
+ok(/sub !== me && \(p\.doc === raw \|\| p\.doc === key\)/.test(appjs), 'and the warning is for that sheet only');
+ok(/doc: typeof msg\.doc === 'string'/.test(String(live)), 'the presence channel carries it');
 
 /* ── the tax invoice is untouched ───────────────────────────────────────── */
 console.log('\nthe tax invoice');
@@ -183,6 +196,28 @@ try {
   const longPdf = await get(`/api/docs/challan/${dispatchId}/pdf`);
   ok(longPdf.status === 200 && longPdf.text.includes('%PDF'), 'and the sheet still renders with it', `HTTP ${longPdf.status}`);
   await put(`/api/docs/challan/${dispatchId}/edits`, { fields: { challanRemark: 'Gate 2 delivery, crane included' } });
+
+  console.log('\ntwo people, one sheet');
+  // A fresh write is the version both people would have opened.
+  const seed = await put(`/api/docs/challan/${dispatchId}/edits`, { fields: { notes: 'Loaded by Ravi' } });
+  ok(seed.status === 200, 'the sheet is written once', `HTTP ${seed.status}`);
+  const base = seed.json && seed.json.updated_at;
+  const first = await put(`/api/docs/challan/${dispatchId}/edits`, {
+    fields: { notes: 'Loaded by Ravi' }, baseAt: base,
+  });
+  ok(first.status === 200, 'a save built on the current copy goes through', `HTTP ${first.status} ${first.json?.message || ''}`);
+  const second = await put(`/api/docs/challan/${dispatchId}/edits`, {
+    fields: { notes: 'Typed by Amit' }, baseAt: base,
+  });
+  ok(second.status === 409 && second.json?.error === 'stale_doc', 'a save built on the older copy is refused',
+    `HTTP ${second.status} ${second.json?.message || ''}`);
+  ok(!!second.json?.by || !!second.json?.at, 'and it names whose version is on the paper',
+    `${second.json?.by || '-'} ${second.json?.at || ''}`);
+  const after409 = await get(`/api/docs/challan/${dispatchId}`);
+  ok(!/Typed by Amit/.test(JSON.stringify(after409.json || {})), 'nothing of the refused save was written');
+  ok(/Loaded by Ravi/.test(JSON.stringify(after409.json || {})), 'the first save is still the one on the sheet');
+  const legacy = await put(`/api/docs/challan/${dispatchId}/edits`, { fields: { notes: 'No base at all' } });
+  ok(legacy.status === 200, 'a caller that sends no base keeps last-writer-wins', `HTTP ${legacy.status}`);
 
   console.log('\nand the PDF is still built');
   const pdf = await get(`/api/docs/challan/${dispatchId}/pdf`);
