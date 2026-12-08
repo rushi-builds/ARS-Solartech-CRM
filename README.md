@@ -78,15 +78,17 @@ on - stays a card. A button that goes nowhere is worse than a plain one.
 
 ### One width, one middle
 
-The stage table is a table, not a form, and it has two halves. On the left: the
-22px rail, the step's name (220px) and its status (108px) - what the step is and
-where it has got to, read together. On the right, as one block: planned date
-100px, assigned-to 168px, done date 100px, action 114px. Between the halves is a
-shoulder - a single flexible column that takes all the spare width, so the left
-half stays next to the name and the controls stay together on the right instead
-of being smeared across the drawer in equal parts. Every other track is a fixed
-width, so the columns line up from row to row, and the people field is wide
-enough to read a full name.
+The stage table is a table, not a form, and it is evenly spaced because nothing
+in it is flexible. Seven fixed tracks: 24px rail, 162px step name, 120px status,
+124px planned date, 200px assigned-to, 124px done date, 134px action - each one
+sized to what it holds, the people field wide enough to read a full name, and
+the seven of them plus their seams adding up to the width of the drawer.
+
+That last part is the whole trick. A column that eats the slack (\`1fr\`) opens
+one hole after the step's name; a single spacer column opens one before the
+dates; and either way the rest of the row looks crowded beside it. With every
+track fixed, the row fills the width, every seam is the same seam, and the few
+pixels left over are shared equally between them.
 
 The date, the name field and the action are one control in three places: 32px
 tall, a 9px corner, a hairline edge, 11.5-12px of text with its icon - the dates

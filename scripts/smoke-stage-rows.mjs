@@ -143,14 +143,13 @@ else {
   // the chips line up from row to row.
   // Six columns: the team column went, and its width went to the stage name and
   // the assignees - the two things that were being cut off.
-  // # · Stage/Task · Status · [shoulder] · Planned · Assigned · Done · Action.
-  // The step and its state read together on the left, the controls on the right.
+  // # · Stage/Task · Status · Planned · Assigned · Done · Action: seven columns,
+  // every one of them the width its content needs.
   // Progress is gone: a step's percentage was derived from its state chip, so
   // it was the same fact twice, drawn in a column of its own.
-  const want = ['#', 'stage / task', 'status', '', 'planned date', 'assigned to', 'done date', 'action'];
-  if (labels.length !== 8) problems.push('header has ' + labels.length + ' columns, expected 8');
+  const want = ['#', 'stage / task', 'status', 'planned date', 'assigned to', 'done date', 'action'];
+  if (labels.length !== 7) problems.push('header has ' + labels.length + ' columns, expected 7');
   if (labels.includes('progress')) problems.push('the progress column is back in the header');
-  if (!head.querySelector('.stage-gap')) problems.push('the shoulder between the two halves has no header cell');
   want.forEach((w, i) => { if (labels[i] !== w) problems.push(`header column ${i + 1} is "${labels[i]}", expected "${w}"`); });
 }
 
@@ -159,7 +158,7 @@ const host = box(result.html);
 const row = host.querySelector('.stage-row');
 if (!row) problems.push('no stage row rendered');
 if (!row.classList.contains('current')) problems.push('current stage is not highlighted');
-const cells = ['.stage-rail', '.stage-cell', '.stage-state', '.stage-gap', '.stage-plan', '.stage-done-cell', '.stage-who', '.stage-act'];
+const cells = ['.stage-rail', '.stage-cell', '.stage-state', '.stage-plan', '.stage-done-cell', '.stage-who', '.stage-act'];
 cells.forEach((c) => { if (!row.querySelector(c)) problems.push('pending row is missing its ' + c + ' cell'); });
 
 const chip = row.querySelector('.stage-plan .date-chip .date-txt');
@@ -421,23 +420,31 @@ if (!/Done/.test(doneRow.querySelector('.stage-chip')?.textContent || '')) probl
     return out;
   };
   const tracks = grid ? splitTracks(grid[1]) : [];
-  // rail · name · status · shoulder · planned · assigned · done · action
-  if (tracks.join(' ') !== '22px 220px 108px minmax(24px, 1fr) 100px 168px 100px 114px') {
-    problems.push('the stage table columns are not the eight the row is drawn on (' + tracks.join(' ') + ')');
+  // rail · name · status · planned · assigned · done · action
+  if (tracks.join(' ') !== '24px 162px 120px 124px 200px 124px 134px') {
+    problems.push('the stage table columns are not the seven the row is drawn on (' + tracks.join(' ') + ')');
   }
-  // Exactly one track is flexible - the shoulder between the step's state and
-  // its controls. Nothing else may eat the slack, or the columns stop lining up.
-  const flex = tracks.map((t, i) => (/fr|%/.test(t) ? i : -1)).filter((i) => i >= 0);
-  if (flex.join(',') !== '3') problems.push('the slack is not held by the one shoulder column (' + tracks.join(' ') + ')');
-  if (tracks.length === 8) {
-    if (tracks[4] !== tracks[6]) problems.push('the planned and done dates are different widths');
-    if (parseInt(tracks[7], 10) >= 136) problems.push('the action box did not get narrower than it was');
+  // No track eats the slack. A flexible column opens a hole after the step's
+  // name (or before the dates), and one hole is all it takes for the row to
+  // stop looking evenly spaced.
+  if (tracks.some((t) => /fr|%|auto/.test(t))) {
+    problems.push('a column is still flexible, so the seams cannot be equal (' + tracks.join(' ') + ')');
+  }
+  if (tracks.length === 7) {
+    if (tracks[3] !== tracks[5]) problems.push('the planned and done dates are different widths');
+    if (parseInt(tracks[6], 10) >= 136) problems.push('the action box did not get narrower than it was');
     // The people field is the roomiest control: a full name has to read in it.
-    if (parseInt(tracks[5], 10) < 160) problems.push('the name field is too narrow for a full name (' + tracks[5] + ')');
-    if (parseInt(tracks[1], 10) > 240) problems.push('the step-name column is wide enough to open a hole after it');
+    if (parseInt(tracks[4], 10) < 190) problems.push('the name field is too narrow for a full name (' + tracks[4] + ')');
+    if (parseInt(tracks[1], 10) > 175) problems.push('the step-name column is wide enough to open a hole after it');
+    // The columns plus their seams have to add up to the drawer: a table that
+    // ends short leaves the last box floating in the middle of the row.
+    const sum = tracks.reduce((n, t) => n + parseInt(t, 10), 0) + 12 * 6;
+    if (sum < 940) problems.push('the columns do not fill the row (' + sum + 'px)');
   }
-  if (block && /justify-content/.test(block[1])) problems.push('the seams are still being stretched by the grid');
-  if (!/grid-template-columns: 22px[^;]*;\s*\n\s*column-gap: 8px;/.test(styles)) {
+  if (!/justify-content: space-between/.test(block ? block[1] : '')) {
+    problems.push('the few leftover pixels are not shared equally between the seams');
+  }
+  if (!/grid-template-columns: 24px[^;]*;\s*\n\s*column-gap: 12px;/.test(styles)) {
     problems.push('the table does not use one gap for every seam');
   }
   // The band has no border, the rows do - so its padding is 6/13px to keep the
