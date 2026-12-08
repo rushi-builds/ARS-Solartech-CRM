@@ -136,6 +136,31 @@ countdown left, and the forecast dispatch slips by exactly the days the step is
 late. A buffer of three days is the tight line; below it the order is AMBER, and
 past its due date RED.
 
+### The challan, the Teams card, and what did not change
+
+A **delivery challan** now says what it is on the paper: `DELIVERY CHALLAN /
+PACKING LIST`, the order and batch it travels against, no value (because no rate
+is recorded), and one free line the office can type - "Gate 2 delivery, crane
+included" - which prints under the load and nowhere else. A **tax invoice** is
+untouched: HSN, rate, GST and amount are still its columns, and `smoke:challan`
+holds that line, because a review branch had replaced them with the challan's
+four columns and would have sent customers an invoice with no tax on it.
+
+A **Microsoft Teams** incoming webhook gets a `MessageCard`, because it answers a
+bare JSON body with a page of HTML and a 400; every other gateway (Slack, n8n, a
+Zap, a shop's own relay) keeps the plain `{channel, to, title, text, at}` contract
+it has always had. The host decides, at send time.
+
+Two smaller guards, each for a failure that used to be silent: a **font** that
+will not embed falls back to the standard PDF faces instead of failing the
+download, and a **missing secret** is named once in the Worker log, with the
+`wrangler secret put` line that fixes it, instead of a channel failing one send at
+a time. A third rule was already there and had no test - a **GSTIN** must be 15
+characters (state code + PAN + entity + check digit) or it is dropped from a
+document rather than printed - so `smoke:challan` pins it on a real Worker:
+`27ABC` is dropped, `27abcde1234f1z5` is kept as `27ABCDE1234F1Z5`, and blank is
+allowed for an unregistered buyer.
+
 ### Every act answers the press
 
 "Mark done is fast" is not the same as "everything is fast". `smoke:every-act`
