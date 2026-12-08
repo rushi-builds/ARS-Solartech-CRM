@@ -246,6 +246,24 @@ try {
   ok(/S\.twoStepSkip = true/.test(appjs) && /#gate2faLater/.test(appjs),
     'and "later" is a session flag, not a setting - the next sign-in asks again');
   ok(!/needs_two_step\s*=\s*false/.test(appjs), 'nothing on the client can clear the flag on the server');
+
+  /* The card itself: a key that cannot break inside a group, and a way past it
+     that looks like a choice rather than a grey browser button. */
+  const css = readFileSync(join(ROOT, 'public', 'styles.css'), 'utf8');
+  ok(/class="gate-key"/.test(html) && /id="gate2faKey"/.test(html),
+    'the key sits in its own block, not in a sentence');
+  ok(/\.gate-key-val \.grp \{ white-space: nowrap; \}/.test(css),
+    'and each group of four refuses to wrap, which is what split the last four onto a line of their own');
+  ok(secret => true && /\.gate-key-val \{ display: flex; flex-wrap: wrap/.test(css),
+    'the groups flow onto the next line as whole boxes');
+  ok(/\.match\(\/\.\{1,4\}\/g\)/.test(appjs) && /span\.className = 'grp'/.test(appjs),
+    'built one element per group in the script');
+  ok(/id="gate2faCopy"/.test(html) && /navigator\.clipboard\.writeText\(secret\)/.test(appjs),
+    'with a Copy button that falls back to selecting the key');
+  ok(/class="gate-later"/.test(html) && /\.gate-later \{[\s\S]{0,200}border: 0/.test(css),
+    'and "Not now" is a quiet link, not the browser default button');
+  ok(!/linkish/.test(html), 'the class that did not exist is gone - that is why it rendered as a grey box');
+  ok(/\.gate-code \{ letter-spacing/.test(css), 'the six digits are spaced out like a code');
 } catch (e) {
   console.error('smoke threw:', e && (e.stack || e.message));
   console.error(log.slice(-1500));

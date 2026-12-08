@@ -306,6 +306,47 @@ small { font-size: 11.5px; }
 .gate-sub { color: var(--text-3); font-size: 12.5px; margin: -6px 0 8px; }
 .gate-form .btn.large { width: 100%; margin-top: 8px; }
 
+/* ── the setup key on the two-step gate ───────────────────────────
+   Sixteen base32 characters in a proportional font break wherever the line
+   ends, so "J7BN VYSA" used to fall on a line of its own and read like a
+   different key. Each group of four is now an inline box that cannot be split,
+   on a surface that makes it look like something to copy rather than a
+   sentence. */
+.gate-key {
+  display: grid; gap: 7px; margin: 2px 0 4px; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2);
+}
+.gate-key-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.gate-key-label {
+  font-size: 10px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase;
+  color: var(--text-3);
+}
+.gate-key-copy {
+  padding: 2px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface);
+  color: var(--text-2); font-size: 11px; font-weight: 500; cursor: pointer;
+}
+.gate-key-copy:hover { color: var(--text); border-color: var(--text-3); }
+.gate-key-val {
+  display: flex; flex-wrap: wrap; gap: 6px 12px;
+  font-family: var(--mono); font-size: 15px; font-weight: 600; letter-spacing: .08em;
+  color: var(--text);
+}
+.gate-key-val .grp { white-space: nowrap; }
+.gate-key-hint { margin: 0; color: var(--text-3); font-size: 11.5px; line-height: 1.45; }
+.gate-key-hint b { color: var(--text-2); font-weight: 600; }
+.gate-code { letter-spacing: .35em; font-family: var(--mono); }
+/* A quiet way past the gate, not a grey browser button: it is a real choice,
+   but it is not the choice the card is asking for. */
+.gate-later {
+  justify-self: center; margin-top: 2px; padding: 4px 2px;
+  border: 0; background: none; color: var(--text-3);
+  font: inherit; font-size: 12.5px; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line);
+}
+.gate-later:hover { color: var(--text-2); text-decoration-color: currentColor; }
+/* Beside a sentence rather than under a button, so it does not centre itself. */
+.gate-later.inline { display: inline; margin: 0; font-size: inherit; }
+
 /* The door, when it is shut. A plain error page, in the same column as the
    sign-in form so the screen does not jump: the code, the two words, one grey
    line and a way back. Nothing about who decides, and nothing to read twice. */
@@ -5832,6 +5873,17 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   }
   .gate-arrow { display: inline-block; font-size: 26px; font-weight: 400; line-height: 1; }
   .gate-form .link-btn { display: block; margin-top: 23px; padding: 0; color: #86501e; font-size: 16px; font-weight: 500; text-align: center; }
+  /* The same card on a phone: the key keeps its boxes, the code field gets the
+     tall icon-field shape the rest of this card uses. */
+  .gate-key { padding: 12px 14px; border-radius: 18px; background: rgba(255, 255, 255, .56); }
+  .gate-key-val { font-size: 16px; }
+  .gate-form .gate-code {
+    height: 60px; width: 100%; padding: 0 17px; border: 1px solid rgba(0, 0, 0, .19);
+    border-radius: 18px; background: rgba(255, 255, 255, .56); color: #171717;
+    font-size: 20px; letter-spacing: .35em; text-align: center;
+  }
+  .gate-form .gate-code:focus { border-color: rgba(222, 127, 19, .8); box-shadow: 0 0 0 3px rgba(222, 127, 19, .09); }
+  .gate-later { display: block; margin: 6px auto 0; color: #86501e; font-size: 15px; font-weight: 500; text-align: center; }
   .gate-rule { display: block; width: 55px; height: 1px; margin: 18px auto 14px; background: rgba(0, 0, 0, 0.07); }
   .gate-form .note {
     display: flex; align-items: center; justify-content: center; gap: 12px;
