@@ -215,6 +215,10 @@ jobs:
       # Three orders at once - one moving never moves another.
       - name: One order moving never moves another
         run: npm run smoke:multi-order
+      # Twenty orders on a real Worker: four kinds of day, and the other sixteen
+      # exactly where they were.
+      - name: Twenty orders, every flow
+        run: npm run smoke:many-orders
       # The drawer had a bare heading here, a table there and a three-column
       # strip at the bottom. It is one card shape now; this holds it to that.
       - name: Smoke-test the order drawer, section by section

@@ -8,6 +8,7 @@ import {
   sameDept,
   ADMIN_PAGES,
   PAGE_ACTIONS,
+  ACCESS_ACTIONS,
 } from './plan';
 
 /** Presets plus any custom job title an admin typed (e.g. "Store Keeper"). */
@@ -414,11 +415,13 @@ export function capabilities(
   // everybody. Everything else - the union across the departments he works - is
   // the same rule the multi-department screens already follow.
   const deptRules = grantsFor(u, deptAccess, grants);
-  // `das` is here for the same reason the others are: a tick nobody can read is
-  // a tick that does nothing. It shipped in the action list and in the Access
-  // screen, but not in this map, so "Design reassign" was granted, stored,
-  // drawn, and then answered `undefined` to every question asked of it.
-  const all: string[] = ['order', 'ovr', 'settings', 'users', 'delete', 'approve', 'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp', 'send'];
+  // `das` taught this lesson once: a tick nobody can read is a tick that does
+  // nothing. It shipped in the action list and in the Access screen, but not in
+  // this map, so "Design reassign" was granted, stored, drawn, and then answered
+  // `undefined` to every question asked of it. `hold` would have done exactly the
+  // same - the Access screen offered it and the Worker refused it - so the map is
+  // the action list itself now, and a new tick cannot be born unreadable.
+  const all: string[] = [...ACCESS_ACTIONS];
   const out: Record<string, boolean> = {};
   for (const a of all) out[a] = can(u, a, access, people, deptRules);
   // The screens travel with the powers, so the browser never has to work out a

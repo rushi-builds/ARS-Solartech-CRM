@@ -80,6 +80,10 @@ ok(/const giveHold =/.test(planSrc) && /list\.includes\('approve'\) \|\| list\.i
 ok(/\[...ACCESS_ACTIONS, ...WORK_PAGES, 'page_settings'\]/.test(planSrc), 'and the owner has it by default');
 ok(/\['hold', 'Hold order'\]/.test(appSrc), "the Access screen shows it as 'Hold order'");
 ok(/const caps = capabilities\(head, settings\.access/.test(workerSrc), 'the Worker answers with the same matrix');
+// The `das` lesson, held: the Access screen once offered a tick that
+// `capabilities()` never answered, so the power was granted, drawn and refused.
+ok(/const all: string\[\] = \[\.\.\.ACCESS_ACTIONS\];/.test(readFileSync('src/db.ts', 'utf8')),
+  'and every tick in the list is one the capability map answers');
 
 /* ── the drawer: the control above the table ────────────────── */
 ok(/function orderHoldBar\(o\)/.test(appSrc), 'there is one control for it');
