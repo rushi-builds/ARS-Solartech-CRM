@@ -657,6 +657,75 @@ export async function takeLoginTicket(db: D1Database, id: string): Promise<{ sub
   return { sub: row.sub };
 }
 
+/** Read a ticket without burning it, for the one flow that needs two attempts. */
+export async function peekLoginTicket(db: D1Database, id: string): Promise<{ sub: string } | null> {
+  const row = await db.prepare('SELECT sub, expires_at, used_at FROM login_tickets WHERE id = ?').bind(id)
+    .first<{ sub: string; expires_at: string; used_at: string | null }>();
+  if (!row || row.used_at) return null;
+  if (Date.parse(row.expires_at) < Date.now()) return null;
+  return { sub: row.sub };
+}
+
+/** Spend a ticket that was already peeked at. */
+export async function consumeLoginTicket(db: D1Database, id: string): Promise<void> {
+  await db.prepare('UPDATE login_tickets SET used_at = ? WHERE id = ? AND used_at IS NULL')
+    .bind(nowISO(), id).run();
+}
+
+/**
+ * The code that goes to a mailbox when somebody cannot use an app.
+ *
+ * Keyed by the login ticket, so the code is only ever an answer to that one
+ * half-finished sign-in: it cannot be used from another browser, and burning
+ * the ticket burns the code with it.
+ */
+export async function putLoginEmailCode(
+  db: D1Database,
+  ticket: string,
+  sub: string,
+  codeHash: string,
+  ttlMs = 10 * 60 * 1000,
+): Promise<void> {
+  const at = nowISO();
+  await db.prepare('DELETE FROM login_otps WHERE expires_at < ? OR used_at IS NOT NULL').bind(at).run();
+  await db
+    .prepare(
+      `INSERT INTO login_otps (ticket, sub, code_hash, at, expires_at, attempts, used_at)
+       VALUES (?, ?, ?, ?, ?, 0, NULL)
+       ON CONFLICT(ticket) DO UPDATE SET
+         code_hash = excluded.code_hash, at = excluded.at,
+         expires_at = excluded.expires_at, attempts = 0, used_at = NULL`,
+    )
+    .bind(ticket, sub, codeHash, at, new Date(Date.now() + ttlMs).toISOString())
+    .run();
+}
+
+export type LoginEmailCode = { code_hash: string; expires_at: string; attempts: number; used_at: string | null };
+
+export async function getLoginEmailCode(db: D1Database, ticket: string): Promise<LoginEmailCode | null> {
+  return await db
+    .prepare('SELECT code_hash, expires_at, attempts, used_at FROM login_otps WHERE ticket = ?')
+    .bind(ticket)
+    .first<LoginEmailCode>();
+}
+
+export async function bumpLoginEmailCode(db: D1Database, ticket: string): Promise<void> {
+  await db.prepare('UPDATE login_otps SET attempts = attempts + 1 WHERE ticket = ?').bind(ticket).run();
+}
+
+export async function spendLoginEmailCode(db: D1Database, ticket: string): Promise<void> {
+  await db.prepare('UPDATE login_otps SET used_at = ? WHERE ticket = ?').bind(nowISO(), ticket).run();
+}
+
+/** How many codes have been asked for in the last hour, for the send ceiling. */
+export async function loginEmailCodesSince(db: D1Database, sub: string, sinceISO: string): Promise<number> {
+  const row = await db
+    .prepare('SELECT COUNT(*) AS n FROM login_otps WHERE sub = ? AND at > ?')
+    .bind(sub, sinceISO)
+    .first<{ n: number }>();
+  return Number(row?.n || 0);
+}
+
 /** True when nobody has been created yet, i.e. the first-run setup screen. */
 export async function noUsersYet(db: D1Database): Promise<boolean> {
   const row = await db.prepare('SELECT COUNT(*) AS n FROM users').first<{ n: number }>();

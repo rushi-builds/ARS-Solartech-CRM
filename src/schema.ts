@@ -342,6 +342,19 @@ export const ALTERS: string[] = [
     PRIMARY KEY (scope, key)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_login_attempts_last ON login_attempts(last_at)`,
+  // The code that goes to a mailbox when somebody cannot use an authenticator
+  // app. Keyed by the login ticket, so it only ever answers that one
+  // half-finished sign-in - and it is spent with the ticket.
+  `CREATE TABLE IF NOT EXISTS login_otps (
+    ticket TEXT PRIMARY KEY,
+    sub TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    used_at TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_login_otps_exp ON login_otps(expires_at)`,
   // Foreign keys are declared with ON DELETE CASCADE, but SQLite only enforces
   // them when PRAGMA foreign_keys is on, and D1 leaves it off. These indexes make
   // the explicit deletes in the app cheap instead.
@@ -684,7 +697,11 @@ const REVISION_TABLES = [
 // 32: `login_attempts`, so a wrong password is counted once for the whole
 // workspace instead of once per isolate. A sync change only - no column of an
 // existing table moves - but the shape changed, so the version changes with it.
-export const SCHEMA_VERSION = 32;
+//
+// 33: `login_otps`, the code mailed to a mailbox when the authenticator app is
+// not to hand. Keyed by the login ticket, so it dies with the sign-in it belongs
+// to and cannot be replayed from another browser.
+export const SCHEMA_VERSION = 33;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
