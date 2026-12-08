@@ -229,6 +229,9 @@ jobs:
       # One retry, the truth when it fails, mail by hand, receipts that arrive later.
       - name: WhatsApp tells the truth
         run: npm run smoke:whatsapp
+      # A password alone is half a sign-in, and the other half is a code.
+      - name: Two-step sign-in
+        run: npm run smoke:2fa
       # The drawer had a bare heading here, a table there and a three-column
       # strip at the bottom. It is one card shape now; this holds it to that.
       - name: Smoke-test the order drawer, section by section

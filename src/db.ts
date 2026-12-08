@@ -586,6 +586,77 @@ export async function findUserByEmail(db: D1Database, email: string): Promise<Au
     .first<AuthRow>();
 }
 
+/* ── two-step sign-in ────────────────────────────────────── */
+
+export type TwoStepRow = {
+  sub: string;
+  email: string | null;
+  name: string | null;
+  active: number | null;
+  role: string | null;
+  totp_secret: string | null;
+  totp_on: number | null;
+  totp_recovery: string | null;
+};
+
+export async function getTwoStep(db: D1Database, sub: string): Promise<TwoStepRow | null> {
+  return await db
+    .prepare('SELECT sub, email, name, active, role, totp_secret, totp_on, totp_recovery FROM users WHERE sub = ?')
+    .bind(sub)
+    .first<TwoStepRow>();
+}
+
+export async function getTwoStepByEmail(db: D1Database, email: string): Promise<TwoStepRow | null> {
+  return await db
+    .prepare('SELECT sub, email, name, active, role, totp_secret, totp_on, totp_recovery FROM users WHERE lower(email) = lower(?)')
+    .bind(email)
+    .first<TwoStepRow>();
+}
+
+/** Store a secret without switching two-step on: it is on only when a code proved it. */
+export async function setTotpSecret(db: D1Database, sub: string, secret: string | null): Promise<void> {
+  await db.prepare('UPDATE users SET totp_secret = ?, totp_on = 0, totp_recovery = NULL WHERE sub = ?').bind(secret, sub).run();
+}
+
+export async function enableTotp(db: D1Database, sub: string, recovery: string[]): Promise<void> {
+  await db.prepare('UPDATE users SET totp_on = 1, totp_recovery = ? WHERE sub = ?')
+    .bind(JSON.stringify(recovery), sub).run();
+}
+
+/** One recovery code is spent, the rest stay. */
+export async function spendRecovery(db: D1Database, sub: string, remaining: string[]): Promise<void> {
+  await db.prepare('UPDATE users SET totp_recovery = ? WHERE sub = ?').bind(JSON.stringify(remaining), sub).run();
+}
+
+export async function disableTotp(db: D1Database, sub: string): Promise<void> {
+  await db.prepare('UPDATE users SET totp_on = 0, totp_secret = NULL, totp_recovery = NULL WHERE sub = ?').bind(sub).run();
+}
+
+/**
+ * The five minutes between the password and the code.
+ *
+ * A row, not a signed string: it is single-use by construction, it can be
+ * revoked by deleting a row, and a stale tab cannot replay it from history.
+ */
+export async function createLoginTicket(db: D1Database, sub: string, ttlMs = 5 * 60 * 1000): Promise<string> {
+  const id = crypto.randomUUID();
+  const at = nowISO();
+  const exp = new Date(Date.now() + ttlMs).toISOString();
+  await db.prepare('DELETE FROM login_tickets WHERE expires_at < ?').bind(at).run();
+  await db.prepare('INSERT INTO login_tickets (id, sub, at, expires_at) VALUES (?, ?, ?, ?)').bind(id, sub, at, exp).run();
+  return id;
+}
+
+/** Read a ticket and burn it in the same breath: use once, whatever happens next. */
+export async function takeLoginTicket(db: D1Database, id: string): Promise<{ sub: string } | null> {
+  const row = await db.prepare('SELECT sub, expires_at, used_at FROM login_tickets WHERE id = ?').bind(id)
+    .first<{ sub: string; expires_at: string; used_at: string | null }>();
+  if (!row || row.used_at) return null;
+  if (Date.parse(row.expires_at) < Date.now()) return null;
+  await db.prepare('UPDATE login_tickets SET used_at = ? WHERE id = ?').bind(nowISO(), id).run();
+  return { sub: row.sub };
+}
+
 /** True when nobody has been created yet, i.e. the first-run setup screen. */
 export async function noUsersYet(db: D1Database): Promise<boolean> {
   const row = await db.prepare('SELECT COUNT(*) AS n FROM users').first<{ n: number }>();

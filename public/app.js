@@ -1810,8 +1810,43 @@ function showGate(mode = 'login') {
   if (setupForm) setupForm.hidden = !setup;
   const denied = $('#gateDenied');
   if (denied) denied.hidden = true;
+  const two = $('#gate2fa');
+  if (two) two.hidden = true;
   closeModal();
   closeDrawer();
+}
+
+/** Where the ticket from a half-signed-in password is kept while a code is typed. */
+const TWO_STEP = { ticket: null, name: '' };
+
+/**
+ * The second step: the code form, in place of the password form.
+ *
+ * The server answered `two_step` with a ticket that lasts five minutes and can
+ * be used once. Nothing is remembered about the password - it is already spent.
+ */
+function showTwoStep(ticket, name) {
+  bootClear();
+  TWO_STEP.ticket = ticket;
+  TWO_STEP.name = name || '';
+  $('#gate').hidden = false;
+  $('#shell').hidden = true;
+  const loginForm = $('#loginForm');
+  const setupForm = $('#setupForm');
+  const denied = $('#gateDenied');
+  const two = $('#gate2fa');
+  if (loginForm) loginForm.hidden = true;
+  if (setupForm) setupForm.hidden = true;
+  if (denied) denied.hidden = true;
+  if (two) two.hidden = false;
+  const sub = $('#gate2faSub');
+  if (sub) {
+    sub.textContent = TWO_STEP.name
+      ? `${TWO_STEP.name}, enter the six digits from your authenticator app.`
+      : 'Enter the six digits from your authenticator app.';
+  }
+  const field = $('[data-two-step-code]');
+  if (field) { field.value = ''; field.focus(); }
 }
 
 /**
@@ -2112,6 +2147,11 @@ function wireAuthForms() {
       try {
         const res = await api('/api/auth/login', 'POST', { email: data.email, password: data.password });
         loginForm.reset();
+        // Half a sign-in: the password was right, and the code is the rest.
+        if (res && res.two_step) {
+          showTwoStep(res.ticket, res.name);
+          return;
+        }
         // The password was right, but a browser that drops the session cookie
         // would throw the person straight back to this form. Say why, once.
         if (!cookiesWork()) {
@@ -2135,6 +2175,40 @@ function wireAuthForms() {
       }
     });
   }
+
+  // The second step's own form: verify, and a way back to the password form.
+  const twoForm = $('#gate2fa');
+  if (twoForm) {
+    twoForm.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const btn = twoForm.querySelector('button[type=submit]');
+      const typed = String((new FormData(twoForm).get('code') || '')).trim();
+      if (!TWO_STEP.ticket) { showGate('login'); return; }
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/auth/login/2fa', 'POST', { ticket: TWO_STEP.ticket, code: typed });
+        TWO_STEP.ticket = null;
+        twoForm.reset();
+        if (!cookiesWork()) {
+          showGate('login');
+          toast(COOKIE_BLOCKED, 'err', 'Cookies blocked');
+          return;
+        }
+        apply(res);
+        if (S.d && S.d.me) render(); else await loadApp();
+        toast('Signed in', 'ok');
+      } catch (e) {
+        // The ticket is burnt whatever happens, so a wrong code sends the person
+        // back to the password rather than to a form that can never work again.
+        toast(e.message || 'That code did not work', 'err');
+        showGate('login');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+  }
+  const twoBack = $('#gate2faBack');
+  if (twoBack) twoBack.addEventListener('click', () => { TWO_STEP.ticket = null; showGate('login'); });
 
   // The eye on the password field: the phone layout keeps the field bare (no
   // label above it), so it has to be able to reveal what was typed.
@@ -8377,6 +8451,78 @@ async function saveMyMail(on, note) {
 }
 
 /** The one card every person gets, whatever their permissions. */
+/**
+ * Two-step sign-in, on the account card.
+ *
+ * The switch is the person's own: nobody enrolls anybody else, because a secret
+ * an admin generated is a secret that admin still has. Setting it up hands out
+ * the folder key once, proves it with a code, and only then is it on - with
+ * eight recovery codes that are shown once and stored as hashes.
+ */
+function twoStepCard() {
+  const st = S.twoStep || null;
+  const on = !!(st && st.on);
+  const codes = S.twoStepRecovery || [];
+  const parts = [];
+
+  if (codes.length) {
+    // Shown once, on the frame the codes are minted. Nothing here can show them
+    // again, because the server only ever kept their hashes.
+    parts.push('<p class="sub-line" style="margin-top:10px"><b>Recovery codes</b> - write these down now, they are never shown again:</p>');
+    parts.push(`<p class="mono" data-2fa-recovery style="line-height:1.9">${codes.map((c) => esc(c)).join(' &nbsp; ')}</p>`);
+  }
+
+  if (on) {
+    const left = Number(st.recovery_left) || 0;
+    parts.push(`<p class="sub-line">A code from your authenticator app is asked for after the password. ${left
+      ? `${left} recovery code(s) left.`
+      : '<b>No recovery codes left</b> - switch it off and on again for a new set.'}</p>`);
+    if (S.twoStepOff) {
+      parts.push(`<div class="inline" style="margin-top:10px">
+        <input class="input" data-2fa-off-code inputmode="numeric" maxlength="12" placeholder="123456" style="max-width:160px" />
+        <button class="btn small" data-act="2fa-off-confirm">Switch off</button>
+        <button class="btn ghost small" data-act="2fa-off-cancel">Keep it on</button>
+      </div>`);
+    } else {
+      parts.push('<div class="inline" style="margin-top:10px"><button class="btn ghost small" data-act="2fa-off">Switch off</button></div>');
+    }
+  } else if (st && st.secret) {
+    const grouped = String(st.secret).replace(/(.{4})/g, '$1 ').trim();
+    parts.push('<p class="sub-line">Add this key to your authenticator app (Google Authenticator, Authy, Microsoft Authenticator), then type the six digits it shows.</p>');
+    parts.push(`<p class="mono" data-2fa-secret style="letter-spacing:2px;font-size:15px;margin:8px 0">${esc(grouped)}</p>`);
+    parts.push(`<p class="sub-line">Or open <a href="${esc(st.otpauth || '#')}" rel="noopener">this link</a> on the phone that has the app.</p>`);
+    parts.push(`<div class="inline" style="margin-top:10px">
+      <input class="input" data-2fa-code inputmode="numeric" maxlength="6" placeholder="123456" style="max-width:140px" />
+      <button class="btn primary small" data-act="2fa-confirm">Turn it on</button>
+      <button class="btn ghost small" data-act="2fa-cancel">Cancel</button>
+    </div>`);
+  } else {
+    const admin = ['admin', 'owner'].includes(String((S.d.me && S.d.me.role) || ''));
+    parts.push(`<p class="sub-line">A code from an app on your phone, after the password. It is the difference between somebody guessing a password and somebody getting into the workspace.${admin ? ' <b>Recommended for an admin account.</b>' : ''}</p>`);
+    parts.push('<div class="inline" style="margin-top:10px"><button class="btn small" data-act="2fa-start">Set up two-step sign-in</button></div>');
+  }
+
+  return `<div class="card" style="margin-top:14px" data-two-step>
+    <div class="card-head">
+      <div class="lead">
+        <span class="head-ico grey">${icon('lock')}</span>
+        <div><p class="h-eyebrow">Security</p><h3>Two-step sign-in</h3></div>
+      </div>
+      <span class="badge ${on ? 'green' : 'grey'}">${on ? 'On for this account' : 'Off'}</span>
+    </div>
+    ${parts.join('\n')}
+  </div>`;
+}
+
+/** Reads the account's own two-step state, once per visit to the card. */
+function loadTwoStep(force) {
+  if (S.twoStep && !force) return;
+  api('/api/account/2fa').then((res) => {
+    S.twoStep = res;
+    if (S.view === 'settings') render();
+  }).catch(() => { S.twoStep = { on: false, recovery_left: 0, has_secret: false }; });
+}
+
 function accountCard() {
   const me = S.d.me || {};
   const full = FULL_ROLES.includes(me.role);
@@ -9290,6 +9436,9 @@ function noticeDaySummary(days) {
 }
 
 function viewSettings() {
+  // The two-step card needs one read of its own; it is a fact about this
+  // account, not part of the workspace snapshot.
+  loadTwoStep();
   const s = S.d.settings;
   const canEdit = cap('settings');
   // Access control belongs to the Admin login, and to the one person or one
@@ -9552,6 +9701,7 @@ function viewSettings() {
   ${panel('team', `
   <div style="display:grid;gap:14px">
       ${accountCard()}
+      ${twoStepCard()}
       ${teamSummaryCard(roster)}
       ${canAccess ? `<div class="card">
         <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('box')}</span><div><p class="h-eyebrow">Data</p><h3>Backup &amp; import</h3></div></div></div>
@@ -16809,6 +16959,67 @@ const ACTIONS = {
         render();
         toast(e.message, 'err');
       });
+  },
+  /* ── two-step sign-in ─────────────────────────────────────── */
+  '2fa-start': async (el) => {
+    // The key is the server's to invent, so the press is answered with a line
+    // while it is made - a button that sits there looks broken.
+    el.disabled = true;
+    toast('Making a key for the app…', 'ok');
+    try {
+      const res = await api('/api/account/2fa/start', 'POST', {});
+      S.twoStep = { on: false, recovery_left: 0, has_secret: true, secret: res.secret, otpauth: res.otpauth, account: res.account };
+      render();
+    } catch (e) {
+      toast(e.message, 'err');
+    } finally {
+      el.disabled = false;
+    }
+  },
+  '2fa-cancel': () => {
+    // The secret is left in the database switched off; starting again replaces it.
+    S.twoStep = null;
+    loadTwoStep(true);
+    render();
+  },
+  '2fa-confirm': (el) => {
+    const field = $('[data-2fa-code]');
+    const code = String((field && field.value) || '').trim();
+    if (!/^\d{6}$/.test(code)) { toast('Six digits, from the app', 'warn'); if (field) field.focus(); return; }
+    el.disabled = true;
+    return api('/api/account/2fa/confirm', 'POST', { code })
+      .then((res) => {
+        S.twoStepRecovery = res.recovery || [];
+        S.twoStep = { on: true, recovery_left: (res.recovery || []).length, has_secret: true };
+        S.twoStepRecoveryShown = true;
+        render();
+        toast('Two-step sign-in is on - save the recovery codes', 'ok');
+      })
+      .catch((e) => { toast(e.message, 'err'); })
+      .finally(() => { el.disabled = false; });
+  },
+  '2fa-off': () => {
+    // A code, not a browser prompt: the same rule as everywhere else - the
+    // screen that decides it is the screen that draws it.
+    S.twoStepOff = true;
+    render();
+  },
+  '2fa-off-cancel': () => { S.twoStepOff = false; render(); },
+  '2fa-off-confirm': (el) => {
+    const field = $('[data-2fa-off-code]');
+    const code = String((field && field.value) || '').trim();
+    if (!code) { toast('Enter the code, or a recovery code', 'warn'); return; }
+    el.disabled = true;
+    return api('/api/account/2fa/off', 'POST', { code })
+      .then(() => {
+        S.twoStep = { on: false, recovery_left: 0, has_secret: false };
+        S.twoStepRecovery = [];
+        S.twoStepOff = false;
+        render();
+        toast('Two-step sign-in is off', 'ok');
+      })
+      .catch((e) => { toast(e.message, 'err'); })
+      .finally(() => { el.disabled = false; });
   },
   'backup-verify': () => {
     const input = $('[data-backup-manifest]');

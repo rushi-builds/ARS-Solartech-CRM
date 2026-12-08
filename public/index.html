@@ -139,6 +139,24 @@
            the form steps aside and the reason takes its place. Four words and a
            way back: who may sign in is the admin's business, not a thing to
            explain to whoever is standing at a locked door. -->
+      <!-- ── the second step ────────────────────────────────────────
+           A right password is half a sign-in when two-step is on: the server
+           answers with a ticket instead of a session, and the code is the other
+           half. Six digits from an app, or one of the recovery codes that were
+           printed once when it was switched on. -->
+      <form id="gate2fa" class="gate-form" hidden>
+        <div class="gate-head">
+          <h1>Two-step sign-in</h1>
+          <p class="gate-sub" id="gate2faSub">Enter the six digits from your authenticator app.</p>
+        </div>
+        <label class="field"><span>Code</span>
+          <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12"
+            required autofocus placeholder="123456" data-two-step-code />
+        </label>
+        <button class="btn primary large" type="submit">Verify</button>
+        <p class="fine">Lost the phone? Use a recovery code. <button class="linkish" type="button" id="gate2faBack">Back to sign in</button></p>
+      </form>
+
       <div id="gateDenied" class="gate-denied" hidden>
         <p class="gate-denied-code">404</p>
         <h1>Access denied</h1>

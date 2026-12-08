@@ -1,0 +1,224 @@
+#!/usr/bin/env node
+/**
+ * Two-step sign-in, whole: set up, sign in with a code, a wrong code, a
+ * recovery code, and switching it off.
+ *
+ * The point of the test is that a right password stops being enough. So it does
+ * the thing an attacker cannot do: it computes the same six digits an
+ * authenticator app would, from the secret the server handed out, and then it
+ * checks the three ways this can go wrong - a code for the wrong moment, a code
+ * typed twice, a ticket that has been used.
+ */
+import { spawn } from 'node:child_process';
+import { createHmac } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const ROOT = process.cwd();
+const NODE = process.execPath;
+const WRANGLER = join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
+const PORT = 8848;
+const BASE = `http://127.0.0.1:${PORT}`;
+
+const fails = [];
+const ok = (cond, label, extra = '') => {
+  console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${label}${extra ? '  ' + extra : ''}`);
+  if (!cond) fails.push(label);
+};
+
+/* ── the authenticator app, in twenty lines ─────────────────────────────── */
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function fromBase32(text) {
+  const clean = String(text || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  const out = [];
+  let bits = 0;
+  let value = 0;
+  for (const ch of clean) {
+    value = (value << 5) | B32.indexOf(ch);
+    bits += 5;
+    if (bits >= 8) { out.push((value >>> (bits - 8)) & 0xff); bits -= 8; }
+  }
+  return Buffer.from(out);
+}
+function totp(secret, atMs = Date.now()) {
+  const counter = Math.floor(atMs / 30000);
+  const msg = Buffer.alloc(8);
+  msg.writeUInt32BE(Math.floor(counter / 2 ** 32), 0);
+  msg.writeUInt32BE(counter % 2 ** 32, 4);
+  const mac = createHmac('sha1', fromBase32(secret)).update(msg).digest();
+  const off = mac[mac.length - 1] & 0x0f;
+  const bin = ((mac[off] & 0x7f) << 24) | (mac[off + 1] << 16) | (mac[off + 2] << 8) | mac[off + 3];
+  return String(bin % 1000000).padStart(6, '0');
+}
+
+/* ── the Worker ─────────────────────────────────────────────────────────── */
+const state = mkdtempSync(join(tmpdir(), 'ars-2fa-'));
+const cfg = JSON.parse(readFileSync(join(ROOT, 'wrangler.dev.jsonc'), 'utf8')
+  .replace(/^\s*\/\/.*$/gm, '').replace(/,\s*([}\]])/g, '$1'));
+cfg.name = 'ars-2fa-smoke';
+cfg.main = join(ROOT, 'src', 'worker.ts');
+cfg.assets = { ...(cfg.assets || {}), directory: join(ROOT, 'public') };
+writeFileSync(join(state, 'w.jsonc'), JSON.stringify(cfg));
+
+const worker = spawn(NODE, [WRANGLER, 'dev', '--config', join(state, 'w.jsonc'),
+  '--persist-to', join(state, 's'), '--port', String(PORT), '--ip', '127.0.0.1'],
+{ cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+let log = '';
+worker.stdout.on('data', (d) => { log += d; });
+worker.stderr.on('data', (d) => { log += d; });
+process.on('exit', () => {
+  try { worker.kill('SIGTERM'); } catch { /* gone */ }
+  try { rmSync(state, { recursive: true, force: true }); } catch { /* gone */ }
+});
+
+let up = false;
+for (let i = 0; i < 160; i += 1) {
+  try { if ((await fetch(`${BASE}/healthz`)).ok) { up = true; break; } } catch { /* starting */ }
+  await new Promise((r) => setTimeout(r, 500));
+}
+ok(up, 'a local Worker starts');
+if (!up) { console.log(log.slice(-800)); process.exit(1); }
+
+const H = { 'content-type': 'application/json', origin: BASE, 'sec-fetch-site': 'same-origin' };
+const cookieOf = (r) => (r.headers.get('set-cookie') || '').split(';')[0];
+const api = async (path, init = {}, cookie = '') => {
+  const res = await fetch(BASE + path, { headers: { ...H, ...(cookie ? { cookie } : {}) }, ...init });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch { json = null; }
+  return { status: res.status, json, text, headers: res.headers };
+};
+const login = (email, password) => api('/api/auth/login', {
+  method: 'POST', body: JSON.stringify({ email, password }),
+});
+
+try {
+  const setup = await api('/api/auth/setup', { method: 'POST', body: JSON.stringify({
+    name: 'Rita Admin', email: 'rita@ars.test', password: 'AdminPass123!',
+  }) });
+  const owner = cookieOf({ headers: setup.headers });
+  ok(setup.status === 200 && !!owner, 'an admin account exists');
+  // A second, plain Admin: the Activity screen is a role's screen, and reading
+  // the trail is the only way to check what the trail says about a sign-in.
+  await api('/api/users', { method: 'POST', body: JSON.stringify({
+    name: 'Watcher Admin', email: 'watch@ars.test', role: 'admin', dept: 'Management',
+    password: 'AdminPass123!', confirm: 'AdminPass123!',
+  }) }, owner);
+  const watcher = cookieOf({ headers: (await api('/api/auth/login', {
+    method: 'POST', body: JSON.stringify({ email: 'watch@ars.test', password: 'AdminPass123!' }),
+  })).headers });
+  ok(!!watcher, 'and somebody else may read the trail');
+
+  /* ── 1. off by default ────────────────────────────────────────────────── */
+  console.log('\nbefore anybody switches it on');
+  ok((await api('/api/account/2fa', {}, owner)).json?.on === false, 'the account says two-step is off');
+  const plain = await login('rita@ars.test', 'AdminPass123!');
+  ok(plain.status === 200 && !!plain.json?.me, 'and a password is enough to sign in');
+
+  /* ── 2. setting it up ─────────────────────────────────────────────────── */
+  console.log('\nsetting it up');
+  const start = await api('/api/account/2fa/start', { method: 'POST', body: '{}' }, owner);
+  ok(start.status === 200 && typeof start.json?.secret === 'string', 'the server hands out a secret');
+  ok(/^[A-Z2-7]{16,}$/.test(start.json?.secret || ''), 'in the alphabet an app can read', start.json?.secret);
+  ok(/^otpauth:\/\/totp\//.test(start.json?.otpauth || ''), 'and a link a phone can scan',
+    String(start.json?.otpauth || '').slice(0, 40) + '…');
+  ok((await api('/api/account/2fa', {}, owner)).json?.on === false,
+    'but two-step is not on until a code proves the app has it');
+
+  const secret = start.json.secret;
+  const early = await login('rita@ars.test', 'AdminPass123!');
+  ok(early.status === 200 && !!early.json?.me, 'a half-set-up secret does not lock anybody out');
+
+  const wrong = await api('/api/account/2fa/confirm', { method: 'POST', body: JSON.stringify({ code: '000000' }) }, owner);
+  ok(wrong.status === 400 && wrong.json?.error === 'bad_code', 'a wrong code is refused', wrong.json?.message || '');
+
+  const confirm = await api('/api/account/2fa/confirm', { method: 'POST', body: JSON.stringify({ code: totp(secret) }) }, owner);
+  ok(confirm.status === 200, 'the right code switches it on', `HTTP ${confirm.status} ${confirm.json?.message || ''}`);
+  const codes = confirm.json?.recovery || [];
+  ok(Array.isArray(codes) && codes.length === 8, 'and hands out eight recovery codes', `${codes.length}`);
+  ok(codes.every((c) => /^[A-Z2-7]{4}-[A-Z2-7]{4}$/.test(c)), 'in a shape a person can write down', codes[0] || '');
+  ok((await api('/api/account/2fa', {}, owner)).json?.on === true, 'and the account now says it is on');
+
+  /* ── 3. the password is no longer enough ──────────────────────────────── */
+  console.log('\nnow the password is half of it');
+  const half = await login('rita@ars.test', 'AdminPass123!');
+  ok(half.status === 200 && half.json?.two_step === true && !!half.json?.ticket,
+    'a right password answers with a ticket, not a session', `two_step=${half.json?.two_step}`);
+  ok(!cookieOf({ headers: half.headers }), 'and sets no session cookie');
+
+  const noCookie = await api('/api/bootstrap');
+  ok(noCookie.status === 401, 'so nothing is open yet', String(noCookie.status));
+
+  const badCode = await api('/api/auth/login/2fa', {
+    method: 'POST', body: JSON.stringify({ ticket: half.json.ticket, code: '000000' }),
+  });
+  ok(badCode.status === 401 && badCode.json?.error === 'bad_code', 'a wrong code is refused', String(badCode.status));
+
+  const replay = await api('/api/auth/login/2fa', {
+    method: 'POST', body: JSON.stringify({ ticket: half.json.ticket, code: totp(secret) }),
+  });
+  ok(replay.status === 401 && replay.json?.error === 'ticket_expired',
+    'and the ticket is burnt by that attempt - a code cannot be replayed', String(replay.status));
+
+  const half2 = await login('rita@ars.test', 'AdminPass123!');
+  const good = await api('/api/auth/login/2fa', {
+    method: 'POST', body: JSON.stringify({ ticket: half2.json.ticket, code: totp(secret) }),
+  });
+  ok(good.status === 200 && !!good.json?.me && !!good.json?.snapshot, 'the right code finishes the sign-in',
+    `HTTP ${good.status}`);
+  const session2 = cookieOf({ headers: good.headers });
+  ok(!!session2, 'with a session cookie');
+  ok((await api('/api/bootstrap', {}, session2)).status === 200, 'and the workspace opens with it');
+  const trail = JSON.stringify((await api('/api/activity?limit=10', {}, watcher)).json || {});
+  ok(/two-step code/.test(trail), 'the audit row says how they came in', trail.slice(0, 120));
+
+  /* ── 4. the recovery code, for when the phone is in a drawer ──────────── */
+  console.log('\nwhen the phone is gone');
+  const half3 = await login('rita@ars.test', 'AdminPass123!');
+  const recovery = await api('/api/auth/login/2fa', {
+    method: 'POST', body: JSON.stringify({ ticket: half3.json.ticket, code: codes[0] }),
+  });
+  ok(recovery.status === 200 && !!recovery.json?.me, 'a recovery code signs in', `HTTP ${recovery.status}`);
+  const left = (await api('/api/account/2fa', {}, cookieOf({ headers: recovery.headers }))).json?.recovery_left;
+  ok(left === 7, 'and that code is spent', `${left} left`);
+  const half4 = await login('rita@ars.test', 'AdminPass123!');
+  const reused = await api('/api/auth/login/2fa', {
+    method: 'POST', body: JSON.stringify({ ticket: half4.json.ticket, code: codes[0] }),
+  });
+  ok(reused.status === 401, 'the same recovery code cannot be used twice', String(reused.status));
+
+  /* ── 5. switching it off costs a code too ─────────────────────────────── */
+  console.log('\nand switching it off');
+  const admin = cookieOf({ headers: (await api('/api/auth/login/2fa', {
+    method: 'POST', body: JSON.stringify({ ticket: (await login('rita@ars.test', 'AdminPass123!')).json.ticket, code: totp(secret) }),
+  })).headers });
+  const offWrong = await api('/api/account/2fa/off', { method: 'POST', body: JSON.stringify({ code: '000000' }) }, admin);
+  ok(offWrong.status === 400, 'a wrong code does not switch it off', String(offWrong.status));
+  const off = await api('/api/account/2fa/off', { method: 'POST', body: JSON.stringify({ code: totp(secret) }) }, admin);
+  ok(off.status === 200 && off.json?.ok === true, 'the current code does', String(off.status));
+  const back = await login('rita@ars.test', 'AdminPass123!');
+  ok(back.status === 200 && !!back.json?.me, 'and the password is enough again');
+
+  /* ── 6. the screen has the pieces ─────────────────────────────────────── */
+  console.log('\nthe screen');
+  const html = readFileSync(join(ROOT, 'public', 'index.html'), 'utf8');
+  const appjs = readFileSync(join(ROOT, 'public', 'app.js'), 'utf8');
+  ok(/id="gate2fa"/.test(html), 'the sign-in page carries a code form');
+  ok(/autocomplete="one-time-code"/.test(html), 'that phones offer to fill from the app');
+  ok(/showTwoStep\(res\.ticket/.test(appjs), 'and a half-signed-in password hands over to it');
+  ok(/data-act="2fa-confirm"/.test(appjs) && /data-2fa-secret/.test(appjs), 'the account card can set it up');
+  ok(/data-act="2fa-off-confirm"/.test(appjs), 'and switch it off with a code, not a browser prompt');
+} catch (e) {
+  console.error('smoke threw:', e && (e.stack || e.message));
+  console.error(log.slice(-1500));
+  fails.push('threw');
+}
+
+if (fails.length) {
+  console.error('\nFAIL - two-step sign-in:');
+  fails.forEach((f) => console.error('  • ' + f));
+  process.exit(1);
+}
+console.log('\nok - a password alone is half a sign-in, and the other half is a code or a recovery code');
+process.exit(0);

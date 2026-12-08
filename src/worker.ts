@@ -25,6 +25,10 @@ import {
   sessionCookie,
   sessionExpiry,
   sha256,
+  newTotpSecret,
+  newRecoveryCode,
+  otpauthUrl,
+  totpVerify,
   validEmail,
   verifyPassword,
 } from './auth';
@@ -99,6 +103,13 @@ import {
   recordWaReceipt,
   queueNotification,
   getNotificationStatus,
+  getTwoStep,
+  createLoginTicket,
+  takeLoginTicket,
+  setTotpSecret,
+  enableTotp,
+  spendRecovery,
+  disableTotp,
   listDeptAdmins,
   dashboard,
   decideAccessRequest,
@@ -519,6 +530,29 @@ function clearLoginFails(keys: string[]) {
   for (const k of keys) LOGIN_FAILS.delete(k);
 }
 
+/**
+ * The last step of a sign-in, whichever door was used.
+ *
+ * One password, or a password and a code. Everything after that is the same:
+ * a session, the account's own dates, one audit row saying how they came in,
+ * and the snapshot the app boots from.
+ */
+async function completeSignIn(c: any, user: User, email: string, via = '') {
+  const using = via ? ` (${via})` : '';
+  await startSession(c, user);
+  // The account's own two dates, before the audit row. Sessions come and go, so
+  // this is the only honest answer to "when did they last sign in".
+  await touchSignIn(c.env.DB, user.sub);
+  // A sign-in is a session event, not a change to the person's account: filed
+  // under `session`, "who was here and when" has its own filter in the audit log
+  // instead of being mixed into edits of that person's row. The device and the
+  // address come with it, so an unfamiliar sign-in can be recognised.
+  await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'session', user.sub, 'signin',
+    `${user.name || email} signed in${using} · ${describeAgent(c.req.header('user-agent') || null)}${clientIp(c) ? ' · ' + clientIp(c) : ''}`);
+  c.set('user', user);
+  return c.json({ ok: true, me: user, snapshot: await snapshot(c) });
+}
+
 app.post('/api/auth/login', async (c) => {
   await ensureSchemaOnce(c.env.DB);
   if (!sameOrigin(c.req.raw, siteOrigin(c))) return c.json({ error: 'bad_origin' }, 403);
@@ -595,18 +629,74 @@ app.post('/api/auth/login', async (c) => {
       403,
     );
   }
-  await startSession(c, user);
-  // The account's own two dates, before the audit row. Sessions come and go, so
-  // this is the only honest answer to "when did they last sign in".
-  await touchSignIn(c.env.DB, user.sub);
-  // A sign-in is a session event, not a change to the person's account: filed
-  // under `session`, "who was here and when" has its own filter in the audit log
-  // instead of being mixed into edits of that person's row. The device and the
-  // address come with it, so an unfamiliar sign-in can be recognised.
-  await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'session', user.sub, 'signin',
-    `${user.name || email} signed in · ${describeAgent(c.req.header('user-agent') || null)}${clientIp(c) ? ' · ' + clientIp(c) : ''}`);
-  c.set('user', user);
-  return c.json({ ok: true, me: user, snapshot: await snapshot(c) });
+  // A right password is half a sign-in when two-step is on. The ticket is a row
+  // that can be used once in five minutes; the code is checked against it in
+  // the next request, and only then is a session made.
+  const two = await getTwoStep(c.env.DB, user.sub);
+  if (two && Number(two.totp_on) === 1) {
+    const ticket = await createLoginTicket(c.env.DB, user.sub);
+    return c.json({ ok: false, two_step: true, ticket, name: user.name || '', email: user.email || '' });
+  }
+  return completeSignIn(c, user, email);
+});
+
+/**
+ * The second step: the six digits, or one of the recovery codes.
+ *
+ * The ticket is burnt before anything is decided, so a code cannot be replayed
+ * from a browser's history - and a wrong code costs the ticket, which is the
+ * right price: the password is already typed, and a fresh one is a reload away.
+ */
+app.post('/api/auth/login/2fa', async (c) => {
+  await ensureSchemaOnce(c.env.DB);
+  if (!sameOrigin(c.req.raw, siteOrigin(c))) return c.json({ error: 'bad_origin' }, 403);
+  const body = await jsonBody(c);
+  const ticket = String(body.ticket || '');
+  const code = String(body.code || '').trim();
+  if (!ticket || !code) return c.json({ error: 'bad_code', message: 'Enter the six digits from the app, or a recovery code' }, 400);
+  const taken = await takeLoginTicket(c.env.DB, ticket);
+  if (!taken) {
+    return c.json({ error: 'ticket_expired', message: 'That took too long. Sign in again to get a fresh code.' }, 401);
+  }
+  const row = await getTwoStep(c.env.DB, taken.sub);
+  if (!row) return c.json({ error: 'ticket_expired', message: 'Sign in again' }, 401);
+  const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || 'local';
+  const keys = ['2fa:' + row.sub, 'ip:' + ip];
+  const wait = loginBlocked(keys);
+  if (wait > 0) {
+    return c.json({ error: 'too_many_attempts', message: `Too many attempts. Try again in ${Math.ceil(wait / 60)} minute(s).` }, 429);
+  }
+
+  const secret = String(row.totp_secret || '');
+  let how = '';
+  if (await totpVerify(secret, code)) {
+    how = 'two-step code';
+  } else {
+    // A recovery code is a way back in when the phone is in a drawer: one use,
+    // hashed at rest exactly like a password.
+    let list: string[] = [];
+    try { list = JSON.parse(String(row.totp_recovery || '[]')); } catch { list = []; }
+    const typed = code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const hash = await sha256(typed);
+    const idx = list.indexOf(hash);
+    if (idx >= 0) {
+      list.splice(idx, 1);
+      await spendRecovery(c.env.DB, row.sub, list);
+      how = `recovery code, ${list.length} left`;
+      await logEvent(c.env.DB, { sub: row.sub, name: row.name }, 'session', row.sub, 'signin',
+        `${row.name || row.email} signed in with a recovery code · ${list.length} left`);
+    }
+  }
+  if (!how) {
+    noteLoginFail(keys);
+    await logEvent(c.env.DB, { sub: row.sub, name: row.name }, 'session', row.sub, 'signin_fail',
+      `${row.name || row.email} typed a wrong two-step code · ${describeAgent(c.req.header('user-agent') || null)}${ip && ip !== 'local' ? ' · ' + ip : ''}`);
+    return c.json({ error: 'bad_code', message: 'That code is not right (or has just changed). Sign in again.' }, 401);
+  }
+  clearLoginFails(keys);
+  if (!row.active) return c.json({ error: 'account_disabled', message: 'This account is disabled' }, 403);
+  const user: User = await getUser(c.env.DB, row.sub);
+  return completeSignIn(c, user, String(row.email || ''), how);
 });
 
 app.post('/api/auth/logout', async (c) => {
@@ -4166,6 +4256,85 @@ app.post('/api/auth/password', async (c) => {
  * The body is a whitelist, not a filter. A `PATCH` that carried `role: 'owner'`
  * would otherwise be one typo away from a promotion.
  */
+/* ── two-step sign-in: setting it up, and switching it off ──────────────
+ * Nobody is enrolled by anybody else: a secret that an admin generated for you
+ * is a secret that admin still has. The person starts it, an app proves it with
+ * a code, and only then is it on. Recovery codes are shown once and stored as
+ * hashes - the same rule the passwords follow.
+ */
+
+async function twoStepState(c: any) {
+  const me: User = c.get('user');
+  const row = await getTwoStep(c.env.DB, me.sub);
+  let left = 0;
+  try { left = (JSON.parse(String(row?.totp_recovery || '[]')) as string[]).length; } catch { left = 0; }
+  return { on: Number(row?.totp_on) === 1, recovery_left: left, has_secret: !!row?.totp_secret };
+}
+
+app.get('/api/account/2fa', async (c) => c.json({ ...await twoStepState(c) }));
+
+app.post('/api/account/2fa/start', async (c) => {
+  const me: User = c.get('user');
+  const state = await twoStepState(c);
+  if (state.on) {
+    return c.json({ error: 'already_on', message: 'Two-step sign-in is already on for this account. Switch it off first to start again.' }, 400);
+  }
+  // A fresh secret every time: an abandoned attempt must not leave a secret
+  // lying about that the next attempt silently reuses.
+  const secret = newTotpSecret();
+  await setTotpSecret(c.env.DB, me.sub, secret);
+  return c.json({
+    ok: true,
+    secret,
+    // What an authenticator app reads. The settings screen shows the secret in
+    // groups of four so it can be typed by hand when a camera is not to hand.
+    otpauth: otpauthUrl(secret, me.email || me.sub),
+    account: me.email || me.sub,
+  });
+});
+
+app.post('/api/account/2fa/confirm', async (c) => {
+  const me: User = c.get('user');
+  const body = await jsonBody(c);
+  const row = await getTwoStep(c.env.DB, me.sub);
+  const secret = String(row?.totp_secret || '');
+  if (!secret) return c.json({ error: 'not_started', message: 'Start the setup first - there is no secret to check yet.' }, 400);
+  if (!(await totpVerify(secret, body.code))) {
+    return c.json({ error: 'bad_code', message: 'That code is not right. Check the phone\'s clock and try the next one.' }, 400);
+  }
+  const codes: string[] = Array.from({ length: 8 }, () => newRecoveryCode());
+  const hashed = await Promise.all(codes.map((x) => sha256(x.replace(/[^A-Z0-9]/gi, '').toUpperCase())));
+  await enableTotp(c.env.DB, me.sub, hashed);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', me.sub, '2fa',
+    `${me.name || me.email} switched on two-step sign-in`);
+  // The only time these are ever readable. They are not stored in clear.
+  return c.json({ ok: true, recovery: codes, ...await receipt(c) });
+});
+
+app.post('/api/account/2fa/off', async (c) => {
+  const me: User = c.get('user');
+  const body = await jsonBody(c);
+  const row = await getTwoStep(c.env.DB, me.sub);
+  const secret = String(row?.totp_secret || '');
+  const on = Number(row?.totp_on) === 1;
+  if (!on) return c.json({ ok: true, already_off: true });
+  // Switching it off is a security decision, so it costs a code - the current
+  // one, or a recovery code if the phone is gone.
+  let ok = await totpVerify(secret, body.code);
+  if (!ok) {
+    let list: string[] = [];
+    try { list = JSON.parse(String(row.totp_recovery || '[]')); } catch { list = []; }
+    const typed = String(body.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const idx = list.indexOf(await sha256(typed));
+    if (idx >= 0) { list.splice(idx, 1); await spendRecovery(c.env.DB, me.sub, list); ok = true; }
+  }
+  if (!ok) return c.json({ error: 'bad_code', message: 'Enter the current six digits, or a recovery code, to switch it off.' }, 400);
+  await disableTotp(c.env.DB, me.sub);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', me.sub, '2fa',
+    `${me.name || me.email} switched off two-step sign-in`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
 app.patch('/api/me', async (c) => {
   const me: User = c.get('user');
   const body = await jsonBody(c);
