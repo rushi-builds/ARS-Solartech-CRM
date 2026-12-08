@@ -17,10 +17,16 @@
  *
  * The protocol is deliberately tiny, because every message is billed:
  *
- *   client → {t:'ping', sub, orderId, stage, view}   presence heartbeat (rare)
+ *   client → {t:'ping', sub, orderId, stage, view, doc}   presence heartbeat (rare)
+ *   client → {t:'typing', doc}                 a key landed on an open sheet
  *   server → {t:'hello', sub}                  who this socket belongs to
  *   server → {t:'sync', rev, seq, sub}         something changed, go fetch it
  *   server → {t:'presence', here:[…]}          who is on which record
+ *   server → {t:'typing', sub, name, doc, at}  somebody is writing on it now
+ *
+ * Typing is the one message that is not stored anywhere: it is a hint with a
+ * three-second life, and a tab that misses it has lost nothing that matters -
+ * the 409 on save is what actually protects the sheet.
  *
  * Note what the change message does **not** carry: the data. It carries a
  * revision and an event id, and the tab fetches the delta it is missing - the
@@ -144,6 +150,20 @@ export class LiveDurableObject extends DurableObject<LiveEnv> {
     }
     const current = readAttachment(ws);
     if (!current) return;
+
+    if (msg?.t === 'typing') {
+      // Not written to the attachment: typing is a fact about right now, and a
+      // tab that wakes up in five minutes should not read "Ravi is typing" from
+      // a sheet nobody has touched since. Only the sheet's own id travels, and
+      // the person's name comes from the socket, never from the message.
+      const doc = typeof msg.doc === 'string' ? msg.doc.slice(0, 80) : '';
+      if (doc) {
+        this.broadcast({
+          t: 'typing', sub: current.sub, name: current.name || '', doc, at: Date.now(),
+        });
+      }
+      return;
+    }
 
     if (msg?.t === 'ping') {
       const next: Attachment = {

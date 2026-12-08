@@ -162,9 +162,19 @@ past its due date RED.
   and eight recovery codes are handed out once and stored as hashes. After that
   a right password answers with a five-minute, single-use ticket instead of a
   session, and the code finishes the sign-in. Switching it off costs a code.
-- Tests: `smoke:challan`, `smoke:whatsapp`, `smoke:2fa`, plus the existing
-  `smoke:delta` and `smoke:backup`, all wired into CI and all run against a real
-  `wrangler dev`.
+- **A founder who has not set one up is asked, not locked out.** An `admin` or
+  `owner` without two-step gets `security.needs_two_step` in the snapshot, and the
+  tab holds them at one card: the key, the field, "Turn it on". "Not now" is a
+  flag in that tab - the next sign-in asks again - so a phone that was wiped can
+  never cost anybody the workspace. Editors are never asked.
+- **"Ravi is typing…".** A tab with the pencil open sends `{t:'typing', doc}` over
+  the live channel at most once every two seconds; the room relays it and the tab
+  keeps it for three seconds, and only for the sheet it has open. Nothing about
+  typing is stored. The bar is not redrawn for it: one element's text is replaced,
+  so the caret does not move under the word being typed.
+- Tests: `smoke:challan`, `smoke:whatsapp`, `smoke:2fa`, `smoke:typing`, plus the
+  existing `smoke:delta` and `smoke:backup`, all wired into CI and all run against
+  a real `wrangler dev`.
 - **A smaller delta for people who cannot write Settings.** A settings save used
   to send a 3.5KB row to every open tab, most of it the access matrix and the
   mail templates - drawn on one screen. A caller without the Settings power now

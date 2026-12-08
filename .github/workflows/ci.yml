@@ -232,6 +232,9 @@ jobs:
       # A password alone is half a sign-in, and the other half is a code.
       - name: Two-step sign-in
         run: npm run smoke:2fa
+      # "Ravi is typing…" reaches the tab with that sheet and is forgotten by itself.
+      - name: A typing hint, and nothing more
+        run: npm run smoke:typing
       # The drawer had a bare heading here, a table there and a three-column
       # strip at the bottom. It is one card shape now; this holds it to that.
       - name: Smoke-test the order drawer, section by section

@@ -1747,6 +1747,17 @@ async function snapshot(c: any) {
       ...user,
       accessControl: canEditAccess(user, settings.accessPeople, settings.accessDept),
     },
+    // An admin account that has not switched on two-step sign-in is told so,
+    // once per snapshot. The screen holds that person at the setup card and
+    // nothing else - the account that runs the workspace is the one worth
+    // stealing, and a policy nobody is held to is a paragraph in a README.
+    //
+    // Deliberately not a 403 on the API: a workspace whose only admin changed
+    // phone must still be able to get in and fix it. The app is what holds the
+    // person to it; the API is theirs anyway.
+    security: {
+      needs_two_step: ['admin', 'owner'].includes(String(user.role || '')) && !(await twoStepOn(c.env.DB, user.sub)),
+    },
     capabilities: caps,
     settings,
     // `files` is the count of what is attached to the order - the desk shows it
@@ -4262,6 +4273,18 @@ app.post('/api/auth/password', async (c) => {
  * a code, and only then is it on. Recovery codes are shown once and stored as
  * hashes - the same rule the passwords follow.
  */
+
+/** Cheap read for the snapshot: has this account switched two-step on? */
+async function twoStepOn(db: D1Database, sub: string): Promise<boolean> {
+  try {
+    const row = await db.prepare('SELECT totp_on FROM users WHERE sub = ?').bind(sub).first<{ totp_on: number }>();
+    return Number(row?.totp_on) === 1;
+  } catch {
+    // A workspace from before this column: nobody is enrolled, nothing is
+    // blocked on a schema that has not been applied yet.
+    return true;
+  }
+}
 
 async function twoStepState(c: any) {
   const me: User = c.get('user');
