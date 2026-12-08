@@ -76,6 +76,18 @@ hunting for the filter that trapped you.
 A card that is only a total - "Quantity 214 MT" over the same table it is already
 on - stays a card. A button that goes nowhere is worse than a plain one.
 
+### The screen moves first
+
+Every act on a step - mark done, reopen, ask for changes, hold, resume, accept,
+assign - writes the step's own fields in memory and repaints the row in the same
+frame; the request follows. `previewStage()` writes exactly what the row reads
+(`o.a` for the done date, `o.verif` for who signed it, `o.apr` for a verdict,
+`o.hold` for a pause, `o.asg` for the team), so the done date, the "by ..." line
+and the changes note are on screen before the network answers. If the server
+refuses, `optimistic()` puts the record back exactly as it was and the toast says
+why. An order edit closes its dialog at the same moment; a new order waits,
+because its id and its whole plan come from the server.
+
 ### One width, one middle
 
 The stage table is a table, not a form, and it is evenly spaced because nothing

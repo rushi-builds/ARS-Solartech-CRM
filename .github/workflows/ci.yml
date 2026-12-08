@@ -201,6 +201,10 @@ jobs:
       # behind it stays a card rather than a button that goes nowhere.
       - name: Smoke-test the cards that open their own list
         run: npm run smoke:card-links
+      # The screen moves before the network answers: every stage act paints its
+      # row first, and every preview writes the fields the row actually reads.
+      - name: Every click lands in the same frame
+        run: npm run smoke:instant
       # The drawer had a bare heading here, a table there and a three-column
       # strip at the bottom. It is one card shape now; this holds it to that.
       - name: Smoke-test the order drawer, section by section
