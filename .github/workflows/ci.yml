@@ -205,6 +205,10 @@ jobs:
       # row first, and every preview writes the fields the row actually reads.
       - name: Every click lands in the same frame
         run: npm run smoke:instant
+      # The plan, the countdown and the overdue count, checked against a
+      # hand-counted calendar rather than against themselves.
+      - name: The dates count the way a calendar does
+        run: npm run smoke:dates
       # The drawer had a bare heading here, a table there and a three-column
       # strip at the bottom. It is one card shape now; this holds it to that.
       - name: Smoke-test the order drawer, section by section
