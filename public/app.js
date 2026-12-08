@@ -758,7 +758,18 @@ function presencePayload() {
     // Which screen this tab is on. A label for the admin's "who is on the
     // dashboard" panel, never a permission: the server only ever echoes it.
     view: typeof S.view === 'string' ? S.view : undefined,
+    // The sheet this tab is editing. Only a kind and an id, and only while the
+    // pencil is open - the other person needs a warning, not the contents.
+    doc: S.docEdit && S.docEdit.kind && S.docEdit.id ? `${S.docEdit.kind}:${S.docEdit.id}` : undefined,
   };
+}
+
+/** Who else has this same sheet open in the pencil right now. */
+function docAlsoEditing(kind, id) {
+  const me = S.d && S.d.me ? S.d.me.sub : null;
+  const key = `${docStore(kind)}:${id}`;
+  const raw = `${kind}:${id}`;
+  return (LIVE.here || []).filter((p) => p.sub !== me && (p.doc === raw || p.doc === key));
 }
 
 /** Renders "who is here" beside the record being viewed. */
@@ -16059,7 +16070,11 @@ function docBar(kind, id) {
   // With the pencil on, the bar is Save and Cancel: the sheet is the editor now,
   // so it is also the only place the edit can be kept or dropped.
   if (docEditing(kind, id)) {
-    return `<button class="btn primary small" data-act="doc-edit-save"
+    const others = docAlsoEditing(kind, id);
+    const warn = others.length
+      ? `<span class="hint" style="margin-right:8px">${esc(others.map((p) => p.name || 'Someone').join(', '))} ${others.length > 1 ? 'are' : 'is'} also editing this - save before they do</span>`
+      : '';
+    return `${warn}<button class="btn primary small" data-act="doc-edit-save"
         title="Keep this edit on the document itself">${icon('check')}<span>Save</span></button>
       <button class="btn ghost small" data-act="doc-edit-cancel"
         title="Leave it as it was">${icon('chevron')}<span>Cancel</span></button>`;
@@ -16793,7 +16808,10 @@ const ACTIONS = {
       };
     });
     try {
-      const res = await apiWithDelta(`/api/docs/${doc.kind}/${doc.id}/edits`, 'PUT', { fields, numbers });
+      // The version this screen was drawn from. The server compares it with the
+      // saved one, so a second person's save cannot be silently typed over.
+      const baseAt = (was && was.updated_at) || null;
+      const res = await apiWithDelta(`/api/docs/${doc.kind}/${doc.id}/edits`, 'PUT', { fields, numbers, baseAt });
       preview.commit();
       apply(res);
       docs().edits[`${docStore(doc.kind)}:${doc.id}`] = {
@@ -16811,6 +16829,10 @@ const ACTIONS = {
       if (was) docs().edits[key] = was; else delete docs().edits[key];
       render();
       toast(e.message, 'err');
+      // A stale copy is not a failed save: somebody else's version is the one on
+      // the paper, so the screen fetches it instead of leaving the typist with a
+      // sheet that no longer matches the file.
+      if (e && (e.code === 'stale_doc' || e.status === 409)) loadDocs(true);
     } finally {
       el.disabled = false;
     }

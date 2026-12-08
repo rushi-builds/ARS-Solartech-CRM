@@ -152,6 +152,9 @@ export class LiveDurableObject extends DurableObject<LiveEnv> {
         orderId: typeof msg.orderId === 'string' ? msg.orderId.slice(0, 60) : current.orderId,
         stage: typeof msg.stage === 'string' ? msg.stage.slice(0, 20) : current.stage,
         view: typeof msg.view === 'string' ? msg.view.slice(0, 20) : current.view,
+        // The sheet this tab has open in the pencil. A kind and an id, nothing
+        // of what is written on it - enough for "Ravi is on this challan too".
+        doc: typeof msg.doc === 'string' ? msg.doc.slice(0, 80) : current.doc,
       };
       // Persisted with the socket, so presence survives hibernation without a
       // table and without a read on wake.
@@ -205,7 +208,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> {
       if (!prev || Number(a.at) > prev.at) {
         bySub.set(a.sub, {
           sub: a.sub, name: a.name || '', orderId: a.orderId, stage: a.stage,
-          view: a.view, at: Number(a.at),
+          view: a.view, doc: a.doc, at: Number(a.at),
         });
       }
     }

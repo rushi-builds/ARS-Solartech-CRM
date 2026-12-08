@@ -8599,8 +8599,26 @@ app.put('/api/docs/:kind/:id/edits', async (c) => {
   // request that only carries lines must not touch the register. Only what was
   // sent is written.
   const asked = body && body.fields;
+  const current = await getEdits(c.env.DB, store, id);
+  // Two people, one sheet. A save carries the `updated_at` of the version the
+  // screen was drawn from; if the stored copy has moved since, nothing is
+  // overwritten and the person is told whose version is on the paper. A caller
+  // that sends no base (the printed link, a script, an older tab) keeps the old
+  // last-writer-wins behaviour rather than being locked out.
+  const baseAt = body && typeof body.baseAt === 'string' ? body.baseAt : '';
+  if (asked !== undefined && baseAt && current.updated_at && String(current.updated_at) > baseAt) {
+    const mins = Math.max(0, Math.round((Date.now() - Date.parse(current.updated_at)) / 60000));
+    const when = mins < 1 ? 'a moment ago' : mins < 60 ? `${mins} minute${mins === 1 ? '' : 's'} ago` : `${Math.round(mins / 60)} hour(s) ago`;
+    return c.json({
+      error: 'stale_doc',
+      message: `${current.updated_by_name || 'Somebody else'} saved this document ${when}, after you opened it. Nothing was overwritten - reload to see their version, then type again.`,
+      by: current.updated_by_name || null,
+      at: current.updated_at,
+      fields: current.fields,
+    }, 409);
+  }
   const edits = asked === undefined
-    ? await getEdits(c.env.DB, store, id)
+    ? current
     : await saveEdits(c.env.DB, store, id, asked || {}, { sub: u.sub, name: u.name });
   if (asked && Object.keys(asked).length) touched.push(`${Object.keys(asked).length} line(s) edited`);
   else if (asked && !Object.keys(asked).length && !touched.length) touched.push('every typed line cleared');
