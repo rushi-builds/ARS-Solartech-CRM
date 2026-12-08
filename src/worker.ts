@@ -29,9 +29,16 @@ import {
   newRecoveryCode,
   otpauthUrl,
   totpVerify,
+  sameSecret,
   validEmail,
   verifyPassword,
 } from './auth';
+import {
+  checkLogin,
+  clearLoginFailures,
+  noteLoginFailure,
+  throttleMessage,
+} from './throttle';
 import {
   buildAdminReport,
   buildDigest,
@@ -255,6 +262,11 @@ export interface Env {
   // missing the app stores files locally instead of failing the upload.
   GDRIVE_WEBHOOK_URL?: string;
   GDRIVE_BRIDGE_SECRET?: string;
+  /**
+   * Optional lock on the one route that exists before anybody can sign in. Set
+   * it on a fresh deployment, create the first owner, then remove it.
+   */
+  BOOTSTRAP_TOKEN?: string;
   // Used only when Settings has no Reply-To of its own. Without an env fallback
   // the secret an operator sets is silently ignored on every briefing.
   REPLY_TO?: string;
@@ -457,6 +469,18 @@ app.post('/api/auth/setup', async (c) => {
     return c.json({ error: 'setup_closed', message: 'An admin account already exists. Ask them for an account.' }, 403);
   }
   const body = await jsonBody(c);
+  // Between the deploy finishing and the real owner typing their address, this
+  // route would make an owner out of whoever asks - and the hostname is in DNS,
+  // in certificate transparency logs and in every link ever shared. Set
+  // `BOOTSTRAP_TOKEN` before the first deploy and the request must carry it.
+  // Unset, nothing changes: that is what every test and every existing
+  // workspace does.
+  if (!(await sameSecret(c.env.BOOTSTRAP_TOKEN, body.token))) {
+    return c.json({
+      error: 'setup_token_required',
+      message: 'This workspace needs its setup token to create the first account.',
+    }, 403);
+  }
   const email = validEmail(body.email);
   if (!email) return c.json({ error: 'bad_email', message: 'Enter a valid email address' }, 400);
   const problem = passwordProblem(body.password);
@@ -563,6 +587,13 @@ app.post('/api/auth/login', async (c) => {
 
   const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || 'local';
   const throttleKeys = ['email:' + email, 'ip:' + ip];
+  // Counted in D1 first, so the ceiling is the same in every isolate - the Map
+  // below only exists as the microsecond answer for a loop that stays put.
+  const counted = await checkLogin(c.env.DB, email, ip).catch(() => ({ blocked: false, retryAfter: 0 }));
+  if (counted.blocked) {
+    c.header('Retry-After', String(counted.retryAfter));
+    return c.json({ error: 'too_many_attempts', message: throttleMessage(counted.retryAfter) }, 429);
+  }
   const wait = loginBlocked(throttleKeys);
   if (wait > 0) {
     return c.json(
@@ -575,6 +606,7 @@ app.post('/api/auth/login', async (c) => {
   const ok = row ? await verifyPassword(password, row.pass_hash) : false;
   if (!row || !ok) {
     noteLoginFail(throttleKeys);
+    await noteLoginFailure(c.env.DB, email, ip).catch(() => undefined);
     // A wrong password is usually somebody mistyping, and mailing the admin
     // about every typo is how a warning becomes noise. Three in five minutes on
     // an account that exists is a different thing, and the blocked case is
@@ -590,6 +622,10 @@ app.post('/api/auth/login', async (c) => {
     return c.json({ error: 'bad_credentials', message: 'Wrong email or password' }, 401);
   }
   clearLoginFails(throttleKeys);
+  // The D1 counter is cleared only when a session is actually handed out, at the
+  // bottom of this route. Clearing it here would forgive a half-sign-in: someone
+  // who knows the password and is guessing the six digits gets a fresh budget on
+  // every attempt, and the code route's ceiling would never be reached.
   if (!row.active) return c.json({ error: 'account_disabled', message: 'This account is disabled' }, 403);
 
   await purgeSessions(c.env.DB);
@@ -637,6 +673,7 @@ app.post('/api/auth/login', async (c) => {
     const ticket = await createLoginTicket(c.env.DB, user.sub);
     return c.json({ ok: false, two_step: true, ticket, name: user.name || '', email: user.email || '' });
   }
+  await clearLoginFailures(c.env.DB, email, ip).catch(() => undefined);
   return completeSignIn(c, user, email);
 });
 
@@ -662,6 +699,15 @@ app.post('/api/auth/login/2fa', async (c) => {
   if (!row) return c.json({ error: 'ticket_expired', message: 'Sign in again' }, 401);
   const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || 'local';
   const keys = ['2fa:' + row.sub, 'ip:' + ip];
+  // The six digits are the guessable part of the sign-in, so this route is
+  // counted by the same D1 ceiling as the password. Without that, a wrong code
+  // plus a fresh password login would hand out an unlimited number of guesses.
+  const counted = await checkLogin(c.env.DB, String(row.email || row.sub), ip)
+    .catch(() => ({ blocked: false, retryAfter: 0 }));
+  if (counted.blocked) {
+    c.header('Retry-After', String(counted.retryAfter));
+    return c.json({ error: 'too_many_attempts', message: throttleMessage(counted.retryAfter) }, 429);
+  }
   const wait = loginBlocked(keys);
   if (wait > 0) {
     return c.json({ error: 'too_many_attempts', message: `Too many attempts. Try again in ${Math.ceil(wait / 60)} minute(s).` }, 429);
@@ -689,11 +735,13 @@ app.post('/api/auth/login/2fa', async (c) => {
   }
   if (!how) {
     noteLoginFail(keys);
+    await noteLoginFailure(c.env.DB, String(row.email || row.sub), ip).catch(() => undefined);
     await logEvent(c.env.DB, { sub: row.sub, name: row.name }, 'session', row.sub, 'signin_fail',
       `${row.name || row.email} typed a wrong two-step code · ${describeAgent(c.req.header('user-agent') || null)}${ip && ip !== 'local' ? ' · ' + ip : ''}`);
     return c.json({ error: 'bad_code', message: 'That code is not right (or has just changed). Sign in again.' }, 401);
   }
   clearLoginFails(keys);
+  await clearLoginFailures(c.env.DB, String(row.email || row.sub), ip).catch(() => undefined);
   if (!row.active) return c.json({ error: 'account_disabled', message: 'This account is disabled' }, 403);
   const user: User = await getUser(c.env.DB, row.sub);
   return completeSignIn(c, user, String(row.email || ''), how);

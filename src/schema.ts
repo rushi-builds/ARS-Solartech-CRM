@@ -329,6 +329,19 @@ export const ALTERS: string[] = [
   `ALTER TABLE sessions ADD COLUMN ip TEXT`,
   `ALTER TABLE sessions ADD COLUMN last_seen TEXT`,
   `CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at)`,
+  // Wrong passwords, counted where every isolate can see them. The isolate's own
+  // `Map` in worker.ts answers in a microsecond but forgets everything when
+  // Cloudflare recycles it, which is exactly what a guessing script waits for.
+  // `key` is a truncated hash, so this table is not a list of who works here.
+  `CREATE TABLE IF NOT EXISTS login_attempts (
+    scope TEXT NOT NULL,
+    key TEXT NOT NULL,
+    n INTEGER NOT NULL DEFAULT 0,
+    first_at INTEGER NOT NULL,
+    last_at INTEGER NOT NULL,
+    PRIMARY KEY (scope, key)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_login_attempts_last ON login_attempts(last_at)`,
   // Foreign keys are declared with ON DELETE CASCADE, but SQLite only enforces
   // them when PRAGMA foreign_keys is on, and D1 leaves it off. These indexes make
   // the explicit deletes in the app cheap instead.
@@ -667,7 +680,11 @@ const REVISION_TABLES = [
 // ready, or the advance has not come, and then *every* step of it stops - no
 // countdown, no overdue, no reminder mail. The two are separate on purpose: a
 // held order with one step still in progress is a real thing on a shop floor.
-export const SCHEMA_VERSION = 31;
+//
+// 32: `login_attempts`, so a wrong password is counted once for the whole
+// workspace instead of once per isolate. A sync change only - no column of an
+// existing table moves - but the shape changed, so the version changes with it.
+export const SCHEMA_VERSION = 32;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

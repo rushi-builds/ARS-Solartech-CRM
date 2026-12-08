@@ -172,9 +172,31 @@ past its due date RED.
   keeps it for three seconds, and only for the sheet it has open. Nothing about
   typing is stored. The bar is not redrawn for it: one element's text is replaced,
   so the caret does not move under the word being typed.
-- Tests: `smoke:challan`, `smoke:whatsapp`, `smoke:2fa`, `smoke:typing`, plus the
-  existing `smoke:delta` and `smoke:backup`, all wired into CI and all run against
-  a real `wrangler dev`.
+- **A week, not a month.** A session lasts seven days, and the expiry is a
+  column in the database - so a copied cookie stops working on its own, not just
+  when the browser decides to forget it. It is a session lifetime, never a
+  password one: expiry signs the person out and changes nothing about their
+  password.
+- **A lockout the attacker cannot reset.** Wrong passwords are counted in D1
+  (`login_attempts`, v32), so the ceiling is the same in every isolate: eight
+  against one account from one address, sixty from one address in total - the
+  second number is high on purpose, because a whole plant sits behind one office
+  address and a typo must not lock out the shop. A right password clears the
+  slate, but only when a session is actually handed out, so a half-sign-in
+  (password right, code being guessed) does not get a fresh budget. The
+  in-memory counter is still underneath, as the microsecond answer.
+- **A first door that can be locked.** Between `wrangler deploy` and the real
+  owner arriving, `/api/auth/setup` would make an owner out of whoever asks.
+  Set `BOOTSTRAP_TOKEN` before that first deploy and the request must carry it;
+  leave it unset and nothing changes. The form carries an optional field for it.
+- **The archive is a lock, not a guess.** The Drive bridge is only "configured"
+  when the URL is https (loopback http only for local tests) and the secret is
+  at least 24 characters. Anything else is treated as no archive, so a file is
+  kept locally rather than posted to a door anybody can open - and a 500 from
+  the bridge is a refusal even if the body says `ok`.
+- Tests: `smoke:challan`, `smoke:whatsapp`, `smoke:2fa`, `smoke:typing`,
+  `smoke:signin-hardening`, plus the existing `smoke:delta` and `smoke:backup`,
+  all wired into CI and all run against a real `wrangler dev`.
 - **A smaller delta for people who cannot write Settings.** A settings save used
   to send a 3.5KB row to every open tab, most of it the access matrix and the
   mail templates - drawn on one screen. A caller without the Settings power now
