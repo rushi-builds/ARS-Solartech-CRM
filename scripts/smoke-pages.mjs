@@ -77,7 +77,7 @@ console.log('\nAdministration starts with the admin');
 
 console.log('\nthe upgrade adds the ticks instead of taking screens away');
 {
-  ok(ACCESS_VERSION === 7, 'the matrix rules are on version 7 (the Design desk arrives with Orders)', String(ACCESS_VERSION));
+  ok(ACCESS_VERSION === 8, 'the matrix rules are on version 8 (Hold order arrives)', String(ACCESS_VERSION));
   const old = withAccessVersion({
     access: { owner: ['order', 'page_users'], admin: ['order'], manager: ['order'], editor: ['order', 'des'], viewer: [] },
     accessVersion: 2,

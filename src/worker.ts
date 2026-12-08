@@ -69,6 +69,7 @@ import {
   dayDiff,
   iso,
   todayISO,
+  workingDaysBetween,
   validDate,
   zonedNow,
   digestIsDue,
@@ -2142,6 +2143,68 @@ app.post('/api/orders/:id/stages/:stage/hold', async (c) => {
     on ? `${label.slice(0, 80)} on hold: ${note}` : `${label.slice(0, 80)} off hold`);
 
   return c.json({ ok: true, ...await receipt(c) });
+});
+
+/**
+ * Hold the whole order, or let it go again.
+ *
+ * A step on hold is one step waiting for a drawing. An order on hold is the
+ * customer's site not being ready, or an advance that never came - and then
+ * nothing on that order counts: no countdown, no "10 day(s) overdue", no
+ * reminder mail. The plan is not thrown away; it is stopped, and the working
+ * days it spends stopped are added to `hold_days` when it starts again, so the
+ * plan moves on by exactly as much time as the order lost. Releasing an order
+ * is what turns those days into a real, honest forecast.
+ *
+ * Who may do it is an Access Control tick of its own (`hold`), because the
+ * person who may mark Material done is not automatically the person who may
+ * stop the customer's order.
+ */
+app.post('/api/orders/:id/hold', async (c) => {
+  const denied = guard(c, 'hold' as Action);
+  if (denied) return denied;
+
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+
+  const body = await jsonBody(c);
+  const on = body.hold !== false;
+  const u: User = c.get('user');
+  const today = todayISO();
+  const note = str(body.note, 400);
+
+  if (on) {
+    if (!note || note.trim().length < 3) {
+      return c.json({ error: 'note_required', message: 'Write why this order is on hold - that sentence is the answer the floor gets.' }, 400);
+    }
+    if (validDate(order.hold_at)) {
+      // Holding a held order is not an error, it is a click that changed
+      // nothing: the first reason stands and nobody is mailed twice.
+      return c.json({ ok: true, held: true, since: order.hold_at, ...await receipt(c) });
+    }
+    await c.env.DB
+      .prepare('UPDATE orders SET hold_at = ?, hold_by = ?, hold_note = ?, updated_at = ?, updated_by = ? WHERE id = ?')
+      .bind(today, u.sub, note.trim(), nowISO(), u.sub, id)
+      .run();
+    await logEvent(c.env.DB, { sub: u.sub, name: u.name || u.email || null }, 'order', id, 'order_hold',
+      `Order on hold: ${note.trim().slice(0, 160)}`);
+  } else {
+    const settings = await getSettings(c.env.DB);
+    const since = validDate(order.hold_at);
+    // The paused days are counted in working days, because the plan is: a hold
+    // that spans a Sunday and a holiday costs the shop neither.
+    const lost = since ? Math.max(0, workingDaysBetween(since, today, settings)) : 0;
+    const ahead = Math.max(0, Math.trunc(Number(order.hold_days) || 0)) + lost;
+    await c.env.DB
+      .prepare('UPDATE orders SET hold_at = NULL, hold_by = NULL, hold_note = NULL, hold_days = ?, updated_at = ?, updated_by = ? WHERE id = ?')
+      .bind(ahead, nowISO(), u.sub, id)
+      .run();
+    await logEvent(c.env.DB, { sub: u.sub, name: u.name || u.email || null }, 'order', id, 'order_resume',
+      since ? `Order off hold after ${lost} working day(s); the plan moves on by ${ahead}` : 'Order off hold');
+  }
+
+  return c.json({ ok: true, held: on, ...await receipt(c) });
 });
 
 // Accept a stage: the person it belongs to puts their own name on it.
@@ -5095,6 +5158,9 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
 
   for (const o of enriched) {
     if (o.status !== 'open' || o.live.rag === 'CLOSED') continue;
+    // A held order is not late, it is stopped. Chasing its people every morning
+    // is the fastest way to make the alert list unreadable.
+    if (o.live.held) continue;
     const meta = STAGE_META.find((m) => m.actual === o.live.stage) ||
       STAGE_META.find((m) => sameDept(m.dept, o.live.dept) && !(o.a as any)[m.key]);
     const stageKey = meta?.key;

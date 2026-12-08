@@ -1346,8 +1346,17 @@ export function enrich(
   }
   return orders.map((o) => {
     const a = actuals[o.id] || {};
+    // A held order carries its hold; an order that has never been held pays
+    // nothing for the feature in a snapshot that carries the whole book.
+    const row = { ...o } as OrderRow;
+    if (!row.hold_at) {
+      delete row.hold_at;
+      delete row.hold_by;
+      delete row.hold_note;
+    }
+    if (!row.hold_days) delete row.hold_days;
     return {
-      ...o,
+      ...row,
       a,
       asg: asg[o.id] || {},
       apr: approval[o.id] || {},

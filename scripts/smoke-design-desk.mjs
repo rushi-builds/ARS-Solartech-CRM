@@ -267,7 +267,7 @@ if (!/\['page_design', 'Design desk', 'Work pages'\]/.test(source)) {
 }
 if (!/design: 'page_design'/.test(source)) problems.push('the Design page is not tied to its tick');
 if (!/'page_design'/.test(plan)) problems.push('the server has no page_design');
-if (!/ACCESS_VERSION = 7/.test(plan)) problems.push('the access rules were not versioned for the new page');
+if (!/ACCESS_VERSION = 8/.test(plan)) problems.push('the access rules were not versioned for the hold tick');
 if (!result.gates.designer) problems.push('a designer cannot open the Design desk');
 if (!result.gates.tl) problems.push('a TL cannot open the Design desk');
 if (result.gates.sales) problems.push('a Sales editor is handed a Design desk where every button refuses');
