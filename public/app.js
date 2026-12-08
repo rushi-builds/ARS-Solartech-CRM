@@ -1265,7 +1265,7 @@ function canEditAccess(u) {
  * built-in power counts: the QC inspector has `qc`, not `order`, and the
  * verdict is their job.
  */
-const WORK_ACTIONS = ['order', 'ovr', 'settings', 'users', 'delete', 'approve',
+const WORK_ACTIONS = ['order', 'ovr', 'settings', 'users', 'delete', 'approve', 'hold',
   'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp', 'send'];
 function canWriteBook() {
   return WORK_ACTIONS.some((a) => cap(a));

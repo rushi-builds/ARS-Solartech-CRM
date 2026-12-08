@@ -76,6 +76,23 @@ hunting for the filter that trapped you.
 A card that is only a total - "Quantity 214 MT" over the same table it is already
 on - stays a card. A button that goes nowhere is worse than a plain one.
 
+### Twenty orders on a real Worker
+
+`smoke:many-orders` raises twenty orders on a real Worker and works four of them
+the way a day goes - hold the whole order with a reason, mark a step done, ask
+for changes on another, put two names on a step - then checks that the other
+sixteen are byte for byte what they were. It holds the Hold permission to
+something real (an owner and a manager may, an editor and a viewer may not, a hold
+with no reason is refused), and it measures the size of the job: one act is one
+order on the wire, not the book, and the whole workspace at twenty orders is a
+small download.
+
+It earned its keep on the first run: the Access screen offered "Hold order" and
+`capabilities()` never answered it, so the tick was granted, drawn and then
+refused by the Worker - the same bug `das` had. The capability map is now the
+action list itself (`[...ACCESS_ACTIONS]`), so a new tick cannot be born
+unreadable.
+
 ### Several orders at once
 
 The floor never runs one order. Every act here is written against a single
