@@ -164,13 +164,58 @@ try {
   ok(/attachments/.test(files['README.txt'].body.toString('utf8')),
     'and where the drawings and photos are instead');
 
-  console.log('\nwho may take one');
+  console.log('\nthe manifest, so the box can be checked');
   const viewer = cookieOf((await api('/api/auth/login', { method: 'POST', headers: JSONH,
     body: JSON.stringify({ email: 'vic@ars.test', password: 'Passw0rd!aa' }) }, '')).setCookie);
   const asViewer = await api('/api/backup', {}, viewer);
   ok(asViewer.status === 403, 'a viewer cannot download the whole company', String(asViewer.status));
   const anon = await api('/api/backup', {});
   ok(anon.status === 401, 'and a signed-out browser gets nothing', String(anon.status));
+
+  console.log('\nand the box can be held against the workspace');
+  ok(names.includes('manifest.json'), 'the zip carries a manifest', names.join(' | '));
+  const manifest = JSON.parse(files['manifest.json'].body.toString('utf8'));
+  ok(manifest.app === 'ARS Solartech' && manifest.format === 1, 'it says what took it and in what shape');
+  ok(typeof manifest.taken_at === 'string' && !!manifest.taken_by?.sub, 'and who took it, and when');
+  ok(Number(manifest.schema_version) > 0, 'and the schema it was taken from', String(manifest.schema_version));
+  ok(Number(manifest.tables?.orders) === (data.tables.orders || []).length,
+    'its counts are the counts in data.json', `${manifest.tables?.orders} vs ${(data.tables.orders || []).length}`);
+  ok(manifest.files.every((f) => /^[0-9a-f]{64}$/.test(String(f.sha256))),
+    'every file in it has a sha256 a restore can hold against', `${manifest.files.length} files`);
+  ok(manifest.files.every((f) => Number(f.bytes) === files[f.name]?.body.length),
+    'and a byte count that matches the bytes actually in the archive');
+  ok(!manifest.files.some((f) => f.name === 'manifest.json'),
+    'the manifest does not pretend to hold its own hash');
+
+  const verify = (m) => api('/api/backup/verify', { method: 'POST', headers: JSONH, body: JSON.stringify({ manifest: m }) }, owner);
+  // Taken and checked back to back, because a workspace that has signed somebody
+  // in since the backup is honestly different from it - that is the next check.
+  const freshZip = await api('/api/backup', {}, owner);
+  const freshFiles = unzipStore(freshZip.bytes);
+  const freshManifest = JSON.parse(freshFiles['manifest.json'].body.toString('utf8'));
+  const okCheck = await verify(freshManifest);
+  ok(okCheck.status === 200 && okCheck.json?.ok === true, 'an untouched workspace matches its own backup',
+    `HTTP ${okCheck.status} differ=${JSON.stringify(okCheck.json?.differ || [])}`);
+  ok(Array.isArray(okCheck.json?.tables) && okCheck.json.tables.length >= 20,
+    'and it says so table by table', String(okCheck.json?.tables?.length));
+  ok(/Counts only/.test(okCheck.json?.note || ''), 'while saying plainly what it did not compare');
+
+  // One more row after the backup was taken: the check must notice, and name it.
+  await post('/api/orders', { customer: 'Added Later', mt: 2, kwp: 40 });
+  const drifted = await verify(freshManifest);
+  ok(drifted.status === 200 && drifted.json?.ok === false, 'a row added afterwards is caught',
+    `ok=${drifted.json?.ok}`);
+  ok((drifted.json?.differ || []).includes('orders'), 'and named', JSON.stringify(drifted.json?.differ));
+  const ordersRow = (drifted.json?.tables || []).find((r) => r.table === 'orders') || {};
+  ok(Number(ordersRow.live) === Number(ordersRow.backup) + 1, 'with both numbers, so nobody has to guess',
+    `${ordersRow.backup} -> ${ordersRow.live}`);
+
+  const junk = await post('/api/backup/verify', { manifest: { hello: 'world' } });
+  ok(junk.status === 400 && junk.json?.error === 'bad_manifest', 'a file that is not a manifest is refused with a way out',
+    junk.json?.message || '');
+  const asViewerCheck = await api('/api/backup/verify', { method: 'POST', headers: JSONH,
+    body: JSON.stringify({ manifest }) }, viewer);
+  ok(asViewerCheck.status === 403, 'and a viewer may not compare the whole company either', String(asViewerCheck.status));
 
   console.log('\nthe download is on the record');
   const act = await api('/api/activity?limit=50', {}, owner);

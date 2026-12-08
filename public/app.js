@@ -9551,6 +9551,9 @@ function viewSettings() {
         <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('box')}</span><div><p class="h-eyebrow">Data</p><h3>Backup &amp; import</h3></div></div></div>
         <div class="inline">
           <a class="btn small" href="/api/backup" download>Download full backup</a>
+          <button class="btn ghost small" data-act="backup-verify"
+            title="Compare a backup's manifest with this workspace">Check a backup</button>
+          <input type="file" data-backup-manifest accept=".json,application/json" hidden />
           <button class="btn ghost small" data-act="export">Export orders CSV</button>
           <button class="btn ghost small" data-act="import" ${cap('order') ? '' : 'disabled'}>Import orders</button>
         </div>
@@ -16771,6 +16774,12 @@ const ACTIONS = {
   // The sheet on screen and the file the customer opens are drawn by two
   // renderers, so the download on a document is the server's own PDF rather than
   // the browser's print of the screen: one artefact, the one that was mailed.
+  // A backup is only worth the day it can be trusted: the zip carries a manifest
+  // of row counts, and this holds the workspace against it.
+  'backup-verify': () => {
+    const input = $('[data-backup-manifest]');
+    if (input) input.click();
+  },
   'doc-download': (el) => {
     const kind = el.dataset.kind;
     const id = el.dataset.id;
@@ -19053,6 +19062,38 @@ document.addEventListener('change', async (ev) => {
         { dept: chosen || null, depts: list, ...(deptPw ? { confirm: deptPw } : {}) });
       patchUserLocal(res.user); apply(res); render(); toast('Department updated', 'ok');
     } catch (e) { toast(e.message, 'err'); apply(await api('/api/bootstrap')); render(); }
+  }
+});
+
+/** A manifest picked from a backup zip, checked against this workspace. */
+async function checkBackupFile(file) {
+  if (!file) return;
+  if (file.size > 4 * 1024 * 1024) { toast('That file is too big to be a manifest - pick manifest.json', 'warn'); return; }
+  let manifest;
+  try { manifest = JSON.parse(await file.text()); } catch { toast('That file is not the manifest - open the zip and pick manifest.json', 'err'); return; }
+  toast('Checking the backup…', 'ok');
+  try {
+    const res = await api('/api/backup/verify', 'POST', { manifest });
+    if (res.ok) {
+      toast(`Backup matches - every table has the same number of rows (${res.tables.length} tables)`, 'ok');
+    } else {
+      const first = (res.differ || []).slice(0, 3).map((t) => {
+        const row = (res.tables || []).find((r) => r.table === t) || {};
+        return `${t} ${row.backup} → ${row.live}`;
+      }).join(', ');
+      toast(`Backup differs in ${res.differ.length} table(s): ${first}`, 'warn');
+    }
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+}
+
+document.addEventListener('change', async (ev) => {
+  const t = ev.target;
+  if (t && t.getAttribute && t.getAttribute('data-backup-manifest') !== null) {
+    const file = t.files && t.files[0];
+    t.value = '';
+    await checkBackupFile(file);
   }
 });
 
