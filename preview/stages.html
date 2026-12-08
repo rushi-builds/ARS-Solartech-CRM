@@ -8,11 +8,11 @@
  .note { max-width:1160px; margin:0 auto 12px; font-size:12.5px; color:#6b6b6b; }
  .act-list[role="menu"]:not([hidden]) { position: static; margin-top:5px; }
 </style></head><body>
-<p class="note">Preview - asli markup aur asli styles.css se. Table do hisson me: left me rail + step ka naam + Status (chip aur uske niche countdown) ek saath; right me ek block - planned 100, assigned 168 (pura naam dikhta hai), done 100, action 114. Beech me ek shoulder jo saari bachi jagah leta hai. Boxes 32px unche, 9px corner, Mark Done light green.</p>
+<p class="note">Preview - asli markup aur asli styles.css se. Saat fixed columns (rail 24, naam 162, status 120, planned 124, assigned 200, done 124, action 134) + 12px seams, aur jo 20-25px bachta hai wo har seam me barabar baant diya jaata hai - isliye row pura bharta hai, koi ek bada hole nahi. Boxes 32px unche, 9px corner, Mark Done light green.</p>
 <div class="frame">
   <div class="sec-head"><div><p class="h-eyebrow">Project Progress</p><h3>Stages</h3></div><span class="stage-badge late"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>3 day(s) overdue at Design & BOM</span></div>
   <div class="stage-wrap"><div class="stage-head">
-    <span>#</span><span>Stage / Task</span><span>Status</span><span class="stage-gap" aria-hidden="true"></span><span>Planned Date</span>
+    <span>#</span><span>Stage / Task</span><span>Status</span><span>Planned Date</span>
     <span>Assigned To</span><span>Done Date</span><span>Action</span>
   </div><div class="stage-list"><div class="stage-row done  ">
     <div class="stage-rail" data-lbl="#"><span class="stage-dot ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg></span></div>
@@ -22,7 +22,7 @@
       
     </div>
     <div class="stage-state" data-lbl="Status"><span class="stage-chip done" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Done</span></span></div>
-    <div class="stage-gap" aria-hidden="true"></div><div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">01 Dec 26</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">01 Dec 26</span></span></div>
     <div class="stage-who" data-lbl="Assigned to"><span class="who-stack was" title="Suraj Chaudhari"><span class="who-line" title="Suraj Chaudhari"><span class="avatar xs">SC</span><span class="who-name">Suraj Chaudhari</span></span></span></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-chip ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span class="date-txt">03 Dec 26</span></span>
        <span class="done-by" title="Done by Suraj Chaudhari">by Suraj Chaudhari</span></div>
@@ -47,7 +47,7 @@
       
     </div>
     <div class="stage-state" data-lbl="Status"><span class="stage-chip on" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>In Progress</span></span><span class="cd late">3d late</span></div>
-    <div class="stage-gap" aria-hidden="true"></div><div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">03 Dec 26</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">03 Dec 26</span></span></div>
     <div class="stage-who" data-lbl="Assigned to"><div class="pick">
     <button type="button" class="pick-btn set" data-act="pick-open"
       aria-haspopup="listbox" aria-expanded="false" title="Om Tale, Shubham Udgave, Rohan Suryawanshi">
@@ -102,7 +102,7 @@
       
     </div>
     <div class="stage-state" data-lbl="Status"><span class="stage-chip wait" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Awaiting</span></span></div>
-    <div class="stage-gap" aria-hidden="true"></div><div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">05 Dec 26</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">05 Dec 26</span></span></div>
     <div class="stage-who" data-lbl="Assigned to"><div class="pick">
     <button type="button" class="pick-btn set" data-act="pick-open"
       aria-haspopup="listbox" aria-expanded="false" title="Pratham Tauta, Saurabh Ambekar">
@@ -157,7 +157,7 @@
       
     </div>
     <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
-    <div class="stage-gap" aria-hidden="true"></div><div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">11 Dec 26</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">11 Dec 26</span></span></div>
     <div class="stage-who" data-lbl="Assigned to"><div class="pick">
     <button type="button" class="pick-btn set" data-act="pick-open"
       aria-haspopup="listbox" aria-expanded="false" title="Saurabh Ambekar">
@@ -204,7 +204,7 @@
       
     </div>
     <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
-    <div class="stage-gap" aria-hidden="true"></div><div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">12 Dec 26</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">12 Dec 26</span></span></div>
     <div class="stage-who" data-lbl="Assigned to"><div class="pick">
     <button type="button" class="pick-btn" data-act="pick-open"
       aria-haspopup="listbox" aria-expanded="false" title="Who works this step">
@@ -254,7 +254,7 @@
       
     </div>
     <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
-    <div class="stage-gap" aria-hidden="true"></div><div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">12 Dec 26</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">12 Dec 26</span></span></div>
     <div class="stage-who" data-lbl="Assigned to"><div class="pick">
     <button type="button" class="pick-btn set" data-act="pick-open"
       aria-haspopup="listbox" aria-expanded="false" title="Vishal Patil">
@@ -301,7 +301,7 @@
       
     </div>
     <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
-    <div class="stage-gap" aria-hidden="true"></div><div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">14 Dec 26</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">14 Dec 26</span></span></div>
     <div class="stage-who" data-lbl="Assigned to"><div class="pick">
     <button type="button" class="pick-btn" data-act="pick-open"
       aria-haspopup="listbox" aria-expanded="false" title="Who works this step">
@@ -347,7 +347,7 @@
       
     </div>
     <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
-    <div class="stage-gap" aria-hidden="true"></div><div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">15 Dec 26</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">15 Dec 26</span></span></div>
     <div class="stage-who" data-lbl="Assigned to"><div class="pick">
     <button type="button" class="pick-btn" data-act="pick-open"
       aria-haspopup="listbox" aria-expanded="false" title="Who works this step">
@@ -390,7 +390,7 @@
 <div class="frame">
   <div class="sec-head"><div><p class="h-eyebrow">Dropdown</p><h3>Khula hua</h3></div></div>
   <div class="stage-wrap"><div class="stage-head">
-    <span>#</span><span>Stage / Task</span><span>Status</span><span class="stage-gap" aria-hidden="true"></span><span>Planned Date</span>
+    <span>#</span><span>Stage / Task</span><span>Status</span><span>Planned Date</span>
     <span>Assigned To</span><span>Done Date</span><span>Action</span>
   </div><div class="stage-list"><div class="stage-row done  ">
     <div class="stage-rail" data-lbl="#"><span class="stage-dot ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg></span></div>
@@ -400,7 +400,7 @@
       
     </div>
     <div class="stage-state" data-lbl="Status"><span class="stage-chip done" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span>Done</span></span></div>
-    <div class="stage-gap" aria-hidden="true"></div><div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">01 Dec 26</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">01 Dec 26</span></span></div>
     <div class="stage-who" data-lbl="Assigned to"><span class="who-stack was" title="Suraj Chaudhari"><span class="who-line" title="Suraj Chaudhari"><span class="avatar xs">SC</span><span class="who-name">Suraj Chaudhari</span></span></span></div>
     <div class="stage-done-cell" data-lbl="Done"><span class="date-chip ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.5 4.8-5.1"/></svg><span class="date-txt">03 Dec 26</span></span>
        <span class="done-by" title="Done by Suraj Chaudhari">by Suraj Chaudhari</span></div>
@@ -425,7 +425,7 @@
       
     </div>
     <div class="stage-state" data-lbl="Status"><span class="stage-chip on" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>In Progress</span></span><span class="cd late">3d late</span></div>
-    <div class="stage-gap" aria-hidden="true"></div><div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">03 Dec 26</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">03 Dec 26</span></span></div>
     <div class="stage-who" data-lbl="Assigned to"><div class="pick">
     <button type="button" class="pick-btn set" data-act="pick-open"
       aria-haspopup="listbox" aria-expanded="false" title="Om Tale, Shubham Udgave, Rohan Suryawanshi">
@@ -480,7 +480,7 @@
       
     </div>
     <div class="stage-state" data-lbl="Status"><span class="stage-chip wait" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Awaiting</span></span></div>
-    <div class="stage-gap" aria-hidden="true"></div><div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">05 Dec 26</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">05 Dec 26</span></span></div>
     <div class="stage-who" data-lbl="Assigned to"><div class="pick">
     <button type="button" class="pick-btn set" data-act="pick-open"
       aria-haspopup="listbox" aria-expanded="false" title="Pratham Tauta, Saurabh Ambekar">
@@ -535,7 +535,7 @@
       
     </div>
     <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
-    <div class="stage-gap" aria-hidden="true"></div><div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">11 Dec 26</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">11 Dec 26</span></span></div>
     <div class="stage-who" data-lbl="Assigned to"><div class="pick">
     <button type="button" class="pick-btn set" data-act="pick-open"
       aria-haspopup="listbox" aria-expanded="false" title="Saurabh Ambekar">
@@ -582,7 +582,7 @@
       
     </div>
     <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
-    <div class="stage-gap" aria-hidden="true"></div><div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">12 Dec 26</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">12 Dec 26</span></span></div>
     <div class="stage-who" data-lbl="Assigned to"><div class="pick">
     <button type="button" class="pick-btn" data-act="pick-open"
       aria-haspopup="listbox" aria-expanded="false" title="Who works this step">
@@ -632,7 +632,7 @@
       
     </div>
     <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
-    <div class="stage-gap" aria-hidden="true"></div><div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">12 Dec 26</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">12 Dec 26</span></span></div>
     <div class="stage-who" data-lbl="Assigned to"><div class="pick">
     <button type="button" class="pick-btn set" data-act="pick-open"
       aria-haspopup="listbox" aria-expanded="false" title="Vishal Patil">
@@ -679,7 +679,7 @@
       
     </div>
     <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
-    <div class="stage-gap" aria-hidden="true"></div><div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">14 Dec 26</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">14 Dec 26</span></span></div>
     <div class="stage-who" data-lbl="Assigned to"><div class="pick">
     <button type="button" class="pick-btn" data-act="pick-open"
       aria-haspopup="listbox" aria-expanded="false" title="Who works this step">
@@ -725,7 +725,7 @@
       
     </div>
     <div class="stage-state" data-lbl="Status"><span class="stage-chip idle" title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>Not Started</span></span></div>
-    <div class="stage-gap" aria-hidden="true"></div><div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">15 Dec 26</span></span></div>
+    <div class="stage-plan" data-lbl="Planned"><span class="date-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/></svg><span class="date-txt">15 Dec 26</span></span></div>
     <div class="stage-who" data-lbl="Assigned to"><div class="pick">
     <button type="button" class="pick-btn" data-act="pick-open"
       aria-haspopup="listbox" aria-expanded="false" title="Who works this step">

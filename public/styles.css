@@ -1316,14 +1316,16 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   /* # · Stage/Task · Status · Planned · Assigned · Done · Progress · Action.
      Every track is fixed except the name, so the columns line up and the row
      heights are the same all the way down. */
-  /* Rail · step name · status · [spacer] · planned · assigned · done · action.
-     The step and its state read together on the left; the dates, the people and
-     the action are one block on the right, with the shoulder between them taking
-     whatever width the drawer has. Every column is a fixed width, so the two
-     sides stay put from row to row and the people field is wide enough for a
-     full name. */
-  grid-template-columns: 22px 220px 108px minmax(24px, 1fr) 100px 168px 100px 114px;
-  column-gap: 8px;
+  /* Rail · step name · status · planned · assigned · done · action: every track a
+     fixed width, sized so the seven columns and their seams add up to the drawer.
+     That is the whole trick - a column that eats the slack opens a hole after
+     the step's name, and a single spacer opens one before the dates; with no
+     flexible track at all, every seam on the row is the same seam and the boxes
+     fill the width instead of huddling at one end. Whatever few pixels are left
+     over are shared equally between the seams (see `justify-content` below). */
+  grid-template-columns: 24px 162px 120px 124px 200px 124px 134px;
+  column-gap: 12px;
+  justify-content: space-between;
   align-items: center;
 }
 /* The column header is a band, not eight floating words: a tinted strip that
@@ -1339,9 +1341,6 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   font-size: 9.5px; font-weight: 700; letter-spacing: .08em;
   text-transform: uppercase; color: #4a7c60;
 }
-/* The shoulder between the two halves of the row: no header, no content, all of
-   the slack. */
-.stage-gap { min-width: 0; }
 /* Every title sits in the middle of its own column, directly over the box it
    names; only the step's name reads from the left, because it is a name. */
 .stage-head span { text-align: center; }
@@ -1824,7 +1823,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
    than squeeze the step's name into a stub. */
 @media (max-width: 1128px) {
   .stage-wrap { overflow-x: auto; }
-  .stage-head, .stage-wrap .stage-list { min-width: 960px; }
+  .stage-head, .stage-wrap .stage-list { min-width: 980px; }
 }
 
 /* ── what happened to today's mail ───────────────────────────── */
@@ -5641,6 +5640,8 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 @media (max-width: 640px) {
   .stage-head { display: none; }
   .stage-row {
+    /* The card packs from the left; the table's even seams do not belong on it. */
+    justify-content: normal;
     grid-template-columns: 30px minmax(0, 1fr) auto;
     grid-template-areas:
       "rail cell cell"
@@ -5651,7 +5652,6 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
     column-gap: 10px;
     padding: 12px 12px 12px 8px;
   }
-  .stage-gap { display: none; }
   .stage-rail { grid-area: rail; }
   .stage-cell { grid-area: cell; align-items: flex-start; }
   .stage-name { white-space: normal; overflow: visible; }
