@@ -226,6 +226,9 @@ jobs:
       # exactly as it was.
       - name: A challan says what it is
         run: npm run smoke:challan
+      # One retry, the truth when it fails, mail by hand, receipts that arrive later.
+      - name: WhatsApp tells the truth
+        run: npm run smoke:whatsapp
       # The drawer had a bare heading here, a table there and a three-column
       # strip at the bottom. It is one card shape now; this holds it to that.
       - name: Smoke-test the order drawer, section by section

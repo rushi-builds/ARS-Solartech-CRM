@@ -296,6 +296,19 @@ export const ALTERS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_notifications_at ON notifications(at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_notifications_sub ON notifications(sub)`,
   // Session metadata so a user can see and revoke their own signed-in devices.
+  // The provider's own id for a WhatsApp message, so a delivery receipt that
+  // arrives minutes later can be matched to the row that queued it.
+  `ALTER TABLE notifications ADD COLUMN wa_id TEXT`,
+  // What the provider said afterwards. Kept out of `notifications` because a
+  // message collects several of these over its life (sent, delivered, read).
+  `CREATE TABLE IF NOT EXISTS wa_receipts (
+    wa_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    at TEXT NOT NULL,
+    error TEXT,
+    PRIMARY KEY (wa_id, status, at)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_wa_receipts_at ON wa_receipts(at DESC)`,
   `ALTER TABLE sessions ADD COLUMN user_agent TEXT`,
   `ALTER TABLE sessions ADD COLUMN ip TEXT`,
   `ALTER TABLE sessions ADD COLUMN last_seen TEXT`,
@@ -638,7 +651,7 @@ const REVISION_TABLES = [
 // ready, or the advance has not come, and then *every* step of it stops - no
 // countdown, no overdue, no reminder mail. The two are separate on purpose: a
 // held order with one step still in progress is a real thing on a shop floor.
-export const SCHEMA_VERSION = 29;
+export const SCHEMA_VERSION = 30;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

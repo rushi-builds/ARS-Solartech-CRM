@@ -96,6 +96,9 @@ import {
   canSeeActivity,
   createAccessRequest,
   finishNotification,
+  recordWaReceipt,
+  queueNotification,
+  getNotificationStatus,
   listDeptAdmins,
   dashboard,
   decideAccessRequest,
@@ -251,6 +254,10 @@ export interface Env {
   WHATSAPP_TOKEN?: string;
   WHATSAPP_PHONE_ID?: string;
   WHATSAPP_URL?: string;
+  // Receipts: the token Meta echoes back on the handshake, and the app secret
+  // that signs the callbacks. Without both, the endpoint stays closed.
+  WHATSAPP_VERIFY_TOKEN?: string;
+  WHATSAPP_APP_SECRET?: string;
   // Floating assistant (OpenAI-compatible endpoint).
   OPENAI_API_KEY?: string;
   AI_BASE_URL?: string;
@@ -894,6 +901,10 @@ function nudgeLive(env: Env, ctx: ExecutionContext | undefined, revision: string
 // ---------------------------------------------------------------- auth guard
 app.use('/api/*', async (c, next) => {
   c.header('Cache-Control', 'private, no-store');
+  // A provider's callback is not a person's request. Meta's receipts carry no
+  // session and cannot: they are authenticated by their own signature, checked
+  // in the route itself, and the route answers 401 to anything unsigned.
+  if (new URL(c.req.url).pathname.startsWith('/api/webhooks/')) return next();
   // The row itself, not just a yes/no: it carries the change counter and the
   // newest audit id, so the poll below does not pay for a second read of a row
   // this request has already paid for.
@@ -1362,6 +1373,7 @@ async function deliverOne(
   n: { id: string; channel: string; target: string | null; title: string; body: string; html?: string },
 ): Promise<void> {
   let error: string | null = null;
+  let waId: string | null = null;
   try {
     if (n.channel === 'email') {
       if (!env.RESEND_API_KEY) throw new Error('RESEND_API_KEY is not set on the Worker' + secretHint('RESEND_API_KEY'));
@@ -1386,17 +1398,35 @@ async function deliverOne(
         throw new Error('WHATSAPP_TOKEN / WHATSAPP_PHONE_ID are not set on the Worker' + secretHint('WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID'));
       }
       const to = String(n.target || '').replace(/[^0-9]/g, '');
-      const res = await timedFetch(`${env.WHATSAPP_URL || 'https://graph.facebook.com/v20.0'}/${env.WHATSAPP_PHONE_ID}/messages`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${env.WHATSAPP_TOKEN}`, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          to,
-          type: 'text',
-          text: { body: `${n.title}\n${n.body}` },
-        }),
-      }, 15000);
-      if (!res.ok) throw new Error(`WhatsApp returned ${res.status}`);
+      // A phone is a flaky thing to send to: one dropped connection is not a
+      // reason to tell a fitter that nothing was sent. One retry, a second
+      // later, and then the truth. Nothing becomes an email on its own - mail
+      // is for what somebody chose to mail, not a copy of every message.
+      const body = JSON.stringify({
+        messaging_product: 'whatsapp',
+        to,
+        type: 'text',
+        text: { body: `${n.title}\n${n.body}` },
+      });
+      let res: Response | null = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (attempt) await new Promise((r) => setTimeout(r, 1200));
+        res = await timedFetch(`${env.WHATSAPP_URL || 'https://graph.facebook.com/v20.0'}/${env.WHATSAPP_PHONE_ID}/messages`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${env.WHATSAPP_TOKEN}`, 'content-type': 'application/json' },
+          body,
+        }, 15000);
+        if (res.ok) break;
+        // 4xx is a decision about this message (a bad number, a rejected body):
+        // asking again would only spend a second on the same answer.
+        if (res.status >= 400 && res.status < 500) break;
+      }
+      if (!res || !res.ok) throw new Error(`WhatsApp returned ${res ? res.status : 'no response'} after 2 attempts`);
+      // The provider's own id is what a delivery receipt will name later.
+      try {
+        const sent = await res.json() as any;
+        waId = sent && sent.messages && sent.messages[0] ? String(sent.messages[0].id || '') : null;
+      } catch { /* a gateway that answers 200 with no body */ }
     } else {
       const webhookUrl = settings.notify.webhook || '';
       if (!webhookUrl) throw new Error('Webhook URL is not set');
@@ -1439,7 +1469,7 @@ async function deliverOne(
   } catch (e) {
     error = String((e as Error)?.message || e);
   }
-  await finishNotification(env.DB, n.id, error ? 'failed' : 'sent', error);
+  await finishNotification(env.DB, n.id, error ? 'failed' : 'sent', error, waId);
 }
 
 /**
@@ -6718,6 +6748,69 @@ app.post('/api/notifications/retry', async (c) => {
   return c.json({ ok: true, sent, still, ...await receipt(c) });
 });
 
+/**
+ * Send one failed message again, by a channel a person chose.
+ *
+ * WhatsApp is the channel that fails on a real phone - a number that never
+ * joined, a 24-hour window, a template Meta did not approve. The honest answer
+ * to that is not "quietly mail a copy of everything": mail is for what somebody
+ * decided to mail. So a failed row can be handed to email here, once, by the
+ * person looking at it.
+ *
+ * The row keeps its history: `channel` becomes the channel that actually
+ * carried it, and the failure it replaced stays in `error` on the audit row.
+ */
+app.post('/api/notifications/:id/resend', async (c) => {
+  const denied = guard(c, 'settings');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const body = await jsonBody(c).catch(() => ({} as Record<string, any>));
+  const channel = String((body && body.channel) || 'email');
+  if (channel !== 'email') return c.json({ error: 'bad_channel', message: 'Only email can be chosen by hand today' }, 400);
+  const settings = await getSettings(c.env.DB);
+  if (!settings.notify.email) {
+    return c.json({ error: 'email_off', message: 'Email is switched off in Settings -> Mail, so there is nowhere to send it.' }, 400);
+  }
+  if (!c.env.RESEND_API_KEY) {
+    return c.json({ error: 'no_key', message: 'RESEND_API_KEY is not set on the Worker' + secretHint('RESEND_API_KEY') }, 400);
+  }
+  const id = c.req.param('id');
+  const row = await c.env.DB
+    .prepare('SELECT id, at, channel, target, title, body, status, error, sub, order_id, wa_id FROM notifications WHERE id = ?')
+    .bind(id)
+    .first<any>();
+  if (!row) return c.json({ error: 'not_found', message: 'That message is not in the outbox' }, 404);
+  // Where it goes: the account it was queued for, or the address in the row.
+  let to = '';
+  if (row.sub) {
+    const u = (await listUsers(c.env.DB)).find((x) => String(x.sub) === String(row.sub));
+    to = String((u && u.email) || '').trim();
+  }
+  if (!to && /^[^@\s]+@[^@\s]+$/.test(String(row.target || ''))) to = String(row.target).trim();
+  if (!to) {
+    return c.json({
+      error: 'no_address',
+      message: 'There is no email address for that message - the person has none on their account, and the row carries only a phone number.',
+    }, 400);
+  }
+  // The email is the same words, with a line that says where it came from.
+  const send = {
+    ...row,
+    channel: 'email',
+    target: to,
+    body: `${row.body || ''}\n\n(mailed instead of WhatsApp: ${row.error || 'the message did not go through'})`,
+  };
+  await c.env.DB.prepare("UPDATE notifications SET status = 'queued', channel = 'email', target = ? WHERE id = ?").bind(to, id).run();
+  await deliverOne(c.env, settings, send);
+  const after = await getNotificationStatus(c.env.DB, id);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'notify', row.order_id || null, 'resend',
+    `${me.name || 'user'} sent message ${id} by email instead of ${row.channel}`);
+  if (after !== 'sent') {
+    return c.json({ error: 'send_failed', message: 'The mail provider refused it too - see the outbox row for the reason.' }, 502);
+  }
+  return c.json({ ok: true, channel: 'email', to, ...await receipt(c) });
+});
+
 app.post('/api/notifications/test', async (c) => {
   const denied = guard(c, 'settings');
   if (denied) return denied;
@@ -8745,6 +8838,58 @@ app.put('/api/docs/:kind/:id/edits', async (c) => {
       `${u.name || 'user'} edited ${word} ${id}: ${touched.join(', ')}`);
   }
   return c.json({ ok: true, fields: edits.fields, updated_at: edits.updated_at, updated_by_name: edits.updated_by_name, ...await receipt(c) });
+});
+
+/**
+ * What happened after WhatsApp accepted a message.
+ *
+ * Meta posts a status callback to a URL you register with the app: `sent`,
+ * `delivered`, `read`, or a failure with a code. Until now the outbox said
+ * "sent" and nobody could tell whether a phone ever showed the message - which
+ * for a lorry leaving at 6am is the only part that matters.
+ *
+ * The URL is public by nature, so it is protected the way Meta protects it: the
+ * GET handshake needs the verify token, and the POST is refused unless the app
+ * secret is known and the payload is signed - no signature, no receipt.
+ */
+app.get('/api/webhooks/whatsapp', (c) => {
+  const q = c.req.query();
+  const token = String(c.env.WHATSAPP_VERIFY_TOKEN || '');
+  if (!token) return c.text('whatsapp receipts are not configured', 503);
+  if (q['hub.mode'] !== 'subscribe') return c.text('nothing to see', 400);
+  if (String(q['hub.verify_token'] || '') !== token) return c.text('forbidden', 403);
+  return c.text(String(q['hub.challenge'] || ''), 200);
+});
+
+app.post('/api/webhooks/whatsapp', async (c) => {
+  const secret = String(c.env.WHATSAPP_APP_SECRET || '');
+  if (!secret) return c.json({ error: 'not_configured' }, 503);
+  const raw = await c.req.text();
+  const given = (c.req.header('x-hub-signature-256') || '').trim();
+  const mac = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sigBytes = new Uint8Array(await crypto.subtle.sign('HMAC', mac, new TextEncoder().encode(raw)));
+  const expected = 'sha256=' + [...sigBytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+  if (!given || given !== expected) return c.json({ error: 'bad_signature' }, 401);
+  let payload: any = null;
+  try { payload = JSON.parse(raw); } catch { return c.json({ error: 'bad_json' }, 400); }
+  let kept = 0;
+  for (const entry of (payload && payload.entry) || []) {
+    for (const change of (entry.changes || [])) {
+      const value = (change && change.value) || {};
+      for (const st of (value.statuses || [])) {
+        const waId = String(st.id || '');
+        const status = String(st.status || '');
+        if (!waId || !status) continue;
+        const at = st.timestamp ? new Date(Number(st.timestamp) * 1000).toISOString() : nowISO();
+        const bad = st.errors && st.errors[0] ? `${st.errors[0].code || ''} ${st.errors[0].title || st.errors[0].message || ''}`.trim() : null;
+        await recordWaReceipt(c.env.DB, waId, status, at, bad);
+        kept += 1;
+      }
+    }
+  }
+  // Always 200: a non-2xx makes Meta retry the same callback for a day.
+  return c.json({ ok: true, kept });
 });
 
 /** The file itself, for a signed-in person who just wants the PDF. */

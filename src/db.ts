@@ -2374,6 +2374,10 @@ export type NotificationRow = {
   error: string | null;
   sub: string | null;
   order_id: string | null;
+  /** The provider's id, once WhatsApp has accepted the message. */
+  wa_id?: string | null;
+  /** The furthest receipt the provider has sent back: sent, delivered, read. */
+  wa_status?: string | null;
 };
 
 export async function queueNotification(
@@ -2418,17 +2422,58 @@ export async function finishNotification(
   id: string,
   status: 'sent' | 'failed',
   error: string | null,
+  waId?: string | null,
 ): Promise<void> {
-  await db.prepare('UPDATE notifications SET status = ?, error = ? WHERE id = ?').bind(status, error, id).run();
+  await db
+    .prepare('UPDATE notifications SET status = ?, error = ?, wa_id = COALESCE(?, wa_id) WHERE id = ?')
+    .bind(status, error, waId || null, id)
+    .run();
+}
+
+/** A WhatsApp message moved on: the provider says sent, delivered or read. */
+export async function recordWaReceipt(
+  db: D1Database,
+  waId: string,
+  status: string,
+  at: string,
+  error: string | null,
+): Promise<void> {
+  await db
+    .prepare('INSERT OR IGNORE INTO wa_receipts (wa_id, status, at, error) VALUES (?, ?, ?, ?)')
+    .bind(waId, status, at, error)
+    .run();
+}
+
+/** The furthest receipt for each of these message ids, in one read. */
+export async function waStatuses(db: D1Database, ids: string[]): Promise<Record<string, string>> {
+  if (!ids.length) return {};
+  const { results } = await db
+    .prepare(`SELECT wa_id, MAX(CASE status WHEN 'read' THEN 3 WHEN 'delivered' THEN 2 WHEN 'sent' THEN 1 ELSE 0 END) AS rank
+                FROM wa_receipts WHERE wa_id IN (${ids.map(() => '?').join(',')}) GROUP BY wa_id`)
+    .bind(...ids)
+    .all<{ wa_id: string; rank: number }>();
+  const out: Record<string, string> = {};
+  for (const r of results || []) out[r.wa_id] = r.rank >= 3 ? 'read' : r.rank >= 2 ? 'delivered' : r.rank >= 1 ? 'sent' : '';
+  return out;
 }
 
 export async function listNotifications(db: D1Database, limit = 40, sub?: string): Promise<NotificationRow[]> {
-  const cols = 'id, at, channel, target, title, body, status, error, sub, order_id';
+  const cols = 'id, at, channel, target, title, body, status, error, sub, order_id, wa_id';
   const stmt = sub
     ? db.prepare(`SELECT ${cols} FROM notifications WHERE sub = ? ORDER BY at DESC LIMIT ?`).bind(sub, limit)
     : db.prepare(`SELECT ${cols} FROM notifications ORDER BY at DESC LIMIT ?`).bind(limit);
   const { results } = await stmt.all<NotificationRow>();
-  return results || [];
+  const rows = results || [];
+  // One extra read for the whole page, and only when something in it went by
+  // WhatsApp: "delivered" is a fact about a phone, not about a send.
+  const ids = [...new Set(rows.map((r) => r.wa_id).filter(Boolean))] as string[];
+  if (ids.length) {
+    try {
+      const statuses = await waStatuses(db, ids);
+      for (const row of rows) if (row.wa_id) row.wa_status = statuses[row.wa_id] || null;
+    } catch { /* a workspace from before the receipts table: no column, no problem */ }
+  }
+  return rows;
 }
 
 // ---------------- workload ----------------

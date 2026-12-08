@@ -9401,7 +9401,13 @@ function viewSettings() {
             <td><span class="chan-tag">${esc(n.channel)}</span></td>
             <td>${esc(n.target || '-')}</td>
             <td>${esc(n.title || '')}<small class="sub-line">${esc(n.body || '')}</small></td>
-            <td><span class="badge ${n.status === 'sent' ? 'green' : n.status === 'failed' ? 'red' : 'grey'}" title="${esc(n.error || '')}">${esc(n.status)}</span></td>
+            <td>
+              <span class="badge ${n.status === 'sent' ? 'green' : n.status === 'failed' ? 'red' : 'grey'}" title="${esc(n.error || '')}">${esc(n.status)}</span>
+              ${n.wa_status ? `<small class="sub-line" title="What WhatsApp reported afterwards">${esc(n.wa_status === 'read' ? 'read on the phone' : n.wa_status === 'delivered' ? 'delivered' : 'accepted')}</small>` : ''}
+              ${n.status === 'failed' && n.channel === 'whatsapp'
+                ? `<button class="btn ghost small" data-act="resend-email" data-id="${esc(n.id)}"
+                     title="Send these words by email instead - WhatsApp is for messages, mail is for records">Send by email</button>` : ''}
+            </td>
           </tr>`).join('') : '<tr><td colspan="5"><div class="empty">No alerts sent yet. Assign a stage or run an escalation.</div></td></tr>'}
         </tbody>
       </table>
@@ -16776,6 +16782,34 @@ const ACTIONS = {
   // the browser's print of the screen: one artefact, the one that was mailed.
   // A backup is only worth the day it can be trusted: the zip carries a manifest
   // of row counts, and this holds the workspace against it.
+  // A WhatsApp message that never arrived can be mailed by hand, once. It is
+  // never done for you: a copy of every message in the inbox is not a feature.
+  'resend-email': (el) => {
+    const id = el.dataset.id;
+    if (!id) return;
+    // Painted first: the row moves to email on the press, and the request only
+    // makes it true. A refusal puts the row back and says why.
+    const list = S.d && Array.isArray(S.d.notifications) ? S.d.notifications : [];
+    const row = list.find((n) => n.id === id);
+    const was = row ? { channel: row.channel, status: row.status } : null;
+    const preview = optimistic(() => {
+      if (row) { row.channel = 'email'; row.status = 'queued'; }
+    });
+    toast('Sending by email…', 'ok');
+    return api(`/api/notifications/${encodeURIComponent(id)}/resend`, 'POST', { channel: 'email' })
+      .then((res) => {
+        preview.commit();
+        if (row) row.status = 'sent';
+        render();
+        toast(`Sent by email${res.to ? ' to ' + res.to : ''}`, 'ok');
+      })
+      .catch((e) => {
+        preview.rollback();
+        if (was && row) { row.channel = was.channel; row.status = was.status; }
+        render();
+        toast(e.message, 'err');
+      });
+  },
   'backup-verify': () => {
     const input = $('[data-backup-manifest]');
     if (input) input.click();
