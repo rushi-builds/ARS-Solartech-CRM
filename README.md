@@ -136,6 +136,41 @@ countdown left, and the forecast dispatch slips by exactly the days the step is
 late. A buffer of three days is the tight line; below it the order is AMBER, and
 past its due date RED.
 
+### Two hands on one sheet, a backup that can be checked, and half a sign-in
+
+- **Two people, one document.** A save carries the `updated_at` of the version
+  its screen was drawn from. If the stored copy has moved since, nothing is
+  overwritten: the answer is `409 stale_doc` with whose version is on the paper
+  and when, and the screen fetches that version. A caller that sends no base (a
+  link, a script, an old tab) keeps last-writer-wins. While the pencil is open,
+  the tab also tells the presence channel which sheet it has, so the bar reads
+  "Ravi is also editing this - save before they do".
+- **A backup that can be checked.** The zip now carries `manifest.json`: schema
+  version, who took it, when, a row count per table and a sha256 for every file.
+  `POST /api/backup/verify` (or "Check a backup" on the card) holds the
+  workspace against it table by table and says plainly that it compares counts,
+  not content. The audit row for a backup is written before the tables are read,
+  so a backup can pass its own check.
+- **A message that failed says so.** WhatsApp is attempted twice; a 4xx is not
+  retried, because it is a decision about that message. A failed row keeps the
+  provider's reason and offers "Send by email" - by hand, once, never
+  automatically: mail is for what somebody chose to mail. Receipts arrive at
+  `/api/webhooks/whatsapp` (signed with `WHATSAPP_APP_SECRET`, handshake against
+  `WHATSAPP_VERIFY_TOKEN`) and the outbox says delivered or read instead of sent.
+- **Half a sign-in.** An account can switch on two-step sign-in from its own
+  card: the secret and `otpauth://` link are shown, a code proves the app has it,
+  and eight recovery codes are handed out once and stored as hashes. After that
+  a right password answers with a five-minute, single-use ticket instead of a
+  session, and the code finishes the sign-in. Switching it off costs a code.
+- Tests: `smoke:challan`, `smoke:whatsapp`, `smoke:2fa`, plus the existing
+  `smoke:delta` and `smoke:backup`, all wired into CI and all run against a real
+  `wrangler dev`.
+- **A smaller delta for people who cannot write Settings.** A settings save used
+  to send a 3.5KB row to every open tab, most of it the access matrix and the
+  mail templates - drawn on one screen. A caller without the Settings power now
+  gets the rest of the row plus its own buttons: 4,118 B -> 1,467 B, measured in
+  `smoke:delta` with a floor editor signed in.
+
 ### The challan, the Teams card, and what did not change
 
 A **delivery challan** now says what it is on the paper: `DELIVERY CHALLAN /
