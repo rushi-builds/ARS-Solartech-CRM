@@ -1342,6 +1342,20 @@ function timedFetch(input: RequestInfo | URL, init: RequestInit = {}, ms = 15000
   return fetch(input, { ...init, signal: AbortSignal.timeout(ms) });
 }
 
+/**
+ * The command that turns a missing secret on.
+ *
+ * A channel is optional by design - no mail key means the outbox still records
+ * the alert and the bell still rings - which is also why a missing secret used to
+ * be quiet: a shop switches WhatsApp on in Settings, the sends fail one at a
+ * time, and the reason is the same sentence every time. It is now said with the
+ * line that ends it, at the moment it matters, in the outbox row the shop reads.
+ * Nothing is cached and nothing is remembered between requests: this is a pure
+ * string built from what the Worker was given.
+ */
+const secretHint = (...keys: string[]): string =>
+  ` - set it with ${keys.map((k) => `\`wrangler secret put ${k}\``).join(' and ')}, then redeploy.`;
+
 async function deliverOne(
   env: Env,
   settings: Settings,
@@ -1350,7 +1364,7 @@ async function deliverOne(
   let error: string | null = null;
   try {
     if (n.channel === 'email') {
-      if (!env.RESEND_API_KEY) throw new Error('RESEND_API_KEY is not set on the Worker');
+      if (!env.RESEND_API_KEY) throw new Error('RESEND_API_KEY is not set on the Worker' + secretHint('RESEND_API_KEY'));
       const html = n.html || emailHtml(n.title, n.body);
       const res = await timedFetch(env.RESEND_URL || 'https://api.resend.com/emails', {
         method: 'POST',
@@ -1369,7 +1383,7 @@ async function deliverOne(
       if (!res.ok) throw new Error(`email provider returned ${res.status}`);
     } else if (n.channel === 'whatsapp') {
       if (!env.WHATSAPP_TOKEN || !env.WHATSAPP_PHONE_ID) {
-        throw new Error('WHATSAPP_TOKEN / WHATSAPP_PHONE_ID are not set on the Worker');
+        throw new Error('WHATSAPP_TOKEN / WHATSAPP_PHONE_ID are not set on the Worker' + secretHint('WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID'));
       }
       const to = String(n.target || '').replace(/[^0-9]/g, '');
       const res = await timedFetch(`${env.WHATSAPP_URL || 'https://graph.facebook.com/v20.0'}/${env.WHATSAPP_PHONE_ID}/messages`, {
@@ -1384,17 +1398,41 @@ async function deliverOne(
       }, 15000);
       if (!res.ok) throw new Error(`WhatsApp returned ${res.status}`);
     } else {
-      if (!settings.notify.webhook) throw new Error('Webhook URL is not set');
-      const res = await timedFetch(settings.notify.webhook, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
+      const webhookUrl = settings.notify.webhook || '';
+      if (!webhookUrl) throw new Error('Webhook URL is not set');
+      // Microsoft Teams and Outlook incoming webhooks do not accept a bare JSON
+      // object: they want a MessageCard (or an Adaptive Card) or they answer 400
+      // with a page of HTML. Everything else - Slack works, n8n, a Zap, a shop's
+      // own relay - keeps the plain {channel, to, title, text, at} contract this
+      // app has always sent, so one channel gain does not break the others.
+      const isTeams = /(^https:\/\/)?[a-z0-9-]+\.webhook\.office\.com\/|outlook\.office\.com\/webhook|office\.com\/webhook/i
+        .test(webhookUrl);
+      const webhookBody = isTeams
+        ? {
+          '@type': 'MessageCard',
+          '@context': 'http://schema.org/extensions',
+          summary: n.title,
+          themeColor: '0078D4',
+          title: n.title,
+          text: String(n.body || '').replace(/\n/g, '\n\n'),
+          sections: [{
+            activityTitle: 'ARS Solartech CRM',
+            activitySubtitle: n.channel ? String(n.channel) : '',
+            facts: n.target ? [{ name: 'Channel / To', value: String(n.target) }] : [],
+            markdown: true,
+          }],
+        }
+        : {
           channel: n.channel,
           to: n.target,
           title: n.title,
           text: n.body,
           at: new Date().toISOString(),
-        }),
+        };
+      const res = await timedFetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(webhookBody),
       }, 10000);
       if (!res.ok) throw new Error(`Webhook returned ${res.status}`);
     }
@@ -4775,7 +4813,7 @@ async function sendMail(
   };
 
   if (!settings.notify.email) return fail('email channel is off');
-  if (!env.RESEND_API_KEY) return fail('RESEND_API_KEY is not set on the Worker');
+  if (!env.RESEND_API_KEY) return fail('RESEND_API_KEY is not set on the Worker' + secretHint('RESEND_API_KEY'));
 
   // The daily ceiling. It counts every mail, the briefing included, because the
   // limit is a promise about how many envelopes arrive - not about how many of
@@ -4876,7 +4914,7 @@ async function sendWelcome(
       status: 'off',
       error: !settings.notify.email
         ? 'email is switched off in Settings -> Email & AI Dispatch'
-        : 'RESEND_API_KEY is not set on the Worker',
+        : 'RESEND_API_KEY is not set on the Worker' + secretHint('RESEND_API_KEY'),
       mode: 'password',
     };
   }
@@ -6466,7 +6504,7 @@ app.post('/api/mail/welcome', async (c) => {
   const db = c.env.DB;
   const settings = await getSettings(c.env.DB);
   if (!c.env.RESEND_API_KEY) {
-    return c.json({ error: 'no_key', message: 'RESEND_API_KEY is not set on the Worker - nothing can be mailed.' }, 400);
+    return c.json({ error: 'no_key', message: 'RESEND_API_KEY is not set on the Worker - nothing can be mailed.' + secretHint('RESEND_API_KEY') }, 400);
   }
   if (!settings.notify.email) {
     return c.json({ error: 'mail_off', message: 'Email is switched off in Settings -> Email & AI Dispatch. Switch it on, then send.' }, 409);

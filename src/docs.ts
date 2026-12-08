@@ -38,6 +38,9 @@ export const DOC_FIELDS: Record<string, string[]> = {
     'refs.ourRef', 'refs.buyerOrder',
     'bank.name', 'bank.account', 'bank.ifsc', 'bank.branch', 'bank.upi',
     'terms', 'declaration', 'notes', 'signatory',
+    // One free line for the challan: "Site delivery - gate 2, crane included".
+    // It prints under the load on a delivery challan and nowhere else.
+    'challanRemark',
   ],
   order: [
     'buyer.name', 'buyer.address', 'buyer.gstin', 'buyer.phone', 'buyer.email',
@@ -102,6 +105,7 @@ export const DOC_FIELD_LABELS: Record<string, DocField[]> = {
     { key: 'declaration', label: 'Declaration', multiline: true },
     { key: 'notes', label: 'Notes', multiline: true },
     { key: 'signatory', label: 'Signatory line' },
+    { key: 'challanRemark', label: 'Challan remark (prints on the challan only)' },
   ],
   order: [
     { key: 'order.project', label: 'Project' },
@@ -489,7 +493,7 @@ export async function buildInvoice(db: D1Database, dispatchId: string): Promise<
   const firmName = company.name || 'ARS Solartech';
   const buyer = buyerBlock(customer, order && order.customer);
   const docNo = d.invoice ? String(d.invoice) : `ARS/DC/${d.order_id}${d.batch ? '/' + d.batch : ''}`;
-  const title = !priced ? 'DELIVERY CHALLAN'
+  const title = !priced ? 'DELIVERY CHALLAN / PACKING LIST'
     : !d.adate ? 'PROFORMA INVOICE'
       : company.gstin ? 'TAX INVOICE' : 'INVOICE';
 
@@ -562,6 +566,7 @@ export async function buildInvoice(db: D1Database, dispatchId: string): Promise<
     declaration: t('declaration') || String(company.declaration || ''),
     notes: t('notes'),
     signatory: t('signatory') || 'Authorised signatory',
+    challanRemark: t('challanRemark') || '',
     stamp: stampText(),
   };
 
@@ -832,7 +837,7 @@ export async function deliverMail(env: {
   from: string; to: string[]; replyTo: string; subject: string; html: string; text: string;
   attachments: MailAttachment[];
 }): Promise<{ ok: boolean; error?: string }> {
-  if (!env.RESEND_API_KEY) return { ok: false, error: 'RESEND_API_KEY is not set on the Worker - nothing can be mailed.' };
+  if (!env.RESEND_API_KEY) return { ok: false, error: 'RESEND_API_KEY is not set on the Worker - nothing can be mailed. Set it with `wrangler secret put RESEND_API_KEY`, then redeploy.' };
   try {
     const res = await fetch(env.RESEND_URL || 'https://api.resend.com/emails', {
       method: 'POST',

@@ -17,7 +17,7 @@
  * request time (cached in memory afterwards), which keeps the Worker bundle free
  * of half a megabyte of binary that changes once a year.
  */
-import { PDFDocument, PDFFont, PDFImage, PDFPage, rgb } from 'pdf-lib';
+import { PDFDocument, PDFFont, PDFImage, PDFPage, StandardFonts, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { amountInWords, inr, num, splitTax } from './money';
 
@@ -63,6 +63,8 @@ export type InvoiceModel = {
   declaration: string;
   notes: string;
   signatory: string;
+  /** One free line for the challan, printed under the load. */
+  challanRemark?: string;
   stamp: string;
 };
 
@@ -361,11 +363,26 @@ export async function renderPdf(
   doc.setCreator('ARS CRM');
   doc.setProducer('ARS CRM');
 
+  // A document must not die because a font file did. The letterhead's own faces
+  // are tried first; if one is missing or corrupt (a truncated R2 object, a
+  // renamed file) the sheet falls back to the standard PDF faces, which every
+  // reader has - a plainer invoice beats a failed download.
+  let regular, medium, bold;
+  try {
+    regular = await doc.embedFont(opts.fonts.regular, { subset: true });
+    medium = await doc.embedFont(opts.fonts.medium, { subset: true });
+    bold = await doc.embedFont(opts.fonts.bold, { subset: true });
+  } catch (e) {
+    console.error('PDF fonts unavailable, falling back to the standard faces', (e as Error)?.message);
+    regular = await doc.embedFont(StandardFonts.Helvetica);
+    medium = await doc.embedFont(StandardFonts.Helvetica);
+    bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  }
   const ctx: Ctx = {
     doc,
-    font: await doc.embedFont(opts.fonts.regular, { subset: true }),
-    medium: await doc.embedFont(opts.fonts.medium, { subset: true }),
-    bold: await doc.embedFont(opts.fonts.bold, { subset: true }),
+    font: regular,
+    medium,
+    bold,
     page: null as unknown as PDFPage,
     y: 0,
     pageNo: 0,
@@ -499,14 +516,26 @@ function drawInvoice(ctx: Ctx, m: InvoiceModel, logo?: PDFImage): void {
     ctx.y -= 4;
     line('Invoice total', inr(m.total), true);
   } else {
-    // A challan has no value to total: say why, in the space where the totals
-    // would be, rather than leaving a hole the reader has to interpret.
-    fillBox(ctx, M, ctx.y - 34, A4.w - 2 * M, 34, SOFT, LINE);
-    textAt(ctx, 'This load travels without a value: no rate is recorded on the order, so this sheet is a',
-      M + 8, ctx.y - 14, { size: 8, color: GREY });
-    textAt(ctx, `delivery challan. Add the rate on order ${m.orderId} to raise a tax invoice against it.`,
-      M + 8, ctx.y - 25, { size: 8, color: GREY });
-    ctx.y -= 46;
+    // A challan has no value to total. Say what the sheet is - goods gone out,
+    // the order and batch they travel against, no tax - and put the one free line
+    // the office typed under it. An apology about a missing rate belongs on a
+    // screen, not on paper that goes out with a lorry. The box grows with the
+    // remark (one line or two, measured, never drawn past its own edge).
+    const remark = String(m.challanRemark || '').trim();
+    const remarkLines = remark ? wrap(ctx.font, 8, remark, A4.w - 2 * M - 16).slice(0, 2) : [];
+    // Two fixed lines, then the typed ones. Their baseline offsets are the only
+    // geometry there is, and the box is sized from the lowest of them - so a
+    // remark can never be drawn past the edge of the box that holds it.
+    const remarkAt = remarkLines.map((_, i) => 36 + i * 10);
+    const boxH = Math.max(30, remarkAt.length ? remarkAt[remarkAt.length - 1] + 8 : 0);
+    const top = ctx.y;
+    fillBox(ctx, M, top - boxH, A4.w - 2 * M, boxH, SOFT, LINE);
+    textAt(ctx, `Goods dispatched against order ${m.orderId}${m.batch ? ` / ${m.batch}` : ''} - not sold, so no value and no tax.`,
+      M + 8, top - 13, { size: 8, color: GREY });
+    textAt(ctx, 'To be read with the delivery challan / packing list above.',
+      M + 8, top - 23, { size: 7.2, color: GREY });
+    remarkLines.forEach((line, i) => textAt(ctx, line, M + 8, top - remarkAt[i], { size: 8, medium: true, color: INK }));
+    ctx.y -= boxH + 12;
   }
 
   if (m.priced && m.total !== null) {

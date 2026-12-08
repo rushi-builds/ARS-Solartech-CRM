@@ -222,6 +222,10 @@ jobs:
       # Every write in the actions table, held to "paint before you ask".
       - name: Every act answers the press
         run: npm run smoke:every-act
+      # The challan, the Teams card, the GSTIN door - and the tax invoice left
+      # exactly as it was.
+      - name: A challan says what it is
+        run: npm run smoke:challan
       # The drawer had a bare heading here, a table there and a three-column
       # strip at the bottom. It is one card shape now; this holds it to that.
       - name: Smoke-test the order drawer, section by section
