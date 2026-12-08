@@ -6032,6 +6032,27 @@ async function receipt(c: any) {
  * Every key that was not requested is left out entirely: that is what keeps the
  * payload small, and the client treats a missing key as "unchanged".
  */
+/**
+ * The settings a person who cannot open Settings still needs.
+ *
+ * Two decisions, both about what a delta is for: the access matrix and the mail
+ * templates are read by one screen, so sending them to everybody on every
+ * settings save is 2.6KB of payload nobody on that screen can use. The mute list
+ * is the one entry inside `notify` that is drawn outside it - "an admin muted
+ * you" shows on a person's own mail card - so that comes along.
+ */
+function settingsForNonAdmin(s: Settings): Record<string, unknown> {
+  const row: Record<string, unknown> = { ...s };
+  delete row.access;
+  delete row.accessPeople;
+  delete row.accessDept;
+  delete row.accessCustom;
+  delete row.accessGrants;
+  delete row.profileDepts;
+  row.notify = { mailMute: (s.notify && s.notify.mailMute) || [] };
+  return row;
+}
+
 async function expandDelta(c: any, changes: Record<string, any>) {
   const env = c.env as Env;
   const db = env.DB;
@@ -6073,10 +6094,18 @@ async function expandDelta(c: any, changes: Record<string, any>) {
   }
   if (changes.tags) out.tags = await listAllTags(db);
   if (changes.settings) {
-    out.settings = settings;
+    // Who may do what is the part of a settings change that reaches everybody;
+    // the mail templates (1.3KB) and the access matrix (1.2KB) are drawn only on
+    // the Settings screen, and together they are most of a 3.5KB row. A caller
+    // who cannot open that screen is sent the rest - branding, terms, durations,
+    // holidays - plus its own buttons in `capabilities`, which is what it acts
+    // on. The client merges the row it is given over the one it holds, so a key
+    // that is not sent is not a key that is deleted.
+    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+    out.settings = caps.settings ? settings : settingsForNonAdmin(settings);
     // The matrix just moved, so the caller's own powers moved with it - without
     // this, an admin who ticked a box kept the old buttons until a reload.
-    out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+    out.capabilities = caps;
   }
   // Work requests are a handful of rows and they change whenever a step changes
   // hands, so they ride along with every delta instead of needing a signal of

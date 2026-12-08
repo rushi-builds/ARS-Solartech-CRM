@@ -229,6 +229,55 @@ try {
     ok(!!d5src.body.expanded?.settings, 'and a delta carries settings');
   }
   console.log(`    settings write answered ${settingsRes.status} with ${d5src.bytes} B`);
+  if (d5src.body.note === 'delta' && d5src.body.expanded?.settings) {
+    ok(!!d5src.body.expanded.settings.access, 'the account that may open Settings gets the matrix',
+      `${Buffer.byteLength(JSON.stringify(d5src.body.expanded.settings.access))} B`);
+    ok(!!d5src.body.expanded.settings.notify?.templates || !!d5src.body.expanded.settings.notify,
+      'and the mail settings it draws');
+  }
+
+  /* ── 8b. the same save, seen by somebody who cannot open Settings ──────────
+     A settings row is 3.5KB and most of it - the matrix, the mail templates -
+     is read by one screen. Sending it to every shop-floor tab on every save was
+     paid for by the phone on the lorry. What such a caller gets is the rest of
+     the row plus its own buttons. */
+  {
+    console.log('\nand what it costs somebody who cannot open Settings');
+    const made = await fetch(BASE + '/api/users', {
+      method: 'POST', headers: H,
+      body: JSON.stringify({ name: 'Floor Editor', email: 'floor@example.com', password: 'FloorPass123!', role: 'editor', dept: 'Design' }),
+    }).then(json);
+    ok(made && (made.user || made.sub), 'a floor editor exists', JSON.stringify(made.error || ''));
+    const signin = await fetch(BASE + '/api/auth/login', {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: BASE, 'sec-fetch-site': 'same-origin' },
+      body: JSON.stringify({ email: 'floor@example.com', password: 'FloorPass123!' }),
+    });
+    const ec = (signin.headers.get('set-cookie') || '').split(';')[0];
+    ok(signin.status === 200 && !!ec, 'and can sign in', `HTTP ${signin.status}`);
+    const EH = { cookie: ec, 'content-type': 'application/json', origin: BASE, 'sec-fetch-site': 'same-origin' };
+    const start = JSON.parse(await (await fetch(BASE + '/api/delta?seq=0', { headers: EH })).text());
+    ok(start.note === 'full' && Array.isArray(start.snapshot?.orders), 'it starts from a full snapshot like every tab');
+    ok(!start.snapshot?.capabilities?.settings, 'and it may not open Settings', JSON.stringify(start.snapshot?.capabilities || {}));
+
+    // The owner saves a mail toggle: the row moves for everybody.
+    await fetch(BASE + '/api/settings', {
+      method: 'PUT', headers: H,
+      body: JSON.stringify({ ...after4.snap.settings, digestOn: false }),
+    });
+    const res = await fetch(BASE + `/api/delta?rev=${encodeURIComponent(start.revision)}&seq=${start.seq}`, { headers: EH });
+    const text = await res.text();
+    const body = JSON.parse(text);
+    const bytes = Buffer.byteLength(text);
+    ok(body.note === 'delta', 'the save reaches it as a delta', `note=${body.note}`);
+    const st = body.expanded?.settings || {};
+    ok(!('access' in st) && !('accessPeople' in st) && !('accessGrants' in st), 'without the matrix it cannot use');
+    ok(!('templates' in (st.notify || {})) || Object.keys(st.notify || {}).length <= 1,
+      'and without the mail templates', JSON.stringify(st.notify || {}));
+    ok(!!st.company || !!st.dur, 'but with the rows the shop floor does read');
+    ok(Array.isArray(st.notify?.mailMute), 'and the mute list, which is drawn outside Settings');
+    ok(!!body.expanded?.capabilities, 'and its own buttons');
+    ok(bytes < 1500, 'the save costs a shop-floor tab a fraction of the row', `${bytes} B`);
+  }
 
   /* ── 9. an unknown cursor is never trusted ── */
   const bogus = await json(await fetch(BASE + '/api/delta?rev=999999&seq=999999', { headers: H }));

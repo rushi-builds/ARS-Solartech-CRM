@@ -1395,7 +1395,17 @@ function applyDelta(payload) {
     const seen = new Set(ex.dispatches.map((d) => d.id));
     snap.dispatches = (snap.dispatches || []).filter((d) => !seen.has(d.id)).concat(ex.dispatches);
   }
-  if (ex.settings) snap.settings = ex.settings;
+  // Merged over what this tab holds, not swapped for it: the server sends a
+  // trimmed row to anybody who cannot write Settings, and a swap would quietly
+  // delete the keys that were left out.
+  if (ex.settings) {
+    const prev = snap.settings || {};
+    snap.settings = { ...prev, ...ex.settings };
+    // `notify` is the one nested block a trimmed row still carries a piece of -
+    // the mute list, which is drawn outside Settings - so it merges too, and the
+    // templates this tab already had are not dropped by a save it cannot make.
+    if (ex.settings.notify) snap.settings.notify = { ...(prev.notify || {}), ...ex.settings.notify };
+  }
   // Sent when the matrix, or this account's own row, just moved.
   if (ex.capabilities) snap.capabilities = ex.capabilities;
   if (Array.isArray(ex.users)) {
