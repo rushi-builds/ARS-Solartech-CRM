@@ -33,6 +33,7 @@
     "smoke:theme": "node scripts/smoke-theme.mjs",
     "smoke:stage-rows": "node scripts/smoke-stage-rows.mjs",
     "smoke:instant": "node scripts/smoke-instant.mjs",
+    "smoke:dates": "node scripts/smoke-dates.mjs",
     "smoke:stage-workflow": "node scripts/smoke-stage-workflow.mjs",
     "smoke:stage-team": "node scripts/smoke-stage-team.mjs",
     "smoke:stage-team-api": "node scripts/smoke-stage-team-api.mjs",

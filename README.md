@@ -76,6 +76,19 @@ hunting for the filter that trapped you.
 A card that is only a total - "Quantity 214 MT" over the same table it is already
 on - stays a card. A button that goes nowhere is worse than a plain one.
 
+### The dates count the way a calendar does
+
+Every date on the screen is worked out once, on the server, in `src/plan.ts`, and
+`smoke:dates` holds it to a hand-counted November 2026 - Sundays off, one holiday,
+two orders side by side. Design is five working days after the ERP confirmation;
+approval and material run in parallel from the design date; production starts the
+working day after the later of the two; QC and dispatch add one working day each.
+The countdown is calendar days from today to the step's planned day - the same
+number read backwards becomes "5d late" and "5 days overdue" - a done step has no
+countdown left, and the forecast dispatch slips by exactly the days the step is
+late. A buffer of three days is the tight line; below it the order is AMBER, and
+past its due date RED.
+
 ### The screen moves first
 
 Every act on a step - mark done, reopen, ask for changes, hold, resume, accept,
