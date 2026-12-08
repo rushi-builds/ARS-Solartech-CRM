@@ -243,6 +243,7 @@ import {
   buildStatement, renderDoc, renderStatement, saveEdits,
 } from './docs';
 import { base64Of, bytesOf, driveConfigured, driveRead, driveUpload } from './gdrive';
+import { forceHttpsUrl, httpsTarget, isHttpsRequest } from './https';
 
 export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -327,6 +328,31 @@ function roleValue(v: unknown): Role | null {
 
 const app = new Hono<Ctx>();
 
+/**
+ * Always https, before anything else looks at the request.
+ *
+ * Registered first on purpose: this has to run for the HTML, for the assets and
+ * for `/api/*` alike, because `run_worker_first` puts every one of them through
+ * this Worker. The one answer that must never happen is a 200 over plain http -
+ * that is the page a browser calls "Not secure", and the workspace behind it is
+ * the same workspace either way.
+ */
+app.use('*', async (c, next) => {
+  const target = httpsTarget(c.req.raw);
+  if (!target) return next();
+  // HSTS is ignored on an http response, and still worth sending: a browser
+  // that has already learned it will not even make this request next time.
+  return new Response(null, {
+    status: 308,
+    headers: {
+      location: target,
+      'strict-transport-security': 'max-age=31536000; includeSubDomains',
+      'cache-control': 'public, max-age=300',
+      'referrer-policy': 'strict-origin-when-cross-origin',
+    },
+  });
+});
+
 // Cheap hardening on every response. Headers coming back from the asset binding
 // are immutable, so they are copied onto a fresh Response rather than edited.
 app.use('*', async (c, next) => {
@@ -348,14 +374,23 @@ app.use('*', async (c, next) => {
         // The live channel is a WebSocket on this same origin; without `wss:`
         // a browser that enforces connect-src kills it while https pages try to
         // upgrade, and live sync silently falls back to the seven-second poll.
-        "connect-src 'self' wss:",
+        "connect-src 'self' wss: ws://localhost:* ws://127.0.0.1:*",
+        // Anything this page ever loads by an http URL is fetched over https
+        // instead, so one forgotten absolute URL cannot quietly split the page
+        // between a secure document and an insecure subresource - which is what
+        // makes a browser show a mixed-content warning on an otherwise correct
+        // setup.
+        "upgrade-insecure-requests",
         "frame-ancestors 'self'",
         "base-uri 'self'",
         "form-action 'self'",
       ].join('; '),
     );
   }
-  if (new URL(c.req.url).protocol === 'https:' && !h.has('Strict-Transport-Security')) {
+  // A browser only learns HSTS from an https response, so this is set exactly
+  // where it can be read - and on every response, not only the first one, so a
+  // visitor whose browser has not yet seen it is told again on the next page.
+  if (isHttpsRequest(c.req.raw) && !h.has('Strict-Transport-Security')) {
     h.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
   // Cache only the two files that carry a fingerprint in their URL (build.mjs
@@ -404,7 +439,16 @@ app.use('*', async (c, next) => {
 
 // APP_ORIGIN is set on managed hosting; a plain Cloudflare deploy derives it
 // from the request so cookies and the origin guard still work out of the box.
-const siteOrigin = (c: any): string => c.env.APP_ORIGIN || new URL(c.req.url).origin;
+const siteOrigin = (c: any): string => {
+  const fixed = String(c.env.APP_ORIGIN || '').replace(/\/+$/, '');
+  if (fixed) return fixed;
+  const url = new URL(c.req.url);
+  // Behind a proxy that terminated TLS the URL arrives as http, but the browser
+  // is on https: the cookie must be Secure and the origin guard must compare
+  // against the address the person actually sees.
+  if (isHttpsRequest(c.req.raw)) url.protocol = 'https:';
+  return url.origin;
+};
 
 /**
  * The address a mail's links point at.
@@ -415,8 +459,10 @@ const siteOrigin = (c: any): string => c.env.APP_ORIGIN || new URL(c.req.url).or
  * workspace that has not set one yet.
  */
 const mailOrigin = (env: Env, c?: any): string =>
-  String(env.MAIL_ORIGIN || env.APP_ORIGIN || (c ? new URL(c.req.url).origin : ''))
-    .replace(/\/+$/, '');
+  // A link in an inbox, or in a PDF a customer opens, is never http - whatever
+  // the fallback was. Only the dev server's loopback origin is exempt, which
+  // `forceHttpsUrl` knows about.
+  forceHttpsUrl(String(env.MAIL_ORIGIN || env.APP_ORIGIN || (c ? siteOrigin(c) : '')));
 
 // Public readiness probe (registered before the auth guard on purpose).
 // Also runs the idempotent schema bootstrap so a fresh deployment is usable.

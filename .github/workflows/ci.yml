@@ -238,6 +238,10 @@ jobs:
       # Seven-day sessions, a lockout D1 remembers, and a lockable first door.
       - name: Signing in, hardened
         run: npm run smoke:signin-hardening
+      # Plain http is a 308 in every browser, https answers with HSTS, and no
+      # page, mail link or PDF link is ever http.
+      - name: Always https
+        run: npm run smoke:https
       # The drawer had a bare heading here, a table there and a three-column
       # strip at the bottom. It is one card shape now; this holds it to that.
       - name: Smoke-test the order drawer, section by section
