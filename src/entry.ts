@@ -11,6 +11,7 @@ import {
   throttleMessage,
 } from './throttle';
 import { bootstrapAllowed, noteBootstrapAttempt } from './bootstrap';
+import { driveConfigured } from './gdrive';
 
 export * from './worker';
 
@@ -87,22 +88,19 @@ async function guardedSetup(request: Request, env: AnyEnv, ctx: ExecutionContext
 }
 
 /**
- * New attachments must never fall back to D1/R2 because file binaries belong
- * only in Drive. This guard rejects the request before the multipart body is
- * parsed when the archive is missing or plainly unsafe. The upload route inside
- * worker.ts still owns authentication, authorisation and file validation.
+ * New attachments must never fall back to D1/R2, because file binaries belong
+ * only in Drive. This refuses the request before the multipart body is parsed
+ * when the archive is missing or plainly unsafe, using the same check the
+ * client itself uses (`driveConfigured`), so the two can never disagree. The
+ * upload route inside worker.ts still owns authentication, authorisation and
+ * file validation.
  */
 function guardedAttachmentUpload(
   request: Request,
   env: AnyEnv,
   ctx: ExecutionContext,
 ): Promise<Response> | Response {
-  const bridge = String(env.GDRIVE_WEBHOOK_URL || '').trim();
-  const secret = String(env.GDRIVE_BRIDGE_SECRET || '').trim();
-  let validBridge = false;
-  try { validBridge = new URL(bridge).protocol === 'https:'; } catch { validBridge = false; }
-
-  if (!validBridge || secret.length < 24) {
+  if (!driveConfigured(env)) {
     return new Response(
       JSON.stringify({
         error: 'file_archive_unavailable',
