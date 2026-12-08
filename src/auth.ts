@@ -4,7 +4,14 @@
 // provider, so the app runs entirely inside one Cloudflare account.
 
 export const SESSION_COOKIE = 'ars_session';
-const SESSION_DAYS = 30;
+/**
+ * Thirty days was a month of a forgotten browser staying useful. Seven is long
+ * enough that a normal employee signs in about once a week, and short enough
+ * that a copied cookie - or a phone left in a cab - stops working on its own.
+ * This is an absolute lifetime: expiry signs the person out and never touches
+ * their password.
+ */
+export const SESSION_DAYS = 7;
 // Cloudflare Workers' WebCrypto rejects PBKDF2 iteration counts above 100,000
 // ("Pbkdf2 failed: iteration counts above 100000 are not supported").
 const ITERATIONS = 100_000;
@@ -73,6 +80,22 @@ export async function sha256(value: string): Promise<string> {
 
 export function sessionExpiry(days = SESSION_DAYS): string {
   return new Date(Date.now() + days * 86400_000).toISOString();
+}
+
+/**
+ * Does the request carry the optional bootstrap token?
+ *
+ * Both sides are digested before comparing, so the answer takes the same time
+ * whether the first character was wrong or the last - and an unset secret means
+ * `true`, because a workspace that never set one behaves exactly as before.
+ */
+export async function sameSecret(expected: unknown, given: unknown): Promise<boolean> {
+  const want = String(expected ?? '').trim();
+  if (!want) return true;
+  const have = String(given ?? '').trim();
+  if (!have) return false;
+  const [a, b] = await Promise.all([sha256(want), sha256(have)]);
+  return a === b;
 }
 
 export function readSessionToken(request: Request): string | null {

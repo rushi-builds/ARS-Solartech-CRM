@@ -2333,7 +2333,11 @@ function wireAuthForms() {
       if (data.password !== data.password2) return toast('Passwords do not match', 'err');
       btn.disabled = true;
       try {
-        const res = await api('/api/auth/setup', 'POST', { name: data.name, email: data.email, password: data.password });
+        // `token` is empty on every workspace that never set BOOTSTRAP_TOKEN, and
+        // the server ignores an empty one there.
+        const res = await api('/api/auth/setup', 'POST', {
+          name: data.name, email: data.email, password: data.password, token: data.token || '',
+        });
         setupForm.reset();
         if (!cookiesWork()) {
           showGate('setup');
@@ -2344,6 +2348,14 @@ function wireAuthForms() {
         render();
         toast('Admin account created', 'ok');
       } catch (e) {
+        // A locked first door says so in words the person can act on, and puts
+        // the caret in the field that unlocks it.
+        if (e && e.data && e.data.error === 'setup_token_required') {
+          const field = setupForm.querySelector('input[name=token]');
+          if (field) { field.focus(); }
+          toast(e.message || 'This workspace needs its setup token', 'err', 'Setup token');
+          return;
+        }
         toast(e.message || 'Could not create the account', 'err');
       } finally {
         btn.disabled = false;

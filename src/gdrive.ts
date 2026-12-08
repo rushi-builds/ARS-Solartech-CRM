@@ -51,9 +51,36 @@ export type DriveOk<T> = { ok: true } & T;
 const UPLOAD_TIMEOUT = 60_000;
 const READ_TIMEOUT = 45_000;
 
-/** True when both halves of the bridge are configured. */
+/** Shortest bridge secret accepted. A short secret on a public URL is a guessable lock. */
+export const MIN_BRIDGE_SECRET = 24;
+
+/**
+ * The bridge URL must be https. The one exception is a loopback address
+ * (127.0.0.1, localhost, ::1), which only exists on a developer machine or in
+ * the smoke tests' stand-in bridge: a deployed Worker cannot reach a loopback
+ * address at all, so the exception cannot weaken production.
+ */
+export function bridgeUrlAcceptable(raw: string): boolean {
+  try {
+    const u = new URL(String(raw || '').trim());
+    if (u.protocol === 'https:') return true;
+    if (u.protocol !== 'http:') return false;
+    return u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True only for a *securely* configured bridge: an https (or loopback) bridge
+ * and a secret long enough to be a lock rather than a guess. Anything else is
+ * treated as "no archive", which is the honest answer - and the upload path
+ * then keeps the file locally instead of sending it to a lock anybody can open.
+ */
 export function driveConfigured(env: DriveEnv | undefined): boolean {
-  return Boolean(String(env?.GDRIVE_WEBHOOK_URL || '').trim() && String(env?.GDRIVE_BRIDGE_SECRET || '').trim());
+  const url = String(env?.GDRIVE_WEBHOOK_URL || '').trim();
+  const secret = String(env?.GDRIVE_BRIDGE_SECRET || '').trim();
+  return bridgeUrlAcceptable(url) && secret.length >= MIN_BRIDGE_SECRET;
 }
 
 /** base64 of a byte array, in slices: `String.fromCharCode(...10MB)` overflows. */
@@ -111,7 +138,9 @@ async function bridge<T>(env: DriveEnv, payload: Record<string, unknown>, timeou
       message: `The file archive answered ${res.status} with a page that is not JSON`,
     };
   }
-  if (!body || body.ok !== true) {
+  // A 500 from the bridge is a refusal even when it answers with JSON: reading
+  // the body alone would let an error page that happens to say `ok:true` through.
+  if (!res.ok || !body || body.ok !== true) {
     return { ok: false, reason: 'refused', message: String(body?.error || 'The file archive refused that request') };
   }
   return { ok: true, ...(body as T) };

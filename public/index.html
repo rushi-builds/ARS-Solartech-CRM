@@ -128,6 +128,11 @@
             <input name="password2" type="password" autocomplete="new-password" required minlength="8" />
           </label>
         </div>
+        <!-- Only a workspace that was given a token at deploy time needs this.
+             Left empty, the server behaves exactly as it always has. -->
+        <label class="field"><span>Setup token <em class="fine">(only if you were given one)</em></span>
+          <input name="token" type="password" autocomplete="off" placeholder="Optional" />
+        </label>
         <button class="btn primary large" type="submit">Create admin account</button>
         <p class="fine">Full control: settings, users and every department.</p>
       </form>

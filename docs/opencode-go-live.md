@@ -137,7 +137,8 @@ says. Then, signed in, one human pass:
 | `NOTIFY_FROM` | `ARS Solartech <alerts@arssolartech.in>` | falls back to a default sender |
 | `REPLY_TO` | an inbox a human reads | replies go nowhere useful |
 | `GDRIVE_WEBHOOK_URL` | Apps Script bridge in front of the shop's Drive | uploads store in D1 instead of Drive, and the badge says so |
-| `GDRIVE_BRIDGE_SECRET` | shared secret with that bridge | same as above |
+| `GDRIVE_BRIDGE_SECRET` | shared secret with that bridge, at least 24 characters | treated as no archive, so uploads stay local |
+| `BOOTSTRAP_TOKEN` | one-time lock on the first-owner route, set only on a fresh database | nothing; the route is open to whoever asks first |
 | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` | optional channel | not offered |
 
 ```bash

@@ -235,6 +235,9 @@ jobs:
       # "Ravi is typing…" reaches the tab with that sheet and is forgotten by itself.
       - name: A typing hint, and nothing more
         run: npm run smoke:typing
+      # Seven-day sessions, a lockout D1 remembers, and a lockable first door.
+      - name: Signing in, hardened
+        run: npm run smoke:signin-hardening
       # The drawer had a bare heading here, a table there and a three-column
       # strip at the bottom. It is one card shape now; this holds it to that.
       - name: Smoke-test the order drawer, section by section
