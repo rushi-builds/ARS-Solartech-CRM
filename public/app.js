@@ -1510,25 +1510,73 @@ function optimistic(mutator) {
 }
 
 /**
- * Marks a stage done (or reopened) on the in-memory order.
+ * Writes a step's own fields on the in-memory order, exactly where the row
+ * reads them.
  *
- * Only the step itself is faked: its date and who did it. The derived values -
- * RAG colour, the schedule, the dashboard counters - are recomputed by the very
- * same functions the server runs, on the delta that follows. So the row moves
- * instantly and then settles on the truth, which is the whole idea.
+ * The row is drawn from `o.a` (the done date), `o.verif` (who signed it),
+ * `o.apr` (a verdict - approved, or a note asking for changes), `o.hold` (the
+ * sentence that pauses it) and `o.asg` (who is on it). Previewing anything else
+ * - the raw `stages` rows, say - changes the record and not the screen, which
+ * is how "Mark Done" came to leave its done date waiting for the network.
+ *
+ * Only the step itself is written. Everything derived - the RAG colour, the
+ * forecast, the dashboard counters - is recomputed by the server's delta on the
+ * next frame, so the row moves now and settles on the truth a moment later.
  */
-function previewStage(orderId, stage, date) {
+function previewStage(orderId, stage, patch) {
+  const me = S.d.me || {};
+  const who = { sub: me.sub, name: me.name || me.email || 'You' };
   S.d.orders = S.d.orders.map((o) => {
     if (o.id !== orderId) return o;
-    const done = !!date;
     const next = {
       ...o,
-      stages: (o.stages || []).map((st) => (st.stage === stage
-        ? { ...st, actual_date: date, done: done }
-        : st)),
+      a: { ...(o.a || {}) },
+      verif: { ...(o.verif || {}) },
+      asg: { ...(o.asg || {}) },
+      apr: { ...(o.apr || {}) },
+      hold: { ...(o.hold || {}) },
     };
-    if (o.live && typeof o.live === 'object') {
-      next.live = { ...o.live, [stage]: date ? date : null };
+    if ('actual' in patch) {
+      if (patch.actual) {
+        next.a[stage] = patch.actual;
+        next.verif[stage] = who;
+        // The approval is a verdict, not just a date: approving it is what
+        // takes "waiting on the TL" off the row.
+        if (stage === 'apr') next.apr.apr = { state: 'approved', at: patch.actual, by: who.sub, note: null };
+        // A drawing that was sent back and is being re-signed clears the ask.
+        if (stage === 'des' && next.apr.des && next.apr.des.state === 'changes') delete next.apr.des;
+      } else {
+        delete next.a[stage];
+        delete next.verif[stage];
+        if (stage === 'apr') next.apr.apr = { state: 'pending', note: null, by: null, at: null };
+      }
+    }
+    // A hold and a changes note both carry a `note`, so they are exclusive: a
+    // hold is a pause, not a verdict, and the chip must not read "Changes
+    // Needed" because somebody wrote why the step is waiting.
+    if ('hold' in patch) {
+      if (patch.hold) next.hold[stage] = { at: patch.at || S.d.today, by: who.sub, note: patch.note || '' };
+      else delete next.hold[stage];
+    } else if ('note' in patch) {
+      // Same shape the Worker writes: the chip says "Changes Needed", and the
+      // sentence under the title is the note itself.
+      next.apr[stage] = {
+        state: 'changes', note: patch.note, at: patch.at || S.d.today, by: who.sub,
+      };
+    }
+    if ('subs' in patch) {
+      const people = S.d.deptPeople || [];
+      const picked = (patch.subs || []).map((sub) => {
+        const p = people.find((x) => x.sub === sub);
+        return { sub, name: (p && p.name) || sub };
+      });
+      if (!picked.length) delete next.asg[stage];
+      else {
+        next.asg[stage] = {
+          sub: picked[0].sub, name: picked[0].name,
+          all: picked.map((p) => ({ sub: p.sub, name: p.name })),
+        };
+      }
     }
     return next;
   });
@@ -5151,11 +5199,29 @@ function queueAssignSave(pick) {
     .map((o) => o.dataset.sub);
   clearTimeout(assignSaves.get(pick));
   assignSaves.set(pick, setTimeout(async () => {
+    // The tick is already drawn in the menu; the state beside it moves in the
+    // same frame, because the row is repainted from the new team and not after
+    // the answer. Only the one chip is touched, so the open menu survives.
+    const before = (() => {
+      const o = (S.d.orders || []).find((x) => x.id === order);
+      const a = o && o.asg && o.asg[stage];
+      return a ? { ...a } : null;
+    })();
+    previewStage(order, stage, { subs });
+    refreshRowState(pick, order, stage);
     try {
       const res = await api(`/api/orders/${encodeURIComponent(order)}/stages/${encodeURIComponent(stage)}/assign`, 'POST', { subs });
       apply(res);
       refreshRowState(pick, order, stage);
     } catch (e) {
+      // Put the step back the way it was before the tick, then say why.
+      const o = (S.d.orders || []).find((x) => x.id === order);
+      if (o) {
+        const next = { ...o, asg: { ...(o.asg || {}) } };
+        if (before) next.asg[stage] = before; else delete next.asg[stage];
+        S.d.orders = S.d.orders.map((x) => (x.id === order ? next : x));
+      }
+      refreshRowState(pick, order, stage);
       toast(e.message, 'err');
       if (S.open === order) openDrawer(order, true);
     }
@@ -10061,6 +10127,10 @@ function orderModal(existing) {
       // values on the row; a new order cannot be invented (the server owns the
       // id and the derived dates), so it waits for the delta instead.
       const preview = existing ? optimistic(() => { previewPatch(o, data); }) : null;
+      // An edit closes its dialog the moment the row is updated, and the request
+      // lands behind it. A new order cannot: the id and the whole plan come from
+      // the server, so that one keeps its dialog until the answer.
+      if (existing) closeModal();
       try {
         const res = existing
           ? await apiWithDelta('/api/orders/' + encodeURIComponent(o.id), 'PATCH', data)
@@ -16722,7 +16792,7 @@ const ACTIONS = {
     // step is signed off is the day the button is pressed.
     const date = S.d.today;
     el.disabled = true;
-    const preview = optimistic(() => { previewStage(id, stage, date); });
+    const preview = optimistic(() => { previewStage(id, stage, { actual: date }); });
     try {
       const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/${stage}`, 'POST', { date });
       preview.commit();
@@ -16775,13 +16845,16 @@ const ACTIONS = {
   'look-approve': async (el) => {
     const id = el.dataset.id;
     el.disabled = true;
+    const preview = optimistic(() => { previewStage(id, 'apr', { actual: S.d.today }); });
+    closeModal();
     try {
       const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/apr`, 'POST', { date: S.d.today });
-      closeModal();
+      preview.commit();
       apply(res);
       render();
       toast('Drawing approved', 'ok', 'Approved');
     } catch (e) {
+      preview.rollback();
       el.disabled = false;
       toast(e.message, 'err');
     }
@@ -16851,11 +16924,20 @@ const ACTIONS = {
         const url = onApr
           ? `/api/orders/${encodeURIComponent(id)}/stages/apr/changes`
           : `/api/orders/${encodeURIComponent(id)}/stages/${encodeURIComponent(stage)}/rework`;
-        const res = await apiWithDelta(url, 'POST', { note });
+        // The note and the red chip land on the row before the request leaves.
+        // The person who wrote it is the last one who should sit waiting for it.
+        const preview = optimistic(() => { previewStage(id, stage || 'apr', { note }); });
         closeModal();
-        apply(res); render();
-        if (S.open === id) openDrawer(id, true);
-        toast(onApr ? 'Sent back to Design with your note' : 'Sent back with your note', 'ok');
+        try {
+          const res = await apiWithDelta(url, 'POST', { note });
+          preview.commit();
+          apply(res); render();
+          if (S.open === id) openDrawer(id, true);
+          toast(onApr ? 'Sent back to Design with your note' : 'Sent back with your note', 'ok');
+        } catch (e) {
+          preview.rollback();
+          toast(e.message, 'err');
+        }
       },
     });
   },
@@ -16873,26 +16955,39 @@ const ACTIONS = {
       onSubmit: async (data) => {
         const note = String(data.note || '').trim();
         if (note.length < 3) { toast('Write why it is on hold', 'err'); return; }
-        const res = await apiWithDelta(
-          `/api/orders/${encodeURIComponent(id)}/stages/${encodeURIComponent(stage)}/hold`, 'POST', { hold: true, note },
-        );
-        closeModal(); apply(res); render();
-        if (S.open === id) openDrawer(id, true);
-        toast('On hold - the reason is on the row', 'ok');
+        // The row wears the hold the moment the reason is written, not when the
+        // request comes back.
+        const preview = optimistic(() => { previewStage(id, stage, { hold: true, note }); });
+        closeModal();
+        try {
+          const res = await apiWithDelta(
+            `/api/orders/${encodeURIComponent(id)}/stages/${encodeURIComponent(stage)}/hold`, 'POST', { hold: true, note },
+          );
+          preview.commit();
+          apply(res); render();
+          if (S.open === id) openDrawer(id, true);
+          toast('On hold - the reason is on the row', 'ok');
+        } catch (e) {
+          preview.rollback();
+          toast(e.message, 'err');
+        }
       },
     });
   },
   'stage-resume': async (el) => {
     const { id, stage } = el.dataset;
     el.disabled = true;
+    const preview = optimistic(() => { previewStage(id, stage, { hold: false }); });
     try {
       const res = await apiWithDelta(
         `/api/orders/${encodeURIComponent(id)}/stages/${encodeURIComponent(stage)}/hold`, 'POST', { hold: false },
       );
+      preview.commit();
       apply(res); render();
       if (S.open === id) openDrawer(id, true);
       toast('Off hold - the clock is running again', 'ok');
     } catch (e) {
+      preview.rollback();
       toast(e.message, 'err');
       el.disabled = false;
     }
@@ -16902,14 +16997,23 @@ const ACTIONS = {
   'stage-claim': async (el) => {
     const { id, stage } = el.dataset;
     el.disabled = true;
+    // My name goes on the step now; accepting twice adds nothing, so the
+    // preview only ever adds me to whoever is already there.
+    const preview = optimistic(() => {
+      const o = (S.d.orders || []).find((x) => x.id === id);
+      const on = ((o && o.asg && o.asg[stage] && o.asg[stage].all) || []).map((p) => p.sub);
+      previewStage(id, stage, { subs: [...new Set([...on, S.d.me.sub])] });
+    });
     try {
       const res = await apiWithDelta(
         `/api/orders/${encodeURIComponent(id)}/stages/${encodeURIComponent(stage)}/claim`, 'POST', {},
       );
+      preview.commit();
       apply(res); render();
       if (S.open === id) openDrawer(id, true);
       toast('It is on you now', 'ok');
     } catch (e) {
+      preview.rollback();
       toast(e.message, 'err');
       el.disabled = false;
     }
@@ -16932,12 +17036,15 @@ const ACTIONS = {
   'stage-start-first': async (el) => {
     el.disabled = true;
     closeActMenus();
+    const preview = optimistic(() => { previewStage(el.dataset.ps, 'ps', { actual: S.d.today }); });
     try {
       const res = await apiWithDelta(`/api/orders/${encodeURIComponent(el.dataset.ps)}/stages/ps`, 'POST', { date: S.d.today });
+      preview.commit();
       apply(res); render();
       if (S.open) openDrawer(S.open, true);
       toast('Production started', 'ok');
     } catch (e) {
+      preview.rollback();
       toast(e.message, 'err');
       el.disabled = false;
     }
@@ -17014,7 +17121,7 @@ const ACTIONS = {
     const id = el.dataset.id;
     const stage = el.dataset.stage;
     el.disabled = true;
-    const preview = optimistic(() => { previewStage(id, stage, null); });
+    const preview = optimistic(() => { previewStage(id, stage, { actual: null }); });
     try {
       const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/${stage}`, 'POST', { date: null });
       preview.commit();
