@@ -209,6 +209,12 @@ jobs:
       # hand-counted calendar rather than against themselves.
       - name: The dates count the way a calendar does
         run: npm run smoke:dates
+      # A held order stops counting, and who may hold it is an access tick.
+      - name: A held order stops counting
+        run: npm run smoke:order-hold
+      # Three orders at once - one moving never moves another.
+      - name: One order moving never moves another
+        run: npm run smoke:multi-order
       # The drawer had a bare heading here, a table there and a three-column
       # strip at the bottom. It is one card shape now; this holds it to that.
       - name: Smoke-test the order drawer, section by section

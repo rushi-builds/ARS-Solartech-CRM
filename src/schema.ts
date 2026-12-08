@@ -272,6 +272,17 @@ export const ALTERS: string[] = [
   // every link, report and Drive folder already, but the office reads, searches
   // and argues in the OC number, so that is the number on the screen.
   `ALTER TABLE orders ADD COLUMN ref TEXT`,
+  // An order on hold stops entirely: no countdown, no overdue, no reminder. The
+  // sentence is the answer the office gives when the floor asks "why is this one
+  // not moving", so it lives with the hold.
+  `ALTER TABLE orders ADD COLUMN hold_at TEXT`,
+  `ALTER TABLE orders ADD COLUMN hold_by TEXT`,
+  `ALTER TABLE orders ADD COLUMN hold_note TEXT`,
+  // The working days this order has already spent on hold, added up at each
+  // release. The plan is derived from the confirmation date, so this is what
+  // keeps a hold from eating the shop's promise: every planned day moves on by
+  // the days the order was stopped, and "kitne din bache" counts from there.
+  `ALTER TABLE orders ADD COLUMN hold_days INTEGER NOT NULL DEFAULT 0`,
   // A person's own link - a portfolio, a shop page, a folder of drawings. Label
   // and URL, because "https://…" on a card tells nobody what is on the other
   // side of it.
@@ -621,7 +632,13 @@ const REVISION_TABLES = [
 // hold stands. 27 is skipped on purpose: a design board shipped on top of it and
 // was taken back out, so any workspace that ran that build already reads 27 and
 // must still be given these three columns.
-export const SCHEMA_VERSION = 28;
+//
+// 29: the same three columns on `orders` itself. A step is held because the
+// drawing is not ready; an order is held because the customer's site is not
+// ready, or the advance has not come, and then *every* step of it stops - no
+// countdown, no overdue, no reminder mail. The two are separate on purpose: a
+// held order with one step still in progress is a real thing on a shop floor.
+export const SCHEMA_VERSION = 29;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

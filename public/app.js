@@ -1475,6 +1475,80 @@ const ORDER_FIELDS = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_
   'due_date', 'priority', 'sales_owner', 'remarks', 'status', 'desired_date', 'production_date',
   'approval'];
 
+/**
+ * The whole order, on hold - or let go again.
+ *
+ * A step on hold waits for a drawing. An order on hold waits for the customer,
+ * and then nothing on it counts: no days left, no days overdue, no reminder.
+ * This writes the fields the drawer and the row read, so the pause is on screen
+ * in the same frame as the click; the request follows behind it.
+ */
+function previewOrderHold(orderId, on, note) {
+  const list = (S.d && S.d.orders) || [];
+  const at = list.findIndex((o) => o && o.id === orderId);
+  if (at < 0) return;
+  const o = list[at];
+  const live = Object.assign({}, o.live || {});
+  const next = Object.assign({}, o);
+  if (on) {
+    next.hold_at = (S.d && S.d.today) || null;
+    next.hold_by = (S.d.me && S.d.me.sub) || null;
+    next.hold_note = note || '';
+    live.held = true;
+    live.heldAt = next.hold_at;
+    live.heldBy = next.hold_by;
+    live.holdNote = next.hold_note;
+    // Nothing is late while the order is stopped, and nothing counts down.
+    live.daysOverdue = 0;
+    live.daysLeft = null;
+    const cd = {};
+    for (const k of Object.keys(live.countdown || {})) cd[k] = null;
+    live.countdown = cd;
+  } else {
+    // The days it sat there are the days the plan moves on: the same rule the
+    // Worker applies when it writes `hold_days`.
+    const paused = Math.max(0, Math.trunc(Number(live.holdDays) || 0));
+    next.hold_at = null;
+    next.hold_by = null;
+    next.hold_note = null;
+    next.hold_days = Math.max(0, Math.trunc(Number(o.hold_days) || 0)) + paused;
+    live.held = false;
+    live.heldAt = null;
+    live.heldBy = null;
+    live.holdNote = null;
+    live.holdDays = 0;
+  }
+  next.live = live;
+  const copy = list.slice();
+  copy[at] = next;
+  S.d.orders = copy;
+}
+
+/**
+ * The Hold control, at the top of the stages card - and nothing at all for an
+ * account the Access screen has not given the tick.
+ */
+function orderHoldBar(o) {
+  const held = !!(o && (o.hold_at || (o.live && o.live.held)));
+  const may = cap('hold');
+  if (!held && !may) return '';
+  if (held) {
+    const by = (o.live && o.live.heldBy) ? nameOfSub(o.live.heldBy) : '';
+    const days = Number((o.live && o.live.holdDays) || 0);
+    const why = (o.live && o.live.holdNote) || o.hold_note || '';
+    return `<div class="order-hold" data-hold-on="${esc(o.id)}">
+      <span class="order-hold-chip">${icon('pause')}Order on hold</span>
+      <span class="order-hold-why">${esc(why)}</span>
+      <span class="order-hold-meta">${esc(fmt(o.hold_at || (o.live && o.live.heldAt)))}${by ? ' - ' + esc(by) : ''}${days ? ' - ' + days + ' working day(s) stopped' : ''}</span>
+      ${may ? `<button type="button" class="btn ghost small" data-act="order-hold-release" data-id="${esc(o.id)}">${icon('play')}<span>Release</span></button>` : ''}
+    </div>`;
+  }
+  return `<div class="order-hold quiet" data-hold-off="${esc(o.id)}">
+    <span class="order-hold-why">Holding an order stops every day count and every reminder on it.</span>
+    <button type="button" class="btn ghost small" data-act="order-hold" data-id="${esc(o.id)}">${icon('pause')}<span>Hold order</span></button>
+  </div>`;
+}
+
 function optimistic(mutator) {
   const snapshot = S.d;
   // Cheap structural snapshot: the top level plus the two lists a mutation can
@@ -4426,10 +4500,13 @@ function openDrawer(id, silent) {
       <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('check')}</span>
           <div><p class="h-eyebrow">Project Progress</p><h3>Stages</h3></div></div>
-        ${o.live.daysOverdue > 0
-          ? `<span class="stage-badge late">${icon('clock')}${o.live.daysOverdue} day(s) overdue at ${esc(o.live.stage)}</span>`
-          : `<span class="stage-badge ok">${icon('check')}On schedule</span>`}
+        ${o.live.held
+          ? `<span class="stage-badge hold">${icon('pause')}Paused - nothing is counting</span>`
+          : o.live.daysOverdue > 0
+            ? `<span class="stage-badge late">${icon('clock')}${o.live.daysOverdue} day(s) overdue at ${esc(o.live.stage)}</span>`
+            : `<span class="stage-badge ok">${icon('check')}On schedule</span>`}
       </div>
+      ${orderHoldBar(o)}
       <div class="stage-wrap">
         ${stageHeadHtml()}
         <div class="stage-list">
@@ -4955,9 +5032,14 @@ function stageRowHtml(o, m, plan) {
   const stateChip = `<span class="stage-chip ${esc(shown.tone)}" title="${esc(shown.title || '')}">${icon(stateIcon)}<span>${esc(shown.label)}</span></span>`;
   // How long is left sits under the state, in words: a second box beside the
   // date made the row look like a form.
+  // An order on hold stops its open steps too: the countdown is not zero, it is
+  // not running, and a row that said "-" would read as "no date".
+  const orderHeld = !!(o.live && o.live.held);
   const stateCell = `${stateChip}${held
     ? '<span class="cd hold">on hold</span>'
-    : stageCountdown(o, m.key)}`;
+    : orderHeld && !actual
+      ? '<span class="cd hold">paused</span>'
+      : stageCountdown(o, m.key)}`;
   const changesNote = verdict && verdict.state === 'changes' && verdict.note
     ? `<span class="stage-note" title="${esc(verdict.note)}">"${esc(verdict.note)}"</span>`
     : '';
@@ -7287,7 +7369,8 @@ const ACCESS_BASE = [
   ['order', 'New order'], ['sal', 'Sales handover'], ['des', 'Design'], ['apr', 'Design approval'],
   ['das', 'Design reassign'],
   ['mat', 'Material'], ['ps', 'Prod start'], ['pf', 'Prod done'], ['qc', 'QC'],
-  ['dsp', 'Dispatch ready'], ['disp', 'Dispatch log'], ['send', 'Send documents'], ['ovr', 'Overrides'], ['users', 'Users'],
+  ['dsp', 'Dispatch ready'], ['disp', 'Dispatch log'], ['send', 'Send documents'],
+  ['hold', 'Hold order'], ['ovr', 'Overrides'], ['users', 'Users'],
   ['settings', 'Settings'], ['approve', 'Final approval'], ['delete', 'Delete'],
 ];
 const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
@@ -16943,6 +17026,53 @@ const ACTIONS = {
   },
   // "On hold" is a sentence, not a switch: the reason is the whole value of it.
   // The step keeps its place and its date; what stops is the clock.
+  // The whole order: a dialog that asks why, because the reason is the answer
+  // the floor gets when it asks why nothing on this order is moving.
+  'order-hold': (el) => {
+    const id = el.dataset.id;
+    modal({
+      title: `Put order ${id} on hold?`,
+      sub: 'Every step on it stops counting: no days left, no overdue, no reminders. The plan moves on by the working days it spends stopped.',
+      submit: 'Hold the order',
+      body: `<label class="field"><span>Why is the whole order on hold?</span>
+        <textarea name="note" rows="3" maxlength="400" required autofocus
+          placeholder="e.g. customer site not ready; advance payment not received"></textarea></label>`,
+      onSubmit: async (data) => {
+        const note = String(data.note || '').trim();
+        if (note.length < 3) { toast('Write why the order is on hold', 'err'); return; }
+        const preview = optimistic(() => { previewOrderHold(id, true, note); });
+        closeModal();
+        try {
+          const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/hold`, 'POST', { hold: true, note });
+          preview.commit();
+          apply(res); render();
+          if (S.open === id) openDrawer(id, true);
+          toast('Order on hold - nothing on it is counting', 'ok');
+        } catch (e) {
+          preview.rollback();
+          toast(e.message, 'err');
+          render();
+        }
+      },
+    });
+  },
+  'order-hold-release': async (el) => {
+    const id = el.dataset.id;
+    el.disabled = true;
+    const preview = optimistic(() => { previewOrderHold(id, false); });
+    try {
+      const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/hold`, 'POST', { hold: false });
+      preview.commit();
+      apply(res); render();
+      if (S.open === id) openDrawer(id, true);
+      toast('Order released - the plan has moved on by the days it lost', 'ok');
+    } catch (e) {
+      preview.rollback();
+      el.disabled = false;
+      toast(e.message, 'err');
+      render();
+    }
+  },
   'stage-hold': (el) => {
     const { id, stage, name } = el.dataset;
     modal({

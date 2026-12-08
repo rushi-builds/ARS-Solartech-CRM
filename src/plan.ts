@@ -5,6 +5,11 @@
 // Every permission a role can hold. The matrix in Settings edits these.
 export const ACCESS_ACTIONS = [
   'order', 'ovr', 'settings', 'users', 'delete', 'approve',
+  // Holding a whole order: the site is not ready, the advance has not come. It
+  // stops every step at once, so it is a power of its own and not a stage tick -
+  // the person who may mark Material done is not automatically the person who
+  // may stop the order.
+  'hold',
   'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp',
   // Sending a document out of the building: a mail to a customer, a share link,
   // a WhatsApp hand-off. It is deliberately its own tick rather than part of
@@ -103,7 +108,7 @@ export const DEFAULT_ACCESS: AccessMap = {
  * to gain the tick the role already had, or the upgrade itself would take order
  * entry away from every Sales editor - the opposite of a fix.
  */
-export const ACCESS_VERSION = 7;
+export const ACCESS_VERSION = 8;
 
 /**
  * Bring a stored settings row up to the Access rules in this build.
@@ -135,6 +140,18 @@ export function withAccessVersion<S extends {
   for (const [role, list] of Object.entries(s.access || {})) {
     access[role] = Array.isArray(list) ? [...list] : [];
   }
+  // Two rules the later versions share, defined once: a role, a department or a
+  // person, and the business of copying a stored map before it is edited.
+  const copyListMap = (map: Record<string, string[]> | undefined): Record<string, string[]> => {
+    const out: Record<string, string[]> = {};
+    for (const [k, list] of Object.entries(map || {})) out[k] = Array.isArray(list) ? [...list] : [];
+    return out;
+  };
+  const giveHold = (list: string[]) => {
+    if (list.includes('hold')) return;
+    if (list.includes('approve') || list.includes('ovr') || list.includes('page_settings')) list.push('hold');
+  };
+
   // The v1 shortcut that let an Editor's department decide order entry. It is
   // scoped to the rows that were written under v1 on purpose: it used to be
   // protected by the early return above, and the day a new version is added that
@@ -195,19 +212,31 @@ export function withAccessVersion<S extends {
     // Copied, never edited in place: the caller still holds the stored row, and a
     // rule written straight into it makes "nothing changed" and "the upgrade
     // changed it" the same object - so the save that should follow is skipped.
-    const copy = (map: Record<string, string[]> | undefined): Record<string, string[]> => {
-      const out: Record<string, string[]> = {};
-      for (const [k, list] of Object.entries(map || {})) out[k] = Array.isArray(list) ? [...list] : [];
-      return out;
-    };
     const give = (list: string[]) => {
       if (list.includes('page_orders') && !list.includes('page_design')) list.push('page_design');
     };
     for (const list of Object.values(access)) if (Array.isArray(list)) give(list);
-    const accessDept = copy(s.accessDept);
-    const accessPeople = copy(s.accessPeople);
+    const accessDept = copyListMap(s.accessDept);
+    const accessPeople = copyListMap(s.accessPeople);
     for (const list of Object.values(accessDept)) give(list);
     for (const list of Object.values(accessPeople)) give(list);
+    // Straight to 8 in the same pass: a workspace still on v6 must not lose the
+    // Hold tick because the v7 step returned first.
+    for (const list of Object.values(access)) if (Array.isArray(list)) giveHold(list);
+    for (const list of Object.values(accessDept)) giveHold(list);
+    for (const list of Object.values(accessPeople)) giveHold(list);
+    return { ...s, access, accessDept, accessPeople, accessVersion: ACCESS_VERSION };
+  }
+  // v7 -> v8: Hold order. A control that arrives ticked nowhere is a locked door
+  // (see v4 -> v5), and holding an order is a floor-runner's power rather than a
+  // stage tick: whoever already overrides or gives a final approval may stop an
+  // order and start it again. An editor keeps their stages and gains nothing.
+  if (from < 8) {
+    for (const list of Object.values(access)) if (Array.isArray(list)) giveHold(list);
+    const accessDept = copyListMap(s.accessDept);
+    const accessPeople = copyListMap(s.accessPeople);
+    for (const list of Object.values(accessDept)) giveHold(list);
+    for (const list of Object.values(accessPeople)) giveHold(list);
     return { ...s, access, accessDept, accessPeople, accessVersion: ACCESS_VERSION };
   }
   return { ...s, access, accessVersion: ACCESS_VERSION };
@@ -967,6 +996,12 @@ export type PlanOrder = {
   o_prd: number | null;
   conf_date: string | null;
   due_date: string | null;
+  /** When the order itself was put on hold, and why. See schema.ts 29. */
+  hold_at?: string | null;
+  hold_by?: string | null;
+  hold_note?: string | null;
+  /** Working days already spent on hold: the plan moves on by this much. */
+  hold_days?: number | null;
 };
 
 /** Stage keys in the order work flows through them, including the handover. */
@@ -987,7 +1022,21 @@ export function planOrder(o: PlanOrder, s: Settings): Plan | null {
   const pf = addWorkingDays(ps, prodDays - 1, s);
   const qc = addWorkingDays(pf, s.dur.qc, s);
   const dsp = addWorkingDays(qc, s.dur.dsp, s);
-  return { des, apr, mat, ps, pf, qc, dsp, prodDays };
+  // An order that has been on hold once does not lose those days twice: every
+  // planned day moves on by the working days it spent stopped. Done steps keep
+  // their real dates; what moves is what has not happened yet.
+  const pause = Math.max(0, Math.trunc(Number(o.hold_days) || 0));
+  if (!pause) return { des, apr, mat, ps, pf, qc, dsp, prodDays };
+  return {
+    des: addWorkingDays(des, pause, s),
+    apr: addWorkingDays(apr, pause, s),
+    mat: addWorkingDays(mat, pause, s),
+    ps: addWorkingDays(ps, pause, s),
+    pf: addWorkingDays(pf, pause, s),
+    qc: addWorkingDays(qc, pause, s),
+    dsp: addWorkingDays(dsp, pause, s),
+    prodDays,
+  };
 }
 
 // ---------- live status ----------
@@ -1017,6 +1066,23 @@ export type Live = {
    */
   countdown: Partial<Record<StageKey, number | null>>;
   daysLeft: number | null;   // the stage the order is sitting on right now
+  /**
+   * The whole order, on hold.
+   *
+   * A step on hold is one step waiting. An order on hold is the customer's site
+   * not being ready, and then nothing on it is late, nothing counts down and
+   * nobody has to answer a reminder - the plan is still the plan, it is just not
+   * running. The day count resumes from today when the hold is released, which
+   * is why `holdDays` is kept: it is the reason a late order looks calm.
+   */
+  held: boolean;
+  // Sent only while the hold stands: an order that has never been held must not
+  // pay four nulls in a snapshot that carries every order in the book.
+  heldAt?: string | null;
+  heldBy?: string | null;
+  holdNote?: string | null;
+  /** Working days this order has spent on hold, counted up to today. */
+  holdDays?: number;
 };
 
 /**
@@ -1057,8 +1123,18 @@ export function liveStatus(
   const stageDue = dueKey === 'sal' ? validDate(o.conf_date) : plan && dueKey ? (plan as any)[dueKey] : null;
   const daysOverdue = stageDue ? Math.max(0, dayDiff(today, stageDue)) : 0;
 
+  // The order on hold. Everything the shop reads as "how late is this" is
+  // switched off while it stands, and the days it has sat there are counted so
+  // the release can put them back on the forecast rather than forgive them.
+  const heldAt = validDate(o.hold_at || null);
+  const held = !!heldAt && idx !== 7;
+  const holdDays = held && heldAt ? workingDaysBetween(heldAt, today, s) : 0;
+  const overdue = held ? 0 : daysOverdue;
+
   const plannedDispatch = plan ? plan.dsp : null;
-  const forecastDispatch = plan ? (idx === 7 ? (a.dsp || plan.dsp) : addDays(plan.dsp, daysOverdue)) : null;
+  const forecastDispatch = plan
+    ? (idx === 7 ? (a.dsp || plan.dsp) : addDays(plan.dsp, daysOverdue + holdDays))
+    : null;
   // A due date that is not a calendar day is no due date; without this, a
   // hand-edited row would make bufferDays NaN and the RAG colour meaningless.
   const dueDate = validDate(o.due_date);
@@ -1068,13 +1144,13 @@ export function liveStatus(
   if (idx === 7) rag = 'CLOSED';
   else if (!plan) rag = 'NOT PLANNED';
   else if (dueDate && forecastDispatch && forecastDispatch > dueDate) rag = 'RED';
-  else if (daysOverdue > 0) rag = 'AMBER';
+  else if (overdue > 0) rag = 'AMBER';
   else if (bufferDays != null && bufferDays < s.tight) rag = 'AMBER';
   else rag = 'GREEN';
 
   const ragLabel =
     rag === 'RED' ? 'RED - late'
-    : rag === 'AMBER' ? (daysOverdue > 0 ? 'AMBER - delayed' : 'AMBER - tight')
+    : rag === 'AMBER' ? (overdue > 0 ? 'AMBER - delayed' : 'AMBER - tight')
     : rag === 'GREEN' ? 'GREEN - on track'
     : rag === 'CLOSED' ? 'Closed'
     : 'Not planned';
@@ -1095,10 +1171,11 @@ export function liveStatus(
   const countdown: Partial<Record<StageKey, number | null>> = {};
   for (const m of STAGE_META) {
     if ((a as any)[m.key]) { countdown[m.key] = null; continue; }
+    if (held) { countdown[m.key] = null; continue; }
     const when = m.key === 'sal' ? validDate(o.conf_date) : plan ? (plan as any)[m.key] : null;
     countdown[m.key] = when ? dayDiff(when, today) : null;
   }
-  const daysLeft = dueKey ? (countdown[dueKey] ?? null) : null;
+  const daysLeft = held ? null : dueKey ? (countdown[dueKey] ?? null) : null;
 
   return {
     stageNo,
@@ -1108,7 +1185,10 @@ export function liveStatus(
     countdown,
     daysLeft,
     stageDue,
-    daysOverdue,
+    daysOverdue: overdue,
+    ...(held
+      ? { held: true, heldAt: heldAt || null, heldBy: o.hold_by || null, holdNote: o.hold_note || null, holdDays }
+      : { held: false }),
     plannedDispatch,
     forecastDispatch,
     bufferDays,

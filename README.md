@@ -76,6 +76,36 @@ hunting for the filter that trapped you.
 A card that is only a total - "Quantity 214 MT" over the same table it is already
 on - stays a card. A button that goes nowhere is worse than a plain one.
 
+### Several orders at once
+
+The floor never runs one order. Every act here is written against a single
+order, and `smoke:multi-order` proves the line holds: marking a step done on one
+changes that record and leaves the other two byte for byte, its done date appears
+on that row and no other, a hold on one order does not stop the others' counting,
+a name assigned on one step lands on that step only, and the drawer that is open
+stays on the order it was opened on.
+
+### Holding a whole order
+
+A step on hold waits for a drawing. An **order** on hold waits for the customer -
+the site is not ready, the advance has not come - and then nothing on it counts:
+no days left, no days overdue, no reminder mail. The control is one line at the
+top of the Stages card, above the table, where the overdue badge sits, and it
+names the reason, the person and the working days the order has spent stopped.
+
+The plan is stopped, not thrown away: releasing the order adds the working days
+it lost to `orders.hold_days`, and every planned day moves on by that much
+(`planOrder` shifts the whole chain). The pause is remembered, so a hold never
+proves the shop late for a promise the customer broke.
+
+Who may hold it is an Access Control tick of its own - **Hold order** - because
+the person who may mark Material done is not automatically the person who may
+stop the customer's order. On an upgrade the tick goes to whoever already has
+Overrides, Final approval or Settings; an editor keeps their stages and gains
+nothing. `smoke:order-hold` holds all of it: the numbers stop, the plan moves on,
+the drawer says it in the same frame as the click, and an account without the
+tick is not shown the control at all.
+
 ### The dates count the way a calendar does
 
 Every date on the screen is worked out once, on the server, in `src/plan.ts`, and

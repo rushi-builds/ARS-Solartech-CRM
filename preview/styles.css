@@ -1311,6 +1311,34 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-badge svg { width: 13px; height: 13px; flex: none; }
 .stage-badge.ok { color: #207d4c; background: #e9f7ef; border: 1px solid #d3ecdd; }
 .stage-badge.late { color: #b04a2b; background: #fdf0eb; border: 1px solid #f7d9cf; }
+.stage-badge.hold { color: #8a5a06; background: #fdf6e6; border: 1px solid #f4e3bd; }
+
+/* The whole order, on hold. One line above the table - the same place the
+   overdue badge sits, because it is the same question: why is this not moving.
+   A held order says the reason and who stopped it, and the button that lets it
+   go again is the only thing on the line a pointer has to hit. */
+.order-hold {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 0 0 10px; padding: 8px 10px;
+  border: 1px solid #f4e3bd; border-radius: 10px; background: #fdf6e6;
+  font-size: 12px;
+}
+.order-hold.quiet {
+  border-color: #e7e9ee; background: #fafbfc;
+}
+.order-hold-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-weight: 700; color: #8a5a06; white-space: nowrap;
+}
+.order-hold-chip svg { width: 13px; height: 13px; flex: none; }
+.order-hold-why { color: #4a4f58; flex: 1 1 220px; min-width: 0; }
+.order-hold-meta { color: #8b909a; white-space: nowrap; }
+.order-hold .btn { margin-left: auto; }
+@media (max-width: 640px) {
+  .order-hold { gap: 6px; }
+  .order-hold-meta { width: 100%; }
+  .order-hold .btn { margin-left: 0; }
+}
 .stage-head, .stage-row {
   display: grid;
   /* # · Stage/Task · Status · Planned · Assigned · Done · Progress · Action.
