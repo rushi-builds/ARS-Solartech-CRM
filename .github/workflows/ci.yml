@@ -219,6 +219,9 @@ jobs:
       # exactly where they were.
       - name: Twenty orders, every flow
         run: npm run smoke:many-orders
+      # Every write in the actions table, held to "paint before you ask".
+      - name: Every act answers the press
+        run: npm run smoke:every-act
       # The drawer had a bare heading here, a table there and a three-column
       # strip at the bottom. It is one card shape now; this holds it to that.
       - name: Smoke-test the order drawer, section by section
