@@ -110,8 +110,17 @@ try {
   })).headers });
   ok(!!watcher, 'and somebody else may read the trail');
 
-  /* ── 1. off by default ────────────────────────────────────────────────── */
+  /* ── 1. off by default, but the admins are asked ──────────────────────── */
   console.log('\nbefore anybody switches it on');
+  // Mandatory, without a lockout: the snapshot tells the tab to hold this
+  // account at a setup card, and the account is still let in if it says "later".
+  const boot0 = await api('/api/bootstrap', {}, owner);
+  ok(boot0.status === 200 && boot0.json?.security?.needs_two_step === true,
+    'an owner without a second step is told to set one up');
+  ok(!!boot0.json?.me, 'and is still inside the workspace');
+  const watchFirst = await api('/api/bootstrap', {}, watcher);
+  ok(watchFirst.json?.security?.needs_two_step === true, 'a plain admin is told the same');
+  ok(watchFirst.status === 200 && !!watchFirst.json?.me, 'and is let in too - nothing here is a 403');
   ok((await api('/api/account/2fa', {}, owner)).json?.on === false, 'the account says two-step is off');
   const plain = await login('rita@ars.test', 'AdminPass123!');
   ok(plain.status === 200 && !!plain.json?.me, 'and a password is enough to sign in');
@@ -170,6 +179,10 @@ try {
   const session2 = cookieOf({ headers: good.headers });
   ok(!!session2, 'with a session cookie');
   ok((await api('/api/bootstrap', {}, session2)).status === 200, 'and the workspace opens with it');
+  ok((await api('/api/bootstrap', {}, session2)).json?.security?.needs_two_step === false,
+    'once the app is proven, the card stops asking');
+  ok((await api('/api/bootstrap', {}, watcher)).json?.security?.needs_two_step === true,
+    'and somebody who has not set one up is still just asked, not stopped');
   const trail = JSON.stringify((await api('/api/activity?limit=10', {}, watcher)).json || {});
   ok(/two-step code/.test(trail), 'the audit row says how they came in', trail.slice(0, 120));
 
@@ -200,7 +213,20 @@ try {
   const back = await login('rita@ars.test', 'AdminPass123!');
   ok(back.status === 200 && !!back.json?.me, 'and the password is enough again');
 
-  /* ── 6. the screen has the pieces ─────────────────────────────────────── */
+  /* ── 6. not for everybody, only the people who can lose the workspace ──── */
+  console.log('\nand who gets asked');
+  await api('/api/users', { method: 'POST', body: JSON.stringify({
+    name: 'Ravi Sales', email: 'ravi2fa@ars.test', role: 'editor', dept: 'Sales',
+    password: 'RaviPass123!', confirm: 'AdminPass123!',
+  }) }, watcher);
+  const ravi = cookieOf({ headers: (await api('/api/auth/login', {
+    method: 'POST', body: JSON.stringify({ email: 'ravi2fa@ars.test', password: 'RaviPass123!' }),
+  })).headers });
+  const raviBoot = await api('/api/bootstrap', {}, ravi);
+  ok(raviBoot.status === 200 && raviBoot.json?.security?.needs_two_step === false,
+    'an editor is never asked - the account is not a key to the workspace');
+
+  /* ── 7. the screen has the pieces ─────────────────────────────────────── */
   console.log('\nthe screen');
   const html = readFileSync(join(ROOT, 'public', 'index.html'), 'utf8');
   const appjs = readFileSync(join(ROOT, 'public', 'app.js'), 'utf8');
@@ -209,6 +235,17 @@ try {
   ok(/showTwoStep\(res\.ticket/.test(appjs), 'and a half-signed-in password hands over to it');
   ok(/data-act="2fa-confirm"/.test(appjs) && /data-2fa-secret/.test(appjs), 'the account card can set it up');
   ok(/data-act="2fa-off-confirm"/.test(appjs), 'and switch it off with a code, not a browser prompt');
+  ok(/id="gate2faSetup"/.test(html) && /id="gate2faKey"/.test(html),
+    'the gate has a card with the key on it');
+  ok(/function needsTwoStep\(\)/.test(appjs) && /function showTwoStepGate\(\)/.test(appjs),
+    'and the tab holds an admin there');
+  ok(/if \(needsTwoStep\(\)\) \{ showTwoStepGate\(\); return; \}/.test(appjs),
+    'before it draws a single other thing');
+  ok(/\/api\/account\/2fa\/start/.test(appjs) && /\/api\/account\/2fa\/confirm/.test(appjs),
+    'the card makes a key and proves it with the same two routes as the account page');
+  ok(/S\.twoStepSkip = true/.test(appjs) && /#gate2faLater/.test(appjs),
+    'and "later" is a session flag, not a setting - the next sign-in asks again');
+  ok(!/needs_two_step\s*=\s*false/.test(appjs), 'nothing on the client can clear the flag on the server');
 } catch (e) {
   console.error('smoke threw:', e && (e.stack || e.message));
   console.error(log.slice(-1500));

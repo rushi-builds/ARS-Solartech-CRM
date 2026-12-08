@@ -670,6 +670,7 @@ function liveStop() {
   }
   LIVE.state = 'idle';
   LIVE.here = [];
+  LIVE.typing = null;
   paintPresence();
 }
 
@@ -727,6 +728,20 @@ function liveStart() {
     } else if (msg.t === 'presence') {
       LIVE.here = Array.isArray(msg.here) ? msg.here : [];
       paintPresence();
+      repaintDocBar();
+    } else if (msg.t === 'typing') {
+      // Only the sheet this tab has open - the pencil counts first, then the
+      // plain view - and only for three seconds: a hint that outlives the
+      // typing is a lie the next reader has to unlearn.
+      const open = S.docEdit && S.docEdit.kind ? S.docEdit : currentDoc();
+      const doc = open && open.kind && open.id ? `${open.kind}:${open.id}` : '';
+      if (!doc || msg.doc !== doc) return;
+      const me = S.d && S.d.me ? S.d.me.sub : null;
+      if (msg.sub === me) return;
+      LIVE.typing = { sub: msg.sub, name: msg.name || '', doc, at: Date.now() };
+      repaintDocBar();
+      clearTimeout(LIVE.typingTimer);
+      LIVE.typingTimer = setTimeout(() => { LIVE.typing = null; repaintDocBar(); }, 3000);
     }
   };
 
@@ -1812,12 +1827,49 @@ function showGate(mode = 'login') {
   if (denied) denied.hidden = true;
   const two = $('#gate2fa');
   if (two) two.hidden = true;
+  // The admin's setup card belongs to a signed-in session, never to the
+  // password screen a stale session falls back to.
+  const adminGate = $('#gate2faSetup');
+  if (adminGate) adminGate.hidden = true;
   closeModal();
   closeDrawer();
 }
 
 /** Where the ticket from a half-signed-in password is kept while a code is typed. */
 const TWO_STEP = { ticket: null, name: '' };
+
+/**
+ * An admin account that has not switched two-step on, held at the setup card.
+ *
+ * Not a 403 on the API - a workspace whose only admin changed phone must still
+ * be able to get in and fix it - but the whole screen: no nav, no order book,
+ * one card that says what to do, and one way past it for today.
+ */
+function needsTwoStep() {
+  return !!(S.d && S.d.security && S.d.security.needs_two_step) && !S.twoStepSkip;
+}
+
+function showTwoStepGate() {
+  bootClear();
+  $('#gate').hidden = false;
+  $('#shell').hidden = true;
+  for (const id of ['#loginForm', '#setupForm', '#gateDenied', '#gate2fa']) {
+    const el = $(id);
+    if (el) el.hidden = true;
+  }
+  const form = $('#gate2faSetup');
+  if (form) form.hidden = false;
+  const key = $('#gate2faKey');
+  if (key && (!key.dataset.secret || key.dataset.secret === '')) {
+    key.textContent = 'Making a key…';
+    api('/api/account/2fa/start', 'POST', {}).then((res) => {
+      key.dataset.secret = res.secret;
+      key.textContent = String(res.secret).replace(/(.{4})/g, '$1 ').trim();
+    }).catch((e) => { key.textContent = e.message || 'Could not make a key'; });
+  }
+  const field = form && form.querySelector('input[name=code]');
+  if (field) { field.focus(); }
+}
 
 /**
  * The second step: the code form, in place of the password form.
@@ -2210,6 +2262,45 @@ function wireAuthForms() {
   const twoBack = $('#gate2faBack');
   if (twoBack) twoBack.addEventListener('click', () => { TWO_STEP.ticket = null; showGate('login'); });
 
+  // The admin's own gate: prove the app, read the recovery codes, go in.
+  const adminGate = $('#gate2faSetup');
+  if (adminGate) {
+    adminGate.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const btn = adminGate.querySelector('button[type=submit]');
+      const code = String((new FormData(adminGate).get('code') || '')).replace(/\D/g, '');
+      if (code.length !== 6) { toast('Six digits, from the app', 'warn'); return; }
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/account/2fa/confirm', 'POST', { code });
+        const codes = (res.recovery || []).join('  ');
+        adminGate.innerHTML = `<div class="gate-head">
+            <h1>Save these before you carry on</h1>
+            <p class="gate-sub">Recovery codes for the day the phone is lost or wiped.
+              Each one works once. They are never shown again.</p>
+          </div>
+          <p class="mono" data-2fa-recovery style="line-height:2">${esc(codes)}</p>
+          <button class="btn primary large" type="button" id="gate2faDone">I have written them down</button>`;
+        const done = $('#gate2faDone');
+        if (done) done.addEventListener('click', () => location.reload());
+        toast('Two-step sign-in is on', 'ok');
+      } catch (e) {
+        toast(e.message, 'err');
+        if (btn) btn.disabled = false;
+      }
+    });
+  }
+  const later = $('#gate2faLater');
+  if (later) {
+    later.addEventListener('click', () => {
+      // Today only, and only in this tab: the next sign-in asks again. Nothing is
+      // written down, so nobody can be locked out by a policy they cannot meet.
+      S.twoStepSkip = true;
+      toast('Asked again next time you sign in', 'warn');
+      loadApp();
+    });
+  }
+
   // The eye on the password field: the phone layout keeps the field bare (no
   // label above it), so it has to be able to reveal what was typed.
   const pwField = loginForm && loginForm.querySelector('input[name=password]');
@@ -2266,6 +2357,8 @@ function wireAuthForms() {
    ══════════════════════════════════════════════════════════════ */
 function render() {
   if (!S.d) return;
+  // An admin account without a second step gets the setup card and nothing else.
+  if (needsTwoStep()) { showTwoStepGate(); return; }
   // A mail's link asked for one order. It is opened here, not in routeFromHash,
   // because at boot the hash is read before the snapshot exists - and it stays
   // put if the person was signed out, so signing in lands on the same record.
@@ -2413,6 +2506,8 @@ function render() {
   healOverlays();
   paintDocMarks();
   docInlineRestore(draft);
+  // A repaint throws the bar away, so the hint is written back into the new one.
+  updateDocHint();
   // The counters are already correct in the markup; this only makes them arrive.
   // Walking onto a page starts them from zero; a repaint of the page already on
   // screen carries each card on from where it was.
@@ -9916,7 +10011,24 @@ function viewActivity() {
  * the server: this is the shape of the page, not a setting - the next person who
  * signs in on this browser starts with the drawers as the page defines them.
  */
+/** A "typing" hint goes out at most once every two seconds, and never waits. */
+const TYPING = { at: 0, doc: '' };
+function sayTyping() {
+  const doc = S.docEdit;
+  if (!doc || !doc.kind || !doc.id) return;
+  const key = `${doc.kind}:${doc.id}`;
+  const now = Date.now();
+  if (TYPING.doc === key && now - TYPING.at < 2000) return;
+  if (!LIVE.ws || LIVE.ws.readyState !== 1) return;
+  TYPING.doc = key;
+  TYPING.at = now;
+  try { LIVE.ws.send(JSON.stringify({ t: 'typing', doc: key })); } catch { /* socket closing */ }
+}
+
 document.addEventListener('input', (ev) => {
+  // Writing on a sheet somebody else may also have open: the hint is a courtesy,
+  // the 409 on save is the guard.
+  if (S.docEdit && ev.target && ev.target.closest && ev.target.closest('#view [contenteditable]')) sayTyping();
   const box = ev.target && ev.target.closest ? ev.target.closest('[data-notice-new]') : null;
   if (box) S.noticeDraft = String(box.value || '');
   // The project list filters under the cursor: only the list is rewritten, so
@@ -14495,6 +14607,7 @@ function repFrame(meta, sections, tail, opts = {}) {
       </a>
       <div class="rep-bar-mid">${opts.mid || ''}</div>
       <span class="rep-bar-actions">
+        <span class="hint" data-doc-typing hidden></span>
         ${opts.bar || ''}
         ${opts.pdfHref
           ? `<a class="btn primary small" href="${esc(opts.pdfHref)}" download
@@ -16234,16 +16347,45 @@ function docSentLine(kind, id) {
     <span class="hint">${s.channel === 'whatsapp' ? 'the message opened in the sender’s own WhatsApp' : 'with the PDF attached and a link in the body'}</span></div>`;
 }
 
+/**
+ * "Ravi is typing…", and "Ravi is also editing this", in one line of the bar.
+ *
+ * A hint that arrives while somebody is typing must not redraw the sheet: the
+ * caret would move and the word would be lost. So there is one element for it,
+ * written in place - and only when its text actually changes.
+ */
+function updateDocHint() {
+  const host = document.querySelector('#view [data-doc-typing]');
+  if (!host) return;
+  const doc = S.docEdit || currentDoc();
+  const key = doc && doc.kind && doc.id ? `${docStore(doc.kind)}:${doc.id}` : '';
+  const raw = doc && doc.kind && doc.id ? `${doc.kind}:${doc.id}` : '';
+  let text = '';
+  if (key && LIVE.typing && LIVE.typing.doc && (LIVE.typing.doc === raw || LIVE.typing.doc === key)) {
+    text = `${LIVE.typing.name || 'Someone'} is typing…`;
+  } else if (doc && doc.kind && doc.id && docEditing(doc.kind, doc.id)) {
+    const others = docAlsoEditing(doc.kind, doc.id);
+    if (others.length) {
+      const names = others.map((p) => p.name || 'Someone').join(', ');
+      text = `${names} ${others.length > 1 ? 'are' : 'is'} also editing this - save before they do`;
+    }
+  }
+  if (host.textContent === text) return;
+  host.textContent = text;
+  host.hidden = !text;
+}
+
+/** Kept for the call sites that used it: the hint is the only thing that moves. */
+function repaintDocBar() {
+  updateDocHint();
+}
+
 /** The buttons a document carries, when this account may send. */
 function docBar(kind, id) {
   // With the pencil on, the bar is Save and Cancel: the sheet is the editor now,
   // so it is also the only place the edit can be kept or dropped.
   if (docEditing(kind, id)) {
-    const others = docAlsoEditing(kind, id);
-    const warn = others.length
-      ? `<span class="hint" style="margin-right:8px">${esc(others.map((p) => p.name || 'Someone').join(', '))} ${others.length > 1 ? 'are' : 'is'} also editing this - save before they do</span>`
-      : '';
-    return `${warn}<button class="btn primary small" data-act="doc-edit-save"
+    return `<button class="btn primary small" data-act="doc-edit-save"
         title="Keep this edit on the document itself">${icon('check')}<span>Save</span></button>
       <button class="btn ghost small" data-act="doc-edit-cancel"
         title="Leave it as it was">${icon('chevron')}<span>Cancel</span></button>`;
