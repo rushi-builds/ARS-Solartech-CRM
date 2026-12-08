@@ -264,6 +264,11 @@ try {
     'and "Not now" is a quiet link, not the browser default button');
   ok(!/linkish/.test(html), 'the class that did not exist is gone - that is why it rendered as a grey box');
   ok(/\.gate-code \{ letter-spacing/.test(css), 'the six digits are spaced out like a code');
+  ok(/\.gate-codes-item \{[\s\S]{0,120}white-space: nowrap/.test(css),
+    'and each recovery code is a box of its own, so it cannot split at the hyphen');
+  ok(/className = 'gate-codes-item'/.test(appjs) && /codes\.join\('\\n'\)/.test(appjs),
+    'built one element per code, with Copy all');
+  ok(/data-2fa-recovery/.test(appjs), 'and the block still carries the hook the account page uses');
 } catch (e) {
   console.error('smoke threw:', e && (e.stack || e.message));
   console.error(log.slice(-1500));

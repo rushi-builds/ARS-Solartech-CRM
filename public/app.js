@@ -2303,14 +2303,48 @@ function wireAuthForms() {
       if (btn) btn.disabled = true;
       try {
         const res = await api('/api/account/2fa/confirm', 'POST', { code });
-        const codes = (res.recovery || []).join('  ');
+        const codes = (res.recovery || []).map(String);
         adminGate.innerHTML = `<div class="gate-head">
             <h1>Save these before you carry on</h1>
             <p class="gate-sub">Recovery codes for the day the phone is lost or wiped.
               Each one works once. They are never shown again.</p>
           </div>
-          <p class="mono" data-2fa-recovery style="line-height:2">${esc(codes)}</p>
+          <div class="gate-key">
+            <div class="gate-key-head">
+              <span class="gate-key-label">Recovery codes</span>
+              <button class="gate-key-copy" type="button" id="gate2faCodesCopy">Copy all</button>
+            </div>
+            <div class="gate-codes" data-2fa-recovery id="gate2faCodes"></div>
+            <p class="gate-key-hint">Write them on paper or put them in a password manager -
+              this is the only time they are shown.</p>
+          </div>
           <button class="btn primary large" type="button" id="gate2faDone">I have written them down</button>`;
+        // One box per code, like the key above: a code that splits at its own
+        // hyphen reads as two codes and gets written down wrong.
+        const box = $('#gate2faCodes');
+        if (box) {
+          box.replaceChildren(...codes.map((one) => {
+            const span = document.createElement('span');
+            span.className = 'gate-codes-item';
+            span.textContent = one;
+            return span;
+          }));
+        }
+        const copyCodes = $('#gate2faCodesCopy');
+        if (copyCodes) {
+          copyCodes.addEventListener('click', async () => {
+            try {
+              await navigator.clipboard.writeText(codes.join('\n'));
+              toast('Codes copied', 'ok');
+            } catch {
+              const range = document.createRange();
+              if (box) { range.selectNodeContents(box); }
+              const sel = window.getSelection();
+              if (sel && box) { sel.removeAllRanges(); sel.addRange(range); }
+              toast('Press Ctrl+C to copy the codes', 'warn');
+            }
+          });
+        }
         const done = $('#gate2faDone');
         if (done) done.addEventListener('click', () => location.reload());
         toast('Two-step sign-in is on', 'ok');
