@@ -162,6 +162,13 @@ past its due date RED.
   and eight recovery codes are handed out once and stored as hashes. After that
   a right password answers with a five-minute, single-use ticket instead of a
   session, and the code finishes the sign-in. Switching it off costs a code.
+- **Two ways to answer the second step.** The code field takes six digits
+  whichever way they arrived: from the authenticator app, or from the account's
+  own mailbox ("Email me a code instead" — six digits, 10 minutes, 5 tries, 5
+  sends an hour, tied to that one sign-in by its ticket, sent through
+  `deliverMail` so a notification toggle cannot switch it off). A typo in a
+  mailed code does not burn the ticket; a wrong code from an app still does, and
+  a recovery code still signs in when both are gone.
 - **A founder who has not set one up is asked, not locked out.** An `admin` or
   `owner` without two-step gets `security.needs_two_step` in the snapshot, and the
   tab holds them at one card: the key, the field, "Turn it on". "Not now" is a
@@ -210,6 +217,11 @@ past its due date RED.
   deployed Worker cannot reach a loopback address; mail and PDF links are forced
   to https by the same rule, so a `MAIL_ORIGIN` typed as `http://` cannot put an
   insecure button in an inbox.
+- The setup key is the *same* key until it is proved (a new one only when asked
+  for), because a card that minted a fresh secret on every open left the app
+  holding a key the database no longer knew — every code the app showed was
+  wrong. And the setup card is only drawn from a snapshot this page load
+  fetched, so a stale cache cannot hold an account that is already enrolled.
 - Tests: `smoke:challan`, `smoke:whatsapp`, `smoke:2fa`, `smoke:typing`,
   `smoke:signin-hardening`, `smoke:https`, plus the existing `smoke:delta` and
   `smoke:backup`, all wired into CI and all run against a real `wrangler dev`.

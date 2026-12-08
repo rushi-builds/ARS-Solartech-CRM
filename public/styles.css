@@ -335,6 +335,19 @@ small { font-size: 11.5px; }
 .gate-key-hint { margin: 0; color: var(--text-3); font-size: 11.5px; line-height: 1.45; }
 .gate-key-hint b { color: var(--text-2); font-weight: 600; }
 .gate-code { letter-spacing: .35em; font-family: var(--mono); }
+/* The second way in: a full-width quiet button under the orange one, so it reads
+   as an alternative and not as a second call to action. */
+.gate-form .btn.gate-alt {
+  width: 100%; margin-top: 8px; background: transparent; color: var(--text-2);
+  border: 1px solid var(--line); box-shadow: none; font-weight: 500;
+}
+.gate-form .btn.gate-alt:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.gate-form .btn.gate-alt:disabled { opacity: .6; cursor: default; }
+.gate-otp-line {
+  margin: -2px 0 2px; padding: 8px 11px; border-radius: 9px;
+  background: rgba(232, 168, 62, .12); color: var(--text-2); font-size: 12px; line-height: 1.45;
+}
+.gate-dot { padding: 0 6px; color: var(--text-3); }
 /* The eight recovery codes, each in its own box for the same reason the key is:
    "CMTE-5S3V" split at the hyphen is two wrong codes to the person copying it. */
 .gate-codes { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -5892,6 +5905,8 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   }
   .gate-form .gate-code:focus { border-color: rgba(222, 127, 19, .8); box-shadow: 0 0 0 3px rgba(222, 127, 19, .09); }
   .gate-later { display: block; margin: 6px auto 0; color: #86501e; font-size: 15px; font-weight: 500; text-align: center; }
+  .gate-form .btn.gate-alt { height: 54px; margin-top: 12px; border-radius: 19px; border-color: rgba(0, 0, 0, .16); color: #171717; font-size: 16px; }
+  .gate-otp-line { font-size: 13px; }
   .gate-rule { display: block; width: 55px; height: 1px; margin: 18px auto 14px; background: rgba(0, 0, 0, 0.07); }
   .gate-form .note {
     display: flex; align-items: center; justify-content: center; gap: 12px;

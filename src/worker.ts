@@ -112,6 +112,13 @@ import {
   getNotificationStatus,
   getTwoStep,
   createLoginTicket,
+  bumpLoginEmailCode,
+  consumeLoginTicket,
+  getLoginEmailCode,
+  loginEmailCodesSince,
+  peekLoginTicket,
+  putLoginEmailCode,
+  spendLoginEmailCode,
   takeLoginTicket,
   setTotpSecret,
   enableTotp,
@@ -737,13 +744,17 @@ app.post('/api/auth/login/2fa', async (c) => {
   const ticket = String(body.ticket || '');
   const code = String(body.code || '').trim();
   if (!ticket || !code) return c.json({ error: 'bad_code', message: 'Enter the six digits from the app, or a recovery code' }, 400);
-  const taken = await takeLoginTicket(c.env.DB, ticket);
-  if (!taken) {
-    return c.json({ error: 'ticket_expired', message: 'That took too long. Sign in again to get a fresh code.' }, 401);
-  }
-  const row = await getTwoStep(c.env.DB, taken.sub);
-  if (!row) return c.json({ error: 'ticket_expired', message: 'Sign in again' }, 401);
   const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || 'local';
+  // Looked at before it is burnt: an emailed code is worth five tries inside one
+  // ticket, and a ticket that burnt on the first wrong digit would send the
+  // person back to their password for every typo. A one-time code from an app is
+  // still burnt on the first attempt, exactly as before.
+  const peeked = await peekLoginTicket(c.env.DB, ticket);
+  if (!peeked) {
+    return c.json({ error: 'ticket_expired', message: 'That took too long. Sign in again.' }, 401);
+  }
+  const row = await getTwoStep(c.env.DB, peeked.sub);
+  if (!row) return c.json({ error: 'ticket_expired', message: 'Sign in again.' }, 401);
   const keys = ['2fa:' + row.sub, 'ip:' + ip];
   // The six digits are the guessable part of the sign-in, so this route is
   // counted by the same D1 ceiling as the password. Without that, a wrong code
@@ -759,6 +770,36 @@ app.post('/api/auth/login/2fa', async (c) => {
     return c.json({ error: 'too_many_attempts', message: `Too many attempts. Try again in ${Math.ceil(wait / 60)} minute(s).` }, 429);
   }
 
+  // The mailed code first: six digits, tied to this ticket, five tries, ten
+  // minutes. It is the answer for the person whose phone is in a drawer or whose
+  // app is on the handset they left at home.
+  if (/^\d{6}$/.test(code)) {
+    const mailed = await getLoginEmailCode(c.env.DB, ticket);
+    if (mailed && !mailed.used_at && Date.parse(mailed.expires_at) >= Date.now()) {
+      if (Number(mailed.attempts) >= LOGIN_OTP_MAX_TRIES) {
+        await spendLoginEmailCode(c.env.DB, ticket);
+        return c.json({ error: 'code_expired', message: 'That code has been tried too often. Ask for a new one.' }, 401);
+      }
+      if (await verifyPassword(code, mailed.code_hash)) {
+        await spendLoginEmailCode(c.env.DB, ticket);
+        await consumeLoginTicket(c.env.DB, ticket);
+        await clearLoginFailures(c.env.DB, String(row.email || row.sub), ip).catch(() => undefined);
+        if (!row.active) return c.json({ error: 'account_disabled', message: 'This account is disabled' }, 403);
+        const who: User = await getUser(c.env.DB, row.sub);
+        return completeSignIn(c, who, String(row.email || ''), 'code sent by email');
+      }
+      await bumpLoginEmailCode(c.env.DB, ticket);
+      await noteLoginFailure(c.env.DB, String(row.email || row.sub), ip).catch(() => undefined);
+      return c.json({ error: 'bad_code', message: 'That code is not right. Check the email, or ask for a new one.' }, 401);
+    }
+  }
+
+  // Otherwise a code from the app (or a recovery code) - and the ticket is spent
+  // by the attempt, so it cannot be replayed.
+  const taken = await takeLoginTicket(c.env.DB, ticket);
+  if (!taken) {
+    return c.json({ error: 'ticket_expired', message: 'That took too long. Sign in again.' }, 401);
+  }
   const secret = String(row.totp_secret || '');
   let how = '';
   if (await totpVerify(secret, code)) {
@@ -791,6 +832,105 @@ app.post('/api/auth/login/2fa', async (c) => {
   if (!row.active) return c.json({ error: 'account_disabled', message: 'This account is disabled' }, 403);
   const user: User = await getUser(c.env.DB, row.sub);
   return completeSignIn(c, user, String(row.email || ''), how);
+});
+
+/**
+ * "Email me a code instead."
+ *
+ * The authenticator app is the strong factor, but it is also the one people lose:
+ * a new phone, a wiped handset, an app restored without its secrets. A code to
+ * the account's own mailbox is a second, weaker-but-real factor - it needs the
+ * inbox, not just the password - and it is the only thing standing between that
+ * person and a lockout.
+ *
+ * It is deliberately small: tied to the ticket it was asked for, six digits, ten
+ * minutes, five tries, five sends an hour per account, and it is spent by the
+ * same sign-in it completes. The address is only ever echoed back masked, so the
+ * screen can say where the code went without telling a stranger who works here.
+ */
+app.post('/api/auth/login/otp', async (c) => {
+  await ensureSchemaOnce(c.env.DB);
+  if (!sameOrigin(c.req.raw, siteOrigin(c))) return c.json({ error: 'bad_origin' }, 403);
+  const body = await jsonBody(c);
+  const ticket = String(body.ticket || '');
+  if (!ticket) return c.json({ error: 'ticket_expired', message: 'Sign in again to get a code.' }, 401);
+  const peeked = await peekLoginTicket(c.env.DB, ticket);
+  if (!peeked) return c.json({ error: 'ticket_expired', message: 'That took too long. Sign in again.' }, 401);
+  const row = await getTwoStep(c.env.DB, peeked.sub);
+  if (!row || !row.email) return c.json({ error: 'ticket_expired', message: 'Sign in again.' }, 401);
+  if (!row.active) return c.json({ error: 'account_disabled', message: 'This account is disabled' }, 403);
+
+  const settings = await getSettings(c.env.DB);
+  // Only the mail key decides this. A sign-in code is not an alert: it must not
+  // switch itself off because somebody turned the daily briefing mail down.
+  if (!c.env.RESEND_API_KEY) {
+    return c.json({
+      error: 'mail_off',
+      message: 'Email codes are off on this workspace. Use the code from your authenticator app, or a recovery code.',
+    }, 503);
+  }
+
+  const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || 'local';
+  const counted = await checkLogin(c.env.DB, String(row.email), ip).catch(() => ({ blocked: false, retryAfter: 0 }));
+  if (counted.blocked) {
+    c.header('Retry-After', String(counted.retryAfter));
+    return c.json({ error: 'too_many_attempts', message: throttleMessage(counted.retryAfter) }, 429);
+  }
+  const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  if ((await loginEmailCodesSince(c.env.DB, row.sub, since)) >= LOGIN_OTP_MAX_SENDS) {
+    return c.json({ error: 'too_many_codes', message: 'A code was asked for five times in the last hour. Try again later, or use the app.' }, 429);
+  }
+
+  const code = resetCode();
+  await putLoginEmailCode(c.env.DB, ticket, row.sub, await hashPassword(code), LOGIN_OTP_TTL_MS);
+
+  const name = row.name || row.email;
+  const open = mailOrigin(c.env, c);
+  const text = `Hello ${name},
+
+Someone signing in as ${row.email} asked for a code instead of using the authenticator app.
+
+Your code: ${code}
+
+It expires in 10 minutes, works once, and is only good for that one sign-in.
+${open ? `\nSign in: ${open}\n` : ''}If this was not you, ignore this mail - nobody can use the code without this inbox, and your password has not changed.
+
+This is an automatically generated email - please do not reply to it.`;
+  // A local escaper: the mail module keeps its own private, and a name and an
+  // address in this body are a person's - never trusted into markup raw.
+  const h = (v: unknown) => String(v ?? '').replace(/[&<>"]/g,
+    (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
+  const from = senderFor(c.env, settings, 'security');
+  const sent = await deliverMail(c.env, {
+      from: from.name ? `${from.name} <${from.email}>` : from.email,
+      to: [String(row.email)],
+      replyTo: replyAddress(c.env, settings, 'security'),
+      subject: `Your ARS Solartech sign-in code: ${code}`,
+      attachments: [],
+      text,
+      html: `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1a1d23;font-size:14px;line-height:1.6">
+        <p style="margin:0 0 10px">Hello ${h(name)},</p>
+        <p style="margin:0 0 10px">Someone signing in as <b>${h(String(row.email))}</b> asked for a code instead of using the authenticator app.</p>
+        <p style="margin:18px 0;font-size:30px;font-weight:700;letter-spacing:8px;font-family:ui-monospace,Consolas,monospace">${h(code)}</p>
+        <p style="margin:0 0 10px;color:#4a5260">It expires in 10 minutes, works once, and is only good for that one sign-in.</p>
+        ${open ? `<p style="margin:0 0 10px"><a href="${h(open)}" style="color:#b45309">Open ARS Solartech</a></p>` : ''}
+        <p style="margin:18px 0 0;color:#6b7480;font-size:12px">If this was not you, ignore this mail - nobody can use the code without this inbox, and your password has not changed.</p>
+      </div>`,
+  });
+  if (!sent.ok) {
+    return c.json({
+      error: 'mail_failed',
+      message: 'The code could not be sent. Use the authenticator app, or a recovery code.',
+    }, 502);
+  }
+  await logEvent(c.env.DB, { sub: row.sub, name: row.name }, 'session', row.sub, 'signin_code',
+    `${row.name || row.email} asked for a sign-in code by email`);
+  // Masked: enough to recognise your own address, not enough to learn somebody
+  // else's from a sign-in screen.
+  const [who, domain] = String(row.email).split('@');
+  const masked = `${who.slice(0, 1)}${'•'.repeat(Math.max(1, Math.min(4, who.length - 1)))}@${domain || ''}`;
+  return c.json({ ok: true, to: masked, expires_in: Math.round(LOGIN_OTP_TTL_MS / 1000) });
+
 });
 
 app.post('/api/auth/logout', async (c) => {
@@ -859,6 +999,13 @@ function resetAskAllowed(key: string): boolean {
 }
 
 /** Six digits, from the platform's own CSPRNG (never Math.random). */
+/** Tries a mailed sign-in code gets inside its own ticket. */
+const LOGIN_OTP_MAX_TRIES = 5;
+/** Codes one account may ask for in an hour. */
+const LOGIN_OTP_MAX_SENDS = 5;
+/** How long a mailed code lives. */
+const LOGIN_OTP_TTL_MS = 10 * 60 * 1000;
+
 function resetCode(): string {
   const b = new Uint8Array(4);
   crypto.getRandomValues(b);
@@ -4394,10 +4541,31 @@ app.post('/api/account/2fa/start', async (c) => {
   const me: User = c.get('user');
   const state = await twoStepState(c);
   if (state.on) {
-    return c.json({ error: 'already_on', message: 'Two-step sign-in is already on for this account. Switch it off first to start again.' }, 400);
+    // Not an error the screen should show: the account is already protected, so
+    // the honest answer is "you are done", and the tab refreshes itself out of
+    // the setup card instead of printing this sentence where the key goes.
+    return c.json({ ok: true, already_on: true, message: 'Two-step sign-in is already on for this account.' });
   }
-  // A fresh secret every time: an abandoned attempt must not leave a secret
-  // lying about that the next attempt silently reuses.
+  const body = await jsonBody(c).catch(() => ({} as any));
+  // The same key until it is proved, unless the caller asks for a new one.
+  //
+  // It used to be a fresh secret on every request, which is correct for an
+  // abandoned attempt and wrong the moment somebody opens the card twice: the
+  // app holds the first key, the database holds the second, and every code the
+  // app shows is wrong - which reads as "two-step is broken" rather than "the
+  // key changed".
+  if (state.has_secret && body?.newKey !== true) {
+    const row = await getTwoStep(c.env.DB, me.sub);
+    if (row?.totp_secret) {
+      return c.json({
+        ok: true,
+        secret: row.totp_secret,
+        otpauth: otpauthUrl(String(row.totp_secret), me.email || me.sub),
+        account: me.email || me.sub,
+        reused: true,
+      });
+    }
+  }
   const secret = newTotpSecret();
   await setTotpSecret(c.env.DB, me.sub, secret);
   return c.json({

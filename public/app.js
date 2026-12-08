@@ -1327,6 +1327,8 @@ function patchUserLocal(row) {
 
 function apply(payload) {
   const snap = payload && payload.snapshot ? payload.snapshot : payload;
+  // A server answer, so what it says about permissions and enrollment is true.
+  if (snap && (snap.me || snap.snapshot)) S.fresh = true;
   if (snap && snap.me) { S.d = snap; saveCache(); }
   // Settings writes answer with `{ok, warnings, settings}` (no snapshot.me), so
   // they have to land on the same place the read lands: S.d.settings. Without
@@ -1846,6 +1848,12 @@ const TWO_STEP = { ticket: null, name: '' };
  * one card that says what to do, and one way past it for today.
  */
 function needsTwoStep() {
+  // Only from a snapshot this page load actually fetched. The cached snapshot is
+  // painted first so a reload looks instant, and it can be older than the
+  // enrollment that just happened - which is how a gate could appear for an
+  // account that already had its key, showing the server's "already on" sentence
+  // where the key goes.
+  if (!S.fresh) return false;
   return !!(S.d && S.d.security && S.d.security.needs_two_step) && !S.twoStepSkip;
 }
 
@@ -1864,6 +1872,9 @@ function showTwoStepGate() {
   if (key && (!key.dataset.secret || key.dataset.secret === '')) {
     key.textContent = 'Making a key…';
     api('/api/account/2fa/start', 'POST', {}).then((res) => {
+      // Already done on this account: fetch the truth and let the gate close
+      // itself, rather than printing an error where the key belongs.
+      if (res && res.already_on) { loadApp(); return; }
       const secret = String(res.secret || '');
       key.dataset.secret = secret;
       // One box per group of four, so a narrow card can break between groups but
@@ -1876,7 +1887,12 @@ function showTwoStepGate() {
         return span;
       }));
       if (copy) copy.hidden = false;
-    }).catch((e) => { key.textContent = e.message || 'Could not make a key'; });
+    }).catch((e) => {
+      // A sentence in place of the key is the wrong place for a diagnosis: say it
+      // in the toast and leave the block with something to act on.
+      key.textContent = 'Could not make a key';
+      toast(e.message || 'Could not reach the server', 'err', 'Setup key');
+    });
   }
   if (copy && !copy.dataset.wired) {
     copy.dataset.wired = '1';
@@ -1976,6 +1992,7 @@ async function loadApp(opts = {}) {
       return;
     }
     S.d = fresh;
+    S.fresh = true;
     saveCache();
     if (S.d.revision) syncMark(S.d.revision, S.d.seq);
     render();
@@ -2291,6 +2308,69 @@ function wireAuthForms() {
   }
   const twoBack = $('#gate2faBack');
   if (twoBack) twoBack.addEventListener('click', () => { TWO_STEP.ticket = null; showGate('login'); });
+
+  /**
+   * "Email me a code instead."
+   *
+   * The same field takes it: six digits, whichever way they arrived. The button
+   * becomes a countdown so nobody hammers a second mail out of impatience, and
+   * the line above the buttons says where the code went - masked, because a
+   * sign-in screen is not the place to print somebody's address.
+   */
+  const emailBtn = $('#gate2faEmail');
+  if (emailBtn) {
+    let left = 0;
+    let ticker = null;
+    const idle = () => {
+      if (ticker) { clearInterval(ticker); ticker = null; }
+      emailBtn.disabled = left > 0;
+      emailBtn.textContent = left > 0 ? `Send a new code (${left}s)` : 'Email me a code instead';
+    };
+    emailBtn.addEventListener('click', async () => {
+      if (!TWO_STEP.ticket) { showGate('login'); return; }
+      if (left > 0) return;
+      emailBtn.disabled = true;
+      emailBtn.textContent = 'Sending…';
+      try {
+        const res = await api('/api/auth/login/otp', 'POST', { ticket: TWO_STEP.ticket });
+        const line = $('#gate2faSent');
+        if (line) {
+          line.textContent = `Code sent to ${res.to || 'your email'} - it works for 10 minutes.`;
+          line.hidden = false;
+        }
+        const sub = $('#gate2faSub');
+        if (sub) sub.textContent = 'Enter the 6-digit code from the email.';
+        const field = document.querySelector('#gate2fa input[name=code]');
+        if (field) { field.focus(); }
+        toast('Code sent', 'ok');
+        left = 30;
+        idle();
+        ticker = setInterval(() => { left -= 1; idle(); }, 1000);
+      } catch (e) {
+        toast(e.message || 'Could not send a code', 'err', 'Email code');
+        emailBtn.disabled = false;
+        emailBtn.textContent = 'Email me a code instead';
+      }
+    });
+    // Leaving the screen cancels the countdown; coming back starts it clean.
+    window.addEventListener('hashchange', () => { left = 0; idle(); });
+  }
+
+  // A recovery code has letters in it, so the field stops asking for digits.
+  const recover = $('#gate2faRecover');
+  if (recover) {
+    recover.addEventListener('click', () => {
+      const sub = $('#gate2faSub');
+      if (sub) sub.textContent = 'Enter one of the recovery codes you saved. Each one works once.';
+      const field = document.querySelector('#gate2fa input[name=code]');
+      if (field) {
+        field.inputMode = 'text';
+        field.value = '';
+        field.placeholder = 'XXXX-XXXX';
+        field.focus();
+      }
+    });
+  }
 
   // The admin's own gate: prove the app, read the recovery codes, go in.
   const adminGate = $('#gate2faSetup');
@@ -20022,10 +20102,23 @@ async function boot() {
     // taken away still worked. Pressing reload is a request for the truth, and a
     // delta is the cheap way to answer it.
     S.d = cached.snap;
+    // Painted from cache, so nothing here may be trusted about permissions or
+    // enrollment: `S.fresh` stays false until a server answer replaces it.
+    S.fresh = false;
     SYNC.token = cached.rev ? String(cached.rev) : null;
     SYNC.seq = cached.seq;
     render();
     startSync();
+    // An admin account that the cached snapshot says still owes a second step is
+    // the one case where the cache is not allowed to be the answer: 2FA might
+    // have been switched on a minute ago in another tab, and a delta cannot tell
+    // us. One full snapshot settles it, and then the gate either shows or does
+    // not.
+    if (S.d && S.d.security && S.d.security.needs_two_step) {
+      await loadApp();
+      if (!syncBusy()) syncPull();
+      return;
+    }
     // Catch up in the background, whatever the age of the cache: the delta is
     // the cheap way to answer "is this still true?", and when it cannot be
     // answered that way the server sends the whole snapshot and this tab paints

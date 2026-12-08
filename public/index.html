@@ -151,15 +151,23 @@
            printed once when it was switched on. -->
       <form id="gate2fa" class="gate-form" hidden>
         <div class="gate-head">
-          <h1>Two-step sign-in</h1>
-          <p class="gate-sub" id="gate2faSub">Enter the six digits from your authenticator app.</p>
+          <h1>Enter your code</h1>
+          <p class="gate-sub" id="gate2faSub">6-digit code from your authenticator app.</p>
         </div>
         <label class="field"><span>Code</span>
           <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12"
-            required autofocus placeholder="123456" data-two-step-code />
+            required autofocus placeholder="123 456" class="gate-code" data-two-step-code />
         </label>
-        <button class="btn primary large" type="submit">Verify</button>
-        <p class="fine">Lost the phone? Use a recovery code. <button class="gate-later inline" type="button" id="gate2faBack">Back to sign in</button></p>
+        <p class="gate-otp-line" id="gate2faSent" hidden></p>
+        <button class="btn primary large" type="submit">Verify and sign in</button>
+        <!-- Two ways to get the same six digits: the app in your hand, or your
+             own mailbox. One field serves both - the server tells them apart. -->
+        <button class="btn gate-alt" type="button" id="gate2faEmail">Email me a code instead</button>
+        <p class="fine">
+          <button class="gate-later inline" type="button" id="gate2faRecover">Use a recovery code</button>
+          <span class="gate-dot">·</span>
+          <button class="gate-later inline" type="button" id="gate2faBack">Back to sign in</button>
+        </p>
       </form>
 
       <!-- ── the admin's own gate ───────────────────────────────────
@@ -169,10 +177,9 @@
            today (this session only; it is asked again at every sign-in). -->
       <form id="gate2faSetup" class="gate-form" hidden>
         <div class="gate-head">
-          <h1>One more step for this account</h1>
-          <p class="gate-sub">This account runs the workspace, so it needs two-step sign-in
-            before it can do anything else. Add the key below to Google Authenticator,
-            Authy or Microsoft Authenticator.</p>
+          <h1>Turn on two-step sign-in</h1>
+          <p class="gate-sub">This account runs the workspace. Add the key to your
+            authenticator app - you will enter one code on each sign-in.</p>
         </div>
         <!-- The key is sixteen base32 characters, and a browser breaks a long
              string wherever it likes - which is how the last four ended up alone
@@ -184,15 +191,15 @@
             <button class="gate-key-copy" type="button" id="gate2faCopy" hidden>Copy</button>
           </div>
           <code class="gate-key-val" id="gate2faKey" aria-live="polite">Making a key…</code>
-          <p class="gate-key-hint">In the app: <b>Add account</b> → <b>Enter a setup key</b>, then type what it shows.</p>
+          <p class="gate-key-hint">In the app: <b>Add account</b> → <b>Enter a setup key</b>. Then type the code it shows.</p>
         </div>
-        <label class="field"><span>Six digits from the app</span>
+        <label class="field"><span>6-digit code</span>
           <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required
-                 placeholder="123456" class="gate-code" />
+                 placeholder="123 456" class="gate-code" />
         </label>
         <button class="btn primary large" type="submit">Turn it on</button>
         <button class="gate-later" type="button" id="gate2faLater">
-          Not now - let me in for this session
+          Not now - ask me again next time
         </button>
       </form>
 

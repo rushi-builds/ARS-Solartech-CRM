@@ -11,6 +11,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
+import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -59,6 +60,34 @@ const cfg = JSON.parse(readFileSync(join(ROOT, 'wrangler.dev.jsonc'), 'utf8')
 cfg.name = 'ars-2fa-smoke';
 cfg.main = join(ROOT, 'src', 'worker.ts');
 cfg.assets = { ...(cfg.assets || {}), directory: join(ROOT, 'public') };
+
+// The mailbox, in this process: "email me a code instead" is only worth having
+// if the mail it sends is the mail that signs you in, so the test reads the code
+// out of the delivered body rather than out of the database.
+const MAIL_PORT = 9110;
+const delivered = [];
+const mail = createServer((req, res) => {
+  let body = '';
+  req.on('data', (c) => { body += c; });
+  req.on('end', () => {
+    try {
+      const j = JSON.parse(body);
+      delivered.push({
+        to: String((j.to || [])[0] || ''), subject: j.subject || '',
+        html: j.html || '', text: j.text || '',
+      });
+    } catch { /* ignore */ }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{"id":"mock"}');
+  });
+});
+await new Promise((r) => mail.listen(MAIL_PORT, '0.0.0.0', r));
+process.on('exit', () => { try { mail.close(); } catch { /* gone */ } });
+cfg.vars = {
+  ...(cfg.vars || {}),
+  RESEND_URL: `http://127.0.0.1:${MAIL_PORT}/emails`,
+  RESEND_API_KEY: 're_test',
+};
 writeFileSync(join(state, 'w.jsonc'), JSON.stringify(cfg));
 
 const worker = spawn(NODE, [WRANGLER, 'dev', '--config', join(state, 'w.jsonc'),
@@ -136,13 +165,21 @@ try {
     'but two-step is not on until a code proves the app has it');
 
   const secret = start.json.secret;
+  // Opening the card twice must not move the key: the app holds what it was
+  // given, and a second secret quietly invalidates every code it shows.
+  const again = await api('/api/account/2fa/start', { method: 'POST', body: '{}' }, owner);
+  ok(again.json?.secret === secret, 'asking again returns the same key, not a new one');
+  const rotated = await api('/api/account/2fa/start', { method: 'POST', body: JSON.stringify({ newKey: true }) }, owner);
+  ok(rotated.json?.secret && rotated.json.secret !== secret, 'and a new key only when it is asked for');
+
   const early = await login('rita@ars.test', 'AdminPass123!');
   ok(early.status === 200 && !!early.json?.me, 'a half-set-up secret does not lock anybody out');
 
   const wrong = await api('/api/account/2fa/confirm', { method: 'POST', body: JSON.stringify({ code: '000000' }) }, owner);
   ok(wrong.status === 400 && wrong.json?.error === 'bad_code', 'a wrong code is refused', wrong.json?.message || '');
 
-  const confirm = await api('/api/account/2fa/confirm', { method: 'POST', body: JSON.stringify({ code: totp(secret) }) }, owner);
+  const live = rotated.json.secret;
+  const confirm = await api('/api/account/2fa/confirm', { method: 'POST', body: JSON.stringify({ code: totp(live) }) }, owner);
   ok(confirm.status === 200, 'the right code switches it on', `HTTP ${confirm.status} ${confirm.json?.message || ''}`);
   const codes = confirm.json?.recovery || [];
   ok(Array.isArray(codes) && codes.length === 8, 'and hands out eight recovery codes', `${codes.length}`);
@@ -165,14 +202,14 @@ try {
   ok(badCode.status === 401 && badCode.json?.error === 'bad_code', 'a wrong code is refused', String(badCode.status));
 
   const replay = await api('/api/auth/login/2fa', {
-    method: 'POST', body: JSON.stringify({ ticket: half.json.ticket, code: totp(secret) }),
+    method: 'POST', body: JSON.stringify({ ticket: half.json.ticket, code: totp(live) }),
   });
   ok(replay.status === 401 && replay.json?.error === 'ticket_expired',
     'and the ticket is burnt by that attempt - a code cannot be replayed', String(replay.status));
 
   const half2 = await login('rita@ars.test', 'AdminPass123!');
   const good = await api('/api/auth/login/2fa', {
-    method: 'POST', body: JSON.stringify({ ticket: half2.json.ticket, code: totp(secret) }),
+    method: 'POST', body: JSON.stringify({ ticket: half2.json.ticket, code: totp(live) }),
   });
   ok(good.status === 200 && !!good.json?.me && !!good.json?.snapshot, 'the right code finishes the sign-in',
     `HTTP ${good.status}`);
@@ -201,19 +238,71 @@ try {
   });
   ok(reused.status === 401, 'the same recovery code cannot be used twice', String(reused.status));
 
-  /* ── 5. switching it off costs a code too ─────────────────────────────── */
+  /* ── 5. when the app is in the other room: a code by email ─────────────── */
+  console.log('\nemail me a code instead');
+  const wStart = await api('/api/account/2fa/start', { method: 'POST', body: '{}' }, watcher);
+  const wSecret = wStart.json?.secret;
+  const wOn = await api('/api/account/2fa/confirm', { method: 'POST', body: JSON.stringify({ code: totp(wSecret) }) }, watcher);
+  ok(wOn.status === 200, 'a second admin turns two-step on', String(wOn.status));
+
+  const halfW = await login('watch@ars.test', 'AdminPass123!');
+  ok(halfW.json?.two_step === true && !!halfW.json?.ticket, 'their sign-in stops at the code');
+  const before = delivered.length;
+  const sent = await api('/api/auth/login/otp', {
+    method: 'POST', body: JSON.stringify({ ticket: halfW.json.ticket }),
+  });
+  ok(sent.status === 200 && /@/.test(String(sent.json?.to || '')), 'the workspace mails a code instead',
+    `${sent.status} ${sent.json?.to || sent.json?.message || ''}`);
+  ok(sent.json?.to !== 'watch@ars.test' && /•/.test(String(sent.json?.to || '')),
+    'and echoes it back masked, not in full', String(sent.json?.to || ''));
+  ok(delivered.length === before + 1, 'exactly one mail went out', `${delivered.length - before}`);
+  const msg = delivered[delivered.length - 1] || {};
+  ok(msg.to === 'watch@ars.test', "to the account's own address", String(msg.to));
+  const mailed = (/\b(\d{6})\b/.exec(String(msg.text || '')) || [])[1] || '';
+  ok(/^\d{6}$/.test(mailed), 'six digits in the body', mailed);
+  ok(/sign-in code/i.test(String(msg.subject || '')), 'with a subject that says what it is', String(msg.subject || ''));
+
+  const mistyped = await api('/api/auth/login/2fa', {
+    method: 'POST', body: JSON.stringify({ ticket: halfW.json.ticket, code: mailed === '000000' ? '111111' : '000000' }),
+  });
+  ok(mistyped.status === 401 && mistyped.json?.error === 'bad_code',
+    'a wrong emailed code is refused', String(mistyped.status));
+  const byMail = await api('/api/auth/login/2fa', {
+    method: 'POST', body: JSON.stringify({ ticket: halfW.json.ticket, code: mailed }),
+  });
+  ok(byMail.status === 200 && !!byMail.json?.me,
+    'and the mailed code still signs them in - one typo does not burn the ticket', String(byMail.status));
+  const trailMail = JSON.stringify((await api('/api/activity?limit=8', {}, watcher)).json || {});
+  ok(/code sent by email/.test(trailMail), 'the audit row says how they came in', trailMail.slice(0, 100));
+  const replayMail = await api('/api/auth/login/2fa', {
+    method: 'POST', body: JSON.stringify({ ticket: halfW.json.ticket, code: mailed }),
+  });
+  ok(replayMail.status === 401, 'and neither code nor ticket works a second time', String(replayMail.status));
+
+  // Asking again for the same ticket replaces the code rather than adding one.
+  const halfW2 = await login('watch@ars.test', 'AdminPass123!');
+  const first = await api('/api/auth/login/otp', { method: 'POST', body: JSON.stringify({ ticket: halfW2.json.ticket }) });
+  const second = await api('/api/auth/login/otp', { method: 'POST', body: JSON.stringify({ ticket: halfW2.json.ticket }) });
+  ok(first.status === 200 && second.status === 200, 'a second code can be asked for', `${first.status}/${second.status}`);
+  const newest = (/\b(\d{6})\b/.exec(String((delivered[delivered.length - 1] || {}).text || '')) || [])[1] || '';
+  const withNewest = await api('/api/auth/login/2fa', {
+    method: 'POST', body: JSON.stringify({ ticket: halfW2.json.ticket, code: newest }),
+  });
+  ok(withNewest.status === 200, 'and the newest one is the one that works', String(withNewest.status));
+
+  /* ── 6. switching it off costs a code too ─────────────────────────────── */
   console.log('\nand switching it off');
   const admin = cookieOf({ headers: (await api('/api/auth/login/2fa', {
-    method: 'POST', body: JSON.stringify({ ticket: (await login('rita@ars.test', 'AdminPass123!')).json.ticket, code: totp(secret) }),
+    method: 'POST', body: JSON.stringify({ ticket: (await login('rita@ars.test', 'AdminPass123!')).json.ticket, code: totp(live) }),
   })).headers });
   const offWrong = await api('/api/account/2fa/off', { method: 'POST', body: JSON.stringify({ code: '000000' }) }, admin);
   ok(offWrong.status === 400, 'a wrong code does not switch it off', String(offWrong.status));
-  const off = await api('/api/account/2fa/off', { method: 'POST', body: JSON.stringify({ code: totp(secret) }) }, admin);
+  const off = await api('/api/account/2fa/off', { method: 'POST', body: JSON.stringify({ code: totp(live) }) }, admin);
   ok(off.status === 200 && off.json?.ok === true, 'the current code does', String(off.status));
   const back = await login('rita@ars.test', 'AdminPass123!');
   ok(back.status === 200 && !!back.json?.me, 'and the password is enough again');
 
-  /* ── 6. not for everybody, only the people who can lose the workspace ──── */
+  /* ── 7. not for everybody, only the people who can lose the workspace ──── */
   console.log('\nand who gets asked');
   await api('/api/users', { method: 'POST', body: JSON.stringify({
     name: 'Ravi Sales', email: 'ravi2fa@ars.test', role: 'editor', dept: 'Sales',
@@ -226,7 +315,7 @@ try {
   ok(raviBoot.status === 200 && raviBoot.json?.security?.needs_two_step === false,
     'an editor is never asked - the account is not a key to the workspace');
 
-  /* ── 7. the screen has the pieces ─────────────────────────────────────── */
+  /* ── 8. the screen has the pieces ─────────────────────────────────────── */
   console.log('\nthe screen');
   const html = readFileSync(join(ROOT, 'public', 'index.html'), 'utf8');
   const appjs = readFileSync(join(ROOT, 'public', 'app.js'), 'utf8');
@@ -269,6 +358,25 @@ try {
   ok(/className = 'gate-codes-item'/.test(appjs) && /codes\.join\('\\n'\)/.test(appjs),
     'built one element per code, with Copy all');
   ok(/data-2fa-recovery/.test(appjs), 'and the block still carries the hook the account page uses');
+
+  /* The sign-in screen: one field, two ways to fill it, plain words. */
+  ok(/id="gate2faEmail"/.test(html) && /Email me a code instead/.test(html),
+    'the code screen offers a code by email as well as the app');
+  ok(/\/api\/auth\/login\/otp/.test(appjs), 'and asks the server for one');
+  ok(/Send a new code \(\$\{left\}s\)/.test(appjs), 'with a countdown, so nobody hammers the button');
+  ok(/id="gate2faRecover"/.test(html) && /inputMode = 'text'/.test(appjs),
+    'a recovery code switches the field from digits to letters');
+  ok(/Enter your code/.test(html) && /6-digit code from your authenticator app/.test(html),
+    'the heading says what to do, in one line');
+  ok(!/One more step for this account/.test(html), 'and the old heading is gone');
+  ok(/if \(!S\.fresh\) return false;/.test(appjs), 'the setup card is never drawn from a cached snapshot');
+  ok(/S\.fresh = false;/.test(appjs) && /S\.fresh = true;/.test(appjs),
+    'the cache paints with it false, and a server answer sets it true');
+  ok(/if \(res && res\.already_on\) \{ loadApp\(\); return; \}/.test(appjs),
+    'and "already on" refreshes the tab instead of printing an error where the key goes');
+  ok(/\.gate-form \.btn\.gate-alt/.test(css), 'the email option is a real button, styled as the second choice');
+  ok(/=\{\{|if \(S\.d && S\.d\.security && S\.d\.security\.needs_two_step\) \{/.test(appjs),
+    'and a cached "owes a second step" gets one full snapshot before the gate decides');
 } catch (e) {
   console.error('smoke threw:', e && (e.stack || e.message));
   console.error(log.slice(-1500));
