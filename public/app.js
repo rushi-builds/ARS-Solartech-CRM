@@ -7216,7 +7216,9 @@ function viewAnalytics() {
 function lateMailCard(s, nfy, canEdit) {
   const dis = canEdit ? '' : 'disabled';
   const rows = (S.d.meta.stages || []).map((st) => {
-    const row = (s.stageSla || {})[st.key] || { days: 1, mailEvery: 4 };
+    // The same default the Worker holds (plan.ts: 1 day, every 5 hours), so the
+    // number on screen never changes between the first paint and the answer.
+    const row = (s.stageSla || {})[st.key] || { days: 1, mailEvery: 5 };
     return `<div class="sla-row">
       <span class="sla-name">${esc(st.label)}<small>${esc(st.dept)}</small></span>
       <label class="sla-field" title="Days past its date before the step counts as late"><input type="number" min="0" max="60" step="1"
@@ -18215,7 +18217,7 @@ const ACTIONS = {
         bad = bad || `${key}: ${which === 'days' ? '0 to 60 days' : '1 to 168 hours'}`;
         return;
       }
-      stageSla[key] = { ...(stageSla[key] || { days: 1, mailEvery: 4 }), [which === 'days' ? 'days' : 'mailEvery']: n };
+      stageSla[key] = { ...(stageSla[key] || { days: 1, mailEvery: 5 }), [which === 'days' ? 'days' : 'mailEvery']: n };
     });
     if (bad) { toast(`Check the late-mail numbers - ${bad}`, 'err'); return; }
     const preview = optimistic(() => { S.d.settings = { ...S.d.settings, notify, stageSla }; });
