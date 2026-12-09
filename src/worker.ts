@@ -189,6 +189,11 @@ import {
   setQuoteStatus,
   markQuoteConverted,
   deleteQuote,
+  listOutsideJobs,
+  getOutsideJob,
+  saveOutsideJob,
+  setOutsideStatus,
+  deleteOutsideJob,
   saveDispatchLines,
   dispatchLinesOf,
   setPod,
@@ -277,6 +282,10 @@ import { forceHttpsUrl, httpsTarget, isHttpsRequest } from './https';
 import { inr } from './money';
 import { payPlan, payTerm, payWhole, payPctLabel } from './pay';
 import { quoteState, quoteNext, quoteDaysLeft, poCheck, quoteToOrderFields, quoteTotals, quoteExpiry } from './quote';
+import {
+  OUTSIDE_BASES, outsideCost, outsideState, outsideNext, outsideShrink, outsideUnit,
+  outsideQtyLabel, outsideMissingPieces, outsideLedger, outsideOverSent,
+} from './outside';
 
 export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -3518,6 +3527,183 @@ app.delete('/api/quotes/:id', async (c) => {
   }
   await deleteQuote(c.env.DB, id);
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote', `Quotation ${found.quote.no} deleted`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+// ---------------------------------------------------------------- the work that leaves the gate
+
+/**
+ * An order's outside process, with the arithmetic already done.
+ *
+ * The screen could do this itself, and does, for the live repaint. This exists
+ * so that the number a person reads and the number a test asserts come from the
+ * same function - the same reason `/api/quotes` returns its totals.
+ */
+/**
+ * One job, as the screen and the test both see it.
+ *
+ * The cost is computed from the stored row rather than stored beside it: a bill
+ * amount kept in a column goes stale the moment somebody corrects a weight, and
+ * the vendor's bill is the one number in this feature that a human types in.
+ */
+function outsideView(row: any) {
+  const job = {
+    basis: row.basis,
+    rate: Number(row.rate) || 0,
+    gstPct: row.gst_pct,
+    sentKg: row.sent_kg,
+    backKg: row.back_kg,
+    sentNos: row.sent_nos,
+    backNos: row.back_nos,
+    kwp: row.kwp,
+  };
+  const state = outsideState({ ...job, status: row.status, billNo: row.bill_no });
+  return {
+    ...row,
+    state,
+    next: outsideNext(state),
+    cost: outsideCost(job as any),
+    shrink: outsideShrink(job as any),
+    missing: outsideMissingPieces(job as any),
+    qtyLabel: outsideQtyLabel(job as any),
+    unit: outsideUnit(row.basis),
+    // What the vendor's bill says, against what our own arithmetic says it
+    // should be. A gap here is the commonest thing to query on a job work bill.
+    billDelta: row.bill_amount === null || row.bill_amount === undefined
+      ? null
+      : Math.round((Number(row.bill_amount) - outsideCost(job as any).total) * 100) / 100,
+  };
+}
+
+app.get('/api/outside', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const orderId = c.req.query('order') || '';
+  const rows = await listOutsideJobs(c.env.DB, orderId || undefined);
+  return c.json({
+    ok: true,
+    jobs: rows.map(outsideView),
+    ledger: outsideLedger(rows.map((r) => ({
+      basis: r.basis as any, rate: Number(r.rate) || 0, gstPct: r.gst_pct,
+      sentKg: r.sent_kg, backKg: r.back_kg, sentNos: r.sent_nos, backNos: r.back_nos,
+      kwp: r.kwp, no: r.no, status: r.status, billNo: r.bill_no,
+    }))),
+    bases: OUTSIDE_BASES,
+  });
+});
+
+app.get('/api/outside/:id', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const row = await getOutsideJob(c.env.DB, c.req.param('id'));
+  if (!row) return c.json({ error: 'not_found', message: 'No such job work' }, 404);
+  return c.json({ ok: true, job: outsideView(row) });
+});
+
+app.post('/api/outside', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const orderId = String((body && body.order_id) || '').trim();
+  if (!orderId) return c.json({ error: 'bad_request', message: 'A job work needs an order' }, 400);
+
+  // A closed job is history: the pieces came back, the bill was paid. Editing it
+  // afterwards would move money that has already left.
+  if (body && body.id) {
+    const before = await getOutsideJob(c.env.DB, String(body.id));
+    if (before && before.status === 'closed') {
+      return c.json({
+        error: 'closed',
+        message: `${before.no} is closed and paid. Write a new job instead.`,
+      }, 409);
+    }
+  }
+
+  // More steel cannot leave for galvanising than the order's own sheet weighs.
+  // Caught at entry, because the same job entered twice reads as a doubled order
+  // rather than as a mistake, and by then somebody has billed for it.
+  //
+  // The weight comes from the order's BOM, not from a column on the order: an
+  // order is priced in MT but its steel is itemised on the sheet, and the sheet
+  // is the only place the kg actually exists.
+  const bomAll = await listOrderBom(c.env.DB);
+  const orderLines = (bomAll[orderId] || []) as BomLine[];
+  const orderKg = orderLines.length
+    ? bomTotals(orderLines, { tables: Number((body && body.tables) || 1) || 1 }).weightKg
+    : 0;
+  const sentKg = Number((body && body.sent_kg) || 0);
+  const othersRows = await listOutsideJobs(c.env.DB, orderId);
+  const alreadyOut = othersRows
+    .filter((r) => String(r.id) !== String((body && body.id) || ''))
+    .reduce((s2, r) => s2 + (Number(r.sent_kg) || 0), 0);
+  if (orderKg > 0 && outsideOverSent(alreadyOut + sentKg, orderKg)) {
+    return c.json({
+      error: 'over_sent',
+      message: `That would send ${Math.round(alreadyOut + sentKg)} kg out against a sheet weighing ${Math.round(orderKg)} kg. Check the weighment before saving.`,
+    }, 409);
+  }
+
+  let saved;
+  try {
+    saved = await saveOutsideJob(c.env.DB, body || {}, me.sub);
+  } catch (e) {
+    // The unique index is the last line of defence against the same challan
+    // being entered twice. A constraint error reaching the browser as a 500 is
+    // the app telling somebody "something went wrong" about a mistake they can
+    // actually fix, so it is named here instead.
+    const text = String((e as any)?.message || '');
+    if (/UNIQUE/i.test(text)) {
+      return c.json({
+        error: 'duplicate',
+        message: `That challan is already recorded against ${String((body && body.vendor) || 'this vendor')}. Open the existing job instead of adding a second one.`,
+      }, 409);
+    }
+    throw e;
+  }
+  if (!saved) return c.json({ error: 'bad_request', message: 'A job work needs an order, a vendor and a process' }, 400);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', orderId, 'outside',
+    `Job work ${saved.no}: ${String((body && body.process) || '')} at ${String((body && body.vendor) || '')}`);
+  return c.json({ ok: true, id: saved.id, no: saved.no, ...await receipt(c) });
+});
+
+app.post('/api/outside/:id/status', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const status = String((body && body.status) || '');
+  if (!['draft', 'out', 'back', 'billed', 'closed'].includes(status)) {
+    return c.json({ error: 'bad_status' }, 400);
+  }
+  const before = await getOutsideJob(c.env.DB, id);
+  if (!before) return c.json({ error: 'not_found', message: 'No such job work' }, 404);
+  // A closed job does not reopen. The bill is paid; a reopened row is a row an
+  // accountant has to reconcile twice.
+  if (before.status === 'closed' && status !== 'closed') {
+    return c.json({ error: 'closed', message: `${before.no} is closed and paid, and does not reopen.` }, 409);
+  }
+  await setOutsideStatus(c.env.DB, id, status, me.sub);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', before.order_id, 'outside',
+    `Job work ${before.no}: ${status}`);
+  return c.json({ ok: true, status, ...await receipt(c) });
+});
+
+app.delete('/api/outside/:id', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const row = await getOutsideJob(c.env.DB, c.req.param('id'));
+  if (!row) return c.json({ error: 'not_found', message: 'No such job work' }, 404);
+  // A closed job is a paid bill. Deleting it removes a payment from the books
+  // without removing the money that left the bank.
+  if (row.status === 'closed') {
+    return c.json({ error: 'closed', message: `${row.no} is closed and paid and cannot be deleted` }, 409);
+  }
+  await deleteOutsideJob(c.env.DB, row.id);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', row.order_id, 'outside',
+    `Job work ${row.no} deleted`);
   return c.json({ ok: true, ...await receipt(c) });
 });
 

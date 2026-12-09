@@ -475,3 +475,45 @@ CREATE TABLE IF NOT EXISTS quote_lines (
   remark TEXT,
   PRIMARY KEY (quote_id, line_no)
 );
+
+-- A job that leaves the gate: galvanising, powder coating, machining.
+--
+-- The three numbers that matter are sent weight, returned weight and the
+-- vendor's bill, and they only make sense together - which is why they live on
+-- one row rather than in a ledger nobody joins up. The loss is deliberately not
+-- stored: it is sent minus returned, computed in outside.ts, because a stored
+-- difference goes stale the first time somebody corrects a weight.
+CREATE TABLE IF NOT EXISTS outside_jobs (
+  id TEXT PRIMARY KEY,
+  no TEXT NOT NULL UNIQUE,
+  order_id TEXT NOT NULL,
+  vendor TEXT NOT NULL,
+  process TEXT NOT NULL,
+  basis TEXT NOT NULL DEFAULT 'kg',
+  rate REAL NOT NULL DEFAULT 0,
+  gst_pct REAL,
+  sent_kg REAL,
+  back_kg REAL,
+  sent_nos REAL,
+  back_nos REAL,
+  kwp REAL,
+  challan_no TEXT,
+  sent_on TEXT,
+  back_on TEXT,
+  bill_no TEXT,
+  bill_date TEXT,
+  bill_amount REAL,
+  status TEXT NOT NULL DEFAULT 'draft',
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  created_by TEXT,
+  updated_at TEXT,
+  updated_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_outside_order ON outside_jobs(order_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_outside_status ON outside_jobs(status, created_at);
+-- One challan is one job. Two rows for the same challan is how a bill gets paid
+-- twice. Partial, and only where a challan number exists: two jobs for the same
+-- vendor with no challan yet is the ordinary case, not a duplicate.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_outside_once ON outside_jobs(order_id, vendor, process, challan_no)
+  WHERE challan_no IS NOT NULL AND challan_no <> '';

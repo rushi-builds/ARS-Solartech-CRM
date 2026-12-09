@@ -859,6 +859,7 @@ const ICONS = {
   box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/>',
   truck: '<rect x="1.5" y="6.5" width="12" height="9" rx="1.5"/><path d="M13.5 10h4l3 3v2.5h-7z"/><circle cx="6" cy="18" r="1.8"/><circle cx="17.5" cy="18" r="1.8"/>',
   plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+  flame: '<path d="M12 3c3 4 5 6 5 9a5 5 0 0 1-10 0c0-1.4.6-2.6 1.6-3.8"/><path d="M12 21a2.5 2.5 0 0 0 2.5-2.5c0-1.5-2.5-4-2.5-4s-2.5 2.5-2.5 4A2.5 2.5 0 0 0 12 21z"/>',
   rupee: '<path d="M7 4h9"/><path d="M7 9h9"/><path d="M13.5 4c3 0 4.5 1.9 4.5 4.2 0 3.1-2.4 4.8-6 4.8H7l6.5 7"/>',
   chart: '<path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/>',
   users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M17 5.2a3.2 3.2 0 0 1 0 6.1"/><path d="M18 14.6c2 .7 3 2.4 3 4.4"/>',
@@ -5020,6 +5021,18 @@ function openDrawer(id, silent) {
 
     <div class="card tight" style="margin-bottom:14px">
       <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('flame')}</span>
+          <div><p class="h-eyebrow">Outside</p><h3>Job work</h3></div></div>
+        <div class="inline">
+          ${oJobsOf(o.id).length ? `<span class="count-pill">${oJobsOf(o.id).length}</span>` : ''}
+          <button class="btn ghost small" data-act="jw-new" data-order="${esc(o.id)}">+ Send out</button>
+        </div>
+      </div>
+      <div data-jw-body="${esc(o.id)}">${outsideHtml(o.id)}</div>
+    </div>
+
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('rupee')}</span>
           <div><p class="h-eyebrow">Money</p><h3>Payment</h3></div></div>
         <div class="inline">${payTermsButton(o)}</div>
@@ -7430,6 +7443,324 @@ async function loadBom(orderId, force) {
     S.bom = { orderId, lines: [], totals: null, loading: false, error: e.message };
     render();
   }
+}
+
+/* ── the work that leaves the gate ──────────────────────────────
+ *
+ * Galvanising and powder coating happen in somebody else's shed. The shop's
+ * question is never "what is the status" - it is "how much of my steel is out,
+ * and how much came back". So the block leads with three weights and the money
+ * follows them, rather than a status field with the numbers buried behind it.
+ *
+ * Mirrors `src/outside.ts`, for the same reason `payState` mirrors `payPlan`:
+ * the figure must move as the person types a weighment, and a round trip to
+ * multiply two numbers is not a feature.
+ */
+
+const OUTSIDE_BASES = [
+  { key: 'kg', label: 'By kg', unit: 'kg', note: 'The galvaniser weighs the steel going through the bath.' },
+  { key: 'kwp', label: 'By kWp', unit: 'kWp', note: 'Charged against the array, not the steel.' },
+  { key: 'nos', label: 'By piece', unit: 'Nos', note: 'Per part. Reads naturally for machining.' },
+];
+
+const OUTSIDE_STATES = {
+  draft: { label: 'Being written', tone: 'mute' },
+  out: { label: 'Out with the vendor', tone: 'warn' },
+  back: { label: 'Back', tone: 'ok' },
+  billed: { label: 'Billed', tone: 'info' },
+  closed: { label: 'Closed', tone: 'mute' },
+};
+
+const oNum = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+const oRound = (n, p = 2) => Math.round((Number(n) || 0) * (10 ** p)) / (10 ** p);
+const oUnitOf = (basis) => (OUTSIDE_BASES.find((b) => b.key === basis) || OUTSIDE_BASES[0]).unit;
+
+/** What this job is charging for, mirroring `outsideQty`. */
+function oQty(job) {
+  if (job.basis === 'nos') {
+    if (oNum(job.back_nos) > 0) return oRound(oNum(job.back_nos), 3);
+    if (oNum(job.sent_nos) > 0) return oRound(oNum(job.sent_nos), 3);
+    return null;
+  }
+  if (job.basis === 'kwp') return oNum(job.kwp) > 0 ? oRound(oNum(job.kwp), 3) : null;
+  if (oNum(job.back_kg) > 0) return oRound(oNum(job.back_kg), 3);
+  if (oNum(job.sent_kg) > 0) return oRound(oNum(job.sent_kg), 3);
+  return null;
+}
+
+function oQtyLabel(job) {
+  if (job.basis === 'nos') {
+    if (oNum(job.back_nos) > 0) return 'pieces back';
+    if (oNum(job.sent_nos) > 0) return 'pieces sent';
+    return 'pieces not counted';
+  }
+  if (job.basis === 'kwp') return oNum(job.kwp) > 0 ? 'capacity' : 'capacity not set';
+  if (oNum(job.back_kg) > 0) return 'weight back';
+  if (oNum(job.sent_kg) > 0) return 'weight sent';
+  return 'not weighed';
+}
+
+/** The vendor's bill, mirroring `outsideCost`. No overhead: this is money out. */
+function oCost(job) {
+  const rate = oNum(job.rate);
+  const gstPct = job.gst_pct === null || job.gst_pct === undefined || job.gst_pct === ''
+    ? 18 : Math.min(100, Math.max(0, Number(job.gst_pct) || 0));
+  const qty = oQty(job);
+  const priced = qty !== null && rate > 0;
+  const basic = priced ? oRound(rate * qty) : 0;
+  const gst = oRound((basic * gstPct) / 100);
+  return { rate, qty, basic, gstPct, gst, total: oRound(basic + gst), priced };
+}
+
+/** The missing weight, mirroring `outsideShrink`. */
+function oShrink(job) {
+  const sent = oNum(job.sent_kg);
+  const back = oNum(job.back_kg);
+  if (sent <= 0 || back <= 0) return { lostKg: null, lostPct: null, verdict: '', tone: 'none' };
+  const lostKg = oRound(sent - back, 3);
+  const lostPct = oRound((lostKg / sent) * 100);
+  if (lostKg < 0) {
+    return { lostKg, lostPct, tone: 'heavy',
+      verdict: `${oRound(Math.abs(lostKg), 3)} kg came back heavier. Zinc, or the scale drifted.` };
+  }
+  if (lostPct <= 1) return { lostKg, lostPct, tone: 'ok', verdict: `${lostKg} kg stayed behind. Normal for a bath.` };
+  if (lostPct <= 3) return { lostKg, lostPct, tone: 'watch', verdict: `${lostKg} kg gone, ${lostPct}%. Worth a word.` };
+  if (lostPct <= 5) return { lostKg, lostPct, tone: 'bad', verdict: `${lostPct}% gone. Ask before paying.` };
+  return { lostKg, lostPct, tone: 'bad', verdict: `${lostPct}% did not come back. Hold the bill.` };
+}
+
+/** Where the job is, mirroring `outsideState`: the numbers win over the button. */
+function oState(job) {
+  const sent = oNum(job.sent_kg) > 0 || oNum(job.sent_nos) > 0;
+  const back = oNum(job.back_kg) > 0 || oNum(job.back_nos) > 0;
+  if (!sent && !back) return 'draft';
+  if (sent && !back) return 'out';
+  if (back && !String(job.bill_no || '').trim()) return 'back';
+  if (String(job.status || '') === 'closed') return 'closed';
+  return 'billed';
+}
+
+function oNext(state) {
+  return {
+    draft: { key: 'out', label: 'Send out' },
+    out: { key: 'back', label: 'It came back' },
+    back: { key: 'billed', label: 'Enter the bill' },
+    billed: { key: 'closed', label: 'Mark paid' },
+  }[state] || null;
+}
+
+function oChip(state) {
+  const meta = OUTSIDE_STATES[state] || OUTSIDE_STATES.draft;
+  return `<span class="jw-chip ${meta.tone}">${esc(meta.label)}</span>`;
+}
+
+/** The jobs on this order, from the block's own cache. */
+function oJobsOf(orderId) {
+  const all = (S.outside && S.outside.rows) || [];
+  return all.filter((j) => String(j.order_id) === String(orderId));
+}
+
+/**
+ * The outside-process block on the order.
+ *
+ * Three weighments and a rate, in that order, because that is the order the
+ * facts arrive in: steel goes out, steel comes back, the bill follows. The loss
+ * sits between the first two rather than at the end, so it cannot be read as a
+ * footnote to the money.
+ */
+function outsideHtml(orderId) {
+  const jobs = oJobsOf(orderId);
+  const st = S.outside || {};
+  if (!st.loaded && !st.loading) {
+    // Kicked off here, answered into this block's own host. It does not repaint
+    // the drawer, so calling it from inside the markup is safe.
+    loadOutside(orderId);
+    return '<p class="hint" style="padding:10px 0">Reading the job work…</p>';
+  }
+  if (st.loading && !jobs.length) return '<p class="hint" style="padding:10px 0">Reading the job work…</p>';
+  if (st.error) return `<p class="hint" style="padding:10px 0">${esc(st.error)}</p>`;
+
+  if (!jobs.length) {
+    return `<div class="jw-empty">
+      <p>Nothing has gone out for processing on this order.</p>
+      <p class="hint">Galvanising, powder coating, machining - anything done in somebody else's shed goes out on a challan and comes back weighed.</p>
+    </div>`;
+  }
+
+  // The order's steel, so the ledger can say how much of it is away.
+  const o = (S.d.orders || []).find((x) => String(x.id) === String(orderId));
+  const bomLines = ((S.d.bom && S.d.bom.orders && S.d.bom.orders[orderId]) || []);
+  const orderKg = bomLines.reduce((n, l) => n + (Number(l.weight) || 0), 0) * 1 || 0;
+
+  const sentKg = jobs.reduce((n, j) => n + oNum(j.sent_kg), 0);
+  const backKg = jobs.reduce((n, j) => n + oNum(j.back_kg), 0);
+  const away = jobs.filter((j) => oState(j) === 'out');
+  // Only jobs that have actually been priced contribute. An unweighed job added
+  // in as a zero turns "not weighed yet" into "no charge", and the bar is the one
+  // place a reader looks for what this order has cost.
+  const pricedJobs = jobs.filter((j) => oCost(j).priced);
+  const money = pricedJobs.reduce((n, j) => n + oCost(j).total, 0);
+  const unpriced = jobs.length - pricedJobs.length;
+  const outKg = Math.max(0, oRound(sentKg - backKg, 3));
+  const over = orderKg > 0 && sentKg > orderKg * 1.01;
+
+  const rows = jobs.map((j) => {
+    const state = oState(j);
+    const cost = oCost(j);
+    const shrink = oShrink(j);
+    const next = oNext(state);
+    return `<div class="jw-row" data-jw="${esc(j.id)}">
+      <div class="jw-main">
+        <div class="jw-line1">
+          <b class="mono">${esc(j.no)}</b>
+          ${oChip(state)}
+          <span class="jw-proc">${esc(j.process)}</span>
+          <span class="jw-vendor">${esc(j.vendor)}</span>
+        </div>
+        <div class="jw-weigh">
+          <span><i>sent</i> <b>${j.sent_kg === null ? 'not weighed' : n1(j.sent_kg) + ' kg'}</b></span>
+          <span class="jw-arrow">→</span>
+          <span><i>back</i> <b>${j.back_kg === null ? 'not yet' : n1(j.back_kg) + ' kg'}</b></span>
+          ${shrink.tone !== 'none' ? `<span class="jw-shrink ${shrink.tone}" title="${esc(shrink.verdict)}">${shrink.lostKg > 0 ? `${oRound(shrink.lostPct, 2)}% short` : 'heavier'}</span>` : ''}
+          ${j.challan_no ? `<span class="jw-chal mono">${esc(j.challan_no)}</span>` : ''}
+        </div>
+        ${shrink.tone === 'bad' || shrink.tone === 'heavy' ? `<div class="jw-verdict ${shrink.tone}">${esc(shrink.verdict)}</div>` : ''}
+      </div>
+      <div class="jw-money">
+        ${cost.priced
+          ? `<b>${inr(cost.total)}</b><small>${oRound(cost.qty, 3)} ${esc(oUnitOf(j.basis))} × ${inr(cost.rate)}${cost.gstPct ? ` + ${oRound(cost.gstPct, 1)}% GST` : ''}</small>`
+          : `<span class="hint">${esc(oQtyLabel(j))}</span>`}
+      </div>
+      <div class="jw-act">
+        ${next ? `<button class="btn ghost small" data-act="jw-next" data-id="${esc(j.id)}" data-s="${next.key}">${esc(next.label)}</button>` : ''}
+        <button class="btn ghost small" data-act="jw-edit" data-id="${esc(j.id)}">Edit</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  return `
+    <div class="jw-bar">
+      <div class="jw-stat"><i>out at vendors</i><b>${n1(outKg)} kg</b></div>
+      <div class="jw-stat"><i>returned</i><b>${n1(backKg)} kg</b></div>
+      <div class="jw-stat"><i>vendor cost</i><b>${pricedJobs.length ? inr(money) : 'not billed yet'}</b></div>
+      ${unpriced ? `<div class="jw-stat"><i>not priced</i><b>${unpriced}</b></div>` : ''}
+      ${away.length ? `<div class="jw-stat warn"><i>away</i><b>${away.length}</b></div>` : ''}
+    </div>
+    ${over ? `<p class="jw-warn">${icon('warn')} More steel has gone out for processing (${n1(sentKg)} kg) than the order's sheet weighs (${n1(orderKg)} kg). One of the two is wrong.</p>` : ''}
+    <div class="jw-list">${rows}</div>`;
+}
+
+/**
+ * Read the jobs for this order, once per open.
+ *
+ * Repaints the block's own host rather than calling `render()`, for the same
+ * reason the notes and files blocks do: this is reached from inside the drawer's
+ * markup, and a global repaint from there is the app asking itself to start over
+ * while it is still mid-paint. It also means the answer cannot land on whichever
+ * screen happens to be showing if the drawer was closed while the request was
+ * out.
+ */
+async function loadOutside(orderId, force) {
+  if (!S.outside) S.outside = { rows: [], loaded: false, loading: false, error: '', asking: false };
+  if (!force && S.outside.loaded && S.outside.orderId === orderId) return;
+  // Already in flight: one request, not one per repaint.
+  if (S.outside.asking && S.outside.orderId === orderId) return;
+  S.outside = { ...S.outside, orderId, loading: true, error: '', asking: true };
+  try {
+    const res = await api(`/api/outside?order=${encodeURIComponent(orderId || '')}`);
+    if (S.outside.orderId !== orderId) return;
+    S.outside = { rows: res.jobs || [], loaded: true, loading: false, error: '', orderId, asking: false };
+  } catch (e) {
+    if (S.outside.orderId !== orderId) return;
+    S.outside = { rows: [], loaded: true, loading: false, error: e.message, orderId, asking: false };
+  }
+  const host = document.querySelector(`[data-jw-body="${orderId}"]`);
+  if (host) {
+    host.__html = null;
+    host.innerHTML = outsideHtml(orderId);
+  }
+}
+
+/**
+ * The form for one job.
+ *
+ * The basis decides which two boxes are shown, because asking a galvaniser for
+ * pieces and a machinist for kilograms is how a form becomes a guess. The rate
+ * label follows the basis, so it says "per kg" when it is per kg.
+ */
+function outsideFormHtml(job) {
+  const j = job || { basis: 'kg', rate: '', gst_pct: 18, status: 'draft' };
+  const basis = j.basis || 'kg';
+  const unit = oUnitOf(basis);
+  const weigh = basis === 'nos'
+    ? `<label>Pieces sent<input data-jwf="sent_nos" type="number" step="1" min="0" value="${j.sent_nos ?? ''}" /></label>
+       <label>Pieces back<input data-jwf="back_nos" type="number" step="1" min="0" value="${j.back_nos ?? ''}" /></label>
+       <label>Installed kWp<input data-jwf="kwp" type="number" step="0.01" min="0" value="${j.kwp ?? ''}" disabled /></label>`
+    : basis === 'kwp'
+      ? `<label>Pieces sent<input data-jwf="sent_nos" type="number" step="1" min="0" value="${j.sent_nos ?? ''}" /></label>
+         <label>Pieces back<input data-jwf="back_nos" type="number" step="1" min="0" value="${j.back_nos ?? ''}" /></label>
+         <label>Installed kWp<input data-jwf="kwp" type="number" step="0.01" min="0" value="${j.kwp ?? ''}" disabled /></label>`
+      : `<label>Weight sent (kg)<input data-jwf="sent_kg" type="number" step="0.001" min="0" value="${j.sent_kg ?? ''}" /></label>
+         <label>Weight back (kg)<input data-jwf="back_kg" type="number" step="0.001" min="0" value="${j.back_kg ?? ''}" /></label>
+         <label>Installed kWp<input data-jwf="kwp" type="number" step="0.01" min="0" value="${j.kwp ?? ''}" disabled /></label>`;
+
+  return `
+    <div class="jw-form">
+      <label>Order<input data-jwf="order_id" value="${esc(j.order_id || '')}" ${job ? 'disabled' : ''} /></label>
+      <label>Vendor<input data-jwf="vendor" value="${esc(j.vendor || '')}" placeholder="Who is doing it" /></label>
+      <label>Process<input data-jwf="process" value="${esc(j.process || '')}" placeholder="Galvanising, powder coating…" /></label>
+      <label>Priced by
+        <select data-jwf="basis">
+          ${OUTSIDE_BASES.map((b) => `<option value="${b.key}" ${b.key === basis ? 'selected' : ''}>${esc(b.label)}</option>`).join('')}
+        </select>
+      </label>
+      <label>Rate <span class="jw-unit" data-jw-unit>per ${esc(unit)}</span>
+        <input data-jwf="rate" type="number" step="0.01" min="0" value="${j.rate ?? ''}" /></label>
+      <label>GST %<input data-jwf="gst_pct" type="number" step="0.5" min="0" max="100" value="${j.gst_pct ?? 18}" /></label>
+      ${weigh}
+      <label>Challan no<input data-jwf="challan_no" value="${esc(j.challan_no || '')}" /></label>
+      <label>Sent on<input data-jwf="sent_on" type="date" value="${esc(j.sent_on || '')}" /></label>
+      <label>Back on<input data-jwf="back_on" type="date" value="${esc(j.back_on || '')}" /></label>
+      <label>Vendor bill no<input data-jwf="bill_no" value="${esc(j.bill_no || '')}" /></label>
+      <label>Bill amount<input data-jwf="bill_amount" type="number" step="0.01" min="0" value="${j.bill_amount ?? ''}" /></label>
+      <label class="jw-wide">Notes<input data-jwf="notes" value="${esc(j.notes || '')}" /></label>
+    </div>`;
+}
+
+/** Read the form back, without guessing at blanks. */
+function readOutsideForm(root) {
+  const get = (k) => {
+    const el = root.querySelector(`[data-jwf="${k}"]`);
+    return el && !el.disabled ? el.value : undefined;
+  };
+  const num = (k) => {
+    const v = get(k);
+    if (v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  return {
+    order_id: get('order_id'),
+    vendor: get('vendor'),
+    process: get('process'),
+    basis: get('basis'),
+    rate: num('rate'),
+    gst_pct: num('gst_pct'),
+    sent_kg: num('sent_kg'),
+    back_kg: num('back_kg'),
+    sent_nos: num('sent_nos'),
+    back_nos: num('back_nos'),
+    kwp: num('kwp'),
+    challan_no: get('challan_no'),
+    sent_on: get('sent_on'),
+    back_on: get('back_on'),
+    bill_no: get('bill_no'),
+    bill_amount: num('bill_amount'),
+    notes: get('notes'),
+  };
 }
 
 /* ── what the lorry is carrying ─────────────────────────────────
@@ -19445,6 +19776,66 @@ const ACTIONS = {
       () => toast('Sheet cleared - the order still works without one', 'ok', 'Bill of material'),
     );
   },
+  /* ── the work that leaves the gate ────────────────────────── */
+  'jw-new': (el) => {
+    const orderId = el.dataset.order;
+    modal({
+      title: 'Send work out',
+      sub: 'Galvanising and powder coating go out on a challan, come back weighed, and are billed weeks later. Record all three here.',
+      body: outsideFormHtml({ order_id: orderId, basis: 'kg', gst_pct: 18 }),
+      submit: 'Save the job',
+      onSubmit: () => {
+        const root = document.querySelector('.modal-body') || document;
+        const form = readOutsideForm(root);
+        if (!form.vendor || !form.process) {
+          toast('A job needs a vendor and a process', 'warn', 'Outside'); return Promise.resolve();
+        }
+        closeModal();
+        return paintThen(
+          () => { S.outside = { ...(S.outside || {}), loading: true }; },
+          () => apiWithDelta('/api/outside', 'POST', { ...form, order_id: orderId }),
+          () => { toast('Job sent out', 'ok', 'Outside'); loadOutside(orderId, true); },
+        );
+      },
+    });
+  },
+  'jw-edit': (el) => {
+    const job = ((S.outside && S.outside.rows) || []).find((j) => String(j.id) === String(el.dataset.id));
+    if (!job) { toast('That job is not loaded any more', 'warn'); return; }
+    modal({
+      title: `Edit ${job.no}`,
+      sub: 'Weights, the challan and the vendor bill all move here. A closed job does not.',
+      body: outsideFormHtml(job),
+      submit: 'Save',
+      onSubmit: () => {
+        const root = document.querySelector('.modal-body') || document;
+        const form = readOutsideForm(root);
+        closeModal();
+        return paintThen(
+          () => { S.outside = { ...S.outside, loading: true }; },
+          () => apiWithDelta('/api/outside', 'POST', { ...form, id: job.id, order_id: job.order_id }),
+          () => { toast('Job updated', 'ok', 'Outside'); loadOutside(job.order_id, true); },
+        );
+      },
+    });
+  },
+  'jw-next': (el) => {
+    const id = el.dataset.id;
+    const status = el.dataset.s;
+    const job = ((S.outside && S.outside.rows) || []).find((j) => String(j.id) === String(id));
+    const say = {
+      out: 'Sent out', back: 'Back in the shed', billed: 'Billed', closed: 'Paid',
+    }[status] || 'Moved';
+    return paintThen(
+      () => {},
+      () => apiWithDelta(`/api/outside/${encodeURIComponent(id)}/status`, 'POST', { status }),
+      () => {
+        toast(say, 'ok', 'Outside');
+        if (job) loadOutside(job.order_id, true);
+      },
+    );
+  },
+
   /* ── the packing list, and the signature ──────────────────── */
   /* ── when the money comes in ──────────────────────────────── */
   'pay-terms': (el) => payTermsModal(el.dataset.id),

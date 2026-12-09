@@ -11,6 +11,7 @@ import {
   ACCESS_ACTIONS,
 } from './plan';
 import { quoteNo, nextQuoteSeq, quoteTotals } from './quote';
+import { outsideNo, nextOutsideSeq } from './outside';
 
 /** Presets plus any custom job title an admin typed (e.g. "Store Keeper"). */
 export type Role = 'owner' | 'admin' | 'manager' | 'editor' | 'viewer' | (string & {});
@@ -3371,4 +3372,143 @@ export async function setPod(
     .bind(pod.pod_no ?? null, pod.pod_date ?? null, pod.pod_by ?? null, pod.pod_note ?? null,
       new Date().toISOString(), dispatchId)
     .run();
+}
+
+/* ------------------------------------------------------------------ *
+ * The work that leaves the gate.
+ * ------------------------------------------------------------------ */
+
+export interface OutsideJobRow {
+  id: string;
+  no: string;
+  order_id: string;
+  vendor: string;
+  process: string;
+  basis: string;
+  rate: number;
+  gst_pct: number | null;
+  sent_kg: number | null;
+  back_kg: number | null;
+  sent_nos: number | null;
+  back_nos: number | null;
+  kwp: number | null;
+  challan_no: string | null;
+  sent_on: string | null;
+  back_on: string | null;
+  bill_no: string | null;
+  bill_date: string | null;
+  bill_amount: number | null;
+  status: string;
+  notes: string | null;
+  created_at: string;
+  created_by: string | null;
+  updated_at: string | null;
+  updated_by: string | null;
+}
+
+const OUTSIDE_COLS = [
+  'order_id', 'vendor', 'process', 'basis', 'rate', 'gst_pct',
+  'sent_kg', 'back_kg', 'sent_nos', 'back_nos', 'kwp',
+  'challan_no', 'sent_on', 'back_on', 'bill_no', 'bill_date', 'bill_amount',
+  'status', 'notes',
+];
+
+/** Every job, newest first. Small enough to carry whole, unlike quotes. */
+export async function listOutsideJobs(db: D1Database, orderId?: string): Promise<OutsideJobRow[]> {
+  const stmt = orderId
+    ? db.prepare('SELECT * FROM outside_jobs WHERE order_id = ? ORDER BY created_at DESC').bind(orderId)
+    : db.prepare('SELECT * FROM outside_jobs ORDER BY created_at DESC');
+  const res = await stmt.all<OutsideJobRow>();
+  return (res.results || []) as OutsideJobRow[];
+}
+
+export async function getOutsideJob(db: D1Database, id: string): Promise<OutsideJobRow | null> {
+  const row = await db.prepare('SELECT * FROM outside_jobs WHERE id = ?').bind(id).first<OutsideJobRow>();
+  return row || null;
+}
+
+/**
+ * Write a job.
+ *
+ * `no` is assigned once and never again, because it is the number the vendor
+ * writes on their own gate register. The stored `status` is what somebody last
+ * pressed; the screen reads the truth from `outsideState()`, which trusts the
+ * weights over the button.
+ */
+export async function saveOutsideJob(
+  db: D1Database,
+  input: Record<string, any>,
+  by: string,
+): Promise<{ id: string; no: string } | null> {
+  const orderId = String(input.order_id || '').trim();
+  const vendor = String(input.vendor || '').trim();
+  const process = String(input.process || '').trim();
+  if (!orderId || !vendor || !process) return null;
+
+  const num = (v: any, min = 0) => {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    if (!Number.isFinite(n)) return null;
+    return Math.max(min, Math.round(n * 1000) / 1000);
+  };
+  const money = (v: any) => {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(0, Math.round(n * 100) / 100) : null;
+  };
+  const basis = ['kg', 'kwp', 'nos'].includes(String(input.basis)) ? String(input.basis) : 'kg';
+
+  const id = input.id ? String(input.id) : `J-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const existing = await getOutsideJob(db, id);
+  const no = existing ? existing.no : outsideNo(nextOutsideSeq(await listOutsideJobs(db)));
+  const at = nowISO();
+
+  const cols: Record<string, any> = {
+    order_id: orderId,
+    vendor: vendor.slice(0, 120),
+    process: process.slice(0, 80),
+    basis,
+    rate: money(input.rate) ?? 0,
+    gst_pct: input.gst_pct === null || input.gst_pct === undefined || input.gst_pct === ''
+      ? 18 : Math.min(100, Math.max(0, Number(input.gst_pct) || 0)),
+    sent_kg: num(input.sent_kg),
+    back_kg: num(input.back_kg),
+    sent_nos: num(input.sent_nos),
+    back_nos: num(input.back_nos),
+    kwp: num(input.kwp),
+    challan_no: input.challan_no ? String(input.challan_no).trim().slice(0, 60) : null,
+    sent_on: validDate(String(input.sent_on || '')) || null,
+    back_on: validDate(String(input.back_on || '')) || null,
+    bill_no: input.bill_no ? String(input.bill_no).trim().slice(0, 60) : null,
+    bill_date: validDate(String(input.bill_date || '')) || null,
+    bill_amount: money(input.bill_amount),
+    status: ['draft', 'out', 'back', 'billed', 'closed'].includes(String(input.status))
+      ? String(input.status) : (existing ? existing.status : 'draft'),
+    notes: input.notes ? String(input.notes).slice(0, 2000) : null,
+  };
+
+  if (existing) {
+    const keys = OUTSIDE_COLS;
+    await db.prepare(
+      `UPDATE outside_jobs SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ?, updated_by = ? WHERE id = ?`,
+    ).bind(...keys.map((k) => cols[k]), at, by, id).run();
+  } else {
+    const keys = OUTSIDE_COLS;
+    await db.prepare(
+      `INSERT INTO outside_jobs (id, no, ${keys.join(', ')}, created_at, created_by)
+       VALUES (?, ?, ${keys.map(() => '?').join(', ')}, ?, ?)`,
+    ).bind(id, no, ...keys.map((k) => cols[k]), at, by).run();
+  }
+  return { id, no };
+}
+
+export async function setOutsideStatus(db: D1Database, id: string, status: string, by: string): Promise<boolean> {
+  const res = await db.prepare('UPDATE outside_jobs SET status = ?, updated_at = ?, updated_by = ? WHERE id = ?')
+    .bind(status, nowISO(), by, id).run();
+  return !!(res.meta && Number(res.meta.changes) > 0);
+}
+
+export async function deleteOutsideJob(db: D1Database, id: string): Promise<boolean> {
+  await db.prepare('DELETE FROM outside_jobs WHERE id = ?').bind(id).run();
+  return true;
 }

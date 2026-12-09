@@ -230,7 +230,7 @@ ok(/CREATE TABLE IF NOT EXISTS quotes/.test(schema), 'the schema carries quotes'
 ok(/CREATE TABLE IF NOT EXISTS quote_lines/.test(schema), 'and their lines');
 ok(/CREATE TABLE IF NOT EXISTS quotes/.test(sql), 'schema.sql mirrors it');
 ok(/CREATE TABLE IF NOT EXISTS quote_lines/.test(sql), 'both tables');
-ok(/SCHEMA_VERSION = 37/.test(schema), 'and the version moved to 37');
+ok(/SCHEMA_VERSION = 38/.test(schema), 'and the version moved with it');
 ok(schema.includes("'quotes',"), 'a quote change wakes the other tabs');
 // Deliberately not in the snapshot: quoting history has no bound.
 const snap = worker.slice(worker.indexOf('async function snapshot('), worker.indexOf('async function snapshot(') + 14000);

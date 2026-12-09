@@ -756,6 +756,54 @@ export const ALTERS: string[] = [
     updated_by TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_quotes_status ON quotes(status, created_at)`,
+
+  // A job that leaves the gate.
+  //
+  // The three numbers that matter are sent weight, returned weight and the
+  // vendor's bill, and they only make sense together - which is why they live on
+  // one row rather than in a ledger nobody joins up. The loss is deliberately
+  // stored as nothing at all: it is sent minus returned, computed in outside.ts,
+  // because a stored difference is a number that goes stale the first time
+  // somebody corrects a weight.
+  `CREATE TABLE IF NOT EXISTS outside_jobs (
+    id TEXT PRIMARY KEY,
+    no TEXT NOT NULL UNIQUE,
+    order_id TEXT NOT NULL,
+    vendor TEXT NOT NULL,
+    process TEXT NOT NULL,
+    basis TEXT NOT NULL DEFAULT 'kg',
+    rate REAL NOT NULL DEFAULT 0,
+    gst_pct REAL,
+    sent_kg REAL,
+    back_kg REAL,
+    sent_nos REAL,
+    back_nos REAL,
+    kwp REAL,
+    challan_no TEXT,
+    sent_on TEXT,
+    back_on TEXT,
+    bill_no TEXT,
+    bill_date TEXT,
+    bill_amount REAL,
+    status TEXT NOT NULL DEFAULT 'draft',
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    updated_at TEXT,
+    updated_by TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_outside_order ON outside_jobs(order_id, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_outside_status ON outside_jobs(status, created_at)`,
+  // One challan is one job. Two rows for the same challan is how a bill gets
+  // paid twice.
+  //
+  // Partial, and only where a challan number exists: two jobs for the same
+  // vendor and process with no challan yet is the ordinary case - the first has
+  // not been numbered, and the second is the next lot. Indexing those as equal
+  // would refuse a real job with a database error, which is exactly what
+  // happened the first time this ran.
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_outside_once ON outside_jobs(order_id, vendor, process, challan_no)
+     WHERE challan_no IS NOT NULL AND challan_no <> ''`,
   `CREATE TABLE IF NOT EXISTS quote_lines (
     quote_id TEXT NOT NULL,
     line_no INTEGER NOT NULL,
@@ -815,6 +863,9 @@ const REVISION_TABLES = [
   // the quote list open should see it. Not in the snapshot, but still a change
   // worth waking for.
   'quotes',
+  // A job going out or coming back changes what is in the shed, and the order
+  // screen says so. It must wake the tabs the way a dispatch does.
+  'outside_jobs',
   'settings', 'orders', 'order_stages', 'dispatches', 'users', 'dept_people',
   'access_requests', 'notifications', 'events', 'alerts', 'order_notes', 'order_tags',
   // These reach the snapshot or a screen, so a change must wake the tabs:
@@ -911,7 +962,7 @@ const REVISION_TABLES = [
 // 37: `quotes` and `quote_lines`. The paper before the order: what was offered,
 // at what rate, until when, and the PO that answered it. Two new tables and no
 // change to anything existing, so an order book is untouched by it.
-export const SCHEMA_VERSION = 37;
+export const SCHEMA_VERSION = 38;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

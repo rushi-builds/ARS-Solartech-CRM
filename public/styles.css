@@ -697,7 +697,7 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .me-mail-row { display: flex; align-items: center; gap: 14px; }
 /* How often is asked first - it has two real answers - and the switch that
    silences mail altogether sits under it, in the same box. */
-.me-mail-mode .me-mail-label { font-size: 13px; font-weight: 500; color: var(--muted); }
+.me-mail-mode .me-mail-label { font-size: 13px; font-weight: 500; color: var(--text-3); }
 .me-mail-mode .me-mail-label span { color: var(--text); font-weight: 600; }
 .me-mail-offrow { align-items: flex-start; }
 .me-mail-title { display: flex; align-items: center; gap: 9px; font-size: 14.5px; font-weight: 650; }
@@ -710,7 +710,7 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .me-mail .switch { margin-top: 2px; }
 
 .me-mail-txt { display: grid; gap: 4px; flex: 1; min-width: 0; }
-.me-mail-txt small { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.me-mail-txt small { color: var(--text-3); font-size: 12px; line-height: 1.45; }
 .me-mail-why { color: var(--text) !important; opacity: .75; font-style: italic; }
 .me-mail .switch { margin-top: 2px; flex: none; }
 /* The theme row: same shell as the mail row, with a two-button segment where
@@ -1922,7 +1922,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .mail-person-mail .mail-sent {
   display: inline-block; margin-left: 7px; padding: 1px 6px; border-radius: 999px;
   font-size: 10.5px; font-weight: 700; letter-spacing: .02em; vertical-align: 1px;
-  color: var(--muted); background: rgba(127, 127, 127, .12);
+  color: var(--text-3); background: rgba(127, 127, 127, .12);
 }
 .mail-person-mail .mail-sent.ok { color: #067647; background: rgba(6, 118, 71, .12); }
 .mail-person-mail .mail-sent.bad { color: #b42318; background: rgba(180, 35, 24, .12); cursor: help; }
@@ -6661,4 +6661,89 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .ql-head span:nth-child(3), .ql-row input[data-ql="hsn"],
   .ql-head span:nth-child(5), .ql-row input[data-ql="unit"] { display: none; }
   .q-fields { grid-template-columns: 1fr 1fr; }
+}
+
+/* ── the work that leaves the gate ───────────────────────────────
+ * Three weights and a bill. The missing weight is the loudest thing on the row
+ * when it is bad, because that is the number somebody has to act on.
+ */
+.jw-empty { padding: 14px 4px; }
+.jw-empty p { margin: 0 0 4px; color: var(--text); }
+.jw-empty .hint { color: var(--text-3); font-size: 12.5px; }
+
+.jw-bar {
+  display: flex; flex-wrap: wrap; gap: 10px 26px;
+  padding: 10px 4px 12px; border-bottom: 1px solid var(--line);
+}
+.jw-stat { display: flex; flex-direction: column; gap: 2px; }
+.jw-stat i { font-style: normal; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.jw-stat b { font-size: 15px; color: var(--text); }
+.jw-stat.warn b { color: var(--bad); }
+
+.jw-warn {
+  display: flex; gap: 8px; align-items: flex-start;
+  margin: 10px 0 0; padding: 10px 12px; border-radius: 8px;
+  background: var(--bad-soft, #fdecea); color: var(--bad); font-size: 12.5px;
+}
+.jw-warn svg { width: 15px; height: 15px; flex: none; margin-top: 1px; }
+
+.jw-list { display: flex; flex-direction: column; }
+.jw-row {
+  display: grid; grid-template-columns: 1fr 170px auto;
+  gap: 14px; align-items: center;
+  padding: 12px 4px; border-bottom: 1px solid var(--line);
+}
+.jw-row:last-child { border-bottom: 0; }
+.jw-main { min-width: 0; }
+.jw-line1 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.jw-line1 b.mono { font-size: 12.5px; color: var(--text); }
+.jw-proc { font-weight: 600; color: var(--text); font-size: 13px; }
+.jw-vendor { color: var(--text-3); font-size: 12.5px; }
+.jw-weigh {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-top: 5px; font-size: 12px; color: var(--text-3);
+}
+.jw-weigh i { font-style: normal; }
+.jw-weigh b { color: var(--text); font-size: 12.5px; }
+.jw-arrow { color: var(--text-3); }
+.jw-shrink {
+  padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600;
+}
+.jw-shrink.ok { background: var(--ok-soft, #e8f5ec); color: var(--ok); }
+.jw-shrink.watch { background: var(--warn-soft, #fff4e0); color: var(--warn); }
+.jw-shrink.bad { background: var(--bad-soft, #fdecea); color: var(--bad); }
+.jw-shrink.heavy { background: var(--warn-soft, #fff4e0); color: var(--warn); }
+.jw-chal { font-size: 11px; color: var(--text-3); }
+.jw-verdict { margin-top: 6px; font-size: 12px; }
+.jw-verdict.bad { color: var(--bad); }
+.jw-verdict.heavy { color: var(--warn); }
+
+.jw-money { text-align: right; }
+.jw-money b { display: block; font-size: 14px; color: var(--text); }
+.jw-money small { color: var(--text-3); font-size: 11px; }
+.jw-act { display: flex; gap: 6px; justify-content: flex-end; }
+
+.jw-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: .02em;
+}
+.jw-chip.mute { background: rgba(127, 127, 127, .12); color: var(--text-3); }
+.jw-chip.warn { background: var(--warn-soft, #fff4e0); color: var(--warn); }
+.jw-chip.ok { background: var(--ok-soft, #e8f5ec); color: var(--ok); }
+.jw-chip.info { background: var(--info-soft, #eaf1fb); color: var(--info, #2b6cb0); }
+
+.jw-form {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px;
+}
+.jw-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-3); }
+.jw-form input, .jw-form select { font-size: 13px; }
+.jw-form .jw-wide { grid-column: 1 / -1; }
+.jw-unit { color: var(--text-3); font-weight: 500; }
+
+@media (max-width: 720px) {
+  .jw-row { grid-template-columns: 1fr; gap: 8px; }
+  .jw-money { text-align: left; }
+  .jw-act { justify-content: flex-start; }
+  .jw-form { grid-template-columns: 1fr; }
 }

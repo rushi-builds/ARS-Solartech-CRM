@@ -58,7 +58,7 @@ ok(paused.dsp === '2026-11-26', 'five working days of hold move dispatch to Thu 
 ok(paused.ps > fresh.ps && paused.qc > fresh.qc, 'and every step after the hold moves with it');
 
 /* ── the schema and the route ───────────────────────────────── */
-ok(/SCHEMA_VERSION = 37/.test(schemaSrc), 'the database is on version 37');
+ok(/SCHEMA_VERSION = 38/.test(schemaSrc), 'the database is on version 38');
 ok(/ALTER TABLE orders ADD COLUMN hold_at TEXT/.test(schemaSrc), 'the order carries its hold date');
 ok(/ALTER TABLE orders ADD COLUMN hold_note TEXT/.test(schemaSrc), 'its reason');
 ok(/ALTER TABLE orders ADD COLUMN hold_days INTEGER NOT NULL DEFAULT 0/.test(schemaSrc), 'and the days it has lost');
