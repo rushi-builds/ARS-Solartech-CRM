@@ -187,14 +187,15 @@ for (const id of ['planning', 'team', 'mail', 'documents']) {
     .sort((a, b) => b.length - a.length);
   ok(lines.length === 0, `${id}: no line over 160 characters`, lines.slice(0, 2).map((x) => `${x.length}: ${x.slice(0, 60)}`).join(' | '));
   ok(!pane.querySelector('.set-sub'), `${id}: no multi-line .set-sub paragraph left`);
-  // One name per section: an eyebrow over a heading is two.
-  const doubled = [...pane.querySelectorAll('.card')]
-    .filter((c) => c.querySelector('.set-h') && c.querySelector('.h-eyebrow, .set-eyebrow'));
-  ok(doubled.length === 0, `${id}: no card is named twice`, String(doubled.length));
-  // And a named section says what it is for, in a line.
-  const bare = [...pane.querySelectorAll('.card')]
-    .filter((c) => c.querySelector('.set-h') && !c.querySelector('.set-line'));
-  ok(bare.length === 0, `${id}: every named section carries its one line`, String(bare.length));
+  // The old pattern was an icon, an eyebrow AND a heading - three things saying
+  // the same word. Not one of them survives in Settings.
+  ok(pane.querySelectorAll('.h-eyebrow, .set-eyebrow').length === 0,
+    `${id}: no eyebrow over a heading`, String(pane.querySelectorAll('.h-eyebrow, .set-eyebrow').length));
+  // Every card is a named section, and a named section says what it is for.
+  const unnamed = [...pane.querySelectorAll('.card')].filter((c) => !c.querySelector('.set-h'));
+  ok(unnamed.length === 0, `${id}: every card carries a heading`, String(unnamed.length));
+  const bare = [...pane.querySelectorAll('.card')].filter((c) => !c.querySelector('.set-line'));
+  ok(bare.length === 0, `${id}: and one line under it`, String(bare.length));
 }
 
 console.log('\none save per tab, and it says what it writes');

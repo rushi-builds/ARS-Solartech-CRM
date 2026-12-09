@@ -199,7 +199,7 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   const ownerSettingsHtml = wS.document.querySelector('#view').innerHTML;
   ok(/Lead times/.test(ownerSettingsHtml) && !!wS.document.querySelector('[data-set="cap"]'),
     'Planning is the planning control, and it opens on the numbers');
-  ok(/Mail everyone/.test(ownerSettingsHtml) && !!wS.document.querySelector('[data-bc2-subject]'),
+  ok(/Message everyone/.test(ownerSettingsHtml) && !!wS.document.querySelector('[data-bc2-subject]'),
     'Mail is one card that mails everybody: a subject and a message');
   ok(!/Mail &amp; alerts/.test(ownerSettingsHtml), 'and the admin\'s mail server is not on it');
   ok(!/data-access-card/.test(ownerSettingsHtml), 'nor Access control');
