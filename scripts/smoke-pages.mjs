@@ -197,8 +197,8 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   const ownerTabs = tiles(wS);
   ok(ownerTabs.join(' ') === 'planning team mail', 'an owner\'s Settings has Planning, Team and Mail', ownerTabs.join(' '));
   const ownerSettingsHtml = wS.document.querySelector('#view').innerHTML;
-  ok(/Lead Times &amp; Plant Capacity|Lead Times & Plant Capacity/.test(ownerSettingsHtml),
-    'Planning is the planning control');
+  ok(/Lead times/.test(ownerSettingsHtml) && !!wS.document.querySelector('[data-set="cap"]'),
+    'Planning is the planning control, and it opens on the numbers');
   ok(/Mail everyone/.test(ownerSettingsHtml) && !!wS.document.querySelector('[data-bc2-subject]'),
     'Mail is one card that mails everybody: a subject and a message');
   ok(!/Mail &amp; alerts/.test(ownerSettingsHtml), 'and the admin\'s mail server is not on it');

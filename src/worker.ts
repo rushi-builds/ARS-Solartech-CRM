@@ -3770,6 +3770,19 @@ app.put('/api/settings', async (c) => {
   // The firm's own details are edited on one card only; every other save posts
   // the rest of Settings without them and must not blank the invoice header.
   if (!body || body.company === undefined) s.company = before.company;
+  // The mail tab and the planning tab are two cards with one row of truth
+  // between them. A card sends only the keys it owns; a key it did not send is
+  // unchanged, not empty. Without this, saving the plan posted defaults for the
+  // mail settings it never showed - the same value written from two places, and
+  // whichever saved last won.
+  if (!body || body.notify === undefined) s.notify = before.notify;
+  if (!body || body.stageSla === undefined) s.stageSla = before.stageSla || {};
+  if (!body || body.assign === undefined) s.assign = before.assign || {};
+  if (!body || body.dur === undefined) s.dur = before.dur;
+  if (!body || body.cap === undefined) s.cap = before.cap;
+  if (!body || body.tight === undefined) s.tight = before.tight;
+  if (!body || body.off === undefined) s.off = before.off;
+  if (!body || body.holidays === undefined) s.holidays = before.holidays;
   // Who may edit the matrix, and the rule the Settings screen draws from.
   //
   // The owner always may. So may the Super Admin department - the old rule, kept

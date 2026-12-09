@@ -7206,6 +7206,42 @@ function viewAnalytics() {
  * nothing reads is worse than no dropdown: it teaches the operator that the
  * screen lies, and they stop trusting the parts that work.
  */
+/* Late mail: the one card that says when a step counts as late and how often
+ * it is chased. Both numbers were in Planning before, beside the lead times -
+ * which meant the answer to "how often is this mailed" lived in two tabs, and
+ * the escalate number lived in a third place. Mail timing belongs to Mail.
+ *
+ * The escalate line is here for the same reason: it is the same clock, one step
+ * later - the chasers mail the floor, this one mail goes up. */
+function lateMailCard(s, nfy, canEdit) {
+  const dis = canEdit ? '' : 'disabled';
+  const rows = (S.d.meta.stages || []).map((st) => {
+    const row = (s.stageSla || {})[st.key] || { days: 1, mailEvery: 4 };
+    return `<div class="sla-row">
+      <span class="sla-name">${esc(st.label)}<small>${esc(st.dept)}</small></span>
+      <label class="sla-field" title="Days past its date before the step counts as late"><input type="number" min="0" max="60" step="1"
+        data-sla="${esc(st.key)}:days" value="${esc(row.days)}" ${dis} /><i>days</i></label>
+      <label class="sla-field" title="Repeat mail while the step is late"><input type="number" min="1" max="168" step="1"
+        data-sla="${esc(st.key)}:hours" value="${esc(row.mailEvery)}" ${dis} /><i>hours</i></label>
+    </div>`;
+  }).join('');
+  const days = Number(nfy.escalate) || 2;
+  return `<div class="card set-card" data-chase-card style="margin-top:14px">
+    <h3 class="set-h">Late mail</h3>
+    <p class="set-line">When a step counts as late, how often the floor is reminded, and when it goes up.</p>
+    <div class="sla-rows">
+      <div class="sla-hrow"><span>Stage</span><span>Late after</span><span>Remind every</span></div>
+      ${rows}
+    </div>
+    <div class="sla-foot">
+      <span class="sla-foot-txt">Escalate to the owner after</span>
+      <label class="sla-field"><input type="number" min="1" max="60" step="1" data-notify="escalate"
+        value="${esc(days)}" ${dis} /><i>days late</i></label>
+      <span class="set-line" style="margin:0">One mail per step, and only once.</span>
+    </div>
+  </div>`;
+}
+
 function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
   const dis = canEdit ? '' : 'disabled';
   // The master switch owns the three below it. While it is off they are shown
@@ -7463,11 +7499,31 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
         : `<div class="mail-people-list">
             ${[...byDept.entries()].map(([dept, people]) => {
               const on = people.filter((u) => !mute.has(String(u.sub))).length;
+              // The department's own answer, in one picker: everyone on the
+              // floor, or only one role on it. It is read off the switches
+              // below, so the picker can never say something the row does not -
+              // and it is a shortcut, not a second copy of the truth.
+              const roles = [...new Set(people.map((u) => String(u.role || 'viewer')))];
+              const muted = people.filter((u) => mute.has(String(u.sub)));
+              const unmuted = people.filter((u) => !mute.has(String(u.sub)));
+              let deptRole = '';
+              if (muted.length && unmuted.length) {
+                const only = [...new Set(unmuted.map((u) => String(u.role || 'viewer')))];
+                if (only.length === 1) deptRole = only[0];
+              } else if (muted.length && !unmuted.length) {
+                deptRole = ''; // everyone off is not a role
+              }
               return `
               <div class="mail-dept">
                 <div class="mail-dept-head">
                   <span class="mail-dept-name">${esc(dept)}</span>
                   <span class="mail-dept-count">${mailOn ? on : 0}/${people.length}</span>
+                  <label class="mail-dept-pick" title="Mail everyone on this floor, or only one role">
+                    <select data-dept-role="${esc(dept)}" ${kidsDis} aria-label="Who on ${esc(dept)} gets mail">
+                      <option value=""${deptRole === '' ? ' selected' : ''}>Everyone</option>
+                      ${roles.map((r) => `<option value="${esc(r)}"${deptRole === r ? ' selected' : ''}>${esc(roleLabel(r))} only</option>`).join('')}
+                    </select>
+                  </label>
                   <button type="button" class="link-btn small" data-act="mail-dept-all" data-dept="${esc(dept)}" ${kidsDis}>
                     All on
                   </button>
@@ -7487,7 +7543,8 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
                       <span class="mail-person-role">${esc(roleLabel(u.role))}</span>
                     </span>
                     <span class="mail-person-mail">${esc(u.email)}${mailTodayChip(u.sub)}</span>
-                    <input type="checkbox" data-mail-person="${esc(u.sub)}" ${off ? '' : 'checked'} ${kidsDis}
+                    <input type="checkbox" data-mail-person="${esc(u.sub)}" data-role="${esc(u.role || 'viewer')}"
+                           ${off ? '' : 'checked'} ${kidsDis}
                            aria-label="${esc(u.name || u.email)} gets mail" />
                     <span class="switch-track"><span class="switch-dot"></span></span>
                   </label>`;
@@ -7698,7 +7755,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
       <div class="inline" style="gap:8px">
         <button type="button" class="btn ghost small" data-act="mail-preview">Preview Mail</button>
         <button type="button" class="btn ghost small" data-act="mail-test" ${dis}>Send Test</button>
-        <button type="button" class="btn primary small" data-act="mail-save" ${dis}>Save Settings</button>
+
       </div>
     </div>
   </div>`;
@@ -7745,6 +7802,27 @@ function toggleDept(dept, on) {
   // badge/counters above in step with the rows.
   refreshMailPeopleCount();
   if (touched) toast(`${dept}: ${on ? 'all on' : 'all off'} - press Save Settings to keep it`, 'ok');
+}
+
+// One role, one floor: the shortcut behind the department's picker. It moves the
+// same checkboxes All on / All off move - so a person can still be switched
+// individually afterwards, and nothing is saved until Save.
+function deptRole(select) {
+  const block = select.closest('.mail-dept');
+  if (!block) return;
+  const want = String(select.value || '');
+  let touched = 0;
+  for (const box of block.querySelectorAll('[data-mail-person]')) {
+    const on = want === '' || String(box.getAttribute('data-role') || '') === want;
+    if (box.checked !== on) { box.checked = on; touched++; }
+  }
+  refreshMailPeopleCount();
+  const dept = select.getAttribute('data-dept-role') || 'This floor';
+  if (!touched) return;
+  const label = want ? select.options[select.selectedIndex].textContent.trim() : 'Everyone';
+  const mute = Array.from(document.querySelectorAll('[data-mail-person]'))
+    .filter((b) => !b.checked).map((b) => b.getAttribute('data-mail-person'));
+  saveNotifyExtra({ mailMute: mute }, `${dept}: ${label}`);
 }
 
 /* ── access control, one person at a time ─────────────────────── */
@@ -7826,10 +7904,10 @@ const ASSIGN_STAGE_ROWS = [
   { key: 'des' }, { key: 'mat' }, { key: 'ps' }, { key: 'pf' }, { key: 'dsp' },
 ];
 const ASSIGN_MODES = [
-  { id: 'off', label: 'Off - nobody is put on it' },
-  { id: 'pool', label: 'Pool - whoever accepts' },
-  { id: 'busy', label: 'Least busy on the floor' },
-  { id: 'named', label: 'A named person' },
+  { id: 'off', label: 'Nobody', hint: 'The step waits in the pool like it always has' },
+  { id: 'pool', label: 'Pool', hint: 'Anyone on that floor may accept it' },
+  { id: 'busy', label: 'Least busy', hint: 'The person on that floor with the fewest open steps' },
+  { id: 'named', label: 'Named person', hint: 'One person gets every step of this kind' },
 ];
 
 const ACCESS_PRESET_ROLES = ['owner', 'admin', 'manager', 'editor', 'viewer'];
@@ -8385,7 +8463,7 @@ async function saveMailPerson(sub, on) {
   const notify = mailNotifyFromDom();
   S.d.settings.notify = { ...before, mailMute: notify.mailMute };
   try {
-    const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
+    const res = await apiWithDelta('/api/settings', 'PUT', { notify });
     apply(res);
     render();
     toast(on ? 'They will get the briefing.' : 'They will get no mail at all.', on ? 'ok' : 'warn');
@@ -8487,7 +8565,7 @@ async function saveNotifyExtra(patch, message = 'Saved') {
   if (!S.d || !S.d.settings) return;
   const notify = { ...mailNotifyFromDom(), ...patch };
   try {
-    const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
+    const res = await apiWithDelta('/api/settings', 'PUT', { notify });
     apply(res);
     render();
     if (message) toast(message, 'ok');
@@ -9750,6 +9828,7 @@ function viewSettings() {
   const mailFull = `
   ${mailPrefCard()}
     ${mailDispatchCard(s, nfy, canEdit, tzNow, channels)}
+    ${lateMailCard(s, nfy, canEdit)}
   <div class="card" style="margin-top:14px">
     <div class="card-head">
       <div class="lead">
@@ -9766,9 +9845,6 @@ function viewSettings() {
       <label class="field"><span>Automation webhook (optional)</span>
         <input type="url" data-notify="webhook" value="${esc(nfy.webhook || '')}" placeholder="https://api.yourdomain.com/webhook..." ${canEdit ? '' : 'disabled'} />
       </label>
-      <label class="field"><span>Escalate after</span>
-        <span class="set-unitbox"><input type="number" min="1" max="60" step="1" data-notify="escalate" value="${esc(nfy.escalate || 2)}" ${canEdit ? '' : 'disabled'} /><i>days late</i></span>
-      </label>
     </div>
     <div class="del-foot">
       <p class="sub-line">Missing API keys are logged as failed sends. The bell in the app always works.</p>
@@ -9776,7 +9852,6 @@ function viewSettings() {
         ${canEdit ? '<button class="btn ghost small" data-act="test-alert">Send test alert</button>' : ''}
         ${canEdit ? '<button class="btn ghost small" data-act="run-sweep">Run daily sweep</button>' : ''}
         ${canEdit ? '<button class="btn ghost small" data-act="run-escalations">Run escalation</button>' : ''}
-        ${canEdit ? '<button class="btn primary" data-act="save-alerts">Save delivery settings</button>' : ''}
       </div>
     </div>
   </div>
@@ -9813,6 +9888,14 @@ function viewSettings() {
       </table>
     </div>
   </div>
+
+  <div class="set-savebar">
+    <span class="set-savebar-note">One save: the schedule, the switches, who gets it, the late numbers and the addresses.</span>
+    <div class="inline">
+      ${canEdit ? '<button class="btn ghost small" data-act="mail-preview">Preview</button>' : ''}
+      ${canEdit ? '<button class="btn primary" data-act="mail-save">Save mail settings</button>' : ''}
+    </div>
+  </div>
 `;
 
   const broadcastCard = `
@@ -9845,47 +9928,24 @@ function viewSettings() {
   <div class="split set-plan">
     <div class="set-col">
       <div class="card set-card">
-        <p class="set-eyebrow">Stage rules</p>
-        <h3 class="set-h">Lead Times &amp; Plant Capacity</h3>
+        <h3 class="set-h">Lead times</h3>
+        <p class="set-line">How many days each step takes. Production days = MT ÷ capacity.</p>
         <div class="set-grid">
           ${unitField('Design &amp; BOM', 'dur_des', s.dur.des, 'days', canEdit)}
           ${unitField('Drawing approval', 'dur_apr', s.dur.apr, 'days', canEdit)}
           ${unitField('Material procurement', 'dur_pro', s.dur.pro, 'days', canEdit)}
           ${unitField('QC inspection', 'dur_qc', s.dur.qc, 'day', canEdit)}
           ${unitField('Packing &amp; dispatch', 'dur_dsp', s.dur.dsp, 'day', canEdit)}
-          ${unitField('Plant capacity (MT / working day)', 'cap', s.cap, 'MT / day', canEdit, 0.1, true)}
-          ${unitField('Tight buffer alert (days)', 'tight', s.tight, 'days', canEdit)}
-          <p class="set-note">Production days are calculated as ROUNDUP(MT ÷ capacity) unless an order overrides them.</p>
-        </div>
-      </div>
-
-      <div class="card set-card">
-        <p class="set-eyebrow">Chase</p>
-        <h3 class="set-h">How long a stage may sit</h3>
-        <p class="set-sub">Days past its date before it counts as late, and how often the people on
-          it are mailed while it sits. A drawing and a QC check are not the same wait.</p>
-        <div class="sla-rows">
-          ${(S.d.meta.stages || []).map((st) => {
-            const row = (s.stageSla || {})[st.key] || { days: 1, mailEvery: 4 };
-            return `<div class="sla-row">
-              <span class="sla-name">${esc(st.label)}<small>${esc(st.dept)}</small></span>
-              <label class="sla-field"><input type="number" min="0" max="60" step="1"
-                data-sla="${esc(st.key)}:days" value="${esc(row.days)}" ${canEdit ? '' : 'disabled'} /><i>days late</i></label>
-              <label class="sla-field"><input type="number" min="1" max="168" step="1"
-                data-sla="${esc(st.key)}:hours" value="${esc(row.mailEvery)}" ${canEdit ? '' : 'disabled'} /><i>mail every h</i></label>
-            </div>`;
-          }).join('')}
+          ${unitField('Plant capacity', 'cap', s.cap, 'MT / day', canEdit, 0.1, true)}
+          ${unitField('Tight buffer', 'tight', s.tight, 'days', canEdit)}
         </div>
       </div>
 
       <div class="card set-card" data-assign-card>
-        <p class="set-eyebrow">Assignment</p>
         <h3 class="set-h">Who gets the work</h3>
-        <p class="set-sub">A step that is nobody's sits until somebody takes it. Say who should get
-          it the moment it becomes live: the least busy person on that floor, one named person, or
-          leave it in the pool for whoever accepts. Approval and QC are always a pool - they are a
-          signature, not a queue of one.</p>
+        <p class="set-line">When a step goes live and nobody holds it. Approval and QC stay a pool.</p>
         <div class="asg-rows">
+          <div class="asg-hrow"><span>Stage</span><span>Rule</span><span>Person</span></div>
           ${ASSIGN_STAGE_ROWS.map((row) => {
             const st = (S.d.meta.stages || []).find((m) => m.key === row.key) || { label: row.key, dept: '' };
             const rule = (s.assign || {})[row.key] || { mode: 'off' };
@@ -9896,7 +9956,7 @@ function viewSettings() {
               <span class="asg-name">${esc(st.label)}<small>${esc(st.dept)}</small></span>
               <label class="asg-field">
                 <select data-assign="${esc(row.key)}" ${canEdit ? '' : 'disabled'}>
-                  ${ASSIGN_MODES.map((m) => `<option value="${m.id}"${m.id === mode ? ' selected' : ''}>${m.label}</option>`).join('')}
+                  ${ASSIGN_MODES.map((m) => `<option value="${m.id}" title="${esc(m.hint)}"${m.id === mode ? ' selected' : ''}>${m.label}</option>`).join('')}
                 </select>
               </label>
               <label class="asg-field asg-who"${mode === 'named' ? '' : ' hidden'}>
@@ -9908,19 +9968,17 @@ function viewSettings() {
             </div>`;
           }).join('')}
         </div>
-        <p class="set-note">A step somebody has already accepted is never reassigned. A named person
-          who is switched off falls back to the least busy on that floor.</p>
+        <p class="set-line set-foot">An accepted step is never reassigned. A named person who is switched off falls back to the least busy.</p>
       </div>
 
       <div class="card set-card">
         <div class="set-card-top">
           <div>
-            <p class="set-eyebrow">Calendar / Working days</p>
-            <h3 class="set-h">Working Days</h3>
+            <h3 class="set-h">Working days</h3>
+            <p class="set-line">Unticked days are a weekly off. Holidays are skipped by every date.</p>
           </div>
           <div class="set-card-tags">
             <span class="set-pill" data-workweek>${DAYS.length - s.off.length} working days / week</span>
-            <span class="set-hint">Unchecked days are treated as weekly off</span>
           </div>
         </div>
         <div class="set-days">
@@ -9928,7 +9986,7 @@ function viewSettings() {
             <input type="checkbox" data-off="${i}" ${s.off.includes(i) ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
             <i aria-hidden="true">&#10003;</i><span>${d}</span></label>`).join('')}
         </div>
-        <p class="set-eyebrow set-eyebrow-gap">Holidays</p>
+        <p class="set-mini">Holidays</p>
         <div class="inline">
           <input type="date" id="holidayDate" ${canEdit ? '' : 'disabled'} />
           <button class="btn small ghost" data-act="add-holiday" ${canEdit ? '' : 'disabled'}>+ Add holiday</button>
@@ -9964,7 +10022,7 @@ function viewSettings() {
           <button class="btn ghost small" data-act="export">Export orders CSV</button>
           <button class="btn ghost small" data-act="import" ${cap('order') ? '' : 'disabled'}>Import orders</button>
         </div>
-        <p class="sub-line" style="margin-top:10px">The backup is every table in the workspace as a zip - the order book, the notes, the invoices and who did what - with an Excel copy of each list. Passwords and photographs stay on the server. Export before a bulk import: imports always create new orders.</p>
+        <p class="sub-line" style="margin-top:10px">Every table as a zip, with a CSV of each list. Passwords and photos stay on the server. Export before an import - imports only create orders.</p>
       </div>` : ''}
       ${myAccessCard()}
   </div>
@@ -9979,7 +10037,7 @@ function viewSettings() {
 
   ${panel('documents', documentsPanel(canEdit))}
 
-  ${panel('mail', `${broadcastCard}${canAccess ? mailFull : ''}`)}
+  ${panel('mail', `${canAccess ? mailFull : ''}${broadcastCard}`)}
 
   `;
 }
@@ -18151,20 +18209,35 @@ const ACTIONS = {
   },
 
   'mail-save': async () => {
-    // The panel's own Save is the wide door: it takes the switches, the
-    // schedule and anything typed in the address table that has not been saved
-    // by its own button yet, in one write.
+    // One button for one tab, and it sends only the two things that tab owns:
+    // the delivery settings and the late-mail numbers. Sending the whole
+    // settings object was how a save here could put back a planning number the
+    // operator had changed a minute earlier - the same value written twice, from
+    // two cards that did not know about each other.
     const typedRoutes = $$('[data-route]').length ? routesFromDom() : null;
     const notify = typedRoutes
       ? { ...mailNotifyFromDom(), routes: { ...(S.d.settings.notify.routes || {}), ...typedRoutes } }
       : mailNotifyFromDom();
-    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, notify }; });
+    const stageSla = { ...(S.d.settings.stageSla || {}) };
+    let bad = '';
+    $$('[data-sla]').forEach((input) => {
+      const [key, which] = String(input.dataset.sla || '').split(':');
+      if (!key || !which) return;
+      const n = Number(input.value);
+      if (!Number.isFinite(n) || n < (which === 'days' ? 0 : 1) || n > (which === 'days' ? 60 : 168)) {
+        bad = bad || `${key}: ${which === 'days' ? '0 to 60 days' : '1 to 168 hours'}`;
+        return;
+      }
+      stageSla[key] = { ...(stageSla[key] || { days: 1, mailEvery: 4 }), [which === 'days' ? 'days' : 'mailEvery']: n };
+    });
+    if (bad) { toast(`Check the late-mail numbers - ${bad}`, 'err'); return; }
+    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, notify, stageSla }; });
     try {
-      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
+      const res = await apiWithDelta('/api/settings', 'PUT', { notify, stageSla });
       preview.commit();
       apply(res); render();
       const warn = (res && res.warnings) || [];
-      toast(warn.length ? warn[0] : 'Dispatch settings saved', warn.length ? 'err' : 'ok');
+      toast(warn.length ? warn[0] : 'Mail settings saved', warn.length ? 'err' : 'ok');
     } catch (e) {
       preview.rollback();
       render();
@@ -18335,38 +18408,6 @@ const ACTIONS = {
     }
   },
 
-  'save-alerts': async () => {
-    // This button saves the *delivery channel* card. The email identity, the
-    // briefing time, the limits and the senders belong to the dispatch card and
-    // are saved by its own button. Reading them here read fields that are no
-    // longer on this card - which parsed as empty and silently wiped the
-    // timezone, the From name, the From address and the test recipient every
-    // time somebody pressed Save on this card. Start from the saved settings
-    // and overwrite only what this card actually owns.
-    const base = S.d.settings.notify || {};
-    const val = (k) => (($(`[data-notify="${k}"]`) || {}).value || '').trim();
-    const notify = {
-      ...base,
-      whatsapp: !!($('[data-notify="whatsapp"]') || {}).checked,
-      webhook: val('webhook'),
-      escalate: Number(val('escalate')) || 2,
-      leadership: Array.from(document.querySelectorAll('[data-lead]'))
-        .filter((el) => el.checked).map((el) => el.getAttribute('data-lead')),
-    };
-    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, notify }; });
-    try {
-      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
-      preview.commit();
-      apply(res); render();
-      const warn = (res && res.warnings) || [];
-      if (warn.length) toast(`Saved, with a change: ${warn[0]}`, 'err');
-      else toast('Alert settings saved', 'ok');
-    } catch (e) {
-      preview.rollback();
-      render();
-      toast(e.message, 'err');
-    }
-  },
   'preview-digest': async () => {
     window.open('/api/digest/preview', '_blank', 'noopener');
   },
@@ -18513,16 +18554,6 @@ const ACTIONS = {
     const capVal = $('[data-set="cap"]');
     const tight = $('[data-set="tight"]');
     const off = $$('[data-off]').filter((i) => i.checked).map((i) => Number(i.dataset.off));
-    // Per-stage chase: the two numbers beside each stage, read off the form so a
-    // typo is refused before it reaches the cron.
-    const stageSla = { ...(S.d.settings.stageSla || {}) };
-    $$('[data-sla]').forEach((input) => {
-      const [key, which] = String(input.dataset.sla || '').split(':');
-      if (!key || !which) return;
-      const row = { ...(stageSla[key] || { days: 1, mailEvery: 4 }) };
-      row[which === 'days' ? 'days' : 'mailEvery'] = Number(input.value);
-      stageSla[key] = row;
-    });
     // Who gets the work, read off the same card. A named rule with no person is
     // saved as least busy: a rule that assigns to nobody is not a rule.
     const assign = { ...(S.d.settings.assign || {}) };
@@ -18535,15 +18566,16 @@ const ACTIONS = {
       const mode = asked === 'named' && !sub ? 'busy' : asked;
       assign[key] = { mode, sub: mode === 'named' ? sub : null };
     });
+    // Only the plan: the lead times, the calendar and who gets the work. The
+    // mail numbers moved to the Mail tab, and the access matrix has its own
+    // card - a save that carries every key is a save that can undo somebody
+    // else's change.
     const body = {
       dur,
       cap: capVal ? Number(capVal.value) : S.d.settings.cap,
       tight: tight ? Number(tight.value) : S.d.settings.tight,
       off,
       holidays: S.d.settings.holidays,
-      access: S.d.settings.access,
-      notify: S.d.settings.notify,
-      stageSla,
       assign,
     };
     // The panel is saved on the click: every number on it is in the record
@@ -19645,6 +19677,10 @@ document.addEventListener('change', async (ev) => {
  * save instead of a stale label that only catches up after a reload. */
 document.addEventListener('change', (ev) => {
   const t = ev.target;
+  if (t.getAttribute && t.getAttribute('data-dept-role')) {
+    deptRole(t);
+    return;
+  }
   if (t.getAttribute && t.getAttribute('data-mail-person')) {
     refreshMailPeopleCount();
   }
