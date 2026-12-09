@@ -74,7 +74,7 @@ ok(/if \(o\.live\.held\) continue;/.test(workerSrc), 'the alert sweep skips a he
 
 /* ── the Access Control tick ────────────────────────────────── */
 ok(/export const ACCESS_ACTIONS = \[[\s\S]*?'hold'/.test(planSrc), "'hold' is an access action");
-ok(/ACCESS_VERSION = 8/.test(planSrc), 'the matrix rules are on version 8');
+ok(/ACCESS_VERSION = 9/.test(planSrc), 'the matrix rules are on version 9');
 ok(/const giveHold =/.test(planSrc) && /list\.includes\('approve'\) \|\| list\.includes\('ovr'\)/.test(planSrc),
   'an upgrade gives the tick to whoever already overrides or approves');
 ok(/\[...ACCESS_ACTIONS, ...WORK_PAGES, 'page_settings'\]/.test(planSrc), 'and the owner has it by default');

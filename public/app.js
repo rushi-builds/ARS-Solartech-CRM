@@ -1025,6 +1025,12 @@ const VIEWS = {
   analytics: { title: 'Analytics', sub: 'Throughput, department cycle times and delivery performance', icon: 'chart' },
   kit: { title: 'Dispatch kit', sub: 'The paperwork for one lorry load', icon: 'truck' },
   design: { title: 'Design desk', sub: 'Drawings on the desk, in the pool and waiting on the TL', icon: 'pen' },
+  // One desk per floor, drawn by one function: the same three questions a
+  // department asks every morning, answered where that department works.
+  purchase: { title: 'Purchase desk', sub: 'Material to raise, material on its way, and material that is late', icon: 'box' },
+  production: { title: 'Production floor', sub: 'Batches to start, batches on the floor, and what is running late', icon: 'gear' },
+  qc: { title: 'QC desk', sub: 'Inspection coming in, inspection on the sheet, and what failed', icon: 'shield' },
+  dispatchdesk: { title: 'Dispatch desk', sub: 'Ready to load, partly gone, and what is still standing in the yard', icon: 'truck' },
   reports: { title: 'Reports', sub: 'The documents that leave the building - print, or save as PDF', icon: 'file' },
   // The report itself is a document rather than a page: it carries which one,
   // and for an order file which order. Like the kit it is not in the nav.
@@ -2530,7 +2536,7 @@ function render() {
     // A hand-typed hash, or a tick the admin took away while this tab was open.
     // Nothing behind it is drawn, and nothing is fetched for it.
     const was = VIEWS[S.view] ? VIEWS[S.view].title : 'That screen';
-    const fallback = ['dashboard', 'orders', 'design', 'dispatch', 'reports', 'customers',
+    const fallback = ['dashboard', 'orders', 'design', 'purchase', 'production', 'qc', 'dispatchdesk', 'dispatch', 'reports', 'customers',
       'capacity', 'analytics', 'users', 'settings', 'activity', 'sessions']
       .find((v) => canPage(v));
     if (fallback) {
@@ -2603,6 +2609,10 @@ function render() {
     dashboard: viewDashboard,
     orders: viewOrders,
     design: viewDesign,
+    purchase: () => viewDesk('purchase'),
+    production: () => viewDesk('production'),
+    qc: () => viewDesk('qc'),
+    dispatchdesk: () => viewDesk('dispatch'),
     dispatch: viewDispatch,
     capacity: viewCapacity,
     users: viewUsers,
@@ -2920,7 +2930,8 @@ function renderNav() {
   // exactly the list the admin handed this account - nothing is drawn that the
   // screen behind it would refuse to open.
   const items = [
-    { id: 'dashboard' }, { id: 'orders' }, { id: 'design' }, { id: 'dispatch' }, { id: 'reports' }, { id: 'customers' },
+    { id: 'dashboard' }, { id: 'orders' }, { id: 'design' }, { id: 'purchase' }, { id: 'production' },
+    { id: 'qc' }, { id: 'dispatchdesk' }, { id: 'dispatch' }, { id: 'reports' }, { id: 'customers' },
     { id: 'capacity' }, { id: 'analytics' },
     { sep: 'Administration' },
     { id: 'users' },
@@ -6863,6 +6874,317 @@ function viewDesign() {
   </div>`;
 }
 
+/* ── the department desks ───────────────────────────────────────
+ *
+ * Five floors ask the same question every morning: what is on my desk, what is
+ * in the pool, and what is late. The Design desk answered it first and its
+ * shape was right, so this is that shape written once and driven from a
+ * profile - not four more copies of it.
+ *
+ * The Design desk keeps its own function and its own words; `viewDesk` is the
+ * same idea for the floors that had no screen and no word yet. Every tab here
+ * is a question the floor actually asks, and every list is read from the same
+ * snapshot the rest of the app draws from: no new endpoint, no new table.
+ */
+
+/** The numbered stage meta for a key, or a fallback that still renders. */
+function stageMetaFor(key) {
+  const meta = (S.d && S.d.meta && Array.isArray(S.d.meta.stages)) ? S.d.meta.stages : [];
+  const hit = meta.find((m) => m.key === key);
+  if (hit) return hit;
+  const fallback = {
+    mat: { key: 'mat', no: 3, label: 'Material procurement', actual: 'Material planning', dept: 'Purchase' },
+    ps: { key: 'ps', no: 4, label: 'Production start', actual: 'Production', dept: 'Production' },
+    pf: { key: 'pf', no: 4, label: 'Production completion', actual: 'Production', dept: 'Production' },
+    qc: { key: 'qc', no: 5, label: 'QC inspection', actual: 'Quality inspection', dept: 'QA / QC' },
+    dsp: { key: 'dsp', no: 6, label: 'Dispatch', actual: 'Packing & dispatch', dept: 'Dispatch' },
+  }[key];
+  return fallback || { key, no: 0, label: key, actual: key, dept: '' };
+}
+
+/** Which floor is the one after this step - the people who find the fault. */
+const NEXT_STAGE_OF = { des: 'apr', sal: 'des', apr: 'mat', mat: 'ps', ps: 'pf', pf: 'qc', qc: 'dsp' };
+
+/**
+ * The four floors, and the two facts each of them needs.
+ *
+ * `arrived` is when the order has actually reached this floor - the step before
+ * is done, so there is something to work on. `open` is when the floor still has
+ * work: a batch stays on the Production floor from the moment it starts until
+ * Production is *complete*, which is two ticks, not one. Getting that wrong is
+ * how a running batch falls off the floor it is sitting on.
+ *
+ * `poolKey` is the tick that takes the work into somebody's hands, so the pool
+ * and "my work" are cut from the same seam the stage table uses.
+ */
+const DESK_PROFILES = {
+  purchase: {
+    stage: 'mat',
+    page: 'page_purchase',
+    title: 'Purchase desk',
+    sub: 'Material to raise, material on its way, and material that is late',
+    icon: 'box',
+    eyebrow: 'Purchase desk',
+    // Material can be raised once the drawing exists - it runs beside approval,
+    // which is the same overlap the plan itself makes.
+    arrived: (o) => !!((o.a || {}).des),
+    open: (o) => !(o.a || {}).mat,
+    poolKey: 'mat',
+    empty: {
+      pool: ['Nothing to raise', 'New orders arrive here as soon as the drawing is done.'],
+      mine: ['Nothing on your desk', 'Material you take lands here, with its planned date.'],
+      late: ['Nothing is late', 'Every order on this desk is inside its date.'],
+      all: ['No material is pending', 'Every order on the book has its material in.'],
+    },
+    labels: { pool: 'To raise', mine: 'My work', late: 'Late', all: 'All purchase' },
+    defaultTab: 'pool',
+  },
+  production: {
+    stage: 'ps',
+    page: 'page_production',
+    title: 'Production floor',
+    sub: 'Batches to start, batches on the floor, and what is running late',
+    icon: 'gear',
+    eyebrow: 'Production floor',
+    arrived: (o) => !!((o.a || {}).mat),
+    // Two ticks make one floor: it opens at Production start and closes only at
+    // Production completion. Until then the batch is standing in the shop.
+    open: (o) => !((o.a || {}).pf),
+    poolKey: 'ps',
+    empty: {
+      pool: ['Nothing to start', 'A batch arrives here when its drawing is approved and its material is in.'],
+      mine: ['Nothing on the floor', 'A batch you start lands here until it is finished.'],
+      late: ['Nothing is late', 'Every batch on the floor is inside its date.'],
+      all: ['No batch is open', 'Every order on the book has been produced.'],
+    },
+    labels: { pool: 'To start', mine: 'Running', late: 'Late', all: 'All production' },
+    defaultTab: 'pool',
+  },
+  qc: {
+    stage: 'qc',
+    page: 'page_qc',
+    title: 'QC desk',
+    sub: 'Inspection coming in, inspection on the sheet, and what failed',
+    icon: 'shield',
+    eyebrow: 'QC desk',
+    arrived: (o) => !!((o.a || {}).pf),
+    open: (o) => !(o.a || {}).qc,
+    // An inspection is a pool by nature: whoever is free picks it up. There is
+    // no "my work" here, and inventing one would draw a second Design desk.
+    poolKey: 'qc',
+    noMine: true,
+    empty: {
+      pool: ['Nothing to inspect', 'A batch arrives here the moment Production finishes it.'],
+      late: ['Nothing is late', 'Every inspection on this desk is inside its date.'],
+      all: ['No inspection is pending', 'Every order on the book has been cleared.'],
+    },
+    labels: { pool: 'To inspect', late: 'Late', all: 'All inspections' },
+    defaultTab: 'pool',
+  },
+  dispatch: {
+    stage: 'dsp',
+    page: 'page_dispatchdesk',
+    title: 'Dispatch desk',
+    sub: 'Ready to load, partly gone, and what is still standing in the yard',
+    icon: 'truck',
+    eyebrow: 'Dispatch desk',
+    arrived: (o) => !!((o.a || {}).qc),
+    open: (o) => !(o.a || {}).dsp,
+    poolKey: 'dsp',
+    empty: {
+      pool: ['Nothing is ready', 'An order arrives here when QC clears it.'],
+      mine: ['Nothing is being loaded', 'A load you take lands here until the lorry leaves.'],
+      late: ['Nothing is late', 'Every load on this desk is inside its date.'],
+      all: ['Nothing is waiting to go', 'Every order on the book has left the yard.'],
+    },
+    labels: { pool: 'Ready to load', mine: 'Loading', late: 'Late', all: 'All dispatch' },
+    defaultTab: 'pool',
+  },
+};
+
+/** The profile for a page, or null when the page is not a desk. */
+function deskProfileFor(view) {
+  return DESK_PROFILES[view] || null;
+}
+
+/** The people on a stage of an order, the same shape the stage table reads. */
+function deskPeople(o, stage) {
+  const a = ((o.asg || {})[stage]) || {};
+  if (Array.isArray(a.all) && a.all.length) return a.all.filter((p) => p && p.sub);
+  return a.sub ? [{ sub: a.sub, name: a.name }] : [];
+}
+
+/** How long is left on this step - the same number the Stages card shows. */
+function deskDue(o, stage) {
+  const d = ((o.live && o.live.countdown) || {})[stage];
+  if (d === null || d === undefined) return { text: '', tone: '', days: 9999 };
+  if (d < 0) return { text: `${Math.abs(d)}d late`, tone: 'late', days: d };
+  if (d === 0) return { text: 'due today', tone: 'today', days: d };
+  return { text: `${d}d left`, tone: '', days: d };
+}
+
+/** Where this order has got to on this step, in the words the floor uses. */
+function deskState(o, stage) {
+  const appr = ((o.apr || {})[stage]) || {};
+  if (appr.state === 'changes') return { label: 'Changes needed', tone: 'bad', icon: 'warn' };
+  if ((o.hold || {})[stage]) return { label: 'On hold', tone: 'wait', icon: 'clock' };
+  if (o.a && o.a[stage]) return { label: 'Done', tone: 'done', icon: 'check' };
+  if (deskPeople(o, stage).length) return { label: 'In progress', tone: 'on', icon: 'clock' };
+  return { label: 'Not started', tone: 'idle', icon: 'clock' };
+}
+
+/**
+ * One floor's desk.
+ *
+ * Read top to bottom: who am I on this floor, what can I do, which list am I
+ * looking at, then draw four cards and the rows behind them. Nothing here
+ * writes; accepting, assigning and finishing are the same handlers the stage
+ * table already uses, so a desk cannot drift from the drawer.
+ */
+function viewDesk(view) {
+  const P = DESK_PROFILES[view];
+  if (!P) return '';
+  const m = stageMetaFor(P.stage);
+  const stage = P.stage;
+  const team = stageTeam(m);
+  const me = (S.d.me || {}).sub;
+  const mayAct = cap(stage);
+  const all = (S.d.orders || []).filter((o) => o && o.status === 'open');
+
+  // What this floor actually has in front of it: the order has reached the
+  // floor, and the floor has not finished with it. A closed order is on no
+  // desk at all, and an order that has not arrived is on a floor below.
+  const live = all.filter((o) => P.arrived(o) && P.open(o));
+  const pool = live.filter((o) => !(o.a || {})[P.poolKey] && !deskPeople(o, P.poolKey).length);
+  const mine = P.noMine
+    ? []
+    : live.filter((o) => deskPeople(o, P.poolKey).some((p) => p.sub === me));
+  // "Late" is its own list, drawn from the same rows, so the tab and the card
+  // above it can never disagree about how many are late.
+  const lateAll = live.filter((o) => deskDue(o, stage).days < 0);
+  const changes = live.filter((o) => (((o.apr || {})[stage]) || {}).state === 'changes');
+
+  const wanted = (S.deskTab || {})[view];
+  const tabIds = ['pool', 'mine', 'late', 'changes', 'all']
+    .filter((id) => P.labels[id] && !(id === 'mine' && P.noMine)
+      && !(id === 'changes' && !changes.length));
+  const countOf = (id) => (id === 'pool' ? pool.length : id === 'mine' ? mine.length
+    : id === 'late' ? lateAll.length : id === 'changes' ? changes.length : live.length);
+  const tabs = tabIds.map((id) => ({ id, label: P.labels[id], count: countOf(id) }));
+
+  const tab = tabs.some((t) => t.id === wanted) ? wanted : P.defaultTab;
+  const list = tab === 'mine' ? mine : tab === 'pool' ? pool
+    : tab === 'late' ? lateAll : tab === 'changes' ? changes : live;
+  const ordered = list.slice().sort((a, b) =>
+    deskDue(a, stage).days - deskDue(b, stage).days || String(a.id).localeCompare(String(b.id)));
+
+  const empty = P.empty[tab] || P.empty.all;
+  const load = new Map();
+  for (const o of live) {
+    for (const p of deskPeople(o, stage)) {
+      const key = p.name || p.sub;
+      load.set(key, (load.get(key) || 0) + 1);
+    }
+  }
+  const loadChips = [...load.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([name, n]) => `<span class="dsg-load">${esc(name)} <b>${n}</b></span>`).join('');
+
+  const rowHtml = (o) => {
+    const st = deskState(o, stage);
+    const due = deskDue(o, stage);
+    const plan = ((o.live || {}).plan || {})[stage];
+    const people = deskPeople(o, stage);
+    const onIt = people.some((p) => p.sub === me);
+    const assignRight = stageAssignRight(m, onIt);
+    const canTake = !(o.a || {})[stage] && !people.length && mayAct;
+    const appr = ((o.apr || {})[stage]) || {};
+    const why = appr.note
+      ? `<div class="dsg-why">${icon('reopen')}
+          <div class="dsg-why-txt">
+            <b title="${esc(appr.note)}">${esc(appr.note)}</b>
+            <small>${esc(nameOfSub(appr.by) || 'a colleague')}${appr.at ? ` · ${fmt(String(appr.at).slice(0, 10))}` : ''}</small>
+          </div>
+        </div>`
+      : '';
+    const attr = `data-order="${esc(o.id)}" data-stage="${esc(stage)}"`;
+    return `<div class="dsg-row">
+      <div class="dsg-main">
+        <div class="dsg-line">
+          <button type="button" class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(o.id)}</button>
+          <span class="dsg-cust" title="${esc(o.customer || 'Customer')}">${esc(o.customer || 'Customer')}</span>
+          <span class="stage-chip ${esc(st.tone)}">${icon(st.icon)}<span>${esc(st.label)}</span></span>
+        </div>
+        <div class="dsg-meta">
+          <span>${esc(n1(o.kwp))} kWp</span><span class="dot">·</span>
+          <span>${esc(n1(o.mt))} MT</span><span class="dot">·</span>
+          <span class="dsg-date">${icon('calendar')}${esc(plan ? fmt(plan) : '-')}</span>
+          ${due.text ? `<span class="dsg-when ${esc(due.tone)}">${esc(due.text)}</span>` : ''}
+          ${o.files ? `<button type="button" class="dsg-files" data-act="look" data-id="${esc(o.id)}"
+            title="Look at the ${o.files === 1 ? 'file' : o.files + ' files'} on ${esc(o.id)}">${icon('paperclip')}${o.files}</button>` : ''}
+          ${(o.priority && o.priority !== 'Normal') ? `<span class="badge grey">${esc(o.priority)}</span>` : ''}
+        </div>
+        ${why}
+      </div>
+      <div class="dsg-side">
+        ${people.length || assignRight
+          ? `<div class="dsg-who stage-who">${assignRight
+              ? stagePickHtml(o, m, team, (o.asg || {})[stage] || {}, 'Assign to')
+              : `<span class="who-stack">${whoLines(people.map((p) => p.name || p.sub))}</span>`}</div>`
+          : '<span class="dsg-none">Nobody yet</span>'}
+        ${canTake ? `<button type="button" class="btn small primary" data-act="stage-claim" data-id="${esc(o.id)}" data-stage="${esc(stage)}">${icon('user')} Accept</button>` : ''}
+      </div>
+    </div>`;
+  };
+
+  const card = (tabId, html) => (tabs.some((t) => t.id === tabId)
+    ? `<button type="button" class="dsg-kpi" data-act="desk-tab" data-tab="${tabId}"
+        title="Show ${esc(P.labels[tabId] || tabId)}">${html}</button>`
+    : `<div class="dsg-kpi flat">${html}</div>`);
+
+  return `
+  <div class="grid cols-4">
+    ${card('mine', kpiTile(P.labels.mine || 'My work', mine.length, mine.length === 1 ? 'order on your desk' : 'orders on your desk', 'accent'))}
+    ${card('pool', kpiTile(P.labels.pool, pool.length, 'waiting to be taken', pool.length ? 'amber' : 'green'))}
+    ${card('late', kpiTile('Late', lateAll.length, 'past their date', lateAll.length ? 'red' : 'green'))}
+    ${card('all', kpiTile(P.labels.all, live.length, 'open on this floor', 'blue'))}
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="dsg-head">
+      <div class="lead"><span class="head-ico grey">${icon(P.icon)}</span>
+        <div><p class="h-eyebrow">${esc(P.eyebrow)}</p><h3>${esc(m.label)}</h3></div></div>
+      <div class="set-tabs" role="tablist" aria-label="${esc(P.title)}">
+        ${tabs.map((t) => `<button type="button" class="set-tab${t.id === tab ? ' on' : ''}"
+          role="tab" aria-selected="${t.id === tab ? 'true' : 'false'}"
+          data-act="desk-tab" data-tab="${esc(t.id)}">${esc(t.label)} <span class="tab-n">${t.count}</span></button>`).join('')}
+      </div>
+    </div>
+    ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the team</span>${loadChips}</div>` : ''}
+    ${ordered.length
+      ? `<div class="dsg-list">${ordered.map(rowHtml).join('')}</div>`
+      : `<div class="dsg-empty"><strong>${esc(empty[0])}</strong><span>${esc(empty[1])}</span></div>`}
+  </div>`;
+}
+
+/* ── when the lorry leaves ──────────────────────────────────────
+ *
+ * A load is not dispatched because a step was ticked; it is dispatched when the
+ * lorry leaves. These list the orders that are past QC, so the person loading
+ * the truck works from the same rows as the person who cleared it.
+ */
+function dispatchQueue() {
+  return (S.d.orders || [])
+    .filter((o) => o && o.status === 'open' && (o.a || {}).qc && !(o.a || {}).dsp)
+    .sort((a, b) => deskDue(a, 'dsp').days - deskDue(b, 'dsp').days);
+}
+
+/** Orders that have started going but not finished: the balance still in the yard. */
+function dispatchPartly() {
+  return (S.d.orders || [])
+    .filter((o) => o && o.status === 'open' && ((o.live || {}).dispatchedMt > 0))
+    .sort((a, b) => ((b.live || {}).balanceMt || 0) - ((a.live || {}).balanceMt || 0));
+}
+
 function viewCustomers() {
   const C = S.customers;
   // This page used to open on "Loading customers…" and stay there until the
@@ -7776,6 +8098,10 @@ const ACCESS_PAGES = [
   ['page_dashboard', 'Dashboard', 'Work pages'],
   ['page_orders', 'Orders', 'Work pages'],
   ['page_design', 'Design desk', 'Work pages'],
+  ['page_purchase', 'Purchase desk', 'Work pages'],
+  ['page_production', 'Production floor', 'Work pages'],
+  ['page_qc', 'QC desk', 'Work pages'],
+  ['page_dispatchdesk', 'Dispatch desk', 'Work pages'],
   ['page_dispatch', 'Dispatch log', 'Work pages'],
   ['page_reports', 'Reports', 'Work pages'],
   ['page_customers', 'Customers', 'Work pages'],
@@ -7788,6 +8114,7 @@ const ACCESS_PAGES = [
 ];
 const PAGE_OF_VIEW = {
   dashboard: 'page_dashboard', orders: 'page_orders', design: 'page_design', dispatch: 'page_dispatch',
+  purchase: 'page_purchase', production: 'page_production', qc: 'page_qc', dispatchdesk: 'page_dispatchdesk',
   reports: 'page_reports', report: 'page_reports', customers: 'page_customers',
   capacity: 'page_capacity', analytics: 'page_analytics', users: 'page_users',
   settings: 'page_settings', activity: 'page_activity', sessions: 'page_sessions',
@@ -17715,6 +18042,14 @@ const ACTIONS = {
     S.designTab = el.dataset.tab || 'pool';
     render();
   },
+  // One handler for every floor's desk, so choosing a list behaves the same
+  // whichever department is looking. The choice is remembered per page.
+  'desk-tab': (el) => {
+    const view = S.view;
+    if (!S.deskTab) S.deskTab = {};
+    S.deskTab[view] = el.dataset.tab || 'pool';
+    render();
+  },
   // The drawing, on screen, with the decision under it.
   'look': (el) => {
     lookOpen(el.dataset.id, el.dataset.file || '');
@@ -19995,7 +20330,7 @@ function routeFromHash() {
   // is even asked for. `render` checks again, because a tick can be taken away
   // while a tab is open.
   if (S.d && !canPage(want)) {
-    const fallback = ['dashboard', 'orders', 'design', 'dispatch', 'reports', 'customers',
+    const fallback = ['dashboard', 'orders', 'design', 'purchase', 'production', 'qc', 'dispatchdesk', 'dispatch', 'reports', 'customers',
       'capacity', 'analytics', 'users', 'settings', 'activity', 'sessions']
       .find((v) => canPage(v)) || 'dashboard';
     S.view = fallback;

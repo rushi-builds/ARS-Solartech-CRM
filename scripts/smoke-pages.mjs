@@ -44,9 +44,13 @@ const { DEFAULT_ACCESS, PAGE_ACTIONS, WORK_PAGES, ADMIN_PAGES, ACCESS_VERSION, w
 
 console.log('\nthe screens are their own ticks, grouped like the menu');
 {
-  ok(Array.isArray(PAGE_ACTIONS) && PAGE_ACTIONS.length === 12, 'twelve screens', String(PAGE_ACTIONS.length));
-  ok(WORK_PAGES.length === 8 && ADMIN_PAGES.length === 4, 'eight work pages and four under Administration',
+  ok(Array.isArray(PAGE_ACTIONS) && PAGE_ACTIONS.length === 16, 'sixteen screens', String(PAGE_ACTIONS.length));
+  ok(WORK_PAGES.length === 12 && ADMIN_PAGES.length === 4, 'twelve work pages and four under Administration',
     `${WORK_PAGES.length} + ${ADMIN_PAGES.length}`);
+  // One desk per floor, beside the Design desk they were modelled on.
+  for (const page of ['page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk']) {
+    ok(WORK_PAGES.includes(page), `${page} is a work page`);
+  }
   for (const page of ['page_dashboard', 'page_orders', 'page_activity', 'page_sessions']) {
     ok(PAGE_ACTIONS.includes(page), `${page} is one of them`);
   }
@@ -77,7 +81,7 @@ console.log('\nAdministration starts with the admin');
 
 console.log('\nthe upgrade adds the ticks instead of taking screens away');
 {
-  ok(ACCESS_VERSION === 8, 'the matrix rules are on version 8 (Hold order arrives)', String(ACCESS_VERSION));
+  ok(ACCESS_VERSION === 9, 'the matrix rules are on version 9 (the floor desks arrive)', String(ACCESS_VERSION));
   const old = withAccessVersion({
     access: { owner: ['order', 'page_users'], admin: ['order'], manager: ['order'], editor: ['order', 'des'], viewer: [] },
     accessVersion: 2,
