@@ -10,6 +10,7 @@ import {
   PAGE_ACTIONS,
   ACCESS_ACTIONS,
 } from './plan';
+import { quoteNo, nextQuoteSeq, quoteTotals } from './quote';
 
 /** Presets plus any custom job title an admin typed (e.g. "Store Keeper"). */
 export type Role = 'owner' | 'admin' | 'manager' | 'editor' | 'viewer' | (string & {});
@@ -3012,6 +3013,205 @@ export async function applyBomConfig(
 
 export async function clearOrderBom(db: D1Database, orderId: string): Promise<void> {
   await db.prepare('DELETE FROM order_bom WHERE order_id = ?').bind(orderId).run();
+}
+
+// ---------------------------------------------------------------- the paper before the order
+export type QuoteRow = {
+  id: string;
+  no: string;
+  customer: string;
+  project: string | null;
+  structure_type: string | null;
+  kwp: number | null;
+  mt: number | null;
+  tables: number | null;
+  ohp_pct: number | null;
+  gst_pct: number | null;
+  basic: number | null;
+  taxable: number | null;
+  total: number | null;
+  status: string;
+  sent_on: string | null;
+  valid_days: number | null;
+  po_no: string | null;
+  po_date: string | null;
+  po_value: number | null;
+  order_id: string | null;
+  notes: string | null;
+  created_at: string;
+  created_by: string | null;
+};
+
+export type QuoteLineRow = {
+  quote_id: string;
+  line_no: number;
+  description: string;
+  hsn: string | null;
+  qty: number;
+  unit: string | null;
+  rate: number;
+  remark: string | null;
+};
+
+const numOr = (v: any, d: number | null = null) => {
+  if (v === null || v === undefined || v === '') return d;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+
+/** The list, newest first - the shape the quotes page draws. */
+export async function listQuotes(db: D1Database): Promise<QuoteRow[]> {
+  const { results } = await db
+    .prepare('SELECT * FROM quotes ORDER BY created_at DESC, id DESC')
+    .all<QuoteRow>();
+  return (results || []).map((r) => ({
+    ...r,
+    kwp: numOr(r.kwp), mt: numOr(r.mt),
+    tables: numOr(r.tables, 1) || 1,
+    ohp_pct: numOr(r.ohp_pct, 0) || 0,
+    gst_pct: numOr(r.gst_pct, 18) ?? 18,
+    basic: numOr(r.basic), taxable: numOr(r.taxable), total: numOr(r.total),
+    valid_days: numOr(r.valid_days),
+    po_value: numOr(r.po_value),
+  }));
+}
+
+export async function getQuote(db: D1Database, id: string): Promise<{ quote: QuoteRow; lines: QuoteLineRow[] } | null> {
+  const all = await listQuotes(db);
+  const quote = all.find((q) => String(q.id) === String(id));
+  if (!quote) return null;
+  return { quote, lines: await quoteLinesOf(db, id) };
+}
+
+export async function quoteLinesOf(db: D1Database, quoteId: string): Promise<QuoteLineRow[]> {
+  const { results } = await db
+    .prepare('SELECT * FROM quote_lines WHERE quote_id = ? ORDER BY line_no')
+    .bind(quoteId)
+    .all<QuoteLineRow>();
+  return (results || []).map((r) => ({
+    ...r,
+    qty: Number(r.qty) || 0,
+    rate: Number(r.rate) || 0,
+  }));
+}
+
+/** Every quote's lines, for the list screen - one query, not one per row. */
+export async function allQuoteLines(db: D1Database): Promise<Record<string, QuoteLineRow[]>> {
+  const { results } = await db.prepare('SELECT * FROM quote_lines ORDER BY quote_id, line_no').all<QuoteLineRow>();
+  const by: Record<string, QuoteLineRow[]> = {};
+  for (const r of results || []) {
+    const row = { ...r, qty: Number(r.qty) || 0, rate: Number(r.rate) || 0 };
+    (by[row.quote_id] || (by[row.quote_id] = [])).push(row);
+  }
+  return by;
+}
+
+/**
+ * Create or update a quotation.
+ *
+ * Totals are recomputed here from the lines rather than trusted from the caller:
+ * the screen sends what the person typed, and the number on the paper has to be
+ * the number the engine derives. A quote whose stored total says something its
+ * lines do not is a quote that will be argued about.
+ */
+export async function saveQuote(
+  db: D1Database,
+  input: Record<string, any>,
+  lines: Array<Record<string, any>>,
+  by: string,
+): Promise<{ id: string; no: string; total: number } | null> {
+  const customer = String(input.customer || '').trim();
+  if (!customer) return null;
+
+  const clean = (lines || [])
+    .map((l, i) => ({
+      line_no: i + 1,
+      description: String(l.description || '').trim(),
+      hsn: l.hsn ? String(l.hsn).trim().slice(0, 20) : null,
+      qty: Math.max(0, Number(l.qty) || 0),
+      unit: l.unit ? String(l.unit).trim().slice(0, 12) : null,
+      rate: Math.max(0, Math.round((Number(l.rate) || 0) * 100) / 100),
+      remark: l.remark ? String(l.remark).trim().slice(0, 200) : null,
+    }))
+    // A line with neither words nor money is a blank row on the sheet, not a line.
+    .filter((l) => l.description || l.rate > 0);
+
+  const ohpPct = Math.min(100, Math.max(0, Number(input.ohp_pct) || 0));
+  const gstPct = input.gst_pct === null || input.gst_pct === undefined || input.gst_pct === ''
+    ? 18 : Math.min(50, Math.max(0, Number(input.gst_pct) || 0));
+  const totals = quoteTotals(clean as any, { ohpPct, gstPct });
+
+  const id = input.id ? String(input.id) : `Q-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const existing = await getQuote(db, id);
+  const no = existing ? existing.quote.no : quoteNo(nextQuoteSeq(await listQuotes(db)));
+  const at = nowISO();
+
+  const cols: Record<string, any> = {
+    customer,
+    project: input.project ? String(input.project).trim() : null,
+    structure_type: input.structure_type ? String(input.structure_type).trim() : null,
+    kwp: numOr(input.kwp),
+    mt: numOr(input.mt),
+    tables: Math.max(1, Number(input.tables) || 1),
+    ohp_pct: ohpPct,
+    gst_pct: gstPct,
+    basic: totals.basic,
+    taxable: totals.taxable,
+    total: totals.total,
+    // `converted` is set by the handoff and never by this route: a quote that
+    // says it became an order when no order exists is a lie the screen tells.
+    status: ['draft', 'sent', 'accepted', 'po_received', 'lost'].includes(String(input.status))
+      ? String(input.status) : (existing ? existing.quote.status : 'draft'),
+    sent_on: validDate(String(input.sent_on || '')) || (existing ? existing.quote.sent_on : null),
+    valid_days: Math.max(0, Math.min(365, Number(input.valid_days) || 0)) || null,
+    po_no: input.po_no ? String(input.po_no).trim().slice(0, 60) : null,
+    po_date: validDate(String(input.po_date || '')) || null,
+    po_value: input.po_value === null || input.po_value === undefined || input.po_value === ''
+      ? null : Math.max(0, Math.round((Number(input.po_value) || 0) * 100) / 100),
+    notes: input.notes ? String(input.notes).slice(0, 2000) : null,
+  };
+
+  if (existing) {
+    const keys = Object.keys(cols);
+    await db.prepare(
+      `UPDATE quotes SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ?, updated_by = ? WHERE id = ?`,
+    ).bind(...keys.map((k) => cols[k]), at, by, id).run();
+    await db.prepare('DELETE FROM quote_lines WHERE quote_id = ?').bind(id).run();
+  } else {
+    const keys = Object.keys(cols);
+    await db.prepare(
+      `INSERT INTO quotes (id, no, ${keys.join(', ')}, created_at, created_by)
+       VALUES (?, ?, ${keys.map(() => '?').join(', ')}, ?, ?)`,
+    ).bind(id, no, ...keys.map((k) => cols[k]), at, by).run();
+  }
+
+  if (clean.length) {
+    await db.batch(clean.map((l) => db.prepare(
+      `INSERT INTO quote_lines (quote_id, line_no, description, hsn, qty, unit, rate, remark)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(id, l.line_no, l.description, l.hsn, l.qty, l.unit, l.rate, l.remark)));
+  }
+  return { id, no, total: totals.total };
+}
+
+export async function setQuoteStatus(db: D1Database, id: string, status: string, by: string): Promise<boolean> {
+  const res = await db.prepare('UPDATE quotes SET status = ?, updated_at = ?, updated_by = ? WHERE id = ?')
+    .bind(status, nowISO(), by, id).run();
+  return !!(res.meta && Number(res.meta.changes) > 0);
+}
+
+/** Record that this quote has become that order. One way only. */
+export async function markQuoteConverted(db: D1Database, id: string, orderId: string, by: string): Promise<void> {
+  await db.prepare("UPDATE quotes SET status = 'converted', order_id = ?, updated_at = ?, updated_by = ? WHERE id = ?")
+    .bind(orderId, nowISO(), by, id).run();
+}
+
+export async function deleteQuote(db: D1Database, id: string): Promise<boolean> {
+  await db.batch([
+    db.prepare('DELETE FROM quote_lines WHERE quote_id = ?').bind(id),
+    db.prepare('DELETE FROM quotes WHERE id = ?').bind(id),
+  ]);
+  return true;
 }
 
 // ---------------------------------------------------------------- when the money comes in

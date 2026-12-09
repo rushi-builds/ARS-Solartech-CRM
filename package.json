@@ -57,6 +57,8 @@
     "smoke:bom-ui": "node scripts/smoke-bom-ui.mjs",
     "smoke:pay": "node scripts/smoke-pay.mjs",
     "smoke:pay-ui": "node scripts/smoke-pay-ui.mjs",
+    "smoke:quote": "node scripts/smoke-quote.mjs",
+    "smoke:quote-ui": "node scripts/smoke-quote-ui.mjs",
     "smoke:person-access": "node scripts/smoke-person-access.mjs",
     "smoke:login-gate": "node scripts/smoke-login-gate.mjs",
     "smoke:grants": "node scripts/smoke-grants.mjs",

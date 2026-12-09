@@ -858,6 +858,7 @@ const ICONS = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/>',
   truck: '<rect x="1.5" y="6.5" width="12" height="9" rx="1.5"/><path d="M13.5 10h4l3 3v2.5h-7z"/><circle cx="6" cy="18" r="1.8"/><circle cx="17.5" cy="18" r="1.8"/>',
+  plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
   rupee: '<path d="M7 4h9"/><path d="M7 9h9"/><path d="M13.5 4c3 0 4.5 1.9 4.5 4.2 0 3.1-2.4 4.8-6 4.8H7l6.5 7"/>',
   chart: '<path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/>',
   users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M17 5.2a3.2 3.2 0 0 1 0 6.1"/><path d="M18 14.6c2 .7 3 2.4 3 4.4"/>',
@@ -1009,6 +1010,16 @@ const S = {
   ship: { dispatchId: null, lines: [], loading: false, saving: false },
   /** The signature being typed, per dispatch. */
   pod: { dispatchId: null, by: '', date: '', no: '' },
+  /**
+   * Quotations.
+   *
+   * Deliberately not in the snapshot: quoting history grows without bound where
+   * the order book does not, and a quote is one sheet a person opens. Fetched on
+   * open, like Activity, and cached in `fresh` so a repaint does not re-ask.
+   */
+  quotes: { rows: [], fresh: false, loading: false, failed: false, error: '' },
+  /** One quote open in the editor, and its unsaved rows. */
+  qedit: { id: null, quote: null, lines: [], totals: null, today: '', po: null, state: 'draft', next: null },
   // Access control is edited one role, then one person, at a time; `draft`
   // holds unsaved ticks so a repaint cannot quietly undo them.
   accessUI: { role: '', sub: '', draft: null },
@@ -1050,6 +1061,9 @@ const VIEWS = {
   // The report itself is a document rather than a page: it carries which one,
   // and for an order file which order. Like the kit it is not in the nav.
   report: { title: 'Report', sub: 'An A4 document', icon: 'file' },
+  // The paper before the order. Quoting history grows without bound, which is
+  // why this screen fetches its own list instead of riding in the snapshot.
+  quotes: { title: 'Quotations', sub: 'What was offered, at what rate, and until when', icon: 'rupee' },
 };
 
 /* ── API ───────────────────────────────────────────────────── */
@@ -2640,6 +2654,7 @@ function render() {
     kit: viewKit,
     reports: viewReports,
     report: viewReport,
+    quotes: viewQuotes,
   })[S.view]();
   const viewEl = $('#view');
   // The view used to be torn down and rebuilt with a staggered "rise" animation
@@ -2946,7 +2961,8 @@ function renderNav() {
   // screen behind it would refuse to open.
   const items = [
     { id: 'dashboard' }, { id: 'orders' }, { id: 'design' }, { id: 'purchase' }, { id: 'production' },
-    { id: 'qc' }, { id: 'dispatchdesk' }, { id: 'dispatch' }, { id: 'reports' }, { id: 'customers' },
+    { id: 'qc' }, { id: 'dispatchdesk' }, { id: 'dispatch' }, { id: 'quotes' },
+    { id: 'reports' }, { id: 'customers' },
     { id: 'capacity' }, { id: 'analytics' },
     { sep: 'Administration' },
     { id: 'users' },
@@ -7855,6 +7871,510 @@ function payAddModal(orderId, kind) {
   });
 }
 
+/* ══════════════════════════════════════════════════════════════════
+   QUOTATIONS - the paper before the order
+   ══════════════════════════════════════════════════════════════════
+   The workspace began at a confirmed order, so everything upstream of it
+   lived in WhatsApp and somebody's head. That works until a customer says
+   "we agreed a different rate in March".
+
+   The arithmetic here mirrors src/quote.ts for the same reason the payment
+   card mirrors pay.ts: the sheet must total as the person types. The Worker's
+   copy is the one that decides an invoice.
+*/
+const QUOTE_STATES = {
+  draft: { label: 'Draft', tone: 'plain' },
+  sent: { label: 'Sent', tone: 'part' },
+  accepted: { label: 'Accepted', tone: 'done' },
+  po_received: { label: 'PO received', tone: 'done' },
+  converted: { label: 'Entered as order', tone: 'done' },
+  expired: { label: 'Expired', tone: 'warn' },
+  lost: { label: 'Lost', tone: 'bad' },
+};
+
+/** A quote line's worth, exactly as the engine does it. */
+function qLineAmount(l) {
+  const qty = Number(l && l.qty);
+  const rate = Number(l && l.rate);
+  if (!Number.isFinite(qty) || !Number.isFinite(rate) || qty <= 0 || rate <= 0) return 0;
+  return Math.round(qty * rate * 100) / 100;
+}
+
+/** Overhead before GST, rounded once per step - the same order src/quote.ts uses. */
+function qTotals(lines, ohpPct, gstPct) {
+  const ohp = Math.min(100, Math.max(0, Number(ohpPct) || 0));
+  const gst = gstPct === null || gstPct === undefined || gstPct === ''
+    ? 18 : Math.min(50, Math.max(0, Number(gstPct) || 0));
+  const basic = Math.round((lines || []).reduce((s, l) => s + qLineAmount(l), 0) * 100) / 100;
+  const ohpAmt = Math.round((basic * ohp) / 100 * 100) / 100;
+  const taxable = Math.round((basic + ohpAmt) * 100) / 100;
+  const gstAmt = Math.round((taxable * gst) / 100 * 100) / 100;
+  return { basic, ohpPct: ohp, ohp: ohpAmt, taxable, gstPct: gst, gst: gstAmt, total: Math.round((taxable + gstAmt) * 100) / 100 };
+}
+
+/** The date an offer stops being real. Null when it never went out. */
+function qExpiry(sentOn, days) {
+  const sent = String(sentOn || '').slice(0, 10);
+  const n = Number(days);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(sent) || !Number.isFinite(n) || n <= 0) return null;
+  const at = Date.parse(`${sent}T00:00:00Z`);
+  if (!Number.isFinite(at)) return null;
+  return new Date(at + Math.min(365, Math.floor(n)) * 86400000).toISOString().slice(0, 10);
+}
+
+/** What this quote is today. Expiry is a fact of the calendar, not a status. */
+function qState(q, today) {
+  const status = String((q && q.status) || 'draft');
+  if (status === 'converted') return 'converted';
+  if (['lost', 'accepted', 'po_received', 'draft'].includes(status)) return status;
+  const until = qExpiry(q.sent_on, q.valid_days);
+  if (until && today && today > until) return 'expired';
+  return 'sent';
+}
+
+/** The one sentence that says what to do next. */
+function qNext(q, today) {
+  const state = qState(q, today);
+  const until = qExpiry(q.sent_on, q.valid_days);
+  const left = until && today ? Math.round((Date.parse(until + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000) : null;
+  switch (state) {
+    case 'draft': return { text: 'Not sent yet. Nothing here is promised to anybody.', tone: 'neutral' };
+    case 'sent':
+      if (left === null) return { text: 'Sent with no validity written on it. Add one so it can expire.', tone: 'warn' };
+      if (left < 0) return { text: 'Ran out of validity. Reissue before quoting this price again.', tone: 'bad' };
+      if (left === 0) return { text: 'Last day of validity. Chase them today.', tone: 'warn' };
+      if (left <= 3) return { text: `Valid ${left} more day${left === 1 ? '' : 's'}. Chase them.`, tone: 'warn' };
+      return { text: `Valid for ${left} more days. Chase when it gets close.`, tone: 'neutral' };
+    case 'expired': return { text: "The offer has lapsed. Reissue at today's rate before it is quoted again.", tone: 'bad' };
+    case 'accepted': return { text: 'Accepted. Get the PO number and enter the order from here.', tone: 'good' };
+    case 'po_received': return { text: 'PO in hand. Enter the order from here, and check the PO value first.', tone: 'good' };
+    case 'converted': return { text: 'Entered as an order. Nothing more to do on this sheet.', tone: 'good' };
+    case 'lost': return { text: 'Lost. Kept so the same price is not quoted again by mistake.', tone: 'bad' };
+    default: return { text: '', tone: 'neutral' };
+  }
+}
+
+/** Does the PO answer the quotation? A rupee of rounding is not a disagreement. */
+function qPoCheck(q) {
+  const poValue = q.po_value === null || q.po_value === undefined || q.po_value === '' ? null : Math.round(Number(q.po_value) * 100) / 100;
+  const quoteValue = q.total === null || q.total === undefined ? null : Math.round(Number(q.total) * 100) / 100;
+  if (poValue === null || !(poValue > 0)) return { state: 'none', poValue: null, quoteValue, delta: null };
+  if (quoteValue === null) return { state: 'ok', poValue, quoteValue: null, delta: null };
+  const delta = Math.round((poValue - quoteValue) * 100) / 100;
+  return { state: Math.abs(delta) <= 1 ? 'ok' : 'differs', poValue, quoteValue, delta };
+}
+
+function qChip(q, today) {
+  const state = qState(q, today);
+  const meta = QUOTE_STATES[state] || QUOTE_STATES.draft;
+  return `<span class="q-chip ${meta.tone}">${esc(meta.label)}</span>`;
+}
+
+/** Read the list once. */
+async function loadQuotes(force) {
+  const Q = S.quotes;
+  if (Q.loading || (Q.fresh && !force)) return;
+  S.quotes = { ...Q, loading: true, error: '' };
+  if (S.view === 'quotes') render();
+  try {
+    const res = await api('/api/quotes');
+    S.quotes = { rows: res.quotes || [], fresh: true, loading: false, failed: false, error: '' };
+  } catch (e) {
+    S.quotes = { rows: [], fresh: false, loading: false, failed: true, error: e.message };
+  }
+  if (S.view === 'quotes') render();
+}
+
+/** The band across the top: what is live, what is running out, what is in hand. */
+function quotesBand(rows, today) {
+  const live = rows.filter((q) => qState(q, today) === 'sent');
+  const soon = live.filter((q) => {
+    const until = qExpiry(q.sent_on, q.valid_days);
+    if (!until || !today) return false;
+    const left = Math.round((Date.parse(until + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000);
+    return left >= 0 && left <= 3;
+  });
+  const inHand = rows.filter((q) => ['po_received', 'accepted'].includes(qState(q, today)));
+  const openValue = live.concat(inHand).reduce((s, q) => s + (Number(q.total) || 0), 0);
+  return `
+  <div class="grid cols-4">
+    ${kpiTile('Open offers', live.length, 'sent and still valid', 'accent')}
+    ${kpiTile('Runs out soon', soon.length, 'three days or less', soon.length ? 'amber' : 'green')}
+    ${kpiTile('Waiting on a PO', inHand.length, 'accepted, or PO noted', inHand.length ? 'blue' : 'green')}
+    ${kpiTile('On the table', inr(openValue), 'offered, not yet an order', 'blue')}
+  </div>`;
+}
+
+/** One row. The action it offers is the next thing to do, not a menu. */
+function quoteRowHtml(q, today) {
+  const state = qState(q, today);
+  const next = qNext(q, today);
+  const po = qPoCheck(q);
+  const can = cap('order');
+  const tone = next.tone === 'bad' ? 'bad' : next.tone === 'warn' ? 'warn' : next.tone === 'good' ? 'good' : '';
+  return `<div class="q-row ${state}">
+    <div class="q-main">
+      <div class="q-top">
+        <span class="q-no mono">${esc(q.no)}</span>
+        ${qChip(q, today)}
+        ${po.state === 'differs' ? `<span class="q-chip warn" title="The PO is ${inr(Math.abs(po.delta))} ${po.delta > 0 ? 'more' : 'less'} than the quotation">${icon('warn')}PO differs</span>` : ''}
+      </div>
+      <div class="q-cust">${esc(q.customer)}${q.project ? `<span class="dim"> · ${esc(q.project)}</span>` : ''}</div>
+      <div class="q-meta">
+        ${q.mt ? `<span>${n1(q.mt)} MT</span>` : ''}
+        ${q.kwp ? `<span>${n1(q.kwp)} kWp</span>` : ''}
+        <span>${(q.lines || 0)} line${q.lines === 1 ? '' : 's'}</span>
+        ${q.po_no ? `<span>PO ${esc(q.po_no)}</span>` : ''}
+      </div>
+      <div class="q-next ${tone}">${esc(next.text)}</div>
+    </div>
+    <div class="q-money">
+      <b>${inr(q.total)}</b>
+      <small>${q.sent_on ? 'sent ' + fmt(q.sent_on) : 'not sent'}</small>
+    </div>
+    <div class="q-acts">
+      ${state === 'converted'
+        ? `<a class="btn ghost small" href="#/orders" title="Order ${esc(q.order_id || '')}">${icon('box')}<span>Order</span></a>`
+        : `<button class="btn ghost small" data-act="quote-open" data-id="${esc(q.id)}">${icon('pencil')}<span>Edit</span></button>`}
+      <a class="btn ghost small" href="#/report/quote/${encodeURIComponent(q.id)}" title="The PDF the customer receives">${icon('file')}<span>Sheet</span></a>
+      ${can && state !== 'converted' && state !== 'lost'
+        ? `<button class="btn ghost small" data-act="quote-enter" data-id="${esc(q.id)}" title="Enter the order from this sheet">${icon('check')}<span>Enter order</span></button>` : ''}
+      ${can && state !== 'converted' ? `<button class="icon-btn" data-act="quote-del" data-id="${esc(q.id)}" title="Delete this quotation">×</button>` : ''}
+    </div>
+  </div>`;
+}
+
+function viewQuotes() {
+  const Q = S.quotes;
+  if (!Q.fresh && !Q.loading && !Q.failed) loadQuotes();
+  const today = (S.d && S.d.today) || new Date().toISOString().slice(0, 10);
+  // An open sheet is the editor; the list is what is behind it.
+  if (S.qedit.id) return quoteEditorHtml();
+  if (!Q.fresh && !Q.loading) {
+    return `<div class="card">${Q.failed
+      ? `<div class="empty"><span class="empty-ico">${icon('warn')}</span><div>Quotations could not be read.</div>
+           <small class="hint">${esc(Q.error || '')}</small>
+           <button class="btn small ghost" data-act="quote-reload" style="margin-top:10px">Try again</button></div>`
+      : `<div class="empty"><span>Loading quotations…</span></div>`}</div>`;
+  }
+  if (!Q.fresh) return `<div class="card"><div class="empty"><span>Loading quotations…</span></div></div>`;
+
+  const rows = Q.rows || [];
+  const open = rows.filter((q) => !['converted', 'lost'].includes(qState(q, today)));
+  const closed = rows.filter((q) => ['converted', 'lost'].includes(qState(q, today)));
+
+  return `
+  ${quotesBand(rows, today)}
+  ${rows.length ? '' : `<div class="card" style="margin-top:14px">
+    <div class="empty"><span class="empty-ico">${icon('rupee')}</span>
+      <div>No quotation has been written yet.</div>
+      <small class="hint">A quotation is what goes to a customer before the PO. It keeps the rate you offered and the date it stops being real.</small>
+      ${cap('order') ? `<button class="btn primary small" data-act="quote-new" style="margin-top:12px">${icon('plus')} New quotation</button>` : ''}
+    </div></div>`}
+
+  ${open.length ? `<div class="card" style="margin-top:14px">
+    <div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('rupee')}</span>
+        <div><p class="h-eyebrow">On the table</p><h3>Open quotations</h3></div></div>
+      <div class="inline"><span class="count-pill">${open.length}</span>
+        ${cap('order') ? `<button class="btn primary small" data-act="quote-new">${icon('plus')} New quotation</button>` : ''}</div>
+    </div>
+    <div class="q-list">${open.map((q) => quoteRowHtml(q, today)).join('')}</div>
+  </div>` : ''}
+
+  ${closed.length ? `<div class="card" style="margin-top:14px">
+    <div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('file')}</span>
+        <div><p class="h-eyebrow">History</p><h3>Entered and lost</h3></div></div>
+      <span class="hint">${closed.length}</span>
+    </div>
+    <div class="q-list quiet">${closed.map((q) => quoteRowHtml(q, today)).join('')}</div>
+  </div>` : ''}`;
+}
+
+/**
+ * The editor.
+ *
+ * A sheet, not a form: the lines are typed straight into rows, and the total
+ * moves as they are typed. Nothing here waits for a round trip - the arithmetic
+ * is local, and saving is one press.
+ */
+function quoteEditorHtml() {
+  const E = S.qedit;
+  const q = E.quote || {};
+  const today = E.today || (S.d && S.d.today) || '';
+  const totals = qTotals(E.lines, q.ohp_pct, q.gst_pct);
+  const state = E.quote ? qState(E.quote, today) : 'draft';
+  const next = E.quote ? qNext(E.quote, today) : { text: 'Not sent yet. Nothing here is promised to anybody.', tone: 'neutral' };
+  const po = qPoCheck(q);
+  const can = cap('order');
+  const isNew = !E.id;
+
+  return `
+  <div class="q-editor">
+    <div class="q-ed-head">
+      <div>
+        <p class="h-eyebrow">${isNew ? 'New' : esc(q.no || '')}</p>
+        <h2>${isNew ? 'A new quotation' : esc(q.customer || '')}</h2>
+        <div class="inline" style="margin-top:6px">
+          ${isNew ? '' : qChip(q, today)}
+          <span class="q-next inline-next ${next.tone}">${esc(next.text)}</span>
+        </div>
+      </div>
+      <div class="inline">
+        <button class="btn ghost" data-act="quote-back">Close</button>
+        ${isNew ? '' : `<a class="btn" href="#/report/quote/${encodeURIComponent(E.id)}">${icon('file')}<span>Sheet</span></a>`}
+        ${can && state !== 'converted' ? `<button class="btn primary" data-act="quote-save" data-id="${esc(E.id || '')}">${icon('check')}<span>${isNew ? 'Save the sheet' : 'Save changes'}</span></button>` : ''}
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px">
+      <div class="q-fields">
+        <label class="field"><span>Customer</span>
+          <input data-qf="customer" value="${esc(q.customer || '')}" placeholder="Kirloskar Oil Engines Ltd" /></label>
+        <label class="field"><span>Project</span>
+          <input data-qf="project" value="${esc(q.project || '')}" placeholder="Pune rooftop" /></label>
+        <label class="field"><span>Structure</span>
+          <input data-qf="structure_type" value="${esc(q.structure_type || '')}" placeholder="2PX4 15°" /></label>
+        <label class="field"><span>Capacity (kWp)</span>
+          <input data-qf="kwp" type="number" step="0.01" value="${q.kwp ?? ''}" placeholder="3.3" /></label>
+        <label class="field"><span>Quantity (MT)</span>
+          <input data-qf="mt" type="number" step="0.01" value="${q.mt ?? ''}" placeholder="4.2" /></label>
+        <label class="field"><span>Tables</span>
+          <input data-qf="tables" type="number" step="1" min="1" value="${q.tables ?? 1}" /></label>
+        <label class="field"><span>Overhead &amp; profit %</span>
+          <input data-qf="ohp_pct" type="number" step="0.5" min="0" value="${q.ohp_pct ?? 0}" /></label>
+        <label class="field"><span>GST %</span>
+          <input data-qf="gst_pct" type="number" step="0.5" min="0" max="50" value="${q.gst_pct ?? 18}" /></label>
+        <label class="field"><span>Valid for (days)</span>
+          <input data-qf="valid_days" type="number" step="1" min="0" max="365" value="${q.valid_days ?? 30}" /></label>
+        <label class="field"><span>Sent on</span>
+          <input data-qf="sent_on" type="date" value="${esc(q.sent_on || '')}" /></label>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('file')}</span>
+          <div><p class="h-eyebrow">What is offered</p><h3>Lines</h3></div></div>
+        <button class="btn ghost small" data-act="quote-line-add">+ Add a line</button>
+      </div>
+      <div class="q-lines" data-q-lines>${quoteLinesHtml()}</div>
+      <div class="q-total" data-q-total>${quoteTotalsHtml(totals)}</div>
+    </div>
+
+    ${E.id ? `<div class="card" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('check')}</span>
+          <div><p class="h-eyebrow">The customer's answer</p><h3>Purchase order</h3></div></div>
+        ${po.state === 'ok' ? `<span class="q-chip done">${icon('check')}Matches the quotation</span>` : ''}
+        ${po.state === 'differs' ? `<span class="q-chip warn">${icon('warn')}${inr(Math.abs(po.delta))} ${po.delta > 0 ? 'more' : 'less'}</span>` : ''}
+      </div>
+      <div class="q-po">
+        <label class="field"><span>PO number</span>
+          <input data-qp="po_no" value="${esc(q.po_no || '')}" placeholder="KO/PO/8891" /></label>
+        <label class="field"><span>PO date</span>
+          <input data-qp="po_date" type="date" value="${esc(q.po_date || '')}" /></label>
+        <label class="field"><span>PO value (tax included)</span>
+          <input data-qp="po_value" type="number" step="0.01" value="${q.po_value ?? ''}" placeholder="${q.total ?? ''}" /></label>
+        <button class="btn ghost small" data-act="quote-po-save" data-id="${esc(E.id)}">${icon('check')}<span>Record the PO</span></button>
+      </div>
+      ${po.state === 'differs' ? `<div class="q-warn">${icon('warn')}
+        <span>The PO says <b>${inr(po.poValue)}</b> and the quotation says <b>${inr(po.quoteValue)}</b> - <b>${inr(Math.abs(po.delta))}</b> ${po.delta > 0 ? 'more on the PO' : 'less on the PO'}.
+        Entering the order at the PO's figure is a different sale; the screen will ask before it does.</span></div>` : ''}
+    </div>` : ''}
+
+    ${E.id && state !== 'converted' ? `<div class="q-foot-acts">
+      ${state === 'draft' ? `<button class="btn ghost" data-act="quote-status" data-id="${esc(E.id)}" data-s="sent">${icon('send')}<span>Mark sent - starts the clock</span></button>` : ''}
+      ${state === 'sent' || state === 'expired' ? `<button class="btn ghost" data-act="quote-status" data-id="${esc(E.id)}" data-s="accepted">${icon('check')}<span>The customer accepted</span></button>` : ''}
+      ${state === 'sent' || state === 'expired' ? `<button class="btn ghost danger" data-act="quote-status" data-id="${esc(E.id)}" data-s="lost">Lost it</button>` : ''}
+      ${['accepted', 'po_received', 'sent', 'expired'].includes(state)
+        ? `<button class="btn primary" data-act="quote-enter" data-id="${esc(E.id)}">${icon('box')}<span>Enter the order</span></button>` : ''}
+    </div>` : ''}
+    ${state === 'converted' ? `<div class="q-converted">${icon('check')}
+      <span>This quotation is order <b>${esc(q.order_id || '')}</b>. It is kept as the record of what was offered, and it does not change any more.</span></div>` : ''}
+  </div>`;
+}
+
+function quoteLinesHtml() {
+  const lines = S.qedit.lines || [];
+  return `<div class="ql-head">
+      <span>#</span><span>Description</span><span>HSN</span><span class="num">Qty</span>
+      <span>Unit</span><span class="num">Rate</span><span class="num">Amount</span><span></span>
+    </div>
+    ${lines.map((l, i) => `<div class="ql-row" data-line="${i}">
+      <span class="mono dim">${i + 1}</span>
+      <input data-ql="description" value="${esc(l.description || '')}" placeholder="Structural steel, 2PX4 15°" aria-label="Description" />
+      <input data-ql="hsn" value="${esc(l.hsn || '')}" placeholder="7308" aria-label="HSN" />
+      <input data-ql="qty" type="number" step="0.01" min="0" value="${l.qty ?? 1}" class="num" aria-label="Quantity" />
+      <input data-ql="unit" value="${esc(l.unit || '')}" placeholder="MT" aria-label="Unit" />
+      <input data-ql="rate" type="number" step="0.01" min="0" value="${l.rate ?? ''}" class="num" aria-label="Rate" />
+      <span class="num ql-amt">${inr(qLineAmount(l))}</span>
+      <button type="button" class="icon-btn" data-act="quote-line-del" data-row="${i}" title="Remove this line">×</button>
+    </div>`).join('')}
+    ${lines.length ? '' : `<div class="q-empty-lines"><span>No lines yet.</span>
+      <button class="btn ghost small" data-act="quote-line-add">+ Add the first line</button></div>`}`;
+}
+
+function quoteTotalsHtml(t) {
+  return `<div class="qt-rows">
+    <div><span>Basic</span><b>${inr(t.basic)}</b></div>
+    <div><span>Overhead &amp; profit (${n1(t.ohpPct)}%)</span><b>${inr(t.ohp)}</b></div>
+    <div><span>Taxable value</span><b>${inr(t.taxable)}</b></div>
+    <div><span>GST (${n1(t.gstPct)}%)</span><b>${inr(t.gst)}</b></div>
+    <div class="grand"><span>Total payable</span><b>${inr(t.total)}</b></div>
+  </div>`;
+}
+
+/** Read the typed sheet back out of the DOM. */
+function readQuoteForm() {
+  const get = (k) => {
+    const el = document.querySelector(`[data-qf="${k}"]`);
+    return el ? el.value : '';
+  };
+  const poGet = (k) => {
+    const el = document.querySelector(`[data-qp="${k}"]`);
+    return el ? el.value : '';
+  };
+  const host = document.querySelector('[data-q-lines]');
+  const lines = host ? [...host.querySelectorAll('.ql-row')].map((row) => ({
+    description: (row.querySelector('[data-ql="description"]')?.value || '').trim(),
+    hsn: (row.querySelector('[data-ql="hsn"]')?.value || '').trim(),
+    qty: Number(row.querySelector('[data-ql="qty"]')?.value) || 0,
+    unit: (row.querySelector('[data-ql="unit"]')?.value || '').trim(),
+    rate: Number(row.querySelector('[data-ql="rate"]')?.value) || 0,
+  })) : [];
+  const num = (k) => {
+    const v = get(k);
+    return v === '' ? null : Number(v);
+  };
+  return {
+    form: {
+      customer: get('customer').trim(),
+      project: get('project').trim(),
+      structure_type: get('structure_type').trim(),
+      kwp: num('kwp'), mt: num('mt'),
+      tables: Number(get('tables')) || 1,
+      ohp_pct: Number(get('ohp_pct')) || 0,
+      gst_pct: Number(get('gst_pct')) || 0,
+      valid_days: Number(get('valid_days')) || 0,
+      sent_on: get('sent_on') || '',
+    },
+    po: { po_no: poGet('po_no').trim(), po_date: poGet('po_date'), po_value: poGet('po_value') === '' ? null : Number(poGet('po_value')) },
+    lines,
+  };
+}
+
+/** Repaint the line table and the total from what is typed, without a round trip. */
+function repaintQuoteTotals() {
+  const { form, lines } = readQuoteForm();
+  const host = document.querySelector('[data-q-lines]');
+  const totalHost = document.querySelector('[data-q-total]');
+  if (host) {
+    // Only the amount column changes as a rate is typed; rebuilding the rows
+    // would take the cursor out of the box the person is typing in.
+    const rows = host.querySelectorAll('.ql-row');
+    rows.forEach((row, i) => {
+      const amt = row.querySelector('.ql-amt');
+      if (amt) amt.textContent = inr(qLineAmount(lines[i]));
+    });
+  }
+  if (totalHost) totalHost.innerHTML = quoteTotalsHtml(qTotals(lines, form.ohp_pct, form.gst_pct));
+}
+
+function openQuoteEditor(id) {
+  if (!id) {
+    S.qedit = {
+      id: null,
+      quote: { ohp_pct: 0, gst_pct: 18, valid_days: 30, tables: 1 },
+      lines: [{ description: '', hsn: '', qty: 1, unit: 'MT', rate: '' }],
+      totals: null, today: (S.d && S.d.today) || '', po: null, state: 'draft', next: null,
+    };
+    S.view = 'quotes';
+    if (location.hash !== '#/quotes') history.replaceState(null, '', '#/quotes');
+    render();
+    return;
+  }
+  const row = (S.quotes.rows || []).find((q) => String(q.id) === String(id));
+  if (!row) { toast('That quotation is not in the list - refresh and try again', 'err'); return; }
+  S.qedit = {
+    id: row.id,
+    quote: { ...row, lines: undefined },
+    lines: (row.lineRows || qLinesFromList(row)),
+    totals: null,
+    today: (S.d && S.d.today) || '',
+    po: qPoCheck(row),
+    state: qState(row, (S.d && S.d.today) || ''),
+    next: qNext(row, (S.d && S.d.today) || ''),
+  };
+  // The list does not carry the lines (one request for the whole list is the
+  // point), so the sheet is read when one is opened.
+  loadQuoteSheet(id);
+  render();
+}
+
+let QLINE_CACHE = {};
+function qLinesFromList(row) { return QLINE_CACHE[row.id] || []; }
+
+async function loadQuoteSheet(id) {
+  try {
+    const res = await api(`/api/quotes/${encodeURIComponent(id)}`);
+    if (String(S.qedit.id) !== String(id)) return;
+    QLINE_CACHE[id] = res.lines || [];
+    S.qedit = { ...S.qedit, quote: { ...res.quote }, lines: res.lines || [], totals: res.totals, today: res.today, po: res.po, state: res.state, next: res.next };
+    if (S.view === 'quotes') render();
+  } catch (e) {
+    toast(e.message, 'err', 'Quotation');
+  }
+}
+
+/**
+ * Enter the order from a quotation.
+ *
+ * The one write in this feature that matters. It sends to the Worker, which
+ * creates the order through the same path a typed order takes - so the sales
+ * handover, the stage plan and the design assignment all happen. A PO that
+ * disagrees with the sheet is refused once, by name, and only goes ahead when
+ * somebody confirms the PO's figure is the one to use.
+ */
+function quoteEnterModal(id) {
+  const row = (S.quotes.rows || []).find((q) => String(q.id) === String(id)) || (S.qedit.quote || {});
+  const po = qPoCheck(row);
+  const differs = po.state === 'differs';
+  modal({
+    title: `Enter the order from ${row.no || 'this quotation'}`,
+    sub: 'The order is created here, with the sales handover and the stage plan, exactly as a typed order would be. The quotation then becomes history.',
+    body: `<div class="quote-enter">
+      <div class="qe-facts">
+        <div><span>Customer</span><b>${esc(row.customer || '-')}</b></div>
+        <div><span>Project</span><b>${esc(row.project || '-')}</b></div>
+        <div><span>Quantity</span><b>${row.mt ? n1(row.mt) + ' MT' : '-'}</b></div>
+        <div><span>Order value</span><b>${inr(differs ? po.poValue : row.total)}</b></div>
+      </div>
+      ${differs ? `<div class="q-warn">${icon('warn')}
+        <span>The PO says <b>${inr(po.poValue)}</b> and this quotation says <b>${inr(po.quoteValue)}</b> - <b>${inr(Math.abs(po.delta))}</b> ${po.delta > 0 ? 'more on the PO' : 'less on the PO'}.
+        Tick below only if the PO's figure is the agreed one.</span></div>
+        <label class="field qe-accept"><span>
+          <input type="checkbox" data-qe-accept /> Enter the order at the PO's value, not the quotation's
+        </span></label>` : ''}
+      <p class="hint">The rate is derived from the total so that the first invoice reproduces what the customer agreed to. Nothing here changes the quotation itself.</p>
+    </div>`,
+    submit: 'Enter the order',
+    submitClass: 'primary',
+    onSubmit: async (body) => {
+      const accept = !!body.querySelector('[data-qe-accept]')?.checked;
+      await apiWithDelta(`/api/quotes/${encodeURIComponent(id)}/convert`, 'POST', { accept_po_value: accept })
+        .then((res) => {
+          S.qedit = { id: null, quote: null, lines: [], totals: null, today: '', po: null, state: 'draft', next: null };
+          S.quotes = { ...S.quotes, fresh: false };
+          toast(`Order ${res.orderId} entered`, 'ok', 'From the quotation');
+          setTimeout(() => { location.hash = '#/orders'; }, 400);
+          return res;
+        });
+    },
+  });
+}
+
 function viewCustomers() {
   const C = S.customers;
   // This page used to open on "Loading customers…" and stay there until the
@@ -8786,6 +9306,10 @@ const PAGE_OF_VIEW = {
   dashboard: 'page_dashboard', orders: 'page_orders', design: 'page_design', dispatch: 'page_dispatch',
   purchase: 'page_purchase', production: 'page_production', qc: 'page_qc', dispatchdesk: 'page_dispatchdesk',
   reports: 'page_reports', report: 'page_reports', customers: 'page_customers',
+  // Quoting is a sales instrument, and a quote carries the shop's rates - so it
+  // sits behind the same tick as the order book rather than being readable by
+  // anyone with a login.
+  quotes: 'page_orders',
   capacity: 'page_capacity', analytics: 'page_analytics', users: 'page_users',
   settings: 'page_settings', activity: 'page_activity', sessions: 'page_sessions',
   kit: 'page_dispatch',
@@ -11192,6 +11716,9 @@ document.addEventListener('input', (ev) => {
     const host = $('#repPickList');
     if (host) host.innerHTML = repPickRows();
   }
+  // A quotation totals as it is typed. Only the amount column and the figures
+  // under it are rewritten, so the cursor stays in the box being typed in.
+  if (ev.target && ev.target.closest && ev.target.closest('.q-editor')) repaintQuoteTotals();
 });
 
 document.addEventListener('change', (ev) => {
@@ -16873,6 +17400,101 @@ function viewReports() {
   </div>`;
 }
 
+/**
+ * One quotation, as paper.
+ *
+ * The sheet is drawn here from the same figures the PDF is built from, so what
+ * the office checks on screen is what the customer receives. Download and mail
+ * both go through the Worker's PDF, because a quotation that leaves the building
+ * must be the one document, not two renderings of it.
+ */
+function viewReportQuote(id) {
+  const q = S.qedit && String(S.qedit.id) === String(id) ? S.qedit.quote
+    : (S.quotes.rows || []).find((r) => String(r.id) === String(id));
+  if (!q) {
+    // Opened from a bookmark or a mail before the list was read.
+    if (!S.quotes.fresh && !S.quotes.loading) loadQuotes();
+    return `<div class="empty" style="padding:60px 12px">
+      <span class="empty-ico">${icon('rupee')}</span>
+      <div>Reading the quotation…</div>
+      <div style="margin-top:12px"><a class="btn ghost small" href="#/quotes">Back to quotations</a></div>
+    </div>`;
+  }
+  const lines = (S.qedit && String(S.qedit.id) === String(id) && (S.qedit.lines || []).length)
+    ? S.qedit.lines
+    : (QLINE_CACHE[id] || []);
+  if (!lines.length && !S.quotes.loading) loadQuoteSheetFor(id);
+  const today = (S.d && S.d.today) || '';
+  const t = qTotals(lines, q.ohp_pct, q.gst_pct);
+  const meta = {
+    title: `Quotation ${q.no || ''}`,
+    sub: `${q.customer || 'Customer'} · ${q.project || 'offer'}`,
+    code: 'SQ',
+    docNo: q.no || `ARS/SQ/${id}`,
+    bar: '',
+    meta: [
+      ['As on', esc(repDate(today))],
+      ['Ref', esc(q.no || '')],
+    ],
+  };
+  const pair = (k, v) => `<div class="rep-pair"><i>${esc(k)}</i><b>${v}</b></div>`;
+  const particulars = `<div class="rep-grid">
+    ${pair('Structure', esc(q.structure_type || '-'))}
+    ${pair('Capacity', q.kwp ? `${n1(q.kwp)} kWp` : '-')}
+    ${pair('Quantity', q.mt ? `${n1(q.mt)} MT` : '-')}
+    ${pair('Tables', String(q.tables || 1))}
+  </div>`;
+  const until = qExpiry(q.sent_on, q.valid_days);
+  const rows = lines.map((l, i) => `<tr>
+    <td class="mono">${i + 1}</td>
+    <td>${esc(l.description || '')}${l.remark ? `<small class="rep-sub">${esc(l.remark)}</small>` : ''}</td>
+    <td class="mono">${esc(l.hsn || '-')}</td>
+    <td class="num">${n1(l.qty)}</td>
+    <td>${esc(l.unit || 'Nos')}</td>
+    <td class="num">${inr(l.rate)}</td>
+    <td class="num">${inr(qLineAmount(l))}</td>
+  </tr>`).join('');
+  const sheet = `<div class="rep-sec">
+    <h4>What is offered</h4>
+    <table class="rep-table">
+      <thead><tr><th>#</th><th>Description</th><th>HSN</th><th class="num">Qty</th><th>Unit</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="7" class="dim" style="padding:14px">No lines on this sheet yet.</td></tr>'}</tbody>
+    </table>
+    <div class="rep-totals">
+      <div><span>Basic</span><b>${inr(t.basic)}</b></div>
+      <div><span>Overhead &amp; profit (${n1(t.ohpPct)}%)</span><b>${inr(t.ohp)}</b></div>
+      <div><span>Taxable value</span><b>${inr(t.taxable)}</b></div>
+      <div><span>GST (${n1(t.gstPct)}%)</span><b>${inr(t.gst)}</b></div>
+      <div class="grand"><span>Total payable</span><b>${inr(t.total)}</b></div>
+    </div>
+  </div>
+  <div class="rep-sec rep-validity">
+    <h4>Validity</h4>
+    <p>${until ? `This offer stands until <b>${esc(fmt(until))}</b>.` : 'This offer has no stated validity. Add one before it is sent again.'}</p>
+  </div>`;
+
+  return repFrame(meta, [particulars, sheet], '', {
+    back: { href: '#/quotes', label: 'Quotations' },
+    mid: cap('order') && qState(q, today) !== 'converted'
+      ? `<button class="btn ghost small" data-act="quote-open" data-id="${esc(id)}">${icon('pencil')}<span>Edit</span></button>
+         <button class="btn ghost small" data-act="quote-enter" data-id="${esc(id)}">${icon('box')}<span>Enter order</span></button>`
+      : '',
+    pdf: { kind: 'quote', id },
+    sent: qState(q, today) === 'converted'
+      ? `<div class="rep-sent ok">${icon('check')} Entered as order <b>${esc(q.order_id || '')}</b>.</div>` : '',
+  });
+}
+
+function loadQuoteSheetFor(id) {
+  if (!id) return;
+  api(`/api/quotes/${encodeURIComponent(id)}`)
+    .then((res) => {
+      QLINE_CACHE[id] = res.lines || [];
+      if (S.report && String(S.report.id) === String(id)) render();
+    })
+    .catch(() => {});
+}
+
 function viewReport() {
   const r = S.report || {};
   if (r.kind === 'order') {
@@ -16883,6 +17505,9 @@ function viewReport() {
   // The customer's own document has its own address, so a printed copy is the
   // customer's copy and a bookmark reopens it.
   if (r.kind === 'customer' && r.id) return viewReportCustomerPage(r.id);
+  // A quotation is its own paper with its own number, and it exists before any
+  // order does - so it gets its own page rather than a row on the report list.
+  if (r.kind === 'quote' && r.id) return viewReportQuote(r.id);
   return repSingleHtml(r.kind || 'full');
 }
 
@@ -18854,6 +19479,117 @@ const ACTIONS = {
       () => apiWithDelta(`/api/orders/${encodeURIComponent(id)}/payments/${encodeURIComponent(pay)}`, 'DELETE'),
       () => toast('Payment removed', 'warn', 'Money'),
     );
+  },
+  /* ── quotations ───────────────────────────────────────────── */
+  'quote-reload': () => loadQuotes(true),
+  'quote-new': () => openQuoteEditor(null),
+  'quote-open': (el) => openQuoteEditor(el.dataset.id),
+  'quote-back': () => {
+    S.qedit = { id: null, quote: null, lines: [], totals: null, today: '', po: null, state: 'draft', next: null };
+    loadQuotes(true);
+    render();
+  },
+  'quote-line-add': () => {
+    S.qedit.lines = [...(S.qedit.lines || []), { description: '', hsn: '', qty: 1, unit: 'MT', rate: '' }];
+    const host = document.querySelector('[data-q-lines]');
+    if (host) {
+      host.innerHTML = quoteLinesHtml();
+      // The new row is the one the person wants to type in.
+      const rows = host.querySelectorAll('.ql-row');
+      rows[rows.length - 1]?.querySelector('[data-ql="description"]')?.focus();
+    }
+  },
+  'quote-line-del': (el) => {
+    const at = Number(el.dataset.row);
+    S.qedit.lines = (S.qedit.lines || []).filter((_, i) => i !== at);
+    const host = document.querySelector('[data-q-lines]');
+    if (host) host.innerHTML = quoteLinesHtml();
+    repaintQuoteTotals();
+  },
+  'quote-save': (el) => {
+    const id = el.dataset.id || null;
+    const { form, lines } = readQuoteForm();
+    if (!form.customer) { toast('Which customer is this quotation for?', 'err', 'Quotation'); return; }
+    if (!lines.filter((l) => l.description || l.rate > 0).length) {
+      toast('A quotation needs at least one priced line', 'err', 'Quotation');
+      return;
+    }
+    el.disabled = true;
+    return apiWithDelta('/api/quotes', 'POST', { ...form, id: id || undefined, lines })
+      .then((res) => {
+        toast(`${res.no} saved - ${inr(res.total)}`, 'ok', 'Quotation');
+        S.quotes = { ...S.quotes, fresh: false };
+        QLINE_CACHE[res.id] = lines;
+        if (!id) {
+          // A first save turns the editor into an edit of the saved sheet, so the
+          // PO block and the actions appear without leaving the page.
+          S.qedit = { ...S.qedit, id: res.id, quote: { ...form, id: res.id, no: res.no, total: res.total, status: 'draft' } };
+          loadQuoteSheet(res.id);
+        } else {
+          S.qedit = { ...S.qedit, quote: { ...S.qedit.quote, ...form, total: res.total } };
+          loadQuoteSheet(res.id);
+        }
+        loadQuotes(true);
+        return res;
+      })
+      .finally(() => { el.disabled = false; });
+  },
+  'quote-status': (el) => {
+    const { id, s: status } = el.dataset;
+    const body = status === 'sent' ? { on: (S.d && S.d.today) || '' , valid_days: Number(document.querySelector('[data-qf="valid_days"]')?.value) || 30 } : {};
+    const path = status === 'sent' ? `/api/quotes/${encodeURIComponent(id)}/sent` : `/api/quotes/${encodeURIComponent(id)}/status`;
+    el.disabled = true;
+    return apiWithDelta(path, 'POST', status === 'sent' ? body : { status })
+      .then((res) => {
+        toast(status === 'sent'
+          ? `Marked sent - the clock is running until ${fmt(res.expires)}`
+          : `Marked ${status}`, 'ok', 'Quotation');
+        S.quotes = { ...S.quotes, fresh: false };
+        loadQuoteSheet(id);
+        loadQuotes(true);
+        return res;
+      })
+      .finally(() => { el.disabled = false; });
+  },
+  'quote-po-save': (el) => {
+    const id = el.dataset.id;
+    const { po } = readQuoteForm();
+    if (!po.po_no) { toast('A PO needs its number', 'err', 'Quotation'); return; }
+    el.disabled = true;
+    return apiWithDelta(`/api/quotes/${encodeURIComponent(id)}/po`, 'POST', po)
+      .then((res) => {
+        if (res.po && res.po.state === 'differs') {
+          toast(`PO differs from the quotation by ${inr(res.po.delta)}`, 'warn', 'Check before entering the order');
+        } else {
+          toast('PO recorded', 'ok', 'Quotation');
+        }
+        S.quotes = { ...S.quotes, fresh: false };
+        loadQuoteSheet(id);
+        loadQuotes(true);
+        return res;
+      })
+      .finally(() => { el.disabled = false; });
+  },
+  'quote-enter': (el) => quoteEnterModal(el.dataset.id),
+  'quote-del': (el) => {
+    const id = el.dataset.id;
+    const row = (S.quotes.rows || []).find((q) => String(q.id) === String(id)) || {};
+    modal({
+      title: `Delete ${row.no || 'this quotation'}?`,
+      sub: 'The sheet goes. If an order was entered from it, the quotation is kept as that order\'s record and cannot be deleted.',
+      body: '<p class="hint">This cannot be undone.</p>',
+      submit: 'Delete it',
+      submitClass: 'danger',
+      onSubmit: () => {
+        // The row leaves on the press, like every other write in the app.
+        closeModal();
+        return paintThen(
+          () => { S.quotes = { ...S.quotes, rows: (S.quotes.rows || []).filter((q) => String(q.id) !== String(id)) }; },
+          () => apiWithDelta(`/api/quotes/${encodeURIComponent(id)}`, 'DELETE'),
+          () => { toast('Quotation deleted', 'warn'); loadQuotes(true); },
+        );
+      },
+    });
   },
   'ship-edit': (el) => shipEditModal(el.dataset.id),
   'pod-open': (el) => podModal(el.dataset.id),

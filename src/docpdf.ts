@@ -142,7 +142,35 @@ export type StatementModel = {
   stamp: string;
 };
 
-export type AnyModel = InvoiceModel | OrderModel | StatementModel;
+/**
+ * A quotation: what was offered, line by line, and until when.
+ *
+ * The one part of this paper that has no equivalent on an invoice is the
+ * validity. An offer with no expiry is a price a customer can hold the shop to
+ * forever, so it is printed in the same box as the total rather than buried in
+ * the terms.
+ */
+export type QuoteModel = {
+  kind: 'quote';
+  title: string;
+  docNo: string;
+  date: string;
+  firm: Party & { gstin: string };
+  buyer: Party & { gstin: string };
+  /** What the sheet is about: capacity, structure, sites. Rendered as a line. */
+  particulars: Array<[string, string]>;
+  lines: Array<{ description: string; hsn: string; qty: string; unit: string; rate: string; amount: string }>;
+  /** The four figures under the table: basic, overhead, taxable, tax, total. */
+  totals: Array<[string, string, boolean?]>;
+  /** "Valid until 31 Dec 26" - printed on the paper because a promise needs one. */
+  validity: string;
+  notes: string;
+  terms: string;
+  signatory: string;
+  stamp: string;
+};
+
+export type AnyModel = InvoiceModel | OrderModel | StatementModel | QuoteModel;
 
 type Ctx = {
   doc: PDFDocument;
@@ -378,7 +406,9 @@ export async function renderPdf(
     ? `${model.customer ? 'Order confirmation' : 'Order file'} ${model.orderId}`
     : model.kind === 'statement'
       ? `Statement of account for ${model.buyer.name}`
-      : `${model.title} against order ${model.orderId}`);
+      : model.kind === 'quote'
+        ? `Quotation ${model.docNo} for ${model.buyer.name}`
+        : `${model.title} against order ${model.orderId}`);
   doc.setCreator('ARS CRM');
   doc.setProducer('ARS CRM');
 
@@ -430,6 +460,7 @@ export async function renderPdf(
 
   if (model.kind === 'order') drawOrder(ctx, model, brand);
   else if (model.kind === 'statement') drawStatement(ctx, model, footer, brand);
+  else if (model.kind === 'quote') drawQuote(ctx, model, brand);
   else drawInvoice(ctx, model, brand);
 
   footer(ctx.page, ctx.pageNo);
@@ -747,6 +778,133 @@ function drawOrder(ctx: Ctx, m: OrderModel, logo?: PDFImage): void {
     [`For ${m.firm.name}`, 'Authorised signatory'],
     ['Checked by', 'Name & date'],
     ['Customer acknowledgement', 'Name & date'],
+  ];
+  labels.forEach(([a, b], i) => {
+    const x = M + i * (sigW + 12);
+    textAt(ctx, a, x, sigY + 40, { size: 8.2, bold: true });
+    textAt(ctx, b, x, sigY + 4, { size: 7.2, color: LIGHT });
+    rule(ctx, sigY + 18, 0.5, LINE, x, x + sigW);
+  });
+}
+
+/* ── the quotation ─────────────────────────────────────────── */
+
+/**
+ * The quote is the one document the customer shops around with, so it has to be
+ * the clearest paper the shop sends: the lines, the money, and the date after
+ * which the price is not real.
+ *
+ * Two deliberate choices. The validity sits in its own box beside the total,
+ * because it is the second thing an accounts desk looks for after the number.
+ * And the totals show overhead as its own row rather than folded into the rate -
+ * a customer comparing two quotes deserves to see what the structure cost and
+ * what the shop charged to supply it.
+ */
+function drawQuote(ctx: Ctx, m: QuoteModel, logo?: PDFImage): void {
+  masthead(ctx, m, {
+    logo,
+    right: [['Date', m.date], ['Ref', m.docNo]],
+  });
+
+  const top = ctx.y;
+  const half = (A4.w - 2 * M - 12) / 2;
+  const leftH = partyBox(ctx, M, top, half, 'Quoted to', m.buyer);
+  const rightH = partyBox(ctx, M + half + 12, top, half, 'From', { name: m.firm.name, lines: m.firm.lines, gstin: m.firm.gstin });
+  ctx.y = top - Math.max(leftH, rightH) - 14;
+
+  // What the offer is about, in one line of facts rather than a grid: a quote
+  // has far less context than an order, and a grid of four would be mostly empty.
+  if (m.particulars.length) {
+    ensure(ctx, 34, () => {});
+    fillBox(ctx, M, ctx.y - 26, A4.w - 2 * M, 26, WHITE, LINE);
+    const cellW = (A4.w - 2 * M) / Math.max(1, m.particulars.length);
+    m.particulars.forEach(([k, v], i) => {
+      const x = M + 8 + i * cellW;
+      textAt(ctx, k.toUpperCase(), x, ctx.y - 10, { size: 6.4, color: LIGHT });
+      textAt(ctx, v || '-', x, ctx.y - 21, { size: 8.4, medium: true });
+    });
+    ctx.y -= 26 + 14;
+  }
+
+  // The offer itself.
+  const cols: Col[] = [
+    { label: '#', w: 24 },
+    { label: 'Description', w: 0 },
+    { label: 'HSN', w: 62 },
+    { label: 'Qty', w: 46, align: 'right' },
+    { label: 'Unit', w: 40 },
+    { label: 'Rate', w: 76, align: 'right' },
+    { label: 'Amount', w: 92, align: 'right' },
+  ];
+  cols[1].w = A4.w - 2 * M - cols.reduce((s, c, i) => s + (i === 1 ? 0 : c.w), 0);
+  ensure(ctx, 40, () => {});
+  tableHead(ctx, cols, M);
+  m.lines.forEach((l, i) => {
+    tableRow(ctx, cols, [
+      { text: String(i + 1) },
+      { text: l.description },
+      { text: l.hsn || '-' },
+      { text: l.qty },
+      { text: l.unit || '-' },
+      { text: l.rate },
+      { text: l.amount },
+    ], M, () => {});
+  });
+  ctx.y -= 10;
+
+  // The money, right-aligned under the amount column, and the validity beside it
+  // where it cannot be missed.
+  const boxW = 232;
+  const boxX = A4.w - M - boxW;
+  const rows = m.totals.length;
+  const boxH = rows * 15 + 14;
+  ensure(ctx, Math.max(boxH, 52) + 24, () => {});
+  const boxTop = ctx.y;
+  fillBox(ctx, boxX, boxTop - boxH, boxW, boxH, SOFT, LINE);
+  m.totals.forEach(([k, v, strong], i) => {
+    const y = boxTop - 17 - i * 15;
+    textAt(ctx, k, boxX + 8, y, { size: strong ? 8.4 : 7.8, bold: !!strong, color: strong ? INK : GREY });
+    // `align: 'right'` adds the width to x, so the anchor is the left edge of the
+    // money column and the width carries it to the box's right edge. Passing the
+    // right edge as x as well drew every figure off the page - the labels printed
+    // and the amounts did not, which is exactly what a totals box must not do.
+    textAt(ctx, v, boxX + 8, y, { size: strong ? 9.4 : 8.2, bold: !!strong, align: 'right', width: boxW - 16 });
+  });
+
+  // The validity box, on the left, level with the money.
+  if (m.validity) {
+    const vW = A4.w - 2 * M - boxW - 12;
+    const vH = 40;
+    fillBox(ctx, M, boxTop - vH, vW, vH, WHITE, LINE);
+    textAt(ctx, 'VALIDITY', M + 8, boxTop - 13, { size: 6.4, bold: true, color: LIGHT });
+    const lines = wrap(ctx.bold, 9.6, m.validity, vW - 16);
+    lines.slice(0, 2).forEach((l, i) => textAt(ctx, l, M + 8, boxTop - 26 - i * 11, { size: 9.6, bold: true }));
+  }
+  ctx.y = Math.min(boxTop - boxH, boxTop - 40) - 16;
+
+  if (m.notes) {
+    const lines = wrap(ctx.font, 7.8, m.notes, A4.w - 2 * M);
+    ensure(ctx, lines.length * 10 + 20, () => {});
+    textAt(ctx, 'NOTES', M, ctx.y - 8, { size: 6.8, bold: true, color: LIGHT });
+    lines.slice(0, 6).forEach((l, i) => textAt(ctx, l, M, ctx.y - 19 - i * 10, { size: 7.8 }));
+    ctx.y -= lines.length * 10 + 18;
+  }
+
+  if (m.terms) {
+    const lines = wrap(ctx.font, 7.2, m.terms, A4.w - 2 * M);
+    ensure(ctx, lines.length * 9 + 20, () => {});
+    textAt(ctx, 'TERMS', M, ctx.y - 8, { size: 6.8, bold: true, color: LIGHT });
+    lines.slice(0, 14).forEach((l, i) => textAt(ctx, l, M, ctx.y - 18 - i * 9, { size: 7.2, color: GREY }));
+    ctx.y -= Math.min(14, lines.length) * 9 + 18;
+  }
+
+  // Two signatures, not three: a quotation is accepted by the customer, not
+  // checked by a floor.
+  const sigY = Math.max(Math.min(ctx.y - 54, M + 120), M + 28);
+  const sigW = (A4.w - 2 * M - 24) / 2;
+  const labels: Array<[string, string]> = [
+    [`For ${m.firm.name}`, m.signatory || 'Authorised signatory'],
+    ['Accepted by the customer', 'Name, signature & date'],
   ];
   labels.forEach(([a, b], i) => {
     const x = M + i * (sigW + 12);

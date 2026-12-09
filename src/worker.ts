@@ -182,6 +182,13 @@ import {
   paymentsOf,
   addPayment,
   deletePayment,
+  listQuotes,
+  getQuote,
+  allQuoteLines,
+  saveQuote,
+  setQuoteStatus,
+  markQuoteConverted,
+  deleteQuote,
   saveDispatchLines,
   dispatchLinesOf,
   setPod,
@@ -263,12 +270,13 @@ import { csvOf, zipStore } from './backup';
 import {
   DOC_FIELD_LABELS, DOC_NUMBERS, buildInvoice, buildOrderDoc, coverHtml, createShare,
   deliverMail, fileFor, getEdits, lastSends, listSends, markSend, readShare, recordSend,
-  buildStatement, renderDoc, renderStatement, saveEdits,
+  buildStatement, buildQuoteDoc, renderDoc, renderStatement, saveEdits,
 } from './docs';
 import { base64Of, bytesOf, driveConfigured, driveRead, driveUpload } from './gdrive';
 import { forceHttpsUrl, httpsTarget, isHttpsRequest } from './https';
 import { inr } from './money';
 import { payPlan, payTerm, payWhole, payPctLabel } from './pay';
+import { quoteState, quoteNext, quoteDaysLeft, poCheck, quoteToOrderFields, quoteTotals, quoteExpiry } from './quote';
 
 export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -3274,6 +3282,242 @@ app.delete('/api/orders/:id/bom', async (c) => {
   const me: User = c.get('user');
   await clearOrderBom(c.env.DB, id);
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'bom', `BOM cleared from ${id}`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+// ---------------------------------------------------------------- the paper before the order
+
+/**
+ * Quotations.
+ *
+ * Deliberately NOT in the snapshot: quoting history grows without bound, where
+ * the order book does not, and a quote is one sheet a person opens rather than a
+ * list every screen draws from. The page fetches on open, like Activity does.
+ *
+ * `guard(c, 'order')` on every route, including the read: a quote carries the
+ * shop's rates, which is the most commercially sensitive number it holds.
+ */
+app.get('/api/quotes', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const rows = await listQuotes(c.env.DB);
+  const all = await allQuoteLines(c.env.DB);
+  const today = todayISO();
+  return c.json({
+    ok: true,
+    today,
+    quotes: rows.map((q) => ({
+      ...q,
+      lines: (all[q.id] || []).length,
+      state: quoteState(q as any, today),
+      next: quoteNext(q as any, today),
+      daysLeft: quoteDaysLeft(q.sent_on, Number(q.valid_days) || 0, today),
+      po: poCheck(q as any),
+    })),
+  });
+});
+
+app.get('/api/quotes/:id', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const found = await getQuote(c.env.DB, c.req.param('id'));
+  if (!found) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  const today = todayISO();
+  return c.json({
+    ok: true,
+    today,
+    quote: found.quote,
+    lines: found.lines,
+    totals: quoteTotals(found.lines as any, {
+      ohpPct: Number(found.quote.ohp_pct) || 0,
+      gstPct: Number(found.quote.gst_pct) || 0,
+    }),
+    state: quoteState(found.quote as any, today),
+    next: quoteNext(found.quote as any, today),
+    po: poCheck(found.quote as any),
+  });
+});
+
+app.post('/api/quotes', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  // A quotation that became an order is the record of why that order exists, at
+  // what rate, on what terms. Rewriting its lines afterwards would leave an order
+  // nobody can explain - and the screen hides the Save button, so the only way
+  // to reach this is a hand-made request. The server is the guard, not the button.
+  if (body && body.id) {
+    const before = await getQuote(c.env.DB, String(body.id));
+    if (before && before.quote.status === 'converted') {
+      return c.json({
+        error: 'converted',
+        message: `${before.quote.no} is the record of order ${before.quote.order_id || ''} and cannot be rewritten. Write a new quotation instead.`,
+        orderId: before.quote.order_id,
+      }, 409);
+    }
+  }
+  const saved = await saveQuote(c.env.DB, body || {}, (body && body.lines) || [], me.sub);
+  if (!saved) return c.json({ error: 'bad_request', message: 'A quotation needs a customer' }, 400);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote',
+    `Quotation ${saved.no} for ${String((body && body.customer) || '').slice(0, 60)}: ${inr(saved.total)}`);
+  return c.json({ ok: true, id: saved.id, no: saved.no, total: saved.total, ...await receipt(c) });
+});
+
+/** Mark it sent - which starts the validity clock, because the customer has it now. */
+app.post('/api/quotes/:id/sent', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const found = await getQuote(c.env.DB, id);
+  if (!found) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  const on = validDate(String((body && body.on) || '')) || todayISO();
+  const days = Math.min(365, Math.max(1, Number((body && body.valid_days) || found.quote.valid_days || 30)));
+  await c.env.DB.prepare(
+    `UPDATE quotes SET status = 'sent', sent_on = ?, valid_days = ?, updated_at = ?, updated_by = ? WHERE id = ?`,
+  ).bind(on, days, nowISO(), me.sub, id).run();
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote',
+    `${found.quote.no} sent to the customer, valid ${days} days`);
+  return c.json({ ok: true, sent_on: on, valid_days: days, expires: quoteExpiry(on, days), ...await receipt(c) });
+});
+
+/**
+ * The customer's PO, against the quotation it answers.
+ *
+ * The value is checked here and the answer is returned, but a disagreement does
+ * not block the record: the PO is a fact that arrived, and refusing to write it
+ * down would lose it. What the handoff does is refuse to run until somebody has
+ * seen the difference.
+ */
+app.post('/api/quotes/:id/po', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const found = await getQuote(c.env.DB, id);
+  if (!found) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const poNo = str(body && body.po_no, 60);
+  if (!poNo) return c.json({ error: 'bad_request', message: 'A PO needs its number' }, 400);
+  const poDate = validDate(String((body && body.po_date) || '')) || todayISO();
+  const raw = body && body.po_value;
+  const poValue = raw === null || raw === undefined || raw === '' ? null : Math.max(0, Math.round((Number(raw) || 0) * 100) / 100);
+  await c.env.DB.prepare(
+    `UPDATE quotes SET po_no = ?, po_date = ?, po_value = ?, status = 'po_received',
+       updated_at = ?, updated_by = ? WHERE id = ?`,
+  ).bind(poNo, poDate, poValue, nowISO(), me.sub, id).run();
+  const check = poCheck({ total: found.quote.total, po_value: poValue });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote',
+    `PO ${poNo} recorded against ${found.quote.no}${check.state === 'differs' ? ` - ${inr(Math.abs(check.delta))} ${check.delta > 0 ? 'more' : 'less'}` : ''}`);
+  return c.json({ ok: true, po: check, ...await receipt(c) });
+});
+
+/**
+ * Enter the order from the quote.
+ *
+ * This is the join the user described: the OC is generated from the system and
+ * the order is entered from it, because the customer's PO answered our
+ * quotation. So the order is created through exactly the same path a hand-typed
+ * order takes - `saveOrder`, the sales handover, the design team, the stage
+ * plan - rather than by a shortcut that would produce an order missing its
+ * handover.
+ *
+ * A PO that disagrees with the quotation is refused *unless* the caller says it
+ * has been accepted (`accept_po_value`), so a typo cannot quietly become an
+ * order at the wrong figure. The refusal names the difference.
+ */
+app.post('/api/quotes/:id/convert', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const found = await getQuote(c.env.DB, id);
+  if (!found) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  const q = found.quote;
+  if (q.order_id) {
+    return c.json({ error: 'already_converted', message: `${q.no} is already order ${q.order_id}`, orderId: q.order_id }, 409);
+  }
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const check = poCheck(q as any);
+  if (check.state === 'differs' && !(body && body.accept_po_value === true)) {
+    return c.json({
+      error: 'po_differs',
+      // `inr()` already carries the sign, so the gap is named in words: a message
+      // that reads "- -₹13,416.00 apart" is one somebody has to decode at the
+      // exact moment they are being asked to make a commercial decision.
+      message: `The PO says ${inr(check.poValue)} and the quotation says ${inr(check.quoteValue)} - ${inr(Math.abs(check.delta))} ${check.delta > 0 ? 'more' : 'less'}. Confirm which figure is agreed before entering the order.`,
+      po: check,
+    }, 409);
+  }
+  const fields = quoteToOrderFields(q, { po_no: q.po_no, po_date: q.po_date, po_value: q.po_value });
+  if (!fields.customer) return c.json({ error: 'bad_request', message: 'This quotation has no customer' }, 400);
+  // Anything the person typed on the way in wins over what the quote carried:
+  // the customer may have been renamed, the delivery date moved.
+  const override = (body && body.order) || {};
+  const merged: Record<string, any> = { ...fields, ...override };
+  delete merged.id;
+
+  const orderId = str((body && body.id), 40) || (await nextId(c.env.DB, fyPrefix(), 'orders'));
+  const exists = await c.env.DB.prepare('SELECT 1 AS x FROM orders WHERE id = ?').bind(orderId).first();
+  if (exists) return c.json({ error: 'duplicate_id', message: `Order ${orderId} already exists` }, 409);
+
+  await saveOrder(c.env.DB, orderId, { ...merged, status: 'open' }, me.sub, true);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', orderId, 'create',
+    `${me.name || me.email || 'user'} entered order ${orderId} from quotation ${q.no}`);
+  await openSalesHandover(c.env.DB, orderId, me);
+  // The quote is the record of what was offered; it becomes history here.
+  await markQuoteConverted(c.env.DB, id, orderId, me.sub);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote',
+    `${q.no} entered as order ${orderId}`);
+  return c.json({ ok: true, orderId, no: q.no, ...await receipt(c) });
+});
+
+app.post('/api/quotes/:id/status', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const status = String((body && body.status) || '');
+  // `converted` is not settable here on purpose: it is a consequence of an order
+  // existing, and a quote that says so without one is a lie on the screen.
+  if (!['draft', 'sent', 'accepted', 'po_received', 'lost'].includes(status)) {
+    return c.json({ error: 'bad_status' }, 400);
+  }
+  const before = await getQuote(c.env.DB, id);
+  if (!before) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  // Nor can the record be marked "draft" again to escape the rule above.
+  if (before.quote.status === 'converted' && status !== 'converted') {
+    return c.json({
+      error: 'converted',
+      message: `${before.quote.no} is the record of order ${before.quote.order_id || ''} and its status does not change.`,
+    }, 409);
+  }
+  const okd = await setQuoteStatus(c.env.DB, id, status, me.sub);
+  if (!okd) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote', `Quotation ${id}: ${status}`);
+  return c.json({ ok: true, status, ...await receipt(c) });
+});
+
+app.delete('/api/quotes/:id', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const found = await getQuote(c.env.DB, id);
+  if (!found) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  // A quote that produced an order is the paper trail for that order. Deleting it
+  // would leave an order nobody can explain.
+  if (found.quote.order_id) {
+    return c.json({
+      error: 'has_order',
+      message: `${found.quote.no} is the source of order ${found.quote.order_id} and cannot be deleted`,
+    }, 409);
+  }
+  await deleteQuote(c.env.DB, id);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote', `Quotation ${found.quote.no} deleted`);
   return c.json({ ok: true, ...await receipt(c) });
 });
 
@@ -9640,16 +9884,24 @@ app.post('/api/orders/bulk', async (c) => {
 // `customer` is the order file's customer-facing twin: same order, different
 // paper - what the customer is given, so it can be downloaded, mailed and linked
 // on its own.
-const DOC_KIND_OK = new Set(['invoice', 'challan', 'order', 'customer']);
+const DOC_KIND_OK = new Set(['invoice', 'challan', 'order', 'customer', 'quote']);
 /** Where a document's pencil marks are stored: the two kinds of lorry paper share one sheet. */
 // The typed lines live with the order they are about, so a correction made on
 // the customer's copy is the same correction on the internal file.
-const docStoreKind = (kind: string) => (kind === 'invoice' || kind === 'challan' ? 'invoice' : 'order');
+const docStoreKind = (kind: string) => {
+  if (kind === 'invoice' || kind === 'challan') return 'invoice';
+  // A quotation is its own paper, so it keeps its own pencil marks: a correction
+  // made on the offer must not appear on the order that came from it, or the
+  // other way round.
+  if (kind === 'quote') return 'quote';
+  return 'order';
+};
 
 /** Build a document by its kind: the one place that knows what each kind means. */
 function buildAnyDoc(db: D1Database, kind: string, id: string) {
   if (kind === 'order') return buildOrderDoc(db, id);
   if (kind === 'customer') return buildOrderDoc(db, id, { customer: true });
+  if (kind === 'quote') return buildQuoteDoc(db, id);
   return buildInvoice(db, id);
 }
 
@@ -9662,6 +9914,8 @@ function docIdOf(kind: string, paramId: string): string {
 }
 
 app.get('/api/docs/:kind/:id', async (c) => {
+  // Priced paper behind the order power. A quotation carries rates before any
+  // order exists, so it is at least as sensitive as an invoice.
   const denied = guard(c, 'order');
   if (denied && !(c.get('caps') as any)?.send) return denied;
   const kind = c.req.param('kind');

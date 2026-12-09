@@ -425,3 +425,53 @@ CREATE TABLE IF NOT EXISTS payments (
   updated_by TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_payments_order ON payments(order_id, paid_on);
+
+-- ---------------------------------------------------------------- the paper before the order
+--
+-- The workspace began at a confirmed order, so everything upstream of it lived
+-- in WhatsApp and somebody's head. A quotation is a priced promise with a date
+-- after which it is worth nothing, and the customer's PO is checked against it
+-- before an order exists at that figure. src/quote.ts holds the arithmetic.
+--
+-- Deliberately not in the snapshot: quoting history grows without bound, where
+-- the order book does not.
+CREATE TABLE IF NOT EXISTS quotes (
+  id TEXT PRIMARY KEY,
+  no TEXT NOT NULL UNIQUE,
+  customer TEXT NOT NULL,
+  project TEXT,
+  structure_type TEXT,
+  kwp REAL,
+  mt REAL,
+  tables INTEGER,
+  ohp_pct REAL,
+  gst_pct REAL,
+  basic REAL,
+  taxable REAL,
+  total REAL,
+  status TEXT NOT NULL DEFAULT 'draft',
+  sent_on TEXT,
+  valid_days INTEGER,
+  po_no TEXT,
+  po_date TEXT,
+  po_value REAL,
+  order_id TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  created_by TEXT,
+  updated_at TEXT,
+  updated_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_quotes_status ON quotes(status, created_at);
+
+CREATE TABLE IF NOT EXISTS quote_lines (
+  quote_id TEXT NOT NULL,
+  line_no INTEGER NOT NULL,
+  description TEXT NOT NULL,
+  hsn TEXT,
+  qty REAL NOT NULL DEFAULT 1,
+  unit TEXT,
+  rate REAL NOT NULL DEFAULT 0,
+  remark TEXT,
+  PRIMARY KEY (quote_id, line_no)
+);
