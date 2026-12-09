@@ -54,7 +54,12 @@ const bootstrap = {
     },
     stageSla: {}, assign: {},
   },
-  users: [{ sub: 'u1', name: 'Owner', role: 'owner', dept: 'Super Admin', email: 'owner@ars.test', active: 1 }],
+  users: [
+    { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Super Admin', email: 'owner@ars.test', active: 1 },
+    { sub: 'u2', name: 'Neha', role: 'editor', dept: 'Design', email: 'neha@ars.test', active: 1 },
+    { sub: 'u3', name: 'Ravi', role: 'viewer', dept: 'Design', email: 'ravi@ars.test', active: 1 },
+    { sub: 'u4', name: 'Sagar', role: 'manager', dept: 'Purchase', email: 'sagar@ars.test', active: 1 },
+  ],
   deptPeople: [
     { id: 'p1', dept: 'Design', name: 'Neha', email: 'neha@ars.test', sub: 'd1', sort: 0 },
     { id: 'p2', dept: 'Design', name: 'Ravi', email: 'ravi@ars.test', sub: 'd2', sort: 1 },
@@ -93,7 +98,6 @@ const cards = [...panel.querySelectorAll('.card')];
 console.log('\nfour sections, one heading each');
 const heads = cards.map((c) => c.querySelector('.set-h')).filter(Boolean).map((h) => h.textContent.trim());
 ok(heads.includes('Lead times'), 'lead times says two words, not "Lead Times & Plant Capacity"', heads.join(' | '));
-ok(heads.includes('Late and chasing'), 'and the chase section says what it does');
 ok(heads.includes('Who gets the work'), 'assignment keeps the heading people already know');
 ok(heads.includes('Working days'), 'the calendar card is "Working days"');
 ok(!cards.some((c) => c.querySelector('.set-h') && c.querySelector('.set-eyebrow')),
@@ -101,28 +105,44 @@ ok(!cards.some((c) => c.querySelector('.set-h') && c.querySelector('.set-eyebrow
 
 console.log('\nno paragraph, one line');
 const lines = [...panel.querySelectorAll('.set-line')];
-ok(lines.length >= 4, 'each section carries its one-line explanation', String(lines.length));
+ok(lines.length >= 3, 'each section carries its one-line explanation', String(lines.length));
 const longest = lines.map((l) => l.textContent.replace(/\s+/g, ' ').trim()).sort((a, b) => b.length - a.length)[0] || '';
 ok(longest.length <= 120, 'the longest line is at most 120 characters', `${longest.length}: ${longest}`);
 ok(!panel.querySelector('.set-sub'), 'and the old multi-line .set-sub paragraphs are gone');
 ok(!/—/.test(panel.textContent), 'no em dashes - a person reads this, not a printer');
 
-console.log('\nthe chase rules are a table');
-const chase = d.querySelector('[data-chase-card]');
-ok(!!chase, 'the chase card is addressable');
-const hrow = chase.querySelector('.sla-hrow');
-ok(!!hrow, 'with a header row');
+console.log('\nplanning is planning, and nothing else');
+ok(!panel.querySelector('[data-sla]'), 'no late-mail number is left on the Planning tab');
+ok(!panel.querySelector('[data-notify]'), 'and no mail switch either - mail lives in Mail');
+ok(!panel.querySelector('[data-act="save-alerts"]'), 'one save per tab: the delivery card no longer has its own');
+ok(/data-act="save-settings"/.test(panel.innerHTML), 'Planning has one save, and it says what it saves');
+
+console.log('\nthe mail tab owns every "when is it mailed" number');
+window.eval("S.settingsTab = 'mail'; render();");
+await new Promise((r) => setTimeout(r, 250));
+const mail = d.querySelector('[data-set-panel="mail"]');
+ok(!!mail, 'the Mail tab draws');
+const chase = mail && mail.querySelector('[data-chase-card]');
+ok(!!chase, 'the late-mail card is on it');
+const hrow = chase && chase.querySelector('.sla-hrow');
 const labels = hrow ? [...hrow.children].map((c) => c.textContent.trim().toLowerCase()) : [];
-ok(labels.join('|') === 'stage|late after|remind every',
-  'that says which column is which, in three words or fewer', labels.join(' | '));
-const srows = [...chase.querySelectorAll('.sla-row')];
-ok(srows.length === 7, 'then one line per stage', String(srows.length));
-ok(chase.querySelectorAll('[data-sla$=":days"]').length === 7, 'the grace days are still one field per stage');
-ok(chase.querySelectorAll('[data-sla$=":hours"]').length === 7, 'and so is the reminder cadence');
-const units = [...chase.querySelectorAll('.sla-field i')].map((i) => i.textContent.trim());
-ok(units.every((u) => u === 'days' || u === 'hours'), 'units are plain words beside the box, not "mail every h"',
-  [...new Set(units)].join('/'));
-ok(!/How long a stage may sit/.test(panel.textContent), 'the sentence that described the card in a heading is gone');
+ok(labels.join('|') === 'stage|late after|remind every', 'one table: stage, late after, remind every', labels.join(' | '));
+ok(chase && chase.querySelectorAll('.sla-row').length === 7, 'seven stages, one line each',
+  String(chase ? chase.querySelectorAll('.sla-row').length : 0));
+ok(chase && chase.querySelectorAll('[data-sla$=":days"]').length === 7 && chase.querySelectorAll('[data-sla$=":hours"]').length === 7,
+  'both numbers per stage, still keyed to the stage');
+ok(!!(chase && chase.querySelector('[data-notify="escalate"]')),
+  'and the escalate number is on the same card, not on a third one');
+ok(!mail.querySelector('[data-notify="escalate"]:not([data-chase-card] *)'),
+  'it is not drawn twice');
+ok(mail.querySelectorAll('[data-act="mail-save"]').length === 1,
+  'the tab has exactly one Save', String(mail.querySelectorAll('[data-act="mail-save"]').length));
+ok(!mail.querySelector('[data-act="save-alerts"]'), 'the second save button is gone');
+ok(mail.querySelectorAll('[data-dept-role]').length >= 2,
+  'who gets it is chosen per department: everyone, or one role',
+  String(mail.querySelectorAll('[data-dept-role]').length));
+ok([...mail.querySelectorAll('[data-mail-person]')].every((b) => b.getAttribute('data-role')),
+  'and every person row carries the role that picker works on');
 
 console.log('\nthe assignment rules are the same table');
 const asgHrow = d.querySelector('.asg-hrow');

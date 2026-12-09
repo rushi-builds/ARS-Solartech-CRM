@@ -36,12 +36,21 @@ for (const [needle, label] of [
   ['data-notify="urgent"', 'alert toggle'],
   ['data-act="mail-preview"', 'preview button'],
   ['data-act="mail-test"', 'send test button'],
-  ['data-act="mail-save"', 'save button'],
   ['data-act="mail-logs"', 'logs link'],
   ['data-act="mail-day"', 'day pills'],
 ] .map(([n]) => [n, n])) {
   ok(cardSrc.includes(needle), label);
 }
+
+// One save per tab: the button lives on the tab's save bar, not inside the card,
+// and there is exactly one of it. It used to be on the card and on the delivery
+// card below it, which is two ways to write the same object.
+ok((appJs.match(/data-act="mail-save"/g) || []).length === 1, 'one save button for the whole tab',
+  String((appJs.match(/data-act="mail-save"/g) || []).length));
+ok(!cardSrc.includes('data-act="mail-save"')
+  && /class="set-savebar"[\s\S]{0,400}data-act="mail-save"/.test(appJs),
+  'and it sits on the tab, in the save bar the Planning tab also uses');
+ok(!appJs.includes('save-alerts'), 'the delivery card\'s own Save is gone');
 
 console.log('\nevery setting the card writes is read by the Worker');
 for (const key of ['mailLimit', 'digestDays', 'alertFromEmail', 'digestAt', 'digest', 'urgent', 'email']) {

@@ -64,15 +64,20 @@ window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
 window.open = () => ({});
 
 const puts = [];
+// The stored record, answered the way the Worker answers: a card sends only the
+// keys it owns, so the mock lays them over what it already holds instead of
+// pretending the posted body is the whole object.
+let stored = JSON.parse(JSON.stringify(bootstrap.settings));
 window.fetch = async (p, opts = {}) => {
   const url = String(p);
   const json = (body) => ({ ok: true, status: 200, json: async () => body });
-  if (url.includes('/api/bootstrap')) return json(JSON.parse(JSON.stringify(bootstrap)));
+  if (url.includes('/api/bootstrap')) return json({ ...JSON.parse(JSON.stringify(bootstrap)), settings: JSON.parse(JSON.stringify(stored)) });
   if (opts.method === 'PUT' && url.includes('/api/settings')) {
     let body = null;
     try { body = JSON.parse(opts.body || '{}'); } catch { /* recorded as null */ }
     puts.push(body);
-    return json({ ok: true, warnings: [], settings: body });
+    stored = { ...stored, ...(body || {}) };
+    return json({ ok: true, warnings: [], settings: JSON.parse(JSON.stringify(stored)) });
   }
   return json({ note: 'delta', revision: '1', seq: 1, changes: {}, expanded: {} });
 };

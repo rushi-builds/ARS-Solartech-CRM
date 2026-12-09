@@ -89,7 +89,7 @@ const daily = ['stage-set', 'stage-clear', 'stage-reopen', 'stage-changes', 'sta
   'stage-claim', 'stage-start-first', 'stage-request', 'look-approve', 'order-hold', 'order-hold-release',
   'add-note', 'del-note', 'untag-order', 'del-dispatch', 'delete-order', 'toggle-user', 'approve-order',
   'add-holiday', 'del-holiday', 'alerts-read-all', 'alert-read', 'alert-dismiss', 'alerts-clear',
-  'save-settings', 'save-company', 'save-alerts', 'mail-save', 'save-stakeholders',
+  'save-settings', 'save-company', 'mail-save', 'save-stakeholders',
   'add-access-key', 'del-access-key', 'del-access-role', 'req-approve', 'req-deny', 'file-ok', 'doc-edit-save'];
 for (const name of daily) {
   const a = acts.find((x) => x.name === name);
