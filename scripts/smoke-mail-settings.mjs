@@ -178,8 +178,12 @@ const saveSrc = appJs.slice(appJs.indexOf("'mail-save': async"), appJs.indexOf("
 ok(/apiWithDelta\('\/api\/settings', 'PUT', \{ notify, stageSla \}\)/.test(saveSrc),
   'Save sends the mail settings and the late-mail numbers, and nothing else');
 const planSrc = appJs.slice(appJs.indexOf("'save-settings': async"), appJs.indexOf("'save-settings'") + 4000);
-ok(!/notify/.test(planSrc.slice(0, planSrc.indexOf('const body'))),
-  'and the planning save never touches a mail field');
+// The escalation day lives on Planning now (it is a chase number, not a mail
+// switch), so the plan save carries exactly that one notify key - never the
+// schedule, the switches or who gets it.
+const planHead = planSrc.slice(0, planSrc.indexOf('const body'));
+ok(/escalate/.test(planHead) && !/digest|digestAt|mailMute|adminReport|alertFromEmail/.test(planHead),
+  'and the planning save carries the escalation day and no other mail field');
 // Every mail write goes through the notify object. Spreading the whole settings
 // object into one of them is what made two cards able to overwrite each other.
 const mailWrites = ['saveMailPerson', 'saveNotifyExtra', 'mail-save']

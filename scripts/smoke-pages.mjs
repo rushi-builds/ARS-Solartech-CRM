@@ -187,62 +187,55 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   ok(shown2.includes('#/activity') && shown2.includes('#/sessions'),
     'ticking them puts both back on the sidebar', shown2.join(' '));
 
-  // The owner's Settings is three tabs: the plan, the people, and one mail to
-  // all of them. The letterhead and the mail server are the Admin login's, and
-  // a shop that has an Admin is the case that counts.
+  // Settings is a profile card and four subjects. The letterhead, the mail
+  // server and the matrix are the Admin login's, and a shop that has an Admin is
+  // the case that counts.
   const ownerRow = { sub: 'u1', name: 'Amol Sonar', role: 'owner', dept: 'Management', email: 'a@ars.test', active: 1 };
   const tiles = (w) => [...w.document.querySelectorAll('.set-tab')].map((b) => b.dataset.tab);
   const wS = boot(ownerCaps, '#/settings', [ownerRow, ADMIN_ROW]);
   await wait(500);
   const ownerTabs = tiles(wS);
-  ok(ownerTabs.join(' ') === 'planning team mail', 'an owner\'s Settings has Planning, Team and Mail', ownerTabs.join(' '));
+  ok(ownerTabs.join(' ') === 'planning mail team activity',
+    'an owner\'s Settings is Planning, Mail, Team and Activity', ownerTabs.join(' '));
   const ownerSettingsHtml = wS.document.querySelector('#view').innerHTML;
-  ok(/Lead times/.test(ownerSettingsHtml) && !!wS.document.querySelector('[data-set="cap"]'),
-    'Planning is the planning control, and it opens on the numbers');
+  ok(!!wS.document.querySelector('[data-set="cap"]') && /Step timings/.test(ownerSettingsHtml),
+    'Planning opens on the numbers, one table');
   ok(/Message everyone/.test(ownerSettingsHtml) && !!wS.document.querySelector('[data-bc2-subject]'),
-    'Mail is one card that mails everybody: a subject and a message');
-  ok(!/Mail &amp; alerts/.test(ownerSettingsHtml), 'and the admin\'s mail server is not on it');
-  ok(!/data-access-card/.test(ownerSettingsHtml), 'nor Access control');
-  ok(!/Backup &amp; import/.test(ownerSettingsHtml), 'nor the backup');
-  // Their own account - password, profile, how often mail arrives.
+    'Mail keeps the one card that mails everybody');
+  ok(!wS.document.querySelector('[data-notify="email"]'), 'and the mail server is not drawn for them');
+  ok(!wS.document.querySelector('[data-access-card]'), 'nor Access control');
+  ok(!wS.document.querySelector('[data-set-panel="documents"]'), 'nor the letterhead');
   ok(/change-my-password/.test(ownerSettingsHtml), 'the owner can still change their own password');
-  // The card belongs at the top of Team - not pinned above the tab strip, where
-  // it pushed the plan down the page and read like a header nobody asked for.
-  const teamPanel = wS.document.querySelector('[data-set-panel="team"]');
-  ok(!!teamPanel && !!teamPanel.querySelector('.me-card'), 'the account card sits at the top of Team');
-  const aboveTabs = [...wS.document.querySelector('#view').children]
-    .filter((el) => !el.classList.contains('set-tabs') && !el.classList.contains('set-panel'));
-  ok(aboveTabs.length === 0, 'and nothing of it is left above the tabs', String(aboveTabs.length));
-  const rows = [...teamPanel.querySelectorAll('.me-mail-row')];
-  ok(/Delivery frequency/.test(rows[0]?.textContent || ''), 'frequency is the first question');
-  ok(/Incoming mails/.test(rows[1]?.textContent || ''), 'and the switch sits under it');
-
-  const freq = wS.document.querySelector('[data-mail-mode]');
-  ok(!!freq && [...freq.options].map((o) => o.textContent.trim()).join('|') === 'All mails|Daily morning mail',
-    'and pick how often mail arrives', freq ? [...freq.options].map((o) => o.textContent.trim()).join(' / ') : 'missing');
+  // The profile card is the top of the page now: it is what the page is about.
+  const me = wS.document.querySelector('.set-me');
+  ok(!!me && !!me.querySelector('.me-actions'), 'the profile card leads the page, with its three buttons');
+  ok(!!me && /Amol Sonar/.test(me.textContent), 'and it names the account it belongs to');
+  const freq = [...wS.document.querySelectorAll('[data-mail-choice]')].map((x) => x.dataset.mailChoice);
+  ok(freq.join('|') === 'digest|all|off', 'and mail arrives under three real answers', freq.join(' / '));
+  ok(!!wS.document.querySelector('.mm-opts .mm-opt.on'), 'one of them drawn as the one in force');
 
   // A manager holds no roster tick either, so the back office stays shut.
   const managerCaps = { settings: true, order: true, users: false, page_settings: true, page_dashboard: true, page_users: false };
   const wm = boot(managerCaps, '#/settings', [ownerRow, ADMIN_ROW]);
   await wait(400);
   const managerTabs = tiles(wm);
-  ok(managerTabs.join(' ') === 'planning team mail', 'a manager gets the same three - no Documents', managerTabs.join(' '));
-  ok(/data-access-card/.test(wm.document.querySelector('#view').innerHTML) === false,
-    'and no Access control card');
+  ok(managerTabs.join(' ') === 'planning mail team activity', 'a manager gets the same four', managerTabs.join(' '));
+  ok(!wm.document.querySelector('[data-access-card]'), 'and no Access control card');
 
-  // The admin keeps all four.
+  // The admin keeps the workspace tools.
   const adminCaps = { settings: true, users: true, page_settings: true, page_users: true, page_dashboard: true };
   const wa = boot(adminCaps, '#/settings', [ownerRow, ADMIN_ROW], 'admin');
   await wait(400);
   const adminTabs = tiles(wa);
-  ok(adminTabs.join(' ') === 'planning team mail documents', 'the admin keeps the letterhead too', adminTabs.join(' '));
+  ok(adminTabs.join(' ') === 'planning mail team activity access documents data',
+    'the admin keeps Access, the letterhead and the data', adminTabs.join(' '));
 
   // A fresh workspace has no Admin yet, and then the owner must be able to
   // finish the setup - letterhead, mail server - or nothing could ever be set.
   const wFresh = boot(ownerCaps, '#/settings');
   await wait(400);
   const freshTabs = tiles(wFresh);
-  ok(freshTabs.join(' ') === 'planning team mail documents',
+  ok(freshTabs.join(' ') === 'planning mail team activity documents',
     'with no Admin account yet, the owner can still finish the setup', freshTabs.join(' '));
 
   // A hand-typed address is turned away before the screen is drawn.

@@ -40,7 +40,21 @@ const base = {
   users: [],
   roster: [],
   orders: [], stages: [], dispatches: [], notifications: [],
-  meta: { channels: { email: true }, depts: ['Design', 'Production', 'Purchase'] },
+  meta: {
+    channels: { email: true },
+    depts: ['Design', 'Production', 'Purchase'],
+    // The plan is drawn from the stages the workspace runs; a fixture without
+    // them would test an empty table, which is not what a browser ever gets.
+    stages: [
+      { key: 'des', label: 'Design & BOM', dept: 'Design' },
+      { key: 'apr', label: 'Drawing approval', dept: 'Design' },
+      { key: 'mat', label: 'Material procurement', dept: 'Purchase' },
+      { key: 'ps', label: 'Production start', dept: 'Production' },
+      { key: 'pf', label: 'Production finish', dept: 'Production' },
+      { key: 'qc', label: 'QC inspection', dept: 'Production' },
+      { key: 'dsp', label: 'Packing & dispatch', dept: 'Purchase' },
+    ],
+  },
   dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [] },
   accessRequests: [],
   deptPeople: [],
@@ -120,11 +134,14 @@ console.log('a person with no workspace powers sees their own account');
   ok(!!q('[data-act="change-my-password"]'), 'with Change password');
   ok(!!q('.me-actions a[href="#/sessions"]'), 'and a way to their devices');
   ok(/The SOP/.test(text), 'the SOP is still readable');
-  ok(/What you can do/.test(text), 'and their access is explained');
+  ok(/Meri requests/.test(text), 'and what they have asked for is on their own page');
   ok(/Waiting/.test(text), 'a pending request shows as waiting');
 
-  // The admin half must be absent, not merely disabled.
-  ok(!q('[data-set="dur_des"]'), 'no planning inputs');
+  // The plan is drawn, because a shop reads its own timings - but every field
+  // is disabled and there is nothing to save. A hidden page teaches nothing.
+  const durBox = q('[data-set="dur_des"]');
+  ok(!!durBox && durBox.disabled, 'the planning numbers are drawn disabled, not hidden');
+  ok(!!q('.lock-chip'), 'and the section carries one lock, and no sentence');
   ok(!/<h3 class="set-h" style="margin:0">Email<\/h3>/.test(text), 'no mail server card');
   ok(!/Backup & import/.test(text), 'no backup card');
   ok(!/WhatsApp, webhook/.test(text), 'no delivery card');
