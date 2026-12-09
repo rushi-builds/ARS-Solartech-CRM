@@ -7329,7 +7329,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
     </div>`;
   const noticeRows = notices.length
     ? notices.map(noticeRow).join('')
-    : `<p class="sub-line" style="margin:0 0 4px">Nothing saved yet. Type a line, tick the days it should ride on, then press <b>Add line</b> - it appears at the foot of that morning's briefing, never as a separate mail.</p>`;
+    : `<p class="sub-line" style="margin:0 0 4px">Nothing saved. A line rides at the foot of that morning's briefing, never as a second mail.</p>`;
 
   return `
   <div class="card mail-card" style="margin-top:14px">
@@ -7395,8 +7395,9 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
       </section>
 
       <section class="mail-sect">
-        <div class="mail-sect-head"><b>What goes out</b><span class="hint">each switch is one kind of mail</span></div>
+        <div class="mail-sect-head"><b>What goes out</b><span class="hint">one switch per kind of mail</span></div>
         <div class="mail-features">
+          <div class="mail-feat-head"><b>Every morning</b><span>One mail, at the dispatch time above</span></div>
           <div class="mail-feature">
             <label class="switch small"><input type="checkbox" data-notify="digest" ${mailOn && nfy.digest ? 'checked' : ''} ${kidsDis} />
               <span class="switch-track"><span class="switch-dot"></span></span></label>
@@ -7406,6 +7407,18 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
             </div>
             <span class="pill-time${mailOn ? '' : ' is-off'}" data-digest-time>${esc(timeValue)}</span>
           </div>
+
+          <div class="mail-feature">
+            <label class="switch small"><input type="checkbox" data-notify="digestOnlyWithWork" ${mailOn && nfy.digestOnlyWithWork !== false ? 'checked' : ''} ${kidsDis} />
+              <span class="switch-track"><span class="switch-dot"></span></span></label>
+            <div class="feature-main">
+              <b>Skip people who have nothing to read</b>
+              <p>Nothing of their own and nothing waiting in their department - no mail that morning.</p>
+            </div>
+            <span class="pill-time${mailOn ? '' : ' is-off'}">${mailOn && nfy.digestOnlyWithWork !== false ? 'Quiet' : 'Everyone'}</span>
+          </div>
+
+          <div class="mail-feat-head"><b>The moment it happens</b><span>Straight away, whatever the schedule says</span></div>
 
           <div class="mail-feature">
             <label class="switch small"><input type="checkbox" data-notify="urgent" ${mailOn && nfy.urgent ? 'checked' : ''} ${kidsDis} />
@@ -7425,21 +7438,6 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
               <p>Sign-ins, access requests, refused mail, late steps and gaps - to the admin, not the owner.</p>
             </div>
             <span class="pill-time${mailOn && nfy.adminReport ? '' : ' is-off'}">${esc(adminAt)}</span>
-          </div>
-
-          <div class="mail-feature">
-            <label class="switch small"><input type="checkbox" data-notify="digestOnlyWithWork" ${mailOn && nfy.digestOnlyWithWork !== false ? 'checked' : ''} ${kidsDis} />
-              <span class="switch-track"><span class="switch-dot"></span></span></label>
-            <div class="feature-main">
-              <b>Skip people who have nothing to read</b>
-              <p>Nothing of their own and nothing waiting in their department - no mail that morning.</p>
-            </div>
-            <span class="pill-time${mailOn ? '' : ' is-off'}">${mailOn && nfy.digestOnlyWithWork !== false ? 'Quiet' : 'Everyone'}</span>
-          </div>
-
-          <div class="mail-feat-head">
-            <b>Event mail</b>
-            <span>The facts that cannot wait for tomorrow</span>
           </div>
 
           <div class="mail-feature">
@@ -7683,10 +7681,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
           <span class="summary-chev" aria-hidden="true">${icon('chevron')}</span>
           <div>
             <b>Welcome mail</b>
-            <p class="sub-line" style="margin-top:3px">
-              One mail per person in the approved letterhead: their login, their password, the four things
-              the software does, and one button into it. The office inbox gets a copy.
-            </p>
+            <p class="sub-line" style="margin-top:3px">One mail each: their login, their password, one button in. The office inbox gets a copy.</p>
           </div>
           <span class="pill-time">Admin</span>
         </summary>
@@ -8797,15 +8792,15 @@ function twoStepCard() {
   if (codes.length) {
     // Shown once, on the frame the codes are minted. Nothing here can show them
     // again, because the server only ever kept their hashes.
-    parts.push('<p class="sub-line" style="margin-top:10px"><b>Recovery codes</b> - write these down now, they are never shown again:</p>');
+    parts.push('<p class="sub-line" style="margin-top:10px"><b>Recovery codes</b> - write them down now, they are shown once:</p>');
     parts.push(`<p class="mono" data-2fa-recovery style="line-height:1.9">${codes.map((c) => esc(c)).join(' &nbsp; ')}</p>`);
   }
 
   if (on) {
     const left = Number(st.recovery_left) || 0;
-    parts.push(`<p class="sub-line">A code from your authenticator app is asked for after the password. ${left
-      ? `${left} recovery code(s) left.`
-      : '<b>No recovery codes left</b> - switch it off and on again for a new set.'}</p>`);
+    parts.push(`<p class="sub-line">Asked for after the password. ${left
+      ? `${left} recovery code${left === 1 ? '' : 's'} left.`
+      : '<b>No recovery codes left</b> - switch it off and on to get a new set.'}</p>`);
     if (S.twoStepOff) {
       parts.push(`<div class="inline" style="margin-top:10px">
         <input class="input" data-2fa-off-code inputmode="numeric" maxlength="12" placeholder="123456" style="max-width:160px" />
@@ -8817,7 +8812,7 @@ function twoStepCard() {
     }
   } else if (st && st.secret) {
     const grouped = String(st.secret).replace(/(.{4})/g, '$1 ').trim();
-    parts.push('<p class="sub-line">Add this key to your authenticator app (Google Authenticator, Authy, Microsoft Authenticator), then type the six digits it shows.</p>');
+    parts.push('<p class="sub-line">Add this key to your authenticator app, then type the six digits it shows.</p>');
     parts.push(`<p class="mono" data-2fa-secret style="letter-spacing:2px;font-size:15px;margin:8px 0">${esc(grouped)}</p>`);
     parts.push(`<p class="sub-line">Or open <a href="${esc(st.otpauth || '#')}" rel="noopener">this link</a> on the phone that has the app.</p>`);
     parts.push(`<div class="inline" style="margin-top:10px">
@@ -8827,7 +8822,7 @@ function twoStepCard() {
     </div>`);
   } else {
     const admin = ['admin', 'owner'].includes(String((S.d.me && S.d.me.role) || ''));
-    parts.push(`<p class="sub-line">A code from an app on your phone, after the password. It is the difference between somebody guessing a password and somebody getting into the workspace.${admin ? ' <b>Recommended for an admin account.</b>' : ''}</p>`);
+    parts.push(`<p class="sub-line">A code from an app on your phone, after the password.${admin ? ' <b>Recommended for an admin.</b>' : ''}</p>`);
     parts.push('<div class="inline" style="margin-top:10px"><button class="btn small" data-act="2fa-start">Set up two-step sign-in</button></div>');
   }
 
@@ -9614,19 +9609,13 @@ function teamSummaryCard(roster) {
           placeholder: 'Search the team - name, department, role…',
           label: 'Search the team',
         })}
-      <div class="card">
-        <div class="card-head">
-          <div class="lead">
-            <span class="head-ico grey">${icon('users')}</span>
-            <div>
-              <p class="h-eyebrow">Team</p>
-              <h3>${people} ${people === 1 ? 'person' : 'people'} in ${deptsWithPeople.size} ${deptsWithPeople.size === 1 ? 'department' : 'departments'}</h3>
-            </div>
+      <div class="card set-card">
+        <div class="set-card-top">
+          <div>
+            <h3 class="set-h">People</h3>
+            <p class="set-line">${people} ${people === 1 ? 'person' : 'people'} in ${deptsWithPeople.size} ${deptsWithPeople.size === 1 ? 'department' : 'departments'} · ${accounts} with an account${contacts ? `, ${contacts} contact${contacts === 1 ? '' : 's'}` : ''}</p>
           </div>
-          <div class="inline">
-            <span class="hint">${accounts} with an account${contacts ? ` · ${contacts} contact${contacts === 1 ? '' : 's'} without one` : ''}</span>
-            <a class="btn small" href="#/users">Users &amp; roles</a>
-          </div>
+          <a class="btn small" href="#/users">Users &amp; roles</a>
         </div>
         <div class="team-groups">
           ${groups.map((g) => `
@@ -9640,10 +9629,7 @@ function teamSummaryCard(roster) {
         </div>
         ${empty.length ? `<p class="team-empty">No one yet: ${empty.map((d) => esc(d)).join(' · ')}</p>` : ''}
         <p class="team-empty is-hidden" data-search-empty>Nobody matches that search.</p>
-        <p class="sub-line" style="margin:12px 18px 16px">
-          Open anyone to see their details. Roles, departments and passwords are set in
-          <a href="#/users">Users &amp; roles</a>.
-        </p>
+        <p class="set-line" style="margin:12px 18px 16px">Open anyone for their details. Roles and passwords are set in <a href="#/users">Users &amp; roles</a>.</p>
       </div>
       </div>`;
 }
@@ -9669,13 +9655,10 @@ function documentsPanel(canEdit) {
   const ro = canEdit ? '' : 'disabled';
   const states = IN_STATES.includes(c.state) || !c.state ? IN_STATES : [c.state, ...IN_STATES];
   return `<div class="split">
-    <div style="display:grid;gap:14px">
-      <div class="card">
-        <div class="card-head">
-          <div class="lead"><span class="head-ico grey">${icon('file')}</span>
-            <div><p class="h-eyebrow">Letterhead</p><h3>ARS Solartech, as printed</h3></div></div>
-          <span class="hint">every invoice and challan reads this</span>
-        </div>
+    <div class="set-col">
+      <div class="card set-card">
+        <h3 class="set-h">Letterhead</h3>
+        <p class="set-line">Every invoice and challan prints this.</p>
         <div class="form-grid">
           ${field('Firm name', 'co_name', c.name, 'text', `maxlength="120" ${ro}`)}
           ${field('GSTIN', 'co_gstin', c.gstin, 'text', `maxlength="15" spellcheck="false" placeholder="27ABCDE1234F1Z5" ${ro}`)}
@@ -9686,31 +9669,18 @@ function documentsPanel(canEdit) {
             <select name="co_state" ${ro}>
               ${opt('', 'Not set', c.state)}
               ${states.map((x) => opt(x, x, c.state)).join('')}
-            </select></label>
+            </select>
+            <small class="set-line">Same state as the customer: CGST + SGST. Different: IGST.</small></label>
           ${field('PIN', 'co_pincode', c.pincode, 'text', `maxlength="6" inputmode="numeric" ${ro}`)}
         </div>
         <label class="field" style="margin-top:10px"><span>Address</span>
           <textarea name="co_address" rows="3" ${ro} placeholder="Plot / gat no, street, area">${esc(c.address || '')}</textarea></label>
-        <div class="inline" style="margin-top:12px">
-          <button class="btn primary small" data-act="save-company" ${canEdit ? '' : 'disabled'}>Save letterhead</button>
-          <span class="hint">A GSTIN must be 15 characters; anything else is left blank rather than printed.</span>
-        </div>
+        <p class="set-line" style="margin-top:10px">A GSTIN must be 15 characters; anything else is left blank rather than printed.</p>
       </div>
 
-      <div class="card tight">
-        <p class="sub-line" style="margin:0">
-          <b>Why the state matters.</b> When the firm's state and the customer's state differ, the invoice
-          charges IGST; when they match, it splits the same amount into CGST and SGST. If either state is
-          missing, the invoice prints one GST line instead of guessing a place of supply.
-        </p>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <div class="lead"><span class="head-ico grey">${icon('building')}</span>
-            <div><p class="h-eyebrow">Bank &amp; terms</p><h3>What every invoice carries below the items</h3></div></div>
-          <span class="hint">printed when filled</span>
-        </div>
+      <div class="card set-card">
+        <h3 class="set-h">Bank &amp; terms</h3>
+        <p class="set-line">What every invoice carries under the items. Printed when filled.</p>
         <div class="form-grid">
           ${field('Bank', 'co_bank_name', (c.bank || {}).name, 'text', ro)}
           ${field('Account number', 'co_bank_account', (c.bank || {}).account, 'text', ro)}
@@ -9722,28 +9692,31 @@ function documentsPanel(canEdit) {
           <textarea name="co_terms" rows="3" ${ro} placeholder="One term per line">${esc(c.terms || '')}</textarea></label>
         <label class="field" style="margin-top:10px"><span>Declaration</span>
           <textarea name="co_declaration" rows="2" ${ro} placeholder="Printed above the signature on a tax invoice">${esc(c.declaration || '')}</textarea></label>
-        <div class="inline" style="margin-top:12px">
-          <button class="btn primary small" data-act="save-company" ${canEdit ? '' : 'disabled'}>Save bank &amp; terms</button>
-          <span class="hint">A single document can override any of these lines without changing the standing ones.</span>
-        </div>
+        <p class="set-line" style="margin-top:10px">One document can override any of these lines without changing the standing ones.</p>
       </div>
 
-      <div class="card">
-        <div class="card-head">
-          <div class="lead"><span class="head-ico grey">${icon('send')}</span>
-            <div><p class="h-eyebrow">Sending</p><h3>How customer mail appears</h3></div></div>
-          <span class="hint">${mailsReady ? 'mail is configured' : 'no mail key on the server yet'}</span>
+      <div class="card set-card">
+        <div class="set-card-top">
+          <div>
+            <h3 class="set-h">Sending</h3>
+            <p class="set-line">How a customer's copy of an invoice appears in their inbox.</p>
+          </div>
+          <span class="badge ${mailsReady ? 'green' : 'grey'}">${mailsReady ? 'Mail ready' : 'No mail key yet'}</span>
         </div>
         <div class="form-grid">
           ${field('Sender name', 'co_from_name', c.sendFromName, 'text', `placeholder="${esc(c.name || 'ARS Solartech')}" ${ro}`)}
           ${field('Sender address', 'co_from_email', c.sendFromEmail, 'email', `placeholder="accounts@yourdomain" ${ro}`)}
           ${field('Reply-to', 'co_reply_to', c.sendReplyTo, 'email', `placeholder="where a reply should land" ${ro}`)}
         </div>
-        <div class="inline" style="margin-top:12px">
-          <button class="btn primary small" data-act="save-company" ${canEdit ? '' : 'disabled'}>Save sending</button>
-          <span class="hint">The sending address must be on a domain verified with the mail provider; until it is, mail is sent from the alerts address.</span>
-        </div>
+        <p class="set-line" style="margin-top:10px">The sending address must sit on a domain the mail provider has verified; until then mail goes from the alerts address.</p>
       </div>
+    </div>
+  </div>
+  <div class="set-savebar">
+    <span class="set-savebar-note">One save: the letterhead, the bank lines and the sending address.</span>
+    <div class="inline">
+      ${canEdit ? '<button class="btn primary" data-act="save-company">Save documents</button>'
+        : '<span class="sub-line">Read-only: an admin holds this tab.</span>'}
     </div>
   </div>`;
 }
@@ -10008,13 +9981,15 @@ function viewSettings() {
   `)}
 
   ${panel('team', `
-  <div style="display:grid;gap:14px">
+  <div class="split set-plan">
+    <div class="set-col">
       ${accountCard()}
       ${twoStepCard()}
-      ${teamSummaryCard(roster)}
+      ${myAccessCard()}
       ${canAccess ? `<div class="card">
-        <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('box')}</span><div><p class="h-eyebrow">Data</p><h3>Backup &amp; import</h3></div></div></div>
-        <div class="inline">
+        <h3 class="set-h">Backup &amp; import</h3>
+        <p class="set-line">Every table as a zip, with a CSV of each list.</p>
+        <div class="inline" style="margin-top:12px">
           <a class="btn small" href="/api/backup" download>Download full backup</a>
           <button class="btn ghost small" data-act="backup-verify"
             title="Compare a backup's manifest with this workspace">Check a backup</button>
@@ -10022,9 +9997,12 @@ function viewSettings() {
           <button class="btn ghost small" data-act="export">Export orders CSV</button>
           <button class="btn ghost small" data-act="import" ${cap('order') ? '' : 'disabled'}>Import orders</button>
         </div>
-        <p class="sub-line" style="margin-top:10px">Every table as a zip, with a CSV of each list. Passwords and photos stay on the server. Export before an import - imports only create orders.</p>
+        <p class="set-line">Passwords and photos stay on the server. Export before an import - imports only create orders.</p>
       </div>` : ''}
-      ${myAccessCard()}
+    </div>
+    <div class="set-col">
+      ${teamSummaryCard(roster)}
+    </div>
   </div>
   ${canAccess ? `<div class="card flush access-card" style="margin-top:14px" data-access-card>
     ${accessCardHtml(canEdit, canPower)}
