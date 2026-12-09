@@ -308,3 +308,66 @@ CREATE TABLE IF NOT EXISTS ai_cache (
   model TEXT,
   at    TEXT NOT NULL
 );
+
+-- ---------------------------------------------------------------- bill of material
+-- A configuration is the sheet the design floor already keeps: one named
+-- structure (2PX4_15°, 2PX3_10° Without Walkway) with its parts, its finish, its
+-- section and its weight. It is a template, not an order - the same
+-- configuration is sold again and again with a different table count.
+--
+-- Nothing here is required for an order to work. An order with no BOM keeps
+-- behaving exactly as it did: a weight in MT, one line on a challan.
+CREATE TABLE IF NOT EXISTS bom_configs (
+  id TEXT PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  name TEXT,
+  angle REAL,
+  walkway INTEGER NOT NULL DEFAULT 0,
+  module_wp REAL,
+  notes TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  created_by TEXT,
+  updated_at TEXT,
+  updated_by TEXT
+);
+
+-- One part on one configuration. The column order is the sheet's own, left to
+-- right, because the person maintaining this is reading the sheet beside it.
+CREATE TABLE IF NOT EXISTS bom_config_lines (
+  config_id TEXT NOT NULL,
+  item_no TEXT NOT NULL,
+  part_code TEXT,
+  component TEXT NOT NULL,
+  section TEXT,
+  finish TEXT NOT NULL DEFAULT 'HDG',
+  length_m REAL,
+  unit_wt REAL,
+  qty REAL NOT NULL DEFAULT 1,
+  sort INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (config_id, item_no)
+);
+
+CREATE INDEX IF NOT EXISTS idx_bom_lines_config ON bom_config_lines(config_id, sort);
+
+-- The BOM as it was sold on this order. Copied, never referenced: a
+-- configuration edited next month must not rewrite an order that was priced
+-- and dispatched against last month's sheet.
+CREATE TABLE IF NOT EXISTS order_bom (
+  order_id TEXT NOT NULL,
+  item_no TEXT NOT NULL,
+  part_code TEXT,
+  component TEXT NOT NULL,
+  section TEXT,
+  finish TEXT NOT NULL DEFAULT 'HDG',
+  length_m REAL,
+  unit_wt REAL,
+  qty REAL NOT NULL DEFAULT 1,
+  sort INTEGER NOT NULL DEFAULT 0,
+  config_code TEXT,
+  created_at TEXT NOT NULL,
+  created_by TEXT,
+  PRIMARY KEY (order_id, item_no)
+);
+
+CREATE INDEX IF NOT EXISTS idx_order_bom_order ON order_bom(order_id, sort);

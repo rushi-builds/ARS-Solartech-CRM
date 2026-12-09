@@ -590,6 +590,67 @@ export const ALTERS: string[] = [
     last_view_at TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_doc_links_doc ON doc_links(doc_kind, doc_id)`,
+  // ---------------------------------------------------------------- the bill of material
+  //
+  // A configuration is the sheet the design floor already keeps: one named
+  // structure (2PX4_15°, 2PX3_10° Without Walkway) with its parts, its finish,
+  // its section and its weight. It is a template, not an order - the same
+  // configuration is sold again and again with a different table count.
+  //
+  // Nothing here is required for an order to work. An order with no BOM keeps
+  // behaving exactly as it did: a weight in MT, one line on a challan.
+  `CREATE TABLE IF NOT EXISTS bom_configs (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT,
+    angle REAL,
+    walkway INTEGER NOT NULL DEFAULT 0,
+    module_wp REAL,
+    notes TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    updated_at TEXT,
+    updated_by TEXT
+  )`,
+  // One part on one configuration. The column order is the sheet's own, left to
+  // right, because the person maintaining this is reading the sheet beside it.
+  `CREATE TABLE IF NOT EXISTS bom_config_lines (
+    config_id TEXT NOT NULL,
+    item_no TEXT NOT NULL,
+    part_code TEXT,
+    component TEXT NOT NULL,
+    section TEXT,
+    finish TEXT NOT NULL DEFAULT 'HDG',
+    length_m REAL,
+    unit_wt REAL,
+    qty REAL NOT NULL DEFAULT 1,
+    sort INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (config_id, item_no)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_bom_lines_config ON bom_config_lines(config_id, sort)`,
+  // The BOM as it was sold on this order. Copied, never referenced: a
+  // configuration edited next month must not rewrite an order that was priced
+  // and dispatched against last month's sheet.
+  `CREATE TABLE IF NOT EXISTS order_bom (
+    order_id TEXT NOT NULL,
+    item_no TEXT NOT NULL,
+    part_code TEXT,
+    component TEXT NOT NULL,
+    section TEXT,
+    finish TEXT NOT NULL DEFAULT 'HDG',
+    length_m REAL,
+    unit_wt REAL,
+    qty REAL NOT NULL DEFAULT 1,
+    sort INTEGER NOT NULL DEFAULT 0,
+    -- Copied at the moment the order took the sheet, so the order can always
+    -- answer "which sheet was I built from".
+    config_code TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    PRIMARY KEY (order_id, item_no)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_order_bom_order ON order_bom(order_id, sort)`,
 ];
 /**
  * `ALTERS` holds two different kinds of statement, and the repair has to treat
@@ -637,6 +698,9 @@ const REVISION_TABLES = [
   'customers', 'attachments', 'saved_views', 'notification_reads',
   // A send is shown on the invoice it belongs to, so it must wake the poll.
   'doc_sends',
+  // The BOM reaches the screen that prices the order, so a change to a
+  // configuration or an order's own sheet has to wake the tabs.
+  'bom_configs', 'bom_config_lines', 'order_bom',
 ] as const;
 
 /**
@@ -701,7 +765,13 @@ const REVISION_TABLES = [
 // 33: `login_otps`, the code mailed to a mailbox when the authenticator app is
 // not to hand. Keyed by the login ticket, so it dies with the sign-in it belongs
 // to and cannot be replayed from another browser.
-export const SCHEMA_VERSION = 33;
+//
+// 34: the bill of material - `bom_configs`, `bom_config_lines`, `order_bom`.
+// The exchange rate between the unit the shop sells in (kWp) and the unit it
+// buys, makes and weighs in (kg) is the sheet, and until now that sheet lived in
+// Excel beside the app. Three tables, nothing dropped, no existing row touched:
+// an order without a BOM behaves exactly as it did before this version.
+export const SCHEMA_VERSION = 34;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

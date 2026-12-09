@@ -2847,3 +2847,152 @@ export function dashboard(orders: EnrichedOrder[], weeks = 16, settings: Setting
     capacity: capacityPlan(active.map((o) => ({ o, a: o.a, mt: o.mt || 0 })), settings, weeks),
   };
 }
+
+// ---------------------------------------------------------------- bill of material
+/**
+ * A configuration as the design floor keeps it.
+ *
+ * `code` is the sheet's own name - `2PX4_15`, `2PX3_10°-Without Walkway` - and it
+ * is the thing a salesperson quotes by. The lines are read in one query beside
+ * it rather than one per configuration: a screen that lists twenty
+ * configurations must not cost twenty-one reads.
+ */
+export type BomConfigRow = {
+  id: string;
+  code: string;
+  name: string | null;
+  angle: number | null;
+  walkway: number;
+  module_wp: number | null;
+  notes: string | null;
+  active: number;
+};
+
+export type BomLineRow = {
+  item_no: string;
+  part_code: string | null;
+  component: string;
+  section: string | null;
+  finish: string;
+  length_m: number | null;
+  unit_wt: number | null;
+  pc_wt?: number | null;
+  qty: number;
+  sort: number;
+};
+
+export async function listBomConfigs(db: D1Database): Promise<BomConfigRow[]> {
+  const { results } = await db
+    .prepare('SELECT id, code, name, angle, walkway, module_wp, notes, active FROM bom_configs ORDER BY code')
+    .all<BomConfigRow>();
+  return results || [];
+}
+
+export async function listBomLines(db: D1Database): Promise<Record<string, BomLineRow[]>> {
+  const { results } = await db
+    .prepare(`SELECT config_id, item_no, part_code, component, section, finish,
+                     length_m, unit_wt, qty, sort
+              FROM bom_config_lines ORDER BY config_id, sort, item_no`)
+    .all<BomLineRow & { config_id: string }>();
+  const out: Record<string, BomLineRow[]> = {};
+  for (const row of results || []) {
+    const { config_id, ...line } = row;
+    (out[config_id] = out[config_id] || []).push(line as BomLineRow);
+  }
+  return out;
+}
+
+/**
+ * Write a configuration and its lines in one batch.
+ *
+ * The lines are replaced, not merged: a configuration is a sheet, and a sheet
+ * that lost row 7 is a different sheet. Replacing is the only statement that
+ * cannot leave yesterday's row 7 beside today's row 8.
+ */
+export async function saveBomConfig(
+  db: D1Database,
+  cfg: { id: string; code: string; name?: string | null; angle?: number | null; walkway?: number | null; module_wp?: number | null; notes?: string | null },
+  lines: BomLineRow[],
+  by: string,
+): Promise<void> {
+  const now = new Date().toISOString();
+  const statements = [
+    db.prepare(
+      `INSERT INTO bom_configs (id, code, name, angle, walkway, module_wp, notes, active, created_at, created_by, updated_at, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         code = excluded.code, name = excluded.name, angle = excluded.angle,
+         walkway = excluded.walkway, module_wp = excluded.module_wp, notes = excluded.notes,
+         updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+    ).bind(
+      cfg.id, cfg.code, cfg.name || null, cfg.angle ?? null, cfg.walkway ? 1 : 0,
+      cfg.module_wp ?? null, cfg.notes || null, now, by, now, by,
+    ),
+    db.prepare('DELETE FROM bom_config_lines WHERE config_id = ?').bind(cfg.id),
+  ];
+  lines.forEach((line, i) => {
+    statements.push(
+      db.prepare(
+        `INSERT INTO bom_config_lines
+           (config_id, item_no, part_code, component, section, finish, length_m, unit_wt, qty, sort)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(
+        cfg.id, String(line.item_no), line.part_code || null, String(line.component),
+        line.section || null, line.finish || 'HDG', line.length_m ?? null,
+        line.unit_wt ?? null, Number(line.qty) || 0, i,
+      ),
+    );
+  });
+  await db.batch(statements);
+}
+
+/** The sheet an order was actually sold on, kept as a copy. */
+export async function listOrderBom(db: D1Database): Promise<Record<string, BomLineRow[]>> {
+  const { results } = await db
+    .prepare(`SELECT order_id, item_no, part_code, component, section, finish,
+                     length_m, unit_wt, qty, sort
+              FROM order_bom ORDER BY order_id, sort, item_no`)
+    .all<BomLineRow & { order_id: string }>();
+  const out: Record<string, BomLineRow[]> = {};
+  for (const row of results || []) {
+    const { order_id, ...line } = row;
+    (out[order_id] = out[order_id] || []).push(line as BomLineRow);
+  }
+  return out;
+}
+
+/**
+ * Copy a configuration onto an order.
+ *
+ * A copy on purpose. A configuration edited next month must not rewrite an order
+ * that was priced and dispatched against last month's sheet - the order has to
+ * be able to answer "which sheet was I built from" a year later.
+ */
+export async function applyBomConfig(
+  db: D1Database,
+  orderId: string,
+  lines: BomLineRow[],
+  configCode: string | null,
+  by: string,
+): Promise<void> {
+  const now = new Date().toISOString();
+  const statements = [db.prepare('DELETE FROM order_bom WHERE order_id = ?').bind(orderId)];
+  lines.forEach((line, i) => {
+    statements.push(
+      db.prepare(
+        `INSERT INTO order_bom
+           (order_id, item_no, part_code, component, section, finish, length_m, unit_wt, qty, sort, config_code, created_at, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(
+        orderId, String(line.item_no), line.part_code || null, String(line.component),
+        line.section || null, line.finish || 'HDG', line.length_m ?? null,
+        line.unit_wt ?? null, Number(line.qty) || 0, i, configCode, now, by,
+      ),
+    );
+  });
+  await db.batch(statements);
+}
+
+export async function clearOrderBom(db: D1Database, orderId: string): Promise<void> {
+  await db.prepare('DELETE FROM order_bom WHERE order_id = ?').bind(orderId).run();
+}

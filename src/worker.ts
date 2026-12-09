@@ -171,6 +171,12 @@ import {
   deleteUserAccount,
   analytics,
   attachmentCounts,
+  listBomConfigs,
+  listBomLines,
+  saveBomConfig,
+  listOrderBom,
+  applyBomConfig,
+  clearOrderBom,
   listAttachments,
   countAttachments,
   saveAttachment,
@@ -243,6 +249,7 @@ import {
   type User,
 } from './db';
 import { inspectFile } from './files';
+import { bomQuote, bomTotals, parseBomSheet, type BomLine } from './bom';
 import { csvOf, zipStore } from './backup';
 import {
   DOC_FIELD_LABELS, DOC_NUMBERS, buildInvoice, buildOrderDoc, coverHtml, createShare,
@@ -1957,6 +1964,12 @@ async function snapshot(c: any) {
   const heads = headsFrom(roster);
   const tags = await listOrderTags(db);
   const qc = await qcSummary(db);
+  // The configurations and the sheets already sold. Two queries for the whole
+  // workspace, not one per configuration: a desk that lists twenty sheets must
+  // not cost twenty reads, and the sheet itself is small next to the order book.
+  const [bomConfigs, bomLines, bomOrders] = await Promise.all([
+    listBomConfigs(db), listBomLines(db), listOrderBom(db),
+  ]);
   const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, heads, today);
   const dash = dashboard(enriched, 16, settings);
@@ -2007,6 +2020,18 @@ async function snapshot(c: any) {
       ...forClient(o), tags: tags[o.id] || [], qc: qc[o.id] || null, files: fileCounts[o.id] || 0,
     })),
     tags: await listAllTags(db),
+    // The bill of material, as the design floor keeps it, plus the sheet each
+    // order was actually sold on. A workspace with no configurations sends empty
+    // maps, which is exactly what the screen draws for a shop that has not
+    // started using them - nothing about an order changes because these are here.
+    bom: {
+      configs: bomConfigs.map((cfg) => ({
+        ...cfg,
+        lines: (bomLines[cfg.id] || []).map(bomLineOut),
+      })),
+      orders: Object.fromEntries(Object.entries(bomOrders).map(([id, lines]) =>
+        [id, lines.map(bomLineOut)])),
+    },
     dispatches,
     stakeholders,
     deptPeople: rosterWithCaps(roster, users, settings),
@@ -2995,6 +3020,180 @@ app.post('/api/orders/:id/approval', async (c) => {
   await setOrderApproval(c.env.DB, id, approve ? 'approved' : 'pending', me.sub);
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, approve ? 'approved' : 'approval_reset',
     approve ? 'Final approval given' : 'Final approval reopened');
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+/** A BOM line as the browser and the PDF both read it. */
+function bomLineOut(line: any) {
+  return {
+    item_no: String(line.item_no ?? ''),
+    part_code: line.part_code || null,
+    component: String(line.component || ''),
+    section: line.section || null,
+    finish: String(line.finish || 'HDG'),
+    length_m: line.length_m === null || line.length_m === undefined ? null : Number(line.length_m),
+    unit_wt: line.unit_wt === null || line.unit_wt === undefined ? null : Number(line.unit_wt),
+    // ACTUAL WEIGHT is the sheet's own per-piece weight and the column its TOTAL
+    // is built from, so it travels as `pc_wt` and is what the arithmetic uses.
+    pc_wt: line.pc_wt === undefined ? null : (line.pc_wt === null ? null : Number(line.pc_wt)),
+    qty: Number(line.qty) || 0,
+    sort: Number(line.sort) || 0,
+  };
+}
+
+// ---------------------------------------------------------------- bill of material
+/**
+ * The sheets the design floor keeps.
+ *
+ * A configuration is a template, not an order: `2PX4_15` is sold again and again
+ * with a different table count. Reading them is open to anybody who may see the
+ * order book - it is the shop's own product list - and writing them is the
+ * Design power, because the sheet is a drawing by another name.
+ */
+app.get('/api/bom', async (c) => {
+  const [configs, lines] = await Promise.all([listBomConfigs(c.env.DB), listBomLines(c.env.DB)]);
+  return c.json({
+    ok: true,
+    configs: configs.map((cfg) => ({ ...cfg, lines: (lines[cfg.id] || []).map(bomLineOut) })),
+  });
+});
+
+/**
+ * Save a configuration from a pasted sheet.
+ *
+ * The sheet is the design floor's own Excel, pasted as it is: fourteen rows typed
+ * into a form is how a feature like this gets abandoned in a week. Each row is
+ * answered on its own - a row that cannot be read comes back with the reason and
+ * the rest are saved - and the totals are recomputed here rather than trusted,
+ * because a pasted sheet is where last month's formula survives beside this
+ * month's number.
+ */
+app.post('/api/bom/configs', async (c) => {
+  const denied = guard(c, 'des');
+  if (denied) return denied;
+  const body = await jsonBody(c);
+  const code = str(body.code, 40);
+  if (!code) return c.json({ error: 'code_required', message: 'Give the configuration a name - 2PX4_15' }, 400);
+  const parsed = parseBomSheet(str(body.sheet, 40000) || '');
+  const good = parsed.filter((p) => p.ok) as { ok: true; line: BomLine; claimedKg: number | null }[];
+  if (!good.length) {
+    return c.json({
+      error: 'no_lines',
+      message: 'No row could be read - paste the sheet with a component and a quantity on each line',
+      problems: parsed.filter((p) => !p.ok).slice(0, 8),
+    }, 400);
+  }
+  const lines = good.map((p, i) => ({ ...p.line, sort: i })) as any[];
+  const me: User = c.get('user');
+  const id = str(body.id, 40) || `cfg-${code.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  await saveBomConfig(c.env.DB, {
+    id, code,
+    name: str(body.name, 120),
+    angle: num(body.angle),
+    walkway: body.walkway ? 1 : 0,
+    module_wp: num(body.module_wp),
+    notes: str(body.notes, 500),
+  }, lines, me.sub);
+  const totals = bomTotals(lines as BomLine[], {
+    tables: num(body.tables) || 1,
+    modules: num(body.modules) || 0,
+    moduleWp: num(body.module_wp) || 0,
+  });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'bom', id, 'save',
+    `${code} saved: ${lines.length} parts, ${totals.weightKg} kg, ${totals.kwp || '-'} kWp`);
+  return c.json({
+    ok: true,
+    id,
+    saved: lines.length,
+    problems: parsed.filter((p) => !p.ok).slice(0, 8),
+    totals,
+    ...await receipt(c),
+  });
+});
+
+/** Put a configuration on an order, as a copy the order keeps for good. */
+app.post('/api/orders/:id/bom', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare('SELECT id, mt FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+  const body = await jsonBody(c);
+  const cfgId = str(body.config_id, 60);
+  if (!cfgId) return c.json({ error: 'config_required' }, 400);
+  const cfg = await c.env.DB.prepare('SELECT * FROM bom_configs WHERE id = ?').bind(cfgId).first<any>();
+  if (!cfg) return c.json({ error: 'config_not_found' }, 404);
+  const lines = await listBomLines(c.env.DB);
+  const sheet = lines[cfgId] || [];
+  if (!sheet.length) return c.json({ error: 'empty_config', message: 'That configuration has no parts' }, 400);
+  const me: User = c.get('user');
+  await applyBomConfig(c.env.DB, id, sheet as any, cfg.code, me.sub);
+  const totals = bomTotals(sheet as BomLine[], {
+    tables: num(body.tables) || 1,
+    modules: num(body.modules) || 0,
+    moduleWp: num(cfg.module_wp) || 0,
+  });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'bom',
+    `${cfg.code} put on ${id}: ${totals.weightKg} kg`);
+  return c.json({ ok: true, config_code: cfg.code, totals, ...await receipt(c) });
+});
+
+/** A sheet typed straight onto an order, for the one-off no template covers. */
+app.post('/api/orders/:id/bom/paste', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+  const body = await jsonBody(c);
+  const parsed = parseBomSheet(str(body.sheet, 40000) || '');
+  const good = parsed.filter((p) => p.ok) as { ok: true; line: BomLine; claimedKg: number | null }[];
+  if (!good.length) {
+    return c.json({ error: 'no_lines', message: 'No row could be read from that sheet',
+      problems: parsed.filter((p) => !p.ok).slice(0, 8) }, 400);
+  }
+  const me: User = c.get('user');
+  const lines = good.map((p, i) => ({ ...p.line, sort: i })) as any[];
+  await applyBomConfig(c.env.DB, id, lines, null, me.sub);
+  const totals = bomTotals(lines as BomLine[], {
+    tables: num(body.tables) || 1,
+    modules: num(body.modules) || 0,
+    moduleWp: num(body.module_wp) || 0,
+  });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'bom',
+    `BOM typed on ${id}: ${lines.length} parts, ${totals.weightKg} kg`);
+  return c.json({ ok: true, saved: lines.length, totals,
+    problems: parsed.filter((p) => !p.ok).slice(0, 8), ...await receipt(c) });
+});
+
+/** The order's sheet, with what it weighs and what it is worth. */
+app.get('/api/orders/:id/bom', async (c) => {
+  const id = c.req.param('id');
+  const all = await listOrderBom(c.env.DB);
+  const lines = all[id] || [];
+  const body = c.req.query();
+  const totals = bomTotals(lines as BomLine[], {
+    tables: Number(body.tables) || 1,
+    modules: Number(body.modules) || 0,
+    moduleWp: Number(body.module_wp) || 0,
+  });
+  const quote = bomQuote(totals, {
+    basis: body.basis === 'kwp' ? 'kwp' : 'kg',
+    rate: Number(body.rate) || 0,
+    ohpPct: Number(body.ohp) || 0,
+    gstPct: Number(body.gst) ?? 18,
+  });
+  return c.json({ ok: true, lines: lines.map(bomLineOut), totals, quote });
+});
+
+/** Take the sheet off an order. The order keeps working without one. */
+app.delete('/api/orders/:id/bom', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const me: User = c.get('user');
+  await clearOrderBom(c.env.DB, id);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'bom', `BOM cleared from ${id}`);
   return c.json({ ok: true, ...await receipt(c) });
 });
 
