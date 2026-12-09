@@ -139,7 +139,10 @@ console.log('\nwithout a mailbox the screen says so, instead of waiting forever'
   form.querySelector('[name="email"]').value = 'ravi@ars.test';
   form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await wait(200);
-  ok(/ask an admin/i.test(toasts(window)), 'the message points at an admin', toasts(window));
+  // The screen names the office, not a role: the person asking has no way to
+  // know which login holds the keys, and the sentence used to send them to the
+  // wrong desk.
+  ok(/ask the office/i.test(toasts(window)), 'the message says who can reset it', toasts(window));
   ok(!window.document.querySelector('#modalForm'), 'no code dialog opens for a code that cannot arrive');
 }
 

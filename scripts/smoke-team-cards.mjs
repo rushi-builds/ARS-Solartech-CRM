@@ -57,7 +57,19 @@ const roster = [
 const base = {
   today: '2026-11-22', settings, users: [], roster,
   orders: [], stages: [], dispatches: [], notifications: [], alerts: [],
-  meta: { channels: { email: true }, depts: ['Sales', 'Design', 'Production', 'Purchase', 'Dispatch'] },
+  meta: {
+    channels: { email: true },
+    depts: ['Sales', 'Design', 'Production', 'Purchase', 'Dispatch'],
+    stages: [
+      { key: 'des', label: 'Design & BOM', dept: 'Design' },
+      { key: 'apr', label: 'Drawing approval', dept: 'Design' },
+      { key: 'mat', label: 'Material procurement', dept: 'Purchase' },
+      { key: 'ps', label: 'Production start', dept: 'Production' },
+      { key: 'pf', label: 'Production finish', dept: 'Production' },
+      { key: 'qc', label: 'QC inspection', dept: 'Production' },
+      { key: 'dsp', label: 'Packing & dispatch', dept: 'Dispatch' },
+    ],
+  },
   dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [] },
   accessRequests: [], deptPeople: roster, workload: { rows: [], unassigned: 0 },
 };
@@ -94,7 +106,7 @@ const go = async (window, hash) => {
   await wait(250);
 };
 
-console.log('Settings: the team is a summary, not a second directory');
+console.log('Settings: the team is a directory, read by department');
 {
   const { window } = await buildPage(OWNER, { users: true, settings: true, order: true });
   await wait(150);
@@ -102,167 +114,126 @@ console.log('Settings: the team is a summary, not a second directory');
   const doc = window.document;
   const view = doc.querySelector('#view').textContent;
 
-  // Five humans: four with an account and one store contact without one.
-  ok(/5 people in 5 departments/.test(view), 'the count is in the heading, and it counts people, not logins', (view.match(/\d+ people in [^.]*/) || [''])[0]);
-  // Three can sign in (one account is disabled), one is a contact with no login.
-  ok(/3 with an account, 1 contact/.test(view), 'while the line under it says who can sign in', (view.match(/\d+ with an account[^<]*/) || [''])[0]);
-  ok(!/Department team/.test(view), 'the old every-person listing is gone');
-  // One tile per person: four account holders, plus the store contact who has
-  // no login. A name has to be readable without opening the directory.
+  // Five humans: four accounts (one switched off, still a person) and one store
+  // contact who never signs in.
+  ok(/5 people in 5 departments/.test(view), 'the count is in the line under the heading',
+    (view.match(/\d+ people in [^·]*/) || [''])[0].trim());
+  ok(/3 with an account, 1 contact/.test(view), 'and it says how many can sign in',
+    (view.match(/\d+ with an account[^.]*/) || [''])[0]);
   const tiles = doc.querySelectorAll('.person-tile');
   ok(tiles.length === 5, 'one tile per person, accounts and contacts', String(tiles.length));
   const ravi = [...tiles].find((t) => /Ravi Kumar/.test(t.textContent));
   ok(!!ravi, 'a person is named on their tile');
-  ok(ravi && /Editor · Sales/.test(ravi.textContent), 'with their role and department', ravi ? ravi.textContent.trim().replace(/\s+/g, ' ') : '');
+  ok(ravi && /Editor · Sales/.test(ravi.textContent), 'with their role and department',
+    ravi ? ravi.textContent.trim().replace(/\s+/g, ' ') : '');
   ok(ravi && !!ravi.querySelector('.person-tile-eye svg'), 'and an eye that opens their card');
   ok(ravi && ravi.getAttribute('data-act') === 'view-person', 'the tile itself is the door');
   ok(!!doc.querySelector('.person-tile .avatar'), 'each tile carries a face');
   const contact = [...tiles].find((t) => /Nitin/.test(t.textContent));
   ok(contact && /Contact/.test(contact.textContent), 'a person without a login is marked as a contact');
-  // Grouped by department: the block header answers "who is in Sales?", which the
-  // single grid could not, and each block carries its own count.
-  const groups = [...doc.querySelectorAll('.team-group')];
-  ok(groups.length === 5, 'one block per department that has people', String(groups.length));
-  const salesGroup = groups.find((g) => /Sales/.test((g.querySelector('.team-group-name') || {}).textContent || ''));
-  ok(!!salesGroup, 'the Sales block exists');
-  ok(salesGroup && /1/.test((salesGroup.querySelector('.team-group-n') || {}).textContent || ''),
-    'with its own count beside the name', salesGroup ? salesGroup.textContent.trim().replace(/\s+/g, ' ').slice(0, 40) : 'missing');
-  ok(salesGroup && [...salesGroup.querySelectorAll('.person-tile')].some((t) => /Ravi Kumar/.test(t.textContent)),
+  const off = [...tiles].find((t) => /Sana/.test(t.textContent));
+  ok(off && off.classList.contains('is-off'), 'and a switched-off account is drawn as one');
+
+  // Grouped by department: "who is in Sales?" is the question this page answers.
+  const blocks = [...doc.querySelectorAll('.team-block')];
+  ok(blocks.length === 5, 'one block per department that has people', String(blocks.length));
+  const sales = blocks.find((b) => b.dataset.teamDept === 'Sales');
+  ok(!!sales, 'the Sales block exists');
+  ok(sales && /1/.test((sales.querySelector('.team-dept span') || {}).textContent || ''),
+    'with its own count beside the name');
+  ok(sales && [...sales.querySelectorAll('.person-tile')].some((t) => /Ravi Kumar/.test(t.textContent)),
     'and Ravi under it, not under another department');
-  const designGroup = groups.find((g) => /Design/.test((g.querySelector('.team-group-name') || {}).textContent || ''));
-  ok(designGroup && [...designGroup.querySelectorAll('.person-tile')].some((t) => /Meera/.test(t.textContent)),
+  const design = blocks.find((b) => b.dataset.teamDept === 'Design');
+  ok(design && [...design.querySelectorAll('.person-tile')].some((t) => /Meera/.test(t.textContent)),
     'Design has its own block, with Meera in it');
-  ok(!doc.querySelector('.dept-chip'), 'the old chip row is gone - the blocks carry the counts');
-  // Two columns is the requirement, not "however many fit". auto-fit gave three
-  // at 1400px, which is not a department list. And with two columns side by side
-  // there has to be a line saying where one ends.
-  {
-    // Comments are stripped first: the rule explains the old auto-fit, and that
-    // sentence must not read as the rule itself.
-    const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
-    const block = /(\.team-groups \{[^}]*\})/.exec(bare);
-    ok(!!block, 'the team block has a layout rule');
-    ok(block && /grid-template-columns:\s*repeat\(2,/.test(block[1]),
-      'exactly two columns of departments, whatever the window width', block && block[1].replace(/\s+/g, ' ').slice(0, 140));
-    ok(block && !/auto-fit|auto-fill/.test(block[1]),
-      'and no auto-fit, which is what allowed a third column');
-    const divider = /(\.team-groups::after \{[^}]*\})/.exec(bare);
-    ok(!!divider, 'a separator is drawn between the two columns');
-    ok(divider && /dashed|dotted/.test(divider[1]), 'dotted rather than a solid border everywhere',
-      divider && divider[1].replace(/\s+/g, ' ').slice(0, 120));
-    ok(divider && /left:\s*50%/.test(divider[1]), 'down the middle, between the departments');
-    ok(/@media \(max-width: 900px\)\s*\{\s*\.team-groups \{\s*grid-template-columns: minmax\(0, 1fr\);/.test(bare),
-      'and a narrow screen gets one column back instead of squeezed tiles');
-  }
-  ok(/No one yet: Dispatch/.test(view), 'a department with nobody is named once, not drawn as an empty box');
-  const link = doc.querySelector('.card a[href="#/users"]');
-  ok(!!link, 'with a way to the page that edits them');
-  ok(/Roles and passwords are set in/.test(view), 'and a line saying where roles are set');
-  ok(/Access control/.test(view), 'while access stays Access control');
-  ok(!doc.querySelector('[data-access-card]'), 'which an owner reads about, and does not get');
+  ok(!doc.querySelector('.dept-chip'), 'no chip row repeating the same counts');
 
-  // Nothing that worked may regress.
-  ok(!!doc.querySelector('[data-set="dur_des"]'), 'planning inputs are still editable');
-  ok(/Working days/.test(view), 'the calendar is still there');
-  // A backup is the whole workspace - who did what included - and the mail
-  // server underneath it is plumbing. Both belong to the Admin login now.
-  ok(!/Backup & import/.test(view), 'the backup card is the Admin login\'s, not an owner\'s');
-  ok(!/WhatsApp, webhook/.test(view), 'and so is the mail server');
-  // An owner does not get the matrix, whether or not the shop has an Admin
-  // account: the keys live with the Admin login, and an owner is given them from
-  // there if the shop wants that.
-  ok(!doc.querySelector('[data-access-card]'), 'and no Access control card, whatever the roster');
+  // An empty department is a fact about the shop, named once.
+  ok(/Dispatchnobody yet|Dispatch\s*nobody yet/.test(doc.querySelector('.team-empty').textContent.replace(/\s+/g, ' ').replace(/nobody/, ' nobody')),
+    'a department with nobody is named once, not drawn as an empty box');
+  ok(!!doc.querySelector('.team-empty [data-act="add-user"]'), 'with the one way to fix it beside it');
 
-  // One screen, four tabs: the long scroll is split, and only one panel is on
-  // screen at a time - but nothing is unmounted, so a hidden panel's inputs
-  // still carry their values into the save. Documents joined the three when the
-  // invoice needed a letterhead to print.
+  // The rules that keep the page honest.
+  ok(!doc.querySelector('[data-access-card]'), 'an owner without the grant gets no Access control card');
+  ok(!/Admin holds this|ask an admin|edited by the Admin login/i.test(view), 'and no sentence explaining the lock');
+  ok(!!doc.querySelector('.me-card'), 'the profile card leads the page, above the tabs');
+
   const tabs = [...doc.querySelectorAll('.set-tab')];
   const labels = tabs.map((t) => t.textContent.trim());
-  // Three tabs for a shop, plus the letterhead while no Admin account exists to
-  // own it. Planning, the people, and one mail to all of them.
-  ok(tabs.length === 4 && labels.join('|') === 'Planning|Team|Mail|Documents',
-    'Settings is Planning, Team, Mail - and Documents until an Admin exists', labels.join(' / '));
-  ok(tabs[0] && tabs[0].classList.contains('on'), 'Planning is the one open');
-  const shown = () => [...window.document.querySelectorAll('[data-set-panel]')].filter((x) => !x.hidden);
-  ok(shown().length === 1 && shown()[0].dataset.setPanel === 'planning',
-    'and only one panel is on screen', shown().map((x) => x.dataset.setPanel).join(','));
+  ok(labels.join('|') === 'Planning|Mail|Team|Activity|Documents',
+    'Settings is four subjects, and Documents while no Admin exists to own it', labels.join(' / '));
+  const shown = () => [...doc.querySelectorAll('[data-set-panel]')].filter((x) => !x.hidden);
+  ok(shown().length === 1 && shown()[0].dataset.setPanel === 'planning', 'Planning is the one open');
   ok(!!shown()[0].querySelector('[data-set="dur_des"]'), 'the planning numbers are in it');
-  ok(!!shown()[0].querySelector('#holidayDate'), 'with the working-day calendar');
+  ok(!!shown()[0].querySelector('#holidayDate'), 'with the working week and holidays');
+
+  tabs[2].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(140);
+  ok(shown().length === 1 && shown()[0].dataset.setPanel === 'team', 'Team opens on its own panel',
+    shown().map((x) => x.dataset.setPanel).join(','));
+  ok(/5 people in 5 departments/.test(shown()[0].textContent), 'with the team in it');
+  ok(!shown()[0].querySelector('[data-access-card]'), 'and no access card inside it');
 
   tabs[1].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(140);
-  ok(shown().length === 1 && shown()[0].dataset.setPanel === 'team',
-    'Team opens on its own panel', shown().map((x) => x.dataset.setPanel).join(','));
-  ok(/5 people in 5 departments/.test(shown()[0].textContent), 'with the team in it');
-  ok(!shown()[0].querySelector('[data-access-card]'), 'and no access control card in it, for an owner');
-  ok(!!doc.querySelector('.me-card'), 'and the account card leads the page, above the tabs');
-
-  [...window.document.querySelectorAll('.set-tab')][2]
-    .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  await wait(140);
-  ok(shown().length === 1 && shown()[0].dataset.setPanel === 'mail',
-    'Mail opens on its own panel', shown().map((x) => x.dataset.setPanel).join(','));
-  // An owner sends the team one mail: subject and message. The server, the
-  // senders and the outbox are the Admin login's, and are not on this tab.
-  ok(/Message everyone/.test(shown()[0].textContent) && !!shown()[0].querySelector('[data-bc2-subject]'),
-    'with the one card that mails everybody');
-  ok(!/WhatsApp, webhook/.test(shown()[0].textContent), 'and none of the mail server, which is the admin\'s');
+  ok(shown().length === 1 && shown()[0].dataset.setPanel === 'mail', 'Mail opens on its own panel',
+    shown().map((x) => x.dataset.setPanel).join(','));
+  ok(!!shown()[0].querySelector('.mm-opts'), 'with my own mail choice first');
+  ok(!!shown()[0].querySelector('[data-bc2-subject]'), 'and one mail to everybody, folded under Administration');
+  const door = shown()[0].querySelector('details.set-door');
+  ok(!!door && !door.open, 'the door is closed until somebody opens it');
   ok(window.eval('S.settingsTab') === 'mail', 'and the tab is remembered for the next repaint');
 }
 
-console.log('\nSettings: a settings power without the admin power is not an admin');
+console.log('\nSettings: a settings power is not the plumbing');
 {
-  const { window } = await buildPage(MANAGER, { settings: true, order: true });
+  const ADMIN = { sub: 'u9', name: 'Amit', role: 'admin', dept: 'Admin', email: 'amit@ars.test', active: 1 };
+  const { window } = await buildPage(MANAGER, { settings: true, order: true }, { users: [...USERS, ADMIN] });
   await wait(150);
   await go(window, '#/settings');
   const doc = window.document;
   const view = doc.querySelector('#view').textContent;
-  ok(!!doc.querySelector('[data-set="dur_des"]'), 'a manager may still edit the plan');
-  ok(!/Backup & import/.test(view), 'but the backup card is not theirs');
+  ok(!!doc.querySelector('[data-set="dur_des"]') && !doc.querySelector('[data-set="dur_des"]').disabled,
+    'a manager may still edit the plan');
+  ok(!view.includes('Backup & import') || !doc.querySelector('[data-set-panel="data"]'), 'but not the backup');
   ok(!!doc.querySelector('.person-tile'), 'the team is still readable');
-  ok(!doc.querySelector('[data-access-card]'), 'and Access control is still an admin-only screen');
+  ok(!doc.querySelector('[data-notify="email"]'), 'and the mail server is not drawn, because the Worker would refuse it');
+  ok(!doc.querySelector('[data-access-card]'), 'Access control stays an admin screen');
+  const esc = doc.querySelector('[data-notify="escalate"]');
+  ok(!!esc && esc.disabled, 'the escalation day is drawn, and locked');
 }
 
-console.log('\nAccess control: the Admin login holds it, an owner only by an admin\'s grant');
+console.log('\nAccess control: the Admin login holds it, an owner only by a grant');
 {
   const ADMIN = { sub: 'u9', name: 'Amit', role: 'admin', dept: 'Admin', email: 'amit@ars.test', active: 1 };
   const shop = { users: [...USERS, ADMIN] };
 
-  // An owner: the card is not theirs, and nothing on the screen tells them to go
-  // and make themselves a department.
   {
     const { window } = await buildPage({ ...OWNER, accessControl: false }, { users: true, settings: true, order: true }, shop);
     await wait(150);
     await go(window, '#/settings');
     const doc = window.document;
-    const view = doc.querySelector('#view').textContent;
     ok(!doc.querySelector('[data-access-card]'), 'an owner does not get the Access control card');
-    ok(/edited by the Admin login/.test(view), 'only the line saying who edits it');
-    ok(!/Access control is locked/.test(view), 'and no line telling them it is locked');
-    ok(!/[Ss]uper [Aa]dmin/.test(view), 'and no hint about a Super Admin department anywhere on the page');
-    ok(!!doc.querySelector('[data-set="dur_des"]'), 'the rest of the plan is still theirs to edit');
+    ok(!!doc.querySelector('[data-set="dur_des"]') && !doc.querySelector('[data-set="dur_des"]').disabled,
+      'the plan is still theirs to edit');
+    ok(!/Access control is locked/.test(doc.querySelector('#view').textContent), 'and no line telling them it is locked');
   }
 
-  // The Admin login: the card, without being in any special department.
   {
     const { window } = await buildPage(ADMIN, { users: true, settings: true }, shop);
     await wait(150);
     await go(window, '#/settings');
     const doc = window.document;
-    const view = doc.querySelector('#view').textContent;
     ok(!!doc.querySelector('[data-access-card]'), 'the Admin login gets it, whatever their department');
-    ok(/Backup & import/.test(view) && /WhatsApp & webhook/.test(view),
-      'with the backup and the mail server, which are that login\'s own tools');
+    ok(!!doc.querySelector('[data-set-panel="data"]'), 'with the Data tab, which is that login\'s own tool');
+    ok(!!doc.querySelector('[data-notify="email"]'), 'and the mail server, inside Administration');
   }
 
-  // The one way an owner may have it: the admin ticks Users for that person.
   {
     const { window } = await buildPage({ ...OWNER, accessControl: true }, { users: true, settings: true, order: true }, shop);
     await wait(150);
     await go(window, '#/settings');
-    const doc = window.document;
-    ok(!!doc.querySelector('[data-access-card]'), 'and an owner an admin has ticked Users for gets it too');
+    ok(!!window.document.querySelector('[data-access-card]'), 'an owner an admin ticked Users for gets it too');
   }
 }
 

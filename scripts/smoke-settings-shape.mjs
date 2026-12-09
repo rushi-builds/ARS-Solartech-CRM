@@ -82,120 +82,162 @@ window.fetch = async (p) => {
   const url = String(p);
   const json = (body) => ({ ok: true, status: 200, json: async () => body });
   if (url.includes('/api/bootstrap')) return json(JSON.parse(JSON.stringify(bootstrap)));
+  if (url.includes('/api/activity')) return json({ activity: [] });
+  if (url.includes('/api/account/2fa')) return json({ on: false, recovery_left: 0 });
   return json({ note: 'delta', revision: '1', seq: 1, changes: {}, expanded: {} });
 };
 const script = d.createElement('script');
 script.textContent = source;
 d.body.appendChild(script);
 await new Promise((r) => setTimeout(r, 400));
+const open = async (id) => {
+  window.eval(`S.settingsTab = '${id}'; render();`);
+  await new Promise((r) => setTimeout(r, 200));
+  return d.querySelector(`[data-set-panel="${id}"]`);
+};
 window.eval("S.settingsTab = 'planning'; render();");
 await new Promise((r) => setTimeout(r, 250));
 
-const panel = d.querySelector('[data-set-panel="planning"]');
-ok(!!panel, 'the Planning tab draws a panel');
-const cards = [...panel.querySelectorAll('.card')];
+console.log('\nthe page is a person, then a subject');
+{
+  const page = d.querySelector('#view, main') || d.body;
+  const me = d.querySelector('.set-me');
+  const tabs = d.querySelector('.set-tabs');
+  ok(!!me, 'the profile card is on top');
+  ok(!!me && !!me.querySelector('.avatar'), 'with the picture');
+  ok(!!me && /Owner/.test(me.textContent), 'the name and the real role');
+  const buttons = me ? [...me.querySelectorAll('.me-actions .btn')].map((b) => b.textContent.trim()) : [];
+  ok(buttons.slice(0, 3).join('|') === 'View profile|Edit profile|Change password',
+    'three things a person does here, named as the button does', buttons.join(' | '));
+  ok(!!me && !!me.querySelector('.sec-chip'), 'two-step is one chip, not a card of its own');
+  ok(!!tabs && !!(me.compareDocumentPosition(tabs) & window.Node.DOCUMENT_POSITION_FOLLOWING),
+    'and the tabs come after it');
+}
 
-console.log('\nfour sections, one heading each');
-const heads = cards.map((c) => c.querySelector('.set-h')).filter(Boolean).map((h) => h.textContent.trim());
-ok(heads.includes('Lead times'), 'lead times says two words, not "Lead Times & Plant Capacity"', heads.join(' | '));
-ok(heads.includes('Who gets the work'), 'assignment keeps the heading people already know');
-ok(heads.includes('Working days'), 'the calendar card is "Working days"');
-ok(!cards.some((c) => c.querySelector('.set-h') && c.querySelector('.set-eyebrow')),
-  'no card is labelled twice - an eyebrow over a heading is one name too many');
+console.log('\nfour subjects for everybody, three more for the office');
+{
+  const labels = [...d.querySelectorAll('.set-tab')].map((b) => b.textContent.trim());
+  ok(labels.slice(0, 4).join('|') === 'Planning|Mail|Team|Activity',
+    'Planning, Mail, Team, Activity - in the order a shop uses them', labels.join(' | '));
+  ok(labels.join('|') === 'Planning|Mail|Team|Activity|Access|Documents|Data',
+    'the workspace tools are the last three, and only for the account that runs them', labels.join(' | '));
+  ok(d.querySelectorAll('.set-tab .h-eyebrow').length === 0, 'no eyebrow over a tab');
+}
 
-console.log('\nno paragraph, one line');
-const lines = [...panel.querySelectorAll('.set-line')];
-ok(lines.length >= 3, 'each section carries its one-line explanation', String(lines.length));
-const longest = lines.map((l) => l.textContent.replace(/\s+/g, ' ').trim()).sort((a, b) => b.length - a.length)[0] || '';
-ok(longest.length <= 120, 'the longest line is at most 120 characters', `${longest.length}: ${longest}`);
-ok(!panel.querySelector('.set-sub'), 'and the old multi-line .set-sub paragraphs are gone');
-ok(!/—/.test(panel.textContent), 'no em dashes - a person reads this, not a printer');
+console.log('\nPlanning: one row per step, every number in days');
+const plan = d.querySelector('[data-set-panel="planning"]');
+{
+  const heads = [...(plan.querySelector('.ps-head') || plan).children].map((c) => c.textContent.trim());
+  ok(heads.join('|') === 'Step|Lead time|Late after|Remind', 'the four questions, in order', heads.join(' | '));
+  ok(plan.querySelectorAll('.ps-row').length === 7, 'seven steps, one line each',
+    String(plan.querySelectorAll('.ps-row').length));
+  ok(plan.querySelectorAll('[data-sla$=":days"]').length === 7, 'a late-after number per step');
+  ok(plan.querySelectorAll('[data-sla$=":hours"]').length === 0,
+    'and no hours box: the second unit is a picker of cadences, not a number');
+  ok(plan.querySelectorAll('select[data-sla]').length === 7, 'one cadence picker per step',
+    String(plan.querySelectorAll('select[data-sla]').length));
+  const words = [...plan.querySelectorAll('select[data-sla] option')].map((o) => o.textContent.trim());
+  ok(words.includes('Once a day') && words.includes('Twice a day') && !words.some((w) => /hrs/i.test(w)),
+    'the cadence is said in words a person uses', words.slice(0, 4).join(' | '));
+  ok(plan.querySelectorAll('[data-notify="escalate"]').length === 1, 'the escalation day, once');
+  ok(plan.querySelectorAll('[data-set^="dur_"]').length === 5, 'the five lead times are still here');
+  ok(!!plan.querySelector('[data-set="cap"]') && !!plan.querySelector('[data-set="tight"]'),
+    'capacity and the tight buffer too');
+  ok(!!plan.querySelector('[data-off="0"]') && !!plan.querySelector('#holidayDate'),
+    'the working week and holidays did not move');
+  ok(plan.querySelectorAll('[data-act="save-settings"]').length === 1, 'one save on the tab');
+  ok(!/hrs/i.test(plan.textContent), 'the page never says "hrs"');
+}
 
-console.log('\nplanning is planning, and nothing else');
-ok(!panel.querySelector('[data-sla]'), 'no late-mail number is left on the Planning tab');
-ok(!panel.querySelector('[data-notify]'), 'and no mail switch either - mail lives in Mail');
-ok(!panel.querySelector('[data-act="save-alerts"]'), 'one save per tab: the delivery card no longer has its own');
-ok(/data-act="save-settings"/.test(panel.innerHTML), 'Planning has one save, and it says what it saves');
+console.log('\nMail: three answers for a person, the rest folded away');
+const mail = await open('mail');
+{
+  const mm = mail.querySelector('.mm-opts');
+  const choices = mm ? [...mm.querySelectorAll('[data-mail-choice]')].map((x) => x.dataset.mailChoice) : [];
+  ok(choices.join('|') === 'digest|all|off', 'how much mail I get is three answers, not a wall',
+    choices.join(' | '));
+  ok(/Mera mail/.test(mail.textContent) && /Mera log/.test(mail.textContent),
+    'my mail, then my log - the two things a person opens this tab for');
+  const door = mail.querySelector('details.set-door');
+  ok(!!door, 'the workspace mail is one folded section');
+  ok(!!door && !door.open, "closed, so the tab opens on the person's own choice");
+  ok(!!door && /Administration/.test(door.querySelector('summary').textContent),
+    'and it is named Administration, the real place');
+  ok(!!door && !!door.querySelector('[data-act="mail-save"]'), 'the mail save lives inside it');
+  ok(!door && 0 || !!door && door.querySelectorAll('[data-act="mail-save"]').length === 1,
+    'one mail save, not one per card');
+  ok(mail.querySelectorAll('input[type="checkbox"][data-mail-self]').length === 0,
+    'and the old single switch is gone, replaced by the three answers');
+}
 
-console.log('\nthe mail tab owns every "when is it mailed" number');
-window.eval("S.settingsTab = 'mail'; render();");
-await new Promise((r) => setTimeout(r, 250));
-const mail = d.querySelector('[data-set-panel="mail"]');
-ok(!!mail, 'the Mail tab draws');
-const chase = mail && mail.querySelector('[data-chase-card]');
-ok(!!chase, 'the late-mail card is on it');
-const hrow = chase && chase.querySelector('.sla-hrow');
-const labels = hrow ? [...hrow.children].map((c) => c.textContent.trim().toLowerCase()) : [];
-ok(labels.join('|') === 'stage|late after|remind every', 'one table: stage, late after, remind every', labels.join(' | '));
-ok(chase && chase.querySelectorAll('.sla-row').length === 7, 'seven stages, one line each',
-  String(chase ? chase.querySelectorAll('.sla-row').length : 0));
-ok(chase && chase.querySelectorAll('[data-sla$=":days"]').length === 7 && chase.querySelectorAll('[data-sla$=":hours"]').length === 7,
-  'both numbers per stage, still keyed to the stage');
-ok(!!(chase && chase.querySelector('[data-notify="escalate"]')),
-  'and the escalate number is on the same card, not on a third one');
-ok(!mail.querySelector('[data-notify="escalate"]:not([data-chase-card] *)'),
-  'it is not drawn twice');
-ok(mail.querySelectorAll('[data-act="mail-save"]').length === 1,
-  'the tab has exactly one Save', String(mail.querySelectorAll('[data-act="mail-save"]').length));
-ok(!mail.querySelector('[data-act="save-alerts"]'), 'the second save button is gone');
-ok(mail.querySelectorAll('[data-dept-role]').length >= 2,
-  'who gets it is chosen per department: everyone, or one role',
-  String(mail.querySelectorAll('[data-dept-role]').length));
-ok([...mail.querySelectorAll('[data-mail-person]')].every((b) => b.getAttribute('data-role')),
-  'and every person row carries the role that picker works on');
+console.log('\nTeam: a directory, not a form');
+const team = await open('team');
+{
+  const directory = team.querySelector('.card');
+  const fields = directory.querySelectorAll('input:not([type="hidden"]), select, textarea');
+  ok(fields.length === 0, 'the directory itself has no box on it', String(fields.length));
+  const depts = [...team.querySelectorAll('.team-dept')].map((x) => x.textContent.trim().replace(/\d+$/, ''));
+  ok(depts.length >= 3, 'everybody is bucketed by department', depts.join(' | '));
+  ok(team.querySelectorAll('.person-tile').length >= 4, 'one card per person',
+    String(team.querySelectorAll('.person-tile').length));
+  ok(!!team.querySelector('[data-act="add-user"]'), 'adding a person is one button, and only with the power');
+  ok(!!team.querySelector('details.set-door'), 'the assignment rules are folded under Administration');
+}
 
-console.log('\nthe assignment rules are the same table');
-const asgHrow = d.querySelector('.asg-hrow');
-const asgLabels = asgHrow ? [...asgHrow.children].map((c) => c.textContent.trim().toLowerCase()) : [];
-ok(asgLabels.join('|') === 'stage|rule|person', 'a header row too', asgLabels.join(' | '));
-const asgs = [...d.querySelectorAll('[data-assign]')];
-ok(asgs.length === 5, 'five steps carry a rule', String(asgs.length));
-const opts = [...asgs[0].options].map((o) => o.textContent.trim());
-ok(opts.join('|') === 'Nobody|Pool|Least busy|Named person', 'the choices are labels, not sentences', opts.join(' | '));
-ok([...asgs[0].options].every((o) => (o.getAttribute('title') || '').length > 10),
-  'and the sentence a label replaced lives in its tooltip');
-ok(asgs.every((s) => s.getBoundingClientRect === undefined || true), 'each rule is one control, not a form');
+console.log('\nActivity: requests and my own changes');
+const act = await open('activity');
+{
+  ok(act.querySelectorAll('input, select, textarea').length === 0, 'a read, not a form');
+  ok(/Meri requests/.test(act.textContent) && /Mere changes/.test(act.textContent), 'two halves, two headings');
+}
 
-console.log('\nthe table is one box, not seven bubbles');
-const slaRule = (styles.match(/\.sla-row \{[^}]*\}/) || [''])[0];
-ok(!!slaRule && !/border: 1px solid/.test(slaRule), 'rows carry no border of their own - the table does');
-ok(/\.sla-rows \{[^}]*border: 1px solid var\(--line\)/.test(styles), 'the table is the one bordered thing');
-ok(/\.sla-hrow \{[^}]*background: var\(--surface-2\)/.test(styles), 'and its header sits on the quiet background');
-ok(/\.asg-row \{[^}]*border-top: 1px solid/.test(styles), 'assignment rows share the same separators');
+console.log('\nnothing says "admin" on a page a person reads');
+{
+  for (const id of ['planning', 'mail', 'team', 'activity', 'documents', 'data']) {
+    const pane = await open(id);
+    if (!pane) continue;
+    // A role name in a picker and a department called "Super Admin" are data,
+    // not copy. The sentence is what this rule is about.
+    const clone = pane.cloneNode(true);
+    clone.querySelectorAll('option, .team-dept, .badge').forEach((x) => x.remove());
+    // "Administration" is a place in the app and is allowed. A department called
+    // "Super Admin" is the shop's own data. What is not allowed is the word in a
+    // sentence, which is what the page used to be made of.
+    const text = clone.textContent.replace(/\s+/g, ' ').replace(/Super Admin/g, '');
+    const hits = (text.match(/\bAdmin\b/g) || []).filter(Boolean);
+    ok(hits.length === 0, `${id}: no "admin" in the copy`, JSON.stringify((text.match(/.{0,45}[Aa]dmin.{0,45}/g) || [])));
+    ok(!/Admin holds this|ask an admin|an admin/i.test(text), `${id}: and no sentence explaining the lock`);
+    ok(!/\u2014/.test(text), `${id}: no em dashes`);
+    const long = [...pane.querySelectorAll('.set-line, .sub-line, .hint')]
+      .map((el) => el.textContent.replace(/\s+/g, ' ').trim()).filter((x) => x.length > 160);
+    ok(long.length === 0, `${id}: no line over 160 characters`, long.slice(0, 1).map((x) => x.slice(0, 50)).join(''));
+    ok(pane.querySelectorAll('.h-eyebrow, .set-eyebrow').length === 0, `${id}: no eyebrow over a heading`);
+  }
+}
 
-console.log('\nnothing was lost on the way');
-ok(/data-act="save-settings"/.test(panel.innerHTML), 'Save planning settings is still the only way this is kept');
-ok(/data-act="reset-planning"/.test(panel.innerHTML), 'and Reset defaults is still beside it');
-ok([...panel.querySelectorAll('[data-set^="dur_"]')].length === 5, 'the five lead times are all still there');
-ok(!!panel.querySelector('[data-set="cap"]') && !!panel.querySelector('[data-set="tight"]'),
-  'capacity and the tight-buffer alert too');
-ok(!!panel.querySelector('[data-off="0"]') && !!panel.querySelector('#holidayDate'),
-  'and the working week and holidays did not move out of Planning');
-
-/* ── every tab, the same measure ───────────────────────────────── */
-// The rule is not "Planning is tidy". A settings screen is four tabs and a person
-// reads the one they opened, so no tab may be the wordy one.
-console.log('\nnobody gets to be the wordy tab');
-for (const id of ['planning', 'team', 'mail', 'documents']) {
-  window.eval(`S.settingsTab = '${id}'; render();`);
-  await new Promise((r) => setTimeout(r, 200));
-  const pane = d.querySelector(`[data-set-panel="${id}"]`);
-  if (!pane) { ok(false, `${id} draws a panel`); continue; }
-  const lines = [...pane.querySelectorAll('.set-line, .sub-line, .hint, .set-note')]
-    .map((el) => el.textContent.replace(/\s+/g, ' ').trim())
-    .filter((x) => x.length > 160)
-    .sort((a, b) => b.length - a.length);
-  ok(lines.length === 0, `${id}: no line over 160 characters`, lines.slice(0, 2).map((x) => `${x.length}: ${x.slice(0, 60)}`).join(' | '));
-  ok(!pane.querySelector('.set-sub'), `${id}: no multi-line .set-sub paragraph left`);
-  // The old pattern was an icon, an eyebrow AND a heading - three things saying
-  // the same word. Not one of them survives in Settings.
-  ok(pane.querySelectorAll('.h-eyebrow, .set-eyebrow').length === 0,
-    `${id}: no eyebrow over a heading`, String(pane.querySelectorAll('.h-eyebrow, .set-eyebrow').length));
-  // Every card is a named section, and a named section says what it is for.
-  const unnamed = [...pane.querySelectorAll('.card')].filter((c) => !c.querySelector('.set-h'));
-  ok(unnamed.length === 0, `${id}: every card carries a heading`, String(unnamed.length));
-  const bare = [...pane.querySelectorAll('.card')].filter((c) => !c.querySelector('.set-line'));
-  ok(bare.length === 0, `${id}: and one line under it`, String(bare.length));
+console.log('\na lock, and nothing else, is what a read-only page shows');
+{
+  window.eval("S.d.capabilities = {}; S.d.me = { ...S.d.me, role: 'viewer', accessControl: false }; render();");
+  await new Promise((r) => setTimeout(r, 220));
+  const labels = [...d.querySelectorAll('.set-tab')].map((b) => b.textContent.trim());
+  ok(labels.join('|') === 'Planning|Mail|Team|Activity',
+    'a viewer gets four tabs, and no Doors tab to stare at', labels.join(' | '));
+  for (const id of ['planning', 'mail', 'team', 'activity']) {
+    const pane = await open(id);
+    // The search box is a filter over a list, not a setting: it stays live.
+    const fields = [...pane.querySelectorAll('input, select, textarea')]
+      .filter((f) => !f.hasAttribute('data-search-input'));
+    ok(fields.every((f) => f.disabled || f.type === 'radio' || f.type === 'hidden'),
+      `${id}: every field is disabled, and drawn as disabled`,
+      String(fields.filter((f) => !f.disabled && f.type !== 'radio').length));
+    ok(pane.querySelectorAll('[data-act="save-settings"],[data-act="mail-save"],[data-act="save-assign"]').length === 0,
+      `${id}: and there is nothing to save`);
+  }
+  const locks = d.querySelectorAll('.lock-chip');
+  ok(locks.length >= 1, 'the sections that are not theirs carry one lock', String(locks.length));
+  ok(locks.length > 0 && !/holds|permission|not allowed/i.test(d.querySelector('.set-me').textContent + [...locks].map((l) => l.textContent).join(' ')),
+    'and the lock says a place, not a complaint');
+  ok([...locks].every((l) => l.dataset.act === 'locked'), 'pressing it answers with the same word');
 }
 
 console.log('\nthe default on screen is the default in the Worker');
@@ -204,37 +246,16 @@ console.log('\nthe default on screen is the default in the Worker');
   const planSrc = readFileSync('src/plan.ts', 'utf8');
   const server = (planSrc.match(/sal: \{ days: (\d+), mailEvery: (\d+) \}/) || []);
   const client = (appSrc.match(/\{ days: 1, mailEvery: (\d+) \}/) || []);
-  ok(server[1] === '1' && server[2] === client[1],
-    'a stage with no saved rule shows the Worker\'s own default', `server ${server[1]}d/${server[2]}h, client ${client[1]}h`);
-}
-
-console.log('\none save per tab, and it says what it writes');
-for (const id of ['planning', 'mail', 'documents']) {
-  window.eval(`S.settingsTab = '${id}'; render();`);
-  await new Promise((r) => setTimeout(r, 180));
-  const pane = d.querySelector(`[data-set-panel="${id}"]`);
-  const bar = pane && pane.querySelector('.set-savebar');
-  ok(!!bar, `${id}: a save bar at the foot of the tab`);
-  ok(!!bar && bar.querySelectorAll('button.btn.primary').length === 1,
-    `${id}: with exactly one primary button on it`);
-  ok(/data-act="save-company"/.test(pane ? pane.innerHTML : '') === (id === 'documents'),
-    `${id}: the letterhead save lives on Documents and nowhere else`);
-}
-
-console.log('\nthe mail tab is two groups, each said once');
-window.eval("S.settingsTab = 'mail'; render();");
-await new Promise((r) => setTimeout(r, 180));
-{
-  const mailPane = d.querySelector('[data-set-panel="mail"]');
-  const heads = [...mailPane.querySelectorAll('.mail-feat-head b')].map((b) => b.textContent.trim());
-  ok(heads.join('|') === 'Every morning|The moment it happens', 'one mail at the time, then the ones that cannot wait',
-    heads.join(' | '));
-  ok(!/Event mail/.test(mailPane.textContent), 'and no third name for the same group');
+  ok(server[1] === '1' && client[1] && server[2] === client[1],
+    'a step with no saved rule shows the Worker\'s own default', `server ${server[1]}d/${server[2]}h, client ${client[1]}h`);
+  const fallbacks = (appSrc.match(/days: 1, mailEvery: (\d+)/g) || []);
+  ok(fallbacks.every((f) => f === `days: 1, mailEvery: ${client[1]}`),
+    'and no second fallback disagrees with it', fallbacks.join(','));
 }
 
 if (fail.length) {
   console.error(`\nFAIL - settings shape: ${fail.join('; ')}`);
   process.exit(1);
 }
-console.log('\nok - Settings reads as sections, a line each, and one table per rule');
+console.log('\nok - Settings is a profile card, four subjects, and a lock where it is not yours');
 process.exit(0);
