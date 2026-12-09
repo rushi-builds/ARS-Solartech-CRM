@@ -6278,3 +6278,129 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .ob-chip.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-line); }
 .ob-chip.on svg { opacity: 1; }
 .ob-chip:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+
+/* ── the bill of material, on the order ───────────────────────
+ * A sheet read at a glance: how much steel, how many pieces, how many kg per
+ * kWp. The table is the sheet itself, so the numbers above it can be checked
+ * against the rows underneath rather than trusted.
+ */
+.bom-empty { padding: 16px 10px; color: var(--dim); font-size: 12.5px; }
+.bom-sum { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.bom-fig {
+  display: inline-flex; align-items: baseline; gap: 5px;
+  padding: 5px 10px; border-radius: 8px;
+  background: var(--surface-2); border: 1px solid var(--line);
+  font-size: 11px; color: var(--dim); letter-spacing: .3px;
+}
+.bom-fig b { font-size: 14px; color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.bom-table { border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.bom-head, .bom-row {
+  display: grid; grid-template-columns: 34px 1fr 1.1fr 56px 62px 56px;
+  gap: 8px; align-items: center; padding: 7px 10px;
+}
+.bom-head {
+  font-size: 9.5px; text-transform: uppercase; letter-spacing: .9px;
+  color: var(--dim); font-weight: 700; background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+.bom-row { font-size: 12px; border-bottom: 1px solid var(--line); }
+.bom-row:last-child { border-bottom: 0; }
+.bom-row:hover { background: var(--surface-2); }
+.bom-row .num, .bom-head .num { text-align: right; font-variant-numeric: tabular-nums; }
+.bom-part { display: flex; flex-direction: column; min-width: 0; }
+.bom-part b { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bom-part small { font-size: 10px; color: var(--dim); }
+.bom-sec { color: var(--dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fin {
+  font-size: 9.5px; font-weight: 700; letter-spacing: .5px;
+  padding: 2px 6px; border-radius: 5px; text-align: center;
+  background: var(--surface-2); color: var(--dim); border: 1px solid var(--line);
+}
+.fin.hdg { color: var(--warn-ink); border-color: var(--warn-line); }
+.fin.gp { color: var(--accent-text); border-color: var(--accent-line); }
+.fin.gl { color: var(--ok-ink); border-color: var(--ok-line); }
+
+.bom-picks { display: flex; flex-direction: column; gap: 8px; }
+.bom-pick-row {
+  display: grid; grid-template-columns: 120px 1fr auto; gap: 10px;
+  align-items: center; text-align: left; width: 100%;
+  padding: 11px 13px; border-radius: 9px;
+  background: var(--surface-2); border: 1px solid var(--line);
+  color: var(--text); cursor: pointer;
+}
+.bom-pick-row:hover { border-color: var(--accent); background: var(--hover); }
+.bom-pick-code { font-size: 12px; font-weight: 700; color: var(--accent); }
+.bom-pick-name { font-size: 12.5px; }
+.bom-pick-meta { font-size: 10.5px; color: var(--dim); text-align: right; }
+.modal-foot-line { margin-top: 12px; }
+.bom-paste {
+  width: 100%; min-height: 190px; resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px; line-height: 1.5;
+  padding: 11px 13px; border-radius: 9px;
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--text);
+}
+
+/* ── what the lorry is carrying ─────────────────────────────── */
+.disp-manifest { display: block; margin-top: 7px; }
+.ship-list { border-left: 2px solid var(--line); padding-left: 10px; }
+.ship-row {
+  display: flex; justify-content: space-between; gap: 10px;
+  padding: 3px 0; font-size: 11.5px;
+}
+.ship-part { display: flex; flex-direction: column; min-width: 0; }
+.ship-part b { font-weight: 600; color: var(--text); }
+.ship-part small { font-size: 10px; color: var(--dim); }
+.ship-qty { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ship-foot {
+  display: flex; justify-content: space-between;
+  margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line);
+  font-size: 11px; color: var(--dim);
+}
+.ship-foot b { color: var(--text); font-variant-numeric: tabular-nums; }
+
+/* The delivery chip. Three states, and only one of them is a fact. */
+.pod-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  margin-top: 5px; padding: 2px 8px; border-radius: 6px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: .2px;
+}
+.pod-chip.done { color: var(--ok-ink); background: var(--ok-soft); }
+.pod-chip.wait { color: var(--warn-ink); background: var(--warn-soft); }
+.pod-btn { margin-top: 5px; margin-left: 6px; }
+
+/* The packing-list editor: a table, because a lorry holds many rows. */
+.ship-edit { border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.se-head, .se-row {
+  display: grid; grid-template-columns: 1.4fr 1.4fr 78px 66px 78px 32px;
+  gap: 6px; align-items: center; padding: 6px 8px;
+}
+.se-head {
+  font-size: 9.5px; text-transform: uppercase; letter-spacing: .9px;
+  color: var(--dim); font-weight: 700; background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+.se-head .num { text-align: right; }
+.se-row { border-bottom: 1px solid var(--line); }
+.se-row:last-child { border-bottom: 0; }
+.se-row input, .se-row select {
+  width: 100%; font-size: 11.5px; padding: 5px 7px;
+  border-radius: 6px; background: var(--surface-2);
+  border: 1px solid var(--line); color: var(--text);
+}
+.se-row input[type="number"] { text-align: right; font-variant-numeric: tabular-nums; }
+
+.pod-form { display: flex; flex-direction: column; gap: 12px; }
+.pod-form .field { display: flex; flex-direction: column; gap: 5px; }
+.pod-form .field > span { font-size: 11px; color: var(--dim); font-weight: 600; }
+.pod-form input {
+  padding: 8px 11px; border-radius: 8px; font-size: 12.5px;
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--text);
+}
+
+@media (max-width: 640px) {
+  .bom-head, .bom-row { grid-template-columns: 26px 1fr 54px 48px; }
+  .bom-sec, .bom-head span:nth-child(3) { display: none; }
+  .se-head, .se-row { grid-template-columns: 1fr 1fr 60px; }
+  .se-row select, .se-head span:nth-child(5) { display: none; }
+}

@@ -994,6 +994,20 @@ const S = {
   // The QC sheet for the order in the drawer: its lines, its photos, and whether
   // this person may tick them (the server's answer, not a guess).
   qc: { orderId: null, items: [], note: '', photos: [], canCheck: false, loading: false, writing: false, dirty: false, seq: 0 },
+  /**
+   * The bill of material, per order, for the panel that shows it.
+   *
+   * Deliberately cached by order id: opening the same order twice must not make
+   * the drawer ask the server again, and closing one order must not leave its
+   * sheet under the next order's name.
+   */
+  bom: { orderId: null, lines: [], totals: null, loading: false, error: '' },
+  /** The sheet being pasted, before it is saved. */
+  bomPaste: '',
+  /** What a lorry is carrying, being edited. */
+  ship: { dispatchId: null, lines: [], loading: false, saving: false },
+  /** The signature being typed, per dispatch. */
+  pod: { dispatchId: null, by: '', date: '', no: '' },
   // Access control is edited one role, then one person, at a time; `draft`
   // holds unsaved ticks so a repaint cannot quietly undo them.
   accessUI: { role: '', sub: '', draft: null },
@@ -1515,7 +1529,7 @@ function orderSort(a, b) {
    what was there - not an approximation of it. */
 
 /** Text fields a modal can set on an order, so a patch can be previewed. */
-const ORDER_FIELDS = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date', 'conf_date',
+const ORDER_FIELDS = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'tables', 'po_date', 'conf_date',
   'due_date', 'priority', 'sales_owner', 'remarks', 'status', 'desired_date', 'production_date',
   'approval'];
 
@@ -3697,6 +3711,57 @@ function daysLeftChip(o) {
  * Each one is a chip, and a chip only exists when there is a number in it,
  * because "E-way -" on every row is noise, not information.
  */
+/**
+ * Where this lorry got to - and the one button that makes it true.
+ *
+ * "Dispatched" is a departure. The customer's question is delivery, and the only
+ * honest answer is a name and a date. The chip carries both; the control beside
+ * it records them.
+ */
+function shipStateHtml(x) {
+  const pod = x.pod_date || '';
+  const by = x.pod_by || '';
+  const left = x.adate || '';
+  const today = (S.d && S.d.today) || '';
+  const daysOut = left && today ? Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${left}T00:00:00Z`)) / 86400000) : 0;
+  if (pod) {
+    return `<span class="pod-chip done" title="Delivered${x.pod_no ? ' · POD ' + esc(x.pod_no) : ''}">
+      ${icon('check')}<span>Delivered${by ? ' · ' + esc(by) : ''}${x.pod_date ? ' · ' + fmt(x.pod_date) : ''}</span></span>`;
+  }
+  if (!left) return '';
+  return `<span class="pod-chip wait">
+      ${icon('clock')}<span>In transit${daysOut > 0 ? ` · ${daysOut}d out` : ''}</span></span>
+    ${cap('disp') ? `<button type="button" class="btn ghost small pod-btn" data-act="pod-open" data-id="${esc(x.id)}"
+      title="Record who signed for this load">${icon('pencil')}<span>Signed?</span></button>` : ''}`;
+}
+
+/**
+ * The manifest of one lorry, with its balance.
+ *
+ * On an order with a sheet, every row says what was ordered, what has gone and
+ * what is left - which is the only way to answer "how much of this is still with
+ * you" without walking to the yard.
+ */
+function shipManifestHtml(dispatchId) {
+  const lines = shipLinesOf(dispatchId);
+  if (!lines.length) {
+    return `<div class="empty" style="padding:16px 10px">
+      <span>No packing list on this lorry.</span>
+      ${cap('disp') ? `<button class="btn small ghost" data-act="ship-edit" data-id="${esc(dispatchId)}" style="margin-top:8px">${icon('box')} Add the pieces</button>` : ''}
+    </div>`;
+  }
+  const pieces = lines.filter((l) => (l.unit || 'Nos') === 'Nos')
+    .reduce((n, l) => n + (Number(l.qty) || 0), 0);
+  return `<div class="ship-list">
+    ${lines.map((l) => `<div class="ship-row">
+      <span class="ship-part"><b>${esc(l.component)}</b>${l.section ? `<small>${esc(l.section)}</small>` : ''}</span>
+      <span class="ship-qty num">${n1(l.qty)} ${esc(l.unit || 'Nos')}</span>
+    </div>`).join('')}
+    <div class="ship-foot"><span>Total</span><b>${pieces} Nos</b></div>
+    ${cap('disp') ? `<button class="btn ghost small" data-act="ship-edit" data-id="${esc(dispatchId)}">${icon('pencil')} Edit pieces</button>` : ''}
+  </div>`;
+}
+
 function dispPapers(x) {
   const chips = [
     ['Invoice', x.invoice],
@@ -4928,6 +4993,16 @@ function openDrawer(id, silent) {
 
     <div class="card tight" style="margin-bottom:14px">
       <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('box')}</span>
+          <div><p class="h-eyebrow">Works</p><h3>Bill of material</h3></div></div>
+        ${(S.d.bom && S.d.bom.orders && (S.d.bom.orders[o.id] || []).length)
+          ? `<span class="hint">${(S.d.bom.orders[o.id] || []).length} parts</span>` : ''}
+      </div>
+      <div data-bom-body="${esc(o.id)}">${bomHtml(o.id)}</div>
+    </div>
+
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('truck')}</span>
           <div><p class="h-eyebrow">Logistics</p><h3>Dispatches</h3></div></div>
         <div class="inline">
@@ -4941,7 +5016,9 @@ function openDrawer(id, silent) {
           <span class="disp-main">
             <b>${n1(x.qty)} MT</b>
             <small>${x.adate ? fmt(x.adate) : 'not dispatched yet'}${x.vehicle ? ' · ' + esc(x.vehicle) : ''}${x.transporter ? ' · ' + esc(x.transporter) : ''}</small>
+            ${shipStateHtml(x)}
             ${dispPapers(x)}
+            <div class="disp-manifest">${shipManifestHtml(x.id)}</div>
           </span>
           <a class="btn ghost small kit-link" href="#/report/invoice/${encodeURIComponent(x.id)}"
             title="${x.invoice ? 'Invoice ' + esc(x.invoice) : 'Invoice sheet - no number yet'}">${icon('file')}<span>${x.invoice ? 'Invoice' : 'Challan'}</span></a>
@@ -7183,6 +7260,274 @@ function dispatchPartly() {
   return (S.d.orders || [])
     .filter((o) => o && o.status === 'open' && ((o.live || {}).dispatchedMt > 0))
     .sort((a, b) => ((b.live || {}).balanceMt || 0) - ((a.live || {}).balanceMt || 0));
+}
+
+/* ── the bill of material, on the order ─────────────────────────
+ *
+ * The order already says what it weighs. This says what it is made of: the parts
+ * on one table, the finish each one needs, and - when it is priced - what the
+ * sheet comes to. The sheet is loaded on demand, because a drawer that fetched
+ * fourteen lines for every order would cost a request nobody asked for.
+ */
+const BOM_FINISHES = ['HDG', 'GP', 'GL', 'MS', 'SS', 'Paint'];
+
+function bomLines() {
+  return (S.d.bom && S.d.bom.orders && S.d.bom.orders[S.bom.orderId]) || S.bom.lines || [];
+}
+
+/** The same arithmetic the Worker uses, on the rows already on screen. */
+function bomWeigh(lines, tables) {
+  const t = Math.max(1, Number(tables) || 1);
+  let kg = 0;
+  let pieces = 0;
+  for (const l of lines || []) {
+    const code = String(l.part_code || '').toUpperCase();
+    const name = String(l.component || '').toUpperCase();
+    const hardware = code.startsWith('HW') || /\b(BOLT|NUT|WASHER|FASTENER)\b/.test(name);
+    const per = Number(l.pc_wt) || (Number(l.length_m) > 0 && Number(l.unit_wt) > 0
+      ? Number(l.length_m) * Number(l.unit_wt) : Number(l.unit_wt) || 0);
+    if (!hardware) kg += per * (Number(l.qty) || 0) * t;
+    pieces += (Number(l.qty) || 0) * t;
+  }
+  return { kg: Math.round(kg * 100) / 100, pieces };
+}
+
+function bomHtml(orderId) {
+  const o = (S.d.orders || []).find((x) => x.id === orderId) || {};
+  const loaded = S.bom.orderId === orderId;
+  // The snapshot carries a sheet only for the orders that have one - an order
+  // with no BOM has no key at all, and an older snapshot has no `bom` at all.
+  const sent = (S.d.bom && S.d.bom.orders) || {};
+  const lines = sent[orderId] || (loaded ? S.bom.lines : []) || [];
+  const tables = Math.max(1, Number(o.tables) || 1);
+  const can = cap('order');
+  if (!lines.length) {
+    return `<div class="bom-empty">
+      <span>No bill of material on this order.</span>
+      ${can ? `<div class="inline" style="margin-top:10px">
+        <button class="btn small primary" data-act="bom-pick" data-id="${esc(orderId)}">${icon('box')} Use a configuration</button>
+        <button class="btn small ghost" data-act="bom-paste" data-id="${esc(orderId)}">${icon('file')} Paste a sheet</button>
+      </div>` : ''}
+    </div>`;
+  }
+  const w = bomWeigh(lines, tables);
+  const kwpOf = Number(o.kwp) || 0;
+  const perKwp = kwpOf > 0 ? Math.round((w.kg / kwpOf) * 10) / 10 : null;
+  return `
+  <div class="bom-sum">
+    <span class="bom-fig"><b>${n1(w.kg)}</b> kg</span>
+    <span class="bom-fig"><b>${w.pieces}</b> pieces</span>
+    <span class="bom-fig"><b>${tables}</b> table${tables === 1 ? '' : 's'}</span>
+    ${perKwp ? `<span class="bom-fig" title="Kilograms of steel per kWp - the number that catches a wrong sheet"><b>${perKwp}</b> kg/kWp</span>` : ''}
+  </div>
+  <div class="bom-table">
+    <div class="bom-head"><span>#</span><span>Part</span><span>Section</span><span>Finish</span><span class="num">L (m)</span><span class="num">Qty</span></div>
+    ${lines.map((l, i) => `<div class="bom-row">
+      <span class="mono dim">${esc(l.item_no || i + 1)}</span>
+      <span class="bom-part"><b>${esc(l.component)}</b>${l.part_code ? `<small>${esc(l.part_code)}</small>` : ''}</span>
+      <span class="bom-sec">${esc(l.section || '-')}</span>
+      <span class="fin ${esc(String(l.finish || 'HDG').toLowerCase())}">${esc(l.finish || 'HDG')}</span>
+      <span class="num">${l.length_m ? n1(l.length_m) : '-'}</span>
+      <span class="num">${n1((Number(l.qty) || 0) * tables)}</span>
+    </div>`).join('')}
+  </div>
+  ${can ? `<div class="inline" style="margin-top:10px">
+    <button class="btn small ghost" data-act="bom-pick" data-id="${esc(orderId)}">${icon('box')} Change configuration</button>
+    <button class="btn small ghost" data-act="bom-clear" data-id="${esc(orderId)}">Clear sheet</button>
+  </div>` : ''}`;
+}
+
+/**
+ * Pick a configuration for this order.
+ *
+ * The list is the shop's own product list, and each row carries its weight, so
+ * the person choosing can see which sheet is the right one without opening it.
+ */
+function bomPickModal(orderId) {
+  const configs = (S.d.bom && S.d.bom.configs) || [];
+  if (!configs.length) {
+    toast('No configuration saved yet - paste a sheet instead', 'warn', 'Bill of material');
+    return bomPasteModal(orderId);
+  }
+  modal({
+    title: 'Which configuration?',
+    sub: 'The sheet is copied onto the order, so editing it later cannot change this order.',
+    body: `<div class="bom-picks">${configs.map((c) => {
+      const w = bomWeigh(c.lines || [], 1);
+      return `<button type="button" class="bom-pick-row" data-act="bom-apply"
+        data-id="${esc(orderId)}" data-cfg="${esc(c.id)}">
+        <span class="bom-pick-code mono">${esc(c.code)}</span>
+        <span class="bom-pick-name">${esc(c.name || c.code)}</span>
+        <span class="bom-pick-meta">${(c.lines || []).length} parts · ${n1(w.kg)} kg${c.module_wp ? ` · ${c.module_wp} Wp` : ''}</span>
+      </button>`;
+    }).join('')}</div>
+    <div class="modal-foot-line">
+      <button type="button" class="btn ghost small" data-act="bom-paste" data-id="${esc(orderId)}">Paste a one-off sheet instead</button>
+    </div>`,
+    submit: null,
+  });
+}
+
+/** Paste the sheet the design floor already keeps. */
+function bomPasteModal(orderId) {
+  modal({
+    title: 'Paste the sheet',
+    sub: 'Copy the rows out of Excel and paste them here - tab or comma separated. A heading row is ignored.',
+    body: `<textarea class="bom-paste" rows="12" spellcheck="false"
+        data-bom-paste placeholder="ITEM NO&#9;PART CODE&#9;COMPONENT DESCRIPTION&#9;PROFILE/SECTION&#9;FINISH&#9;LENGTH (M)&#9;UNIT WT.&#9;WT./PC&#9;ACTUAL WEIGHT&#9;QTY">${esc(S.bomPaste || '')}</textarea>
+      <p class="hint">Columns: item no, part code, component, section, finish, length, unit weight, per-piece weight, qty.</p>`,
+    submit: 'Save the sheet',
+    submitClass: 'primary',
+    onSubmit: async (body) => {
+      const sheet = body.querySelector('[data-bom-paste]')?.value || '';
+      await apiWithDelta(`/api/orders/${encodeURIComponent(orderId)}/bom/paste`, 'POST', {
+        sheet, tables: 1, modules: 0, module_wp: 0,
+      }).then((res) => {
+        loadBom(orderId, true);
+        toast('Sheet saved', 'ok', 'Bill of material');
+        return res;
+      });
+    },
+  });
+}
+
+/** Read the order's sheet, once. */
+async function loadBom(orderId, force) {
+  if (!force && S.bom.orderId === orderId) return;
+  S.bom = { ...S.bom, orderId, loading: true, error: '', lines: [] };
+  try {
+    const res = await api(`/api/orders/${encodeURIComponent(orderId)}/bom`);
+    if (S.bom.orderId !== orderId) return;
+    S.bom = { orderId, lines: res.lines || [], totals: res.totals || null, loading: false, error: '' };
+    render();
+  } catch (e) {
+    S.bom = { orderId, lines: [], totals: null, loading: false, error: e.message };
+    render();
+  }
+}
+
+/* ── what the lorry is carrying ─────────────────────────────────
+ *
+ * The manifest is edited where the lorry is: one row per part, add a row, take a
+ * row off, and the footer counts the pieces the way the challan does.
+ */
+function shipLinesOf(dispatchId) {
+  return ((S.d.ship && S.d.ship.lines && S.d.ship.lines[dispatchId]) || [])
+    .concat(S.ship.dispatchId === dispatchId ? S.ship.lines : []);
+}
+
+/**
+ * Edit what a lorry is carrying.
+ *
+ * A table rather than a form: a lorry holds five to twenty rows, and a form per
+ * row is how a feature like this stops being used. Rows can be added, removed and
+ * the footer counts the pieces the way the challan's own footer does.
+ */
+function shipEditModal(dispatchId) {
+  const d = (S.d.dispatches || []).find((x) => x.id === dispatchId) || {};
+  const start = shipLinesOf(dispatchId).map((l) => ({ ...l }));
+  const rows = start.length ? start : [{ component: '', section: '', length_m: null, qty: 1, unit: 'Nos' }];
+  shipRows = rows;
+  modal({
+    title: `What is on ${dispatchId}?`,
+    sub: 'One row per part, the way the challan writes it. The total is what the customer counts at the gate.',
+    wide: true,
+    body: `<div class="ship-edit" data-ship-edit>
+      ${shipEditRowsHtml()}
+    </div>
+    <div class="inline" style="margin-top:10px">
+      <button type="button" class="btn ghost small" data-act="ship-add">+ Add a row</button>
+      <button type="button" class="btn ghost small" data-act="ship-from-bom" data-id="${esc(dispatchId)}"
+        title="Start from the order's sheet, with what is still to go">Fill from the BOM balance</button>
+      <span class="hint" data-ship-total>${shipEditTotal()}</span>
+    </div>`,
+    submit: 'Save the pieces',
+    submitClass: 'primary',
+    onSubmit: async () => {
+      const lines = readShipRows();
+      await apiWithDelta(`/api/dispatches/${encodeURIComponent(dispatchId)}/lines`, 'PUT', { lines })
+        .then((res) => {
+          S.ship = { dispatchId: null, lines: [], loading: false, saving: false };
+          toast(`${lines.length} line${lines.length === 1 ? '' : 's'} on the lorry`, 'ok', 'Packing list');
+          return res;
+        });
+    },
+  });
+}
+
+let shipRows = [];
+
+function shipEditRowsHtml() {
+  return `<div class="se-head"><span>Part</span><span>Section</span><span class="num">L (m)</span><span class="num">Qty</span><span>Unit</span><span></span></div>
+  ${shipRows.map((r, i) => `<div class="se-row" data-row="${i}">
+    <input data-se="component" value="${esc(r.component || '')}" placeholder="Column 100x50x15" aria-label="Part" />
+    <input data-se="section" value="${esc(r.section || '')}" placeholder="CLS 100X50X15" aria-label="Section" />
+    <input data-se="length_m" value="${r.length_m ?? ''}" type="number" step="0.001" placeholder="1.600" aria-label="Length in metres" />
+    <input data-se="qty" value="${r.qty ?? 0}" type="number" step="1" min="0" aria-label="Quantity" />
+    <select data-se="unit" aria-label="Unit">
+      ${['Nos', 'Mtr', 'Kg', 'Set'].map((u) => `<option value="${u}"${(r.unit || 'Nos') === u ? ' selected' : ''}>${u}</option>`).join('')}
+    </select>
+    <button type="button" class="icon-btn" data-act="ship-del" data-row="${i}" title="Remove this row">×</button>
+  </div>`).join('')}`;
+}
+
+function readShipRows() {
+  const host = document.querySelector('[data-ship-edit]');
+  if (!host) return [];
+  return [...host.querySelectorAll('.se-row')].map((row) => {
+    const get = (k) => row.querySelector(`[data-se="${k}"]`)?.value || '';
+    return {
+      component: get('component').trim(),
+      section: get('section').trim(),
+      length_m: get('length_m') ? Number(get('length_m')) : null,
+      qty: Number(get('qty')) || 0,
+      unit: get('unit') || 'Nos',
+    };
+  }).filter((r) => r.component);
+}
+
+function shipEditTotal() {
+  const rows = readShipRows();
+  const pieces = rows.filter((r) => (r.unit || 'Nos') === 'Nos').reduce((n, r) => n + r.qty, 0);
+  return `${rows.length} row${rows.length === 1 ? '' : 's'} · ${pieces} Nos`;
+}
+
+/**
+ * The signature.
+ *
+ * Three fields, because that is what a POD is: a number, a name, a date. The date
+ * defaults to today when a name is given, because the person typing it is holding
+ * the paper and today is nearly always right.
+ */
+function podModal(dispatchId) {
+  const d = (S.d.dispatches || []).find((x) => x.id === dispatchId) || {};
+  const today = (S.d && S.d.today) || '';
+  modal({
+    title: 'Proof of delivery',
+    sub: 'What the customer signed. This is what makes the load delivered rather than in transit.',
+    body: `<div class="pod-form">
+      <label class="field"><span>Signed by</span>
+        <input data-pod="by" value="${esc(d.pod_by || '')}" placeholder="R. Jadhav, site engineer" /></label>
+      <label class="field"><span>On</span>
+        <input data-pod="date" type="date" value="${esc(d.pod_date || today)}" /></label>
+      <label class="field"><span>POD / LR number</span>
+        <input data-pod="no" value="${esc(d.pod_no || '')}" placeholder="Optional" /></label>
+      ${d.pod_date ? `<button type="button" class="btn ghost small" data-act="pod-clear" data-id="${esc(dispatchId)}">Remove the signature</button>` : ''}
+    </div>`,
+    submit: 'Record delivery',
+    submitClass: 'primary',
+    onSubmit: async () => {
+      const get = (k) => document.querySelector(`[data-pod="${k}"]`)?.value || '';
+      await apiWithDelta(`/api/dispatches/${encodeURIComponent(dispatchId)}/pod`, 'POST', {
+        pod_by: get('by').trim(),
+        pod_date: get('date'),
+        pod_no: get('no').trim(),
+      }).then((res) => {
+        toast('Delivery recorded', 'ok', 'Proof of delivery');
+        return res;
+      });
+    },
+  });
 }
 
 function viewCustomers() {
@@ -10986,6 +11331,7 @@ function orderModal(existing) {
     ${field('Structure type', 'structure_type', o.structure_type)}
     ${field('kWp', 'kwp', o.kwp, 'number', 'step="0.01" min="0"')}
     ${field('Quantity (MT) *', 'mt', o.mt, 'number', 'step="0.001" min="0"')}
+    ${field('How many tables', 'tables', o.tables || 1, 'number', 'step="1" min="1" placeholder="1"')}
     ${designReadyField(o.design_ready)}
     ${designersField(o)}
     ${field('Rate ₹ per MT', 'rate', o.rate, 'number', 'step="0.01" min="0" placeholder="ex-works"')}
@@ -18114,6 +18460,105 @@ const ACTIONS = {
       el.disabled = false;
       toast(e.message, 'err');
     }
+  },
+
+  /* ── the bill of material ─────────────────────────────────── */
+  // Choosing a configuration: the sheet is copied onto the order, so what the
+  // order was built from cannot change under it later.
+  'bom-pick': (el) => bomPickModal(el.dataset.id),
+  'bom-paste': (el) => bomPasteModal(el.dataset.id),
+  'bom-apply': (el) => {
+    const { id, cfg } = el.dataset;
+    // The sheet is the shop's own product list, already in the snapshot, so the
+    // rows can go on the order before the Worker has agreed to them.
+    const sheet = ((S.d.bom && S.d.bom.configs) || []).find((c) => String(c.id) === String(cfg));
+    closeModal();
+    return paintThen(
+      () => {
+        if (!sheet) return;
+        S.bom = { orderId: id, lines: (sheet.lines || []).map((l) => ({ ...l })), totals: null, loading: false, error: '' };
+        S.d.bom = S.d.bom || {};
+        S.d.bom.orders = { ...(S.d.bom.orders || {}), [id]: S.bom.lines };
+      },
+      () => apiWithDelta(`/api/orders/${encodeURIComponent(id)}/bom`, 'POST', { config_id: cfg }),
+      () => { loadBom(id, true); toast('Sheet put on the order', 'ok', 'Bill of material'); },
+    );
+  },
+  'bom-clear': (el) => {
+    const id = el.dataset.id;
+    return paintThen(
+      () => {
+        S.bom = { orderId: id, lines: [], totals: null, loading: false, error: '' };
+        if (S.d.bom && S.d.bom.orders) S.d.bom.orders = { ...S.d.bom.orders, [id]: [] };
+      },
+      () => apiWithDelta(`/api/orders/${encodeURIComponent(id)}/bom`, 'DELETE'),
+      () => toast('Sheet cleared - the order still works without one', 'ok', 'Bill of material'),
+    );
+  },
+  /* ── the packing list, and the signature ──────────────────── */
+  'ship-edit': (el) => shipEditModal(el.dataset.id),
+  'pod-open': (el) => podModal(el.dataset.id),
+  'ship-add': () => {
+    shipRows.push({ component: '', section: '', length_m: null, qty: 1, unit: 'Nos' });
+    const host = document.querySelector('[data-ship-edit]');
+    if (host) host.innerHTML = shipEditRowsHtml();
+    const total = document.querySelector('[data-ship-total]');
+    if (total) total.textContent = shipEditTotal();
+  },
+  'ship-del': (el) => {
+    const at = Number(el.dataset.row);
+    shipRows.splice(at, 1);
+    if (!shipRows.length) shipRows.push({ component: '', section: '', length_m: null, qty: 1, unit: 'Nos' });
+    const host = document.querySelector('[data-ship-edit]');
+    if (host) host.innerHTML = shipEditRowsHtml();
+    const total = document.querySelector('[data-ship-total]');
+    if (total) total.textContent = shipEditTotal();
+  },
+  // The order's sheet, minus what has already gone: the packing list for the
+  // next lorry is the balance, and filling it by hand is how a row gets missed.
+  'ship-from-bom': async (el) => {
+    const orderId = (S.d.dispatches || []).find((x) => x.id === el.dataset.id)?.order_id;
+    if (!orderId) return;
+    el.disabled = true;
+    // Working at once: the rows cannot be known before the balance is read, so
+    // the press is answered here - the footer says it is fetching - and the job
+    // then reports how much of the order is still to go.
+    const tell = document.querySelector('[data-ship-total]');
+    if (tell) tell.textContent = 'Reading the balance\u2026';
+    try {
+      const res = await api(`/api/orders/${encodeURIComponent(orderId)}/ship`);
+      const left = (res.balance || []).filter((r) => r.balance > 0);
+      if (!left.length) {
+        if (tell) tell.textContent = shipEditTotal();
+        toast('Nothing is left to send on this order', 'warn');
+        el.disabled = false;
+        return;
+      }
+      shipRows = left.map((r) => ({
+        component: r.component, section: r.section || '', length_m: r.length_m, qty: r.balance, unit: r.unit || 'Nos',
+      }));
+      const host = document.querySelector('[data-ship-edit]');
+      if (host) host.innerHTML = shipEditRowsHtml();
+      const total = document.querySelector('[data-ship-total]');
+      if (total) total.textContent = shipEditTotal();
+      toast(`${left.length} part${left.length === 1 ? '' : 's'} still to go`, 'ok', 'From the balance');
+    } catch (e) {
+      if (tell) tell.textContent = shipEditTotal();
+      toast(e.message, 'err');
+    }
+    el.disabled = false;
+  },
+  'pod-clear': (el) => {
+    const id = el.dataset.id;
+    closeModal();
+    return paintThen(
+      () => {
+        S.d.dispatches = (S.d.dispatches || []).map((d) => (String(d.id) === String(id)
+          ? { ...d, pod_by: '', pod_date: '', pod_no: '' } : d));
+      },
+      () => apiWithDelta(`/api/dispatches/${encodeURIComponent(id)}/pod`, 'POST', { clear: true }),
+      () => toast('Signature removed', 'warn', 'Proof of delivery'),
+    );
   },
   'stage-blocked': (el) => {
     const wait = el.dataset.wait || 'the step above';

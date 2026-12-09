@@ -1529,13 +1529,16 @@ export async function saveOrder(db: D1Database, id: string, body: Record<string,
       return Number.isFinite(n) && n >= 0 && n <= 50 ? Math.round(n * 100) / 100 : null;
     }
     if (k === 'o_des' || k === 'o_pro' || k === 'o_prd') return Number(v) || null;
+    // How many tables of the configuration. One is the default the plan assumes,
+    // and a value below one would make every BOM line weigh nothing.
+    if (k === 'tables') return Math.max(1, Number(v) || 1);
     // Stored dates must be real calendar days. The planner does date maths on
     // every row, so one "31/12/2026" used to throw and blank the whole
     // workspace for everyone; anything unreadable is kept as "no date".
     if (k === 'po_date' || k === 'conf_date' || k === 'due_date') return validDate(String(v));
     return String(v);
   };
-  const cols = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'rate', 'gst', 'po_date', 'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks', 'ref', 'status', 'design_ready'];
+  const cols = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'tables', 'rate', 'gst', 'po_date', 'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks', 'ref', 'status', 'design_ready'];
   if (isNew) {
     const vals = cols.map((c) => (f(c) === undefined ? null : f(c)));
     await db
