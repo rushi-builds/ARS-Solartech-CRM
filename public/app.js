@@ -7826,10 +7826,10 @@ const ASSIGN_STAGE_ROWS = [
   { key: 'des' }, { key: 'mat' }, { key: 'ps' }, { key: 'pf' }, { key: 'dsp' },
 ];
 const ASSIGN_MODES = [
-  { id: 'off', label: 'Off - nobody is put on it' },
-  { id: 'pool', label: 'Pool - whoever accepts' },
-  { id: 'busy', label: 'Least busy on the floor' },
-  { id: 'named', label: 'A named person' },
+  { id: 'off', label: 'Nobody', hint: 'The step waits in the pool like it always has' },
+  { id: 'pool', label: 'Pool', hint: 'Anyone on that floor may accept it' },
+  { id: 'busy', label: 'Least busy', hint: 'The person on that floor with the fewest open steps' },
+  { id: 'named', label: 'Named person', hint: 'One person gets every step of this kind' },
 ];
 
 const ACCESS_PRESET_ROLES = ['owner', 'admin', 'manager', 'editor', 'viewer'];
@@ -9845,47 +9845,42 @@ function viewSettings() {
   <div class="split set-plan">
     <div class="set-col">
       <div class="card set-card">
-        <p class="set-eyebrow">Stage rules</p>
-        <h3 class="set-h">Lead Times &amp; Plant Capacity</h3>
+        <h3 class="set-h">Lead times</h3>
+        <p class="set-line">How many days each step takes. Production days = MT ÷ capacity.</p>
         <div class="set-grid">
           ${unitField('Design &amp; BOM', 'dur_des', s.dur.des, 'days', canEdit)}
           ${unitField('Drawing approval', 'dur_apr', s.dur.apr, 'days', canEdit)}
           ${unitField('Material procurement', 'dur_pro', s.dur.pro, 'days', canEdit)}
           ${unitField('QC inspection', 'dur_qc', s.dur.qc, 'day', canEdit)}
           ${unitField('Packing &amp; dispatch', 'dur_dsp', s.dur.dsp, 'day', canEdit)}
-          ${unitField('Plant capacity (MT / working day)', 'cap', s.cap, 'MT / day', canEdit, 0.1, true)}
-          ${unitField('Tight buffer alert (days)', 'tight', s.tight, 'days', canEdit)}
-          <p class="set-note">Production days are calculated as ROUNDUP(MT ÷ capacity) unless an order overrides them.</p>
+          ${unitField('Plant capacity', 'cap', s.cap, 'MT / day', canEdit, 0.1, true)}
+          ${unitField('Tight buffer', 'tight', s.tight, 'days', canEdit)}
         </div>
       </div>
 
-      <div class="card set-card">
-        <p class="set-eyebrow">Chase</p>
-        <h3 class="set-h">How long a stage may sit</h3>
-        <p class="set-sub">Days past its date before it counts as late, and how often the people on
-          it are mailed while it sits. A drawing and a QC check are not the same wait.</p>
+      <div class="card set-card" data-chase-card>
+        <h3 class="set-h">Late and chasing</h3>
+        <p class="set-line">Grace on the due date, and how often to remind while a step sits.</p>
         <div class="sla-rows">
+          <div class="sla-hrow"><span>Stage</span><span>Late after</span><span>Remind every</span></div>
           ${(S.d.meta.stages || []).map((st) => {
             const row = (s.stageSla || {})[st.key] || { days: 1, mailEvery: 4 };
             return `<div class="sla-row">
               <span class="sla-name">${esc(st.label)}<small>${esc(st.dept)}</small></span>
-              <label class="sla-field"><input type="number" min="0" max="60" step="1"
-                data-sla="${esc(st.key)}:days" value="${esc(row.days)}" ${canEdit ? '' : 'disabled'} /><i>days late</i></label>
-              <label class="sla-field"><input type="number" min="1" max="168" step="1"
-                data-sla="${esc(st.key)}:hours" value="${esc(row.mailEvery)}" ${canEdit ? '' : 'disabled'} /><i>mail every h</i></label>
+              <label class="sla-field" title="Days past its date before the step counts as late"><input type="number" min="0" max="60" step="1"
+                data-sla="${esc(st.key)}:days" value="${esc(row.days)}" ${canEdit ? '' : 'disabled'} /><i>days</i></label>
+              <label class="sla-field" title="Repeat mail while the step is late"><input type="number" min="1" max="168" step="1"
+                data-sla="${esc(st.key)}:hours" value="${esc(row.mailEvery)}" ${canEdit ? '' : 'disabled'} /><i>hours</i></label>
             </div>`;
           }).join('')}
         </div>
       </div>
 
       <div class="card set-card" data-assign-card>
-        <p class="set-eyebrow">Assignment</p>
         <h3 class="set-h">Who gets the work</h3>
-        <p class="set-sub">A step that is nobody's sits until somebody takes it. Say who should get
-          it the moment it becomes live: the least busy person on that floor, one named person, or
-          leave it in the pool for whoever accepts. Approval and QC are always a pool - they are a
-          signature, not a queue of one.</p>
+        <p class="set-line">When a step goes live and nobody holds it. Approval and QC stay a pool.</p>
         <div class="asg-rows">
+          <div class="asg-hrow"><span>Stage</span><span>Rule</span><span>Person</span></div>
           ${ASSIGN_STAGE_ROWS.map((row) => {
             const st = (S.d.meta.stages || []).find((m) => m.key === row.key) || { label: row.key, dept: '' };
             const rule = (s.assign || {})[row.key] || { mode: 'off' };
@@ -9896,7 +9891,7 @@ function viewSettings() {
               <span class="asg-name">${esc(st.label)}<small>${esc(st.dept)}</small></span>
               <label class="asg-field">
                 <select data-assign="${esc(row.key)}" ${canEdit ? '' : 'disabled'}>
-                  ${ASSIGN_MODES.map((m) => `<option value="${m.id}"${m.id === mode ? ' selected' : ''}>${m.label}</option>`).join('')}
+                  ${ASSIGN_MODES.map((m) => `<option value="${m.id}" title="${esc(m.hint)}"${m.id === mode ? ' selected' : ''}>${m.label}</option>`).join('')}
                 </select>
               </label>
               <label class="asg-field asg-who"${mode === 'named' ? '' : ' hidden'}>
@@ -9908,19 +9903,17 @@ function viewSettings() {
             </div>`;
           }).join('')}
         </div>
-        <p class="set-note">A step somebody has already accepted is never reassigned. A named person
-          who is switched off falls back to the least busy on that floor.</p>
+        <p class="set-line set-foot">An accepted step is never reassigned. A named person who is switched off falls back to the least busy.</p>
       </div>
 
       <div class="card set-card">
         <div class="set-card-top">
           <div>
-            <p class="set-eyebrow">Calendar / Working days</p>
-            <h3 class="set-h">Working Days</h3>
+            <h3 class="set-h">Working days</h3>
+            <p class="set-line">Unticked days are a weekly off. Holidays are skipped by every date.</p>
           </div>
           <div class="set-card-tags">
             <span class="set-pill" data-workweek>${DAYS.length - s.off.length} working days / week</span>
-            <span class="set-hint">Unchecked days are treated as weekly off</span>
           </div>
         </div>
         <div class="set-days">
@@ -9928,7 +9921,7 @@ function viewSettings() {
             <input type="checkbox" data-off="${i}" ${s.off.includes(i) ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
             <i aria-hidden="true">&#10003;</i><span>${d}</span></label>`).join('')}
         </div>
-        <p class="set-eyebrow set-eyebrow-gap">Holidays</p>
+        <p class="set-mini">Holidays</p>
         <div class="inline">
           <input type="date" id="holidayDate" ${canEdit ? '' : 'disabled'} />
           <button class="btn small ghost" data-act="add-holiday" ${canEdit ? '' : 'disabled'}>+ Add holiday</button>
@@ -9964,7 +9957,7 @@ function viewSettings() {
           <button class="btn ghost small" data-act="export">Export orders CSV</button>
           <button class="btn ghost small" data-act="import" ${cap('order') ? '' : 'disabled'}>Import orders</button>
         </div>
-        <p class="sub-line" style="margin-top:10px">The backup is every table in the workspace as a zip - the order book, the notes, the invoices and who did what - with an Excel copy of each list. Passwords and photographs stay on the server. Export before a bulk import: imports always create new orders.</p>
+        <p class="sub-line" style="margin-top:10px">Every table as a zip, with a CSV of each list. Passwords and photos stay on the server. Export before an import - imports only create orders.</p>
       </div>` : ''}
       ${myAccessCard()}
   </div>
