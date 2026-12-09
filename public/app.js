@@ -7338,10 +7338,10 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
         <span class="mail-ico">${icon('send')}</span>
         <div>
           <div class="inline" style="gap:8px">
-            <h3 style="margin:0">Email &amp; AI Dispatch</h3>
-            <span class="pill-amber">Admin Only</span>
+            <h3 class="set-h" style="margin:0">Email</h3>
+            <span class="pill-amber">Admin only</span>
           </div>
-          <p class="sub-line" style="margin-top:3px">Automated morning briefings &amp; smart AI delay alerts</p>
+          <p class="set-line">The morning briefing, the alerts, and who gets them.</p>
         </div>
       </div>
       <div class="inline" style="gap:10px">
@@ -8287,7 +8287,8 @@ function accessCardHtml(canEdit, canPower) {
     <div class="card-head">
       <div class="lead">
         <span class="head-ico grey">${icon('gear')}</span>
-        <div><p class="h-eyebrow">By department</p><h3>Access control</h3></div>
+        <div><h3 class="set-h">Access control</h3>
+          <p class="set-line">Who may do what, one department or one person at a time.</p></div>
       </div>
       <div class="inline">
         ${canEdit ? `<button class="btn primary small" data-act="save-access">Save access</button>` : ''}
@@ -8730,9 +8731,10 @@ function myMailRow() {
  * delivery lives in Settings - beside the switches for everyone else.
  */
 function mailPrefCard() {
-  return `<div class="card tight"><div class="card-head">
+  return `<div class="card tight set-card"><div class="card-head">
       <div class="lead"><span class="head-ico grey">${icon('send')}</span>
-        <div><p class="h-eyebrow">Mail</p><h3>Your briefings</h3></div></div>
+        <div><h3 class="set-h">Your mail</h3>
+          <p class="set-line">What lands in your own inbox, and how often.</p></div></div>
     </div>${myMailRow()}</div>`;
 }
 
@@ -8830,7 +8832,8 @@ function twoStepCard() {
     <div class="card-head">
       <div class="lead">
         <span class="head-ico grey">${icon('lock')}</span>
-        <div><p class="h-eyebrow">Security</p><h3>Two-step sign-in</h3></div>
+        <div><h3 class="set-h">Two-step sign-in</h3>
+          <p class="set-line">A second code after the password, from an app on your phone.</p></div>
       </div>
       <span class="badge ${on ? 'green' : 'grey'}">${on ? 'On for this account' : 'Off'}</span>
     </div>
@@ -8855,8 +8858,8 @@ function accountCard() {
         <div class="me-top">
           ${avatarFor(me, 'avatar lg')}
           <div class="me-id">
-            <h3>${esc(me.name || me.email || 'Signed in')}</h3>
-            <p class="sub-line">${esc(me.email || '')}</p>
+            <h3 class="set-h">${esc(me.name || me.email || 'Signed in')}</h3>
+            <p class="set-line">${esc(me.email || '')}</p>
           </div>
           <span class="badge blue role-pill"><i aria-hidden="true"></i>${esc(roleLabel(me.role))}</span>
         </div>
@@ -8916,7 +8919,8 @@ function myAccessCard() {
         <div class="card-head">
           <div class="lead">
             <span class="head-ico grey">${icon('shield')}</span>
-            <div><p class="h-eyebrow">Access</p><h3>What you can do</h3></div>
+            <div><h3 class="set-h">What you can do</h3>
+              <p class="set-line">Your powers, and anything you have asked an admin for.</p></div>
           </div>
           ${pending.length ? `<span class="badge amber">${pending.length} waiting</span>` : ''}
         </div>
@@ -8942,7 +8946,9 @@ function sopCard(draft) {
   };
   return `
     <div class="card">
-      <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('gear')}</span><div><p class="h-eyebrow">Reference</p><h3>The SOP</h3></div></div></div>
+      <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('gear')}</span>
+        <div><h3 class="set-h">The SOP</h3>
+          <p class="set-line">How a date on an order is worked out, in one place.</p></div></div></div>
       <div class="stage-list sop-list">
         <div class="stage-row"><div class="stage-no">1</div><div><div class="stage-name">Design &amp; BOM</div><div class="stage-meta">${s.dur.des} working days after confirmation</div></div></div>
         <div class="stage-row"><div class="stage-no">2</div><div><div class="stage-name">Drawing approval + procurement</div><div class="stage-meta">parallel - approval ${s.dur.apr}d, materials ${s.dur.pro}d</div></div></div>
@@ -9806,7 +9812,8 @@ function viewSettings() {
     <div class="card-head">
       <div class="lead">
         <span class="head-ico grey">${icon('phone')}</span>
-        <div><p class="h-eyebrow">Delivery</p><h3>WhatsApp, webhook &amp; escalation</h3></div>
+        <div><h3 class="set-h">WhatsApp &amp; webhook</h3>
+          <p class="set-line">A second channel beside mail. The bell in the app always works.</p></div>
       </div>
       <span class="badge ${channels.email || channels.whatsapp || channels.webhook ? 'green' : 'grey'}">${channels.email || channels.whatsapp || channels.webhook ? 'Channel ready' : 'In-app only'}</span>
     </div>
@@ -9833,7 +9840,8 @@ function viewSettings() {
     <div class="card-head">
       <div class="lead">
         <span class="head-ico grey">${icon('clock')}</span>
-        <div><p class="h-eyebrow">Logs</p><h3>Recent alert logs</h3></div>
+        <div><h3 class="set-h">Recent alert logs</h3>
+          <p class="set-line">What went out, and what the provider refused.</p></div>
       </div>
       <div class="inline">
         <span class="badge grey">All channels · ${outbox.length} sent</span>
@@ -9875,7 +9883,8 @@ function viewSettings() {
       <div class="card">
         <div class="card-head">
           <div class="lead"><span class="head-ico grey">${icon('send')}</span>
-            <div><p class="h-eyebrow">Mail</p><h3>Mail everyone</h3></div></div>
+            <div><h3 class="set-h">Message everyone</h3>
+              <p class="set-line">One mail, once, to every active account with an address.</p></div></div>
           <span class="badge grey">${(S.d.users || []).filter((u) => u.active && u.email).length} on the list</span>
         </div>
         <label class="field"><span>Subject</span>

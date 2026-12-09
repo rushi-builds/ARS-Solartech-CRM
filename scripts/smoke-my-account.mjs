@@ -125,7 +125,7 @@ console.log('a person with no workspace powers sees their own account');
 
   // The admin half must be absent, not merely disabled.
   ok(!q('[data-set="dur_des"]'), 'no planning inputs');
-  ok(!/Email & AI Dispatch/.test(text), 'no mail server card');
+  ok(!/<h3 class="set-h" style="margin:0">Email<\/h3>/.test(text), 'no mail server card');
   ok(!/Backup & import/.test(text), 'no backup card');
   ok(!/WhatsApp, webhook/.test(text), 'no delivery card');
   ok(!q('[data-act="save-settings"]'), 'no save button for a page they cannot save');
@@ -235,7 +235,7 @@ console.log('\nthe owner keeps the workspace, and gains the account card');
   const text = window.document.querySelector('#view').textContent;
   ok(!!q('.me-card'), 'the account card is on the admin page too');
   ok(!!q('[data-set="dur_des"]'), 'planning is still editable');
-  ok(/Email & AI Dispatch/.test(text), 'the dispatch card is still there');
+  ok(/The morning briefing, the alerts, and who gets them/.test(text), 'the dispatch card is still there');
   ok(/Backup & import/.test(text), 'and the backup card');
   ok(!/Request more access/.test(text), 'an owner is not offered a request for more access');
 }

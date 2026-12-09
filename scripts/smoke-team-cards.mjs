@@ -205,7 +205,7 @@ console.log('Settings: the team is a summary, not a second directory');
     'Mail opens on its own panel', shown().map((x) => x.dataset.setPanel).join(','));
   // An owner sends the team one mail: subject and message. The server, the
   // senders and the outbox are the Admin login's, and are not on this tab.
-  ok(/Mail everyone/.test(shown()[0].textContent) && !!shown()[0].querySelector('[data-bc2-subject]'),
+  ok(/Message everyone/.test(shown()[0].textContent) && !!shown()[0].querySelector('[data-bc2-subject]'),
     'with the one card that mails everybody');
   ok(!/WhatsApp, webhook/.test(shown()[0].textContent), 'and none of the mail server, which is the admin\'s');
   ok(window.eval('S.settingsTab') === 'mail', 'and the tab is remembered for the next repaint');
@@ -252,7 +252,7 @@ console.log('\nAccess control: the Admin login holds it, an owner only by an adm
     const doc = window.document;
     const view = doc.querySelector('#view').textContent;
     ok(!!doc.querySelector('[data-access-card]'), 'the Admin login gets it, whatever their department');
-    ok(/Backup & import/.test(view) && /WhatsApp, webhook/.test(view),
+    ok(/Backup & import/.test(view) && /WhatsApp & webhook/.test(view),
       'with the backup and the mail server, which are that login\'s own tools');
   }
 
