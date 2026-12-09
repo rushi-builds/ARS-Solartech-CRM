@@ -174,12 +174,15 @@ try {
   // tab owns the plan. Each posts only its own keys. A save that posted the
   // whole settings object back was one value written from two places - and the
   // second writer, holding a copy from before the first, put the old number back.
+  // The mail fields used here are the ones that do not decide when this run's
+  // briefing goes out: touching the dispatch time would race the minute the test
+  // is standing in.
   await api('/api/settings', {
     method: 'PUT',
-    body: JSON.stringify({ notify: { ...settings.notify, digestAt: '07:15' }, stageSla: { des: { days: 2, mailEvery: 12 } } }),
+    body: JSON.stringify({ notify: { ...settings.notify, mailLimit: 5 }, stageSla: { des: { days: 2, mailEvery: 12 } } }),
   }, ac);
   const afterMail = (await api('/api/bootstrap', {}, owner)).json.settings;
-  ok(afterMail.notify.digestAt === '07:15', 'a mail save keeps the time it was given', afterMail.notify.digestAt);
+  ok(afterMail.notify.mailLimit === 5, 'a mail save keeps what it was given', String(afterMail.notify.mailLimit));
   ok(afterMail.stageSla.des?.mailEvery === 12, 'and the late numbers', JSON.stringify(afterMail.stageSla.des));
   await api('/api/settings', {
     method: 'PUT',
@@ -187,15 +190,15 @@ try {
   }, ac);
   const afterPlan = (await api('/api/bootstrap', {}, owner)).json.settings;
   ok(afterPlan.dur.des === 9, 'a planning save writes the plan', String(afterPlan.dur.des));
-  ok(afterPlan.notify.digestAt === '07:15', 'and leaves the mail time alone', afterPlan.notify.digestAt);
+  ok(afterPlan.notify.mailLimit === 5, 'and leaves the mail settings alone', String(afterPlan.notify.mailLimit));
+  ok(afterPlan.notify.digestAt === nowHHMM, 'including the dispatch time it never showed', afterPlan.notify.digestAt);
   ok(afterPlan.stageSla.des?.mailEvery === 12, 'and the late numbers alone', String(afterPlan.stageSla.des?.mailEvery));
   ok(afterPlan.notify.routes.briefing.from === 'briefing@arssolartech.co.in',
     'and the sending addresses alone', afterPlan.notify.routes.briefing.from);
-  // Back to today's time: the briefing below is mailed by the sweep, and a
-  // record left at 07:15 would never come due in this run.
+  // Back to the limit the rest of this file was written against.
   await api('/api/settings', {
     method: 'PUT',
-    body: JSON.stringify({ notify: { ...afterPlan.notify, digestAt: nowHHMM } }),
+    body: JSON.stringify({ notify: { ...afterPlan.notify, mailLimit: 3 } }),
   }, ac);
 
   delivered = [];
