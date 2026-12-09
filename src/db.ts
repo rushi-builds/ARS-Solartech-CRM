@@ -1756,6 +1756,12 @@ export async function deleteOrder(db: D1Database, id: string) {
     db.prepare('DELETE FROM order_tags WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM attachments WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM alerts WHERE order_id = ?').bind(id),
+    // Money received against this order. Left behind it would count towards
+    // nothing - an orphan row that a later order with the same id would inherit.
+    db.prepare('DELETE FROM payments WHERE order_id = ?').bind(id),
+    // The sheet and the manifests hang off the order by id for the same reason.
+    db.prepare('DELETE FROM order_bom WHERE order_id = ?').bind(id),
+    db.prepare('DELETE FROM dispatch_lines WHERE dispatch_id IN (SELECT id FROM dispatches WHERE order_id = ?)').bind(id),
     db.prepare('DELETE FROM orders WHERE id = ?').bind(id),
   ]);
 }

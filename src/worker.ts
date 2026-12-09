@@ -1989,6 +1989,13 @@ async function snapshot(c: any) {
   const hasShip = Object.keys(shipLines).length > 0;
   // A payment is four short fields, but there is still no reason for a shop that
   // has never recorded one to parse the key on every poll.
+  // Only payments against an order that is actually here. A row left orphaned by
+  // an earlier delete belongs to no card, and sending it would put a name in the
+  // map that nothing on screen can draw.
+  const liveIds = new Set(orders.map((o: any) => String(o.id)));
+  for (const id of Object.keys(payments)) {
+    if (!liveIds.has(String(id))) delete payments[id];
+  }
   const hasPay = Object.keys(payments).length > 0;
   // A term that was never set is zero on every order, and the card reads zero as
   // "no terms yet" - so it is not sent at all rather than sent three times on
@@ -3357,6 +3364,11 @@ app.post('/api/orders/:id/payments', async (c) => {
   if (!(amount > 0)) {
     return c.json({ error: 'bad_request', message: 'A payment has to be an amount above zero' }, 400);
   }
+  // The order has to exist. Without this an amount against a mistyped id is
+  // accepted, counted in nobody's contract and impossible to find again - money
+  // in the table that belongs to no order is worse than a refused click.
+  const exists = await c.env.DB.prepare('SELECT 1 AS one FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!exists) return c.json({ error: 'not_found', message: 'No such order' }, 404);
   const made = await addPayment(c.env.DB, id, body, me.sub);
   if (!made) return c.json({ error: 'bad_request', message: 'The payment could not be recorded' }, 400);
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'payment',

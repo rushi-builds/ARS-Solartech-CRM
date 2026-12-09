@@ -225,8 +225,32 @@ ok(!/contract\s*=\s*[^;\n]*\/\s*100/.test(worker.split('function paymentView')[1
   'and does no arithmetic of its own past basic value');
 // An amount of zero is refused rather than stored as a payment.
 ok(worker.includes('A payment has to be an amount above zero'), 'a zero-rupee payment is refused');
+// Found live against the running Worker, not in a test: an amount against a
+// mistyped order id was accepted, counted in nobody's contract, and impossible
+// to find again. Money in the table that belongs to no order is worse than a
+// refused click.
+ok(worker.includes('SELECT 1 AS one FROM orders WHERE id = ?'), 'a payment against an order that does not exist is refused');
+const postPay = worker.slice(worker.indexOf("app.post('/api/orders/:id/payments'"),
+  worker.indexOf("app.delete('/api/orders/:id/payments/:payId'"));
+const guardAt = postPay.indexOf("guard(c, 'order')");
+const existsAt = postPay.indexOf('SELECT 1 AS one FROM orders');
+const insertAt = postPay.indexOf('addPayment(');
+ok(guardAt >= 0 && existsAt > guardAt && insertAt > existsAt,
+  'and the order is checked before anything is written', `guard ${guardAt} · exists ${existsAt} · insert ${insertAt}`);
 
-/* ── 8. the styles ───────────────────────────────────────────── */
+/* ── 8. what a deleted order must not leave behind ──────────── */
+const dbSrc = readFileSync('src/db.ts', 'utf8');
+const delOrder = dbSrc.slice(dbSrc.indexOf('export async function deleteOrder'), dbSrc.indexOf('export async function deleteOrder') + 2000);
+ok(delOrder.includes('DELETE FROM payments WHERE order_id'), 'deleting an order deletes the money received against it');
+ok(delOrder.includes('DELETE FROM order_bom WHERE order_id'), 'and the sheet');
+ok(delOrder.includes('DELETE FROM dispatch_lines WHERE dispatch_id IN'), 'and the manifests on its lorries');
+ok(delOrder.indexOf('DELETE FROM payments') < delOrder.indexOf('DELETE FROM orders WHERE id'),
+  'before the order itself, so nothing is left pointing at a row that is gone');
+// The snapshot only speaks for orders that are here.
+ok(worker.includes('for (const id of Object.keys(payments))'), 'the snapshot drops payments for orders that are not in the book');
+ok(worker.includes('if (!liveIds.has(String(id))) delete payments[id]'), 'by checking the order ids it just loaded');
+
+/* ── 9. the styles ───────────────────────────────────────────── */
 for (const cls of ['.pay-chip', '.pay-miles', '.pay-mile', '.pay-chase', '.pay-gate', '.pay-rows', '.terms-sum', '.pct-in']) {
   ok(styles.includes(cls), `${cls} has a rule`);
 }
