@@ -858,6 +858,7 @@ const ICONS = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/>',
   truck: '<rect x="1.5" y="6.5" width="12" height="9" rx="1.5"/><path d="M13.5 10h4l3 3v2.5h-7z"/><circle cx="6" cy="18" r="1.8"/><circle cx="17.5" cy="18" r="1.8"/>',
+  rupee: '<path d="M7 4h9"/><path d="M7 9h9"/><path d="M13.5 4c3 0 4.5 1.9 4.5 4.2 0 3.1-2.4 4.8-6 4.8H7l6.5 7"/>',
   chart: '<path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/>',
   users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M17 5.2a3.2 3.2 0 0 1 0 6.1"/><path d="M18 14.6c2 .7 3 2.4 3 4.4"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
@@ -5003,6 +5004,15 @@ function openDrawer(id, silent) {
 
     <div class="card tight" style="margin-bottom:14px">
       <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('rupee')}</span>
+          <div><p class="h-eyebrow">Money</p><h3>Payment</h3></div></div>
+        <div class="inline">${payTermsButton(o)}</div>
+      </div>
+      <div data-pay-body="${esc(o.id)}">${payHtml(o.id)}</div>
+    </div>
+
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('truck')}</span>
           <div><p class="h-eyebrow">Logistics</p><h3>Dispatches</h3></div></div>
         <div class="inline">
@@ -7524,6 +7534,321 @@ function podModal(dispatchId) {
         pod_no: get('no').trim(),
       }).then((res) => {
         toast('Delivery recorded', 'ok', 'Proof of delivery');
+        return res;
+      });
+    },
+  });
+}
+
+/* ── when the money comes in ──────────────────────────────────
+ *
+ * The order has carried a value since it was priced. This is when that value is
+ * payable, and what has actually arrived against it.
+ *
+ * The arithmetic below is the same arithmetic as src/pay.ts, mirrored for the
+ * same reason orderValue() is mirrored from money.ts: the card must move on the
+ * press, and a round trip to divide a number by a hundred is not a feature. The
+ * Worker's copy is the one that decides an invoice; this one decides a colour.
+ */
+const PAY_META = [
+  { kind: 'advance', label: 'Advance with the order', short: 'Advance', when: 'buys the steel' },
+  { kind: 'before_dispatch', label: 'Before dispatch', short: 'Before dispatch', when: 'lets the lorry out' },
+  { kind: 'after_delivery', label: 'After delivery', short: 'After delivery', when: 'follows the signature' },
+];
+
+/** The terms on this order, read the way the Worker reads them. */
+function payTerms(o) {
+  const one = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? Math.min(100, Math.round(n * 100) / 100) : 0;
+  };
+  return {
+    advance: one(o && o.pay_advance),
+    before_dispatch: one(o && o.pay_before_dispatch),
+    after_delivery: one(o && o.pay_after_delivery),
+  };
+}
+
+/** Every payment recorded against this order, from the snapshot. */
+function payRowsOf(orderId) {
+  return ((S.d.payments && S.d.payments[orderId]) || []);
+}
+
+/**
+ * The whole picture: agreed, worth, received.
+ *
+ * Mirrors `payPlan` in src/pay.ts. Amounts are rounded to the paisa, and a
+ * milestone agreed at zero keeps a null amount only when the order is unpriced -
+ * a zero-per-cent tranche on a priced order is worth nothing, which is a fact.
+ */
+function payState(o) {
+  const terms = payTerms(o);
+  const pct = Math.round((terms.advance + terms.before_dispatch + terms.after_delivery) * 100) / 100;
+  const v = orderValue(o);
+  const basic = v.rate === null ? null : v.basic;
+  const gst = v.gst;
+  const contract = basic === null ? null
+    : Math.round((basic + (gst === null ? 0 : (basic * gst) / 100)) * 100) / 100;
+  const rows = payRowsOf(o.id);
+  const received = Math.round(rows.reduce((n, r) => n + (Number(r.amount) || 0), 0) * 100) / 100;
+  const milestones = PAY_META.map((m) => {
+    const share = terms[m.kind] || 0;
+    const amount = contract === null ? null : Math.round(((contract * share) / 100) * 100) / 100;
+    const got = Math.round(rows.filter((r) => String(r.kind) === m.kind)
+      .reduce((n, r) => n + (Number(r.amount) || 0), 0) * 100) / 100;
+    let state = 'open';
+    if (amount === null) state = 'unknown';
+    else if (amount <= 0) state = 'open';
+    else if (got >= amount - 0.005) state = 'paid';
+    else if (got > 0) state = 'part';
+    return { ...m, pct: share, amount, received: got, remaining: amount === null ? null : Math.round((amount - got) * 100) / 100, state };
+  });
+  const remaining = contract === null ? null : Math.round((contract - received) * 100) / 100;
+  let state;
+  if (contract === null) state = 'unpriced';
+  else if (pct <= 0) state = 'unset';
+  else if (Math.abs(pct - 100) >= 0.005) state = 'short';
+  else if (received >= contract - 0.005) state = 'paid';
+  else if (received > 0) state = 'part';
+  else state = 'due';
+  return { terms, pct, whole: Math.abs(pct - 100) < 0.005, basic, gst, contract, milestones, received, remaining, state };
+}
+
+/** A share as a person writes it: 10, 12.5, never 10.00. */
+function pctLabel(n) {
+  const v = Number(n) || 0;
+  return Number.isInteger(v) ? String(v) : String(v);
+}
+
+/**
+ * The next thing to ask for, in one sentence.
+ *
+ * Three milestones in a table are decoration. The reason to put terms on the
+ * order at all is that somebody can look at it and know what to chase - and a
+ * milestone the order has not physically reached is not chased yet.
+ */
+function payChaseOf(o, p) {
+  if (!p || p.state === 'unpriced' || p.state === 'unset' || p.state === 'paid') return null;
+  const open = p.milestones.filter((m) => (m.state === 'part' || m.state === 'open')
+    && m.remaining !== null && m.remaining > 0);
+  if (!open.length) return null;
+  const dispatched = (o.live && Number(o.live.dispatchedMt) > 0)
+    || (S.d.dispatches || []).some((d) => d.order_id === o.id && d.adate);
+  const delivered = (S.d.dispatches || []).some((d) => d.order_id === o.id && d.pod_date);
+  const pick = open.find((m) => m.state === 'part')
+    || open.find((m) => m.kind === 'advance')
+    || (dispatched ? open.find((m) => m.kind === 'before_dispatch') : null)
+    || (delivered ? open.find((m) => m.kind === 'after_delivery') : null);
+  return pick || null;
+}
+
+/**
+ * Whether the lorry may leave.
+ *
+ * The advance counts towards the same gate, so a customer who paid 60% up front
+ * has nothing left to pay before dispatch. Read as a fact, not a rule: the shop
+ * can always send a lorry when a director says so on the phone, so this draws a
+ * warning and never a disabled button.
+ */
+function payGateCleared(p) {
+  if (!p || p.state === 'unpriced' || p.state === 'unset') return true;
+  const gate = p.milestones.find((m) => m.kind === 'before_dispatch');
+  if (!gate || !gate.amount || gate.amount <= 0) return true;
+  const advance = p.milestones.find((m) => m.kind === 'advance');
+  return (advance?.received || 0) + (gate.received || 0) >= (advance?.amount || 0) + gate.amount - 0.005;
+}
+
+/** The chip that says where the money stands, in one word. */
+function payChip(p) {
+  if (p.state === 'unpriced') return `<span class="pay-chip plain">${icon('rupee')}Not priced</span>`;
+  if (p.state === 'unset') return `<span class="pay-chip plain">${icon('rupee')}No terms yet</span>`;
+  if (p.state === 'short') return `<span class="pay-chip warn">${icon('warn')}Adds to ${pctLabel(p.pct)}%</span>`;
+  if (p.state === 'paid') return `<span class="pay-chip done">${icon('check')}Paid in full</span>`;
+  if (p.state === 'part') return `<span class="pay-chip part">${icon('clock')}${inr(p.received)} of ${inr(p.contract)}</span>`;
+  return `<span class="pay-chip due">${icon('clock')}${inr(p.contract)} due</span>`;
+}
+
+function payTermsButton(o) {
+  const p = payState(o);
+  if (!cap('order')) return payChip(p);
+  const labels = p.pct > 0
+    ? `${pctLabel(p.terms.advance)}/${pctLabel(p.terms.before_dispatch)}/${pctLabel(p.terms.after_delivery)}`
+    : 'Set terms';
+  return `<div class="inline">${payChip(p)}<button class="btn ghost small" data-act="pay-terms" data-id="${esc(o.id)}"
+    title="How this customer pays - a share of the contract at each milestone">${icon('pencil')}<span>${esc(labels)}</span></button></div>`;
+}
+
+/**
+ * The card.
+ *
+ * One chip, one sentence saying what is next, and then the three tranches. The
+ * sentence is the point: a shop reads it and rings somebody. The table is what
+ * they check it against.
+ */
+function payHtml(orderId) {
+  const o = (S.d.orders || []).find((x) => x.id === orderId) || {};
+  const p = payState(o);
+  const can = cap('order');
+
+  if (p.state === 'unpriced') {
+    return `<div class="pay-empty">
+      <span>This order has no rate yet, so there is nothing to invoice against it.</span>
+      ${can ? `<button class="btn small ghost" data-act="edit-order" data-id="${esc(orderId)}" style="margin-top:10px">${icon('pencil')} Price the order</button>` : ''}
+    </div>`;
+  }
+
+  const chase = payChaseOf(o, p);
+  const gate = payGateCleared(p);
+  const rows = payRowsOf(orderId);
+  const bar = p.contract && p.contract > 0
+    ? Math.min(100, Math.round((p.received / p.contract) * 100))
+    : 0;
+
+  return `
+  <div class="pay-top">
+    <div class="pay-figs">
+      <div><span>Contract</span><b>${inr(p.contract)}</b><small>${inr(p.basic)} + ${p.gst === null ? 'no GST' : pctLabel(p.gst) + '% GST'}</small></div>
+      <div><span>Received</span><b>${inr(p.received)}</b><small>${rows.length} payment${rows.length === 1 ? '' : 's'} recorded</small></div>
+      <div><span>${p.remaining < 0 ? 'Overpaid by' : 'Outstanding'}</span>
+        <b class="${p.remaining < 0 ? 'good' : p.remaining > 0 ? 'owed' : ''}">${inr(Math.abs(p.remaining))}</b>
+        <small>${p.remaining < 0 ? 'check the payments below' : 'still to come'}</small></div>
+    </div>
+    <div class="pay-bar" title="${esc(inr(p.received))} of ${esc(inr(p.contract))}">
+      <i style="width:${bar}%"></i>
+    </div>
+  </div>
+
+  ${chase ? `<div class="pay-chase">
+      <span class="pay-chase-ico">${icon('clock')}</span>
+      <span><b>${esc(chase.short)}</b> - ${inr(chase.remaining)} ${chase.state === 'part' ? 'still outstanding' : 'due'}${chase.kind === 'before_dispatch' ? ', and it is what holds the lorry' : chase.kind === 'after_delivery' ? ', against the signed POD' : ', before steel is bought'}.</span>
+    </div>`
+    : p.state === 'paid' ? `<div class="pay-chase done"><span class="pay-chase-ico">${icon('check')}</span><span>Paid in full - nothing left to ask for.</span></div>`
+    : ''}
+
+  ${!gate ? `<div class="pay-gate">${icon('warn')}<span>Before-dispatch money is not in yet. The lorry can still go - that is the shop's call - but the card will say so until it lands.</span></div>` : ''}
+
+  <div class="pay-miles">
+    ${p.milestones.map((m) => {
+      const share = m.amount === null ? '-' : inr(m.amount);
+      const canAdd = can && m.amount !== null && m.remaining !== null && m.remaining > 0;
+      return `<div class="pay-mile ${m.state}">
+        <div class="pm-head"><b>${esc(m.short)}</b><span class="pm-pct">${pctLabel(m.pct)}%</span></div>
+        <div class="pm-bar"><i style="width:${m.amount && m.amount > 0 ? Math.min(100, Math.round((m.received / m.amount) * 100)) : 0}%"></i></div>
+        <div class="pm-foot">
+          <span>${m.received > 0 ? inr(m.received) : 'nothing'} of ${share}</span>
+          ${m.state === 'paid' ? `<span class="pm-state done">${icon('check')}paid</span>`
+            : m.remaining !== null && m.remaining > 0 ? `<span class="pm-state">${inr(m.remaining)} left</span>` : ''}
+        </div>
+        ${canAdd ? `<button class="btn ghost small pm-add" data-act="pay-add" data-id="${esc(orderId)}" data-kind="${esc(m.kind)}"
+          title="Record money received against this tranche">+ Record</button>` : ''}
+      </div>`;
+    }).join('')}
+  </div>
+
+  ${rows.length ? `<div class="pay-rows">
+    <div class="pr-head"><span>Received</span><span>Tranche</span><span>Reference</span><span class="num">Amount</span><span></span></div>
+    ${rows.map((r) => `<div class="pr-row">
+      <span>${r.paid_on ? fmt(r.paid_on) : '-'}</span>
+      <span class="dim">${esc((PAY_META.find((m) => m.kind === r.kind) || {}).short || r.kind)}</span>
+      <span class="dim">${esc(r.ref || '-')}</span>
+      <span class="num">${inr(r.amount)}</span>
+      ${cap('order') ? `<button class="icon-btn" data-act="pay-del" data-id="${esc(orderId)}" data-pay="${esc(r.id)}" title="Remove this payment">×</button>` : '<span></span>'}
+    </div>`).join('')}
+  </div>` : ''}`;
+}
+
+/** The three shares, as three numbers. */
+function payTermsModal(orderId) {
+  const o = (S.d.orders || []).find((x) => x.id === orderId) || {};
+  const t = payTerms(o);
+  const any = t.advance + t.before_dispatch + t.after_delivery > 0;
+  const start = any ? t : { advance: 10, before_dispatch: 50, after_delivery: 40 };
+  const field = (k, label, hint, val) => `<label class="field">
+    <span>${label}</span>
+    <div class="pct-in"><input data-terms="${k}" type="number" min="0" max="100" step="0.5" value="${val}" /> <i>%</i></div>
+    <small class="hint">${hint}</small></label>`;
+  modal({
+    title: 'How does this customer pay?',
+    sub: 'A share of the contract at each milestone. The three have to add up to a hundred - anything else is a term that cannot be invoiced against.',
+    body: `<div class="terms-form">
+      ${field('advance', 'Advance with the order', 'Buys the steel.', start.advance)}
+      ${field('before_dispatch', 'Before dispatch', 'What lets the lorry out of the yard.', start.before_dispatch)}
+      ${field('after_delivery', 'After delivery', 'Against the signed POD.', start.after_delivery)}
+      <div class="terms-sum" data-terms-sum></div>
+      <div class="inline" style="margin-top:2px">
+        <button type="button" class="btn ghost small" data-act="pay-preset" data-v="10,50,40">10 / 50 / 40</button>
+        <button type="button" class="btn ghost small" data-act="pay-preset" data-v="30,60,10">30 / 60 / 10</button>
+        <button type="button" class="btn ghost small" data-act="pay-preset" data-v="50,50,0">50 / 50 / 0</button>
+        <button type="button" class="btn ghost small" data-act="pay-preset" data-v="0,0,100">On delivery</button>
+      </div>
+    </div>`,
+    submit: 'Save terms',
+    submitClass: 'primary',
+    onSubmit: async (body) => {
+      const get = (k) => Number(body.querySelector(`[data-terms="${k}"]`)?.value) || 0;
+      const terms = { advance: get('advance'), before_dispatch: get('before_dispatch'), after_delivery: get('after_delivery') };
+      // A term that does not add up is saved anyway - it is the shop's commercial
+      // record, and the card reports it as short rather than refusing the write.
+      await apiWithDelta(`/api/orders/${encodeURIComponent(orderId)}/pay/terms`, 'PUT', { terms })
+        .then((res) => {
+          previewPatch(o, { pay_advance: terms.advance, pay_before_dispatch: terms.before_dispatch, pay_after_delivery: terms.after_delivery });
+          toast('Terms saved', 'ok', 'Payment');
+          return res;
+        });
+    },
+  });
+  // The sum follows the typing, so a term that does not add up is seen before it
+  // is saved rather than after.
+  const paintSum = () => {
+    const host = document.querySelector('[data-terms-sum]');
+    if (!host) return;
+    const get = (k) => Number(document.querySelector(`[data-terms="${k}"]`)?.value) || 0;
+    const total = Math.round((get('advance') + get('before_dispatch') + get('after_delivery')) * 100) / 100;
+    const whole = Math.abs(total - 100) < 0.005;
+    host.className = 'terms-sum' + (whole ? ' ok' : ' off');
+    host.innerHTML = whole
+      ? `${icon('check')} Adds to <b>100%</b> - a whole contract.`
+      : `${icon('warn')} Adds to <b>${pctLabel(total)}%</b>${total > 100 ? ' - more than the contract' : ` - ${pctLabel(100 - total)}% short of it`}.`;
+  };
+  requestAnimationFrame(paintSum);
+  document.addEventListener('input', (e) => {
+    if (e.target && e.target.closest && e.target.closest('.terms-form')) paintSum();
+  }, { once: true });
+}
+
+/** Record one transfer. */
+function payAddModal(orderId, kind) {
+  const o = (S.d.orders || []).find((x) => x.id === orderId) || {};
+  const p = payState(o);
+  const m = p.milestones.find((x) => x.kind === kind) || p.milestones[0];
+  const today = (S.d && S.d.today) || '';
+  modal({
+    title: `Money received - ${m.short}`,
+    sub: m.remaining !== null && m.remaining > 0
+      ? `${inr(m.remaining)} is still outstanding on this tranche.`
+      : 'This tranche is settled; anything recorded here is extra.',
+    body: `<div class="pod-form">
+      <label class="field"><span>Amount received</span>
+        <input data-pay-field="amount" type="number" min="0" step="0.01"
+          value="${m.remaining !== null && m.remaining > 0 ? m.remaining : ''}" placeholder="0.00" /></label>
+      <label class="field"><span>Tranche</span>
+        <select data-pay-field="kind">${PAY_META.map((x) =>
+          `<option value="${x.kind}"${x.kind === kind ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
+      <label class="field"><span>On</span>
+        <input data-pay-field="paid_on" type="date" value="${esc(today)}" /></label>
+      <label class="field"><span>Reference</span>
+        <input data-pay-field="ref" placeholder="NEFT / UTR / cheque number" /></label>
+    </div>`,
+    submit: 'Record the payment',
+    submitClass: 'primary',
+    onSubmit: async () => {
+      const get = (k) => document.querySelector(`[data-pay-field="${k}"]`)?.value || '';
+      const amount = Number(get('amount')) || 0;
+      if (!(amount > 0)) { toast('An amount above zero, please', 'err', 'Payment'); return; }
+      await apiWithDelta(`/api/orders/${encodeURIComponent(orderId)}/payments`, 'POST', {
+        kind: get('kind'), amount, paid_on: get('paid_on'), ref: get('ref').trim(),
+      }).then((res) => {
+        toast(`${inr(amount)} recorded`, 'ok', 'Payment');
         return res;
       });
     },
@@ -18496,6 +18821,40 @@ const ACTIONS = {
     );
   },
   /* ── the packing list, and the signature ──────────────────── */
+  /* ── when the money comes in ──────────────────────────────── */
+  'pay-terms': (el) => payTermsModal(el.dataset.id),
+  'pay-preset': (el) => {
+    const [a, b, c] = String(el.dataset.v || '').split(',').map((n) => Number(n) || 0);
+    const set = (k, v) => {
+      const box = document.querySelector(`[data-terms="${k}"]`);
+      if (box) box.value = v;
+    };
+    set('advance', a); set('before_dispatch', b); set('after_delivery', c);
+    // The sum sits below the three boxes and has to follow a preset like it
+    // follows typing.
+    const host = document.querySelector('[data-terms-sum]');
+    if (host) {
+      const total = Math.round((a + b + c) * 100) / 100;
+      const whole = Math.abs(total - 100) < 0.005;
+      host.className = 'terms-sum' + (whole ? ' ok' : ' off');
+      host.innerHTML = whole
+        ? `${icon('check')} Adds to <b>100%</b> - a whole contract.`
+        : `${icon('warn')} Adds to <b>${pctLabel(total)}%</b>${total > 100 ? ' - more than the contract' : ` - ${pctLabel(100 - total)}% short of it`}.`;
+    }
+  },
+  'pay-add': (el) => payAddModal(el.dataset.id, el.dataset.kind),
+  'pay-del': (el) => {
+    const { id, pay } = el.dataset;
+    return paintThen(
+      () => {
+        const map = { ...(S.d.payments || {}) };
+        map[id] = (map[id] || []).filter((r) => String(r.id) !== String(pay));
+        S.d.payments = map;
+      },
+      () => apiWithDelta(`/api/orders/${encodeURIComponent(id)}/payments/${encodeURIComponent(pay)}`, 'DELETE'),
+      () => toast('Payment removed', 'warn', 'Money'),
+    );
+  },
   'ship-edit': (el) => shipEditModal(el.dataset.id),
   'pod-open': (el) => podModal(el.dataset.id),
   'ship-add': () => {

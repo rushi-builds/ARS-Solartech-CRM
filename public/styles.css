@@ -6404,3 +6404,117 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .se-head, .se-row { grid-template-columns: 1fr 1fr 60px; }
   .se-row select, .se-head span:nth-child(5) { display: none; }
 }
+
+/* ── when the money comes in ──────────────────────────────────
+ * A card that answers two questions and no more: how much of it has arrived,
+ * and what to ask for next. The three tranches are bars, not a table of
+ * percentages, because a bar says "half of this is in" without being read.
+ */
+.pay-empty { padding: 16px 10px; color: var(--dim); font-size: 12.5px; }
+.pay-top { margin-bottom: 12px; }
+.pay-figs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.pay-figs > div {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 9px 11px; border-radius: 9px;
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.pay-figs span {
+  font-size: 9.5px; text-transform: uppercase; letter-spacing: .8px;
+  color: var(--dim); font-weight: 700;
+}
+.pay-figs b { font-size: 15px; color: var(--text); font-variant-numeric: tabular-nums; font-weight: 700; }
+.pay-figs b.good { color: var(--ok-ink); }
+.pay-figs b.owed { color: var(--warn-ink); }
+.pay-figs small { font-size: 10px; color: var(--dim); }
+
+.pay-bar { height: 5px; margin-top: 9px; border-radius: 3px; overflow: hidden; background: var(--surface-3); }
+.pay-bar i { display: block; height: 100%; border-radius: 3px; background: var(--ok); transition: width .35s ease; }
+
+.pay-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 9px; border-radius: 6px;
+  font-size: 10.5px; font-weight: 700; letter-spacing: .2px;
+  background: var(--surface-2); color: var(--dim); border: 1px solid var(--line);
+}
+.pay-chip.done { color: var(--ok-ink); background: var(--ok-soft); border-color: var(--ok-line); }
+.pay-chip.due { color: var(--warn-ink); background: var(--warn-soft); border-color: var(--warn-line); }
+.pay-chip.part { color: var(--accent-text); background: var(--accent-soft); border-color: var(--accent-line); }
+.pay-chip.warn { color: var(--bad); background: var(--bad-soft); border-color: var(--bad-line); }
+
+.pay-chase {
+  display: flex; gap: 9px; align-items: flex-start;
+  margin: 0 0 11px; padding: 10px 12px; border-radius: 9px;
+  font-size: 12px; line-height: 1.5;
+  background: var(--warn-soft); border: 1px solid var(--warn-line); color: var(--warn-ink);
+}
+.pay-chase.done { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok-ink); }
+.pay-chase b { color: inherit; }
+.pay-chase-ico { flex: 0 0 auto; display: flex; margin-top: 1px; }
+.pay-gate {
+  display: flex; gap: 8px; align-items: flex-start;
+  margin-bottom: 11px; padding: 9px 12px; border-radius: 9px;
+  font-size: 11.5px; line-height: 1.5;
+  background: var(--bad-soft); border: 1px solid var(--bad-line); color: var(--bad);
+}
+
+.pay-miles { display: flex; flex-direction: column; gap: 8px; }
+.pay-mile {
+  padding: 9px 11px; border-radius: 9px;
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.pay-mile.paid { border-color: var(--ok-line); }
+.pay-mile.part { border-color: var(--accent-line); }
+.pm-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.pm-head b { font-size: 12px; color: var(--text); font-weight: 600; }
+.pm-pct { font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.pm-bar { height: 3px; margin: 6px 0 5px; border-radius: 2px; overflow: hidden; background: var(--surface-3); }
+.pm-bar i { display: block; height: 100%; background: var(--accent); transition: width .35s ease; }
+.pay-mile.paid .pm-bar i { background: var(--ok); }
+.pm-foot {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  font-size: 10.5px; color: var(--dim); font-variant-numeric: tabular-nums;
+}
+.pm-state { display: inline-flex; align-items: center; gap: 4px; }
+.pm-state.done { color: var(--ok-ink); }
+.pm-add { margin-top: 7px; }
+
+.pay-rows { margin-top: 11px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.pr-head, .pr-row {
+  display: grid; grid-template-columns: 62px 1fr 1fr 92px 26px;
+  gap: 8px; align-items: center; padding: 6px 9px;
+}
+.pr-head {
+  font-size: 9px; text-transform: uppercase; letter-spacing: .9px;
+  color: var(--dim); font-weight: 700; background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+.pr-head .num, .pr-row .num { text-align: right; font-variant-numeric: tabular-nums; }
+.pr-row { font-size: 11.5px; border-bottom: 1px solid var(--line); }
+.pr-row:last-child { border-bottom: 0; }
+.pr-row > span:first-child { color: var(--dim); }
+
+.terms-form { display: flex; flex-direction: column; gap: 13px; }
+.terms-form .field { display: flex; flex-direction: column; gap: 5px; }
+.terms-form .field > span { font-size: 11px; color: var(--dim); font-weight: 600; }
+.terms-form .field small { font-size: 10.5px; color: var(--dim); }
+.pct-in { display: flex; align-items: center; gap: 7px; }
+.pct-in input {
+  width: 92px; padding: 8px 11px; border-radius: 8px; font-size: 13px;
+  text-align: right; font-variant-numeric: tabular-nums;
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--text);
+}
+.pct-in i { font-style: normal; font-size: 12px; color: var(--dim); }
+.terms-sum {
+  display: flex; align-items: center; gap: 7px;
+  padding: 9px 12px; border-radius: 9px; font-size: 12px;
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--dim);
+}
+.terms-sum.ok { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok-ink); }
+.terms-sum.off { background: var(--warn-soft); border-color: var(--warn-line); color: var(--warn-ink); }
+.terms-sum b { color: inherit; }
+
+@media (max-width: 640px) {
+  .pay-figs { grid-template-columns: 1fr 1fr; }
+  .pr-head, .pr-row { grid-template-columns: 56px 1fr 84px 24px; }
+  .pr-row > span:nth-child(3), .pr-head span:nth-child(3) { display: none; }
+}

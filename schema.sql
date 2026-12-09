@@ -391,3 +391,37 @@ CREATE TABLE IF NOT EXISTS dispatch_lines (
 );
 
 CREATE INDEX IF NOT EXISTS idx_dispatch_lines_disp ON dispatch_lines(dispatch_id, line_no);
+
+-- ---------------------------------------------------------------- when the money comes in
+--
+-- An order has carried a rate and a tonnage since it was priced, so its value
+-- was never in question. When that value is payable was, and the shop runs on
+-- the answer: the advance buys the steel, the second tranche lets the lorry
+-- leave, the balance follows the signature.
+--
+-- Three shares on the order rather than three enum values, because a customer
+-- who pays on delivery and one who pays a third up front are doing the same
+-- thing in different proportions. src/pay.ts is the only place that divides a
+-- contract by them.
+ALTER TABLE orders ADD COLUMN pay_advance REAL;
+ALTER TABLE orders ADD COLUMN pay_before_dispatch REAL;
+ALTER TABLE orders ADD COLUMN pay_after_delivery REAL;
+
+-- Money that arrived. One row per transfer, because a customer who pays the
+-- advance in two NEFTs has paid the advance and the screen should say so; and
+-- because a payment filed against the wrong milestone has to be movable without
+-- rewriting the order.
+CREATE TABLE IF NOT EXISTS payments (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  amount REAL NOT NULL,
+  paid_on TEXT,
+  ref TEXT,
+  note TEXT,
+  created_at TEXT NOT NULL,
+  created_by TEXT,
+  updated_at TEXT,
+  updated_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_payments_order ON payments(order_id, paid_on);

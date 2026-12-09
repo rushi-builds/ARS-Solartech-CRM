@@ -178,6 +178,10 @@ import {
   applyBomConfig,
   clearOrderBom,
   listDispatchLines,
+  listPayments,
+  paymentsOf,
+  addPayment,
+  deletePayment,
   saveDispatchLines,
   dispatchLinesOf,
   setPod,
@@ -263,6 +267,8 @@ import {
 } from './docs';
 import { base64Of, bytesOf, driveConfigured, driveRead, driveUpload } from './gdrive';
 import { forceHttpsUrl, httpsTarget, isHttpsRequest } from './https';
+import { inr } from './money';
+import { payPlan, payTerm, payWhole, payPctLabel } from './pay';
 
 export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -1972,8 +1978,8 @@ async function snapshot(c: any) {
   // The configurations and the sheets already sold. Two queries for the whole
   // workspace, not one per configuration: a desk that lists twenty sheets must
   // not cost twenty reads, and the sheet itself is small next to the order book.
-  const [bomConfigs, bomLines, bomOrders, shipLines] = await Promise.all([
-    listBomConfigs(db), listBomLines(db), listOrderBom(db), listDispatchLines(db),
+  const [bomConfigs, bomLines, bomOrders, shipLines, payments] = await Promise.all([
+    listBomConfigs(db), listBomLines(db), listOrderBom(db), listDispatchLines(db), listPayments(db),
   ]);
   // Said out loud rather than left to chance: the BOM and the manifests are two
   // dead weights on every poll when the shop has not started using them, and a
@@ -1981,6 +1987,22 @@ async function snapshot(c: any) {
   // and an empty map when there is nothing to say.
   const hasBom = Object.keys(bomOrders).length > 0;
   const hasShip = Object.keys(shipLines).length > 0;
+  // A payment is four short fields, but there is still no reason for a shop that
+  // has never recorded one to parse the key on every poll.
+  const hasPay = Object.keys(payments).length > 0;
+  // A term that was never set is zero on every order, and the card reads zero as
+  // "no terms yet" - so it is not sent at all rather than sent three times on
+  // every row of the order book.
+  const withTerms = (o: any) => {
+    const a = Number(o.pay_advance) || 0;
+    const b = Number(o.pay_before_dispatch) || 0;
+    const c = Number(o.pay_after_delivery) || 0;
+    if (!a && !b && !c) {
+      const { pay_advance, pay_before_dispatch, pay_after_delivery, ...rest } = o;
+      return rest;
+    }
+    return o;
+  };
   const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, heads, today);
   const dash = dashboard(enriched, 16, settings);
@@ -2027,7 +2049,7 @@ async function snapshot(c: any) {
     settings,
     // `files` is the count of what is attached to the order - the desk shows it
     // so the TL knows there is a drawing to open before he approves one.
-    orders: enriched.map((o) => ({
+    orders: enriched.map((o) => withTerms({
       ...forClient(o), tags: tags[o.id] || [], qc: qc[o.id] || null, files: fileCounts[o.id] || 0,
     })),
     tags: await listAllTags(db),
@@ -2064,6 +2086,15 @@ async function snapshot(c: any) {
         ? Object.fromEntries(Object.entries(shipLines).map(([id, rows]) => [id, rows.map(shipLineOut)]))
         : {},
     },
+    // Money received, keyed by order, and only the four fields the card needs:
+    // the id to delete it by, the tranche it settles, the amount, and the date it
+    // landed. The reference and the note belong to the row on screen, and are
+    // read with the order when the drawer opens.
+    payments: hasPay
+      ? Object.fromEntries(Object.entries(payments).map(([id, rows]) => [id, rows.map((r) => ({
+        id: r.id, kind: r.kind, amount: r.amount, paid_on: r.paid_on,
+      }))]))
+      : {},
     // A delivery signature is three small fields, and a workspace that has never
     // recorded one should not pay for the keys on every lorry on every poll. The
     // columns only appear on a dispatch that actually has a signature; the
@@ -3236,6 +3267,113 @@ app.delete('/api/orders/:id/bom', async (c) => {
   const me: User = c.get('user');
   await clearOrderBom(c.env.DB, id);
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'bom', `BOM cleared from ${id}`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+// ---------------------------------------------------------------- when the money comes in
+
+/**
+ * An order's payment picture, computed the one way.
+ *
+ * The order's basic value is tonnage × rate and its contract is that plus GST -
+ * the same two numbers the invoice prints, so the card and the paper cannot
+ * disagree. `pay.ts` then divides the contract by the agreed shares; nothing
+ * here does arithmetic of its own.
+ */
+function paymentView(row: any, payments: any[]) {
+  const mt = Number(row && row.mt) || 0;
+  const rate = row && row.rate !== null && row.rate !== undefined ? Number(row.rate) : null;
+  const gst = row && row.gst !== null && row.gst !== undefined ? Number(row.gst) : null;
+  const basic = rate === null || !Number.isFinite(rate) ? null : Math.round(mt * rate * 100) / 100;
+  const plan = payPlan(
+    { advance: row.pay_advance, before_dispatch: row.pay_before_dispatch, after_delivery: row.pay_after_delivery },
+    basic, gst, payments,
+  );
+  return {
+    order_id: row.id,
+    terms: plan.terms,
+    pct: plan.pct,
+    whole: plan.whole,
+    basic: plan.basic,
+    gst: plan.gst,
+    contract: plan.contract,
+    milestones: plan.milestones,
+    received: plan.received,
+    remaining: plan.remaining,
+    state: plan.state,
+  };
+}
+
+/**
+ * The terms on this order, and every rupee against them.
+ *
+ * The arithmetic is `src/pay.ts`, not a second copy on the screen: the drawer,
+ * an invoice and this route all have to divide the same contract the same way,
+ * and the one place that does it is the one place it can be wrong.
+ */
+app.get('/api/orders/:id/pay', async (c) => {
+  const id = c.req.param('id');
+  const rows = await listOrderRows(c.env.DB);
+  const row = rows.find((r: any) => String(r.id) === String(id)) as any;
+  if (!row) return c.json({ error: 'not_found', message: 'No such order' }, 404);
+  const payments = await paymentsOf(c.env.DB, id);
+  const out = paymentView(row, payments);
+  // The reference and the note are read here rather than carried in the
+  // snapshot: the card is the only screen that shows them.
+  return c.json({
+    ok: true,
+    ...out,
+    rows: payments.map((r) => ({
+      id: r.id, kind: r.kind, amount: r.amount, paid_on: r.paid_on, ref: r.ref, note: r.note,
+    })),
+  });
+});
+
+/** The three shares. Anybody who may price the order may set how it is paid for. */
+app.put('/api/orders/:id/pay/terms', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const me: User = c.get('user');
+  const body = await c.req.json().catch(() => ({} as any));
+  const terms = payTerm((body as any).terms || body);
+  await c.env.DB.prepare(
+    `UPDATE orders SET pay_advance = ?, pay_before_dispatch = ?, pay_after_delivery = ?,
+       updated_at = ?, updated_by = ? WHERE id = ?`,
+  ).bind(terms.advance, terms.before_dispatch, terms.after_delivery, nowISO(), me.sub, id).run();
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'pay-terms',
+    `Payment terms on ${id}: ${payPctLabel(terms.advance)}/${payPctLabel(terms.before_dispatch)}/${payPctLabel(terms.after_delivery)}`);
+  return c.json({ ok: true, terms, whole: payWhole(terms) });
+});
+
+/** One payment landing. */
+app.post('/api/orders/:id/payments', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const me: User = c.get('user');
+  const body = await c.req.json().catch(() => ({} as any));
+  const amount = Math.round((Number((body as any).amount) || 0) * 100) / 100;
+  if (!(amount > 0)) {
+    return c.json({ error: 'bad_request', message: 'A payment has to be an amount above zero' }, 400);
+  }
+  const made = await addPayment(c.env.DB, id, body, me.sub);
+  if (!made) return c.json({ error: 'bad_request', message: 'The payment could not be recorded' }, 400);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'payment',
+    `${inr(amount)} received against ${id}`);
+  return c.json({ ok: true, id: made, ...await receipt(c) });
+});
+
+/** A payment filed twice, or against the wrong order. */
+app.delete('/api/orders/:id/payments/:payId', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const payId = c.req.param('payId');
+  const me: User = c.get('user');
+  const gone = await deletePayment(c.env.DB, id, payId);
+  if (!gone) return c.json({ error: 'not_found', message: 'No such payment on this order' }, 404);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'payment', `A payment removed from ${id}`);
   return c.json({ ok: true, ...await receipt(c) });
 });
 

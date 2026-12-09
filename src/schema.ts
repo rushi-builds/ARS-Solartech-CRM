@@ -686,6 +686,38 @@ export const ALTERS: string[] = [
   // order rather than multiplied into every BOM row, so changing it re-costs the
   // whole order instead of silently rewriting line quantities.
   `ALTER TABLE orders ADD COLUMN tables INTEGER`,
+  // ---------------------------------------------------------------- when the money comes in
+  //
+  // An order has carried a rate and a tonnage since it was priced, so its value
+  // was never in question. When that value is payable was, and the shop runs on
+  // the answer: the advance buys the steel, the second tranche lets the lorry
+  // leave, the balance follows the signature.
+  //
+  // Three integer-ish shares on the order rather than three enum values, because
+  // a customer who pays on delivery and one who pays a third up front are doing
+  // the same thing in different proportions. `pay.ts` is the only place that
+  // divides a contract by them.
+  `ALTER TABLE orders ADD COLUMN pay_advance REAL`,
+  `ALTER TABLE orders ADD COLUMN pay_before_dispatch REAL`,
+  `ALTER TABLE orders ADD COLUMN pay_after_delivery REAL`,
+  // Money that arrived. One row per transfer, because a customer who pays the
+  // advance in two NEFTs has paid the advance and the screen should say so; and
+  // because a payment can be filed against the wrong milestone and has to be
+  // movable without rewriting the order.
+  `CREATE TABLE IF NOT EXISTS payments (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    amount REAL NOT NULL,
+    paid_on TEXT,
+    ref TEXT,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    updated_at TEXT,
+    updated_by TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_payments_order ON payments(order_id, paid_on)`,
 ];
 /**
  * `ALTERS` holds two different kinds of statement, and the repair has to treat
@@ -727,6 +759,9 @@ const ALTERS_COLUMN = ALTERS.filter((sql) => !ALTERS_CREATE.includes(sql));
 //     touches nothing in this list, the poll returns the same token and open
 //     tabs never notice the change.
 const REVISION_TABLES = [
+  // A payment moves the card the moment it is recorded, so it must wake the tabs
+  // exactly like a stage does.
+  'payments',
   'settings', 'orders', 'order_stages', 'dispatches', 'users', 'dept_people',
   'access_requests', 'notifications', 'events', 'alerts', 'order_notes', 'order_tags',
   // These reach the snapshot or a screen, so a change must wake the tabs:
@@ -814,7 +849,12 @@ const REVISION_TABLES = [
 // list of pieces, not a tonnage, and delivery is a signature, not a departure.
 // Additive only: an existing dispatch keeps its quantity, gets no lines, and
 // prints the single line it always printed.
-export const SCHEMA_VERSION = 35;
+//
+// 36: `payments`, and the three payment shares on `orders`. When the money comes
+// in, as opposed to how much of it there is. Additive: an order with no shares
+// reads as "no terms yet" and is not chased, and an order with no payments owes
+// what it always owed.
+export const SCHEMA_VERSION = 36;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

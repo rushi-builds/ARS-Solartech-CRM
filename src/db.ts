@@ -1532,13 +1532,21 @@ export async function saveOrder(db: D1Database, id: string, body: Record<string,
     // How many tables of the configuration. One is the default the plan assumes,
     // and a value below one would make every BOM line weigh nothing.
     if (k === 'tables') return Math.max(1, Number(v) || 1);
+    // A payment share. Zero is a real answer - a customer who pays on delivery
+    // agrees to nothing up front - so it is kept rather than nulled, and a share
+    // above the whole contract is capped because it is a typo, not a term.
+    if (k === 'pay_advance' || k === 'pay_before_dispatch' || k === 'pay_after_delivery') {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? Math.min(100, Math.round(n * 100) / 100) : 0;
+    }
     // Stored dates must be real calendar days. The planner does date maths on
     // every row, so one "31/12/2026" used to throw and blank the whole
     // workspace for everyone; anything unreadable is kept as "no date".
     if (k === 'po_date' || k === 'conf_date' || k === 'due_date') return validDate(String(v));
     return String(v);
   };
-  const cols = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'tables', 'rate', 'gst', 'po_date', 'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks', 'ref', 'status', 'design_ready'];
+  const cols = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'tables', 'rate', 'gst',
+    'pay_advance', 'pay_before_dispatch', 'pay_after_delivery', 'po_date', 'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks', 'ref', 'status', 'design_ready'];
   if (isNew) {
     const vals = cols.map((c) => (f(c) === undefined ? null : f(c)));
     await db
@@ -2998,6 +3006,93 @@ export async function applyBomConfig(
 
 export async function clearOrderBom(db: D1Database, orderId: string): Promise<void> {
   await db.prepare('DELETE FROM order_bom WHERE order_id = ?').bind(orderId).run();
+}
+
+// ---------------------------------------------------------------- when the money comes in
+export type PaymentRow = {
+  id: string;
+  order_id: string;
+  kind: string;
+  amount: number;
+  paid_on: string | null;
+  ref: string | null;
+  note: string | null;
+  created_at: string;
+  created_by: string | null;
+};
+
+/**
+ * Every payment, keyed by order.
+ *
+ * The whole table, not a window: a shop receives a few hundred payments a year,
+ * every one of them is small, and the card has to show the list against the
+ * milestones it settles. A per-order query would be a round trip per drawer.
+ */
+export async function listPayments(db: D1Database): Promise<Record<string, PaymentRow[]>> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, order_id, kind, amount, paid_on, ref, note, created_at, created_by
+         FROM payments ORDER BY paid_on IS NULL, paid_on, created_at`,
+    )
+    .all<PaymentRow>();
+  const by: Record<string, PaymentRow[]> = {};
+  for (const r of results || []) {
+    const row = { ...r, amount: Number(r.amount) || 0 };
+    (by[row.order_id] || (by[row.order_id] = [])).push(row);
+  }
+  return by;
+}
+
+export async function paymentsOf(db: D1Database, orderId: string): Promise<PaymentRow[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, order_id, kind, amount, paid_on, ref, note, created_at, created_by
+         FROM payments WHERE order_id = ? ORDER BY paid_on IS NULL, paid_on, created_at`,
+    )
+    .bind(orderId)
+    .all<PaymentRow>();
+  return (results || []).map((r) => ({ ...r, amount: Number(r.amount) || 0 }));
+}
+
+/**
+ * Add one payment.
+ *
+ * An amount that is not a positive number is refused here rather than stored: a
+ * zero-rupee receipt is not a record of anything, and a negative one would pay a
+ * customer back by accident.
+ */
+export async function addPayment(
+  db: D1Database,
+  orderId: string,
+  body: Record<string, any>,
+  by: string,
+): Promise<string | null> {
+  const amount = Math.round((Number(body.amount) || 0) * 100) / 100;
+  if (!(amount > 0)) return null;
+  const kind = ['advance', 'before_dispatch', 'after_delivery'].includes(String(body.kind))
+    ? String(body.kind)
+    : 'advance';
+  const id = `PAY-${orderId.replace(/[^A-Za-z0-9]/g, '').slice(-6)}-${Date.now().toString(36)}`;
+  await db
+    .prepare(
+      `INSERT INTO payments (id, order_id, kind, amount, paid_on, ref, note, created_at, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      id, orderId, kind, amount,
+      validDate(String(body.paid_on || '')) || todayISO(),
+      body.ref ? String(body.ref).slice(0, 120) : null,
+      body.note ? String(body.note).slice(0, 500) : null,
+      nowISO(), by,
+    )
+    .run();
+  return id;
+}
+
+/** Take a payment back - filed twice, or filed against the wrong customer. */
+export async function deletePayment(db: D1Database, orderId: string, id: string): Promise<boolean> {
+  const res = await db.prepare('DELETE FROM payments WHERE id = ? AND order_id = ?').bind(id, orderId).run();
+  return !!(res.meta && Number(res.meta.changes) > 0);
 }
 
 // ---------------------------------------------------------------- what left on the lorry
