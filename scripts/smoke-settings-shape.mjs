@@ -198,6 +198,16 @@ for (const id of ['planning', 'team', 'mail', 'documents']) {
   ok(bare.length === 0, `${id}: and one line under it`, String(bare.length));
 }
 
+console.log('\nthe default on screen is the default in the Worker');
+{
+  const appSrc = readFileSync('public/app.js', 'utf8');
+  const planSrc = readFileSync('src/plan.ts', 'utf8');
+  const server = (planSrc.match(/sal: \{ days: (\d+), mailEvery: (\d+) \}/) || []);
+  const client = (appSrc.match(/\{ days: 1, mailEvery: (\d+) \}/) || []);
+  ok(server[1] === '1' && server[2] === client[1],
+    'a stage with no saved rule shows the Worker\'s own default', `server ${server[1]}d/${server[2]}h, client ${client[1]}h`);
+}
+
 console.log('\none save per tab, and it says what it writes');
 for (const id of ['planning', 'mail', 'documents']) {
   window.eval(`S.settingsTab = '${id}'; render();`);
