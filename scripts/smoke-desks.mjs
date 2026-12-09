@@ -233,7 +233,7 @@ for (const page of ['page_purchase', 'page_production', 'page_qc', 'page_dispatc
     `${page} is not tied to its tick`);
   ok(planSrc.includes(`'${page}'`), `the server has no ${page}`);
 }
-ok(/ACCESS_VERSION = 9/.test(planSrc), 'the access rules were not versioned for the floor desks');
+ok(/ACCESS_VERSION = 10/.test(planSrc), 'the access rules were not versioned for the owner backup tick');
 ok(/DESK_PAGES/.test(planSrc), 'the four desk pages are not named on the server');
 // The desks are handed to the floors that already work those steps, not to
 // everybody: that is the difference between an upgrade and a free-for-all.

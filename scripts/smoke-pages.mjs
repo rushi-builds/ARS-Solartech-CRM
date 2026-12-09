@@ -69,10 +69,13 @@ console.log('\nAdministration starts with the admin');
   ok(ownerPages.includes('page_dashboard') && ownerPages.includes('page_settings'),
     'an owner holds the work pages and Settings', ownerPages.join(', '));
   ok(!ownerPages.includes('page_users'), 'and not the roster: the owner is the owner, not a second admin');
-  ok(!ownerPages.includes('page_activity'), 'nor the activity trail');
+  // The backup route is gated on this one, so the owner holds it - and nothing
+  // else from Administration moved with it.
+  ok(ownerPages.includes('page_activity'), 'the activity trail, because a backup is gated on it');
   ok(!ownerPages.includes('page_sessions'), 'nor the signed-in devices');
   const ownerOnly = ownerPages.filter((k) => !WORK_PAGES.includes(k) && k !== 'page_settings');
-  ok(ownerOnly.length === 0, 'nothing from Administration beyond Settings itself', ownerOnly.join(', '));
+  ok(ownerOnly.every((k) => k === 'page_activity'),
+    'nothing from Administration beyond Settings and the backup tick', ownerOnly.join(', '));
   ok(!DEFAULT_ACCESS.manager.filter((k) => k.startsWith('page_')).includes('page_activity'),
     'and a manager does not either');
   ok(DEFAULT_ACCESS.viewer.filter((k) => k === 'page_settings').length === 1,
@@ -81,7 +84,7 @@ console.log('\nAdministration starts with the admin');
 
 console.log('\nthe upgrade adds the ticks instead of taking screens away');
 {
-  ok(ACCESS_VERSION === 9, 'the matrix rules are on version 9 (the floor desks arrive)', String(ACCESS_VERSION));
+  ok(ACCESS_VERSION === 10, 'the matrix rules are on version 10 (the owner may take a backup)', String(ACCESS_VERSION));
   const old = withAccessVersion({
     access: { owner: ['order', 'page_users'], admin: ['order'], manager: ['order'], editor: ['order', 'des'], viewer: [] },
     accessVersion: 2,

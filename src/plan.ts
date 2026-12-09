@@ -96,7 +96,11 @@ export const DEFAULT_ACCESS: AccessMap = {
   // nothing else: no mail server, no team roster, no letterhead. Users & roles is
   // the admin's screen now, so the tick for it is not here either. An admin can
   // still hand any of it to an owner, one tick at a time.
-  owner: [...ACCESS_ACTIONS, ...WORK_PAGES, 'page_settings'],
+  // `page_activity` on the owner, and only that one of the four admin ticks: the
+  // backup route is gated on it, and the person who set the workspace up is
+  // exactly who should be able to take a copy of it. The other three stay with
+  // the admin, which is where this deliberately put them.
+  owner: [...ACCESS_ACTIONS, ...WORK_PAGES, 'page_settings', 'page_activity'],
   admin: [...ACCESS_ACTIONS, ...PAGE_ACTIONS],
   manager: [...ACCESS_ACTIONS, ...STAFF_PAGES],
   // `order` is listed even though the department also has to allow it: the tick
@@ -116,7 +120,7 @@ export const DEFAULT_ACCESS: AccessMap = {
  * to gain the tick the role already had, or the upgrade itself would take order
  * entry away from every Sales editor - the opposite of a fix.
  */
-export const ACCESS_VERSION = 9;
+export const ACCESS_VERSION = 10;
 
 /**
  * Bring a stored settings row up to the Access rules in this build.
@@ -287,13 +291,39 @@ export function withAccessVersion<S extends {
   // Deliberately a *grant*, not a default: the shop then takes a desk away from
   // somebody on a screen that finally has a box for it, which is a decision with
   // a name and a date on it.
+  // The owner's Activity tick.
+  //
+  // A grant to the role only. A personal list beats the role's, so an owner who
+  // has been narrowed by hand would stay narrowed - and that is the right answer:
+  // somebody took that tick away from them on purpose, and an upgrade must not
+  // quietly put it back. Nobody else gains a view of the audit trail for the sake
+  // of a download.
+  const giveBackup = (access: AccessMap) => {
+    const list = access.owner;
+    if (Array.isArray(list) && !list.includes('page_activity')) list.push('page_activity');
+  };
   if (from < 9) {
     for (const [role, list] of Object.entries(access)) if (Array.isArray(list)) giveDesks(list, role);
     const accessDept = copyListMap(s.accessDept);
     const accessPeople = copyListMap(s.accessPeople);
     for (const list of Object.values(accessDept)) giveDesks(list, '');
     for (const list of Object.values(accessPeople)) giveDesks(list, '');
+    // v9 -> v10 rides in the same pass: a workspace still on v6 must not stop at
+    // the desks and never reach the backup tick.
+    giveBackup(access);
     return { ...s, access, accessDept, accessPeople, accessVersion: ACCESS_VERSION };
+  }
+  // v9 -> v10: the owner holds Activity, so the workspace can be copied.
+  //
+  // The backup route is gated on the Activity screen, and the owner preset did
+  // not carry it - so the person who set the workspace up, and who has the most
+  // right to a copy of it, was the one account that could not take one. An
+  // opinion pinned to the owner, deliberately narrowed to that role: an admin
+  // already has the tick, and nobody else should gain a view of the audit trail
+  // for the sake of a download.
+  if (from < 10) {
+    giveBackup(access);
+    return { ...s, access, accessVersion: ACCESS_VERSION };
   }
   return { ...s, access, accessVersion: ACCESS_VERSION };
 }

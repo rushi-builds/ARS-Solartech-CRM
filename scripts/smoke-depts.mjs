@@ -146,7 +146,7 @@ const untick = { ...before.access, editor: (before.access.editor || []).filter((
 await putSettings({ access: untick, accessVersion: 4 });
 const reload1 = (await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: oc } })).json()).settings;
 ok(!(reload1.access.editor || []).includes('order'), 'a reload reads back the unticked matrix, not the default');
-ok(reload1.accessVersion === 9, 'and the stored matrix stays on the current rules', String(reload1.accessVersion));
+ok(reload1.accessVersion === 10, 'and the stored matrix stays on the current rules', String(reload1.accessVersion));
 // A save carrying the current version keeps the untick - that is the reload case
 // above. A save from an *older* tab (no version) is upgraded instead, because its
 // matrix was written before the tick governed order: revoking on that evidence

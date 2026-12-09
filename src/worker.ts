@@ -7154,12 +7154,42 @@ function salesOrderLine(o: any): string {
  * megabytes each, they already live in the Drive folder, and the manifest below
  * names every one of them so nothing is invisible.
  */
+/**
+ * Every table a restore would need to put the workspace back.
+ *
+ * This list is the one place a new feature can quietly lose data: a table that
+ * is not here is not backed up, and nothing says so until somebody restores
+ * after a bad day and finds the quotations gone. Phase 2 through 6 added six
+ * tables - the bill of material, the lorry manifests, the money, the quotations,
+ * the job work - and none of them were in this list, so a "full backup" was
+ * missing everything the shop had done since.
+ *
+ * A smoke reads this against the schema: every table except the ones that are
+ * deliberately not carried (sessions, caches, throttle counters) must appear.
+ */
 const BACKUP_TABLES = [
   'users', 'settings', 'stakeholders', 'customers', 'orders', 'order_stages',
   'dispatches', 'dept_people', 'access_requests', 'events', 'qc_checks',
   'notifications', 'order_notes', 'order_tags', 'attachments', 'saved_views',
   'alerts', 'mail_log', 'dispatch_logs', 'notice_used', 'doc_edits', 'doc_sends',
   'doc_links', 'user_likes', 'notification_reads',
+  // The bill of material: the configurations the design floor maintains, and the
+  // sheet as it was sold on each order.
+  'bom_configs', 'bom_config_lines', 'order_bom',
+  // What each lorry carried. A dispatch restores as a number without this.
+  'dispatch_lines',
+  // Money received, and the terms it was promised on.
+  'payments',
+  // The quotations and the paper they became.
+  'quotes', 'quote_lines',
+  // The work that left the gate.
+  'outside_jobs',
+  // Work asked for and not yet done. Not a cache: a request somebody made that
+  // the next person has to answer.
+  'stage_requests',
+  // The bytes of a file. `attachments` without these restores an index of
+  // filenames pointing at nothing.
+  'attachment_chunks',
 ];
 // Columns that must not leave the server, per table. `photo` is a data URL the
 // profile card draws - a megabyte of base64 that no restore needs.

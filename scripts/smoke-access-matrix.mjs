@@ -66,7 +66,7 @@ const oc = cookieOf(setup);
 
 // The first-run owner has no department. That is the account the old gate refused.
 const ob = await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: oc } })).json();
-ok(ob.settings.accessVersion === 9, 'a fresh workspace starts on the current matrix rules', String(ob.settings.accessVersion));
+ok(ob.settings.accessVersion === 10, 'a fresh workspace starts on the current matrix rules', String(ob.settings.accessVersion));
 ok((ob.settings.access.owner || []).includes('hold'), 'and the owner may hold an order');
 ok((ob.settings.access.editor || []).includes('order'), 'and Editor starts with New order ticked, which is what was true');
 
