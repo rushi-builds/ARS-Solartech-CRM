@@ -171,11 +171,35 @@ ok(JSON.stringify(sentNotify.mailMute) === JSON.stringify(['u2']),
 ok(sentNotify.digestOnlyWithWork === true, 'and the quiet-morning option saves as on');
 
 console.log('\nsave does not blank fields its card does not own');
-const saveSrc = appJs.slice(appJs.indexOf("'save-alerts': async"), appJs.indexOf("'preview-digest'"));
-ok(/\.\.\.base/.test(saveSrc), 'the delivery card starts from the saved settings');
-for (const key of ['digestAt', 'fromName', 'fromEmail', 'testRecipient', 'tz']) {
-  ok(!new RegExp(`^\\s*${key}: val\\(`, 'm').test(saveSrc), `${key} is not written from a missing input`);
+// The write is scoped to the keys the Mail tab owns. It used to post the whole
+// settings object back, so a save here could put back a planning number the
+// operator had changed a minute earlier - two cards, one value, last writer wins.
+const saveSrc = appJs.slice(appJs.indexOf("'mail-save': async"), appJs.indexOf("'mail-test': async"));
+ok(/apiWithDelta\('\/api\/settings', 'PUT', \{ notify, stageSla \}\)/.test(saveSrc),
+  'Save sends the mail settings and the late-mail numbers, and nothing else');
+const planSrc = appJs.slice(appJs.indexOf("'save-settings': async"), appJs.indexOf("'save-settings'") + 4000);
+// The escalation day lives on Planning now (it is a chase number, not a mail
+// switch), so the plan save carries exactly that one notify key - never the
+// schedule, the switches or who gets it.
+const planHead = planSrc.slice(0, planSrc.indexOf('const body'));
+ok(/escalate/.test(planHead) && !/digest|digestAt|mailMute|adminReport|alertFromEmail/.test(planHead),
+  'and the planning save carries the escalation day and no other mail field');
+// Every mail write goes through the notify object. Spreading the whole settings
+// object into one of them is what made two cards able to overwrite each other.
+const mailWrites = ['saveMailPerson', 'saveNotifyExtra', 'mail-save']
+  .map((name) => appJs.slice(appJs.indexOf(`${name.startsWith('save') ? 'function ' : "'"}${name}`),
+    appJs.indexOf(`${name.startsWith('save') ? 'function ' : "'"}${name}`) + 1600));
+ok(mailWrites.every((src) => !/PUT', \{ \.\.\.S\.d\.settings/.test(src)),
+  'no mail save posts the whole settings object');
+const fromDom = appJs.slice(appJs.indexOf('function mailNotifyFromDom'), appJs.indexOf('function mailNotifyFromDom') + 2400);
+for (const key of ['fromName', 'fromEmail', 'testRecipient', 'tz']) {
+  ok(!new RegExp(`^\\s*${key}: val\\(`, 'm').test(fromDom),
+    `${key} is not written from an input this card does not have`);
 }
+ok(/data-sla=\"\$\{esc\(st\.key\)\}:days\"/.test(appJs) && /min="0" max="60"/.test(appJs),
+  'the late numbers are bounded on the field as well as in the save');
+ok(/n < \(which === 'days' \? 0 : 1\)/.test(appJs),
+  'and a number outside the range is refused before the request leaves');
 
 // The role, in the role's own name. Owner was drawn as "Admin" for a while, on
 // the reasoning that one word next to a name is enough; it read as a lie the

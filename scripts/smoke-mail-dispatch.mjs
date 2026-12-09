@@ -26,7 +26,11 @@ const ok = (cond, label, extra = '') => {
 };
 
 console.log('the card renders every control, and every control has a setting');
-const cardSrc = appJs.slice(appJs.indexOf('function mailDispatchCard'), appJs.indexOf('function viewSettings'));
+// The card itself, not every function written between it and the page: the
+// save bar lives on the tab, and that rule is only true if the slice ends where
+// the card does.
+const dispatchAt = appJs.indexOf('function mailDispatchCard');
+const cardSrc = appJs.slice(dispatchAt, appJs.indexOf('\nfunction ', dispatchAt + 10));
 for (const [needle, label] of [
   ['data-notify="email"', 'master switch'],
   ['data-notify="digestAt"', 'dispatch time'],
@@ -36,12 +40,23 @@ for (const [needle, label] of [
   ['data-notify="urgent"', 'alert toggle'],
   ['data-act="mail-preview"', 'preview button'],
   ['data-act="mail-test"', 'send test button'],
-  ['data-act="mail-save"', 'save button'],
   ['data-act="mail-logs"', 'logs link'],
   ['data-act="mail-day"', 'day pills'],
 ] .map(([n]) => [n, n])) {
   ok(cardSrc.includes(needle), label);
 }
+
+// One save per tab: the button lives on the tab's save bar, not inside the card,
+// and there is exactly one of it. It used to be on the card and on the delivery
+// card below it, which is two ways to write the same object.
+ok((appJs.match(/data-act="mail-save"/g) || []).length === 1, 'one save button for the whole tab',
+  String((appJs.match(/data-act="mail-save"/g) || []).length));
+// The save bar moved inside the folded Administration section: the tab opens on
+// the person's own choice, and one save still writes the whole workspace mail.
+ok(!cardSrc.includes('data-act="mail-save"')
+  && /class="set-savebar"[\s\S]{0,600}data-act="mail-save"/.test(appJs),
+  'and it sits on the tab, in the save bar the Planning tab also uses');
+ok(!appJs.includes('save-alerts'), 'the delivery card\'s own Save is gone');
 
 console.log('\nevery setting the card writes is read by the Worker');
 for (const key of ['mailLimit', 'digestDays', 'alertFromEmail', 'digestAt', 'digest', 'urgent', 'email']) {

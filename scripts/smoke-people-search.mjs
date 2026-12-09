@@ -161,7 +161,7 @@ console.log('Users & roles: a search above the directory card');
   ok(visible(d.querySelector('#view [data-search-scope]')).length === 4, 'clearing it brings everyone back');
 }
 
-console.log('\nSettings → Team: the same search over the team card');
+console.log('\nSettings → Team: the same search over the directory');
 {
   const { window } = await buildPage(OWNER, { users: true, settings: true, order: true });
   await wait(150);
@@ -169,44 +169,37 @@ console.log('\nSettings → Team: the same search over the team card');
   window.dispatchEvent(new window.HashChangeEvent('hashchange'));
   await wait(250);
   const d = window.document;
-  const scope = d.querySelector('#view [data-search-scope]');
+  const scope = d.querySelector('[data-set-panel="team"] [data-search-scope]');
   ok(!!scope, 'the team card has a search scope');
   const box = scope && scope.querySelector('[data-search-input]');
   ok(!!box, 'with its own search box');
-  const tiles = () => [...scope.querySelectorAll('.person-tile')];
-  // Five people, five tiles - even though Ravi works Store *and* Dispatch. He is
-  // filed once, where he sits; the other department is a chip on his card, never
-  // a second block or a second tile.
-  ok(tiles().length === 5, 'one tile per person, even on two departments', String(tiles().length));
-  const groups = () => [...scope.querySelectorAll('.team-group')].filter((g) => !g.classList.contains('is-hidden'));
-  const allGroups = groups().length;
-  ok(allGroups > 1, 'drawn in department blocks', String(allGroups));
+  const shownTiles = () => [...scope.querySelectorAll('.person-tile')].filter((t) => !t.classList.contains('is-hidden'));
+  const blocks = () => [...scope.querySelectorAll('.team-block')].filter((g) => !g.classList.contains('is-hidden'));
+  // Ravi holds two floors, and a department list says so: one tile under each,
+  // because "who is in Dispatch?" is a question this page has to answer.
+  ok(scope.querySelectorAll('.person-tile').length === 6, 'a tile per person per department',
+    String(scope.querySelectorAll('.person-tile').length));
+  ok(blocks().length > 1, 'drawn in department blocks', String(blocks().length));
 
   await type(window, box, 'meera');
-  ok(visible(scope).length === 1, 'a name narrows the card to one person', String(visible(scope).length));
-  ok(groups().length === 1, 'and only their department block is left', String(groups().length));
+  ok(shownTiles().length === 1, 'a name narrows the card to one person', String(shownTiles().length));
+  ok(blocks().length === 1, 'and only their department block is left', String(blocks().length));
 
   await type(window, box, 'dispatch');
-  const onDispatch = visible(scope);
+  const onDispatch = shownTiles();
   ok(onDispatch.length === 1 && onDispatch[0].textContent.includes('Ravi'),
-    'the second department is searchable here too - his one tile, under Store',
-    String(onDispatch.length));
-  const store = groups().find((g) => g.querySelector('.team-group-name').textContent.trim() === 'Store');
-  ok(!!store, 'and the block is the one he sits in, named once');
-  ok(!!store && !/\+/.test(store.querySelector('.team-group-name').textContent),
-    'no combined \"Store + Dispatch\" heading', store && store.querySelector('.team-group-name').textContent);
-  ok(!!onDispatch[0].querySelector('.dept-chip') && /Dispatch/.test(onDispatch[0].textContent),
-    'the other department rides on his card as a chip');
+    'the second department is searchable here too', String(onDispatch.length));
+  ok(blocks().length === 1 && /Dispatch/.test(blocks()[0].textContent), 'and the block is the one that names it');
 
   await type(window, box, 'nitin');
-  ok(visible(scope).length === 1 && visible(scope)[0].textContent.includes('Nitin'),
+  ok(shownTiles().length === 1 && shownTiles()[0].textContent.includes('Nitin'),
     'a contact without a login is found like anybody else');
 
   await type(window, box, 'zzz-nobody');
-  ok(visible(scope).length === 0, 'a query that matches nobody empties the card');
+  ok(shownTiles().length === 0, 'a query that matches nobody empties the card');
   const empty = scope.querySelector('[data-search-empty]');
   ok(!!empty && !empty.classList.contains('is-hidden'), 'with a line that says so');
-  ok(groups().length === 0, 'and no department block left standing over nothing');
+  ok(blocks().length === 0, 'and no department block left standing over nothing');
 }
 
 console.log('\nthe search bar is small, and a phone can type in it');

@@ -162,6 +162,25 @@ past its due date RED.
   and eight recovery codes are handed out once and stored as hashes. After that
   a right password answers with a five-minute, single-use ticket instead of a
   session, and the code finishes the sign-in. Switching it off costs a code.
+- **Every tab is sections, a line each, one save.** No settings tab is the wordy
+  one: each section is a heading, one line saying what it is for, then the
+  control. Nothing on any of the four tabs is longer than 160 characters, and no
+  card is named twice. Planning, Mail and Documents each end in one save bar;
+  the letterhead's three buttons became one "Save documents".
+- **Mail timing lives in Mail, and only in Mail.** The per-stage chase numbers
+  (late after, remind every) and the escalate line used to sit in Planning next
+  to the lead times, so "how often is this mailed" had two answers in two tabs.
+  The Mail tab now owns every one of them, and it has one Save that writes the
+  delivery settings plus the late numbers.
+- **One card, one key.** Each settings card posts only the keys it owns, and the
+  Worker keeps what it was not sent. Before this, every card posted the whole
+  settings object back, so the second card to save could put back a value the
+  first had just changed - the same number written twice, by two screens that
+  did not know about each other.
+- **Who gets mail: department, then role, then person.** Each department has one
+  picker - everyone on that floor, or only one role on it - over the per-person
+  switches that are the saved truth. The picker moves the same checkboxes the
+  person rows use, so it can never disagree with the list under it.
 - **Two ways to answer the second step.** The code field takes six digits
   whichever way they arrived: from the authenticator app, or from the account's
   own mailbox ("Email me a code instead" — six digits, 10 minutes, 5 tries, 5

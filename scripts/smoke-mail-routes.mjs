@@ -169,6 +169,38 @@ try {
   // put the good table back
   await api('/api/settings', { method: 'PUT', body: JSON.stringify({ ...settings, notify: settings.notify }) }, ac);
 
+  console.log('\ntwo cards, one object: neither save can undo the other');
+  // The Mail tab owns the delivery settings and the late numbers; the Planning
+  // tab owns the plan. Each posts only its own keys. A save that posted the
+  // whole settings object back was one value written from two places - and the
+  // second writer, holding a copy from before the first, put the old number back.
+  // The mail fields used here are the ones that do not decide when this run's
+  // briefing goes out: touching the dispatch time would race the minute the test
+  // is standing in.
+  await api('/api/settings', {
+    method: 'PUT',
+    body: JSON.stringify({ notify: { ...settings.notify, mailLimit: 5 }, stageSla: { des: { days: 2, mailEvery: 12 } } }),
+  }, ac);
+  const afterMail = (await api('/api/bootstrap', {}, owner)).json.settings;
+  ok(afterMail.notify.mailLimit === 5, 'a mail save keeps what it was given', String(afterMail.notify.mailLimit));
+  ok(afterMail.stageSla.des?.mailEvery === 12, 'and the late numbers', JSON.stringify(afterMail.stageSla.des));
+  await api('/api/settings', {
+    method: 'PUT',
+    body: JSON.stringify({ dur: { ...afterMail.dur, des: 9 }, cap: 11, tight: 4, off: [0], holidays: [], assign: {} }),
+  }, ac);
+  const afterPlan = (await api('/api/bootstrap', {}, owner)).json.settings;
+  ok(afterPlan.dur.des === 9, 'a planning save writes the plan', String(afterPlan.dur.des));
+  ok(afterPlan.notify.mailLimit === 5, 'and leaves the mail settings alone', String(afterPlan.notify.mailLimit));
+  ok(afterPlan.notify.digestAt === nowHHMM, 'including the dispatch time it never showed', afterPlan.notify.digestAt);
+  ok(afterPlan.stageSla.des?.mailEvery === 12, 'and the late numbers alone', String(afterPlan.stageSla.des?.mailEvery));
+  ok(afterPlan.notify.routes.briefing.from === 'briefing@arssolartech.co.in',
+    'and the sending addresses alone', afterPlan.notify.routes.briefing.from);
+  // Back to the limit the rest of this file was written against.
+  await api('/api/settings', {
+    method: 'PUT',
+    body: JSON.stringify({ notify: { ...afterPlan.notify, mailLimit: 3 } }),
+  }, ac);
+
   delivered = [];
   const first = await tick();
   const briefings = first.filter((m) => /task|on the board|Nothing on you|orders live|briefing/i.test(m.subject));
