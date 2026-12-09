@@ -162,6 +162,11 @@ past its due date RED.
   and eight recovery codes are handed out once and stored as hashes. After that
   a right password answers with a five-minute, single-use ticket instead of a
   session, and the code finishes the sign-in. Switching it off costs a code.
+- **Every tab is sections, a line each, one save.** No settings tab is the wordy
+  one: each section is a heading, one line saying what it is for, then the
+  control. Nothing on any of the four tabs is longer than 160 characters, and no
+  card is named twice. Planning, Mail and Documents each end in one save bar;
+  the letterhead's three buttons became one "Save documents".
 - **Mail timing lives in Mail, and only in Mail.** The per-stage chase numbers
   (late after, remind every) and the escalate line used to sit in Planning next
   to the lead times, so "how often is this mailed" had two answers in two tabs.

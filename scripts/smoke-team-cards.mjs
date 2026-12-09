@@ -105,7 +105,7 @@ console.log('Settings: the team is a summary, not a second directory');
   // Five humans: four with an account and one store contact without one.
   ok(/5 people in 5 departments/.test(view), 'the count is in the heading, and it counts people, not logins', (view.match(/\d+ people in [^.]*/) || [''])[0]);
   // Three can sign in (one account is disabled), one is a contact with no login.
-  ok(/3 with an account · 1 contact without one/.test(view), 'while the hint says who can sign in', (view.match(/\d+ with an account[^<]*/) || [''])[0]);
+  ok(/3 with an account, 1 contact/.test(view), 'while the line under it says who can sign in', (view.match(/\d+ with an account[^<]*/) || [''])[0]);
   ok(!/Department team/.test(view), 'the old every-person listing is gone');
   // One tile per person: four account holders, plus the store contact who has
   // no login. A name has to be readable without opening the directory.
@@ -157,7 +157,7 @@ console.log('Settings: the team is a summary, not a second directory');
   ok(/No one yet: Dispatch/.test(view), 'a department with nobody is named once, not drawn as an empty box');
   const link = doc.querySelector('.card a[href="#/users"]');
   ok(!!link, 'with a way to the page that edits them');
-  ok(/Roles, departments and passwords are set in/.test(view), 'and a line saying where roles are set');
+  ok(/Roles and passwords are set in/.test(view), 'and a line saying where roles are set');
   ok(/Access control/.test(view), 'while access stays Access control');
   ok(!doc.querySelector('[data-access-card]'), 'which an owner reads about, and does not get');
 

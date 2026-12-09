@@ -172,6 +172,55 @@ ok(!!panel.querySelector('[data-set="cap"]') && !!panel.querySelector('[data-set
 ok(!!panel.querySelector('[data-off="0"]') && !!panel.querySelector('#holidayDate'),
   'and the working week and holidays did not move out of Planning');
 
+/* ── every tab, the same measure ───────────────────────────────── */
+// The rule is not "Planning is tidy". A settings screen is four tabs and a person
+// reads the one they opened, so no tab may be the wordy one.
+console.log('\nnobody gets to be the wordy tab');
+for (const id of ['planning', 'team', 'mail', 'documents']) {
+  window.eval(`S.settingsTab = '${id}'; render();`);
+  await new Promise((r) => setTimeout(r, 200));
+  const pane = d.querySelector(`[data-set-panel="${id}"]`);
+  if (!pane) { ok(false, `${id} draws a panel`); continue; }
+  const lines = [...pane.querySelectorAll('.set-line, .sub-line, .hint, .set-note')]
+    .map((el) => el.textContent.replace(/\s+/g, ' ').trim())
+    .filter((x) => x.length > 160)
+    .sort((a, b) => b.length - a.length);
+  ok(lines.length === 0, `${id}: no line over 160 characters`, lines.slice(0, 2).map((x) => `${x.length}: ${x.slice(0, 60)}`).join(' | '));
+  ok(!pane.querySelector('.set-sub'), `${id}: no multi-line .set-sub paragraph left`);
+  // One name per section: an eyebrow over a heading is two.
+  const doubled = [...pane.querySelectorAll('.card')]
+    .filter((c) => c.querySelector('.set-h') && c.querySelector('.h-eyebrow, .set-eyebrow'));
+  ok(doubled.length === 0, `${id}: no card is named twice`, String(doubled.length));
+  // And a named section says what it is for, in a line.
+  const bare = [...pane.querySelectorAll('.card')]
+    .filter((c) => c.querySelector('.set-h') && !c.querySelector('.set-line'));
+  ok(bare.length === 0, `${id}: every named section carries its one line`, String(bare.length));
+}
+
+console.log('\none save per tab, and it says what it writes');
+for (const id of ['planning', 'mail', 'documents']) {
+  window.eval(`S.settingsTab = '${id}'; render();`);
+  await new Promise((r) => setTimeout(r, 180));
+  const pane = d.querySelector(`[data-set-panel="${id}"]`);
+  const bar = pane && pane.querySelector('.set-savebar');
+  ok(!!bar, `${id}: a save bar at the foot of the tab`);
+  ok(!!bar && bar.querySelectorAll('button.btn.primary').length === 1,
+    `${id}: with exactly one primary button on it`);
+  ok(/data-act="save-company"/.test(pane ? pane.innerHTML : '') === (id === 'documents'),
+    `${id}: the letterhead save lives on Documents and nowhere else`);
+}
+
+console.log('\nthe mail tab is two groups, each said once');
+window.eval("S.settingsTab = 'mail'; render();");
+await new Promise((r) => setTimeout(r, 180));
+{
+  const mailPane = d.querySelector('[data-set-panel="mail"]');
+  const heads = [...mailPane.querySelectorAll('.mail-feat-head b')].map((b) => b.textContent.trim());
+  ok(heads.join('|') === 'Every morning|The moment it happens', 'one mail at the time, then the ones that cannot wait',
+    heads.join(' | '));
+  ok(!/Event mail/.test(mailPane.textContent), 'and no third name for the same group');
+}
+
 if (fail.length) {
   console.error(`\nFAIL - settings shape: ${fail.join('; ')}`);
   process.exit(1);
