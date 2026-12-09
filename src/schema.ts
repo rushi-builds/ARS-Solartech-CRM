@@ -651,6 +651,41 @@ export const ALTERS: string[] = [
     PRIMARY KEY (order_id, item_no)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_order_bom_order ON order_bom(order_id, sort)`,
+  // ---------------------------------------------------------------- what left on the lorry
+  //
+  // A dispatch was one row: a quantity in MT, a vehicle and an invoice. A real
+  // challan is a list - "Column 100x50x15x3mm, L-1600 25 Nos, L-2130 2 Nos" -
+  // because a customer signs for pieces, not for a tonnage. This is that list.
+  //
+  // Against `order_bom` when the order has a sheet, so the balance per item is
+  // arithmetic; against nothing when it does not, because a shop that has not
+  // started using BOMs still sends lorries.
+  `CREATE TABLE IF NOT EXISTS dispatch_lines (
+    dispatch_id TEXT NOT NULL,
+    line_no INTEGER NOT NULL,
+    part_code TEXT,
+    component TEXT NOT NULL,
+    section TEXT,
+    finish TEXT,
+    length_m REAL,
+    qty REAL NOT NULL DEFAULT 0,
+    unit TEXT NOT NULL DEFAULT 'Nos',
+    remark TEXT,
+    PRIMARY KEY (dispatch_id, line_no)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_dispatch_lines_disp ON dispatch_lines(dispatch_id, line_no)`,
+  // Proof of delivery. The CRM stopped at "the lorry left", which is the moment
+  // the shop stops being able to answer the only question a customer asks after
+  // dispatch: did it arrive, and who signed for it.
+  `ALTER TABLE dispatches ADD COLUMN pod_no TEXT`,
+  `ALTER TABLE dispatches ADD COLUMN pod_date TEXT`,
+  `ALTER TABLE dispatches ADD COLUMN pod_by TEXT`,
+  `ALTER TABLE dispatches ADD COLUMN pod_note TEXT`,
+  // How many tables of the configuration this order is. The BOM sheet counts one
+  // table; an order for six tables is the same sheet six times over. Kept on the
+  // order rather than multiplied into every BOM row, so changing it re-costs the
+  // whole order instead of silently rewriting line quantities.
+  `ALTER TABLE orders ADD COLUMN tables INTEGER`,
 ];
 /**
  * `ALTERS` holds two different kinds of statement, and the repair has to treat
@@ -701,6 +736,9 @@ const REVISION_TABLES = [
   // The BOM reaches the screen that prices the order, so a change to a
   // configuration or an order's own sheet has to wake the tabs.
   'bom_configs', 'bom_config_lines', 'order_bom',
+  // A lorry's manifest reaches the challan, the order drawer and the balance
+  // per item, so it has to wake the poll like any other row.
+  'dispatch_lines',
 ] as const;
 
 /**
@@ -771,7 +809,12 @@ const REVISION_TABLES = [
 // buys, makes and weighs in (kg) is the sheet, and until now that sheet lived in
 // Excel beside the app. Three tables, nothing dropped, no existing row touched:
 // an order without a BOM behaves exactly as it did before this version.
-export const SCHEMA_VERSION = 34;
+//
+// 35: `dispatch_lines` and the four POD columns on `dispatches`. A challan is a
+// list of pieces, not a tonnage, and delivery is a signature, not a departure.
+// Additive only: an existing dispatch keeps its quantity, gets no lines, and
+// prints the single line it always printed.
+export const SCHEMA_VERSION = 35;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

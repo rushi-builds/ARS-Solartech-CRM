@@ -20,7 +20,7 @@
  *     then the provider, then the outcome. A mail that failed is visible as a
  *     failure, never as a silent success.
  */
-import { getSettings, listDispatchesByIds, type DispatchRow } from './db';
+import { dispatchLinesOf, getSettings, listDispatchesByIds, type DispatchRow } from './db';
 import { amountInWords, gstOf, inr, invoiceMath, num, rateOf, round2, splitTax } from './money';
 import { renderPdf, type FontBytes, type InvoiceModel, type OrderModel, type StatementModel } from './docpdf';
 
@@ -479,6 +479,10 @@ export async function loadDispatch(db: D1Database, id: string): Promise<Dispatch
 export async function buildInvoice(db: D1Database, dispatchId: string): Promise<BuiltDoc | null> {
   const d = await loadDispatch(db, dispatchId);
   if (!d) return null;
+  // What the lorry actually carried, and what came back signed. Both are read
+  // here rather than in the renderer, so the PDF has no idea whether its data
+  // came from a database or a test.
+  const manifest = await dispatchLinesOf(db, d.id);
   const order = (await db.prepare('SELECT * FROM orders WHERE id = ?').bind(d.order_id).first<any>()) || null;
   const settings = await getSettings(db);
   const company: any = settings.company || {};
@@ -553,6 +557,22 @@ export async function buildInvoice(db: D1Database, dispatchId: string): Promise<
       unit: t('item.unit') || 'MT',
     },
     qty: math.qty,
+    // The pieces behind the tonnage, when the lorry's manifest was recorded. An
+    // empty list is not an error: a challan with no lines prints the one summary
+    // row it always printed.
+    manifest: manifest.length
+      ? manifest.map((line) => ({
+        component: line.component,
+        section: line.section,
+        length_m: line.length_m,
+        qty: line.qty,
+        unit: line.unit,
+        remark: line.remark,
+      }))
+      : undefined,
+    pod: (d as any).pod_date || (d as any).pod_by
+      ? { no: (d as any).pod_no || null, date: (d as any).pod_date || null, by: (d as any).pod_by || null }
+      : null,
     priced,
     rate: math.rate,
     gst: math.gst,

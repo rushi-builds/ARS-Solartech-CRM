@@ -371,3 +371,23 @@ CREATE TABLE IF NOT EXISTS order_bom (
 );
 
 CREATE INDEX IF NOT EXISTS idx_order_bom_order ON order_bom(order_id, sort);
+
+-- ---------------------------------------------------------------- what left on the lorry
+-- A dispatch was one row: a quantity in MT, a vehicle and an invoice. A real
+-- challan is a list - "Column 100x50x15x3mm, L-1600 25 Nos" - because a customer
+-- signs for pieces, not for a tonnage.
+CREATE TABLE IF NOT EXISTS dispatch_lines (
+  dispatch_id TEXT NOT NULL,
+  line_no INTEGER NOT NULL,
+  part_code TEXT,
+  component TEXT NOT NULL,
+  section TEXT,
+  finish TEXT,
+  length_m REAL,
+  qty REAL NOT NULL DEFAULT 0,
+  unit TEXT NOT NULL DEFAULT 'Nos',
+  remark TEXT,
+  PRIMARY KEY (dispatch_id, line_no)
+);
+
+CREATE INDEX IF NOT EXISTS idx_dispatch_lines_disp ON dispatch_lines(dispatch_id, line_no);

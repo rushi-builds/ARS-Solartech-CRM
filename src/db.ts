@@ -2996,3 +2996,75 @@ export async function applyBomConfig(
 export async function clearOrderBom(db: D1Database, orderId: string): Promise<void> {
   await db.prepare('DELETE FROM order_bom WHERE order_id = ?').bind(orderId).run();
 }
+
+// ---------------------------------------------------------------- what left on the lorry
+export type ShipLineRow = {
+  line_no: number;
+  part_code: string | null;
+  component: string;
+  section: string | null;
+  finish: string | null;
+  length_m: number | null;
+  qty: number;
+  unit: string;
+  remark: string | null;
+};
+
+/** Every dispatch line in the workspace, grouped by dispatch. One query. */
+export async function listDispatchLines(db: D1Database): Promise<Record<string, ShipLineRow[]>> {
+  const { results } = await db
+    .prepare(`SELECT dispatch_id, line_no, part_code, component, section, finish,
+                     length_m, qty, unit, remark
+              FROM dispatch_lines ORDER BY dispatch_id, line_no`)
+    .all<ShipLineRow & { dispatch_id: string }>();
+  const out: Record<string, ShipLineRow[]> = {};
+  for (const row of results || []) {
+    const { dispatch_id, ...line } = row;
+    (out[dispatch_id] = out[dispatch_id] || []).push(line as ShipLineRow);
+  }
+  return out;
+}
+
+/**
+ * Write what a lorry carried.
+ *
+ * Replaced, not merged: a challan is a list, and a list that lost row 4 is a
+ * different list. Replacing is the only statement that cannot leave yesterday's
+ * row 4 beside today's row 5.
+ */
+export async function saveDispatchLines(db: D1Database, dispatchId: string, lines: ShipLineRow[]): Promise<void> {
+  const statements = [db.prepare('DELETE FROM dispatch_lines WHERE dispatch_id = ?').bind(dispatchId)];
+  lines.forEach((line, i) => {
+    statements.push(
+      db.prepare(
+        `INSERT INTO dispatch_lines
+           (dispatch_id, line_no, part_code, component, section, finish, length_m, qty, unit, remark)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(
+        dispatchId, i + 1, line.part_code || null, String(line.component || 'Part'),
+        line.section || null, line.finish || null, line.length_m ?? null,
+        Number(line.qty) || 0, line.unit || 'Nos', line.remark || null,
+      ),
+    );
+  });
+  await db.batch(statements);
+}
+
+/** One dispatch's lines, for the challan that is about to be built. */
+export async function dispatchLinesOf(db: D1Database, dispatchId: string): Promise<ShipLineRow[]> {
+  const all = await listDispatchLines(db);
+  return all[dispatchId] || [];
+}
+
+/** Proof of delivery: who signed, when, and what they said. */
+export async function setPod(
+  db: D1Database,
+  dispatchId: string,
+  pod: { pod_no?: string | null; pod_date?: string | null; pod_by?: string | null; pod_note?: string | null },
+): Promise<void> {
+  await db
+    .prepare('UPDATE dispatches SET pod_no = ?, pod_date = ?, pod_by = ?, pod_note = ?, updated_at = ? WHERE id = ?')
+    .bind(pod.pod_no ?? null, pod.pod_date ?? null, pod.pod_by ?? null, pod.pod_note ?? null,
+      new Date().toISOString(), dispatchId)
+    .run();
+}

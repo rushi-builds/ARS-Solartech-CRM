@@ -65,6 +65,25 @@ export type InvoiceModel = {
   signatory: string;
   /** One free line for the challan, printed under the load. */
   challanRemark?: string;
+  /**
+   * What the lorry is actually carrying, item by item.
+   *
+   * A challan used to be one line of prose and a tonnage. A customer signs for
+   * pieces: "Column 100x50x15x3mm, L-1600 - 25 Nos". When this is present the
+   * item table becomes that list; when it is absent (an old dispatch, or a shop
+   * that has not started using lines) the single summary line prints exactly as
+   * it always did.
+   */
+  manifest?: Array<{
+    component: string;
+    section?: string | null;
+    length_m?: number | null;
+    qty: number;
+    unit?: string | null;
+    remark?: string | null;
+  }>;
+  /** Proof of delivery, printed on the challan when it is known. */
+  pod?: { no?: string | null; date?: string | null; by?: string | null } | null;
   stamp: string;
 };
 
@@ -467,24 +486,43 @@ function drawInvoice(ctx: Ctx, m: InvoiceModel, logo?: PDFImage): void {
 
   const vehicle = m.refs.find(([k]) => /vehicle/i.test(k));
   tableHead(ctx, cols, M);
-  tableRow(ctx, cols, m.priced
-    ? [
-      { text: '1' },
-      { text: m.item.name, sub: m.item.note },
-      { text: m.item.hsn || '-' },
-      { text: num(m.qty, 2) },
-      { text: inr(m.rate) },
-      { text: m.gst === null ? 'not set' : `${m.gst}%` },
-      { text: inr(m.basic) },
-    ]
-    : [
-      { text: '1' },
-      { text: m.item.name, sub: m.item.note },
-      { text: m.item.hsn || '-' },
-      { text: num(m.qty, 2) },
-      { text: m.date },
-      { text: vehicle ? vehicle[1] : '-' },
-    ], M, () => {});
+  // A challan that carries a manifest prints one row per part. This is the sheet
+  // a customer signs at the gate, so it says what the lorry actually holds -
+  // "Column 100x50x15x3mm, L-1600 - 25 Nos" - rather than a tonnage nobody can
+  // count. The summary row below still prints, so the tonnage the invoice uses is
+  // on the same page as the pieces it is made of.
+  const manifest = !m.priced && Array.isArray(m.manifest) ? m.manifest : [];
+  if (manifest.length) {
+    manifest.forEach((row, i) => {
+      tableRow(ctx, cols, [
+        { text: String(i + 1) },
+        { text: row.component, sub: row.section || '' },
+        { text: '-' },
+        { text: `${num(row.qty, 0)} ${row.unit || 'Nos'}` },
+        { text: m.date },
+        { text: vehicle ? vehicle[1] : '-' },
+      ], M, () => {});
+    });
+  } else {
+    tableRow(ctx, cols, m.priced
+      ? [
+        { text: '1' },
+        { text: m.item.name, sub: m.item.note },
+        { text: m.item.hsn || '-' },
+        { text: num(m.qty, 2) },
+        { text: inr(m.rate) },
+        { text: m.gst === null ? 'not set' : `${m.gst}%` },
+        { text: inr(m.basic) },
+      ]
+      : [
+        { text: '1' },
+        { text: m.item.name, sub: m.item.note },
+        { text: m.item.hsn || '-' },
+        { text: num(m.qty, 2) },
+        { text: m.date },
+        { text: vehicle ? vehicle[1] : '-' },
+      ], M, () => {});
+  }
   ctx.y -= 12;
 
   // Totals, right-aligned under the amount column: the way every Indian invoice

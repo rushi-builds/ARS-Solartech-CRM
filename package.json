@@ -53,6 +53,7 @@
     "smoke:design-desk": "node scripts/smoke-design-desk.mjs",
     "smoke:desks": "node scripts/smoke-desks.mjs",
     "smoke:bom": "node scripts/smoke-bom.mjs",
+    "smoke:ship": "node scripts/smoke-ship.mjs",
     "smoke:person-access": "node scripts/smoke-person-access.mjs",
     "smoke:login-gate": "node scripts/smoke-login-gate.mjs",
     "smoke:grants": "node scripts/smoke-grants.mjs",

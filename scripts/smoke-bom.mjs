@@ -187,7 +187,7 @@ console.log('\nthe server and the schema agree with all of it');
   ok(/CREATE TABLE IF NOT EXISTS bom_configs/.test(schema), 'bom_configs exists');
   ok(/CREATE TABLE IF NOT EXISTS bom_config_lines/.test(schema), 'bom_config_lines exists');
   ok(/CREATE TABLE IF NOT EXISTS order_bom/.test(schema), 'order_bom exists');
-  ok(/SCHEMA_VERSION = 34/.test(schema), 'the schema was versioned for it (34)');
+  ok(/SCHEMA_VERSION = 35/.test(schema), 'the schema was versioned for it (35)');
   ok(/'bom_configs', 'bom_config_lines', 'order_bom',/.test(schema),
     'and the tables wake the poll, so a sheet saved on one screen reaches another');
   ok(/app\.get\('\/api\/bom'/.test(worker), 'the configurations are served');

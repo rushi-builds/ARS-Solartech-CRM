@@ -177,6 +177,10 @@ import {
   listOrderBom,
   applyBomConfig,
   clearOrderBom,
+  listDispatchLines,
+  saveDispatchLines,
+  dispatchLinesOf,
+  setPod,
   listAttachments,
   countAttachments,
   saveAttachment,
@@ -250,6 +254,7 @@ import {
 } from './db';
 import { inspectFile } from './files';
 import { bomQuote, bomTotals, parseBomSheet, type BomLine } from './bom';
+import { deliveryState, shipBalance, shipComplete, shipKey, shipLabel, shipPieces, type ShipLine } from './ship';
 import { csvOf, zipStore } from './backup';
 import {
   DOC_FIELD_LABELS, DOC_NUMBERS, buildInvoice, buildOrderDoc, coverHtml, createShare,
@@ -1967,9 +1972,15 @@ async function snapshot(c: any) {
   // The configurations and the sheets already sold. Two queries for the whole
   // workspace, not one per configuration: a desk that lists twenty sheets must
   // not cost twenty reads, and the sheet itself is small next to the order book.
-  const [bomConfigs, bomLines, bomOrders] = await Promise.all([
-    listBomConfigs(db), listBomLines(db), listOrderBom(db),
+  const [bomConfigs, bomLines, bomOrders, shipLines] = await Promise.all([
+    listBomConfigs(db), listBomLines(db), listOrderBom(db), listDispatchLines(db),
   ]);
+  // Said out loud rather than left to chance: the BOM and the manifests are two
+  // dead weights on every poll when the shop has not started using them, and a
+  // snapshot is parsed by every open tab every twenty seconds. One boolean each,
+  // and an empty map when there is nothing to say.
+  const hasBom = Object.keys(bomOrders).length > 0;
+  const hasShip = Object.keys(shipLines).length > 0;
   const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, heads, today);
   const dash = dashboard(enriched, 16, settings);
@@ -2029,10 +2040,41 @@ async function snapshot(c: any) {
         ...cfg,
         lines: (bomLines[cfg.id] || []).map(bomLineOut),
       })),
-      orders: Object.fromEntries(Object.entries(bomOrders).map(([id, lines]) =>
-        [id, lines.map(bomLineOut)])),
+      // Only orders that actually have a sheet: an order with no BOM sends no key
+      // at all, so a workspace that has not started using sheets pays nothing
+      // for the feature - and a shop with one sheet does not pay for the other
+      // ninety-nine orders' worth of empty arrays.
+      orders: hasBom
+        ? Object.fromEntries(Object.entries(bomOrders).map(([id, lines]) => [id, lines.map(bomLineOut)]))
+        : {},
     },
-    dispatches,
+    // What each lorry carried, and where it got to.
+    //
+    // Deliberately NOT one entry per dispatch id. Every dispatch is already in
+    // the snapshot, so keyed-by-id maps here paid for the ids twice - a tracked
+    // key, a nested object and a delivery object for every lorry the shop has
+    // ever sent. The lines ride on the dispatch row they belong to, and the
+    // delivery state is derived from the three POD columns the row already
+    // carries. Repeating an id costs bytes; `deliveryState` is a pure function,
+    // so the server and the browser work it out from the same fields.
+    // A lorry with no manifest contributes nothing at all, so a workspace that
+    // has not started using lines sends `{}` and pays nothing for the feature.
+    ship: {
+      lines: hasShip
+        ? Object.fromEntries(Object.entries(shipLines).map(([id, rows]) => [id, rows.map(shipLineOut)]))
+        : {},
+    },
+    // A delivery signature is three small fields, and a workspace that has never
+    // recorded one should not pay for the keys on every lorry on every poll. The
+    // columns only appear on a dispatch that actually has a signature; the
+    // screen treats a missing key as "in transit", which is the truth.
+    dispatches: dispatches.map((d: any) => {
+      if (!d.pod_date && !d.pod_by && !d.pod_no) {
+        const { pod_date, pod_by, pod_no, pod_note, ...rest } = d;
+        return rest;
+      }
+      return d;
+    }),
     stakeholders,
     deptPeople: rosterWithCaps(roster, users, settings),
     stageRequests,
@@ -3195,6 +3237,127 @@ app.delete('/api/orders/:id/bom', async (c) => {
   await clearOrderBom(c.env.DB, id);
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'bom', `BOM cleared from ${id}`);
   return c.json({ ok: true, ...await receipt(c) });
+});
+
+// ---------------------------------------------------------------- what left on the lorry
+/** A dispatch line as the browser, the challan and the balance all read it. */
+function shipLineOut(line: any) {
+  return {
+    line_no: Number(line.line_no) || 0,
+    part_code: line.part_code || null,
+    component: String(line.component || ''),
+    section: line.section || null,
+    finish: line.finish || null,
+    length_m: line.length_m === null || line.length_m === undefined ? null : Number(line.length_m),
+    qty: Number(line.qty) || 0,
+    unit: String(line.unit || 'Nos'),
+    remark: line.remark || null,
+  };
+}
+
+/**
+ * What is still in the yard, per item, for one order.
+ *
+ * `ordered` is the order's own BOM sheet multiplied by its table count - the
+ * table count is a property of the order, so it is applied here rather than
+ * stored on every line. An order with no sheet has no `ordered` side, and the
+ * answer is simply what the lorries carried.
+ */
+async function orderBalance(db: D1Database, orderId: string) {
+  const [bom, lines] = await Promise.all([listOrderBom(db), listDispatchLines(db)]);
+  const order = await db.prepare('SELECT id, mt, tables FROM orders WHERE id = ?').bind(orderId).first<any>();
+  const tables = Math.max(1, Number(order?.tables) || 1);
+  // One table's sheet, multiplied by how many tables the order is: the sheet is
+  // written for one, and an order for six is that sheet six times over.
+  const sheet = (bom[orderId] || []).map((line) => ({ ...line, qty: (Number(line.qty) || 0) * tables }));
+  // Only the dispatches belonging to THIS order count against it.
+  const mine = await db.prepare('SELECT id FROM dispatches WHERE order_id = ?').bind(orderId).all<{ id: string }>();
+  const ids = new Set((mine.results || []).map((r) => r.id));
+  const forOrder: ShipLine[] = Object.entries(lines)
+    .filter(([dispatchId]) => ids.has(dispatchId))
+    .flatMap(([, rows]) => rows as ShipLine[]);
+  return { balance: shipBalance(sheet as any, forOrder), sheet, tables };
+}
+
+/** Put the manifest on a dispatch, or read it back. */
+app.get('/api/dispatches/:id/lines', async (c) => {
+  const lines = await dispatchLinesOf(c.env.DB, c.req.param('id'));
+  return c.json({ ok: true, lines: lines.map(shipLineOut), pieces: shipPieces(lines as any) });
+});
+
+app.put('/api/dispatches/:id/lines', async (c) => {
+  const denied = guard(c, 'disp');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const row = await c.env.DB.prepare('SELECT id, order_id FROM dispatches WHERE id = ?').bind(id).first<any>();
+  if (!row) return c.json({ error: 'not_found' }, 404);
+  const body = await jsonBody(c);
+  const raw = Array.isArray(body.lines) ? body.lines.slice(0, 200) : [];
+  const lines = raw
+    .filter((l: any) => l && String(l.component || '').trim())
+    .map((l: any, i: number) => ({
+      line_no: i + 1,
+      part_code: str(l.part_code, 40),
+      component: str(l.component, 200) || 'Part',
+      section: str(l.section, 120),
+      finish: str(l.finish, 20),
+      length_m: num(l.length_m),
+      qty: num(l.qty) ?? 0,
+      unit: str(l.unit, 12) || 'Nos',
+      remark: str(l.remark, 200),
+    }));
+  const me: User = c.get('user');
+  await saveDispatchLines(c.env.DB, id, lines as any);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'dispatch', id, 'lines',
+    `${lines.length} line(s) on ${id}`);
+  return c.json({ ok: true, lines: lines.map(shipLineOut), pieces: shipPieces(lines as any), ...await receipt(c) });
+});
+
+/** Proof of delivery. The signature the shop could not produce before. */
+app.post('/api/dispatches/:id/pod', async (c) => {
+  const denied = guard(c, 'disp');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const row = await c.env.DB.prepare('SELECT id, adate FROM dispatches WHERE id = ?').bind(id).first<any>();
+  if (!row) return c.json({ error: 'not_found' }, 404);
+  const body = await jsonBody(c);
+  // A signature with no date is not a delivery: it is a note. The date defaults
+  // to today only when a signature is actually named.
+  const by = str(body.pod_by, 120);
+  const on = str(body.pod_date, 20) || (body.clear ? null : (by ? todayISO() : null));
+  if (!body.clear && !on) {
+    return c.json({ error: 'pod_date_required', message: 'When did it reach them?' }, 400);
+  }
+  await setPod(c.env.DB, id, {
+    pod_no: str(body.pod_no, 60),
+    pod_date: on,
+    pod_by: by,
+    pod_note: str(body.pod_note, 400),
+  });
+  const me: User = c.get('user');
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'dispatch', id, on ? 'pod' : 'pod_clear',
+    on ? `Delivery signed by ${by || 'the customer'} on ${on}` : `Delivery signature removed from ${id}`);
+  return c.json({ ok: true, pod: { pod_no: str(body.pod_no, 60), pod_date: on, pod_by: by }, ...await receipt(c) });
+});
+
+/** The order's balance, item by item. */
+app.get('/api/orders/:id/ship', async (c) => {
+  const id = c.req.param('id');
+  const { balance, tables } = await orderBalance(c.env.DB, id);
+  const dispatches = await c.env.DB
+    .prepare('SELECT id, qty, adate, pdate, vehicle, pod_date, pod_by, pod_no FROM dispatches WHERE order_id = ? ORDER BY id')
+    .bind(id).all<any>();
+  const today = todayISO();
+  return c.json({
+    ok: true,
+    tables,
+    balance,
+    complete: shipComplete(balance),
+    dispatches: (dispatches.results || []).map((d) => ({
+      ...d,
+      delivery: deliveryState(d, today),
+    })),
+  });
 });
 
 // ---------------------------------------------------------------- department people
