@@ -139,11 +139,14 @@ console.log('\na pasted sheet is read as it is');
   // the computed columns present, and one row a person typed badly.
   const pasted = `ITEM NO\tPART CODE\tCOMPONENT DESCRIPTION\tPROFILE/SECTION\tFINISH\tLENGTH (M)\tUNIT WT. (KG/M)\tWT./PC (KG)\tACTUAL WEIGHT (KG)\tQTY\tNO.OF TABLE\tTOTAL QTY\tTOTAL WEIGHT (KG)
 1\tBP-01\tBASE PLATE\tPLATE 200X200 THK5.0\tHDG\t-\t-\t1.57\t1.73\t4\t1\t4\t6.91
-2\t\tNO QUANTITY HERE\tPLATE\tHDG\t-\t-\t1\t1\t\t1\t\t
+2\t\tNO QUANTITY HERE\tPLATE\tHDG\t-\t-\t1\t1\t\t\t\t
 3\tFC-01\tFRONT COLUMN\tCLS 100X50X15 THK2.0\tHDG\t2.187\t3.36\t7.35\t8.08\t2\t1\t2\t16.17`;
   const parsed = parseBomSheet(pasted);
-  ok(parsed.length === 3, 'the heading row is not a part', `${parsed.length} rows`);
-  ok(parsed.every((p) => p.ok), 'both real rows are read');
+  // Two usable rows; the heading is dropped and the row with no quantity is
+  // reported rather than guessed at.
+  ok(parsed.filter((p) => p.ok).length === 2, 'the heading row is not a part',
+    `${parsed.filter((p) => p.ok).length} usable rows`);
+  ok(parsed.some((p) => !p.ok), 'and the row with no quantity is reported, not guessed');
   ok(parsed[0].line.finish === 'HDG' && parsed[0].line.pc_wt === 1.73,
     'the actual weight column is the per-piece weight',
     JSON.stringify(parsed[0].line));

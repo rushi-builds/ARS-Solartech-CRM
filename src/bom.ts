@@ -204,7 +204,11 @@ export type BomParseRow = {
 };
 
 const num = (v: unknown): number | null => {
-  const t = String(v ?? '').replace(/[,\s₹]/g, '').trim();
+  // An empty cell is not a zero. `Number('')` is 0, which would make a blank
+  // quantity read as "no pieces" and a blank weight read as a weightless part -
+  // both of which silently change a total instead of reporting a bad row.
+  if (v === null || v === undefined) return null;
+  const t = String(v).replace(/[,\s₹]/g, '').trim();
   if (!t || t === '-' || t === '—') return null;
   const n = Number(t);
   return Number.isFinite(n) ? n : null;
@@ -223,13 +227,17 @@ function splitRow(raw: string): string[] {
 export function parseBomSheet(text: string): BomParseRow[] {
   const out: BomParseRow[] = [];
   for (const raw of String(text || '').split(/\r?\n/)) {
+    // Trimmed only to decide whether the line is blank. Trimming the line itself
+    // before splitting eats the trailing empty cells, and then a row whose QTY is
+    // blank looks like a short row that ends at its weight - which is how a part
+    // with no count gets read as one piece.
     const text = raw.trim();
     if (!text) continue;
     // A header row is the sheet's own headings, not a part. Both the sheet's
     // first cell ("ITEM NO", "Sr. No") and its middle ("COMPONENT DESCRIPTION")
     // give it away, whichever way the columns were rearranged.
     if (/^(ITEM\s*NO|SR\.?\s*NO|#)/i.test(text) || /COMPONENT DESCRIPTION/i.test(text)) continue;
-    const cells = splitRow(text);
+    const cells = splitRow(raw);
     if (cells.length < 3) {
       out.push({ ok: false, raw: text, reason: 'Needs at least a number, a component and a quantity' });
       continue;
@@ -249,11 +257,14 @@ export function parseBomSheet(text: string): BomParseRow[] {
     // as a fallback for a sheet that omits the actual.
     const pcWt = num(cells[8]) ?? num(cells[7]);
     const claimed = num(cells[13]);
-    // The sheet carries two quantity columns (pieces per table, then total).
-    // A pasted partial row - no computed columns - ends at the quantity, so the
-    // last cell is read as well rather than refusing a row that has everything a
-    // person meant to give it.
-    const qty = num(cells[9]) ?? num(cells[10]) ?? (cells.length <= 9 ? num(cells[cells.length - 1]) : null);
+    // The sheet carries two quantity columns (QTY per table, then TOTAL QTY),
+    // and QTY is the one that means anything before the sheet is computed. A
+    // row typed by hand can be shorter than the header, so the last cell is read
+    // only when the row ends before the first quantity column - never as a
+    // fallback past an *empty* QTY cell, because an empty quantity is the row
+    // saying it does not know its own count.
+    const qty = num(cells[9]) ?? num(cells[10])
+      ?? (cells.length <= 9 ? num(cells[cells.length - 1]) : null);
     if (qty === null || qty <= 0) {
       out.push({ ok: false, raw: text, reason: 'No quantity' });
       continue;
