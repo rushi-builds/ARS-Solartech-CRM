@@ -71,6 +71,12 @@ function n1(v) {
   if (!Number.isFinite(x)) return '-';
   return String(Math.round(x * 10) / 10);
 }
+/** Millimetre-accurate: a cut length is written 1.600, not 1.6. */
+function n3(v) {
+  const x = Number(v);
+  if (!Number.isFinite(x)) return '-';
+  return String(Math.round(x * 1000) / 1000);
+}
 function initials(name, email) {
   const src = (name || email || '?').trim();
   const parts = src.replace(/@.*/, '').split(/[\s._-]+/).filter(Boolean);
@@ -3060,6 +3066,60 @@ function ragBadge(rag) {
  * It also refuses to flatter itself. If QC has not been cleared, the sheet says
  * so in the stage list instead of showing a clean document.
  */
+/**
+ * What is on the lorry, as the sheet the customer signs.
+ *
+ * This page has called itself "Packing list & delivery challan" since it was
+ * written, and until now the only list on it was the order's stages: the parts
+ * went out on a PDF nobody could edit, and the printable kit showed a tonnage.
+ * A packing list without the packing is a heading.
+ *
+ * The tonnage still prints underneath, because it is what the invoice is worked
+ * out from and the two must be readable against each other.
+ */
+function kitParts(d, dispatchId) {
+  const lines = shipLinesOf(dispatchId);
+  const pieces = lines.filter((l) => (l.unit || 'Nos') === 'Nos')
+    .reduce((n, l) => n + (Number(l.qty) || 0), 0);
+  if (!lines.length) {
+    return `<section class="kit-parts empty">
+      <h2>Packing list</h2>
+      <p class="kit-none">No pieces were recorded against this lorry. The sheet still carries the tonnage
+      below, which is what the customer signs for at the gate.</p>
+      ${cap('disp') ? `<button type="button" class="btn ghost small no-print" data-act="ship-edit"
+        data-id="${esc(dispatchId)}">${icon('box')} Add the pieces</button>` : ''}
+    </section>`;
+  }
+  return `<section class="kit-parts">
+    <h2>Packing list</h2>
+    <table class="kit-lines">
+      <thead><tr>
+        <th class="n">#</th><th>Part code</th><th>Description</th><th>Section</th>
+        <th class="n">L (m)</th><th class="n">Qty</th><th>Unit</th><th>Finish</th><th>Remark</th>
+      </tr></thead>
+      <tbody>
+        ${lines.map((l, i) => `<tr>
+          <td class="n">${i + 1}</td>
+          <td class="mono">${esc(l.part_code || '-')}</td>
+          <td><b>${esc(l.component || 'Part')}</b></td>
+          <td>${esc(l.section || '-')}</td>
+          <td class="n">${l.length_m ? n3(l.length_m) : '-'}</td>
+          <td class="n">${n1(l.qty)}</td>
+          <td>${esc(l.unit || 'Nos')}</td>
+          <td>${esc(l.finish || '-')}</td>
+          <td class="rm">${esc(l.remark || '')}</td>
+        </tr>`).join('')}
+      </tbody>
+      <tfoot><tr>
+        <td colspan="5">${lines.length} line${lines.length === 1 ? '' : 's'}</td>
+        <td class="n" colspan="4">${pieces} Nos${d.qty ? ` · ${n1(d.qty)} MT` : ''}</td>
+      </tr></tfoot>
+    </table>
+    ${cap('disp') ? `<button type="button" class="btn ghost small no-print" data-act="ship-edit"
+      data-id="${esc(dispatchId)}">${icon('pencil')} Edit the pieces</button>` : ''}
+  </section>`;
+}
+
 function viewKit(orderId, dispatchId) {
   const kit = orderId ? { orderId, dispatchId } : (S.kit || {});
   const o = (S.d.orders || []).find((x) => x.id === kit.orderId);
@@ -3132,6 +3192,8 @@ function viewKit(orderId, dispatchId) {
         <div><span>Quantity</span><b>${n1(d.qty)} MT</b></div>
         <div><span>Dispatched</span><b>${fmt(d.adate || d.pdate)}</b></div>
       </div>
+
+      ${kitParts(d, dispatchId)}
 
       <section class="kit-two">
         <div>
@@ -7784,6 +7846,9 @@ function shipEditModal(dispatchId) {
   const d = (S.d.dispatches || []).find((x) => x.id === dispatchId) || {};
   const start = shipLinesOf(dispatchId).map((l) => ({ ...l }));
   const rows = start.length ? start : [{ component: '', section: '', length_m: null, qty: 1, unit: 'Nos' }];
+  // A lorry is almost always one finish - everything on it went through the same
+  // bath. New rows inherit it so twelve parts do not mean twelve selections.
+  shipFinish = (start.find((l) => l.finish) || {}).finish || '';
   shipRows = rows;
   modal({
     title: `What is on ${dispatchId}?`,
@@ -7813,10 +7878,42 @@ function shipEditModal(dispatchId) {
 }
 
 let shipRows = [];
+/** The finish a newly added row starts with, taken from what is already on the lorry. */
+let shipFinish = '';
 
+/**
+ * The finishes the shop actually sends steel out in.
+ *
+ * Free text would be more flexible and less useful: "HDG", "hdg" and "Hot dip"
+ * are three keys for one thing, and the challan is read by a customer who
+ * compares it against what arrived. A short fixed list with a blank for the
+ * uncoated case, and a finish that is not on it is written in the remark.
+ */
+const SHIP_FINISHES = ['HDG', 'Powder', 'Mild steel', 'Painted'];
+
+/**
+ * One row per part, with everything the challan prints.
+ *
+ * `part_code`, `finish` and `remark` were missing from this form for a season
+ * while the table, the API and the printed challan all carried them - so a yard
+ * that put "SB-4471, Powder" on a paper slip could not put it on the sheet the
+ * customer signs. The columns were already there; only the boxes were not.
+ *
+ * Six inputs on one line is a table, not a form: this is read left to right the
+ * way the challan reads, and a part is added by pressing + and typing.
+ */
 function shipEditRowsHtml() {
-  return `<div class="se-head"><span>Part</span><span>Section</span><span class="num">L (m)</span><span class="num">Qty</span><span>Unit</span><span></span></div>
-  ${shipRows.map((r, i) => `<div class="se-row" data-row="${i}">
+  return `<div class="se-head">
+    <span>Part code</span><span>Part</span><span>Section</span>
+    <span class="num">L (m)</span><span class="num">Qty</span><span>Unit</span>
+    <span>Finish</span><span>Remark</span><span></span></div>
+  ${shipRows.map((r, i) => {
+    const finish = String(r.finish || '');
+    // A stored finish that is not on the list still has to survive an edit, so it
+    // is offered as its own option rather than silently dropped on save.
+    const extra = finish && !SHIP_FINISHES.includes(finish);
+    return `<div class="se-row" data-row="${i}">
+    <input data-se="part_code" value="${esc(r.part_code || '')}" placeholder="2PX3-01" aria-label="Part code" class="mono" />
     <input data-se="component" value="${esc(r.component || '')}" placeholder="Column 100x50x15" aria-label="Part" />
     <input data-se="section" value="${esc(r.section || '')}" placeholder="CLS 100X50X15" aria-label="Section" />
     <input data-se="length_m" value="${r.length_m ?? ''}" type="number" step="0.001" placeholder="1.600" aria-label="Length in metres" />
@@ -7824,8 +7921,15 @@ function shipEditRowsHtml() {
     <select data-se="unit" aria-label="Unit">
       ${['Nos', 'Mtr', 'Kg', 'Set'].map((u) => `<option value="${u}"${(r.unit || 'Nos') === u ? ' selected' : ''}>${u}</option>`).join('')}
     </select>
+    <select data-se="finish" aria-label="Finish">
+      <option value=""${finish ? '' : ' selected'}>-</option>
+      ${SHIP_FINISHES.map((f) => `<option value="${esc(f)}"${finish === f ? ' selected' : ''}>${esc(f)}</option>`).join('')}
+      ${extra ? `<option value="${esc(finish)}" selected>${esc(finish)}</option>` : ''}
+    </select>
+    <input data-se="remark" value="${esc(r.remark || '')}" placeholder="site B, fragile" aria-label="Remark" />
     <button type="button" class="icon-btn" data-act="ship-del" data-row="${i}" title="Remove this row">×</button>
-  </div>`).join('')}`;
+  </div>`;
+  }).join('')}`;
 }
 
 function readShipRows() {
@@ -7834,11 +7938,14 @@ function readShipRows() {
   return [...host.querySelectorAll('.se-row')].map((row) => {
     const get = (k) => row.querySelector(`[data-se="${k}"]`)?.value || '';
     return {
+      part_code: get('part_code').trim() || null,
       component: get('component').trim(),
-      section: get('section').trim(),
+      section: get('section').trim() || null,
+      finish: get('finish').trim() || null,
       length_m: get('length_m') ? Number(get('length_m')) : null,
       qty: Number(get('qty')) || 0,
       unit: get('unit') || 'Nos',
+      remark: get('remark').trim() || null,
     };
   }).filter((r) => r.component);
 }
@@ -19985,7 +20092,15 @@ const ACTIONS = {
   'ship-edit': (el) => shipEditModal(el.dataset.id),
   'pod-open': (el) => podModal(el.dataset.id),
   'ship-add': () => {
-    shipRows.push({ component: '', section: '', length_m: null, qty: 1, unit: 'Nos' });
+    // Pick up whatever the last row says before adding, so the reader is not
+    // looking at a stale list when they press + after typing.
+    const typed = readShipRows();
+    if (typed.length) shipRows = typed;
+    shipRows.push({
+      component: '', section: '', part_code: null, remark: null,
+      finish: shipFinish || (shipRows.find((r) => r.finish) || {}).finish || null,
+      length_m: null, qty: 1, unit: 'Nos',
+    });
     const host = document.querySelector('[data-ship-edit]');
     if (host) host.innerHTML = shipEditRowsHtml();
     const total = document.querySelector('[data-ship-total]');

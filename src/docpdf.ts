@@ -76,7 +76,11 @@ export type InvoiceModel = {
    */
   manifest?: Array<{
     component: string;
+    /** The part number the BOM and the yard both use. */
+    part_code?: string | null;
     section?: string | null;
+    /** HDG, Powder, Mild steel - what came back from the bath. */
+    finish?: string | null;
     length_m?: number | null;
     qty: number;
     unit?: string | null;
@@ -504,11 +508,11 @@ function drawInvoice(ctx: Ctx, m: InvoiceModel, logo?: PDFImage): void {
     ]
     : [
       { label: '#', w: 22 },
-      { label: 'Description of supply', w: 235 },
-      { label: 'HSN / SAC', w: 52 },
-      { label: 'Qty (MT)', w: 50, align: 'right' },
-      { label: 'Dispatched on', w: 80, align: 'right' },
-      { label: 'Vehicle', w: 84, align: 'right' },
+      { label: 'Description of supply', w: 200 },
+      { label: 'Finish', w: 58 },
+      { label: 'Qty', w: 50, align: 'right' },
+      { label: 'Dispatched on', w: 78, align: 'right' },
+      { label: 'Vehicle', w: 82, align: 'right' },
     ];
   // Column widths were chosen for a 523pt content box; spread any slack into
   // the description so the table always reaches the right margin.
@@ -523,17 +527,44 @@ function drawInvoice(ctx: Ctx, m: InvoiceModel, logo?: PDFImage): void {
   // count. The summary row below still prints, so the tonnage the invoice uses is
   // on the same page as the pieces it is made of.
   const manifest = !m.priced && Array.isArray(m.manifest) ? m.manifest : [];
+
+  // A remark is a third line on the row and tableRow does not have one, so the
+  // descriptions are pre-wrapped: the part, then its code, then a length and a
+  // remark if there are any. Everything a shop writes on a paper slip about a
+  // part belongs on the line the customer reads, not in a margin.
+  const describe = (row: typeof manifest[number]): { text: string; sub?: string } => {
+    const name = String(row.component || 'Part');
+    const bits: string[] = [];
+    if (row.part_code) bits.push(String(row.part_code));
+    if (row.length_m) bits.push(`L-${num(Math.round(row.length_m * 1000), 0)}`);
+    if (row.remark) bits.push(String(row.remark));
+    const sub = [bits.join(' · ')].filter(Boolean).join(' ');
+    return sub ? { text: name, sub } : { text: name };
+  };
+
   if (manifest.length) {
     manifest.forEach((row, i) => {
       tableRow(ctx, cols, [
         { text: String(i + 1) },
-        { text: row.component, sub: row.section || '' },
-        { text: '-' },
+        describe(row),
+        { text: row.finish ? String(row.finish) : '-' },
         { text: `${num(row.qty, 0)} ${row.unit || 'Nos'}` },
         { text: m.date },
         { text: vehicle ? vehicle[1] : '-' },
       ], M, () => {});
     });
+    // The comment above promised this row and the code did not draw it. A
+    // challan that lists twenty pieces and never states the weight leaves the
+    // e-way bill without the one figure it is built on - so the tonnage is
+    // printed under the pieces it is made of, every time there are pieces.
+    if (m.qty) {
+      ctx.y -= 10;
+      rule(ctx, ctx.y, 1.1, INK);
+      ctx.y -= 8;
+      textAt(ctx, `Total ${num(manifest.reduce((n, r) => n + (Number(r.qty) || 0), 0), 0)} Nos in ${manifest.length} line${manifest.length === 1 ? '' : 's'}`, M + 4, ctx.y, { size: 8, medium: true, color: GREY });
+      textAt(ctx, `${num(m.qty, 2)} MT`, M, ctx.y, { size: 9, bold: true, align: 'right', width: A4.w - 2 * M });
+      ctx.y -= 6;
+    }
   } else {
     tableRow(ctx, cols, m.priced
       ? [
@@ -548,8 +579,10 @@ function drawInvoice(ctx: Ctx, m: InvoiceModel, logo?: PDFImage): void {
       : [
         { text: '1' },
         { text: m.item.name, sub: m.item.note },
-        { text: m.item.hsn || '-' },
-        { text: num(m.qty, 2) },
+        // The summary row has no finish of its own: it is the tonnage line, and
+        // the finish belongs to the pieces above it.
+        { text: '-' },
+        { text: `${num(m.qty, 2)} MT` },
         { text: m.date },
         { text: vehicle ? vehicle[1] : '-' },
       ], M, () => {});

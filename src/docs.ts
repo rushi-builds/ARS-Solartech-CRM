@@ -596,7 +596,9 @@ export async function buildInvoice(db: D1Database, dispatchId: string): Promise<
     manifest: manifest.length
       ? manifest.map((line) => ({
         component: line.component,
+        part_code: line.part_code,
         section: line.section,
+        finish: line.finish,
         length_m: line.length_m,
         qty: line.qty,
         unit: line.unit,

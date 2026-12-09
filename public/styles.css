@@ -6369,10 +6369,14 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .pod-chip.wait { color: var(--warn-ink); background: var(--warn-soft); }
 .pod-btn { margin-top: 5px; margin-left: 6px; }
 
-/* The packing-list editor: a table, because a lorry holds many rows. */
+/* The packing-list editor: a table, because a lorry holds many rows.
+ * Eight columns is the width of a challan line, and it needs the wide modal -
+ * a part number, a section, a length, a quantity, a unit, a finish and a remark
+ * are not a form's worth of questions, they are one line of paper. */
 .ship-edit { border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
 .se-head, .se-row {
-  display: grid; grid-template-columns: 1.4fr 1.4fr 78px 66px 78px 32px;
+  display: grid;
+  grid-template-columns: 96px minmax(130px, 1.7fr) minmax(110px, 1.4fr) 64px 52px 62px 84px minmax(90px, 1fr) 32px;
   gap: 6px; align-items: center; padding: 6px 8px;
 }
 .se-head {
@@ -6398,11 +6402,26 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   background: var(--surface-2); border: 1px solid var(--line); color: var(--text);
 }
 
+/* Between a laptop and a phone: the remark is the first thing to go, because
+ * the part, its section and its finish are what the yard reads. */
+@media (max-width: 1180px) {
+  .se-head, .se-row {
+    grid-template-columns: 86px minmax(110px, 1.6fr) minmax(90px, 1.2fr) 58px 48px 58px 78px 30px;
+  }
+  .se-row [data-se="remark"], .se-head span:nth-child(8) { display: none; }
+}
+
 @media (max-width: 640px) {
   .bom-head, .bom-row { grid-template-columns: 26px 1fr 54px 48px; }
   .bom-sec, .bom-head span:nth-child(3) { display: none; }
-  .se-head, .se-row { grid-template-columns: 1fr 1fr 60px; }
-  .se-row select, .se-head span:nth-child(5) { display: none; }
+  /* A phone gets the four that are always filled in. The rest are still stored
+   * and still print on the challan - they are simply not worth a scroll each. */
+  .se-head, .se-row { grid-template-columns: 1fr 1fr 56px 30px; }
+  .se-row [data-se="part_code"], .se-row [data-se="section"],
+  .se-row [data-se="finish"], .se-row [data-se="remark"],
+  .se-head span:nth-child(1), .se-head span:nth-child(3),
+  .se-head span:nth-child(7), .se-head span:nth-child(8) { display: none; }
+  .se-row [data-se="length_m"], .se-head span:nth-child(4) { display: block; }
 }
 
 /* ── when the money comes in ──────────────────────────────────
@@ -6746,4 +6765,36 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .jw-money { text-align: left; }
   .jw-act { justify-content: flex-start; }
   .jw-form { grid-template-columns: 1fr; }
+}
+
+/* ── the packing list on the lorry's own sheet ──────────────────
+ * The page called itself a packing list and carried a tonnage. This is the
+ * table that earns the name. Printed, it must read at arm's length in a yard,
+ * so the rows are roomier than the screen version and the part code is mono.
+ */
+.kit-parts { margin-top: 4px; }
+.kit-parts h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: #4b5563; margin: 0 0 8px; }
+.kit-lines { width: 100%; border-collapse: collapse; }
+.kit-lines th {
+  text-align: left; font-size: 8.5px; font-weight: 700; letter-spacing: .07em;
+  text-transform: uppercase; color: #6b7280; padding: 5px 6px;
+  border-bottom: 1.2px solid #14161a; white-space: nowrap;
+}
+.kit-lines td { padding: 6px; font-size: 11px; border-bottom: 1px solid #eceef1; vertical-align: top; }
+.kit-lines .mono { font-family: var(--mono, ui-monospace, monospace); font-size: 10.5px; }
+.kit-lines .n { text-align: right; font-variant-numeric: tabular-nums; }
+.kit-lines .rm { color: #6b7280; }
+.kit-lines tbody tr:nth-child(even) td { background: #fafbfc; }
+.kit-lines tfoot td {
+  border-bottom: 0; border-top: 1.2px solid #14161a;
+  font-weight: 700; font-size: 11.5px; padding-top: 8px;
+}
+.kit-parts .btn { margin-top: 10px; }
+.kit-none { margin: 0 0 8px; font-size: 11.5px; color: #6b7280; max-width: 62ch; }
+
+@media print {
+  .kit-parts .btn { display: none; }
+  .kit-lines { page-break-inside: auto; }
+  .kit-lines tr { page-break-inside: avoid; }
+  .kit-lines thead { display: table-header-group; }
 }
