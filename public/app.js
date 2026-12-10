@@ -10437,6 +10437,11 @@ function accessCardHtml(canEdit, canPower) {
       : (page.key === 'page_workspace'
         ? 'Signing in, and any access the office adds for itself.'
         : 'Only the screen itself.'));
+  // One screen that opens with another: Quotations is the order book's paper,
+  // and it is answered by the same tick, so the panel says so rather than
+  // leaving somebody hunting for a tab that is never coming.
+  const alsoOpens = !allPages && page.key === 'page_orders'
+    ? '<p class="set-line" style="margin:6px 0 0">Quotations open with this page.</p>' : '';
 
   const addAccess = (!allPages && page.key === 'page_workspace') ? `<div class="access-add">
         <input class="role-input" data-access-new maxlength="40" autocomplete="off" placeholder="New access, e.g. Login" ${canEdit ? '' : 'disabled'} />
@@ -10479,7 +10484,7 @@ function accessCardHtml(canEdit, canPower) {
       <div class="acc-detail" role="tabpanel">
         <div class="acc-detail-top">
           <div><h4 class="acc-detail-h">${esc(title)}</h4>
-            <p class="set-line">${esc(subtitle)}</p></div>
+            <p class="set-line">${esc(subtitle)}</p>${alsoOpens}</div>
           ${!allPages && page.group === 'Administration' ? `<span class="acc-lock-chip" title="Only an Administration account can give this">&#128274; Administration</span>` : ''}
         </div>
         <div class="acc-levels" role="group" aria-label="What this person may do here">
