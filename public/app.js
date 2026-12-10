@@ -8607,7 +8607,16 @@ function viewSales() {
   // An open lead is a drawer over the board, not a separate page: a rep works
   // down a call list and opens four in a row, and losing the list between them
   // is the difference between a tool and a form.
-  if (S.lead.id === '__new__') return leadNewHtml();
+  if (S.lead.id === '__new__') {
+    // A sheet nobody may save is a form that lies. The button is hidden without
+    // `lead`, and this is the second half of that: reaching it by any other way
+    // gets a sentence rather than a save that fails.
+    if (!cap('lead')) {
+      return `<div class="card"><div class="empty">Recording an enquiry needs the Record an enquiry tick.
+        An admin can give it in Access control, under Sales desk.</div></div>`;
+    }
+    return leadNewHtml();
+  }
   if (S.lead.id) return leadDrawerHtml();
 
   if (!D.fresh) {
@@ -8661,7 +8670,7 @@ function viewSales() {
         <label class="search-wrap">${icon('search')}
           <input class="search" id="salesQ" placeholder="Search name, site, phone, rep…" value="${esc(D.q || '')}" />
         </label>
-        ${cap('order') ? `<button class="btn primary small" data-act="lead-new">${icon('plus')} New enquiry</button>` : ''}
+        ${cap('lead') ? `<button class="btn primary small" data-act="lead-new">${icon('plus')} New enquiry</button>` : ''}
       </div>
     </div>
     <div class="sales-tabs">
@@ -8679,7 +8688,7 @@ function viewSales() {
            <div>${rows.length ? 'Nothing in this tab.' : 'No enquiry is recorded yet.'}</div>
            <small class="hint">${rows.length ? 'Try another tab, or clear the search.'
              : 'Every order starts as a phone call. Record it here and it will not be forgotten.'}</small>
-           ${rows.length ? '' : (cap('order') ? `<button class="btn primary small" data-act="lead-new" style="margin-top:12px">${icon('plus')} New enquiry</button>` : '')}
+           ${rows.length ? '' : (cap('lead') ? `<button class="btn primary small" data-act="lead-new" style="margin-top:12px">${icon('plus')} New enquiry</button>` : '')}
          </div>`}
   </div>
 
@@ -8855,7 +8864,11 @@ function leadDrawerHtml() {
   }
   const l = L.row;
   const form = L.form || {};
-  const readOnly = !cap('order');
+  // Read-only here is "holds none of the desk's three acts", not "cannot raise an
+  // order". A telecaller has `lead` and not `order`, and the drawer used to hide
+  // every control from them - a screen where the person doing the work saw no
+  // way to do it.
+  const readOnly = !(cap('lead') || cap('lfup') || cap('lwon'));
   const v = (k, d) => (k in form ? form[k] : (l[k] === null || l[k] === undefined ? (d === undefined ? '' : d) : l[k]));
   const stages = (S.sales.stages || []);
   const open = l.open;
@@ -8889,23 +8902,31 @@ function leadDrawerHtml() {
         ${l.overdue ? `<small class="sub-line">${l.overdue}d late</small>` : ''}</div>
     </div>
 
-    ${open && !readOnly ? `<div class="lead-followup">
-      <strong>Log a call and set the next one.</strong>
+    ${open && !readOnly && (cap('lead') || cap('lfup')) ? `<div class="lead-followup">
+      <strong>${cap('lfup') ? 'Log a call and set the next one.' : 'Log a call.'}</strong>
       <div class="inline" style="margin-top:8px">
         <input class="input" id="leadNote" placeholder="They said…" value="${esc(v('note') || '')}" style="flex:1" />
-        <input class="input" id="leadNext" type="date" value="${esc(v('follow_up_on_quick') || '')}" style="max-width:170px" />
-        <button class="btn primary small" data-act="lead-touch">Log it</button>
+        ${cap('lfup') ? `<input class="input" id="leadNext" type="date" value="${esc(v('follow_up_on_quick') || '')}" style="max-width:170px" />` : ''}
+        ${cap('lead') ? `<button class="btn primary small" data-act="lead-touch">Log it</button>` : ''}
       </div>
-      <div style="margin-top:8px">${quickDateButtons(l.id)}</div>
+      ${cap('lfup') ? `<div style="margin-top:8px">${quickDateButtons(l.id)}</div>`
+        : `<p class="hint" style="margin-top:6px">Logging the call is yours. Setting the next date belongs to somebody with Follow-up.</p>`}
     </div>` : ''}
 
-    ${open && !readOnly ? `<div class="lead-move">
+    ${open && !readOnly && (cap('lfup') || cap('lwon')) ? `<div class="lead-move">
       <strong>Move it</strong>
       <div class="inline" style="margin-top:8px;flex-wrap:wrap">
-        ${nextStage.map((s) => `<button class="btn ${s.key === 'won' ? 'primary' : ''} small" data-act="lead-stage"
-          data-id="${esc(l.id)}" data-stage="${esc(s.key)}">${esc(s.label)}</button>`).join('')}
+        ${nextStage.map((s) => {
+          // Moving a deal along is Follow-up work; ending it - won, or lost with
+          // a reason - is the tick that moves the numbers a review is held on.
+          const needs = (s.key === 'won' || s.key === 'lost') ? 'lwon' : 'lfup';
+          if (!cap(needs)) return '';
+          return `<button class="btn ${s.key === 'won' ? 'primary' : ''} small" data-act="lead-stage"
+          data-id="${esc(l.id)}" data-stage="${esc(s.key)}">${esc(s.label)}</button>`;
+        }).join('')}
       </div>
-    </div>` : ''}
+    </div>` : (open && !readOnly ? `<div class="note" style="margin:0 16px 14px">
+      <strong>The stage is not yours to move.</strong> Moving it along needs Follow-up; closing it won or lost with a reason needs Close a deal.</div>` : '')}
 
     ${l.stage === 'won' && !l.order_id && cap('order') ? `<div class="lead-move">
       <strong>Won - but no order yet.</strong>
@@ -8920,6 +8941,9 @@ function leadDrawerHtml() {
     ${l.stage === 'lost' ? `<div class="note" style="margin:0 16px 14px">
       <strong>Closed: ${esc(l.lost_label || 'lost')}.</strong> ${esc(l.lost_note || '')}</div>` : ''}
 
+    ${open && readOnly ? `<div class="note" style="margin:0 16px 14px">
+      <strong>A read-only seat on the desk.</strong> You can see every enquiry, its stage and its history. Recording an enquiry, setting a follow-up and closing a deal are three separate ticks - ask an admin for the ones your work needs.</div>` : ''}
+
     <div class="drawer-sec-head" style="padding:0 16px">
       <div class="lead"><div><p class="h-eyebrow">History</p><h3>${L.touches.length} entries</h3></div></div>
     </div>
@@ -8932,7 +8956,7 @@ function leadDrawerHtml() {
       </div>`).join('') : `<div class="empty"><span>Nothing recorded yet.</span></div>`}
     </div>
 
-    ${!readOnly ? `<div class="drawer-sec-head" style="padding:14px 16px 0">
+    ${!readOnly && cap('lead') ? `<div class="drawer-sec-head" style="padding:14px 16px 0">
       <div class="lead"><div><p class="h-eyebrow">The record</p><h3>Edit the enquiry</h3></div></div>
     </div>
     <div class="lead-edit">
@@ -10384,6 +10408,11 @@ const ACCESS_BASE = [
   ['mat', 'Material'], ['ps', 'Prod start'], ['pf', 'Prod done'], ['qc', 'QC'],
   ['dsp', 'Dispatch ready'], ['disp', 'Dispatch log'], ['send', 'Send documents'],
   ['hold', 'Hold order'], ['ovr', 'Overrides'], ['users', 'Users'],
+  // The sales desk's three acts, in the order a lead travels: record it, give it
+  // a next date, end it. Split from the screen for the reason spelled out in
+  // `plan.ts`: reading the board and deciding a deal is dead are different
+  // amounts of trust.
+  ['lead', 'Record an enquiry'], ['lfup', 'Set a follow-up'], ['lwon', 'Close a deal won or lost'],
   ['settings', 'Settings'], ['approve', 'Final approval'], ['delete', 'Delete'],
 ];
 const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
@@ -10830,7 +10859,7 @@ const ACCESS_PAGE_FALLBACK = [
   // Its own screen, and its own controls: an enquiry is worked (logged, moved,
   // closed) but a lead never becomes an order from here - that act stays under
   // Orders, because putting work on the plant is a different promise.
-  { key: 'page_sales', label: 'Sales desk', group: 'Work', controls: [] },
+  { key: 'page_sales', label: 'Sales desk', group: 'Work', controls: ['lead', 'lfup', 'lwon'] },
   { key: 'page_design', label: 'Design desk', group: 'Work', controls: ['des', 'apr', 'das'] },
   { key: 'page_purchase', label: 'Purchase desk', group: 'Work', controls: ['mat'] },
   { key: 'page_production', label: 'Production floor', group: 'Work', controls: ['ps', 'pf'] },

@@ -176,7 +176,7 @@ console.log('\nthe rules the schema and the screens have to agree on');
 const plan = readFileSync('src/plan.ts', 'utf8');
 const schema = readFileSync('src/schema.ts', 'utf8');
 ok(/'page_sales'/.test(plan), 'the sales desk is a page tick');
-ok(/ACCESS_VERSION = 11/.test(plan), 'and the matrix is versioned for it');
+ok(/ACCESS_VERSION = 12/.test(plan), 'and the matrix is versioned for it');
 ok(/giveSales\s*=/.test(plan), 'with an upgrade that gives it to whoever may open the order book');
 ok(/CREATE TABLE IF NOT EXISTS leads \(/.test(schema), 'the leads table exists');
 ok(/CREATE TABLE IF NOT EXISTS lead_touches \(/.test(schema), 'the history table exists');
@@ -185,6 +185,71 @@ ok(/'leads', 'lead_touches', 'sales_targets'/.test(schema), 'and all three wake 
 // A table the backup forgets is a table a restore loses.
 const worker = readFileSync('src/worker.ts', 'utf8');
 ok(/'leads', 'lead_touches', 'sales_targets'/.test(worker), 'and all three are in a backup');
+
+// ---------------------------------------------------------------------------
+// The three ticks. One screen tick was all-or-nothing: whoever could see the
+// desk could also declare a deal dead, which is the one judgement on this page
+// that a review is held on. So the desk is three acts, and the split is only
+// real if the Worker enforces it - a hidden button is a suggestion.
+console.log('\nthe three ticks under the desk');
+const acts = ['lead', 'lfup', 'lwon'];
+acts.forEach((a) => ok(new RegExp(`'${a}'`).test(plan), `'${a}' is an access action`));
+
+// The page's controls list and the actions have to be the same three, or the
+// Access screen offers a tick nothing honours, or honours one nothing shows.
+const page = (plan.match(/key: 'page_sales'[\s\S]{0,400}?\}/) || [''])[0];
+acts.forEach((a) => ok(page.includes(`'${a}'`), `the sales page declares '${a}' as a control`));
+ok(!/key: 'page_sales'[\s\S]{0,400}?controls: \[\][\s\S]{0,10}?\}/.test(plan), 'and it is no longer a page with no controls');
+
+// Each act is asked for where the work happens. The route is the authority: the
+// browser can hide a button, but only the Worker can refuse the request.
+const act = (name) => (worker.match(new RegExp(`salesAct\\(c, '${name}'\\)`, 'g')) || []).length;
+ok(act('lead') >= 2, 'recording an enquiry is asked for on create and on log-a-call', 'found ' + act('lead'));
+
+// Winning and losing are decided by the body, not by which route was called,
+// so the act is chosen from the target stage before the route authorises.
+ok(/const\s+needs\s*=\s*targetStage\s*===\s*'won'\s*\|\|\s*targetStage\s*===\s*'lost'\s*\?\s*'lwon'\s*:\s*'lfup'/.test(worker),
+  'the stage route reads the target stage to pick Close a deal over Follow-up');
+ok(/salesAct\(c, needs\)/.test(worker), 'and then asks for that act, not a fixed one');
+// Both words have to exist somewhere, or the tick is declared and never enforced.
+ok(/'lwon'/.test(worker) && /'lfup'/.test(worker), 'both closing and chasing reach the Worker');
+// Setting a date without the tick is refused, and the call itself still lands:
+// half a job done for the right reason is better than a rejection that teaches
+// the person to lie about the date.
+ok(/next_on/.test(worker) && /lfup/.test(worker), 'a next date without Follow-up is refused');
+ok(/setsDate/.test(worker), 'and it is the date being set, not the call, that is gated');
+
+// The presets are a promise about what a role can do on day one. A sales rep
+// closes his own deals; an editor is trusted to work the desk but not to write
+// off a deal, so lwon is deliberately withheld there.
+const preset = (name) => {
+  // The presets spell bare keys bare and multi-word keys quoted, so the quote is
+  // optional here - a regex that demanded one silently matched nothing and made
+  // every preset assertion below pass or fail for the wrong reason.
+  const m = plan.match(new RegExp(`\\b'?${name}'?:\\s*\\[([\\s\\S]*?)\\]`));
+  return m ? m[1] : '';
+};
+const rep = preset('sales rep');
+acts.forEach((a) => ok(rep.includes(`'${a}'`), `a sales rep gets '${a}'`));
+ok(preset('editor').includes("'lead'") && preset('editor').includes("'lfup'"),
+  'an editor works the desk');
+ok(!preset('editor').includes("'lwon'"),
+  'but an editor is not handed the power to close a deal dead');
+
+// The upgrade path. Anyone who could already open the desk keeps the ability to
+// record and chase; the new judgement is the only thing held back.
+ok(/giveSalesActs/.test(plan), 'an upgrade hands the ticks to whoever already holds the desk');
+ok(plan.indexOf('giveSalesActs') < plan.indexOf('ACCESS_VERSION = 13') || !/ACCESS_VERSION = 13/.test(plan),
+  'and it runs before the next version bump');
+
+// In the browser the same three names are the labels on the Access screen, or
+// the admin is asked to grant a tick the person is never offered.
+const app = readFileSync('public/app.js', 'utf8');
+acts.forEach((a) => ok(new RegExp(`cap\\('${a}'\\)`).test(app), `the screen gates a control on '${a}'`));
+ok(!/const readOnly = !cap\('order'\)/.test(app),
+  'read-only on the desk is "none of these three", not "cannot raise an order"');
+ok(/const readOnly = !\(cap\('lead'\) \|\| cap\('lfup'\) \|\| cap\('lwon'\)\)/.test(app),
+  'which is what it now says');
 
 console.log(`\n${fails.length ? fails.length + ' failed' : 'all checks passed'}`);
 process.exit(fails.length ? 1 : 0);

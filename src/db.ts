@@ -143,10 +143,23 @@ const STAGE_DEPT: Record<string, string> = {
   des: 'Design', apr: 'Design', das: 'Design',
   mat: 'Purchase', ps: 'Production', pf: 'Production',
   qc: 'QA / QC', dsp: 'Dispatch', disp: 'Dispatch',
+  // The desk's three acts belong to Sales for the same reason `sal` does: they
+  // are the sales floor's work, and a department that has no sales in it has no
+  // enquiries to record. Without this an Editor with no department at all was
+  // handed the whole desk - the sales preset says yes and nothing narrowed it -
+  // which is the exact hole the "no department is no access" rule was written to
+  // close. Being in Sales is now a second, necessary yes.
+  lead: 'Sales', lfup: 'Sales', lwon: 'Sales',
 };
 
 /** Departments that never had a preset keep the stage-level default. */
 const STAGE_ACTIONS: Action[] = ['sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp'];
+
+// The sales desk's three acts, named once: they are scoped to Sales like the
+// stages are, but they are not stage hand-overs - nobody "moves a lead" through
+// the plant - so they stay out of `STAGE_ACTIONS` and out of the departments
+// that fall back to it.
+const SALES_ACTS: string[] = ['lead', 'lfup', 'lwon'];
 
 /**
  * The matrix's own answer to "does it hand this person `action` on purpose?".
@@ -348,7 +361,7 @@ export function can(
     // department is what decides it. A department with no rule gets nothing: a
     // missing department must never widen access, which is what the old
     // fall-through to `true` did.
-    if (u.role === 'editor' && (action === 'order' || (STAGE_ACTIONS as string[]).includes(action))) {
+    if (u.role === 'editor' && (action === 'order' || SALES_ACTS.includes(action) || (STAGE_ACTIONS as string[]).includes(action))) {
       const depts = openDepts;
       if (!depts.length) return false;
       const mapped = depts.map((d) => DEPT_ACTIONS[d]).find(Boolean);

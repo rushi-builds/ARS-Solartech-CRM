@@ -20,6 +20,7 @@ import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
 
 const fail = [];
+const eq = (a, b, label) => ok(a === b, label, `${JSON.stringify(a)} !== ${JSON.stringify(b)}`);
 const ok = (cond, label, extra = '') => {
   console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${label}${extra ? '  ' + extra : ''}`);
   if (!cond) fail.push(label);
@@ -54,6 +55,24 @@ ok(can(user('editor', 'Design'), 'mat', A) === false, 'and cannot touch material
 ok(can(user('editor', 'Marketing'), 'ps', A) === false, 'a department with no stage mapping gets nothing');
 ok(can(user('editor', 'Production'), 'ps', A) === true, 'an editor in Production works production');
 ok(eachAction(capabilities(user('editor', null), A)), 'no department is no access, not every access');
+// The sales desk's three acts are Sales work, so the department has to say yes
+// before the preset does. They shipped as plain preset ticks first, which meant
+// an Editor with no department - the account the check above exists for - could
+// record enquiries and close deals dead while being allowed nothing else.
+const salesActs = ['lead', 'lfup', 'lwon'];
+const salesCaps = (u) => salesActs.filter((a) => capabilities(u, A)[a]);
+eq(salesCaps(user('editor', 'Sales / Coordination')).join(','), 'lead,lfup',
+  'a Sales editor works the desk, minus the closing judgement');
+eq(salesCaps(user('editor', 'Design')).join(','), '',
+  'and a Design editor has no enquiries to record');
+eq(salesCaps(user('editor', null)).join(','), '',
+  'nor does an editor with no department at all');
+eq(salesCaps(user('sales rep', 'Sales / Coordination')).join(','), 'lead,lfup,lwon',
+  'a sales rep closes his own deals');
+eq(salesCaps(user('sales rep', 'Design')).join(','), 'lead,lfup,lwon',
+  'and a rep keeps his desk even on another floor, because the role is the desk');
+eq(salesCaps(user('viewer', 'Sales / Coordination')).join(','), '',
+  'a viewer reads and does nothing');
 ok(eachAction(capabilities(user('viewer', 'Design'), A)), 'a viewer may do nothing');
 ok(Object.values(actionsOnly(capabilities(user('manager', 'Design'), A))).every(Boolean), 'a manager still holds every action');
 

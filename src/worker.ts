@@ -3753,6 +3753,34 @@ function salesDenied(c: any) {
 }
 
 /**
+ * May this account work the sales desk at all, and may it do this particular act?
+ *
+ * Two questions, in this order, because they fail differently. No `page_sales`
+ * means the screen is not theirs at all - a 403 that says so. The screen but no
+ * act means they can read the board and change nothing - a 403 that names the
+ * act, so the fix is obvious ("ask for Follow-up").
+ *
+ * `guardWrite` is deliberately not used here: its question is "do you work here
+ * at all", and a salesperson whose only power is `lead` still works here. That is
+ * what the three ticks in `plan.ts` are for.
+ */
+function salesAct(c: any, action: 'lead' | 'lfup' | 'lwon') {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  if (caps[action]) return null;
+  const words = {
+    lead: 'Recording an enquiry',
+    lfup: 'Setting a follow-up date',
+    lwon: 'Closing a deal as won or lost',
+  } as const;
+  return c.json({
+    error: 'forbidden',
+    message: `${words[action]} needs its own tick. An admin can give it in Access control, under Sales desk.`,
+  }, 403);
+}
+
+/**
  * What the shop's own rate per kWp is, for valuing a lead nobody has priced.
  *
  * Read from settings rather than compiled in: it is a commercial decision that
@@ -3900,10 +3928,8 @@ app.get('/api/leads/:id', async (c) => {
 });
 
 app.post('/api/leads', async (c) => {
-  const denied = salesDenied(c);
+  const denied = salesAct(c, 'lead');
   if (denied) return denied;
-  const readOnly = guardWrite(c);
-  if (readOnly) return readOnly;
   const me: User = c.get('user');
   const body = await jsonBody(c).catch(() => ({} as any));
 
@@ -3967,13 +3993,19 @@ app.post('/api/leads', async (c) => {
  * a general save makes "how long did this sit at quoted" unanswerable.
  */
 app.post('/api/leads/:id/stage', async (c) => {
-  const denied = salesDenied(c);
+  const id0 = c.req.param('id');
+  // Which tick this needs depends on where it is going, so the body is read
+  // first and the act is chosen from it: moving a deal along is Follow-up work,
+  // and ending it - won, or lost with a reason - is the tick that moves the
+  // numbers a review is held on.
+  const peek = await jsonBody(c).catch(() => ({} as any));
+  const targetStage = String((peek && peek.stage) || '');
+  const needs = targetStage === 'won' || targetStage === 'lost' ? 'lwon' : 'lfup';
+  const denied = salesAct(c, needs);
   if (denied) return denied;
-  const readOnly = guardWrite(c);
-  if (readOnly) return readOnly;
   const me: User = c.get('user');
-  const id = c.req.param('id');
-  const body = await jsonBody(c).catch(() => ({} as any));
+  const id = id0;
+  const body = peek;
   const to = String((body && body.stage) || '');
   const before = await getLead(c.env.DB, id);
   if (!before) return c.json({ error: 'not_found', message: 'No such lead' }, 404);
@@ -4016,13 +4048,19 @@ app.post('/api/leads/:id/stage', async (c) => {
  * says "do not chase this again".
  */
 app.post('/api/leads/:id/touch', async (c) => {
-  const denied = salesDenied(c);
+  const denied = salesAct(c, 'lead');
   if (denied) return denied;
-  const readOnly = guardWrite(c);
-  if (readOnly) return readOnly;
   const me: User = c.get('user');
   const id = c.req.param('id');
   const body = await jsonBody(c).catch(() => ({} as any));
+  // Logging the call is one act; promising the next one is another.
+  const setsDate = body && body.next_on !== undefined && String(body.next_on || '') !== '';
+  if (setsDate && !(c.get('caps') || {}).lfup) {
+    return c.json({
+      error: 'forbidden',
+      message: 'Logging the call is fine. Setting the next date needs Follow-up - an admin can give it in Access control.',
+    }, 403);
+  }
   const before = await getLead(c.env.DB, id);
   if (!before) return c.json({ error: 'not_found', message: 'No such lead' }, 404);
   if (!leadIsOpen(before.stage)) {
