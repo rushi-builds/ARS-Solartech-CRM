@@ -228,7 +228,7 @@ for (const name of ['purchase', 'production', 'qc', 'dispatchdesk']) {
   ok(new RegExp(`\\{ id: '${name}' \\}`).test(source), `the ${name} desk is not in the sidebar`);
 }
 for (const page of ['page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk']) {
-  ok(new RegExp(`\\['${page}',`).test(source), `${page} has no tick on the Access screen`);
+  ok(new RegExp(`key: '${page}'`).test(source), `${page} has no tab on the Access screen`);
   ok(new RegExp(`${page}:'`).test(source.replace(/\s+/g, '')) || source.includes(`'${page}'`),
     `${page} is not tied to its tick`);
   ok(planSrc.includes(`'${page}'`), `the server has no ${page}`);

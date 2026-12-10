@@ -9760,24 +9760,6 @@ const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
  * them is reading over a shoulder. Grouped the way the sidebar groups them, so
  * the box and the menu say the same words.
  */
-const ACCESS_PAGES = [
-  ['page_dashboard', 'Dashboard', 'Work pages'],
-  ['page_orders', 'Orders', 'Work pages'],
-  ['page_design', 'Design desk', 'Work pages'],
-  ['page_purchase', 'Purchase desk', 'Work pages'],
-  ['page_production', 'Production floor', 'Work pages'],
-  ['page_qc', 'QC desk', 'Work pages'],
-  ['page_dispatchdesk', 'Dispatch desk', 'Work pages'],
-  ['page_dispatch', 'Dispatch log', 'Work pages'],
-  ['page_reports', 'Reports', 'Work pages'],
-  ['page_customers', 'Customers', 'Work pages'],
-  ['page_capacity', 'Capacity plan', 'Work pages'],
-  ['page_analytics', 'Analytics', 'Work pages'],
-  ['page_users', 'Users & roles', 'Administration'],
-  ['page_settings', 'Settings', 'Administration'],
-  ['page_activity', 'Activity', 'Administration'],
-  ['page_sessions', 'Sessions & devices', 'Administration'],
-];
 const PAGE_OF_VIEW = {
   dashboard: 'page_dashboard', orders: 'page_orders', design: 'page_design', dispatch: 'page_dispatch',
   purchase: 'page_purchase', production: 'page_production', qc: 'page_qc', dispatchdesk: 'page_dispatchdesk',
@@ -9860,9 +9842,16 @@ function accessCatalogue() {
   return [...ACCESS_BASE, ...defs.map((d) => [d.key, d.label])];
 }
 
-/** Every key the card can save: the actions, then the screens. */
+/**
+ * Every key the card can save: the actions, then the screens.
+ *
+ * The screens come from the same catalogue the rail is drawn from, so a screen
+ * the Worker knows about is a screen this card can save - the two lists used to
+ * be written separately, and the day a desk was added the access card quietly
+ * stopped being able to give it.
+ */
 function accessKeys() {
-  return [...accessCatalogue().map(([k]) => k), ...ACCESS_PAGES.map(([k]) => k)];
+  return [...accessCatalogue().map(([k]) => k), ...accessPages().map((p) => p.key)];
 }
 
 function accessRoles() {
@@ -10207,8 +10196,12 @@ function refreshAccessCard() {
  */
 const ACCESS_PAGE_FALLBACK = [
   { key: 'page_dashboard', label: 'Dashboard', group: 'Work', controls: [] },
-  { key: 'page_orders', label: 'Orders', group: 'Work', controls: ['order', 'sal', 'mat', 'ps', 'pf', 'qc', 'dsp', 'hold', 'approve', 'delete'] },
+  { key: 'page_orders', label: 'Orders', group: 'Work', controls: ['order', 'sal', 'hold', 'approve', 'delete'] },
   { key: 'page_design', label: 'Design desk', group: 'Work', controls: ['des', 'apr', 'das'] },
+  { key: 'page_purchase', label: 'Purchase desk', group: 'Work', controls: ['mat'] },
+  { key: 'page_production', label: 'Production floor', group: 'Work', controls: ['ps', 'pf'] },
+  { key: 'page_qc', label: 'QC desk', group: 'Work', controls: ['qc'] },
+  { key: 'page_dispatchdesk', label: 'Dispatch desk', group: 'Work', controls: ['dsp'] },
   { key: 'page_dispatch', label: 'Dispatch log', group: 'Work', controls: ['disp', 'send'] },
   { key: 'page_reports', label: 'Reports', group: 'Work', controls: [] },
   { key: 'page_customers', label: 'Customers', group: 'Work', controls: [] },
@@ -10444,6 +10437,11 @@ function accessCardHtml(canEdit, canPower) {
       : (page.key === 'page_workspace'
         ? 'Signing in, and any access the office adds for itself.'
         : 'Only the screen itself.'));
+  // One screen that opens with another: Quotations is the order book's paper,
+  // and it is answered by the same tick, so the panel says so rather than
+  // leaving somebody hunting for a tab that is never coming.
+  const alsoOpens = !allPages && page.key === 'page_orders'
+    ? '<p class="set-line" style="margin:6px 0 0">Quotations open with this page.</p>' : '';
 
   const addAccess = (!allPages && page.key === 'page_workspace') ? `<div class="access-add">
         <input class="role-input" data-access-new maxlength="40" autocomplete="off" placeholder="New access, e.g. Login" ${canEdit ? '' : 'disabled'} />
@@ -10486,7 +10484,7 @@ function accessCardHtml(canEdit, canPower) {
       <div class="acc-detail" role="tabpanel">
         <div class="acc-detail-top">
           <div><h4 class="acc-detail-h">${esc(title)}</h4>
-            <p class="set-line">${esc(subtitle)}</p></div>
+            <p class="set-line">${esc(subtitle)}</p>${alsoOpens}</div>
           ${!allPages && page.group === 'Administration' ? `<span class="acc-lock-chip" title="Only an Administration account can give this">&#128274; Administration</span>` : ''}
         </div>
         <div class="acc-levels" role="group" aria-label="What this person may do here">

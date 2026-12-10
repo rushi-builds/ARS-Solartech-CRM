@@ -271,8 +271,8 @@ for (const list of fallbacks) {
     if (!new RegExp(`'${page}'`).test(list)) problems.push(`a hash fallback list does not know the ${page} desk`);
   }
 }
-if (!/\['page_design', 'Design desk', 'Work pages'\]/.test(source)) {
-  problems.push('the Design page has no tick on the Access screen');
+if (!/key: 'page_design', label: 'Design desk'/.test(source)) {
+  problems.push('the Design page has no tab on the Access screen');
 }
 if (!/design: 'page_design'/.test(source)) problems.push('the Design page is not tied to its tick');
 if (!/'page_design'/.test(plan)) problems.push('the server has no page_design');

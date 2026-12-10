@@ -270,8 +270,8 @@ console.log('\nthe card shows both groups, and every page is a box');
     'with Activity and Sessions & devices');
   const markup = appJs.slice(appJs.indexOf('const rail ='), appJs.indexOf('const rail =') + 1400);
   ok(/acc-group">Work</.test(markup) && /Administration/.test(markup), 'the rail draws both headings');
-  ok(/function accessKeys\(\)[\s\S]{0,220}ACCESS_PAGES\.map/.test(appJs),
-    'and saving keeps a page tick, not just the actions');
+  ok(/function accessKeys\(\)[\s\S]{0,260}accessPages\(\)\.map/.test(appJs),
+    'and saving keeps a page tick, from the same catalogue the rail is drawn from');
   ok(/data-act="access-page"/.test(appJs) && /data-act="access-level"/.test(appJs),
     'a page is a tab, and the panel answers in three words');
 }

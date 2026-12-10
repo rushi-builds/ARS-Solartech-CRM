@@ -283,7 +283,7 @@ ok(tickOf('des')?.disabled === false, 'and an admin can change it');
 await openPage('page_orders');
 await chooseWho('u2');
 ok(/Ravi/.test(d.querySelector('.access-person')?.textContent || ''), 'the person on screen is named');
-await openPage('page_orders');
+await openPage('page_purchase');
 ok(tickOf('mat')?.checked === false, 'their own ticks start from their role');
 tickOf('mat').checked = true;
 fire(tickOf('mat'), 'change');
@@ -295,6 +295,7 @@ ok(!!personal && !personal.accessDept?.Design, 'and does not touch the departmen
 
 await chooseDept('Design');
 await chooseWho('');
+await openPage('page_purchase');
 tickOf('mat').checked = true;
 fire(tickOf('mat'), 'change');
 await save();
@@ -310,8 +311,10 @@ await chooseWho('');
 if (tickOf('order')) { tickOf('order').checked = false; fire(tickOf('order'), 'change'); }
 await save();
 await chooseWho('u4');
+await openPage('page_orders');
 ok(tickOf('order')?.checked === false,
   'what All took away is gone for the person too - they follow the department');
+await openPage('page_purchase');
 ok(tickOf('mat')?.checked === true, 'and everything the department still allows is still ticked');
 await save();
 const unchanged = puts[puts.length - 1];

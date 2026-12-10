@@ -72,10 +72,18 @@ export interface PageDef {
 export const PAGES: PageDef[] = [
   { key: 'page_dashboard', label: 'Dashboard', group: 'Work', controls: [] },
   {
+    // The order book itself: raise one, confirm the sale, hold it, approve the
+    // final date, take it away. The stage ticks live on the floor's own desk,
+    // because that is the screen the department works on - two places to tick
+    // "material" is two places to disagree about whether it was booked.
     key: 'page_orders', label: 'Orders', group: 'Work',
-    controls: ['order', 'sal', 'mat', 'ps', 'pf', 'qc', 'dsp', 'hold', 'approve', 'delete'],
+    controls: ['order', 'sal', 'hold', 'approve', 'delete'],
   },
   { key: 'page_design', label: 'Design desk', group: 'Work', controls: ['des', 'apr', 'das'] },
+  { key: 'page_purchase', label: 'Purchase desk', group: 'Work', controls: ['mat'] },
+  { key: 'page_production', label: 'Production floor', group: 'Work', controls: ['ps', 'pf'] },
+  { key: 'page_qc', label: 'QC desk', group: 'Work', controls: ['qc'] },
+  { key: 'page_dispatchdesk', label: 'Dispatch desk', group: 'Work', controls: ['dsp'] },
   { key: 'page_dispatch', label: 'Dispatch log', group: 'Work', controls: ['disp', 'send'] },
   { key: 'page_reports', label: 'Reports', group: 'Work', controls: [] },
   { key: 'page_customers', label: 'Customers', group: 'Work', controls: [] },
