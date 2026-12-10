@@ -48,7 +48,7 @@
     "smoke:stage-workflow": "node scripts/smoke-stage-workflow.mjs",
     "smoke:stage-team": "node scripts/smoke-stage-team.mjs",
     "smoke:stage-team-api": "node scripts/smoke-stage-team-api.mjs",
-    "smoke:assign-rules": "node scripts/smoke-assign-rules.mjs",
+    "smoke:auto-assign": "node scripts/smoke-auto-assign.mjs",
     "smoke:look": "node scripts/smoke-look.mjs",
     "smoke:card-links": "node scripts/smoke-card-links.mjs",
     "smoke:design-desk": "node scripts/smoke-design-desk.mjs",

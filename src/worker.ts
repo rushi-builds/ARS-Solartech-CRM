@@ -96,7 +96,10 @@ import {
   chaseEveryHours,
   foldDept,
   sameDept,
+  AUTO_ASSIGN_CAP,
+  pickForFloor,
   type AssignMode,
+  type FloorLoad,
   type ChaseMode,
   type CompanySettings,
   type Settings,
@@ -5106,9 +5109,16 @@ function sanitizeSettings(raw: any): Settings {
       };
       return out;
     }, {} as Settings['stageSla']),
-    // Who gets the work, step by step. Only the five steps that are somebody's
-    // day job can carry a rule, and only the four words the screen offers - a
-    // typo must not become a rule that assigns to nobody or to everybody.
+    // One switch for who gets the work. A workspace that set a step to "least
+    // busy" or "a named person" under the old table is reading `true` here even
+    // though the key was never written - the same behaviour it was already
+    // getting, not a Monday-morning surprise in either direction.
+    autoAssign: raw?.autoAssign === true
+      || (raw?.autoAssign === undefined
+        && ASSIGN_STAGES.some((k) => ['busy', 'named'].includes(String(raw?.assign?.[k]?.mode || '')))),
+    // The old per-step rule is still stored and still read back, so a downgrade
+    // (or a tab left open over the deploy) sees what it wrote. The screen no
+    // longer edits it and nothing assigns from it.
     assign: ASSIGN_STAGES.reduce((out, key) => {
       const row = raw?.assign?.[key];
       const mode = (['off', 'pool', 'busy', 'named'] as AssignMode[])
@@ -5524,6 +5534,13 @@ app.put('/api/settings', async (c) => {
   if (!body || body.notify === undefined) s.notify = before.notify;
   if (!body || body.stageSla === undefined) s.stageSla = before.stageSla || {};
   if (!body || body.assign === undefined) s.assign = before.assign || {};
+  // A save that does not carry the switch leaves it where it was - unless that
+  // save is the old per-step table arriving with "least busy" in it, which is the
+  // switch being asked for in the only language that record knows.
+  if (!body || body.autoAssign === undefined) {
+    const legacy = ASSIGN_STAGES.some((k) => ['busy', 'named'].includes(String(body?.assign?.[k]?.mode || '')));
+    if (!legacy) s.autoAssign = before.autoAssign === true;
+  }
   if (!body || body.dur === undefined) s.dur = before.dur;
   if (!body || body.cap === undefined) s.cap = before.cap;
   if (!body || body.tight === undefined) s.tight = before.tight;
@@ -10007,53 +10024,54 @@ const AWAITING_VERIFY = new Set(['uploaded', 'verified', 'details_pending', 'che
  * alerts table's key), and nothing at all when every step is done.
  */
 /**
- * The person on a floor with the least work in front of them.
+ * How much work each person on a floor is carrying, and how big it is.
  *
- * Least busy, not fairest: the shop's question is "who can take this today",
- * and the answer is the one whose name is on the fewest unfinished steps. Ties
- * go to whoever was given work longest ago, so the same two people do not swap
- * every order; a name that has never had anything sorts first, which is what
- * makes a new designer get work at all.
- *
- * Inactive accounts are never picked, and neither is an owner or an admin: they
- * run the place, they are not the floor's queue.
+ * Tonnage, not a step count: one man holding a 40 MT job is carrying more steel
+ * than one holding four 2 MT jobs, and the shop says so out loud. Owners and
+ * admins are left out - they are not the ones being handed design or dispatch
+ * work - and so is a floor's inactive accounts.
  */
-async function leastBusyOn(db: D1Database, people: User[], dept: string): Promise<User | null> {
-  const team = people.filter((p) => p.active && p.sub && !['owner', 'admin'].includes(String(p.role || '').toLowerCase())
+async function floorLoads(db: D1Database, people: User[], dept: string): Promise<FloorLoad[]> {
+  const team = people.filter((p) => p.active && p.sub
+    && !['owner', 'admin'].includes(String(p.role || '').toLowerCase())
     && departmentsOf(p).some((d) => sameDept(d, dept)));
-  if (!team.length) return null;
+  if (!team.length) return [];
   const rows = await db.prepare(
     `SELECT os.assigned_sub AS assigned_sub, os.assigned_name AS assigned_name,
-            os.assigned_list AS assigned_list, os.updated_at AS at
+            os.assigned_list AS assigned_list, o.mt AS mt
        FROM order_stages os JOIN orders o ON o.id = os.order_id
       WHERE o.status = 'open' AND os.actual_date IS NULL`,
   ).all<any>();
   const open = new Map<string, number>();
-  const last = new Map<string, string>();
+  const mt = new Map<string, number>();
   for (const r of rows.results || []) {
+    const weight = Number(r.mt) || 0;
+    const seen = new Set<string>();
     for (const p of readAssignees(r)) {
+      if (!p.sub || seen.has(p.sub)) continue;
+      seen.add(p.sub);
       open.set(p.sub, (open.get(p.sub) || 0) + 1);
-      const at = String(r.at || '');
-      if (at && at > (last.get(p.sub) || '')) last.set(p.sub, at);
+      mt.set(p.sub, (mt.get(p.sub) || 0) + weight);
     }
   }
-  return team.slice().sort((a, b) => {
-    const byLoad = (open.get(a.sub) || 0) - (open.get(b.sub) || 0);
-    if (byLoad) return byLoad;
-    const byAge = String(last.get(a.sub) || '').localeCompare(String(last.get(b.sub) || ''));
-    if (byAge) return byAge;
-    return String(a.name || a.email || '').localeCompare(String(b.name || b.email || ''));
-  })[0] || null;
+  return team.map((p) => ({
+    sub: p.sub,
+    name: p.name || p.email || '',
+    open: open.get(p.sub) || 0,
+    mt: Math.round((mt.get(p.sub) || 0) * 10) / 10,
+  }));
 }
 
 /**
  * Put a name on a step before anybody asks.
  *
  * Called when a step becomes live - the hand-over above it is finished - and when
- * an order is taken. Three of the four rules do nothing here: Off keeps the old
- * behaviour, Pool leaves it to whoever accepts, and a step somebody has already
- * been put on is never overwritten. The remaining rule is the whole feature:
- * either the person the shop named for that step, or the least busy one.
+ * an order is taken. One switch decides and the system does the choosing: the
+ * person on that floor carrying the least steel, ties going to the fewest open
+ * steps and then to the name. Approval and QC never come through here, a step
+ * somebody has already accepted is never overwritten, and when the whole floor
+ * is at the ceiling the step stays in the pool - an overloaded desk is a
+ * decision for a person, not something an algorithm should make quietly.
  */
 async function assignForStage(
   db: D1Database,
@@ -10064,24 +10082,30 @@ async function assignForStage(
   by: User,
 ): Promise<User | null> {
   if (!(ASSIGN_STAGES as readonly string[]).includes(stage.key)) return null;
-  const rule = (settings.assign || {})[stage.key];
-  if (!rule || rule.mode === 'off' || rule.mode === 'pool') return null;
+  if (settings.autoAssign !== true) return null;
   const row = await db
     .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
     .bind(orderId, stage.key)
     .first<any>();
-  // A human decision outranks a rule: somebody already accepted this step, and
+  // A human decision outranks a switch: somebody already accepted this step, and
   // assigning over them would quietly take work off a person's desk.
   if (readAssignees(row).length) return null;
-  let pick: User | null = null;
-  if (rule.mode === 'named' && rule.sub) {
-    pick = people.find((p) => p.sub === rule.sub && p.active) || null;
+  const loads = await floorLoads(db, people, stage.dept);
+  const best = pickForFloor(loads);
+  if (!best) {
+    // Every desk on that floor is at the ceiling. Say so once, and let a person
+    // decide - silently piling it on somebody is how a rule loses its trust.
+    if (loads.length) {
+      await logEvent(db, { sub: by.sub, name: by.name }, 'order', orderId, 'stage_auto_assign_skipped',
+        `${stage.label} left in the pool: every ${stage.dept} desk is at ${AUTO_ASSIGN_CAP} open steps`);
+    }
+    return null;
   }
-  if (!pick) pick = await leastBusyOn(db, people, stage.dept);
+  const pick = people.find((p) => p.sub === best.sub && p.active) || null;
   if (!pick) return null;
   await assignStage(db, orderId, stage.key, [{ sub: pick.sub, name: pick.name || pick.email || null }], by.sub);
   await logEvent(db, { sub: by.sub, name: by.name }, 'order', orderId, 'stage_auto_assign',
-    `${stage.label} assigned to ${pick.name || pick.email} (${rule.mode === 'named' ? 'named person' : 'least busy'})`);
+    `${stage.label} assigned to ${pick.name || pick.email} (least work: ${best.open} open step${best.open === 1 ? '' : 's'}, ${best.mt} MT)`);
   return pick;
 }
 
