@@ -3776,7 +3776,7 @@ function salesAct(c: any, action: 'lead' | 'lfup' | 'lwon') {
   } as const;
   return c.json({
     error: 'forbidden',
-    message: `${words[action]} needs its own tick. An admin can give it in Access control, under Sales desk.`,
+    message: `${words[action]} needs its own tick. An admin can give it in Access control, under Sales & CRM.`,
   }, 403);
 }
 

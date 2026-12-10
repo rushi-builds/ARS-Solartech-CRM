@@ -1090,7 +1090,7 @@ const VIEWS = {
   quotes: { title: 'Quotations', sub: 'What was offered, at what rate, and until when', icon: 'rupee' },
   // The enquiry, before there is a customer - and the only screen in the app
   // whose whole subject is a conversation that may never become work.
-  sales: { title: 'Sales desk', sub: 'Every enquiry, what it is worth, and who to ring today', icon: 'rupee' },
+  sales: { title: 'Sales & CRM', sub: 'Every enquiry, what it is worth, and who to ring today', icon: 'rupee' },
 };
 
 /* ── API ───────────────────────────────────────────────────── */
@@ -2994,9 +2994,9 @@ function renderNav() {
   // exactly the list the admin handed this account - nothing is drawn that the
   // screen behind it would refuse to open.
   const items = [
-    { id: 'dashboard' }, { id: 'orders' }, { id: 'design' }, { id: 'purchase' }, { id: 'production' },
+    { id: 'dashboard' }, { id: 'orders' }, { id: 'sales' },
+    { id: 'design' }, { id: 'purchase' }, { id: 'production' },
     { id: 'qc' }, { id: 'dispatchdesk' }, { id: 'dispatch' }, { id: 'quotes' },
-    { id: 'sales' },
     { id: 'reports' }, { id: 'customers' },
     { id: 'capacity' }, { id: 'analytics' },
     { sep: 'Administration' },
@@ -8613,7 +8613,7 @@ function viewSales() {
     // gets a sentence rather than a save that fails.
     if (!cap('lead')) {
       return `<div class="card"><div class="empty">Recording an enquiry needs the Record an enquiry tick.
-        An admin can give it in Access control, under Sales desk.</div></div>`;
+        An admin can give it in Access control, under Sales & CRM.</div></div>`;
     }
     return leadNewHtml();
   }
@@ -10859,7 +10859,7 @@ const ACCESS_PAGE_FALLBACK = [
   // Its own screen, and its own controls: an enquiry is worked (logged, moved,
   // closed) but a lead never becomes an order from here - that act stays under
   // Orders, because putting work on the plant is a different promise.
-  { key: 'page_sales', label: 'Sales desk', group: 'Work', controls: ['lead', 'lfup', 'lwon'] },
+  { key: 'page_sales', label: 'Sales & CRM', group: 'Work', controls: ['lead', 'lfup', 'lwon'] },
   { key: 'page_design', label: 'Design desk', group: 'Work', controls: ['des', 'apr', 'das'] },
   { key: 'page_purchase', label: 'Purchase desk', group: 'Work', controls: ['mat'] },
   { key: 'page_production', label: 'Production floor', group: 'Work', controls: ['ps', 'pf'] },

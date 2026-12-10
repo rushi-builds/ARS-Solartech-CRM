@@ -124,7 +124,7 @@ export const PAGES: PageDef[] = [
     // end it. A screen with no controls of its own would be one decision for the
     // whole desk, and the shop does not make it that way - see the note on
     // `lead`/`lfup`/`lwon` above.
-    key: 'page_sales', label: 'Sales desk', group: 'Work',
+    key: 'page_sales', label: 'Sales & CRM', group: 'Work',
     controls: ['lead', 'lfup', 'lwon'],
   },
   { key: 'page_design', label: 'Design desk', group: 'Work', controls: ['des', 'apr', 'das'] },
