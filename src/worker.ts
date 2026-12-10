@@ -71,6 +71,7 @@ import { buildDelta, revisionValue, newestSeq } from './delta';
 import {
   ACCESS_ACTIONS,
   PAGE_ACTIONS,
+  PAGES,
   ASSIGN_STAGES,
   CHASE_MODES,
   DEFAULT_ACCESS,
@@ -2034,6 +2035,10 @@ async function snapshot(c: any) {
     today,
     meta: {
       stages: STAGE_META,
+      // The Access screen is a mirror of these pages: one tab per screen, with
+      // the controls that screen draws. Sent from here so the page list and the
+      // permission keys cannot come apart.
+      pages: PAGES,
       depts: deptChoicesFor(users),
       roles: ROLES,
       accessRoles: Object.keys(settings.access),
