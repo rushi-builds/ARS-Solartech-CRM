@@ -177,6 +177,13 @@ await new Promise((r) => setTimeout(r, 300));
 const d = window.document;
 const fire = (el, type) => el.dispatchEvent(new window.Event(type, { bubbles: true }));
 const tickBoxes = () => [...d.querySelectorAll('[data-access-tick]')];
+// The card draws one page at a time now, so a test that is about a control has
+// to open the page that control lives on - the same click a person makes.
+const openPage = async (key) => {
+  const tab = [...d.querySelectorAll('.acc-page')].find((t) => t.dataset.page === key);
+  if (tab) tab.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 60));
+};
 const tickOf = (key) => tickBoxes().find((b) => b.getAttribute('data-access-tick') === key);
 // Both are the app's own picker now: click the button, then the option - the
 // same two clicks a person makes.
@@ -244,8 +251,18 @@ ok(!deptOptions.includes('Super Admin') && !deptOptions.includes('Production Pla
 ok(whoPick?.querySelector('.pick-lbl')?.textContent === 'All (Everyone in this department)',
   'the closed control shows the whole label, unclipped');
 ok(/Members/.test(d.querySelector('[data-access-card]')?.textContent || ''), 'the second picker is labelled Members');
-ok(tickBoxes().length >= 15, 'the actions are a list of ticks', `(${tickBoxes().length})`);
+const tabs = [...d.querySelectorAll('.acc-page')];
+ok(tabs.length >= 13, 'the pages are a rail of tabs', `${tabs.length} tabs`);
+ok(tabs.map((t) => t.querySelector('.acc-page-name').textContent).includes('Orders'),
+  'every screen is a tab, named the way the sidebar names it');
+ok(d.querySelector('.acc-detail-h')?.textContent === 'Orders',
+  'and it opens on a page that has something to decide');
+ok(tickBoxes().length >= 5, 'the controls of that page are the ticks', `(${tickBoxes().length})`);
 ok(tickBoxes().some((b) => b.getAttribute('data-access-tick') === 'delete'), 'Delete is in the list');
+ok(/^Open Orders$/.test(d.querySelector('[data-access-page]')?.parentElement.querySelector('span')?.textContent.trim() || ''),
+  'the door is the first point');
+ok(d.querySelectorAll('[data-access-tick]').length >= 5 && !/No access|View only|Everything/.test(d.textContent),
+  'and every point below it is a thing the person can do');
 ok(!/changes apply live/.test(d.querySelector('[data-access-card]')?.textContent || ''),
   'the instruction paragraph is gone - the two pickers say it themselves');
 
@@ -262,10 +279,13 @@ ok(!whoOpts.includes('u3'), 'a disabled account is left out');
 ok(!whoOpts.includes('u5'), 'and someone from another department is not here');
 
 console.log('All edits the department rule; a person edits themselves');
+await openPage('page_design');
 ok(tickOf('des')?.checked === true, 'the department preview shows what its roles allow');
 ok(tickOf('des')?.disabled === false, 'and an admin can change it');
+await openPage('page_orders');
 await chooseWho('u2');
 ok(/Ravi/.test(d.querySelector('.access-person')?.textContent || ''), 'the person on screen is named');
+await openPage('page_purchase');
 ok(tickOf('mat')?.checked === false, 'their own ticks start from their role');
 tickOf('mat').checked = true;
 fire(tickOf('mat'), 'change');
@@ -277,6 +297,7 @@ ok(!!personal && !personal.accessDept?.Design, 'and does not touch the departmen
 
 await chooseDept('Design');
 await chooseWho('');
+await openPage('page_purchase');
 tickOf('mat').checked = true;
 fire(tickOf('mat'), 'change');
 await save();
@@ -292,8 +313,10 @@ await chooseWho('');
 if (tickOf('order')) { tickOf('order').checked = false; fire(tickOf('order'), 'change'); }
 await save();
 await chooseWho('u4');
+await openPage('page_orders');
 ok(tickOf('order')?.checked === false,
   'what All took away is gone for the person too - they follow the department');
+await openPage('page_purchase');
 ok(tickOf('mat')?.checked === true, 'and everything the department still allows is still ticked');
 await save();
 const unchanged = puts[puts.length - 1];
@@ -301,6 +324,9 @@ ok(!!unchanged && !unchanged.accessPeople?.u4,
   'saving without a change leaves them following the department, not frozen on a copy');
 
 console.log('a new access control can be added after Delete');
+// An invented access is not a screen, so it lives on the Workspace tab - the
+// page that holds everything that is not one of the twelve.
+await openPage('page_workspace');
 const newInput = d.querySelector('[data-access-new]');
 ok(!!newInput, 'there is a box for a new access control');
 ok(!!d.querySelector('[data-act="add-access-key"]'), 'and a button to add it');
@@ -360,10 +386,10 @@ console.log('\nthe owner in the list can be given this screen, and only that');
   }
   await chooseWho('u6');
   await new Promise((r) => setTimeout(r, 250));
+  await openPage('page_users');
   const usersTick = tickOf('users');
   ok(!!usersTick, 'the owner is in the members list with a Users box');
   ok(usersTick && !usersTick.disabled, 'and that box is live, unlike the rest of an owner\'s list');
-  ok(!!tickOf('order')?.disabled, 'while New order stays locked: an owner is full access anyway');
   ok(/full access by role/.test(d.querySelector('[data-access-card]').textContent),
     'the card says so in words');
   puts.length = 0;
@@ -375,14 +401,21 @@ console.log('\nthe owner in the list can be given this screen, and only that');
   const body = puts[puts.length - 1] || {};
   ok(Array.isArray(body.accessPeople?.['u6']) && body.accessPeople['u6'].includes('users'),
     'saving writes exactly that one key for the owner', JSON.stringify(body.accessPeople?.['u6']));
-  ok(!(body.accessPeople?.['u6'] || []).some((k) => k.startsWith('page_')),
-    'and not a frozen copy of every screen it can open',
+  // Ticking a control opens the screen it acts on, and nothing else: the list is
+  // that page plus the tick, not a copy of every screen the owner could open.
+  ok((body.accessPeople?.['u6'] || []).filter((k) => k.startsWith('page_')).join('|') === 'page_users',
+    'and the screen it needs, not a frozen copy of every screen it can open',
     JSON.stringify(body.accessPeople?.['u6']));
+
+  // The other boxes stay shut for an owner: role already says yes.
+  await openPage('page_orders');
+  ok(!!tickOf('order')?.disabled, 'while New order stays locked: an owner is full access anyway');
 
   // Your own account is the one thing nobody edits here: an owner cannot hand
   // themselves this screen, which is exactly why an admin has to.
   await chooseWho('u1');
   await new Promise((r) => setTimeout(r, 250));
+  await openPage('page_users');
   ok(!!tickOf('users')?.disabled, 'and your own Users box stays locked');
 }
 

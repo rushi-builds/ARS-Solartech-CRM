@@ -175,8 +175,10 @@ console.log('\nsave does not blank fields its card does not own');
 // settings object back, so a save here could put back a planning number the
 // operator had changed a minute earlier - two cards, one value, last writer wins.
 const saveSrc = appJs.slice(appJs.indexOf("'mail-save': async"), appJs.indexOf("'mail-test': async"));
-ok(/apiWithDelta\('\/api\/settings', 'PUT', \{ notify, stageSla \}\)/.test(saveSrc),
-  'Save sends the mail settings and the late-mail numbers, and nothing else');
+// The chase numbers left this tab with the step timings, so a save here sends
+// the mail object alone and the Worker keeps the SLA exactly as it was.
+ok(/apiWithDelta\('\/api\/settings', 'PUT', \{ notify \}\)/.test(saveSrc) && !/stageSla/.test(saveSrc),
+  'Save sends the mail settings, and nothing else');
 const planSrc = appJs.slice(appJs.indexOf("'save-settings': async"), appJs.indexOf("'save-settings'") + 4000);
 // The escalation day lives on Planning now (it is a chase number, not a mail
 // switch), so the plan save carries exactly that one notify key - never the
@@ -196,10 +198,14 @@ for (const key of ['fromName', 'fromEmail', 'testRecipient', 'tz']) {
   ok(!new RegExp(`^\\s*${key}: val\\(`, 'm').test(fromDom),
     `${key} is not written from an input this card does not have`);
 }
-ok(/data-sla=\"\$\{esc\(st\.key\)\}:days\"/.test(appJs) && /min="0" max="60"/.test(appJs),
-  'the late numbers are bounded on the field as well as in the save');
-ok(/n < \(which === 'days' \? 0 : 1\)/.test(appJs),
-  'and a number outside the range is refused before the request leaves');
+// The chase is five answers now, and only Custom draws two numbers: the field
+// is bounded, and the save clamps what the field says before it leaves.
+ok(/data-sla="\$\{esc\(key\)\}:days"/.test(appJs) && /min="0" max="60"/.test(appJs)
+  && /min="1" max="168"/.test(appJs),
+  'the custom numbers are bounded on the field as well as in the save');
+ok(/Math\.max\(0, Math\.min\(60, Math\.round\(Number\(dEl/.test(appJs)
+  && /Math\.max\(1, Math\.min\(168, Math\.round\(Number\(hEl/.test(appJs),
+  'and a number outside the range is clamped before the request leaves');
 
 // The role, in the role's own name. Owner was drawn as "Admin" for a while, on
 // the reasoning that one word next to a name is enough; it read as a lie the

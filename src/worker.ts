@@ -71,7 +71,9 @@ import { buildDelta, revisionValue, newestSeq } from './delta';
 import {
   ACCESS_ACTIONS,
   PAGE_ACTIONS,
+  PAGES,
   ASSIGN_STAGES,
+  CHASE_MODES,
   DEFAULT_ACCESS,
   DEFAULT_SETTINGS,
   DEPTS,
@@ -91,9 +93,11 @@ import {
   withAccessVersion,
   seedCustomAccess,
   planOrder,
+  chaseEveryHours,
   foldDept,
   sameDept,
   type AssignMode,
+  type ChaseMode,
   type CompanySettings,
   type Settings,
   type StageKey,
@@ -2162,6 +2166,10 @@ async function snapshot(c: any) {
     today,
     meta: {
       stages: STAGE_META,
+      // The Access screen is a mirror of these pages: one tab per screen, with
+      // the controls that screen draws. Sent from here so the page list and the
+      // permission keys cannot come apart.
+      pages: PAGES,
       depts: deptChoicesFor(users),
       roles: ROLES,
       accessRoles: Object.keys(settings.access),
@@ -4741,9 +4749,19 @@ function sanitizeSettings(raw: any): Settings {
     // quietly switch the chase off for a stage nobody can see is stuck.
     stageSla: STAGES.reduce((out, key) => {
       const row = raw?.stageSla?.[key];
+      // Four answers plus the app's own ladder. An older row has no `chase`,
+      // so it is read from the cadence it already stored - a workspace that
+      // never opened this card keeps chasing exactly as it did.
+      const hours = Number(row?.mailEvery);
+      const chase: ChaseMode = CHASE_MODES.includes(row?.chase as ChaseMode)
+        ? row.chase as ChaseMode
+        : (Number.isFinite(hours) && hours === 12 ? 'twice'
+          : Number.isFinite(hours) && hours >= 24 ? 'daily' : 'custom');
       out[key] = {
         days: Math.round(clamp(row?.days, 0, 60, DEFAULT_SETTINGS.stageSla[key].days)),
-        mailEvery: Math.round(clamp(row?.mailEvery, 1, 168, DEFAULT_SETTINGS.stageSla[key].mailEvery)),
+        // 0 is allowed and means "never", which is a real answer on this card.
+        mailEvery: Math.round(clamp(row?.mailEvery, 0, 168, DEFAULT_SETTINGS.stageSla[key].mailEvery)),
+        chase,
       };
       return out;
     }, {} as Settings['stageSla']),
@@ -7101,8 +7119,15 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
     // for the first mail of the day) are what the sweep did before there was a
     // setting, so an upgraded workspace chases exactly as it did.
     const sla = (settings.stageSla || (DEFAULT_SETTINGS.stageSla as any))?.[stageKey] || {};
-    const grace = Math.max(0, Math.min(60, Number(sla.days ?? 1)));
-    const everyHours = Math.max(1, Math.min(168, Number(sla.mailEvery ?? 24)));
+    const grace = Math.max(0, Math.min(60, Number(sla.days ?? 0)));
+    // How often the floor hears about this step:
+    //   auto    the app's ladder - daily on day one, twice a day from day two,
+    //           every six hours from day five;
+    //   never   no chase mail; the bell and the dashboard still say it is late;
+    //   custom  the two numbers as typed.
+    const chase: ChaseMode = CHASE_MODES.includes(sla.chase) ? sla.chase : 'auto';
+    const lateBy = days < 0 ? -days : 0;
+    const everyHours = chaseEveryHours(chase, lateBy, Number(sla.mailEvery ?? 24));
 
     // A step nobody has taken. Every step has this window - a batch sitting with
     // no name on it is the one thing a head can still fix today - and its length
@@ -7174,7 +7199,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
       // it is one mail when it slips and then at most one reminder a week,
       // which is what urgentAlreadySent enforces. Nothing here fires twice for
       // the same fact, and a failed send is always retried.
-      if (settings.notify.email && settings.notify.urgent && t.email) {
+      if (chase !== 'never' && settings.notify.email && settings.notify.urgent && t.email) {
         const mail = buildUrgentMail(t, title, body, o.id, settings, kind, days, mailOrigin(env));
         if (!mail) continue;
         const urgentKind = `urgent:${stageKey}:${o.id}:${kind}`;
@@ -8054,6 +8079,10 @@ function settingsForNonAdmin(s: Settings): Record<string, unknown> {
   delete row.accessCustom;
   delete row.accessGrants;
   delete row.profileDepts;
+  // The chase ladder is read by one screen - Planning, inside Settings - and it
+  // is now eight rows of four keys. A floor tab never renders it, so it is not
+  // sent to a floor tab; the client keeps the copy it already has.
+  delete row.stageSla;
   row.notify = { mailMute: (s.notify && s.notify.mailMute) || [] };
   return row;
 }

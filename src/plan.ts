@@ -57,6 +57,69 @@ export const PAGE_ACTIONS = [...WORK_PAGES, ...ADMIN_PAGES] as const;
 export type AccessMap = Record<string, string[]>;
 
 /**
+ * The screens, and what a person can *do* on each one.
+ *
+ * The Access screen is a mirror, not a second vocabulary: every page here is a
+ * tab in the sidebar, and the controls listed under it are the ones that page
+ * actually draws. "Full" on Orders therefore means the eight stage ticks plus
+ * holding, approving, deleting and confirming a sale - the things a person
+ * pressing buttons on that screen would use - rather than a permission name
+ * invented for a settings page.
+ *
+ * A control belongs to exactly one page. Two copies of one tick is how two
+ * screens end up disagreeing about the same person, and the person finds out by
+ * being refused at the moment they needed to work.
+ */
+export interface PageDef {
+  key: string;
+  label: string;
+  group: 'Work' | 'Administration';
+  /** The controls this page draws, in the order the screen draws them. */
+  controls: string[];
+}
+
+export const PAGES: PageDef[] = [
+  { key: 'page_dashboard', label: 'Dashboard', group: 'Work', controls: [] },
+  {
+    // The order book itself: raise one, confirm the sale, hold it, approve the
+    // final date, take it away. The stage ticks live on the floor's own desk,
+    // because that is the screen the department works on - two places to tick
+    // "material" is two places to disagree about whether it was booked.
+    key: 'page_orders', label: 'Orders', group: 'Work',
+    controls: ['order', 'sal', 'hold', 'approve', 'delete'],
+  },
+  // The enquiry, before there is a customer - a screen of its own and no
+  // controls of its own, because the acts on it (record, log a call, close as
+  // lost) are the working of a lead rather than a plant permission. Raising the
+  // order a won lead becomes is `order`, under Orders, where it already lived.
+  { key: 'page_sales', label: 'Sales desk', group: 'Work', controls: [] },
+  { key: 'page_design', label: 'Design desk', group: 'Work', controls: ['des', 'apr', 'das'] },
+  { key: 'page_purchase', label: 'Purchase desk', group: 'Work', controls: ['mat'] },
+  { key: 'page_production', label: 'Production floor', group: 'Work', controls: ['ps', 'pf'] },
+  { key: 'page_qc', label: 'QC desk', group: 'Work', controls: ['qc'] },
+  { key: 'page_dispatchdesk', label: 'Dispatch desk', group: 'Work', controls: ['dsp'] },
+  { key: 'page_dispatch', label: 'Dispatch log', group: 'Work', controls: ['disp', 'send'] },
+  { key: 'page_reports', label: 'Reports', group: 'Work', controls: [] },
+  { key: 'page_customers', label: 'Customers', group: 'Work', controls: [] },
+  { key: 'page_capacity', label: 'Capacity plan', group: 'Work', controls: [] },
+  { key: 'page_analytics', label: 'Analytics', group: 'Work', controls: [] },
+  { key: 'page_users', label: 'Users & roles', group: 'Administration', controls: ['users'] },
+  { key: 'page_settings', label: 'Settings', group: 'Administration', controls: ['settings', 'ovr'] },
+  { key: 'page_activity', label: 'Activity', group: 'Administration', controls: [] },
+  { key: 'page_sessions', label: 'Sessions & devices', group: 'Administration', controls: [] },
+];
+
+/**
+ * The powers that are not a screen: signing in, and any access control the
+ * office invents for itself. They are edited on the same screen, in the same
+ * way, under one heading - a tick nobody can find is a tick nobody can give.
+ */
+export const WORKSPACE_PAGE: PageDef = {
+  key: 'page_workspace', label: 'Workspace', group: 'Work', controls: [],
+};
+
+
+/**
  * Per-person overrides, keyed by account sub. A key that is present replaces
  * the role's list for that one account; no key means "follow the role". An
  * empty list is a real value - it takes one person down to read-only without
@@ -661,7 +724,19 @@ export type Settings = {
    * check, and a Production reminder every four hours is noise while a Design
    * reminder every four hours is useful.
    */
-  stageSla: Record<StageKey, { days: number; mailEvery: number }>;
+  /**
+   * How long a step may sit, and how the floor is chased about it.
+   *
+   * `days` is the grace past the step's date (0 = late the day after it was
+   * due). `chase` is the answer the Settings screen actually asks for:
+   *
+   *   auto    the app decides - daily on the first day late, twice a day from
+   *           the second, every six hours from the fifth;
+   *   never   no chase mail at all; the dashboard still shows it red;
+   *   daily / twice   one or two mails a day;
+   *   custom  `days` and `mailEvery` as typed.
+   */
+  stageSla: Record<StageKey, { days: number; mailEvery: number; chase?: ChaseMode }>;
   /**
    * Who gets the work when a step becomes live. Off / pool / least busy / a named
    * person, per step, because a plant hands out drawings and lorry loads on
@@ -671,6 +746,43 @@ export type Settings = {
   notify: NotifySettings;
   company: CompanySettings;
 };
+
+export const CHASE_MODES = ['auto', 'never', 'daily', 'twice', 'custom'] as const;
+export type ChaseMode = typeof CHASE_MODES[number];
+
+/**
+ * The app's own ladder, for the Auto answer.
+ *
+ * One mail on the first day a step is late, twice a day while it is a couple of
+ * days behind, and every six hours once it is a working week late - by then it
+ * is not a reminder, it is a fire. Days, not hours: the shop reads dates.
+ */
+export function chaseLadder(lateBy: number): number {
+  const n = Math.max(0, Math.round(Number(lateBy) || 0));
+  return n <= 1 ? 24 : n <= 4 ? 12 : 6;
+}
+
+/**
+ * How often a late step is chased, in hours. 0 means never - the bell and the
+ * red row still say the step is late, but no mail leaves.
+ *
+ * This is the only place the question is answered. The sweep asks it, the
+ * Settings card shows the five answers it comes from, and the smoke proves the
+ * two agree - a cadence written twice is a cadence that drifts.
+ */
+export function chaseEveryHours(mode: ChaseMode, lateBy: number, mailEvery?: number): number {
+  switch (mode) {
+    case 'never': return 0;
+    case 'daily': return 24;
+    case 'twice': return 12;
+    case 'custom': {
+      const n = Math.round(Number(mailEvery));
+      if (!Number.isFinite(n) || n <= 0) return 0;
+      return Math.max(1, Math.min(168, n));
+    }
+    default: return chaseLadder(lateBy);
+  }
+}
 
 export const DEFAULT_SETTINGS: Settings = {
   dur: { des: 5, apr: 2, pro: 7, qc: 1, dsp: 1 },
@@ -689,14 +801,14 @@ export const DEFAULT_SETTINGS: Settings = {
   accessCustom: [],
   assign: { ...DEFAULT_ASSIGN },
   stageSla: {
-    sal: { days: 1, mailEvery: 5 },
-    des: { days: 1, mailEvery: 5 },
-    apr: { days: 1, mailEvery: 5 },
-    mat: { days: 1, mailEvery: 5 },
-    ps: { days: 1, mailEvery: 5 },
-    pf: { days: 1, mailEvery: 5 },
-    qc: { days: 1, mailEvery: 5 },
-    dsp: { days: 1, mailEvery: 5 },
+    sal: { days: 0, mailEvery: 24, chase: 'auto' },
+    des: { days: 0, mailEvery: 24, chase: 'auto' },
+    apr: { days: 0, mailEvery: 24, chase: 'auto' },
+    mat: { days: 0, mailEvery: 24, chase: 'auto' },
+    ps: { days: 0, mailEvery: 24, chase: 'auto' },
+    pf: { days: 0, mailEvery: 24, chase: 'auto' },
+    qc: { days: 0, mailEvery: 24, chase: 'auto' },
+    dsp: { days: 0, mailEvery: 24, chase: 'auto' },
   },
   notify: {
     email: false, whatsapp: false, webhook: '', escalate: 2,

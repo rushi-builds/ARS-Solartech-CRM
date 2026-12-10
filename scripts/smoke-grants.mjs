@@ -179,7 +179,7 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
   ok(pills.every((c) => !!c.querySelector('.pill-dot')),
     'and every pill carries the little circle that decides the card');
   ok(!!d.querySelector('[data-grant-pick]'), 'and there is a way to give him another one');
-  ok(/Saurabh gets these ticks\./.test(d.querySelector('.access-scope').textContent),
+  ok(/Saurabh gets these\./.test(d.querySelector('.access-scope').textContent),
     'the line under the chips names the person and nothing else',
     d.querySelector('.access-scope').textContent);
 
@@ -190,11 +190,15 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
   const onPill = [...p2.querySelectorAll('.dept-pill')]
     .find((c) => /Production/.test(c.querySelector('.pill-name').textContent));
   ok(onPill && onPill.classList.contains('is-on'), 'the slipped-to floor is the one that is open');
-  ok(/Saurabh gets these ticks in Production\./.test(p2.querySelector('.access-scope').textContent),
+  ok(/Saurabh gets these in Production\./.test(p2.querySelector('.access-scope').textContent),
     'and the line says which floor', p2.querySelector('.access-scope').textContent);
   const ticked = (doc) => [...doc.querySelectorAll('[data-access-tick]')].filter((b) => b.checked)
     .map((b) => b.dataset.accessTick).sort().join(',');
-  ok(ticked(p2) === 'pf,ps', 'the boxes show what was ticked for him there, not the floor\'s rule', ticked(p2));
+  // Production's own ticks live on the Production floor's tab now, so the panel
+  // has to be on that page before it can show them.
+  const prodPage = (window.eval("S.accessUI.page = 'page_production'"), window.eval('accessCardHtml(true, true)'));
+  const p3 = new JSDOM(`<body>${prodPage}</body>`).window.document;
+  ok(ticked(p3) === 'pf,ps', 'the boxes show what was ticked for him there, not the floor\'s rule', ticked(p3));
   ok(!!p2.querySelector('[data-act="access-grant-off"]'), 'and the floor can be taken back');
   ok(/\.dept-pill/.test(css) && /\.pill-dot\.is-on::after/.test(css),
     'the circle fills when it is picked, and animates there');
@@ -212,7 +216,8 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
     S.d.capabilities = { users: true, settings: true };
     S.d.settings = { access: { editor: ['order', 'ps'], owner: ['order'] }, accessPeople: {},
       accessDept: { Production: ['ps'] }, accessGrants: { u9: {} }, accessCustom: [], company: {}, notify: {} };
-    S.accessUI = { dept: 'Management', sub: 'u9', scope: 'Production', draft: null };
+    // Production's own ticks live on its floor's tab.
+    S.accessUI = { dept: 'Management', sub: 'u9', scope: 'Production', draft: null, page: 'page_production' };
   `);
   const fresh = new JSDOM(`<body>${empty.eval('accessCardHtml(true, true)')}</body>`).window.document;
   const freshTicked = [...fresh.querySelectorAll('[data-access-tick]')].filter((b) => b.checked)
@@ -221,7 +226,8 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
   empty.eval(`S.d.settings.accessGrants = { u9: { Production: [] } };`);
   const none = new JSDOM(`<body>${empty.eval('accessCardHtml(true, true)')}</body>`).window.document;
   ok([...none.querySelectorAll('[data-access-tick]')].filter((b) => b.checked).length === 0,
-    'and a saved empty list really is nothing, not "fall back to the rule"');
+    'and a saved empty list really is nothing, not "fall back to the rule"',
+    none.querySelector('.acc-detail-h')?.textContent);
   const stillPill = [...none.querySelectorAll('.dept-pill')]
     .find((c) => /Production/.test(c.querySelector('.pill-name').textContent));
   ok(!!stillPill && stillPill.classList.contains('is-on'), 'while the floor itself is still on the card, open');
@@ -377,7 +383,7 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
   // The own-department view is the person's own list, as before.
   window.eval(`S.accessUI.scope = '';`);
   const ownAgain = new JSDOM(`<body>${window.eval('accessCardHtml(true, true)')}</body>`).window.document;
-  ok(ownAgain.querySelector('.access-scope').textContent === 'Saurabh gets these ticks.',
+  ok(ownAgain.querySelector('.access-scope').textContent === 'Saurabh gets these.',
     'and with no floor open the ticks are his own');
 }
 

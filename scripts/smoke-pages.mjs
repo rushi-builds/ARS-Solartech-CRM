@@ -259,17 +259,21 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
 
 console.log('\nthe card shows both groups, and every page is a box');
 {
-  const card = appJs.slice(appJs.indexOf('const ACCESS_PAGES'), appJs.indexOf('const PAGE_OF_VIEW'));
+  // The pages the card draws, in the card's own fallback table: the Worker sends
+  // the same list, so the tabs and the permissions cannot come apart.
+  const card = appJs.slice(appJs.indexOf('const ACCESS_PAGE_FALLBACK'), appJs.indexOf('const WORKSPACE_PAGE'));
   for (const label of ['Dashboard', 'Orders', 'Dispatch log', 'Reports', 'Customers', 'Capacity plan', 'Analytics']) {
-    ok(card.includes(`'${label}'`), `${label} is a tick`);
+    ok(card.includes(`'${label}'`), `${label} is a tab`);
   }
-  ok(/'Users & roles', 'Administration'/.test(card), 'Users & roles sits under Administration');
-  ok(/'Activity', 'Administration'/.test(card) && /'Sessions & devices', 'Administration'/.test(card),
+  ok(/label: 'Users & roles', group: 'Administration'/.test(card), 'Users & roles sits under Administration');
+  ok(/label: 'Activity', group: 'Administration'/.test(card) && /label: 'Sessions & devices', group: 'Administration'/.test(card),
     'with Activity and Sessions & devices');
-  const markup = appJs.slice(appJs.indexOf('access-pages'), appJs.indexOf('access-pages') + 600);
-  ok(/Work pages/.test(markup) && /Administration/.test(markup), 'the card draws both headings');
-  ok(/function accessKeys\(\)[\s\S]{0,220}ACCESS_PAGES\.map/.test(appJs),
-    'and saving keeps a page tick, not just the actions');
+  const markup = appJs.slice(appJs.indexOf('const rail ='), appJs.indexOf('const rail =') + 1400);
+  ok(/acc-group">Work</.test(markup) && /Administration/.test(markup), 'the rail draws both headings');
+  ok(/function accessKeys\(\)[\s\S]{0,260}accessPages\(\)\.map/.test(appJs),
+    'and saving keeps a page tick, from the same catalogue the rail is drawn from');
+  ok(/data-act="access-page"/.test(appJs) && !/data-act="access-level"/.test(appJs),
+    'a page is a door, and the panel answers in points, never in a word');
 }
 
 console.log(`\n${fails.length ? `${fails.length} check(s) failed` : 'all checks passed'}`);

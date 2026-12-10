@@ -124,8 +124,23 @@ console.log('Settings: the team is a directory, read by department');
   ok(tiles.length === 5, 'one tile per person, accounts and contacts', String(tiles.length));
   const ravi = [...tiles].find((t) => /Ravi Kumar/.test(t.textContent));
   ok(!!ravi, 'a person is named on their tile');
-  ok(ravi && /Editor · Sales/.test(ravi.textContent), 'with their role and department',
+  ok(ravi && /Editor/.test(ravi.textContent), 'with their role',
     ravi ? ravi.textContent.trim().replace(/\s+/g, ' ') : '');
+  // Filed once, on the floor they sit on - the block names the floor, and a
+  // second department rides on the card as a chip.
+  ok(ravi && ravi.closest('.team-block').dataset.teamDept === 'Sales', 'filed under the floor they sit on');
+  {
+    const w2 = await buildPage(OWNER, { users: true, settings: true, order: true });
+    await wait(150);
+    await go(w2.window, '#/settings');
+    w2.window.eval("S.d.users = S.d.users.map((u) => u.sub === 'u3' ? { ...u, depts: '[\"Sales\",\"Dispatch\"]' } : u); render();");
+    await wait(200);
+    const t2 = [...w2.window.document.querySelectorAll('.person-tile')].find((t) => /Ravi Kumar/.test(t.textContent));
+    ok(!!t2 && t2.querySelectorAll('.dept-chip').length === 1, 'and a second department is one chip, not a second tile',
+      String(t2 ? t2.querySelectorAll('.dept-chip').length : 0));
+    ok(w2.window.document.querySelectorAll('.person-tile').length === 5,
+      'so the directory still has one card per person');
+  }
   ok(ravi && !!ravi.querySelector('.person-tile-eye svg'), 'and an eye that opens their card');
   ok(ravi && ravi.getAttribute('data-act') === 'view-person', 'the tile itself is the door');
   ok(!!doc.querySelector('.person-tile .avatar'), 'each tile carries a face');

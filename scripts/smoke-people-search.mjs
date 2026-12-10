@@ -175,9 +175,9 @@ console.log('\nSettings → Team: the same search over the directory');
   ok(!!box, 'with its own search box');
   const shownTiles = () => [...scope.querySelectorAll('.person-tile')].filter((t) => !t.classList.contains('is-hidden'));
   const blocks = () => [...scope.querySelectorAll('.team-block')].filter((g) => !g.classList.contains('is-hidden'));
-  // Ravi holds two floors, and a department list says so: one tile under each,
-  // because "who is in Dispatch?" is a question this page has to answer.
-  ok(scope.querySelectorAll('.person-tile').length === 6, 'a tile per person per department',
+  // Ravi holds two floors and is filed once, on the one he sits on; the other
+  // is a chip on his card, and the search still finds him by it.
+  ok(scope.querySelectorAll('.person-tile').length === 5, 'one tile per person',
     String(scope.querySelectorAll('.person-tile').length));
   ok(blocks().length > 1, 'drawn in department blocks', String(blocks().length));
 
@@ -189,7 +189,8 @@ console.log('\nSettings → Team: the same search over the directory');
   const onDispatch = shownTiles();
   ok(onDispatch.length === 1 && onDispatch[0].textContent.includes('Ravi'),
     'the second department is searchable here too', String(onDispatch.length));
-  ok(blocks().length === 1 && /Dispatch/.test(blocks()[0].textContent), 'and the block is the one that names it');
+  ok(onDispatch.length === 1 && /Dispatch/.test(onDispatch[0].textContent),
+    'and his card carries it as a chip, because he is filed on the floor he sits on');
 
   await type(window, box, 'nitin');
   ok(shownTiles().length === 1 && shownTiles()[0].textContent.includes('Nitin'),

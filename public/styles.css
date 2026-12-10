@@ -5586,40 +5586,16 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .dept-single .role-input[hidden] { display: none; }
 .dept-single .sub-line { line-height: 1.55; }
 .dept-single .sub-line.is-bad { color: var(--danger, #b91c1c); }
-.dept-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 9px;
-  border: 1px solid var(--line-2, #e5e7eb);
-  border-radius: 999px;
-  background: var(--card, #fff);
-  font-size: 11.5px;
-  line-height: 1.3;
-  color: var(--text, #111827);
-  max-width: 100%;
-}
-.dept-chip b { font-weight: 650; }
-.dept-chip em {
-  font-style: normal;
-  font-size: 9px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--accent, #2563eb);
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: var(--accent-soft, #eff4ff);
-}
-.dept-chip.is-primary {
-  border-color: var(--accent-line, #bfd3ff);
-  background: var(--accent-soft, #eff4ff);
-}
+/* The chip itself is defined once, at the top, beside the tile it sits on: this
+ * block used to restate `.dept-chip` for a department editor that has no chips in
+ * it, and the copy won - a pill became a 9px-padded button with a white face.
+ * Two branches, one class name. The chip lives at the top of this file; this
+ * block only owns the "also ..." line that carries it. */
 .dept-also { display: block; margin-top: 3px; color: var(--text-3, #6b7280); }
 
 @media (max-width: 900px) {
   .dept-single select,
   .dept-single .role-input { min-height: 40px; font-size: 16px; }
-  .dept-chip { font-size: 12.5px; }
 }
 
 /* ── the change-password card, drawn as the sketch ────────────────────────
@@ -6890,9 +6866,22 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 /* ── Planning: one row per step, every number in days ─────── */
 .ps-table { margin-top: 12px; display: grid; gap: 2px; }
 .ps-head, .ps-row {
-  display: grid; grid-template-columns: minmax(150px, 1.4fr) 130px 130px 176px;
+  display: grid; grid-template-columns: minmax(140px, 1fr) 116px minmax(190px, 1.1fr);
   align-items: center; gap: 12px; padding: 9px 10px;
 }
+/* The chase answer and, only for Custom, the two numbers behind it. */
+.ps-remind { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.ps-custom { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.ps-custom[hidden] { display: none; }
+.ps-custom input {
+  width: 54px; padding: 5px 7px; font: inherit; font-size: 12.5px; text-align: right;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--text);
+}
+.ps-custom i { font-style: normal; font-size: 11px; color: var(--text-3); }
+.ps-note {
+  margin: 4px 12px 0; font-size: 11.5px; line-height: 1.5; color: var(--text-3);
+}
+.ps-hol-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .ps-head {
   font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
   color: var(--text-3); padding-bottom: 7px;
@@ -6918,7 +6907,8 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .ps-hol { display: grid; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 
 /* ── Team: a directory, read by department ────────────────── */
-.team-block { margin-top: 16px; }
+.team-block { margin-top: 16px; padding-top: 16px; border-top: 1px dashed var(--line); }
+.team-block:first-of-type { border-top: 0; padding-top: 0; }
 .team-block:first-of-type { margin-top: 8px; }
 .team-dept {
   display: flex; align-items: center; gap: 8px; margin: 0 0 8px;
@@ -6929,7 +6919,7 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   padding: 0 5px; border-radius: 999px; background: var(--hover); color: var(--text-2);
   font-size: 10.5px; letter-spacing: 0;
 }
-.team-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.team-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 
 /* ── Mail: three answers, then a log ─────────────────────── */
 .mm-opts { display: grid; gap: 8px; margin-top: 12px; }
@@ -7164,4 +7154,88 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 @media print {
   .sales-tabs, .sales-owner, .lead-followup, .lead-move { display: none; }
   .sales-row { break-inside: avoid; }
+}
+
+/* ── Planning: the numbers left, the chain they produce right ────
+ * The SOP is the same numbers as the form, so the two belong side by side: type
+ * seven days into procurement and the dispatch date moves while you watch. The
+ * right column is sticky, because the table is the thing being scrolled. */
+.set-plan2 { display: grid; grid-template-columns: minmax(0, 1fr) 390px; gap: 14px; align-items: start; }
+.sop-col { position: sticky; top: 14px; }
+.sop-plant {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line);
+}
+.sop-leave {
+  margin: 12px 0 0; padding: 10px 12px; border-radius: 10px;
+  background: var(--accent-soft, var(--panel-2)); font-size: 12.5px; color: var(--text-2);
+}
+.sop-leave b { color: var(--text); }
+@media (max-width: 1120px) {
+  .set-plan2 { grid-template-columns: minmax(0, 1fr); }
+  .sop-col { position: static; }
+}
+@media (max-width: 620px) {
+  .team-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ── Access: the pages down the left, the chosen page's controls right ──
+ * The question is asked the way the shop asks it - "what may this person do on
+ * Orders?" - so the screen is a list of screens, and one panel. The rail is a
+ * column of tabs, not a menu: every page is visible with its answer in one word,
+ * so nothing is hidden behind a click that decides it. */
+.acc-split {
+  display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 12px;
+  margin-top: 12px; align-items: start;
+}
+.acc-rail {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2, var(--panel));
+}
+.acc-page {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; padding: 7px 9px; border: 0; border-radius: 8px; background: transparent;
+  font: inherit; font-size: 12.5px; color: var(--text-2); text-align: left; cursor: pointer;
+}
+.acc-page:hover { background: var(--hover, rgba(0, 0, 0, 0.04)); color: var(--text); }
+.acc-page.is-on { background: var(--accent-soft, var(--panel)); color: var(--text); font-weight: 600; }
+.acc-page.all { margin-bottom: 2px; }
+.acc-page-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acc-state {
+  flex: 0 0 auto; font-size: 10.5px; letter-spacing: 0.02em; padding: 1px 6px;
+  border-radius: 999px; border: 1px solid var(--line); color: var(--text-3);
+}
+.acc-state.has { color: var(--ok, #15803d); border-color: currentColor; }
+.acc-group {
+  margin: 8px 4px 2px; font-size: 10.5px; text-transform: uppercase;
+  letter-spacing: 0.08em; color: var(--text-3);
+}
+.acc-group:first-child { margin-top: 2px; }
+.acc-lock { font-size: 10px; }
+.acc-detail {
+  padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
+  min-height: 180px;
+}
+.acc-detail-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.acc-detail-h { margin: 0; font-size: 14px; font-weight: 650; }
+.acc-lock-chip {
+  font-size: 10.5px; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--text-3); white-space: nowrap;
+}
+/* The points themselves: one line each, in the words the work uses. The door is
+ * the first line and reads as one, so "open it" is never confused with "do it". */
+.acc-points { margin-top: 10px; }
+.acc-door { border-bottom: 1px dashed var(--line); padding-bottom: 10px; margin-bottom: 2px; }
+.acc-count { margin: 10px 0 0; font-size: 11.5px; color: var(--text-3); }
+.access-detail { display: block; margin-top: 1px; font-size: 11px; font-style: normal; color: var(--text-3); }
+.acc-nothing { margin: 8px 0 0; font-size: 12px; color: var(--text-3); }
+.acc-diff {
+  margin: 6px 0 0; padding: 7px 10px; border-radius: 8px; font-size: 12px;
+  background: var(--accent-soft, var(--panel-2)); color: var(--text-2);
+}
+@media (max-width: 860px) {
+  .acc-split { grid-template-columns: minmax(0, 1fr); }
+  .acc-rail { flex-direction: row; flex-wrap: wrap; }
+  .acc-rail .acc-page { width: auto; }
+  .acc-group { width: 100%; margin: 4px 2px 0; }
 }

@@ -10396,25 +10396,6 @@ const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
  * them is reading over a shoulder. Grouped the way the sidebar groups them, so
  * the box and the menu say the same words.
  */
-const ACCESS_PAGES = [
-  ['page_dashboard', 'Dashboard', 'Work pages'],
-  ['page_orders', 'Orders', 'Work pages'],
-  ['page_sales', 'Sales desk', 'Work pages'],
-  ['page_design', 'Design desk', 'Work pages'],
-  ['page_purchase', 'Purchase desk', 'Work pages'],
-  ['page_production', 'Production floor', 'Work pages'],
-  ['page_qc', 'QC desk', 'Work pages'],
-  ['page_dispatchdesk', 'Dispatch desk', 'Work pages'],
-  ['page_dispatch', 'Dispatch log', 'Work pages'],
-  ['page_reports', 'Reports', 'Work pages'],
-  ['page_customers', 'Customers', 'Work pages'],
-  ['page_capacity', 'Capacity plan', 'Work pages'],
-  ['page_analytics', 'Analytics', 'Work pages'],
-  ['page_users', 'Users & roles', 'Administration'],
-  ['page_settings', 'Settings', 'Administration'],
-  ['page_activity', 'Activity', 'Administration'],
-  ['page_sessions', 'Sessions & devices', 'Administration'],
-];
 const PAGE_OF_VIEW = {
   dashboard: 'page_dashboard', orders: 'page_orders', design: 'page_design', dispatch: 'page_dispatch',
   purchase: 'page_purchase', production: 'page_production', qc: 'page_qc', dispatchdesk: 'page_dispatchdesk',
@@ -10500,9 +10481,16 @@ function accessCatalogue() {
   return [...ACCESS_BASE, ...defs.map((d) => [d.key, d.label])];
 }
 
-/** Every key the card can save: the actions, then the screens. */
+/**
+ * Every key the card can save: the actions, then the screens.
+ *
+ * The screens come from the same catalogue the rail is drawn from, so a screen
+ * the Worker knows about is a screen this card can save - the two lists used to
+ * be written separately, and the day a desk was added the access card quietly
+ * stopped being able to give it.
+ */
 function accessKeys() {
-  return [...accessCatalogue().map(([k]) => k), ...ACCESS_PAGES.map(([k]) => k)];
+  return [...accessCatalogue().map(([k]) => k), ...accessPages().map((p) => p.key)];
 }
 
 function accessRoles() {
@@ -10663,11 +10651,16 @@ function accessSelKey(ui) {
   return 'sub:' + ui.sub + (ui.scope ? '|' + foldDeptUi(ui.scope) : '');
 }
 
-function accessTicked(ui) {
+/**
+ * What this subject may do today, straight from the saved lists.
+ *
+ * The screen keeps a working copy while somebody is editing (a page tab is a
+ * repaint, and a repaint must not throw away a tick), so `accessTicked` reads the
+ * working copy and this reads the truth underneath it.
+ */
+function accessEffective(ui) {
   const s = (S.d && S.d.settings) || {};
   const cat = accessKeys();
-  const sel = accessSelKey(ui);
-  if (S.accessUI && S.accessUI.draft && S.accessUI.draft.sel === sel) return S.accessUI.draft.keys.slice();
   if (!ui.sub) {
     // "All" edits the department's own rule. With no rule yet, the screen shows
     // what those people can do today (their roles) so nothing looks empty that
@@ -10705,13 +10698,111 @@ function accessTicked(ui) {
   return (((s.access || {})[person ? person.role : 'editor'] || []).slice());
 }
 
-/** Remember the ticks on screen, so a repaint mid-edit cannot lose them. */
+/**
+ * Remember the ticks on screen, so a repaint mid-edit cannot lose them.
+ *
+ * One page is drawn at a time, so the boxes on screen are not the whole answer:
+ * the other pages keep what they had, and only the controls of the page being
+ * looked at are replaced by what is drawn.
+ */
 function rememberAccessTicks() {
+  const page = accessPageNow(accessPages());
+  if (!page || page.key === 'page_all') return;
+  const owned = new Set([page.key, ...(page.controls || [])]);
+  const drawn = new Set(Array.from(document.querySelectorAll('[data-access-tick]'))
+    .filter((b) => b.checked).map((b) => b.dataset.accessTick));
+  const kept = accessWorking().filter((k) => !owned.has(k) || drawn.has(k));
+  // Only ever added to: unticking is the change handler's job, and a box this
+  // card draws from the matrix rather than from the list must not be dropped
+  // because it looked unticked for a moment.
+  const added = [...drawn].filter((k) => !kept.includes(k));
+  const next = [...kept, ...added];
+  const had = accessWorking().includes(page.key) || [...owned].some((k) => drawn.has(k));
+  if (had && !next.includes(page.key)) next.unshift(page.key);
+  setAccessDraft(next);
+}
+
+function accessTicked(ui) {
+  const sel = accessSelKey(ui);
+  if (S.accessUI && S.accessUI.draft && S.accessUI.draft.sel === sel) return S.accessUI.draft.keys.slice();
+  return accessEffective(ui);
+}
+
+/** Put a working list on screen, so a repaint mid-edit cannot lose it. */
+function setAccessDraft(keys) {
   const ui = accessUi();
-  const keys = Array.from(document.querySelectorAll('[data-access-tick]'))
-    .filter((b) => b.checked)
-    .map((b) => b.dataset.accessTick);
-  S.accessUI.draft = { sel: accessSelKey(ui), keys };
+  const cat = accessKeys();
+  const seen = new Set();
+  const out = [];
+  for (const k of keys) {
+    if (!cat.includes(k) || seen.has(k)) continue;
+    seen.add(k);
+    out.push(k);
+  }
+  S.accessUI.draft = { sel: accessSelKey(ui), keys: out };
+  return out;
+}
+
+/** The list being edited: the draft if there is one, else what is saved. */
+function accessWorking() {
+  return accessTicked(accessUi());
+}
+
+/** The page a control belongs to - one page owns a control, always. */
+function pageOwning(key) {
+  return accessPages().find((p) => (p.controls || []).includes(key)) || null;
+}
+
+/** One control ticked or unticked, and the page it lives on follows it. */
+function applyTick(key, on) {
+  const list = accessWorking();
+  const owner = pageOwning(key);
+  const rest = list.filter((k) => k !== key);
+  if (!on) {
+    return setAccessDraft(rest);
+  }
+  const next = [...rest, key];
+  // A control without its page is a permission nobody can use - the screen it
+  // acts on would be hidden. Ticking one opens its page; unticking them all
+  // leaves the page itself, because "view only" is a real answer.
+  if (owner && !next.includes(owner.key)) next.push(owner.key);
+  return setAccessDraft(next);
+}
+
+/**
+ * What changed, point by point.
+ *
+ * On this screen the difference *is* the decision: "Orders: + Hold an order" is a
+ * sentence somebody can check against the meeting, and "Full" is not.
+ */
+function accessDiffText(before, after) {
+  const nameOf = (k) => {
+    const p = accessPages().find((x) => x.key === k);
+    if (p) return `Open ${p.label}`;
+    const custom = accessCatalogue().find(([key]) => key === k);
+    return POINT_LABEL[k] || (custom ? custom[1] : k);
+  };
+  const added = after.filter((k) => !before.includes(k)).map(nameOf);
+  const gone = before.filter((k) => !after.includes(k)).map(nameOf);
+  const parts = [];
+  if (added.length) parts.push(`+ ${added.join(', ')}`);
+  if (gone.length) parts.push(`- ${gone.join(', ')}`);
+  return parts.join(' · ');
+}
+
+/**
+ * The door to a page, opened or closed.
+ *
+ * Closing it takes the page's own points with it: a permission nobody can reach
+ * is a tick that lies, and an admin who closes Orders should not have to hunt for
+ * the five boxes underneath it.
+ */
+function applyPageTick(key, on) {
+  const page = accessPages().find((p) => p.key === key);
+  if (!page) return;
+  const owned = new Set([page.key, ...(page.controls || [])]);
+  const rest = accessWorking().filter((k) => !owned.has(k));
+  return setAccessDraft(on ? [...rest, page.key] : rest);
 }
 
 function refreshAccessCard() {
@@ -10727,12 +10818,111 @@ function refreshAccessCard() {
  * department's own rule, which every account in that department follows; a person
  * overrides it for themselves. The screen says which of the two is in force.
  */
+/* ── The pages, as the Access screen shows them ────────────────────
+ * The Worker sends the catalogue (`meta.pages`), so a page that exists is a tab
+ * here and a control that exists is under it. This table is only the fallback
+ * for a client that met a Worker too old to send it: the same twelve screens,
+ * in the same order, with the controls each one draws.
+ */
+const ACCESS_PAGE_FALLBACK = [
+  { key: 'page_dashboard', label: 'Dashboard', group: 'Work', controls: [] },
+  { key: 'page_orders', label: 'Orders', group: 'Work', controls: ['order', 'sal', 'hold', 'approve', 'delete'] },
+  // Its own screen, and its own controls: an enquiry is worked (logged, moved,
+  // closed) but a lead never becomes an order from here - that act stays under
+  // Orders, because putting work on the plant is a different promise.
+  { key: 'page_sales', label: 'Sales desk', group: 'Work', controls: [] },
+  { key: 'page_design', label: 'Design desk', group: 'Work', controls: ['des', 'apr', 'das'] },
+  { key: 'page_purchase', label: 'Purchase desk', group: 'Work', controls: ['mat'] },
+  { key: 'page_production', label: 'Production floor', group: 'Work', controls: ['ps', 'pf'] },
+  { key: 'page_qc', label: 'QC desk', group: 'Work', controls: ['qc'] },
+  { key: 'page_dispatchdesk', label: 'Dispatch desk', group: 'Work', controls: ['dsp'] },
+  { key: 'page_dispatch', label: 'Dispatch log', group: 'Work', controls: ['disp', 'send'] },
+  { key: 'page_reports', label: 'Reports', group: 'Work', controls: [] },
+  { key: 'page_customers', label: 'Customers', group: 'Work', controls: [] },
+  { key: 'page_capacity', label: 'Capacity plan', group: 'Work', controls: [] },
+  { key: 'page_analytics', label: 'Analytics', group: 'Work', controls: [] },
+  { key: 'page_users', label: 'Users & roles', group: 'Administration', controls: ['users'] },
+  { key: 'page_settings', label: 'Settings', group: 'Administration', controls: ['settings', 'ovr'] },
+  { key: 'page_activity', label: 'Activity', group: 'Administration', controls: [] },
+  { key: 'page_sessions', label: 'Sessions & devices', group: 'Administration', controls: [] },
+];
+const WORKSPACE_PAGE = { key: 'page_workspace', label: 'Workspace', group: 'Work', controls: [] };
+
+/** Every page, in the order the sidebar shows them, plus Workspace at the end. */
+function accessPages() {
+  const sent = S.d && S.d.meta && Array.isArray(S.d.meta.pages) ? S.d.meta.pages : null;
+  const list = (sent && sent.length ? sent : ACCESS_PAGE_FALLBACK)
+    .filter((p) => p && p.key)
+    .map((p) => ({ ...p, controls: Array.isArray(p.controls) ? p.controls : [] }));
+  // The control that is not a screen - signing in, and any access the office
+  // invents for itself - is drawn like a page so it can be found like one.
+  const claimed = new Set(list.flatMap((p) => p.controls || []));
+  const loose = accessCatalogue().map(([k]) => k).filter((k) => !claimed.has(k) && k !== 'login');
+  const hasLogin = accessCatalogue().some(([k]) => k === 'login');
+  const extra = [...(hasLogin ? ['login'] : []), ...loose];
+  const out = list.map((p) => ({ ...p, controls: (p.controls || []).slice() }));
+  out.push({ ...WORKSPACE_PAGE, controls: extra });
+  return out;
+}
+
+/**
+ * Every permission, in the words the work uses for the act.
+ *
+ * The screen used to offer three answers over a list of keys - "Everything" on
+ * Orders - and nobody can check a word like that, so each key is a sentence. The office asks narrower
+ * questions: may this person add an order? hold one? delete one? So each key has
+ * its own sentence, and the panel is a list of those sentences.
+ */
+const POINT_LABEL = {
+  order: 'Add an order',
+  sal: 'Confirm the sale',
+  hold: 'Hold an order',
+  approve: 'Approve the final date',
+  delete: 'Delete an order',
+  des: 'Work the design',
+  apr: 'Approve the drawing',
+  das: 'Reassign the design',
+  mat: 'Book material',
+  ps: 'Start production',
+  pf: 'Finish production',
+  qc: 'Record QC',
+  dsp: 'Mark ready to dispatch',
+  disp: 'Log a dispatch',
+  send: 'Send documents to a customer',
+  users: 'Add people and change access',
+  settings: 'Change the planning numbers',
+  ovr: 'Override a step',
+  login: 'Sign in',
+};
+
+/** The page the panel is showing - the last one looked at, or the first. */
+function accessPageNow(pages) {
+  if (!S.accessUI) S.accessUI = { dept: '', sub: '', scope: '', draft: null };
+  const key = S.accessUI.page;
+  // Open on a page that has something to decide. A card that opens on Dashboard
+  // - three ways to say "yes" about a screen with no controls - teaches nothing
+  // about what this screen does.
+  return pages.find((p) => p.key === key)
+    || pages.find((p) => (p.controls || []).length)
+    || pages[0];
+}
+
+/**
+ * The access card: the pages down the left, the chosen page's controls on the
+ * right.
+ *
+ * The question the screen answers is "what may this person do on this screen?",
+ * so it is asked that way - a page at a time, with the controls that page
+ * actually draws. Each control is one point, named the way the shop names the
+ * act - "Add an order", "Hold an order" - because a tick beside a sentence can
+ * be checked and a word like "Everything" cannot.
+ */
 function accessCardHtml(canEdit, canPower) {
   const s = (S.d && S.d.settings) || {};
   const peopleAccess = s.accessPeople || {};
   const deptRules = s.accessDept || {};
   const ui = accessUi();
-  const cat = accessCatalogue();
+  const catalog = new Map(accessCatalogue());
   const body = accessTicked(ui);
   const people = accessPeopleInDept(ui.dept);
   const person = ui.sub ? people.find((p) => p.sub === ui.sub) : null;
@@ -10740,46 +10930,25 @@ function accessCardHtml(canEdit, canPower) {
   const ownList = !!(person && Array.isArray(peopleAccess[person.sub]));
   const ruleKey = Object.keys(deptRules).find((d) => foldDeptUi(d).toLowerCase() === String(ui.dept).toLowerCase());
   const deptRule = ruleKey ? deptRules[ruleKey] : null;
-  // Owner is full by definition, and nobody may edit their own ticks - the one
-  // account you can lock out of the access screen is your own.
-  // An Owner is full access by role, so their list of ticks means nothing - with
-  // one exception, and it is the reason this screen exists: the Users tick is what
-  // lets that owner open this screen. That one box stays live for an admin to set.
   const ownerSel = !!(person && person.role === 'owner');
   const locked = !canEdit || (isMe && !ui.scope);
   const roleLocked = !canPower && (!!person && (person.role === 'admin' || person.role === 'manager'));
   const customKeys = new Set(((s.accessCustom) || []).map((d) => d.key));
 
-  // Whatever is on screen stays in the list - including a department typed here a
-  // moment ago, which has no account and no rule of its own yet.
   const deptList = accessDepts();
   if (!deptList.some((d) => d.toLowerCase() === String(ui.dept).toLowerCase())) deptList.push(ui.dept);
   const deptOptions = deptList.map((d) => ({ value: d, label: d }));
-  // Custom is the last thing in the list, the way it reads in every other
-  // picker here - not a button off to the side.
   if (canEdit) deptOptions.push({ value: '__custom__', label: '+ Custom department…' });
-  // What the ticks under this line are about to change, in five words. Which
-  // person and which departments, nothing else - no explanation of the model on
-  // the screen that edits it.
-  const personDepts = person ? deptListOf(person) : [];
+
   const whoName = person ? (person.name || person.email || 'This person') : '';
-  // The departments this person has, as chips: their own is where they sit, the
-  // rest were given to them here. Picking one decides which floor the ticks below
-  // belong to, which is the whole point of one person covering two departments.
   const ownDept = person ? (foldDeptUi(person.dept) || ui.dept) : '';
   const grantedDepts = person ? grantDeptsOf(person) : [];
   const scope = person ? (ui.scope || '') : '';
-  // The menu offers every department; the ones this person already has are shown
-  // and disabled, so a department cannot be added twice and the list never looks
-  // as if a name disappeared.
   const heldDepts = person ? deptListOf(person) : [];
   const deptMenu = accessDepts().map((d) => {
     const has = heldDepts.some((x) => foldDeptUi(x).toLowerCase() === d.toLowerCase());
     return { value: has ? '' : d, label: has ? d + ' - added' : d, disabled: has };
   });
-  // One pill per department. The name is the department whose ticks are below;
-  // the little circle on its left is the card - filled, that department shows on
-  // this person's profile, and more than one can be filled.
   const shownNow = person ? profileDeptsOf(person) : [];
   const shownOn = (d) => shownNow.some((x) => foldDeptUi(x).toLowerCase() === foldDeptUi(d).toLowerCase());
   const pill = (label, value, on, dept, removable) => `<span class="dept-pill${on ? ' is-on' : ''}">
@@ -10794,9 +10963,6 @@ function accessCardHtml(canEdit, canPower) {
         ${canEdit ? '' : 'disabled'} aria-label="Take ${esc(dept)} away from this person"
         title="Take ${esc(dept)} away">&times;</button>` : ''}
     </span>`;
-  // One list: the departments this person holds, each with its circle for the
-  // profile card, and the add picker beside them. No second row saying the same
-  // thing in words.
   const grantRow = person ? `<div class="grant-row">
       <span class="grant-label">Departments</span>
       <span class="grant-chips">
@@ -10810,9 +10976,9 @@ function accessCardHtml(canEdit, canPower) {
 
   const scopeLine = person
     ? (scope
-      ? `<p class="sub-line access-scope">${esc(whoName)} gets these ticks in ${esc(scope)}.</p>`
-      : `<p class="sub-line access-scope">${esc(whoName)} gets these ticks.</p>`)
-    : `<p class="sub-line access-scope">Everyone in ${esc(ui.dept)} gets these ticks.</p>`;
+      ? `<p class="sub-line access-scope">${esc(whoName)} gets these in ${esc(scope)}.</p>`
+      : `<p class="sub-line access-scope">${esc(whoName)} gets these.</p>`)
+    : `<p class="sub-line access-scope">Everyone in ${esc(ui.dept)} gets these.</p>`;
   const personOptions = [
     { value: '', label: 'All (Everyone in this department)' },
     ...people.map((p) => ({ value: p.sub, label: `${p.name || p.email || 'Unnamed'} · ${roleLabel(p.role)}` })),
@@ -10826,33 +10992,94 @@ function accessCardHtml(canEdit, canPower) {
         <span><b>All of ${esc(ui.dept)}</b>
         <small class="sub-line">${people.length} active ${people.length === 1 ? 'person' : 'people'}${deptRule ? ' · department rule' : ' · no department rule yet - everyone here follows their role'}</small></span></span>`;
 
-  const tickBox = (key, label) => {
-    // For an owner, the Users box shows the truth about this screen rather than
-    // the role's preset - otherwise it would read "ticked" for every owner while
-    // none of them could open it.
-    const on = ownerSel && key === 'users' ? matrixGrantedFor(person, 'users') : body.includes(key);
-    // What an owner may *do* is full by role, so those boxes stay locked. Which
-    // screens it may *open* is exactly what an admin decides here, so the page
-    // boxes - and the Users box, which is this screen - stay live.
+  const pages = accessPages();
+  const page = accessPageNow(pages);
+  const points = [page.key, ...(page.controls || [])];
+  const held = points.filter((k) => body.includes(k)).length;
+
+  // The rail: the page, and how many of its points this person holds. "3 / 6" is
+  // a fact somebody can check against the boxes below; "Full" was a word that
+  // sounded like a decision and told nobody what was inside it.
+  const railRow = (p) => {
+    const pts = [p.key, ...(p.controls || [])];
+    const n = pts.filter((k) => body.includes(k)).length;
+    const on = p.key === page.key;
+    return `<button type="button" class="acc-page${on ? ' is-on' : ''}" data-act="access-page"
+      data-page="${esc(p.key)}" aria-pressed="${on ? 'true' : 'false'}">
+      <span class="acc-page-name">${esc(p.label)}</span>
+      <span class="acc-state${n ? ' has' : ''}">${n ? `${n} / ${pts.length}` : 'Off'}</span>
+    </button>`;
+  };
+  const work = pages.filter((p) => p.group === 'Work' && p.key !== 'page_workspace');
+  const rest = pages.filter((p) => p.key === 'page_workspace');
+  const admin = pages.filter((p) => p.group === 'Administration');
+  const rail = `
+    <div class="acc-rail" role="tablist" aria-label="Pages">
+      <p class="acc-group">Work</p>
+      ${work.map(railRow).join('')}
+      <p class="acc-group">Administration <span class="acc-lock" title="Given only by an Administration account">&#128274;</span></p>
+      ${admin.map(railRow).join('')}
+      ${rest.map(railRow).join('')}
+    </div>`;
+
+  // One point, in the words the work uses - "Add an order", not "order".
+  // A label says the act; a detail line, where one is needed, says the reach of
+  // it. Only the keys whose reach is wider than their name carry one.
+  const POINT_DETAIL = {
+    settings: 'the planning days, capacity, holidays, chase timings, the notices and who owns a step',
+  };
+  const tickBox = (key, label, detail) => {
+    // An owner's Users box shows the matrix, which is the one thing that decides
+    // whether they open this screen - and the working list, so a tick made a
+    // moment ago survives the repaint that follows it.
+    const on = ownerSel && key === 'users'
+      ? (body.includes('users') || matrixGrantedFor(person, 'users'))
+      : body.includes(key);
     const off = locked || roleLocked || (!canPower && ACCESS_POWER.includes(key))
       || (ownerSel && key !== 'users' && !isPageKey(key));
     const custom = customKeys.has(key);
     return `<label class="access-tick${on ? ' on' : ''}${custom ? ' custom' : ''}">
       <input type="checkbox" data-access-tick="${esc(key)}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''} />
-      <span>${esc(label)}</span>
+      <span>${esc(label)}${detail ? `<i class="access-detail">${esc(detail)}</i>` : ''}</span>
       ${custom && canEdit ? `<button type="button" class="access-x" data-act="del-access-key" data-key="${esc(key)}" title="Remove this access control">×</button>` : ''}
     </label>`;
   };
-  const ticks = cat.map(([key, label]) => tickBox(key, label)).join('');
-  const pageGroup = (group) => ACCESS_PAGES.filter((p) => p[2] === group)
-    .map(([key, label]) => tickBox(key, label)).join('');
+
+  const openOn = body.includes(page.key);
+  const openOff = locked || roleLocked || (!canPower && page.group === 'Administration');
+  // The door first, then what they may do once inside. Closing the door takes its
+  // points with it: a permission nobody can reach is a tick that lies.
+  const pageTick = `<label class="access-tick acc-door${openOn ? ' on' : ''}">
+      <input type="checkbox" data-access-page="${esc(page.key)}" ${openOn ? 'checked' : ''} ${openOff ? 'disabled' : ''} />
+      <span>Open ${esc(page.label)}</span>
+    </label>`;
+  // The order is the page's own order - the way the work happens - not the
+  // catalogue's. An admin reading the Settings points sees "the planning numbers"
+  // before "an override", because that is the order of the two jobs.
+  const catalogue = new Map(accessCatalogue());
+  const drawControls = (page.controls || []).map((k) => [k, catalogue.get(k) || k]);
+  const ticks = drawControls.map(([k, fallback]) => tickBox(k, POINT_LABEL[k] || fallback, POINT_DETAIL[k]));
+
+  const subtitle = page.key === 'page_workspace'
+    ? 'Signing in, and any access the office adds for itself.'
+    : (drawControls.length
+      ? 'Tick what this person may do here. Opening the page is the first point.'
+      : 'There is nothing to do on this page beyond opening it.');
+
+  const addAccess = page.key === 'page_workspace' ? `<div class="access-add">
+        <input class="role-input" data-access-new maxlength="40" autocomplete="off" placeholder="New access, e.g. Login" ${canEdit ? '' : 'disabled'} />
+        <button class="btn ghost small" data-act="add-access-key" ${canEdit ? '' : 'disabled'}>+ Add access</button>
+      </div>` : '';
+
+  const diffLine = S.accessUI && S.accessUI.diff
+    ? `<p class="acc-diff" data-access-diff>${esc(S.accessUI.diff)}</p>` : '';
 
   return `
     <div class="card-head">
       <div class="lead">
         <span class="head-ico grey">${icon('gear')}</span>
-        <div><h3 class="set-h">Access control</h3>
-          <p class="set-line">Who may do what, one department or one person at a time.</p></div>
+        <div><h3 class="set-h">Access</h3>
+          <p class="set-line">Pick a page, then tick exactly what this person may do on it.</p></div>
       </div>
       <div class="inline">
         ${canEdit ? `<button class="btn primary small" data-act="save-access">Save access</button>` : ''}
@@ -10873,19 +11100,25 @@ function accessCardHtml(canEdit, canPower) {
     <div class="access-person">${who}</div>
     ${grantRow}
     ${scopeLine}
-    ${ownerSel ? `<p class="sub-line access-owner-note" style="margin:2px 0 0">An Owner has full access by role, so the other boxes change nothing for them. <b>Users</b> is the one that does: ticked, that owner opens this screen for themselves; unticked, this screen belongs to the Admin login alone.</p>` : ''}
-    <div class="access-ticks">${ticks}
-      <div class="access-add">
-        <input class="role-input" data-access-new maxlength="40" autocomplete="off" placeholder="New access, e.g. Login" ${canEdit ? '' : 'disabled'} />
-        <button class="btn ghost small" data-act="add-access-key" ${canEdit ? '' : 'disabled'}>+ Add access</button>
+    ${diffLine}
+    ${ownerSel ? `<p class="sub-line access-owner-note">An Owner has full access by role, so these other boxes change nothing for them. <b>Users</b> is the one that does: ticked, that owner opens this screen; unticked, it belongs to the Administration account alone.</p>` : ''}
+    <div class="acc-split">
+      ${rail}
+      <div class="acc-detail" role="tabpanel">
+        <div class="acc-detail-top">
+          <div><h4 class="acc-detail-h">${esc(page.label)}</h4>
+            <p class="set-line">${esc(subtitle)}</p>
+            ${page.key === 'page_orders' ? '<p class="set-line" style="margin:6px 0 0">Quotations open with this page.</p>' : ''}</div>
+          ${page.group === 'Administration' ? `<span class="acc-lock-chip" title="Only an Administration account can give this">&#128274; Administration</span>` : ''}
+        </div>
+        <div class="access-ticks acc-points">${pageTick}${ticks.join('')}</div>
+        ${addAccess}
+        ${page.key === 'page_workspace' ? `<p class="sub-line" style="margin:2px 0 0">Workspace is not a screen: signing in, and any access the office adds for itself. A new access arrives ticked for everybody - take it away from the people who should not have it.</p>` : ''}
+        ${customKeys.has('login') && page.key === 'page_workspace'
+          ? `<p class="sub-line" style="margin:2px 0 0">Login is the door: ticked, this person gets in at the sign-in screen; unticked, they are told Access denied and their sessions close when you save.</p>` : ''}
+        ${roleLocked ? `<p class="sub-line" style="margin:2px 0 0">An ${esc(accessDefaultLabel(person.role))} may change what a person sees here, not what they may do.</p>` : ''}
+        <p class="acc-count">${held} of ${points.length} ${points.length === 1 ? 'point' : 'points'} given on this page</p>
       </div>
-    </div>
-    ${customKeys.has('login') ? `<p class="sub-line access-login-note" style="margin:2px 0 0">Login is the door, not a task: ticked, this person gets in at the sign-in screen; unticked, they are told Access denied and the sessions they already have are closed when you save. A new access control arrives ticked for everybody - take it away from the people who should not have it.</p>` : ''}
-    <div class="access-pages">
-      <p class="access-group">Work pages <span>what they see on the sidebar</span></p>
-      <div class="access-ticks">${pageGroup('Work pages')}</div>
-      <p class="access-group">Administration <span>your backend - given only when you tick it</span></p>
-      <div class="access-ticks">${pageGroup('Administration')}</div>
     </div>`;
 }
 
@@ -11410,26 +11643,62 @@ function sopCard(draft) {
   // `draft` is what is in the inputs right now. Reading the saved settings here
   // meant the reference column sat one save behind the form beside it: change 7
   // to 4 and the card still said 7. The form is the truth until Save.
-  const saved = S.d.settings;
-  const s = {
-    ...saved,
-    dur: { ...saved.dur, ...(draft && draft.dur ? draft.dur : {}) },
-    cap: draft && draft.cap !== undefined ? draft.cap : saved.cap,
-  };
+  const saved = (S.d && S.d.settings) || {};
+  const d = { ...(saved.dur || {}), ...((draft && draft.dur) || {}) };
+  const capVal = Number(draft && draft.cap !== undefined ? draft.cap : saved.cap) || 0;
+  const qcDays = Number(d.qc) || 0;
+  const dspDays = Number(d.dsp) || 0;
+  const desDays = Number(d.des) || 0;
+  const aprDays = Number(d.apr) || 0;
+  const proDays = Number(d.pro) || 0;
+  // The chain: design runs, then approval and procurement run side by side, and
+  // the later of the two is what production waits for. Production is not a
+  // number of days - it is the tonnage over the plant's capacity - so the card
+  // shows it as a rate and a worked example.
+  const parallel = Math.max(aprDays, proDays);
+  const base = desDays + parallel + qcDays + dspDays;
+  const sampleMt = 5;
+  const prodDays = capVal > 0 ? Math.max(1, Math.ceil(sampleMt / capVal)) : 0;
+  const today = String((S.d && S.d.today) || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const leave = addWorkingDays(today, Math.max(1, base + prodDays));
+  // The plant capacity is a planning number like the rest: drawn for everybody,
+  // movable only by the account that may save this tab.
+  const dis = cap('settings') ? '' : 'disabled';
+  const word = (n) => `${n} working ${n === 1 ? 'day' : 'days'}`;
   return `
-    <div class="card">
-      <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('gear')}</span>
+    <div class="card set-card sop-card">
+      <div class="set-card-top">
         <div><h3 class="set-h">The SOP</h3>
-          <p class="set-line">How a date on an order is worked out, in one place.</p></div></div></div>
-      <div class="stage-list sop-list">
-        <div class="stage-row"><div class="stage-no">1</div><div><div class="stage-name">Design &amp; BOM</div><div class="stage-meta">${s.dur.des} working days after confirmation</div></div></div>
-        <div class="stage-row"><div class="stage-no">2</div><div><div class="stage-name">Drawing approval + procurement</div><div class="stage-meta">parallel - approval ${s.dur.apr}d, materials ${s.dur.pro}d</div></div></div>
-        <div class="stage-row on"><div class="stage-no">3</div><div><div class="stage-name">Production</div><div class="stage-meta">starts next working day - ${n1(s.cap)} MT/day</div></div></div>
-        <div class="stage-row"><div class="stage-no">4</div><div><div class="stage-name">QC inspection</div><div class="stage-meta">${s.dur.qc} working day</div></div></div>
-        <div class="stage-row"><div class="stage-no">5</div><div><div class="stage-name">Packing &amp; dispatch</div><div class="stage-meta">${s.dur.dsp} working day</div></div></div>
+          <p class="set-line">How a date on an order is worked out, in one place.</p></div>
       </div>
-      <p class="sop-base"><span>${icon('clock')}</span>Base lead time: ${s.dur.des + Math.max(s.dur.apr, s.dur.pro) + s.dur.qc + s.dur.dsp} working days + Production</p>
-      <p class="sub-line" style="margin-top:12px">Forecast dispatch = latest of approval/material + production days + QC + dispatch. Buffer compares it with the customer due date.</p>
+      <div class="stage-list sop-list">
+        <div class="stage-row"><div class="stage-no">1</div><div>
+          <div class="stage-name">Order confirmed</div>
+          <div class="stage-meta">the date typed on the order by sales</div></div></div>
+        <div class="stage-row"><div class="stage-no">2</div><div>
+          <div class="stage-name">Design &amp; BOM</div>
+          <div class="stage-meta">${word(desDays)} after confirmation</div></div></div>
+        <div class="stage-row"><div class="stage-no">3</div><div>
+          <div class="stage-name">Drawing approval + procurement</div>
+          <div class="stage-meta">parallel - approval ${aprDays}d, materials ${proDays}d</div></div></div>
+        <div class="stage-row on"><div class="stage-no">4</div><div>
+          <div class="stage-name">Production</div>
+          <div class="stage-meta">starts the next working day - ${n1(capVal)} MT/day</div></div></div>
+        <div class="stage-row"><div class="stage-no">5</div><div>
+          <div class="stage-name">QC inspection</div>
+          <div class="stage-meta">${word(qcDays)}</div></div></div>
+        <div class="stage-row"><div class="stage-no">6</div><div>
+          <div class="stage-name">Packing &amp; dispatch</div>
+          <div class="stage-meta">${word(dspDays)}</div></div></div>
+      </div>
+      <p class="sop-base"><span>${icon('clock')}</span>Base lead time: ${word(base)} + Production</p>
+      <div class="sop-plant">
+        <label class="ps-num"><input type="number" min="0.1" max="200" step="0.1" data-set="cap"
+          value="${esc(capVal)}" ${dis} /><i>MT / day</i></label>
+        <span class="set-line" style="margin:0">Plant capacity. A ${sampleMt} MT order is ${word(prodDays)} on the plant.</span>
+      </div>
+      <p class="sop-leave">Confirmed today, ${sampleMt} MT: <b>dispatch ${leave ? fmt(leave) : '-'}</b></p>
+      <p class="set-line" style="margin:6px 0 0">Forecast dispatch = latest of approval/material + production days + QC + dispatch. The buffer compares it with the customer's date.</p>
     </div>`;
 }
 
@@ -12256,125 +12525,161 @@ function lockChip() {
     ${icon('lock')}<span>Administration</span></button>`;
 }
 
-/* Chase reminders are stored in hours (that is what the sweep counts), and a
- * number box showing "5" beside a word saying "hours" is how the old screen
- * ended up with two units in one table. A picker of real cadences keeps the
- * storage exact and the line readable. */
-const REMIND_HOURS = [2, 3, 4, 5, 6, 8, 12, 24, 48, 72];
-function remindWord(h) {
-  if (h === 12) return 'Twice a day';
-  if (h === 24) return 'Once a day';
-  if (h === 48) return 'Every 2 days';
-  if (h === 72) return 'Every 3 days';
-  return `Every ${h} hours`;
+/* The card asks one question - how often is the floor chased - and the honest
+ * answers are five, not a number box in hours. `auto` is the app's own ladder:
+ * daily on the first day late, twice a day from the second, every six hours
+ * from the fifth. `never` means no chase mail at all, and the dashboard still
+ * shows the step red. */
+const CHASE_MODES = [
+  ['auto', 'Auto'],
+  ['never', 'Never'],
+  ['daily', 'Once a day'],
+  ['twice', 'Twice a day'],
+  ['custom', 'Custom'],
+];
+const CHASE_HOURS = { auto: 24, never: 0, daily: 24, twice: 12 };
+
+function chaseOf(row) {
+  const c = String((row || {}).chase || '');
+  if (CHASE_MODES.some(([id]) => id === c)) return c;
+  // A row saved before this card asked the question is read from the cadence
+  // it already carries, so an upgrade never changes how a floor is chased.
+  const h = Number((row || {}).mailEvery) || 24;
+  if (h === 12) return 'twice';
+  if (h >= 24) return 'daily';
+  return 'custom';
 }
-function remindPick(key, hours, dis) {
-  // The Worker's own default is five hours (plan.ts), so a stage with no saved
-  // rule opens on the number the shop is actually running.
-  const v = Number(hours) || 5;
-  const near = REMIND_HOURS.includes(v)
-    ? v
-    : REMIND_HOURS.reduce((a, h) => (Math.abs(h - v) < Math.abs(a - v) ? h : a), 5);
-  return `<select class="ps-sel" data-sla="${esc(key)}:mail" ${dis}
-    aria-label="How often the floor is reminded">${REMIND_HOURS
-      .map((h) => `<option value="${h}"${h === near ? ' selected' : ''}>${remindWord(h)}</option>`)
-      .join('')}</select>`;
+
+function chasePick(key, row, dis) {
+  const mode = chaseOf(row);
+  const cells = CHASE_MODES.map(([id, label]) =>
+    `<option value="${id}"${id === mode ? ' selected' : ''}>${label}</option>`).join('');
+  const days = Number(row && row.days) || 0;
+  const hours = Number(row && row.mailEvery) || 24;
+  return `<span class="ps-remind">
+    <select class="ps-sel" data-chase="${esc(key)}" ${dis} aria-label="How often this step is chased">
+      ${cells}
+    </select>
+    <span class="ps-custom"${mode === 'custom' ? '' : ' hidden'}>
+      <input type="number" min="0" max="60" step="1" data-sla="${esc(key)}:days" value="${esc(days)}" ${dis} aria-label="Days late before the chase starts" />
+      <i>days late,</i>
+      <i>every</i>
+      <input type="number" min="1" max="168" step="1" data-sla="${esc(key)}:hours" value="${esc(hours)}" ${dis} aria-label="Hours between chases" />
+      <i>hours</i>
+    </span>
+  </span>`;
 }
 
 /**
- * Planning: a step's lead time, the day it counts as late, and the chase.
+ * Planning: the numbers on the left, the chain they produce on the right.
  *
- * One row per step, in the order the shop works, and every number is in days.
- * The two production steps have no lead time of their own - they are MT divided
- * by the plant's capacity, which is why the capacity is the row's second half
- * rather than a box in another card.
+ * One row per step. `Days` is the lead time - how long that step takes - and
+ * the two production steps have none of their own: they are MT divided by the
+ * plant's capacity, which is why capacity sits in the right-hand card as one
+ * line rather than as a card of its own. `Reminder` is the five-answer card.
+ *
+ * There is no "late after" column any more: a step is late the moment its date
+ * is behind us, which is what the shop means by late. A custom chase can still
+ * ask for a grace, and that is the only place the number appears.
  */
+const PLAN_DUR = {
+  des: ['dur_des', 'Design & BOM', 'Design'],
+  apr: ['dur_apr', 'Drawing approval', 'Design'],
+  mat: ['dur_pro', 'Material procurement', 'Purchase'],
+  qc: ['dur_qc', 'QC inspection', 'QA / QC'],
+  dsp: ['dur_dsp', 'Packing & dispatch', 'Dispatch'],
+};
+
 function planningPane(s, canEdit, canPlumb) {
   const dis = canEdit ? '' : 'disabled';
-  const stages = (S.d.meta && S.d.meta.stages) || [];
+  const sla = s.stageSla || {};
   const dur = s.dur || {};
-  const DUR_OF = { des: ['dur_des', 'Design &amp; BOM'], apr: ['dur_apr', 'Drawing approval'], mat: ['dur_pro', 'Material procurement'], qc: ['dur_qc', 'QC inspection'], dsp: ['dur_dsp', 'Packing &amp; dispatch'] };
-  const rows = stages.map((st) => {
-    const row = (s.stageSla || {})[st.key] || { days: 1, mailEvery: 5 };
-    const lead = DUR_OF[st.key];
+  const stages = [...((S.d.meta && S.d.meta.stages) || [])];
+  // Sales is step 0 and it is on this table: its date is the confirmation date
+  // typed on the order, so it has no lead time of its own - only a chase.
+  const rows = [{ key: 'sal', label: 'Sales handover', dept: 'Sales' },
+    ...stages.filter((st) => st.key !== 'sal')];
+  const body = rows.map((st) => {
+    const row = sla[st.key] || {};
+    const lead = PLAN_DUR[st.key];
+    const isSales = st.key === 'sal';
+    const daysCell = lead
+      ? `<label class="ps-num"><input type="number" min="0" max="60" step="1"
+           data-set="${lead[0]}" value="${esc(Number(dur[lead[0].slice(4)]) || 0)}" ${dis} /><i>${Number(dur[lead[0].slice(4)]) === 1 ? 'day' : 'days'}</i></label>`
+      : `<span class="ps-derived">${isSales ? 'from the order' : 'MT ÷ capacity'}</span>`;
     return `<div class="ps-row">
       <span class="ps-name">${esc(st.label)}<small>${esc(st.dept || '')}</small></span>
-      ${lead
-        ? `<label class="ps-num" title="Working days this step takes"><input type="number" min="0" max="60" step="1"
-             data-set="${lead[0]}" value="${esc(Number(dur[lead[0].slice(4)]) || 0)}" ${dis} /><i>days</i></label>`
-        : '<span class="ps-derived">MT &divide; capacity</span>'}
-      <label class="ps-num" title="Days past its date before the step counts as late"><input type="number" min="0" max="60" step="1"
-        data-sla="${esc(st.key)}:days" value="${esc(Number(row.days) || 0)}" ${dis} /><i>days late</i></label>
-      ${remindPick(st.key, row.mailEvery, dis)}
+      ${daysCell}
+      ${chasePick(st.key, row, dis)}
     </div>`;
   }).join('');
-  const escalate = Number((s.notify || {}).escalate) || 2;
+  const off = s.off || [];
   return `
-  <div class="card set-card">
-    <div class="set-card-top">
-      <div>
-        <h3 class="set-h">Step timings</h3>
-        <p class="set-line">How long each step takes, when it counts as late, and how often the floor is reminded.</p>
+  <div class="set-plan2">
+    <div class="set-col">
+      <div class="card set-card">
+        <div class="set-card-top">
+          <div>
+            <h3 class="set-h">Step timings</h3>
+            <p class="set-line">How long each step takes, and how often the floor is reminded.</p>
+          </div>
+          ${canEdit ? '' : lockChip()}
+        </div>
+        <div class="ps-table">
+          <div class="ps-head"><span>Step</span><span>Days</span><span>Reminder</span></div>
+          ${body}
+        </div>
+        <p class="ps-note">Auto chases by the app's own ladder: one mail from the first day late,
+          two a day from day two, and every six hours from day five, when the owner is told too.
+          Never means no chase mail at all; the step still shows red.</p>
+        <div class="ps-foot">
+          <label class="ps-num"><input type="number" min="1" max="60" step="1" data-notify="escalate"
+            value="${esc(Number((s.notify || {}).escalate) || 2)}" ${canPlumb ? '' : 'disabled'} /><i>days late</i></label>
+          <span class="set-line" style="margin:0">Escalate to the owner after this many days late.</span>
+        </div>
       </div>
-      ${canEdit ? '' : lockChip()}
-    </div>
-    <div class="ps-table">
-      <div class="ps-head"><span>Step</span><span>Lead time</span><span>Late after</span><span>Remind</span></div>
-      ${rows}
-    </div>
-    <div class="ps-foot">
-      <label class="ps-num"><input type="number" min="1" max="60" step="1" data-notify="escalate"
-        value="${esc(escalate)}" ${canPlumb ? '' : 'disabled'} /><i>days late</i></label>
-      <span class="set-line" style="margin:0">Escalate to the owner after this many days late. One mail per step, sent once.</span>
-    </div>
-  </div>
 
-  <div class="card set-card">
-    <div class="set-card-top">
-      <div>
-        <h3 class="set-h">The working week</h3>
-        <p class="set-line">Unticked days are a weekly off. Every date in the app skips them, and holidays.</p>
+      <div class="card set-card">
+        <div class="set-card-top">
+          <div>
+            <h3 class="set-h">The working week</h3>
+            <p class="set-line">Unticked days are a weekly off. Every date in the app skips them, and the holidays.</p>
+          </div>
+          <span class="set-pill" data-workweek>${DAYS.length - off.length} working days / week</span>
+        </div>
+        <div class="set-days">
+          ${DAYS.map((d, i) => `<label class="set-day${off.includes(i) ? '' : ' on'}">
+            <input type="checkbox" data-off="${i}" ${off.includes(i) ? 'checked' : ''} ${dis} />
+            <i aria-hidden="true">&#10003;</i><span>${d}</span></label>`).join('')}
+        </div>
+        <div class="ps-hol">
+          <div class="ps-hol-row">
+            <div class="inline">
+              <input type="date" id="holidayDate" ${dis} />
+              <button class="btn small ghost" data-act="add-holiday" ${dis}>+ Add holiday</button>
+            </div>
+            <label class="ps-num" title="Alert when the forecast sits inside the customer's date by this many days">
+              <input type="number" min="0" max="30" step="1" data-set="tight" value="${esc(Number(s.tight) || 0)}" ${dis} /><i>days buffer</i></label>
+          </div>
+          <div class="holiday-tags" id="holidayTags">
+            ${(s.holidays || []).length
+              ? s.holidays.map((h) => `<span class="tag">${fmt(h)}<button data-act="del-holiday" data-date="${esc(h)}" ${dis}>&times;</button></span>`).join('')
+              : '<span class="set-line" style="margin:0">No holidays added.</span>'}
+          </div>
+        </div>
       </div>
-      <span class="set-pill" data-workweek>${DAYS.length - (s.off || []).length} working days / week</span>
-    </div>
-    <div class="set-days">
-      ${DAYS.map((d, i) => `<label class="set-day${(s.off || []).includes(i) ? '' : ' on'}">
-        <input type="checkbox" data-off="${i}" ${(s.off || []).includes(i) ? 'checked' : ''} ${dis} />
-        <i aria-hidden="true">&#10003;</i><span>${d}</span></label>`).join('')}
-    </div>
-    <div class="ps-hol">
-      <div class="inline">
-        <input type="date" id="holidayDate" ${dis} />
-        <button class="btn small ghost" data-act="add-holiday" ${dis}>+ Add holiday</button>
-      </div>
-      <div class="holiday-tags" id="holidayTags">
-        ${(s.holidays || []).length
-          ? s.holidays.map((h) => `<span class="tag">${fmt(h)}<button data-act="del-holiday" data-date="${esc(h)}" ${dis}>&times;</button></span>`).join('')
-          : '<span class="set-line" style="margin:0">No holidays added.</span>'}
-      </div>
-    </div>
-  </div>
 
-  <div class="card set-card">
-    <div class="set-card-top">
-      <div>
-        <h3 class="set-h">Production</h3>
-        <p class="set-line">The two production steps run on the plant, not on a fixed lead time.</p>
-      </div>
+      ${canEdit ? `<div class="set-savebar">
+        <span class="set-savebar-note">The step timings, the chase answers, the week and the plant.</span>
+        <div class="inline">
+          <button class="btn ghost" data-act="reset-planning">Reset defaults</button>
+          <button class="btn primary" data-act="save-settings">Save planning</button>
+        </div>
+      </div>` : ''}
     </div>
-    <div class="set-grid">
-      ${unitField('Plant capacity', 'cap', s.cap, 'MT / day', canEdit, 0.1, true)}
-      ${unitField('Tight buffer', 'tight', s.tight, 'days', canEdit)}
-    </div>
-  </div>
 
-  ${canEdit ? `<div class="set-savebar">
-    <span class="set-savebar-note">The step timings, the chase cadence, the week and the plant.</span>
-    <div class="inline">
-      <button class="btn ghost" data-act="reset-planning">Reset defaults</button>
-      <button class="btn primary" data-act="save-settings">Save planning</button>
-    </div>
-  </div>` : ''}`;
+    <div class="set-col sop-col" data-sop-ref>${sopCard()}</div>
+  </div>`;
 }
 
 /**
@@ -12391,36 +12696,40 @@ function teamPane(canEdit) {
   const me = S.d.me || {};
   const buckets = new Map();
   const push = (dept, person, isContact) => {
-    const key = String(dept || '').trim();
-    if (!key) return;
+    const key = String(dept || '').trim() || 'No department';
     const fold = key.toLowerCase();
     if (!buckets.has(fold)) buckets.set(fold, { name: key, people: [] });
     const list = buckets.get(fold).people;
     if (list.some((x) => x.sub && person.sub && x.sub === person.sub)) return;
     list.push({ ...person, isContact });
   };
+  // A person is filed once, on the floor they sit on. A second department rides
+  // on their card as a chip: "who is in Design?" has one answer per person, and
+  // the same name in two blocks reads like two people.
   for (const u of peopleSorted(users)) {
     const depts = deptListOf(u);
-    if (!depts.length) push('No department', u, false);
-    else for (const d of depts) push(d, u, false);
+    push(depts[0] || u.dept || '', u, false);
   }
-  for (const c of contacts) for (const d of deptListOf(c)) push(d, c, true);
+  for (const c of contacts) {
+    const depts = deptListOf(c);
+    push(depts[0] || c.dept || '', c, true);
+  }
 
-  // The search text is the tile's own floor plus the person: a name that holds
-  // two departments is found under each, and typing one floor does not light up
-  // the tile standing in the other.
-  const card = (p, floor) => `<button type="button" class="person-tile${p.isContact ? ' is-contact' : ''}${p.active === 0 || p.active === false ? ' is-off' : ''}"
-      data-search="${esc([p.name, p.email, p.isContact ? 'contact' : roleLabel(p.role), floor].filter(Boolean).join(' ').toLowerCase())}"
+  const card = (p) => {
+    const others = deptListOf(p).slice(1);
+    return `<button type="button" class="person-tile${p.isContact ? ' is-contact' : ''}${p.active === 0 || p.active === false ? ' is-off' : ''}"
+      data-search="${esc([p.name, p.email, p.isContact ? 'contact' : roleLabel(p.role), ...deptListOf(p)].filter(Boolean).join(' ').toLowerCase())}"
       data-act="${p.isContact ? 'view-contact' : 'view-person'}"
       ${p.isContact ? `data-id="${esc(p.id || '')}"` : `data-sub="${esc(p.sub || '')}"`}
       aria-label="View ${esc(p.name || p.email || 'this person')}">
       <span class="person-tile-ava">${p.isContact ? avatarOf(p.sub, p.name, p.email, 'avatar') : avatarFor(p, 'avatar')}</span>
       <span class="person-tile-main">
         <b>${esc(p.name || 'Unnamed')}${!p.isContact && String(p.sub) === String(me.sub) ? ' <span class="badge blue">you</span>' : ''}</b>
-        <small>${p.isContact ? 'Contact' : esc(roleLabel(p.role))}${deptLineOf(p) ? ` · ${esc(deptLineOf(p))}` : ''}</small>
+        <small>${p.isContact ? 'Contact' : esc(roleLabel(p.role))}${others.map((d) => `<span class="dept-chip">${esc(d)}</span>`).join('')}</small>
       </span>
       <span class="person-tile-eye" aria-hidden="true">${icon('eye')}</span>
     </button>`;
+  };
 
   // A floor with nobody on it is a fact about the shop, not an empty box: it is
   // named once, with the one way to fix it beside it.
@@ -12431,7 +12740,7 @@ function teamPane(canEdit) {
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((b) => `<div class="team-block" data-team-dept="${esc(b.name)}" data-search-group>
       <p class="team-dept">${esc(b.name)}<span>${b.people.length}</span></p>
-      <div class="team-grid">${b.people.map((p) => card(p, b.name)).join('')}</div>
+      <div class="team-grid">${b.people.map(card).join('')}</div>
     </div>`).join('');
   const emptyRows = empty.length ? `<div class="team-empty">
       ${empty.map((d) => `<div class="team-empty-row">
@@ -12462,8 +12771,7 @@ function teamPane(canEdit) {
     ${emptyRows}
     <p class="set-line is-hidden" data-search-empty>No one matches that name.</p>
   </div>
-  </div>
-  <div data-sop-ref>${sopCard()}</div>`;
+  </div>`;
 }
 
 /**
@@ -12498,7 +12806,7 @@ function myMailPane() {
 
   return `
   <div class="card set-card">
-    <h3 class="set-h">Mera mail</h3>
+    <h3 class="set-h">My mail</h3>
     <p class="set-line">Which mail reaches this address.</p>
     <div class="mm-opts">
       ${pick('digest', 'Daily briefing', 'One mail each morning: what is late, what is due.')}
@@ -12515,7 +12823,7 @@ function myMailPane() {
   <div class="card set-card">
     <div class="set-card-top">
       <div>
-        <h3 class="set-h">Mera log</h3>
+        <h3 class="set-h">Mail log</h3>
         <p class="set-line">The last few mails sent to this address, and whether they arrived.</p>
       </div>
     </div>
@@ -12648,7 +12956,7 @@ function activityPane() {
   return `
   <div class="card set-card">
     <div class="set-card-top">
-      <div><h3 class="set-h">Meri requests</h3>
+      <div><h3 class="set-h">My requests</h3>
         <p class="set-line">What you have asked the office for, and where it stands.</p></div>
       ${FULL_ROLES.includes(me.role) ? '' : '<button class="btn ghost small" data-act="request-access">Ask for more</button>'}
     </div>
@@ -12657,7 +12965,7 @@ function activityPane() {
 
   <div class="card set-card">
     <div class="set-card-top">
-      <div><h3 class="set-h">Mere changes</h3>
+      <div><h3 class="set-h">My changes</h3>
         <p class="set-line">The last few things you changed yourself.</p></div>
       ${canSeeActivity() ? '<button class="btn ghost small" data-act="my-activity-refresh">Read again</button>' : ''}
     </div>
@@ -21523,8 +21831,8 @@ const ACTIONS = {
   },
 
   'mail-save': async () => {
-    // One button for one tab, and it sends only the two things that tab owns:
-    // the delivery settings and the late-mail numbers. Sending the whole
+    // One button for one tab, and it sends only the one thing that tab owns:
+    // the delivery settings. Sending the whole
     // settings object was how a save here could put back a planning number the
     // operator had changed a minute earlier - the same value written twice, from
     // two cards that did not know about each other.
@@ -21532,22 +21840,12 @@ const ACTIONS = {
     const notify = typedRoutes
       ? { ...mailNotifyFromDom(), routes: { ...(S.d.settings.notify.routes || {}), ...typedRoutes } }
       : mailNotifyFromDom();
-    const stageSla = { ...(S.d.settings.stageSla || {}) };
-    let bad = '';
-    $$('[data-sla]').forEach((input) => {
-      const [key, which] = String(input.dataset.sla || '').split(':');
-      if (!key || !which) return;
-      const n = Number(input.value);
-      if (!Number.isFinite(n) || n < (which === 'days' ? 0 : 1) || n > (which === 'days' ? 60 : 168)) {
-        bad = bad || `${key}: ${which === 'days' ? '0 to 60 days' : '1 to 168 hours'}`;
-        return;
-      }
-      stageSla[key] = { ...(stageSla[key] || { days: 1, mailEvery: 5 }), [which === 'days' ? 'days' : 'mailEvery']: n };
-    });
-    if (bad) { toast(`Check the late-mail numbers - ${bad}`, 'err'); return; }
-    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, notify, stageSla }; });
+    // The chase answers moved to Planning with the rest of the step timings, so
+    // this save no longer guesses at them from inputs that are not here. It
+    // sends the mail object and nothing else, and the Worker keeps the SLA.
+    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, notify }; });
     try {
-      const res = await apiWithDelta('/api/settings', 'PUT', { notify, stageSla });
+      const res = await apiWithDelta('/api/settings', 'PUT', { notify });
       preview.commit();
       apply(res); render();
       const warn = (res && res.warnings) || [];
@@ -21895,24 +22193,25 @@ const ACTIONS = {
   'save-settings': async () => {
     const dur = {};
     $$('[data-set^="dur_"]').forEach((i) => { dur[i.dataset.set.slice(4)] = Number(i.value); });
-    // The step timings and the chase cadence are on this tab now, so this save
-    // carries them. Same rules as the mail save: only the keys this tab owns.
+    // The step timings and the chase answers are on this tab now, so this save
+    // carries them. One row per step: the answer, and - only for Custom - the
+    // two numbers behind it. Everything else is derived from the answer, so a
+    // row can never hold a cadence its own dropdown contradicts.
     const stageSla = { ...(S.d.settings.stageSla || {}) };
-    let bad = '';
-    $$('[data-sla]').forEach((input) => {
-      const [key, which] = String(input.dataset.sla || '').split(':');
-      if (!key || !which) return;
-      const n = Number(input.value);
-      if (!Number.isFinite(n) || n < 0 || n > (which === 'days' ? 60 : 168)) {
-        bad = bad || `${key}: out of range`;
-        return;
+    $$('[data-chase]').forEach((sel) => {
+      const key = sel.dataset.chase;
+      if (!key) return;
+      const mode = CHASE_MODES.some(([id]) => id === sel.value) ? sel.value : 'auto';
+      const row = { chase: mode, days: 0, mailEvery: CHASE_HOURS[mode] };
+      if (mode === 'custom') {
+        const box = sel.closest('.ps-remind') || sel.parentElement;
+        const dEl = box && box.querySelector('[data-sla$=":days"]');
+        const hEl = box && box.querySelector('[data-sla$=":hours"]');
+        row.days = Math.max(0, Math.min(60, Math.round(Number(dEl && dEl.value) || 0)));
+        row.mailEvery = Math.max(1, Math.min(168, Math.round(Number(hEl && hEl.value) || 24)));
       }
-      stageSla[key] = { ...(stageSla[key] || { days: 1, mailEvery: 5 }), [which === 'days' ? 'days' : 'mailEvery']: n };
+      stageSla[key] = row;
     });
-    if (bad) { toast(`Check the step timings - ${bad}`, 'err'); return; }
-    // The escalation number is a mail setting, and only the account that may
-    // edit the mail can move it. A read-only tab draws it disabled, so the
-    // value it posts back is the one already stored.
     const escEl = $('[data-notify="escalate"]');
     const notify = escEl && !escEl.disabled
       ? { ...(S.d.settings.notify || {}), escalate: Math.max(1, Math.min(60, Number(escEl.value) || 2)) }
@@ -21962,15 +22261,29 @@ const ACTIONS = {
   // Save is about the one selection on screen: the role's defaults, or this
   // person's own list. Nothing else is touched - a role you did not open keeps
   // exactly the ticks it already had.
+  // Access: one page on screen at a time. Switching page is a repaint of the
+  // panel, not a save - nothing is written until Save.
+  'access-page': (el) => {
+    const page = el.getAttribute('data-page');
+    if (!page) return;
+    rememberAccessTicks();
+    if (S.accessUI) S.accessUI.page = page;
+    refreshAccessCard();
+  },
+
   'save-access': async () => {
     const s0 = S.d.settings || {};
     const ui = accessUi();
-    const sel = accessSelKey(ui);
-    const draft = S.accessUI && S.accessUI.draft && S.accessUI.draft.sel === sel ? S.accessUI.draft.keys : null;
     const cat = accessKeys();
-    const fromDom = Array.from(document.querySelectorAll('[data-access-tick]'))
-      .filter((b) => b.checked).map((b) => b.dataset.accessTick);
-    const keys = (draft || fromDom).filter((k) => cat.includes(k));
+    // What was saved, and what the screen is holding: the second is the answer,
+    // and the first is what Save is allowed to talk about afterwards.
+    rememberAccessTicks();
+    const before = accessEffective(ui).filter((k) => cat.includes(k));
+    const keys = accessWorking().filter((k) => cat.includes(k));
+    const diff = accessDiffText(before, keys);
+    const who = ui.sub
+      ? ((S.d.users || []).find((p) => String(p.sub) === String(ui.sub)) || {}).name || 'this person'
+      : `everyone in ${ui.dept}`;
     const accessDept = { ...(s0.accessDept || {}) };
     const accessPeople = { ...(s0.accessPeople || {}) };
     // A department this person was given: the ticks are written for them and that
@@ -21987,7 +22300,7 @@ const ACTIONS = {
       const grants = accessGrantLocal(sub, scope, keys);
       if (S.accessUI) S.accessUI.draft = null;
       refreshAccessCard();
-      toast(`Access saved for ${person.name || 'this person'} in ${scope}`, 'ok');
+      toast(diff || `Nothing changed for ${person.name || 'this person'}`, diff ? 'ok' : '', diff ? `Saved for ${person.name || 'this person'}` : '');
       apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants })
         .then((res) => apply(res))
         .catch((e) => {
@@ -22032,12 +22345,16 @@ const ACTIONS = {
     // was saved again - and again.
     S.d.settings.accessPeople = accessPeople;
     S.d.settings.accessDept = accessDept;
-    if (S.accessUI) S.accessUI.draft = null;
+    // The sentence stays on the card until the subject changes: the diff is the
+    // record of what was just decided, and a toast that disappears in four
+    // seconds is not one.
+    if (S.accessUI) {
+      S.accessUI.draft = null;
+      S.accessUI.diff = diff ? `Saved for ${who}: ${diff}` : `Saved for ${who}: nothing changed`;
+    }
     refreshAccessCard();
     render();
-    toast(ui.sub
-      ? 'Access saved for this person'
-      : `Access saved for everyone in ${ui.dept}`, 'ok');
+    toast(diff || 'Nothing changed', diff ? 'ok' : '', diff ? `Saved for ${who}` : '');
     apiWithDelta('/api/settings', 'PUT', {
       ...s0, accessPeople, accessDept, accessCustom: s0.accessCustom || [],
     })
@@ -22082,7 +22399,10 @@ const ACTIONS = {
     if (value === '__custom__') { ACTIONS['add-access-dept'](); return; }
     ui.dept = value;
     ui.sub = '';
+    // A new subject means a new question: the record of the last save goes with
+    // the person it was about.
     S.accessUI.draft = null;
+    S.accessUI.diff = '';
     refreshAccessCard();
   },
   // The members picker: "" is All of them, anything else is one account.
@@ -22094,6 +22414,7 @@ const ACTIONS = {
     // was being given.
     ui.scope = '';
     S.accessUI.draft = null;
+    S.accessUI.diff = '';
     refreshAccessCard();
   },
 
@@ -22104,6 +22425,7 @@ const ACTIONS = {
     if (!ui.sub) return;
     const dept = foldDeptUi(el.dataset.dept || '');
     S.accessUI.draft = null;
+    S.accessUI.diff = '';
     ui.scope = dept;
     accessUi();
     refreshAccessCard();
@@ -22881,11 +23203,19 @@ document.addEventListener('change', async (ev) => {
   // tick is remembered as a draft so the next repaint cannot lose it.
   // The access pickers are buttons we draw ourselves, so they act on click
   // (access-dept-set / access-person-set) rather than on a change event.
+  // The door to a page, ticked or unticked.
+  const accessDoor = ev.target.closest('[data-access-page]');
+  if (accessDoor) {
+    applyPageTick(accessDoor.dataset.accessPage, accessDoor.checked);
+    refreshAccessCard();
+    return;
+  }
   const accessTick = ev.target.closest('[data-access-tick]');
   if (accessTick) {
-    rememberAccessTicks();
-    const chip = accessTick.closest('.access-tick');
-    if (chip) chip.classList.toggle('on', accessTick.checked);
+    // One page at a time is on screen, so the tick is applied to the working
+    // list rather than read back off the DOM: the other pages keep theirs.
+    applyTick(accessTick.dataset.accessTick, accessTick.checked);
+    refreshAccessCard();
     return;
   }
   // Your own mail switch. Off is the direction with consequences, so it asks
@@ -22948,6 +23278,30 @@ document.addEventListener('change', async (ev) => {
     } catch (e) {
       toast(e.message || 'Could not save that', 'err');
     }
+    return;
+  }
+
+  // The chase answer on Settings -> Planning. Four of the five answers are a
+  // cadence on their own; Custom opens the two numbers behind it.
+  const chaseSel = ev.target.closest('[data-chase]');
+  if (chaseSel) {
+    const custom = chaseSel.value === 'custom';
+    const box = chaseSel.closest('.ps-remind');
+    const inputs = box && box.querySelector('.ps-custom');
+    if (inputs) inputs.hidden = !custom;
+    return;
+  }
+
+  // A lead time or the plant capacity: the SOP on the right is the same numbers,
+  // so it is redrawn as they are typed - not one save behind them.
+  const planNum = ev.target.closest('[data-set^="dur_"], [data-set="cap"]');
+  if (planNum) {
+    const dur = {};
+    for (const i of document.querySelectorAll('[data-set^="dur_"]')) dur[i.dataset.set.slice(4)] = Number(i.value);
+    const capEl = document.querySelector('[data-set="cap"]');
+    document.querySelectorAll('[data-sop-ref]').forEach((el) => {
+      el.innerHTML = sopCard({ dur, cap: capEl ? Number(capEl.value) : undefined });
+    });
     return;
   }
 

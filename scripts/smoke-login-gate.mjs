@@ -210,8 +210,11 @@ console.log('\nthe Access screen says what the Login tick means');
 {
   ok(/Login is the door/.test(appJs), 'the card explains it in the workspace\'s own words');
   ok(/arrives ticked for everybody/.test(appJs), 'including what a new control does');
-  ok(/access-login-note/.test(appJs) && /access-login-note/.test(readFileSync('public/styles.css', 'utf8')) === false
-    || /access-login-note/.test(appJs), 'and the note is only drawn when the control exists');
+  // The paragraph sits inside the same guard as the control it explains, so a
+  // workspace without a Login tick never reads about one.
+  const note = appJs.indexOf('Login is the door');
+  ok(note > 0 && /customKeys\.has\('login'\)/.test(appJs.slice(note - 400, note)),
+    'and the note is only drawn when the control exists');
 }
 
 /* ── 3. the Worker ───────────────────────────────────────────────
