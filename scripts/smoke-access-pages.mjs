@@ -9,9 +9,8 @@
  *     a place to say who may open it;
  *   · a control belongs to exactly one page, and every control is a real
  *     permission - no invented ticks, no controls that belong nowhere;
- *   · the three answers (No access / View only / Everything) are a shortcut over
- *     those boxes, not a second model: they tick them, and Save writes exactly
- *     what was drawn;
+ *   · the points are the work, named the way the shop names the act - "Add an
+ *     order", "Hold an order" - and Save writes exactly what was ticked;
  *   · a page with nothing to write says so instead of offering a third answer
  *     that means nothing;
  *   · Administration is behind a lock, and an account that cannot give it says
@@ -148,8 +147,10 @@ const tabs = () => [...card().querySelectorAll('.acc-page')];
 const tabOf = (key) => tabs().find((t) => t.dataset.page === key);
 const click = (el) => el && el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 const openPage = async (key) => { click(tabOf(key)); await new Promise((r) => setTimeout(r, 60)); };
-const levels = () => [...card().querySelectorAll('.acc-lvl')];
 const tickBoxes = () => [...card().querySelectorAll('[data-access-tick]')];
+// Every point on the panel, door included: the door is a point like the others,
+// it just lives on its own attribute because it carries the page key.
+const allBoxes = () => [...card().querySelectorAll('[data-access-tick], [data-access-page]')];
 const tickKeys = () => tickBoxes().filter((b) => b.checked).map((b) => b.dataset.accessTick);
 
 window.eval("S.settingsTab = 'access'; render();");
@@ -158,8 +159,7 @@ await new Promise((r) => setTimeout(r, 300));
 console.log('\nthe rail is the sidebar');
 {
   const names = tabs().map((t) => t.querySelector('.acc-page-name').textContent);
-  ok(names[0] === 'All pages', 'All pages is the first row, not a page', names[0]);
-  const pages = names.slice(1);
+  const pages = names;
   ok(pages.length === PAGES.length + 1, 'one tab per screen, plus Workspace',
     `${pages.length} tabs for ${PAGES.length} screens`);
   ok(PAGES.every((p) => pages.includes(p.label)), 'each named the way the sidebar names it',
@@ -184,93 +184,102 @@ console.log('\none page on screen, with only its own controls');
   await openPage('page_design');
   ok(tickBoxes().map((b) => b.dataset.accessTick).join(',') === 'des,apr,das',
     'Design desk draws its own three');
-  ok(levels().map((b) => b.textContent).join('|') === 'No access|View only|Everything',
-    'and answers in three words');
+  ok(!/No access|View only|Everything/.test(card().textContent),
+    'and never answers with a word instead of a point');
 }
 
 console.log('\na page with nothing to write says so');
 {
   await openPage('page_dashboard');
-  ok(levels().map((b) => b.textContent).join('|') === 'No access|View only',
-    'two answers, because there is nothing to write', levels().map((b) => b.textContent).join(' | '));
-  ok(/opening it is the whole permission/.test(card().querySelector('.acc-nothing')?.textContent || ''),
-    'and a line that says why');
-  ok(tickBoxes().length === 0, 'no invented boxes');
+  ok(/nothing to do on this page beyond opening it/.test(card().textContent),
+    'one point, and a line that says why');
+  ok(tickBoxes().length === 0, 'no invented boxes beyond the door');
 }
 
-console.log('\nthe three answers are a shortcut over the boxes');
+console.log('\nthe points are the work, one line each');
+{
+  await openPage('page_orders');
+  const labels = allBoxes().map((b) => b.parentElement.querySelector('span').textContent.trim());
+  ok(labels[0] === 'Open Orders', 'the door comes first, and says it is the door', labels[0]);
+  ok(labels.slice(1).join(' | ') === 'Add an order | Confirm the sale | Hold an order | Approve the final date | Delete an order',
+    'then the act, in the words the shop uses', labels.slice(1).join(' · '));
+  ok(!/Everything|View only|No access/.test(card().textContent),
+    'and no "Everything / View only" answer anywhere on the card');
+
+  // A page with nothing to do still has its door, and says there is nothing else.
+  await openPage('page_dashboard');
+  ok(allBoxes().length === 1 && /^Open Dashboard$/.test(allBoxes()[0].parentElement.textContent.trim()),
+    'a page with nothing to do is one point: open it', allBoxes().length + ' boxes');
+  ok(/nothing to do on this page beyond opening it/.test(card().textContent), 'and it says so');
+
+  // Settings asks its own question - what may this person change - and the point
+  // whose reach is wider than its name says the reach under it.
+  await openPage('page_settings');
+  const setLabels = allBoxes().map((b) => b.parentElement.querySelector('span').childNodes[0].textContent.trim());
+  ok(setLabels.join(' | ') === 'Open Settings | Change the planning numbers | Override a step',
+    'Settings says what may be changed, one act at a time', setLabels.join(' · '));
+  const detail = card().querySelector('[data-access-tick="settings"]')?.parentElement.querySelector('.access-detail')?.textContent || '';
+  ok(/planning days/.test(detail) && /owner of a step|who owns a step/.test(detail),
+    'and the widest point spells out how far it reaches', detail);
+  const boxes = tickBoxes().map((b) => b.dataset.accessTick).sort().join(',');
+  ok(boxes === 'ovr,settings', 'nothing else on Settings is invented', boxes);
+}
+
+console.log('\na point ticked is the point, and Save says which');
 {
   window.eval("S.accessUI.dept = 'Design'; S.accessUI.sub = 'u2'; S.accessUI.page = 'page_orders'; render();");
   await new Promise((r) => setTimeout(r, 200));
-  const on = (lv) => levels().find((b) => b.dataset.level === lv);
-  click(on('all'));
-  await new Promise((r) => setTimeout(r, 60));
-  ok(tickKeys().length === PAGES.find((p) => p.key === 'page_orders').controls.length,
-    'Everything ticks every control the page draws', `${tickKeys().length} boxes`);
-  ok(tabOf('page_orders').querySelector('.acc-state').textContent === 'Full',
-    'and the rail says Full in one word');
-  click(on('view'));
-  await new Promise((r) => setTimeout(r, 60));
-  ok(tickKeys().length === 0, 'View only leaves the screen and none of its controls');
-  ok(tabOf('page_orders').querySelector('.acc-state').textContent === 'View',
-    'and the rail says View');
-  click(on('none'));
-  await new Promise((r) => setTimeout(r, 60));
-  ok(tabOf('page_orders').querySelector('.acc-state').textContent === 'Off',
-    'No access takes the screen itself away');
+  const holdBox = tickBoxes().find((b) => b.dataset.accessTick === 'hold');
+  holdBox.checked = true;
+  holdBox.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 80));
+  ok(tabOf('page_orders').querySelector('.acc-state').textContent === '2 / 6',
+    'the rail counts the points held, out of the points there are',
+    tabOf('page_orders').querySelector('.acc-state').textContent);
+  ok(/2 of 6 points given on this page/.test(card().textContent), 'and the panel says the same number in words');
 
-  click(on('all'));
-  await new Promise((r) => setTimeout(r, 60));
   puts.length = 0;
   click(card().querySelector('[data-act="save-access"]'));
   await new Promise((r) => setTimeout(r, 250));
   const body = puts[puts.length - 1] || {};
-  const mine = body.accessPeople && body.accessPeople.u2;
-  ok(Array.isArray(mine), 'Save writes the list for this person', JSON.stringify(mine));
-  ok(mine.includes('page_orders') && mine.includes('order') && mine.includes('delete'),
-    'with the page and the controls that were drawn on it');
-  ok(!mine.includes('send'), 'and nothing from a page that was not on screen');
-  ok(mine.includes('des'), 'while the control they already had on another page stays');
+  const mine = (body.accessPeople && body.accessPeople.u2) || [];
+  ok(mine.includes('hold'), 'Save writes the point that was ticked', JSON.stringify(mine));
+  ok(mine.includes('page_orders'), 'with the page it lives on, so it can be used');
+  ok(!mine.includes('delete') && !mine.includes('approve'),
+    'and not the points that were left unticked');
   const diff = card().querySelector('[data-access-diff]')?.textContent || '';
-  ok(/Orders: No access to Everything/.test(diff), 'Save says the difference in words', diff);
-  ok(/Saved for/.test(diff), 'and who it was for');
+  ok(/Hold an order/.test(diff) && /Open Orders/.test(diff),
+    'the record names the point, not a level', diff);
+}
+
+console.log('\nclosing the door takes its points with it');
+{
+  window.eval("S.accessUI.sub = 'u4'; S.accessUI.page = 'page_qc'; render();");
+  await new Promise((r) => setTimeout(r, 200));
+  const qc = tickBoxes().find((b) => b.dataset.accessTick === 'qc');
+  if (qc) {
+    qc.checked = true;
+    qc.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+  }
+  const door = card().querySelector('[data-access-page]');
+  door.checked = false;
+  door.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 80));
+  ok(tickBoxes().filter((b) => b.checked && b.dataset.accessTick).length === 0,
+    'no point survives a closed door - a permission nobody can reach is a tick that lies');
+  ok(tabOf('page_qc').querySelector('.acc-state').textContent === 'Off', 'and the rail says Off');
 }
 
 console.log('\nthe lock is real, and it says so');
 {
   // An account that may change what people see but not what they may do.
-  const locked = window.eval("levelLockedFor({ group: 'Administration' }, false)");
-  ok(locked === true, 'a non-Administration account cannot give an Administration page');
-  const workLocked = window.eval("levelLockedFor({ group: 'Work' }, false)");
-  ok(workLocked === false, 'but a work page is theirs to give');
-  ok(window.eval("levelLockedFor({ group: 'Administration' }, true)") === false,
-    'and an Administration account can');
+  // The rule: an Administration page is given by an Administration account, and
+  // the card says so on the panel rather than drawing a door that does nothing.
   await openPage('page_users');
   ok(/Administration/.test(card().querySelector('.acc-lock-chip')?.textContent || ''),
     'the panel wears the lock for that page');
-}
-
-console.log('\nAll pages is one answer for the work pages');
-{
-  await openPage('page_all');
-  ok(card().querySelector('.acc-detail-h').textContent === 'All pages', 'it has its own panel');
-  ok(/Administration is separate/.test(card().textContent),
-    'and it says that Administration is not part of it');
-  ok(levels().map((b) => b.textContent).join('|') === 'No access|View only|Everything',
-    'the same three answers');
-  click(levels().find((b) => b.dataset.level === 'all'));
-  await new Promise((r) => setTimeout(r, 80));
-  // A page with no controls has nothing to fill: View only and Everything are
-  // the same answer there, and the rail says the honest one.
-  const workPages = PAGES.filter((p) => p.group === 'Work');
-  ok(workPages.filter((p) => p.controls.length)
-    .every((p) => tabOf(p.key).querySelector('.acc-state').textContent === 'Full'),
-  'Everything fills every work page that has controls');
-  ok(workPages.filter((p) => !p.controls.length)
-    .every((p) => tabOf(p.key).querySelector('.acc-state').textContent === 'View'),
-  'and the rest read View, because there is nothing else to give');
-  ok(tabOf('page_settings').querySelector('.acc-state').textContent === 'Off',
-    'and never reaches into Administration');
+  ok(!!card().querySelector('[data-access-page]'), 'and the door is drawn, so the account can see what it is being refused');
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nall good\n');

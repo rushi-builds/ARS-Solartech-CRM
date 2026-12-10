@@ -10114,28 +10114,6 @@ function pageOwning(key) {
   return accessPages().find((p) => (p.controls || []).includes(key)) || null;
 }
 
-/** Give one page an answer, in the working list. */
-function applyLevel(page, level) {
-  const owned = new Set([page.key, ...(page.controls || [])]);
-  let next = accessWorking().filter((k) => !owned.has(k));
-  if (level === 'view') next.push(page.key);
-  if (level === 'all') next.push(page.key, ...(page.controls || []));
-  // "All pages" is every work page at once, and it never reaches into
-  // Administration: those powers are given one screen at a time, on purpose.
-  if (page.key === 'page_all') {
-    const work = accessPages().filter((p) => p.group === 'Work' && p.key !== 'page_workspace');
-    const keep = accessWorking().filter((k) => !work.some((p) => k === p.key || (p.controls || []).includes(k)));
-    next = [...keep];
-    if (level !== 'none') {
-      for (const p of work) {
-        next.push(p.key);
-        if (level === 'all') next.push(...(p.controls || []));
-      }
-    }
-  }
-  return setAccessDraft(next);
-}
-
 /** One control ticked or unticked, and the page it lives on follows it. */
 function applyTick(key, on) {
   const list = accessWorking();
@@ -10153,26 +10131,39 @@ function applyTick(key, on) {
 }
 
 /**
- * What changed, in the words of the screen.
+ * What changed, point by point.
  *
- * Save shows the difference rather than a green tick, because on this screen the
- * difference *is* the decision: "Orders: View only to Everything" is a sentence
- * somebody can check, and a tick icon is not.
+ * On this screen the difference *is* the decision: "Orders: + Hold an order" is a
+ * sentence somebody can check against the meeting, and "Full" is not.
  */
 function accessDiffText(before, after) {
+  const nameOf = (k) => {
+    const p = accessPages().find((x) => x.key === k);
+    if (p) return `Open ${p.label}`;
+    const custom = accessCatalogue().find(([key]) => key === k);
+    return POINT_LABEL[k] || (custom ? custom[1] : k);
+  };
+  const added = after.filter((k) => !before.includes(k)).map(nameOf);
+  const gone = before.filter((k) => !after.includes(k)).map(nameOf);
   const parts = [];
-  for (const p of accessPages()) {
-    const a = pageLevelOf(before, p);
-    const b = pageLevelOf(after, p);
-    if (a === b) continue;
-    parts.push(`${p.label}: ${PAGE_LEVEL_WORD[a]} to ${PAGE_LEVEL_WORD[b]}`);
-  }
-  const gained = after.filter((k) => !before.includes(k));
-  const lost = before.filter((k) => !after.includes(k) && !parts.length);
-  if (!parts.length && (gained.length || lost.length)) {
-    return `${gained.length ? '+' + gained.length : ''}${gained.length && lost.length ? ', ' : ''}${lost.length ? '-' + lost.length : ''} ${gained.length + lost.length === 1 ? 'change' : 'changes'}`;
-  }
+  if (added.length) parts.push(`+ ${added.join(', ')}`);
+  if (gone.length) parts.push(`- ${gone.join(', ')}`);
   return parts.join(' · ');
+}
+
+/**
+ * The door to a page, opened or closed.
+ *
+ * Closing it takes the page's own points with it: a permission nobody can reach
+ * is a tick that lies, and an admin who closes Orders should not have to hunt for
+ * the five boxes underneath it.
+ */
+function applyPageTick(key, on) {
+  const page = accessPages().find((p) => p.key === key);
+  if (!page) return;
+  const owned = new Set([page.key, ...(page.controls || [])]);
+  const rest = accessWorking().filter((k) => !owned.has(k));
+  return setAccessDraft(on ? [...rest, page.key] : rest);
 }
 
 function refreshAccessCard() {
@@ -10231,38 +10222,40 @@ function accessPages() {
   return out;
 }
 
-/** What one page is set to, given the list of ticks in force. */
-function pageLevelOf(keys, page) {
-  const has = (k) => keys.includes(k);
-  if (!has(page.key)) return 'none';
-  const controls = page.controls || [];
-  if (!controls.length) return 'view';
-  const on = controls.filter(has).length;
-  if (on === 0) return 'view';
-  return on === controls.length ? 'all' : 'part';
-}
-
 /**
- * May this account give this answer on this page?
+ * Every permission, in the words the work uses for the act.
  *
- * An Administration screen is given by an Administration account - the same
- * rule the boxes follow. Drawing a switch that does nothing would be a lie, so
- * the three answers are disabled and the panel says why.
+ * The screen used to offer three answers over a list of keys - "Everything" on
+ * Orders - and nobody can check a word like that, so each key is a sentence. The office asks narrower
+ * questions: may this person add an order? hold one? delete one? So each key has
+ * its own sentence, and the panel is a list of those sentences.
  */
-function levelLockedFor(page, canPower) {
-  return !canPower && !!page && page.group === 'Administration';
-}
-
-const PAGE_LEVEL_WORD = { none: 'No access', view: 'View only', all: 'Everything', part: 'Partly' };
-const PAGE_LEVEL_SHORT = { none: 'Off', view: 'View', all: 'Full', part: 'Partly' };
+const POINT_LABEL = {
+  order: 'Add an order',
+  sal: 'Confirm the sale',
+  hold: 'Hold an order',
+  approve: 'Approve the final date',
+  delete: 'Delete an order',
+  des: 'Work the design',
+  apr: 'Approve the drawing',
+  das: 'Reassign the design',
+  mat: 'Book material',
+  ps: 'Start production',
+  pf: 'Finish production',
+  qc: 'Record QC',
+  dsp: 'Mark ready to dispatch',
+  disp: 'Log a dispatch',
+  send: 'Send documents to a customer',
+  users: 'Add people and change access',
+  settings: 'Change the planning numbers',
+  ovr: 'Override a step',
+  login: 'Sign in',
+};
 
 /** The page the panel is showing - the last one looked at, or the first. */
-const PAGE_ALL = { key: 'page_all', label: 'All pages', group: 'Work', controls: [] };
-
 function accessPageNow(pages) {
   if (!S.accessUI) S.accessUI = { dept: '', sub: '', scope: '', draft: null };
   const key = S.accessUI.page;
-  if (key === 'page_all') return PAGE_ALL;
   // Open on a page that has something to decide. A card that opens on Dashboard
   // - three ways to say "yes" about a screen with no controls - teaches nothing
   // about what this screen does.
@@ -10277,10 +10270,9 @@ function accessPageNow(pages) {
  *
  * The question the screen answers is "what may this person do on this screen?",
  * so it is asked that way - a page at a time, with the controls that page
- * actually draws. The three-way answer at the top of the panel (No access /
- * View only / Everything) is a shortcut over those same boxes, never a second
- * model: it ticks them or clears them, and the boxes stay visible so nothing is
- * granted behind a word.
+ * actually draws. Each control is one point, named the way the shop names the
+ * act - "Add an order", "Hold an order" - because a tick beside a sentence can
+ * be checked and a word like "Everything" cannot.
  */
 function accessCardHtml(canEdit, canPower) {
   const s = (S.d && S.d.settings) || {};
@@ -10359,17 +10351,20 @@ function accessCardHtml(canEdit, canPower) {
 
   const pages = accessPages();
   const page = accessPageNow(pages);
-  const allPages = page.key === 'page_all';
-  const level = allPages ? null : pageLevelOf(body, page);
+  const points = [page.key, ...(page.controls || [])];
+  const held = points.filter((k) => body.includes(k)).length;
 
-  // The rail: a page, its state in one word, and what it holds underneath.
+  // The rail: the page, and how many of its points this person holds. "3 / 6" is
+  // a fact somebody can check against the boxes below; "Full" was a word that
+  // sounded like a decision and told nobody what was inside it.
   const railRow = (p) => {
-    const lv = pageLevelOf(body, p);
+    const pts = [p.key, ...(p.controls || [])];
+    const n = pts.filter((k) => body.includes(k)).length;
     const on = p.key === page.key;
     return `<button type="button" class="acc-page${on ? ' is-on' : ''}" data-act="access-page"
       data-page="${esc(p.key)}" aria-pressed="${on ? 'true' : 'false'}">
       <span class="acc-page-name">${esc(p.label)}</span>
-      <span class="acc-state s-${lv}">${PAGE_LEVEL_SHORT[lv]}</span>
+      <span class="acc-state${n ? ' has' : ''}">${n ? `${n} / ${pts.length}` : 'Off'}</span>
     </button>`;
   };
   const work = pages.filter((p) => p.group === 'Work' && p.key !== 'page_workspace');
@@ -10377,11 +10372,6 @@ function accessCardHtml(canEdit, canPower) {
   const admin = pages.filter((p) => p.group === 'Administration');
   const rail = `
     <div class="acc-rail" role="tablist" aria-label="Pages">
-      <button type="button" class="acc-page all${allPages ? ' is-on' : ''}" data-act="access-page"
-        data-page="page_all" aria-pressed="${allPages ? 'true' : 'false'}">
-        <span class="acc-page-name">All pages</span>
-        <span class="acc-state s-${pages.filter((p) => p.group === 'Work').every((p) => pageLevelOf(body, p) === 'all') ? 'all' : 'part'}">${pages.filter((p) => p.group === 'Work').every((p) => pageLevelOf(body, p) === 'all') ? 'Full' : 'Mixed'}</span>
-      </button>
       <p class="acc-group">Work</p>
       ${work.map(railRow).join('')}
       <p class="acc-group">Administration <span class="acc-lock" title="Given only by an Administration account">&#128274;</span></p>
@@ -10389,8 +10379,13 @@ function accessCardHtml(canEdit, canPower) {
       ${rest.map(railRow).join('')}
     </div>`;
 
-  // The panel: three answers over the controls that page draws.
-  const tickBox = (key, label) => {
+  // One point, in the words the work uses - "Add an order", not "order".
+  // A label says the act; a detail line, where one is needed, says the reach of
+  // it. Only the keys whose reach is wider than their name carry one.
+  const POINT_DETAIL = {
+    settings: 'the planning days, capacity, holidays, chase timings, the notices and who owns a step',
+  };
+  const tickBox = (key, label, detail) => {
     // An owner's Users box shows the matrix, which is the one thing that decides
     // whether they open this screen - and the working list, so a tick made a
     // moment ago survives the repaint that follows it.
@@ -10402,48 +10397,33 @@ function accessCardHtml(canEdit, canPower) {
     const custom = customKeys.has(key);
     return `<label class="access-tick${on ? ' on' : ''}${custom ? ' custom' : ''}">
       <input type="checkbox" data-access-tick="${esc(key)}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''} />
-      <span>${esc(label)}</span>
+      <span>${esc(label)}${detail ? `<i class="access-detail">${esc(detail)}</i>` : ''}</span>
       ${custom && canEdit ? `<button type="button" class="access-x" data-act="del-access-key" data-key="${esc(key)}" title="Remove this access control">×</button>` : ''}
     </label>`;
   };
 
-  const levelBtn = (want, label) => {
-    const on = !allPages && level === want;
-    const dis = locked || (roleLocked && want !== 'view') || levelLockedFor(page, canPower);
-    return `<button type="button" class="acc-lvl${on ? ' is-on' : ''}" data-act="access-level"
-      data-level="${esc(want)}" ${dis ? 'disabled' : ''} aria-pressed="${on ? 'true' : 'false'}">${esc(label)}</button>`;
-  };
+  const openOn = body.includes(page.key);
+  const openOff = locked || roleLocked || (!canPower && page.group === 'Administration');
+  // The door first, then what they may do once inside. Closing the door takes its
+  // points with it: a permission nobody can reach is a tick that lies.
+  const pageTick = `<label class="access-tick acc-door${openOn ? ' on' : ''}">
+      <input type="checkbox" data-access-page="${esc(page.key)}" ${openOn ? 'checked' : ''} ${openOff ? 'disabled' : ''} />
+      <span>Open ${esc(page.label)}</span>
+    </label>`;
+  // The order is the page's own order - the way the work happens - not the
+  // catalogue's. An admin reading the Settings points sees "the planning numbers"
+  // before "an override", because that is the order of the two jobs.
+  const catalogue = new Map(accessCatalogue());
+  const drawControls = (page.controls || []).map((k) => [k, catalogue.get(k) || k]);
+  const ticks = drawControls.map(([k, fallback]) => tickBox(k, POINT_LABEL[k] || fallback, POINT_DETAIL[k]));
 
-  const controlList = allPages
-    ? pages.filter((p) => p.group === 'Work' && p.key !== 'page_workspace')
-    : [page];
-  const controls = allPages
-    ? [...new Set(controlList.flatMap((p) => p.controls || []))]
-    : (page.controls || []);
-  const drawControls = accessCatalogue().filter(([k]) => controls.includes(k));
-  const tickGrid = drawControls.length
-    ? `<div class="access-ticks${allPages ? ' is-readonly' : ''}">${drawControls.map(([k, l]) => tickBox(k, l)).join('')}</div>`
-    : `<p class="acc-nothing">${allPages
-      ? 'Nothing to tick: the work pages are the screens themselves.'
-      : (page.key === 'page_workspace'
-        ? 'Nothing added yet. Any access the office invents arrives here, ticked for everybody.'
-        : 'This page has nothing to write: opening it is the whole permission.')}</p>`;
+  const subtitle = page.key === 'page_workspace'
+    ? 'Signing in, and any access the office adds for itself.'
+    : (drawControls.length
+      ? 'Tick what this person may do here. Opening the page is the first point.'
+      : 'There is nothing to do on this page beyond opening it.');
 
-  const title = allPages ? 'All pages' : page.label;
-  const subtitle = allPages
-    ? 'One answer for every work page. Administration is separate, and stays where it is.'
-    : (controls.length
-      ? `${controls.length} ${controls.length === 1 ? 'control' : 'controls'} on this page.`
-      : (page.key === 'page_workspace'
-        ? 'Signing in, and any access the office adds for itself.'
-        : 'Only the screen itself.'));
-  // One screen that opens with another: Quotations is the order book's paper,
-  // and it is answered by the same tick, so the panel says so rather than
-  // leaving somebody hunting for a tab that is never coming.
-  const alsoOpens = !allPages && page.key === 'page_orders'
-    ? '<p class="set-line" style="margin:6px 0 0">Quotations open with this page.</p>' : '';
-
-  const addAccess = (!allPages && page.key === 'page_workspace') ? `<div class="access-add">
+  const addAccess = page.key === 'page_workspace' ? `<div class="access-add">
         <input class="role-input" data-access-new maxlength="40" autocomplete="off" placeholder="New access, e.g. Login" ${canEdit ? '' : 'disabled'} />
         <button class="btn ghost small" data-act="add-access-key" ${canEdit ? '' : 'disabled'}>+ Add access</button>
       </div>` : '';
@@ -10456,7 +10436,7 @@ function accessCardHtml(canEdit, canPower) {
       <div class="lead">
         <span class="head-ico grey">${icon('gear')}</span>
         <div><h3 class="set-h">Access</h3>
-          <p class="set-line">Pick a page, then say what this person may do on it.</p></div>
+          <p class="set-line">Pick a page, then tick exactly what this person may do on it.</p></div>
       </div>
       <div class="inline">
         ${canEdit ? `<button class="btn primary small" data-act="save-access">Save access</button>` : ''}
@@ -10478,26 +10458,23 @@ function accessCardHtml(canEdit, canPower) {
     ${grantRow}
     ${scopeLine}
     ${diffLine}
-    ${ownerSel ? `<p class="sub-line access-owner-note">An Owner has full access by role, so the other boxes change nothing for them. <b>Users</b> is the one that does: ticked, that owner opens this screen; unticked, it belongs to the Administration account alone.</p>` : ''}
+    ${ownerSel ? `<p class="sub-line access-owner-note">An Owner has full access by role, so these other boxes change nothing for them. <b>Users</b> is the one that does: ticked, that owner opens this screen; unticked, it belongs to the Administration account alone.</p>` : ''}
     <div class="acc-split">
       ${rail}
       <div class="acc-detail" role="tabpanel">
         <div class="acc-detail-top">
-          <div><h4 class="acc-detail-h">${esc(title)}</h4>
-            <p class="set-line">${esc(subtitle)}</p>${alsoOpens}</div>
-          ${!allPages && page.group === 'Administration' ? `<span class="acc-lock-chip" title="Only an Administration account can give this">&#128274; Administration</span>` : ''}
+          <div><h4 class="acc-detail-h">${esc(page.label)}</h4>
+            <p class="set-line">${esc(subtitle)}</p>
+            ${page.key === 'page_orders' ? '<p class="set-line" style="margin:6px 0 0">Quotations open with this page.</p>' : ''}</div>
+          ${page.group === 'Administration' ? `<span class="acc-lock-chip" title="Only an Administration account can give this">&#128274; Administration</span>` : ''}
         </div>
-        <div class="acc-levels" role="group" aria-label="What this person may do here">
-          ${levelBtn('none', 'No access')}
-          ${levelBtn('view', 'View only')}
-          ${controls.length ? levelBtn('all', 'Everything') : ''}
-        </div>
-        ${tickGrid}
+        <div class="access-ticks acc-points">${pageTick}${ticks.join('')}</div>
         ${addAccess}
-        ${!allPages && page.key === 'page_workspace' ? `<p class="sub-line" style="margin:2px 0 0">Workspace is not a screen: signing in, and any access the office adds for itself. A new access arrives ticked for everybody - take it away from the people who should not have it.</p>` : ''}
-        ${customKeys.has('login') && !allPages && page.key === 'page_workspace'
+        ${page.key === 'page_workspace' ? `<p class="sub-line" style="margin:2px 0 0">Workspace is not a screen: signing in, and any access the office adds for itself. A new access arrives ticked for everybody - take it away from the people who should not have it.</p>` : ''}
+        ${customKeys.has('login') && page.key === 'page_workspace'
           ? `<p class="sub-line" style="margin:2px 0 0">Login is the door: ticked, this person gets in at the sign-in screen; unticked, they are told Access denied and their sessions close when you save.</p>` : ''}
         ${roleLocked ? `<p class="sub-line" style="margin:2px 0 0">An ${esc(accessDefaultLabel(person.role))} may change what a person sees here, not what they may do.</p>` : ''}
+        <p class="acc-count">${held} of ${points.length} ${points.length === 1 ? 'point' : 'points'} given on this page</p>
       </div>
     </div>`;
 }
@@ -21524,17 +21501,6 @@ const ACTIONS = {
     refreshAccessCard();
   },
 
-  // The three answers are a shortcut over the boxes below them, never a second
-  // model: they set the page and its controls in the same working list the
-  // boxes write, so what Save sends is exactly what is drawn.
-  'access-level': (el) => {
-    const level = el.getAttribute('data-level');
-    const page = accessPageNow(accessPages());
-    if (!level || !page) return;
-    applyLevel(page, level);
-    refreshAccessCard();
-  },
-
   'save-access': async () => {
     const s0 = S.d.settings || {};
     const ui = accessUi();
@@ -22467,6 +22433,13 @@ document.addEventListener('change', async (ev) => {
   // tick is remembered as a draft so the next repaint cannot lose it.
   // The access pickers are buttons we draw ourselves, so they act on click
   // (access-dept-set / access-person-set) rather than on a change event.
+  // The door to a page, ticked or unticked.
+  const accessDoor = ev.target.closest('[data-access-page]');
+  if (accessDoor) {
+    applyPageTick(accessDoor.dataset.accessPage, accessDoor.checked);
+    refreshAccessCard();
+    return;
+  }
   const accessTick = ev.target.closest('[data-access-tick]');
   if (accessTick) {
     // One page at a time is on screen, so the tick is applied to the working

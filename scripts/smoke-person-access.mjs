@@ -259,8 +259,10 @@ ok(d.querySelector('.acc-detail-h')?.textContent === 'Orders',
   'and it opens on a page that has something to decide');
 ok(tickBoxes().length >= 5, 'the controls of that page are the ticks', `(${tickBoxes().length})`);
 ok(tickBoxes().some((b) => b.getAttribute('data-access-tick') === 'delete'), 'Delete is in the list');
-ok([...d.querySelectorAll('.acc-lvl')].map((b) => b.textContent).join('|') === 'No access|View only|Everything',
-  'and the panel answers in three words');
+ok(/^Open Orders$/.test(d.querySelector('[data-access-page]')?.parentElement.querySelector('span')?.textContent.trim() || ''),
+  'the door is the first point');
+ok(d.querySelectorAll('[data-access-tick]').length >= 5 && !/No access|View only|Everything/.test(d.textContent),
+  'and every point below it is a thing the person can do');
 ok(!/changes apply live/.test(d.querySelector('[data-access-card]')?.textContent || ''),
   'the instruction paragraph is gone - the two pickers say it themselves');
 
