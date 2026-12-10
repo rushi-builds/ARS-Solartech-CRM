@@ -45,21 +45,21 @@ jobs:
           echo >> "$OUT"
 
           echo "== row counts" >> "$OUT"
-          npx wrangler d1 execute ars-solartech-crm --remote --json --command \
-            "select 'orders' t, count(*) n from orders
-             union all select 'stages', count(*) from order_stages
-             union all select 'events', count(*) from events
-             union all select 'notifications', count(*) from notifications
-             union all select 'attachments', count(*) from attachments
-             union all select 'users', count(*) from users" >> "$OUT" 2>&1 || true
+          for t in orders order_stages events notifications attachments users settings; do
+            n=$(npx wrangler d1 execute ars-solartech-crm --remote --json --command "select count(*) n from $t" 2>&1 | grep -o '"n": *[0-9]*' | head -1)
+            echo "$t $n" >> "$OUT"
+          done
           echo >> "$OUT"
 
           echo "== worker tail" >> "$OUT"
-          timeout 45 npx wrangler tail ars-solartech-crm --format json > /tmp/tail.json 2>/tmp/tail.err || true
+          timeout 240 npx wrangler tail ars-solartech-crm --format json > /tmp/tail.json 2>/tmp/tail.err || true
           echo "lines: $(wc -l < /tmp/tail.json)" >> "$OUT"
           grep -o '"status":[0-9]*' /tmp/tail.json | sort | uniq -c >> "$OUT" 2>&1 || true
           grep -o '"outcome":"[a-z]*"' /tmp/tail.json | sort | uniq -c >> "$OUT" 2>&1 || true
-          grep -iE 'exceptions|error|stack' /tmp/tail.json | head -10 | cut -c1-400 >> "$OUT" 2>&1 || true
+          grep -o '"url":"[^"]*"' /tmp/tail.json | sort | uniq -c | sort -rn | head -25 >> "$OUT" 2>&1 || true
+          grep -o '"outcome":"[^"]*"' /tmp/tail.json | sort | uniq -c >> "$OUT" 2>&1 || true
+          grep -c '"exceptions":\[{' /tmp/tail.json >> "$OUT" 2>&1 || true
+          grep -o '"message":"[^"]*"' /tmp/tail.json | sort | uniq -c | head -15 >> "$OUT" 2>&1 || true
           head -3 /tmp/tail.err >> "$OUT" 2>&1 || true
 
           git config user.name "diagnose"
