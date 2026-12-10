@@ -4262,7 +4262,9 @@ app.post('/api/leads', async (c) => {
   // lead with no owner shows up under "(nobody)" forever.
   const input = { ...(body || {}) };
   if (!input.id && !input.owner_sub) {
-    input.owner_sub = me.name;
+    // The account, not the name: `owner_sub` is joined against accounts, so a
+    // name in that column credits nobody and cannot be repaired by reading it.
+    input.owner_sub = me.sub;
     input.owner_name = me.name;
   }
   if (input.owner_sub && !input.owner_name) input.owner_name = String(input.owner_sub);
