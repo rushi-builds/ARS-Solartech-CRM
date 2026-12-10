@@ -7479,8 +7479,11 @@ function bomPasteModal(orderId) {
       <p class="hint">Columns: item no, part code, component, section, finish, length, unit weight, per-piece weight, qty.</p>`,
     submit: 'Save the sheet',
     submitClass: 'primary',
-    onSubmit: async (body) => {
-      const sheet = body.querySelector('[data-bom-paste]')?.value || '';
+    // The dialog hands its submit `(data, form)` - data is the FormData object,
+    // not the card. Reading the textarea off the form is the only way to see a
+    // field that has no `name` (a paste box is not a form value).
+    onSubmit: async (_data, form) => {
+      const sheet = (form || document).querySelector('[data-bom-paste]')?.value || '';
       await apiWithDelta(`/api/orders/${encodeURIComponent(orderId)}/bom/paste`, 'POST', {
         sheet, tables: 1, modules: 0, module_wp: 0,
       }).then((res) => {
@@ -8238,8 +8241,8 @@ function payTermsModal(orderId) {
     </div>`,
     submit: 'Save terms',
     submitClass: 'primary',
-    onSubmit: async (body) => {
-      const get = (k) => Number(body.querySelector(`[data-terms="${k}"]`)?.value) || 0;
+    onSubmit: async (_data, form) => {
+      const get = (k) => Number((form || document).querySelector(`[data-terms="${k}"]`)?.value) || 0;
       const terms = { advance: get('advance'), before_dispatch: get('before_dispatch'), after_delivery: get('after_delivery') };
       // A term that does not add up is saved anyway - it is the shop's commercial
       // record, and the card reports it as short rather than refusing the write.
@@ -8799,8 +8802,8 @@ function quoteEnterModal(id) {
     </div>`,
     submit: 'Enter the order',
     submitClass: 'primary',
-    onSubmit: async (body) => {
-      const accept = !!body.querySelector('[data-qe-accept]')?.checked;
+    onSubmit: async (_data, form) => {
+      const accept = !!(form || document).querySelector('[data-qe-accept]')?.checked;
       await apiWithDelta(`/api/quotes/${encodeURIComponent(id)}/convert`, 'POST', { accept_po_value: accept })
         .then((res) => {
           S.qedit = { id: null, quote: null, lines: [], totals: null, today: '', po: null, state: 'draft', next: null };
