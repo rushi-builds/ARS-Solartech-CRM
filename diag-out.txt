@@ -1,0 +1,40 @@
+== endpoints 2026-12-10T10:45:44Z
+/healthz -> 200 0.496537s 56B
+{"ok":true,"db":"ready","at":"2026-12-10T10:45:44.667Z"}
+/version.json -> 200 0.058880s 254B
+{   "app": "9faab54d50",   "css": "ef82e9d9dd",   "sha": "6491a279",   "build": "777",   "branch": "master",   "subject": "Merge pull request #289 from rushi-builds/arena/877a8a8a-ars-solartech-crm", 
+/api/auth/state -> 200 0.575169s 20B
+{"needsSetup":false}
+/api/me -> 401 0.587800s 75B
+{"error":"signin_required","message":"Sign in required","needsSetup":false}
+/api/bootstrap -> 401 0.595599s 75B
+{"error":"signin_required","message":"Sign in required","needsSetup":false}
+/app.js -> 200 0.100679s 1089991B
+'use strict';  // First statement in the file, before anything can throw: "the script arrived // and is running". The boot card's watchdog reads this, so a stray error event // from a *different* scri
+
+== row counts
+
+{
+  "error": {
+    "text": "A request to the Cloudflare API (/accounts/e01fba682066aaeeabbe41fc5a148466/d1/database/c1b5cb12-e071-4918-bbcf-9441803a46b2/query) failed.",
+    "notes": [
+      {
+        "text": "too many terms in compound SELECT: SQLITE_ERROR [code: 7500]"
+      }
+    ],
+    "kind": "error",
+    "name": "APIError",
+    "code": 7500,
+    "accountTag": "e01fba682066aaeeabbe41fc5a148466"
+  }
+}
+
+== worker tail
+lines: 643
+      5 "status":
+    "exceptions": [],
+    "exceptions": [],
+    "exceptions": [],
+    "exceptions": [],
+    "exceptions": [],
+    "exceptions": [],
