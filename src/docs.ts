@@ -20,9 +20,10 @@
  *     then the provider, then the outcome. A mail that failed is visible as a
  *     failure, never as a silent success.
  */
-import { getSettings, listDispatchesByIds, type DispatchRow } from './db';
+import { dispatchLinesOf, getSettings, listDispatchesByIds, listQuotes, quoteLinesOf, type DispatchRow } from './db';
 import { amountInWords, gstOf, inr, invoiceMath, num, rateOf, round2, splitTax } from './money';
-import { renderPdf, type FontBytes, type InvoiceModel, type OrderModel, type StatementModel } from './docpdf';
+import { renderPdf, type FontBytes, type InvoiceModel, type OrderModel, type QuoteModel, type StatementModel } from './docpdf';
+import { quoteLineAmount, quoteTotals, quoteExpiry } from './quote';
 
 /* ── the fields a document may edit ─────────────────────────
  * A whitelist, not a blacklist: the sheet is a legal document, so the set of
@@ -56,6 +57,14 @@ export const DOC_FIELDS: Record<string, string[]> = {
     // The inspection certificate's two written lines: who checked it, and what
     // they said about what they found.
     'qc.checkedBy', 'qc.remark',
+  ],
+  // A quotation is priced paper, so the pencil may not touch a figure - the same
+  // rule as an order. What it may touch is the writing around it: how the buyer
+  // is addressed, the terms the offer is made on, and the line the shop signs.
+  quote: [
+    'buyer.name', 'buyer.address', 'buyer.gstin', 'buyer.phone', 'buyer.email',
+    'quote.subject', 'quote.validity',
+    'terms', 'notes', 'signatory',
   ],
 };
 
@@ -125,6 +134,18 @@ export const DOC_FIELD_LABELS: Record<string, DocField[]> = {
     { key: 'refs.ourRef', label: 'Our reference' },
     { key: 'notes', label: 'Notes', multiline: true },
     { key: 'terms', label: 'Terms & conditions', multiline: true },
+  ],
+  quote: [
+    { key: 'buyer.name', label: 'Quoted to' },
+    { key: 'buyer.address', label: 'Address', multiline: true },
+    { key: 'buyer.gstin', label: 'GSTIN' },
+    { key: 'buyer.phone', label: 'Phone' },
+    { key: 'buyer.email', label: 'Email' },
+    { key: 'quote.subject', label: 'Subject line' },
+    { key: 'quote.validity', label: 'Validity, as printed' },
+    { key: 'terms', label: 'Terms & conditions', multiline: true },
+    { key: 'notes', label: 'Notes', multiline: true },
+    { key: 'signatory', label: 'Signatory line' },
   ],
 };
 
@@ -458,15 +479,27 @@ export type BuiltStatement = {
   idLabel: string;
 };
 
+export type BuiltQuote = {
+  kind: 'quote';
+  id: string;
+  docNo: string;
+  label: string;
+  /** A quote has no order yet - empty until it becomes one. */
+  orderId: string;
+  filename: string;
+  model: QuoteModel;
+  target: string;
+};
+
 export type BuiltDoc = {
-  kind: 'invoice' | 'challan' | 'order';
+  kind: 'invoice' | 'challan' | 'order' | 'quote';
   id: string;
   docNo: string;
   /** How the document is named in a sentence: "invoice ARS/INV/001". */
   label: string;
   orderId: string;
   filename: string;
-  model: InvoiceModel | OrderModel;
+  model: InvoiceModel | OrderModel | QuoteModel;
   target: string; // the invoice/challan is raised against this dispatch
 };
 
@@ -479,6 +512,10 @@ export async function loadDispatch(db: D1Database, id: string): Promise<Dispatch
 export async function buildInvoice(db: D1Database, dispatchId: string): Promise<BuiltDoc | null> {
   const d = await loadDispatch(db, dispatchId);
   if (!d) return null;
+  // What the lorry actually carried, and what came back signed. Both are read
+  // here rather than in the renderer, so the PDF has no idea whether its data
+  // came from a database or a test.
+  const manifest = await dispatchLinesOf(db, d.id);
   const order = (await db.prepare('SELECT * FROM orders WHERE id = ?').bind(d.order_id).first<any>()) || null;
   const settings = await getSettings(db);
   const company: any = settings.company || {};
@@ -553,6 +590,24 @@ export async function buildInvoice(db: D1Database, dispatchId: string): Promise<
       unit: t('item.unit') || 'MT',
     },
     qty: math.qty,
+    // The pieces behind the tonnage, when the lorry's manifest was recorded. An
+    // empty list is not an error: a challan with no lines prints the one summary
+    // row it always printed.
+    manifest: manifest.length
+      ? manifest.map((line) => ({
+        component: line.component,
+        part_code: line.part_code,
+        section: line.section,
+        finish: line.finish,
+        length_m: line.length_m,
+        qty: line.qty,
+        unit: line.unit,
+        remark: line.remark,
+      }))
+      : undefined,
+    pod: (d as any).pod_date || (d as any).pod_by
+      ? { no: (d as any).pod_no || null, date: (d as any).pod_date || null, by: (d as any).pod_by || null }
+      : null,
     priced,
     rate: math.rate,
     gst: math.gst,
@@ -718,6 +773,99 @@ export async function buildOrderDoc(
   };
 }
 
+/**
+ * A quotation, as paper.
+ *
+ * What is deliberately here and not on any other document: the validity date,
+ * printed beside the total. A quotation is a promise with an end to it, and the
+ * customer's accounts desk looks for two things - the number and how long it
+ * lasts. Hiding the second in a paragraph of terms is how a shop ends up honouring
+ * a price from two quarters ago.
+ *
+ * The line totals are computed here from the stored qty and rate rather than read
+ * from the stored total, so a row edited straight in the database cannot print a
+ * sheet whose rows do not add up.
+ */
+export async function buildQuoteDoc(db: D1Database, quoteId: string): Promise<BuiltQuote | null> {
+  const rows = await listQuotes(db);
+  const quote = rows.find((r) => String(r.id) === String(quoteId));
+  if (!quote) return null;
+  const lines = await quoteLinesOf(db, quote.id);
+
+  const settings = await getSettings(db);
+  const company: any = settings.company || {};
+  const customer = await customerByName(db, quote.customer);
+  const edits = (await getEdits(db, 'quote', quote.id)).fields;
+  const t = (k: string) => edits[k] || '';
+
+  const totals = quoteTotals(lines as any, {
+    ohpPct: Number(quote.ohp_pct) || 0,
+    gstPct: quote.gst_pct === null || quote.gst_pct === undefined ? 18 : Number(quote.gst_pct),
+  });
+
+  const buyer = buyerBlock(customer, quote.customer);
+  const buyerName = t('buyer.name') || buyer.name;
+
+  const particulars: Array<[string, string]> = [
+    ['Structure', quote.structure_type || '-'],
+    ['Capacity', quote.kwp ? `${num(quote.kwp, 2)} kWp` : '-'],
+    ['Quantity', quote.mt ? `${num(quote.mt, 2)} MT` : '-'],
+    ['Tables', String(quote.tables || 1)],
+  ];
+
+  // The validity as the shop wants it printed, else derived from the sent date.
+  const derivedUntil = quoteExpiry(quote.sent_on, Number(quote.valid_days) || 0);
+  const validity = t('quote.validity')
+    || (derivedUntil
+      ? `This offer stands until ${dayText(derivedUntil)}.`
+      : 'This offer has no stated validity. Ask for a written reissue before ordering.');
+
+  const model: QuoteModel = {
+    kind: 'quote',
+    title: 'QUOTATION',
+    docNo: quote.no,
+    date: stampText(),
+    firm: firmBlock(company),
+    buyer: {
+      name: buyerName,
+      gstin: t('buyer.gstin') || buyer.gstin,
+      lines: t('buyer.address') ? String(t('buyer.address')).split('\n') : buyer.lines,
+    },
+    particulars,
+    lines: lines.map((l, i) => ({
+      description: [l.description, l.remark].filter(Boolean).join(' - '),
+      hsn: l.hsn || '',
+      qty: num(l.qty, 2),
+      unit: l.unit || 'Nos',
+      rate: inr(l.rate),
+      amount: inr(quoteLineAmount(l as any)),
+    })),
+    totals: [
+      ['Basic', inr(totals.basic)],
+      [`Overhead & profit (${num(totals.ohpPct, 2)}%)`, inr(totals.ohp)],
+      ['Taxable value', inr(totals.taxable)],
+      [`GST (${num(totals.gstPct, 2)}%)`, inr(totals.gst)],
+      ['Total payable', inr(totals.total), true],
+    ],
+    validity,
+    notes: t('notes') || String(quote.notes || ''),
+    terms: t('terms') || String(company.quoteTerms || company.terms || ''),
+    signatory: t('signatory') || '',
+    stamp: stampText(),
+  };
+
+  return {
+    kind: 'quote',
+    id: quote.id,
+    docNo: quote.no,
+    label: `quotation ${quote.no}`,
+    orderId: quote.order_id || '',
+    filename: fileFor(quote.no),
+    model,
+    target: quote.id,
+  };
+}
+
 /** ARS/INV/001 → ARS-INV-001.pdf: a filename that survives every mail client. */
 export function fileFor(docNo: string): string {
   const base = String(docNo || 'document').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
@@ -765,7 +913,8 @@ export async function renderDoc(
 ): Promise<{ bytes: Uint8Array; filename: string; docNo: string; orderId: string } | null> {
   const built = kind === 'order' ? await buildOrderDoc(env.DB, id)
     : kind === 'customer' ? await buildOrderDoc(env.DB, id, { customer: true })
-      : await buildInvoice(env.DB, id);
+      : kind === 'quote' ? await buildQuoteDoc(env.DB, id)
+        : await buildInvoice(env.DB, id);
   if (!built) return null;
   const [fonts, logo] = await Promise.all([loadFonts(env.ASSETS), loadLogo(env.ASSETS)]);
   const bytes = await renderPdf(built.model, {

@@ -260,14 +260,23 @@ if (/assign-toggle/.test(result.foreign)) {
 if (!/design: \{ title: 'Design desk'/.test(source)) problems.push('the Design page is not in VIEWS');
 if (!/design: viewDesign/.test(source)) problems.push('the Design page is not in the render table');
 if (!/\{ id: 'design' \}/.test(source)) problems.push('the Design page is not in the sidebar');
-const fallbacks = source.match(/'dashboard', 'orders', 'design', 'dispatch'/g) || [];
-if (fallbacks.length !== 2) problems.push('a hash fallback list does not know the Design page (' + fallbacks.length + ')');
+// Both hash fallback lists must know every page, the Design desk included. The
+// check counts lists rather than words: a page added to the sidebar and missed
+// here is a tab that silently bounces back to the dashboard.
+const fallbacks = source.match(/const fallback = \[[^\]]*\]/g) || [];
+if (fallbacks.length !== 2) problems.push('there are no longer two hash fallback lists (' + fallbacks.length + ')');
+for (const list of fallbacks) {
+  if (!/'design'/.test(list)) problems.push('a hash fallback list does not know the Design page');
+  for (const page of ['purchase', 'production', 'qc', 'dispatchdesk']) {
+    if (!new RegExp(`'${page}'`).test(list)) problems.push(`a hash fallback list does not know the ${page} desk`);
+  }
+}
 if (!/\['page_design', 'Design desk', 'Work pages'\]/.test(source)) {
   problems.push('the Design page has no tick on the Access screen');
 }
 if (!/design: 'page_design'/.test(source)) problems.push('the Design page is not tied to its tick');
 if (!/'page_design'/.test(plan)) problems.push('the server has no page_design');
-if (!/ACCESS_VERSION = 8/.test(plan)) problems.push('the access rules were not versioned for the hold tick');
+if (!/ACCESS_VERSION = 10/.test(plan)) problems.push('the access rules were not versioned for the owner backup tick');
 if (!result.gates.designer) problems.push('a designer cannot open the Design desk');
 if (!result.gates.tl) problems.push('a TL cannot open the Design desk');
 if (result.gates.sales) problems.push('a Sales editor is handed a Design desk where every button refuses');

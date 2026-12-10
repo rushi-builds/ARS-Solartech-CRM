@@ -67,7 +67,11 @@ ok(Object.values(actionsOnly(capabilities(user('owner', null), A, { u1: [] }))).
 
 console.log('the screens are a different question, and the owner is not exempt');
 ok(can(user('owner', null), 'page_dashboard', A) === true, 'an owner sees the work pages its role holds');
-ok(can(user('owner', null), 'page_activity', A) === false, 'but not the activity trail, which is the admin\'s');
+// Changed on purpose: the backup route is gated on this tick, and the person who
+// set the workspace up should be able to copy it. Only this one of the four admin
+// screens moved; the roster, the devices and Settings' siblings did not.
+ok(can(user('owner', null), 'page_activity', A) === true, 'and the activity trail, because a backup needs it');
+ok(can(user('owner', null), 'page_users', A) === false, 'but still not the roster, which stays the admin\'s');
 ok(can(user('admin', null), 'page_activity', A) === true, 'the admin always keeps its own Administration screens');
 ok(can(user('admin', null), 'page_activity', { admin: [] }) === true,
   'even against a matrix that ticks nothing for it: the keys cannot lock themselves out');

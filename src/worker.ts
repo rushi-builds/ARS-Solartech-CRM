@@ -175,6 +175,32 @@ import {
   deleteUserAccount,
   analytics,
   attachmentCounts,
+  listBomConfigs,
+  listBomLines,
+  saveBomConfig,
+  listOrderBom,
+  applyBomConfig,
+  clearOrderBom,
+  listDispatchLines,
+  listPayments,
+  paymentsOf,
+  addPayment,
+  deletePayment,
+  listQuotes,
+  getQuote,
+  allQuoteLines,
+  saveQuote,
+  setQuoteStatus,
+  markQuoteConverted,
+  deleteQuote,
+  listOutsideJobs,
+  getOutsideJob,
+  saveOutsideJob,
+  setOutsideStatus,
+  deleteOutsideJob,
+  saveDispatchLines,
+  dispatchLinesOf,
+  setPod,
   listAttachments,
   countAttachments,
   saveAttachment,
@@ -247,14 +273,23 @@ import {
   type User,
 } from './db';
 import { inspectFile } from './files';
+import { bomQuote, bomTotals, parseBomSheet, type BomLine } from './bom';
+import { deliveryState, shipBalance, shipComplete, shipKey, shipLabel, shipPieces, type ShipLine } from './ship';
 import { csvOf, zipStore } from './backup';
 import {
   DOC_FIELD_LABELS, DOC_NUMBERS, buildInvoice, buildOrderDoc, coverHtml, createShare,
   deliverMail, fileFor, getEdits, lastSends, listSends, markSend, readShare, recordSend,
-  buildStatement, renderDoc, renderStatement, saveEdits,
+  buildStatement, buildQuoteDoc, renderDoc, renderStatement, saveEdits,
 } from './docs';
 import { base64Of, bytesOf, driveConfigured, driveRead, driveUpload } from './gdrive';
 import { forceHttpsUrl, httpsTarget, isHttpsRequest } from './https';
+import { inr } from './money';
+import { payPlan, payTerm, payWhole, payPctLabel } from './pay';
+import { quoteState, quoteNext, quoteDaysLeft, poCheck, quoteToOrderFields, quoteTotals, quoteExpiry } from './quote';
+import {
+  OUTSIDE_BASES, outsideCost, outsideState, outsideNext, outsideShrink, outsideUnit,
+  outsideQtyLabel, outsideMissingPieces, outsideLedger, outsideOverSent,
+} from './outside';
 
 export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -1961,6 +1996,41 @@ async function snapshot(c: any) {
   const heads = headsFrom(roster);
   const tags = await listOrderTags(db);
   const qc = await qcSummary(db);
+  // The configurations and the sheets already sold. Two queries for the whole
+  // workspace, not one per configuration: a desk that lists twenty sheets must
+  // not cost twenty reads, and the sheet itself is small next to the order book.
+  const [bomConfigs, bomLines, bomOrders, shipLines, payments] = await Promise.all([
+    listBomConfigs(db), listBomLines(db), listOrderBom(db), listDispatchLines(db), listPayments(db),
+  ]);
+  // Said out loud rather than left to chance: the BOM and the manifests are two
+  // dead weights on every poll when the shop has not started using them, and a
+  // snapshot is parsed by every open tab every twenty seconds. One boolean each,
+  // and an empty map when there is nothing to say.
+  const hasBom = Object.keys(bomOrders).length > 0;
+  const hasShip = Object.keys(shipLines).length > 0;
+  // A payment is four short fields, but there is still no reason for a shop that
+  // has never recorded one to parse the key on every poll.
+  // Only payments against an order that is actually here. A row left orphaned by
+  // an earlier delete belongs to no card, and sending it would put a name in the
+  // map that nothing on screen can draw.
+  const liveIds = new Set(orders.map((o: any) => String(o.id)));
+  for (const id of Object.keys(payments)) {
+    if (!liveIds.has(String(id))) delete payments[id];
+  }
+  const hasPay = Object.keys(payments).length > 0;
+  // A term that was never set is zero on every order, and the card reads zero as
+  // "no terms yet" - so it is not sent at all rather than sent three times on
+  // every row of the order book.
+  const withTerms = (o: any) => {
+    const a = Number(o.pay_advance) || 0;
+    const b = Number(o.pay_before_dispatch) || 0;
+    const c = Number(o.pay_after_delivery) || 0;
+    if (!a && !b && !c) {
+      const { pay_advance, pay_before_dispatch, pay_after_delivery, ...rest } = o;
+      return rest;
+    }
+    return o;
+  };
   const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, heads, today);
   const dash = dashboard(enriched, 16, settings);
@@ -2007,11 +2077,63 @@ async function snapshot(c: any) {
     settings,
     // `files` is the count of what is attached to the order - the desk shows it
     // so the TL knows there is a drawing to open before he approves one.
-    orders: enriched.map((o) => ({
+    orders: enriched.map((o) => withTerms({
       ...forClient(o), tags: tags[o.id] || [], qc: qc[o.id] || null, files: fileCounts[o.id] || 0,
     })),
     tags: await listAllTags(db),
-    dispatches,
+    // The bill of material, as the design floor keeps it, plus the sheet each
+    // order was actually sold on. A workspace with no configurations sends empty
+    // maps, which is exactly what the screen draws for a shop that has not
+    // started using them - nothing about an order changes because these are here.
+    bom: {
+      configs: bomConfigs.map((cfg) => ({
+        ...cfg,
+        lines: (bomLines[cfg.id] || []).map(bomLineOut),
+      })),
+      // Only orders that actually have a sheet: an order with no BOM sends no key
+      // at all, so a workspace that has not started using sheets pays nothing
+      // for the feature - and a shop with one sheet does not pay for the other
+      // ninety-nine orders' worth of empty arrays.
+      orders: hasBom
+        ? Object.fromEntries(Object.entries(bomOrders).map(([id, lines]) => [id, lines.map(bomLineOut)]))
+        : {},
+    },
+    // What each lorry carried, and where it got to.
+    //
+    // Deliberately NOT one entry per dispatch id. Every dispatch is already in
+    // the snapshot, so keyed-by-id maps here paid for the ids twice - a tracked
+    // key, a nested object and a delivery object for every lorry the shop has
+    // ever sent. The lines ride on the dispatch row they belong to, and the
+    // delivery state is derived from the three POD columns the row already
+    // carries. Repeating an id costs bytes; `deliveryState` is a pure function,
+    // so the server and the browser work it out from the same fields.
+    // A lorry with no manifest contributes nothing at all, so a workspace that
+    // has not started using lines sends `{}` and pays nothing for the feature.
+    ship: {
+      lines: hasShip
+        ? Object.fromEntries(Object.entries(shipLines).map(([id, rows]) => [id, rows.map(shipLineOut)]))
+        : {},
+    },
+    // Money received, keyed by order, and only the four fields the card needs:
+    // the id to delete it by, the tranche it settles, the amount, and the date it
+    // landed. The reference and the note belong to the row on screen, and are
+    // read with the order when the drawer opens.
+    payments: hasPay
+      ? Object.fromEntries(Object.entries(payments).map(([id, rows]) => [id, rows.map((r) => ({
+        id: r.id, kind: r.kind, amount: r.amount, paid_on: r.paid_on,
+      }))]))
+      : {},
+    // A delivery signature is three small fields, and a workspace that has never
+    // recorded one should not pay for the keys on every lorry on every poll. The
+    // columns only appear on a dispatch that actually has a signature; the
+    // screen treats a missing key as "in transit", which is the truth.
+    dispatches: dispatches.map((d: any) => {
+      if (!d.pod_date && !d.pod_by && !d.pod_no) {
+        const { pod_date, pod_by, pod_no, pod_note, ...rest } = d;
+        return rest;
+      }
+      return d;
+    }),
     stakeholders,
     deptPeople: rosterWithCaps(roster, users, settings),
     stageRequests,
@@ -3004,6 +3126,826 @@ app.post('/api/orders/:id/approval', async (c) => {
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, approve ? 'approved' : 'approval_reset',
     approve ? 'Final approval given' : 'Final approval reopened');
   return c.json({ ok: true, ...await receipt(c) });
+});
+
+/** A BOM line as the browser and the PDF both read it. */
+function bomLineOut(line: any) {
+  return {
+    item_no: String(line.item_no ?? ''),
+    part_code: line.part_code || null,
+    component: String(line.component || ''),
+    section: line.section || null,
+    finish: String(line.finish || 'HDG'),
+    length_m: line.length_m === null || line.length_m === undefined ? null : Number(line.length_m),
+    unit_wt: line.unit_wt === null || line.unit_wt === undefined ? null : Number(line.unit_wt),
+    // ACTUAL WEIGHT is the sheet's own per-piece weight and the column its TOTAL
+    // is built from, so it travels as `pc_wt` and is what the arithmetic uses.
+    pc_wt: line.pc_wt === undefined ? null : (line.pc_wt === null ? null : Number(line.pc_wt)),
+    qty: Number(line.qty) || 0,
+    sort: Number(line.sort) || 0,
+  };
+}
+
+// ---------------------------------------------------------------- bill of material
+/**
+ * The sheets the design floor keeps.
+ *
+ * A configuration is a template, not an order: `2PX4_15` is sold again and again
+ * with a different table count. Reading them is open to anybody who may see the
+ * order book - it is the shop's own product list - and writing them is the
+ * Design power, because the sheet is a drawing by another name.
+ */
+app.get('/api/bom', async (c) => {
+  const [configs, lines] = await Promise.all([listBomConfigs(c.env.DB), listBomLines(c.env.DB)]);
+  return c.json({
+    ok: true,
+    configs: configs.map((cfg) => ({ ...cfg, lines: (lines[cfg.id] || []).map(bomLineOut) })),
+  });
+});
+
+/**
+ * Save a configuration from a pasted sheet.
+ *
+ * The sheet is the design floor's own Excel, pasted as it is: fourteen rows typed
+ * into a form is how a feature like this gets abandoned in a week. Each row is
+ * answered on its own - a row that cannot be read comes back with the reason and
+ * the rest are saved - and the totals are recomputed here rather than trusted,
+ * because a pasted sheet is where last month's formula survives beside this
+ * month's number.
+ */
+app.post('/api/bom/configs', async (c) => {
+  const denied = guard(c, 'des');
+  if (denied) return denied;
+  const body = await jsonBody(c);
+  const code = str(body.code, 40);
+  if (!code) return c.json({ error: 'code_required', message: 'Give the configuration a name - 2PX4_15' }, 400);
+  const parsed = parseBomSheet(str(body.sheet, 40000) || '');
+  const good = parsed.filter((p) => p.ok) as { ok: true; line: BomLine; claimedKg: number | null }[];
+  if (!good.length) {
+    return c.json({
+      error: 'no_lines',
+      message: 'No row could be read - paste the sheet with a component and a quantity on each line',
+      problems: parsed.filter((p) => !p.ok).slice(0, 8),
+    }, 400);
+  }
+  const lines = good.map((p, i) => ({ ...p.line, sort: i })) as any[];
+  const me: User = c.get('user');
+  const id = str(body.id, 40) || `cfg-${code.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  await saveBomConfig(c.env.DB, {
+    id, code,
+    name: str(body.name, 120),
+    angle: num(body.angle),
+    walkway: body.walkway ? 1 : 0,
+    module_wp: num(body.module_wp),
+    notes: str(body.notes, 500),
+  }, lines, me.sub);
+  const totals = bomTotals(lines as BomLine[], {
+    tables: num(body.tables) || 1,
+    modules: num(body.modules) || 0,
+    moduleWp: num(body.module_wp) || 0,
+  });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'bom', id, 'save',
+    `${code} saved: ${lines.length} parts, ${totals.weightKg} kg, ${totals.kwp || '-'} kWp`);
+  return c.json({
+    ok: true,
+    id,
+    saved: lines.length,
+    problems: parsed.filter((p) => !p.ok).slice(0, 8),
+    totals,
+    ...await receipt(c),
+  });
+});
+
+/** Put a configuration on an order, as a copy the order keeps for good. */
+app.post('/api/orders/:id/bom', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare('SELECT id, mt FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+  const body = await jsonBody(c);
+  const cfgId = str(body.config_id, 60);
+  if (!cfgId) return c.json({ error: 'config_required' }, 400);
+  const cfg = await c.env.DB.prepare('SELECT * FROM bom_configs WHERE id = ?').bind(cfgId).first<any>();
+  if (!cfg) return c.json({ error: 'config_not_found' }, 404);
+  const lines = await listBomLines(c.env.DB);
+  const sheet = lines[cfgId] || [];
+  if (!sheet.length) return c.json({ error: 'empty_config', message: 'That configuration has no parts' }, 400);
+  const me: User = c.get('user');
+  await applyBomConfig(c.env.DB, id, sheet as any, cfg.code, me.sub);
+  const totals = bomTotals(sheet as BomLine[], {
+    tables: num(body.tables) || 1,
+    modules: num(body.modules) || 0,
+    moduleWp: num(cfg.module_wp) || 0,
+  });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'bom',
+    `${cfg.code} put on ${id}: ${totals.weightKg} kg`);
+  return c.json({ ok: true, config_code: cfg.code, totals, ...await receipt(c) });
+});
+
+/** A sheet typed straight onto an order, for the one-off no template covers. */
+app.post('/api/orders/:id/bom/paste', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+  const body = await jsonBody(c);
+  const parsed = parseBomSheet(str(body.sheet, 40000) || '');
+  const good = parsed.filter((p) => p.ok) as { ok: true; line: BomLine; claimedKg: number | null }[];
+  if (!good.length) {
+    return c.json({ error: 'no_lines', message: 'No row could be read from that sheet',
+      problems: parsed.filter((p) => !p.ok).slice(0, 8) }, 400);
+  }
+  const me: User = c.get('user');
+  const lines = good.map((p, i) => ({ ...p.line, sort: i })) as any[];
+  await applyBomConfig(c.env.DB, id, lines, null, me.sub);
+  const totals = bomTotals(lines as BomLine[], {
+    tables: num(body.tables) || 1,
+    modules: num(body.modules) || 0,
+    moduleWp: num(body.module_wp) || 0,
+  });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'bom',
+    `BOM typed on ${id}: ${lines.length} parts, ${totals.weightKg} kg`);
+  return c.json({ ok: true, saved: lines.length, totals,
+    problems: parsed.filter((p) => !p.ok).slice(0, 8), ...await receipt(c) });
+});
+
+/** The order's sheet, with what it weighs and what it is worth. */
+app.get('/api/orders/:id/bom', async (c) => {
+  const id = c.req.param('id');
+  const all = await listOrderBom(c.env.DB);
+  const lines = all[id] || [];
+  const body = c.req.query();
+  const totals = bomTotals(lines as BomLine[], {
+    tables: Number(body.tables) || 1,
+    modules: Number(body.modules) || 0,
+    moduleWp: Number(body.module_wp) || 0,
+  });
+  const quote = bomQuote(totals, {
+    basis: body.basis === 'kwp' ? 'kwp' : 'kg',
+    rate: Number(body.rate) || 0,
+    ohpPct: Number(body.ohp) || 0,
+    gstPct: Number(body.gst) ?? 18,
+  });
+  return c.json({ ok: true, lines: lines.map(bomLineOut), totals, quote });
+});
+
+/** Take the sheet off an order. The order keeps working without one. */
+app.delete('/api/orders/:id/bom', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const me: User = c.get('user');
+  await clearOrderBom(c.env.DB, id);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'bom', `BOM cleared from ${id}`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+// ---------------------------------------------------------------- the paper before the order
+
+/**
+ * Quotations.
+ *
+ * Deliberately NOT in the snapshot: quoting history grows without bound, where
+ * the order book does not, and a quote is one sheet a person opens rather than a
+ * list every screen draws from. The page fetches on open, like Activity does.
+ *
+ * `guard(c, 'order')` on every route, including the read: a quote carries the
+ * shop's rates, which is the most commercially sensitive number it holds.
+ */
+app.get('/api/quotes', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const rows = await listQuotes(c.env.DB);
+  const all = await allQuoteLines(c.env.DB);
+  const today = todayISO();
+  return c.json({
+    ok: true,
+    today,
+    quotes: rows.map((q) => ({
+      ...q,
+      lines: (all[q.id] || []).length,
+      state: quoteState(q as any, today),
+      next: quoteNext(q as any, today),
+      daysLeft: quoteDaysLeft(q.sent_on, Number(q.valid_days) || 0, today),
+      po: poCheck(q as any),
+    })),
+  });
+});
+
+app.get('/api/quotes/:id', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const found = await getQuote(c.env.DB, c.req.param('id'));
+  if (!found) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  const today = todayISO();
+  return c.json({
+    ok: true,
+    today,
+    quote: found.quote,
+    lines: found.lines,
+    totals: quoteTotals(found.lines as any, {
+      ohpPct: Number(found.quote.ohp_pct) || 0,
+      gstPct: Number(found.quote.gst_pct) || 0,
+    }),
+    state: quoteState(found.quote as any, today),
+    next: quoteNext(found.quote as any, today),
+    po: poCheck(found.quote as any),
+  });
+});
+
+app.post('/api/quotes', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  // A quotation that became an order is the record of why that order exists, at
+  // what rate, on what terms. Rewriting its lines afterwards would leave an order
+  // nobody can explain - and the screen hides the Save button, so the only way
+  // to reach this is a hand-made request. The server is the guard, not the button.
+  if (body && body.id) {
+    const before = await getQuote(c.env.DB, String(body.id));
+    if (before && before.quote.status === 'converted') {
+      return c.json({
+        error: 'converted',
+        message: `${before.quote.no} is the record of order ${before.quote.order_id || ''} and cannot be rewritten. Write a new quotation instead.`,
+        orderId: before.quote.order_id,
+      }, 409);
+    }
+  }
+  const saved = await saveQuote(c.env.DB, body || {}, (body && body.lines) || [], me.sub);
+  if (!saved) return c.json({ error: 'bad_request', message: 'A quotation needs a customer' }, 400);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote',
+    `Quotation ${saved.no} for ${String((body && body.customer) || '').slice(0, 60)}: ${inr(saved.total)}`);
+  return c.json({ ok: true, id: saved.id, no: saved.no, total: saved.total, ...await receipt(c) });
+});
+
+/** Mark it sent - which starts the validity clock, because the customer has it now. */
+app.post('/api/quotes/:id/sent', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const found = await getQuote(c.env.DB, id);
+  if (!found) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  const on = validDate(String((body && body.on) || '')) || todayISO();
+  const days = Math.min(365, Math.max(1, Number((body && body.valid_days) || found.quote.valid_days || 30)));
+  await c.env.DB.prepare(
+    `UPDATE quotes SET status = 'sent', sent_on = ?, valid_days = ?, updated_at = ?, updated_by = ? WHERE id = ?`,
+  ).bind(on, days, nowISO(), me.sub, id).run();
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote',
+    `${found.quote.no} sent to the customer, valid ${days} days`);
+  return c.json({ ok: true, sent_on: on, valid_days: days, expires: quoteExpiry(on, days), ...await receipt(c) });
+});
+
+/**
+ * The customer's PO, against the quotation it answers.
+ *
+ * The value is checked here and the answer is returned, but a disagreement does
+ * not block the record: the PO is a fact that arrived, and refusing to write it
+ * down would lose it. What the handoff does is refuse to run until somebody has
+ * seen the difference.
+ */
+app.post('/api/quotes/:id/po', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const found = await getQuote(c.env.DB, id);
+  if (!found) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const poNo = str(body && body.po_no, 60);
+  if (!poNo) return c.json({ error: 'bad_request', message: 'A PO needs its number' }, 400);
+  const poDate = validDate(String((body && body.po_date) || '')) || todayISO();
+  const raw = body && body.po_value;
+  const poValue = raw === null || raw === undefined || raw === '' ? null : Math.max(0, Math.round((Number(raw) || 0) * 100) / 100);
+  await c.env.DB.prepare(
+    `UPDATE quotes SET po_no = ?, po_date = ?, po_value = ?, status = 'po_received',
+       updated_at = ?, updated_by = ? WHERE id = ?`,
+  ).bind(poNo, poDate, poValue, nowISO(), me.sub, id).run();
+  const check = poCheck({ total: found.quote.total, po_value: poValue });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote',
+    `PO ${poNo} recorded against ${found.quote.no}${check.state === 'differs' ? ` - ${inr(Math.abs(check.delta))} ${check.delta > 0 ? 'more' : 'less'}` : ''}`);
+  return c.json({ ok: true, po: check, ...await receipt(c) });
+});
+
+/**
+ * Enter the order from the quote.
+ *
+ * This is the join the user described: the OC is generated from the system and
+ * the order is entered from it, because the customer's PO answered our
+ * quotation. So the order is created through exactly the same path a hand-typed
+ * order takes - `saveOrder`, the sales handover, the design team, the stage
+ * plan - rather than by a shortcut that would produce an order missing its
+ * handover.
+ *
+ * A PO that disagrees with the quotation is refused *unless* the caller says it
+ * has been accepted (`accept_po_value`), so a typo cannot quietly become an
+ * order at the wrong figure. The refusal names the difference.
+ */
+app.post('/api/quotes/:id/convert', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const found = await getQuote(c.env.DB, id);
+  if (!found) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  const q = found.quote;
+  if (q.order_id) {
+    return c.json({ error: 'already_converted', message: `${q.no} is already order ${q.order_id}`, orderId: q.order_id }, 409);
+  }
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const check = poCheck(q as any);
+  if (check.state === 'differs' && !(body && body.accept_po_value === true)) {
+    return c.json({
+      error: 'po_differs',
+      // `inr()` already carries the sign, so the gap is named in words: a message
+      // that reads "- -₹13,416.00 apart" is one somebody has to decode at the
+      // exact moment they are being asked to make a commercial decision.
+      message: `The PO says ${inr(check.poValue)} and the quotation says ${inr(check.quoteValue)} - ${inr(Math.abs(check.delta))} ${check.delta > 0 ? 'more' : 'less'}. Confirm which figure is agreed before entering the order.`,
+      po: check,
+    }, 409);
+  }
+  const fields = quoteToOrderFields(q, { po_no: q.po_no, po_date: q.po_date, po_value: q.po_value });
+  if (!fields.customer) return c.json({ error: 'bad_request', message: 'This quotation has no customer' }, 400);
+  // Anything the person typed on the way in wins over what the quote carried:
+  // the customer may have been renamed, the delivery date moved.
+  const override = (body && body.order) || {};
+  const merged: Record<string, any> = { ...fields, ...override };
+  delete merged.id;
+
+  const orderId = str((body && body.id), 40) || (await nextId(c.env.DB, fyPrefix(), 'orders'));
+  const exists = await c.env.DB.prepare('SELECT 1 AS x FROM orders WHERE id = ?').bind(orderId).first();
+  if (exists) return c.json({ error: 'duplicate_id', message: `Order ${orderId} already exists` }, 409);
+
+  await saveOrder(c.env.DB, orderId, { ...merged, status: 'open' }, me.sub, true);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', orderId, 'create',
+    `${me.name || me.email || 'user'} entered order ${orderId} from quotation ${q.no}`);
+  await openSalesHandover(c.env.DB, orderId, me);
+  // The quote is the record of what was offered; it becomes history here.
+  await markQuoteConverted(c.env.DB, id, orderId, me.sub);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote',
+    `${q.no} entered as order ${orderId}`);
+  return c.json({ ok: true, orderId, no: q.no, ...await receipt(c) });
+});
+
+app.post('/api/quotes/:id/status', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const status = String((body && body.status) || '');
+  // `converted` is not settable here on purpose: it is a consequence of an order
+  // existing, and a quote that says so without one is a lie on the screen.
+  if (!['draft', 'sent', 'accepted', 'po_received', 'lost'].includes(status)) {
+    return c.json({ error: 'bad_status' }, 400);
+  }
+  const before = await getQuote(c.env.DB, id);
+  if (!before) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  // Nor can the record be marked "draft" again to escape the rule above.
+  if (before.quote.status === 'converted' && status !== 'converted') {
+    return c.json({
+      error: 'converted',
+      message: `${before.quote.no} is the record of order ${before.quote.order_id || ''} and its status does not change.`,
+    }, 409);
+  }
+  const okd = await setQuoteStatus(c.env.DB, id, status, me.sub);
+  if (!okd) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote', `Quotation ${id}: ${status}`);
+  return c.json({ ok: true, status, ...await receipt(c) });
+});
+
+app.delete('/api/quotes/:id', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const found = await getQuote(c.env.DB, id);
+  if (!found) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  // A quote that produced an order is the paper trail for that order. Deleting it
+  // would leave an order nobody can explain.
+  if (found.quote.order_id) {
+    return c.json({
+      error: 'has_order',
+      message: `${found.quote.no} is the source of order ${found.quote.order_id} and cannot be deleted`,
+    }, 409);
+  }
+  await deleteQuote(c.env.DB, id);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote', `Quotation ${found.quote.no} deleted`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+// ---------------------------------------------------------------- the work that leaves the gate
+
+/**
+ * An order's outside process, with the arithmetic already done.
+ *
+ * The screen could do this itself, and does, for the live repaint. This exists
+ * so that the number a person reads and the number a test asserts come from the
+ * same function - the same reason `/api/quotes` returns its totals.
+ */
+/**
+ * One job, as the screen and the test both see it.
+ *
+ * The cost is computed from the stored row rather than stored beside it: a bill
+ * amount kept in a column goes stale the moment somebody corrects a weight, and
+ * the vendor's bill is the one number in this feature that a human types in.
+ */
+function outsideView(row: any) {
+  const job = {
+    basis: row.basis,
+    rate: Number(row.rate) || 0,
+    gstPct: row.gst_pct,
+    sentKg: row.sent_kg,
+    backKg: row.back_kg,
+    sentNos: row.sent_nos,
+    backNos: row.back_nos,
+    kwp: row.kwp,
+  };
+  const state = outsideState({ ...job, status: row.status, billNo: row.bill_no });
+  return {
+    ...row,
+    state,
+    next: outsideNext(state),
+    cost: outsideCost(job as any),
+    shrink: outsideShrink(job as any),
+    missing: outsideMissingPieces(job as any),
+    qtyLabel: outsideQtyLabel(job as any),
+    unit: outsideUnit(row.basis),
+    // What the vendor's bill says, against what our own arithmetic says it
+    // should be. A gap here is the commonest thing to query on a job work bill.
+    billDelta: row.bill_amount === null || row.bill_amount === undefined
+      ? null
+      : Math.round((Number(row.bill_amount) - outsideCost(job as any).total) * 100) / 100,
+  };
+}
+
+app.get('/api/outside', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const orderId = c.req.query('order') || '';
+  const rows = await listOutsideJobs(c.env.DB, orderId || undefined);
+  return c.json({
+    ok: true,
+    jobs: rows.map(outsideView),
+    ledger: outsideLedger(rows.map((r) => ({
+      basis: r.basis as any, rate: Number(r.rate) || 0, gstPct: r.gst_pct,
+      sentKg: r.sent_kg, backKg: r.back_kg, sentNos: r.sent_nos, backNos: r.back_nos,
+      kwp: r.kwp, no: r.no, status: r.status, billNo: r.bill_no,
+    }))),
+    bases: OUTSIDE_BASES,
+  });
+});
+
+app.get('/api/outside/:id', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const row = await getOutsideJob(c.env.DB, c.req.param('id'));
+  if (!row) return c.json({ error: 'not_found', message: 'No such job work' }, 404);
+  return c.json({ ok: true, job: outsideView(row) });
+});
+
+app.post('/api/outside', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const orderId = String((body && body.order_id) || '').trim();
+  if (!orderId) return c.json({ error: 'bad_request', message: 'A job work needs an order' }, 400);
+
+  // A closed job is history: the pieces came back, the bill was paid. Editing it
+  // afterwards would move money that has already left.
+  if (body && body.id) {
+    const before = await getOutsideJob(c.env.DB, String(body.id));
+    if (before && before.status === 'closed') {
+      return c.json({
+        error: 'closed',
+        message: `${before.no} is closed and paid. Write a new job instead.`,
+      }, 409);
+    }
+  }
+
+  // More steel cannot leave for galvanising than the order's own sheet weighs.
+  // Caught at entry, because the same job entered twice reads as a doubled order
+  // rather than as a mistake, and by then somebody has billed for it.
+  //
+  // The weight comes from the order's BOM, not from a column on the order: an
+  // order is priced in MT but its steel is itemised on the sheet, and the sheet
+  // is the only place the kg actually exists.
+  const bomAll = await listOrderBom(c.env.DB);
+  const orderLines = (bomAll[orderId] || []) as BomLine[];
+  const orderKg = orderLines.length
+    ? bomTotals(orderLines, { tables: Number((body && body.tables) || 1) || 1 }).weightKg
+    : 0;
+  const sentKg = Number((body && body.sent_kg) || 0);
+  const othersRows = await listOutsideJobs(c.env.DB, orderId);
+  const alreadyOut = othersRows
+    .filter((r) => String(r.id) !== String((body && body.id) || ''))
+    .reduce((s2, r) => s2 + (Number(r.sent_kg) || 0), 0);
+  if (orderKg > 0 && outsideOverSent(alreadyOut + sentKg, orderKg)) {
+    return c.json({
+      error: 'over_sent',
+      message: `That would send ${Math.round(alreadyOut + sentKg)} kg out against a sheet weighing ${Math.round(orderKg)} kg. Check the weighment before saving.`,
+    }, 409);
+  }
+
+  let saved;
+  try {
+    saved = await saveOutsideJob(c.env.DB, body || {}, me.sub);
+  } catch (e) {
+    // The unique index is the last line of defence against the same challan
+    // being entered twice. A constraint error reaching the browser as a 500 is
+    // the app telling somebody "something went wrong" about a mistake they can
+    // actually fix, so it is named here instead.
+    const text = String((e as any)?.message || '');
+    if (/UNIQUE/i.test(text)) {
+      return c.json({
+        error: 'duplicate',
+        message: `That challan is already recorded against ${String((body && body.vendor) || 'this vendor')}. Open the existing job instead of adding a second one.`,
+      }, 409);
+    }
+    throw e;
+  }
+  if (!saved) return c.json({ error: 'bad_request', message: 'A job work needs an order, a vendor and a process' }, 400);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', orderId, 'outside',
+    `Job work ${saved.no}: ${String((body && body.process) || '')} at ${String((body && body.vendor) || '')}`);
+  return c.json({ ok: true, id: saved.id, no: saved.no, ...await receipt(c) });
+});
+
+app.post('/api/outside/:id/status', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const status = String((body && body.status) || '');
+  if (!['draft', 'out', 'back', 'billed', 'closed'].includes(status)) {
+    return c.json({ error: 'bad_status' }, 400);
+  }
+  const before = await getOutsideJob(c.env.DB, id);
+  if (!before) return c.json({ error: 'not_found', message: 'No such job work' }, 404);
+  // A closed job does not reopen. The bill is paid; a reopened row is a row an
+  // accountant has to reconcile twice.
+  if (before.status === 'closed' && status !== 'closed') {
+    return c.json({ error: 'closed', message: `${before.no} is closed and paid, and does not reopen.` }, 409);
+  }
+  await setOutsideStatus(c.env.DB, id, status, me.sub);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', before.order_id, 'outside',
+    `Job work ${before.no}: ${status}`);
+  return c.json({ ok: true, status, ...await receipt(c) });
+});
+
+app.delete('/api/outside/:id', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const row = await getOutsideJob(c.env.DB, c.req.param('id'));
+  if (!row) return c.json({ error: 'not_found', message: 'No such job work' }, 404);
+  // A closed job is a paid bill. Deleting it removes a payment from the books
+  // without removing the money that left the bank.
+  if (row.status === 'closed') {
+    return c.json({ error: 'closed', message: `${row.no} is closed and paid and cannot be deleted` }, 409);
+  }
+  await deleteOutsideJob(c.env.DB, row.id);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', row.order_id, 'outside',
+    `Job work ${row.no} deleted`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+// ---------------------------------------------------------------- when the money comes in
+
+/**
+ * An order's payment picture, computed the one way.
+ *
+ * The order's basic value is tonnage × rate and its contract is that plus GST -
+ * the same two numbers the invoice prints, so the card and the paper cannot
+ * disagree. `pay.ts` then divides the contract by the agreed shares; nothing
+ * here does arithmetic of its own.
+ */
+function paymentView(row: any, payments: any[]) {
+  const mt = Number(row && row.mt) || 0;
+  const rate = row && row.rate !== null && row.rate !== undefined ? Number(row.rate) : null;
+  const gst = row && row.gst !== null && row.gst !== undefined ? Number(row.gst) : null;
+  const basic = rate === null || !Number.isFinite(rate) ? null : Math.round(mt * rate * 100) / 100;
+  const plan = payPlan(
+    { advance: row.pay_advance, before_dispatch: row.pay_before_dispatch, after_delivery: row.pay_after_delivery },
+    basic, gst, payments,
+  );
+  return {
+    order_id: row.id,
+    terms: plan.terms,
+    pct: plan.pct,
+    whole: plan.whole,
+    basic: plan.basic,
+    gst: plan.gst,
+    contract: plan.contract,
+    milestones: plan.milestones,
+    received: plan.received,
+    remaining: plan.remaining,
+    state: plan.state,
+  };
+}
+
+/**
+ * The terms on this order, and every rupee against them.
+ *
+ * The arithmetic is `src/pay.ts`, not a second copy on the screen: the drawer,
+ * an invoice and this route all have to divide the same contract the same way,
+ * and the one place that does it is the one place it can be wrong.
+ */
+app.get('/api/orders/:id/pay', async (c) => {
+  const id = c.req.param('id');
+  const rows = await listOrderRows(c.env.DB);
+  const row = rows.find((r: any) => String(r.id) === String(id)) as any;
+  if (!row) return c.json({ error: 'not_found', message: 'No such order' }, 404);
+  const payments = await paymentsOf(c.env.DB, id);
+  const out = paymentView(row, payments);
+  // The reference and the note are read here rather than carried in the
+  // snapshot: the card is the only screen that shows them.
+  return c.json({
+    ok: true,
+    ...out,
+    rows: payments.map((r) => ({
+      id: r.id, kind: r.kind, amount: r.amount, paid_on: r.paid_on, ref: r.ref, note: r.note,
+    })),
+  });
+});
+
+/** The three shares. Anybody who may price the order may set how it is paid for. */
+app.put('/api/orders/:id/pay/terms', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const me: User = c.get('user');
+  const body = await c.req.json().catch(() => ({} as any));
+  const terms = payTerm((body as any).terms || body);
+  await c.env.DB.prepare(
+    `UPDATE orders SET pay_advance = ?, pay_before_dispatch = ?, pay_after_delivery = ?,
+       updated_at = ?, updated_by = ? WHERE id = ?`,
+  ).bind(terms.advance, terms.before_dispatch, terms.after_delivery, nowISO(), me.sub, id).run();
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'pay-terms',
+    `Payment terms on ${id}: ${payPctLabel(terms.advance)}/${payPctLabel(terms.before_dispatch)}/${payPctLabel(terms.after_delivery)}`);
+  return c.json({ ok: true, terms, whole: payWhole(terms) });
+});
+
+/** One payment landing. */
+app.post('/api/orders/:id/payments', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const me: User = c.get('user');
+  const body = await c.req.json().catch(() => ({} as any));
+  const amount = Math.round((Number((body as any).amount) || 0) * 100) / 100;
+  if (!(amount > 0)) {
+    return c.json({ error: 'bad_request', message: 'A payment has to be an amount above zero' }, 400);
+  }
+  // The order has to exist. Without this an amount against a mistyped id is
+  // accepted, counted in nobody's contract and impossible to find again - money
+  // in the table that belongs to no order is worse than a refused click.
+  const exists = await c.env.DB.prepare('SELECT 1 AS one FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!exists) return c.json({ error: 'not_found', message: 'No such order' }, 404);
+  const made = await addPayment(c.env.DB, id, body, me.sub);
+  if (!made) return c.json({ error: 'bad_request', message: 'The payment could not be recorded' }, 400);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'payment',
+    `${inr(amount)} received against ${id}`);
+  return c.json({ ok: true, id: made, ...await receipt(c) });
+});
+
+/** A payment filed twice, or against the wrong order. */
+app.delete('/api/orders/:id/payments/:payId', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const payId = c.req.param('payId');
+  const me: User = c.get('user');
+  const gone = await deletePayment(c.env.DB, id, payId);
+  if (!gone) return c.json({ error: 'not_found', message: 'No such payment on this order' }, 404);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'payment', `A payment removed from ${id}`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+// ---------------------------------------------------------------- what left on the lorry
+/** A dispatch line as the browser, the challan and the balance all read it. */
+function shipLineOut(line: any) {
+  return {
+    line_no: Number(line.line_no) || 0,
+    part_code: line.part_code || null,
+    component: String(line.component || ''),
+    section: line.section || null,
+    finish: line.finish || null,
+    length_m: line.length_m === null || line.length_m === undefined ? null : Number(line.length_m),
+    qty: Number(line.qty) || 0,
+    unit: String(line.unit || 'Nos'),
+    remark: line.remark || null,
+  };
+}
+
+/**
+ * What is still in the yard, per item, for one order.
+ *
+ * `ordered` is the order's own BOM sheet multiplied by its table count - the
+ * table count is a property of the order, so it is applied here rather than
+ * stored on every line. An order with no sheet has no `ordered` side, and the
+ * answer is simply what the lorries carried.
+ */
+async function orderBalance(db: D1Database, orderId: string) {
+  const [bom, lines] = await Promise.all([listOrderBom(db), listDispatchLines(db)]);
+  const order = await db.prepare('SELECT id, mt, tables FROM orders WHERE id = ?').bind(orderId).first<any>();
+  const tables = Math.max(1, Number(order?.tables) || 1);
+  // One table's sheet, multiplied by how many tables the order is: the sheet is
+  // written for one, and an order for six is that sheet six times over.
+  const sheet = (bom[orderId] || []).map((line) => ({ ...line, qty: (Number(line.qty) || 0) * tables }));
+  // Only the dispatches belonging to THIS order count against it.
+  const mine = await db.prepare('SELECT id FROM dispatches WHERE order_id = ?').bind(orderId).all<{ id: string }>();
+  const ids = new Set((mine.results || []).map((r) => r.id));
+  const forOrder: ShipLine[] = Object.entries(lines)
+    .filter(([dispatchId]) => ids.has(dispatchId))
+    .flatMap(([, rows]) => rows as ShipLine[]);
+  return { balance: shipBalance(sheet as any, forOrder), sheet, tables };
+}
+
+/** Put the manifest on a dispatch, or read it back. */
+app.get('/api/dispatches/:id/lines', async (c) => {
+  const lines = await dispatchLinesOf(c.env.DB, c.req.param('id'));
+  return c.json({ ok: true, lines: lines.map(shipLineOut), pieces: shipPieces(lines as any) });
+});
+
+app.put('/api/dispatches/:id/lines', async (c) => {
+  const denied = guard(c, 'disp');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const row = await c.env.DB.prepare('SELECT id, order_id FROM dispatches WHERE id = ?').bind(id).first<any>();
+  if (!row) return c.json({ error: 'not_found' }, 404);
+  const body = await jsonBody(c);
+  const raw = Array.isArray(body.lines) ? body.lines.slice(0, 200) : [];
+  const lines = raw
+    .filter((l: any) => l && String(l.component || '').trim())
+    .map((l: any, i: number) => ({
+      line_no: i + 1,
+      part_code: str(l.part_code, 40),
+      component: str(l.component, 200) || 'Part',
+      section: str(l.section, 120),
+      finish: str(l.finish, 20),
+      length_m: num(l.length_m),
+      qty: num(l.qty) ?? 0,
+      unit: str(l.unit, 12) || 'Nos',
+      remark: str(l.remark, 200),
+    }));
+  const me: User = c.get('user');
+  await saveDispatchLines(c.env.DB, id, lines as any);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'dispatch', id, 'lines',
+    `${lines.length} line(s) on ${id}`);
+  return c.json({ ok: true, lines: lines.map(shipLineOut), pieces: shipPieces(lines as any), ...await receipt(c) });
+});
+
+/** Proof of delivery. The signature the shop could not produce before. */
+app.post('/api/dispatches/:id/pod', async (c) => {
+  const denied = guard(c, 'disp');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const row = await c.env.DB.prepare('SELECT id, adate FROM dispatches WHERE id = ?').bind(id).first<any>();
+  if (!row) return c.json({ error: 'not_found' }, 404);
+  const body = await jsonBody(c);
+  // A signature with no date is not a delivery: it is a note. The date defaults
+  // to today only when a signature is actually named.
+  const by = str(body.pod_by, 120);
+  const on = str(body.pod_date, 20) || (body.clear ? null : (by ? todayISO() : null));
+  if (!body.clear && !on) {
+    return c.json({ error: 'pod_date_required', message: 'When did it reach them?' }, 400);
+  }
+  await setPod(c.env.DB, id, {
+    pod_no: str(body.pod_no, 60),
+    pod_date: on,
+    pod_by: by,
+    pod_note: str(body.pod_note, 400),
+  });
+  const me: User = c.get('user');
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'dispatch', id, on ? 'pod' : 'pod_clear',
+    on ? `Delivery signed by ${by || 'the customer'} on ${on}` : `Delivery signature removed from ${id}`);
+  return c.json({ ok: true, pod: { pod_no: str(body.pod_no, 60), pod_date: on, pod_by: by }, ...await receipt(c) });
+});
+
+/** The order's balance, item by item. */
+app.get('/api/orders/:id/ship', async (c) => {
+  const id = c.req.param('id');
+  const { balance, tables } = await orderBalance(c.env.DB, id);
+  const dispatches = await c.env.DB
+    .prepare('SELECT id, qty, adate, pdate, vehicle, pod_date, pod_by, pod_no FROM dispatches WHERE order_id = ? ORDER BY id')
+    .bind(id).all<any>();
+  const today = todayISO();
+  return c.json({
+    ok: true,
+    tables,
+    balance,
+    complete: shipComplete(balance),
+    dispatches: (dispatches.results || []).map((d) => ({
+      ...d,
+      delivery: deliveryState(d, today),
+    })),
+  });
 });
 
 // ---------------------------------------------------------------- department people
@@ -6250,12 +7192,42 @@ function salesOrderLine(o: any): string {
  * megabytes each, they already live in the Drive folder, and the manifest below
  * names every one of them so nothing is invisible.
  */
+/**
+ * Every table a restore would need to put the workspace back.
+ *
+ * This list is the one place a new feature can quietly lose data: a table that
+ * is not here is not backed up, and nothing says so until somebody restores
+ * after a bad day and finds the quotations gone. Phase 2 through 6 added six
+ * tables - the bill of material, the lorry manifests, the money, the quotations,
+ * the job work - and none of them were in this list, so a "full backup" was
+ * missing everything the shop had done since.
+ *
+ * A smoke reads this against the schema: every table except the ones that are
+ * deliberately not carried (sessions, caches, throttle counters) must appear.
+ */
 const BACKUP_TABLES = [
   'users', 'settings', 'stakeholders', 'customers', 'orders', 'order_stages',
   'dispatches', 'dept_people', 'access_requests', 'events', 'qc_checks',
   'notifications', 'order_notes', 'order_tags', 'attachments', 'saved_views',
   'alerts', 'mail_log', 'dispatch_logs', 'notice_used', 'doc_edits', 'doc_sends',
   'doc_links', 'user_likes', 'notification_reads',
+  // The bill of material: the configurations the design floor maintains, and the
+  // sheet as it was sold on each order.
+  'bom_configs', 'bom_config_lines', 'order_bom',
+  // What each lorry carried. A dispatch restores as a number without this.
+  'dispatch_lines',
+  // Money received, and the terms it was promised on.
+  'payments',
+  // The quotations and the paper they became.
+  'quotes', 'quote_lines',
+  // The work that left the gate.
+  'outside_jobs',
+  // Work asked for and not yet done. Not a cache: a request somebody made that
+  // the next person has to answer.
+  'stage_requests',
+  // The bytes of a file. `attachments` without these restores an index of
+  // filenames pointing at nothing.
+  'attachment_chunks',
 ];
 // Columns that must not leave the server, per table. `photo` is a data URL the
 // profile card draws - a megabyte of base64 that no restore needs.
@@ -9170,16 +10142,24 @@ app.post('/api/orders/bulk', async (c) => {
 // `customer` is the order file's customer-facing twin: same order, different
 // paper - what the customer is given, so it can be downloaded, mailed and linked
 // on its own.
-const DOC_KIND_OK = new Set(['invoice', 'challan', 'order', 'customer']);
+const DOC_KIND_OK = new Set(['invoice', 'challan', 'order', 'customer', 'quote']);
 /** Where a document's pencil marks are stored: the two kinds of lorry paper share one sheet. */
 // The typed lines live with the order they are about, so a correction made on
 // the customer's copy is the same correction on the internal file.
-const docStoreKind = (kind: string) => (kind === 'invoice' || kind === 'challan' ? 'invoice' : 'order');
+const docStoreKind = (kind: string) => {
+  if (kind === 'invoice' || kind === 'challan') return 'invoice';
+  // A quotation is its own paper, so it keeps its own pencil marks: a correction
+  // made on the offer must not appear on the order that came from it, or the
+  // other way round.
+  if (kind === 'quote') return 'quote';
+  return 'order';
+};
 
 /** Build a document by its kind: the one place that knows what each kind means. */
 function buildAnyDoc(db: D1Database, kind: string, id: string) {
   if (kind === 'order') return buildOrderDoc(db, id);
   if (kind === 'customer') return buildOrderDoc(db, id, { customer: true });
+  if (kind === 'quote') return buildQuoteDoc(db, id);
   return buildInvoice(db, id);
 }
 
@@ -9192,6 +10172,8 @@ function docIdOf(kind: string, paramId: string): string {
 }
 
 app.get('/api/docs/:kind/:id', async (c) => {
+  // Priced paper behind the order power. A quotation carries rates before any
+  // order exists, so it is at least as sensitive as an invoice.
   const denied = guard(c, 'order');
   if (denied && !(c.get('caps') as any)?.send) return denied;
   const kind = c.req.param('kind');

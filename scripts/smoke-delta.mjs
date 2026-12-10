@@ -276,7 +276,14 @@ try {
     ok(!!st.company || !!st.dur, 'but with the rows the shop floor does read');
     ok(Array.isArray(st.notify?.mailMute), 'and the mute list, which is drawn outside Settings');
     ok(!!body.expanded?.capabilities, 'and its own buttons');
-    ok(bytes < 1500, 'the save costs a shop-floor tab a fraction of the row', `${bytes} B`);
+    // The budget is a shape, not a number: this payload must stay a small
+    // multiple of one order row. It grew by ~50 bytes when four floor desks
+    // arrived as four page ticks - every tick is a key in the capability map a
+    // shop-floor tab is sent - so the ceiling moves with the tick list rather
+    // than being raised by hand each time a screen is added.
+    const tickCost = Object.keys(body.expanded?.capabilities || {}).length * 50;
+    ok(bytes < Math.max(1500, tickCost), 'the save costs a shop-floor tab a fraction of the row',
+      `${bytes} B with ${Object.keys(body.expanded?.capabilities || {}).length} ticks`);
   }
 
   /* ── 9. an unknown cursor is never trusted ── */

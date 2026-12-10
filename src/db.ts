@@ -10,6 +10,8 @@ import {
   PAGE_ACTIONS,
   ACCESS_ACTIONS,
 } from './plan';
+import { quoteNo, nextQuoteSeq, quoteTotals } from './quote';
+import { outsideNo, nextOutsideSeq } from './outside';
 
 /** Presets plus any custom job title an admin typed (e.g. "Store Keeper"). */
 export type Role = 'owner' | 'admin' | 'manager' | 'editor' | 'viewer' | (string & {});
@@ -1529,13 +1531,24 @@ export async function saveOrder(db: D1Database, id: string, body: Record<string,
       return Number.isFinite(n) && n >= 0 && n <= 50 ? Math.round(n * 100) / 100 : null;
     }
     if (k === 'o_des' || k === 'o_pro' || k === 'o_prd') return Number(v) || null;
+    // How many tables of the configuration. One is the default the plan assumes,
+    // and a value below one would make every BOM line weigh nothing.
+    if (k === 'tables') return Math.max(1, Number(v) || 1);
+    // A payment share. Zero is a real answer - a customer who pays on delivery
+    // agrees to nothing up front - so it is kept rather than nulled, and a share
+    // above the whole contract is capped because it is a typo, not a term.
+    if (k === 'pay_advance' || k === 'pay_before_dispatch' || k === 'pay_after_delivery') {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? Math.min(100, Math.round(n * 100) / 100) : 0;
+    }
     // Stored dates must be real calendar days. The planner does date maths on
     // every row, so one "31/12/2026" used to throw and blank the whole
     // workspace for everyone; anything unreadable is kept as "no date".
     if (k === 'po_date' || k === 'conf_date' || k === 'due_date') return validDate(String(v));
     return String(v);
   };
-  const cols = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'rate', 'gst', 'po_date', 'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks', 'ref', 'status', 'design_ready'];
+  const cols = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'tables', 'rate', 'gst',
+    'pay_advance', 'pay_before_dispatch', 'pay_after_delivery', 'po_date', 'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks', 'ref', 'status', 'design_ready'];
   if (isNew) {
     const vals = cols.map((c) => (f(c) === undefined ? null : f(c)));
     await db
@@ -1745,6 +1758,12 @@ export async function deleteOrder(db: D1Database, id: string) {
     db.prepare('DELETE FROM order_tags WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM attachments WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM alerts WHERE order_id = ?').bind(id),
+    // Money received against this order. Left behind it would count towards
+    // nothing - an orphan row that a later order with the same id would inherit.
+    db.prepare('DELETE FROM payments WHERE order_id = ?').bind(id),
+    // The sheet and the manifests hang off the order by id for the same reason.
+    db.prepare('DELETE FROM order_bom WHERE order_id = ?').bind(id),
+    db.prepare('DELETE FROM dispatch_lines WHERE dispatch_id IN (SELECT id FROM dispatches WHERE order_id = ?)').bind(id),
     db.prepare('DELETE FROM orders WHERE id = ?').bind(id),
   ]);
 }
@@ -2846,4 +2865,650 @@ export function dashboard(orders: EnrichedOrder[], weeks = 16, settings: Setting
     attention,
     capacity: capacityPlan(active.map((o) => ({ o, a: o.a, mt: o.mt || 0 })), settings, weeks),
   };
+}
+
+// ---------------------------------------------------------------- bill of material
+/**
+ * A configuration as the design floor keeps it.
+ *
+ * `code` is the sheet's own name - `2PX4_15`, `2PX3_10°-Without Walkway` - and it
+ * is the thing a salesperson quotes by. The lines are read in one query beside
+ * it rather than one per configuration: a screen that lists twenty
+ * configurations must not cost twenty-one reads.
+ */
+export type BomConfigRow = {
+  id: string;
+  code: string;
+  name: string | null;
+  angle: number | null;
+  walkway: number;
+  module_wp: number | null;
+  notes: string | null;
+  active: number;
+};
+
+export type BomLineRow = {
+  item_no: string;
+  part_code: string | null;
+  component: string;
+  section: string | null;
+  finish: string;
+  length_m: number | null;
+  unit_wt: number | null;
+  pc_wt?: number | null;
+  qty: number;
+  sort: number;
+};
+
+export async function listBomConfigs(db: D1Database): Promise<BomConfigRow[]> {
+  const { results } = await db
+    .prepare('SELECT id, code, name, angle, walkway, module_wp, notes, active FROM bom_configs ORDER BY code')
+    .all<BomConfigRow>();
+  return results || [];
+}
+
+export async function listBomLines(db: D1Database): Promise<Record<string, BomLineRow[]>> {
+  const { results } = await db
+    .prepare(`SELECT config_id, item_no, part_code, component, section, finish,
+                     length_m, unit_wt, qty, sort
+              FROM bom_config_lines ORDER BY config_id, sort, item_no`)
+    .all<BomLineRow & { config_id: string }>();
+  const out: Record<string, BomLineRow[]> = {};
+  for (const row of results || []) {
+    const { config_id, ...line } = row;
+    (out[config_id] = out[config_id] || []).push(line as BomLineRow);
+  }
+  return out;
+}
+
+/**
+ * Write a configuration and its lines in one batch.
+ *
+ * The lines are replaced, not merged: a configuration is a sheet, and a sheet
+ * that lost row 7 is a different sheet. Replacing is the only statement that
+ * cannot leave yesterday's row 7 beside today's row 8.
+ */
+export async function saveBomConfig(
+  db: D1Database,
+  cfg: { id: string; code: string; name?: string | null; angle?: number | null; walkway?: number | null; module_wp?: number | null; notes?: string | null },
+  lines: BomLineRow[],
+  by: string,
+): Promise<void> {
+  const now = new Date().toISOString();
+  const statements = [
+    db.prepare(
+      `INSERT INTO bom_configs (id, code, name, angle, walkway, module_wp, notes, active, created_at, created_by, updated_at, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         code = excluded.code, name = excluded.name, angle = excluded.angle,
+         walkway = excluded.walkway, module_wp = excluded.module_wp, notes = excluded.notes,
+         updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+    ).bind(
+      cfg.id, cfg.code, cfg.name || null, cfg.angle ?? null, cfg.walkway ? 1 : 0,
+      cfg.module_wp ?? null, cfg.notes || null, now, by, now, by,
+    ),
+    db.prepare('DELETE FROM bom_config_lines WHERE config_id = ?').bind(cfg.id),
+  ];
+  lines.forEach((line, i) => {
+    statements.push(
+      db.prepare(
+        `INSERT INTO bom_config_lines
+           (config_id, item_no, part_code, component, section, finish, length_m, unit_wt, qty, sort)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(
+        cfg.id, String(line.item_no), line.part_code || null, String(line.component),
+        line.section || null, line.finish || 'HDG', line.length_m ?? null,
+        line.unit_wt ?? null, Number(line.qty) || 0, i,
+      ),
+    );
+  });
+  await db.batch(statements);
+}
+
+/** The sheet an order was actually sold on, kept as a copy. */
+export async function listOrderBom(db: D1Database): Promise<Record<string, BomLineRow[]>> {
+  const { results } = await db
+    .prepare(`SELECT order_id, item_no, part_code, component, section, finish,
+                     length_m, unit_wt, qty, sort
+              FROM order_bom ORDER BY order_id, sort, item_no`)
+    .all<BomLineRow & { order_id: string }>();
+  const out: Record<string, BomLineRow[]> = {};
+  for (const row of results || []) {
+    const { order_id, ...line } = row;
+    (out[order_id] = out[order_id] || []).push(line as BomLineRow);
+  }
+  return out;
+}
+
+/**
+ * Copy a configuration onto an order.
+ *
+ * A copy on purpose. A configuration edited next month must not rewrite an order
+ * that was priced and dispatched against last month's sheet - the order has to
+ * be able to answer "which sheet was I built from" a year later.
+ */
+export async function applyBomConfig(
+  db: D1Database,
+  orderId: string,
+  lines: BomLineRow[],
+  configCode: string | null,
+  by: string,
+): Promise<void> {
+  const now = new Date().toISOString();
+  const statements = [db.prepare('DELETE FROM order_bom WHERE order_id = ?').bind(orderId)];
+  lines.forEach((line, i) => {
+    statements.push(
+      db.prepare(
+        `INSERT INTO order_bom
+           (order_id, item_no, part_code, component, section, finish, length_m, unit_wt, qty, sort, config_code, created_at, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(
+        orderId, String(line.item_no), line.part_code || null, String(line.component),
+        line.section || null, line.finish || 'HDG', line.length_m ?? null,
+        line.unit_wt ?? null, Number(line.qty) || 0, i, configCode, now, by,
+      ),
+    );
+  });
+  await db.batch(statements);
+}
+
+export async function clearOrderBom(db: D1Database, orderId: string): Promise<void> {
+  await db.prepare('DELETE FROM order_bom WHERE order_id = ?').bind(orderId).run();
+}
+
+// ---------------------------------------------------------------- the paper before the order
+export type QuoteRow = {
+  id: string;
+  no: string;
+  customer: string;
+  project: string | null;
+  structure_type: string | null;
+  kwp: number | null;
+  mt: number | null;
+  tables: number | null;
+  ohp_pct: number | null;
+  gst_pct: number | null;
+  basic: number | null;
+  taxable: number | null;
+  total: number | null;
+  status: string;
+  sent_on: string | null;
+  valid_days: number | null;
+  po_no: string | null;
+  po_date: string | null;
+  po_value: number | null;
+  order_id: string | null;
+  notes: string | null;
+  created_at: string;
+  created_by: string | null;
+};
+
+export type QuoteLineRow = {
+  quote_id: string;
+  line_no: number;
+  description: string;
+  hsn: string | null;
+  qty: number;
+  unit: string | null;
+  rate: number;
+  remark: string | null;
+};
+
+const numOr = (v: any, d: number | null = null) => {
+  if (v === null || v === undefined || v === '') return d;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+
+/** The list, newest first - the shape the quotes page draws. */
+export async function listQuotes(db: D1Database): Promise<QuoteRow[]> {
+  const { results } = await db
+    .prepare('SELECT * FROM quotes ORDER BY created_at DESC, id DESC')
+    .all<QuoteRow>();
+  return (results || []).map((r) => ({
+    ...r,
+    kwp: numOr(r.kwp), mt: numOr(r.mt),
+    tables: numOr(r.tables, 1) || 1,
+    ohp_pct: numOr(r.ohp_pct, 0) || 0,
+    gst_pct: numOr(r.gst_pct, 18) ?? 18,
+    basic: numOr(r.basic), taxable: numOr(r.taxable), total: numOr(r.total),
+    valid_days: numOr(r.valid_days),
+    po_value: numOr(r.po_value),
+  }));
+}
+
+export async function getQuote(db: D1Database, id: string): Promise<{ quote: QuoteRow; lines: QuoteLineRow[] } | null> {
+  const all = await listQuotes(db);
+  const quote = all.find((q) => String(q.id) === String(id));
+  if (!quote) return null;
+  return { quote, lines: await quoteLinesOf(db, id) };
+}
+
+export async function quoteLinesOf(db: D1Database, quoteId: string): Promise<QuoteLineRow[]> {
+  const { results } = await db
+    .prepare('SELECT * FROM quote_lines WHERE quote_id = ? ORDER BY line_no')
+    .bind(quoteId)
+    .all<QuoteLineRow>();
+  return (results || []).map((r) => ({
+    ...r,
+    qty: Number(r.qty) || 0,
+    rate: Number(r.rate) || 0,
+  }));
+}
+
+/** Every quote's lines, for the list screen - one query, not one per row. */
+export async function allQuoteLines(db: D1Database): Promise<Record<string, QuoteLineRow[]>> {
+  const { results } = await db.prepare('SELECT * FROM quote_lines ORDER BY quote_id, line_no').all<QuoteLineRow>();
+  const by: Record<string, QuoteLineRow[]> = {};
+  for (const r of results || []) {
+    const row = { ...r, qty: Number(r.qty) || 0, rate: Number(r.rate) || 0 };
+    (by[row.quote_id] || (by[row.quote_id] = [])).push(row);
+  }
+  return by;
+}
+
+/**
+ * Create or update a quotation.
+ *
+ * Totals are recomputed here from the lines rather than trusted from the caller:
+ * the screen sends what the person typed, and the number on the paper has to be
+ * the number the engine derives. A quote whose stored total says something its
+ * lines do not is a quote that will be argued about.
+ */
+export async function saveQuote(
+  db: D1Database,
+  input: Record<string, any>,
+  lines: Array<Record<string, any>>,
+  by: string,
+): Promise<{ id: string; no: string; total: number } | null> {
+  const customer = String(input.customer || '').trim();
+  if (!customer) return null;
+
+  const clean = (lines || [])
+    .map((l, i) => ({
+      line_no: i + 1,
+      description: String(l.description || '').trim(),
+      hsn: l.hsn ? String(l.hsn).trim().slice(0, 20) : null,
+      qty: Math.max(0, Number(l.qty) || 0),
+      unit: l.unit ? String(l.unit).trim().slice(0, 12) : null,
+      rate: Math.max(0, Math.round((Number(l.rate) || 0) * 100) / 100),
+      remark: l.remark ? String(l.remark).trim().slice(0, 200) : null,
+    }))
+    // A line with neither words nor money is a blank row on the sheet, not a line.
+    .filter((l) => l.description || l.rate > 0);
+
+  const ohpPct = Math.min(100, Math.max(0, Number(input.ohp_pct) || 0));
+  const gstPct = input.gst_pct === null || input.gst_pct === undefined || input.gst_pct === ''
+    ? 18 : Math.min(50, Math.max(0, Number(input.gst_pct) || 0));
+  const totals = quoteTotals(clean as any, { ohpPct, gstPct });
+
+  const id = input.id ? String(input.id) : `Q-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const existing = await getQuote(db, id);
+  const no = existing ? existing.quote.no : quoteNo(nextQuoteSeq(await listQuotes(db)));
+  const at = nowISO();
+
+  const cols: Record<string, any> = {
+    customer,
+    project: input.project ? String(input.project).trim() : null,
+    structure_type: input.structure_type ? String(input.structure_type).trim() : null,
+    kwp: numOr(input.kwp),
+    mt: numOr(input.mt),
+    tables: Math.max(1, Number(input.tables) || 1),
+    ohp_pct: ohpPct,
+    gst_pct: gstPct,
+    basic: totals.basic,
+    taxable: totals.taxable,
+    total: totals.total,
+    // `converted` is set by the handoff and never by this route: a quote that
+    // says it became an order when no order exists is a lie the screen tells.
+    status: ['draft', 'sent', 'accepted', 'po_received', 'lost'].includes(String(input.status))
+      ? String(input.status) : (existing ? existing.quote.status : 'draft'),
+    sent_on: validDate(String(input.sent_on || '')) || (existing ? existing.quote.sent_on : null),
+    valid_days: Math.max(0, Math.min(365, Number(input.valid_days) || 0)) || null,
+    po_no: input.po_no ? String(input.po_no).trim().slice(0, 60) : null,
+    po_date: validDate(String(input.po_date || '')) || null,
+    po_value: input.po_value === null || input.po_value === undefined || input.po_value === ''
+      ? null : Math.max(0, Math.round((Number(input.po_value) || 0) * 100) / 100),
+    notes: input.notes ? String(input.notes).slice(0, 2000) : null,
+  };
+
+  if (existing) {
+    const keys = Object.keys(cols);
+    await db.prepare(
+      `UPDATE quotes SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ?, updated_by = ? WHERE id = ?`,
+    ).bind(...keys.map((k) => cols[k]), at, by, id).run();
+    await db.prepare('DELETE FROM quote_lines WHERE quote_id = ?').bind(id).run();
+  } else {
+    const keys = Object.keys(cols);
+    await db.prepare(
+      `INSERT INTO quotes (id, no, ${keys.join(', ')}, created_at, created_by)
+       VALUES (?, ?, ${keys.map(() => '?').join(', ')}, ?, ?)`,
+    ).bind(id, no, ...keys.map((k) => cols[k]), at, by).run();
+  }
+
+  if (clean.length) {
+    await db.batch(clean.map((l) => db.prepare(
+      `INSERT INTO quote_lines (quote_id, line_no, description, hsn, qty, unit, rate, remark)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(id, l.line_no, l.description, l.hsn, l.qty, l.unit, l.rate, l.remark)));
+  }
+  return { id, no, total: totals.total };
+}
+
+export async function setQuoteStatus(db: D1Database, id: string, status: string, by: string): Promise<boolean> {
+  const res = await db.prepare('UPDATE quotes SET status = ?, updated_at = ?, updated_by = ? WHERE id = ?')
+    .bind(status, nowISO(), by, id).run();
+  return !!(res.meta && Number(res.meta.changes) > 0);
+}
+
+/** Record that this quote has become that order. One way only. */
+export async function markQuoteConverted(db: D1Database, id: string, orderId: string, by: string): Promise<void> {
+  await db.prepare("UPDATE quotes SET status = 'converted', order_id = ?, updated_at = ?, updated_by = ? WHERE id = ?")
+    .bind(orderId, nowISO(), by, id).run();
+}
+
+export async function deleteQuote(db: D1Database, id: string): Promise<boolean> {
+  await db.batch([
+    db.prepare('DELETE FROM quote_lines WHERE quote_id = ?').bind(id),
+    db.prepare('DELETE FROM quotes WHERE id = ?').bind(id),
+  ]);
+  return true;
+}
+
+// ---------------------------------------------------------------- when the money comes in
+export type PaymentRow = {
+  id: string;
+  order_id: string;
+  kind: string;
+  amount: number;
+  paid_on: string | null;
+  ref: string | null;
+  note: string | null;
+  created_at: string;
+  created_by: string | null;
+};
+
+/**
+ * Every payment, keyed by order.
+ *
+ * The whole table, not a window: a shop receives a few hundred payments a year,
+ * every one of them is small, and the card has to show the list against the
+ * milestones it settles. A per-order query would be a round trip per drawer.
+ */
+export async function listPayments(db: D1Database): Promise<Record<string, PaymentRow[]>> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, order_id, kind, amount, paid_on, ref, note, created_at, created_by
+         FROM payments ORDER BY paid_on IS NULL, paid_on, created_at`,
+    )
+    .all<PaymentRow>();
+  const by: Record<string, PaymentRow[]> = {};
+  for (const r of results || []) {
+    const row = { ...r, amount: Number(r.amount) || 0 };
+    (by[row.order_id] || (by[row.order_id] = [])).push(row);
+  }
+  return by;
+}
+
+export async function paymentsOf(db: D1Database, orderId: string): Promise<PaymentRow[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, order_id, kind, amount, paid_on, ref, note, created_at, created_by
+         FROM payments WHERE order_id = ? ORDER BY paid_on IS NULL, paid_on, created_at`,
+    )
+    .bind(orderId)
+    .all<PaymentRow>();
+  return (results || []).map((r) => ({ ...r, amount: Number(r.amount) || 0 }));
+}
+
+/**
+ * Add one payment.
+ *
+ * An amount that is not a positive number is refused here rather than stored: a
+ * zero-rupee receipt is not a record of anything, and a negative one would pay a
+ * customer back by accident.
+ */
+export async function addPayment(
+  db: D1Database,
+  orderId: string,
+  body: Record<string, any>,
+  by: string,
+): Promise<string | null> {
+  const amount = Math.round((Number(body.amount) || 0) * 100) / 100;
+  if (!(amount > 0)) return null;
+  const kind = ['advance', 'before_dispatch', 'after_delivery'].includes(String(body.kind))
+    ? String(body.kind)
+    : 'advance';
+  const id = `PAY-${orderId.replace(/[^A-Za-z0-9]/g, '').slice(-6)}-${Date.now().toString(36)}`;
+  await db
+    .prepare(
+      `INSERT INTO payments (id, order_id, kind, amount, paid_on, ref, note, created_at, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      id, orderId, kind, amount,
+      validDate(String(body.paid_on || '')) || todayISO(),
+      body.ref ? String(body.ref).slice(0, 120) : null,
+      body.note ? String(body.note).slice(0, 500) : null,
+      nowISO(), by,
+    )
+    .run();
+  return id;
+}
+
+/** Take a payment back - filed twice, or filed against the wrong customer. */
+export async function deletePayment(db: D1Database, orderId: string, id: string): Promise<boolean> {
+  const res = await db.prepare('DELETE FROM payments WHERE id = ? AND order_id = ?').bind(id, orderId).run();
+  return !!(res.meta && Number(res.meta.changes) > 0);
+}
+
+// ---------------------------------------------------------------- what left on the lorry
+export type ShipLineRow = {
+  line_no: number;
+  part_code: string | null;
+  component: string;
+  section: string | null;
+  finish: string | null;
+  length_m: number | null;
+  qty: number;
+  unit: string;
+  remark: string | null;
+};
+
+/** Every dispatch line in the workspace, grouped by dispatch. One query. */
+export async function listDispatchLines(db: D1Database): Promise<Record<string, ShipLineRow[]>> {
+  const { results } = await db
+    .prepare(`SELECT dispatch_id, line_no, part_code, component, section, finish,
+                     length_m, qty, unit, remark
+              FROM dispatch_lines ORDER BY dispatch_id, line_no`)
+    .all<ShipLineRow & { dispatch_id: string }>();
+  const out: Record<string, ShipLineRow[]> = {};
+  for (const row of results || []) {
+    const { dispatch_id, ...line } = row;
+    (out[dispatch_id] = out[dispatch_id] || []).push(line as ShipLineRow);
+  }
+  return out;
+}
+
+/**
+ * Write what a lorry carried.
+ *
+ * Replaced, not merged: a challan is a list, and a list that lost row 4 is a
+ * different list. Replacing is the only statement that cannot leave yesterday's
+ * row 4 beside today's row 5.
+ */
+export async function saveDispatchLines(db: D1Database, dispatchId: string, lines: ShipLineRow[]): Promise<void> {
+  const statements = [db.prepare('DELETE FROM dispatch_lines WHERE dispatch_id = ?').bind(dispatchId)];
+  lines.forEach((line, i) => {
+    statements.push(
+      db.prepare(
+        `INSERT INTO dispatch_lines
+           (dispatch_id, line_no, part_code, component, section, finish, length_m, qty, unit, remark)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(
+        dispatchId, i + 1, line.part_code || null, String(line.component || 'Part'),
+        line.section || null, line.finish || null, line.length_m ?? null,
+        Number(line.qty) || 0, line.unit || 'Nos', line.remark || null,
+      ),
+    );
+  });
+  await db.batch(statements);
+}
+
+/** One dispatch's lines, for the challan that is about to be built. */
+export async function dispatchLinesOf(db: D1Database, dispatchId: string): Promise<ShipLineRow[]> {
+  const all = await listDispatchLines(db);
+  return all[dispatchId] || [];
+}
+
+/** Proof of delivery: who signed, when, and what they said. */
+export async function setPod(
+  db: D1Database,
+  dispatchId: string,
+  pod: { pod_no?: string | null; pod_date?: string | null; pod_by?: string | null; pod_note?: string | null },
+): Promise<void> {
+  await db
+    .prepare('UPDATE dispatches SET pod_no = ?, pod_date = ?, pod_by = ?, pod_note = ?, updated_at = ? WHERE id = ?')
+    .bind(pod.pod_no ?? null, pod.pod_date ?? null, pod.pod_by ?? null, pod.pod_note ?? null,
+      new Date().toISOString(), dispatchId)
+    .run();
+}
+
+/* ------------------------------------------------------------------ *
+ * The work that leaves the gate.
+ * ------------------------------------------------------------------ */
+
+export interface OutsideJobRow {
+  id: string;
+  no: string;
+  order_id: string;
+  vendor: string;
+  process: string;
+  basis: string;
+  rate: number;
+  gst_pct: number | null;
+  sent_kg: number | null;
+  back_kg: number | null;
+  sent_nos: number | null;
+  back_nos: number | null;
+  kwp: number | null;
+  challan_no: string | null;
+  sent_on: string | null;
+  back_on: string | null;
+  bill_no: string | null;
+  bill_date: string | null;
+  bill_amount: number | null;
+  status: string;
+  notes: string | null;
+  created_at: string;
+  created_by: string | null;
+  updated_at: string | null;
+  updated_by: string | null;
+}
+
+const OUTSIDE_COLS = [
+  'order_id', 'vendor', 'process', 'basis', 'rate', 'gst_pct',
+  'sent_kg', 'back_kg', 'sent_nos', 'back_nos', 'kwp',
+  'challan_no', 'sent_on', 'back_on', 'bill_no', 'bill_date', 'bill_amount',
+  'status', 'notes',
+];
+
+/** Every job, newest first. Small enough to carry whole, unlike quotes. */
+export async function listOutsideJobs(db: D1Database, orderId?: string): Promise<OutsideJobRow[]> {
+  const stmt = orderId
+    ? db.prepare('SELECT * FROM outside_jobs WHERE order_id = ? ORDER BY created_at DESC').bind(orderId)
+    : db.prepare('SELECT * FROM outside_jobs ORDER BY created_at DESC');
+  const res = await stmt.all<OutsideJobRow>();
+  return (res.results || []) as OutsideJobRow[];
+}
+
+export async function getOutsideJob(db: D1Database, id: string): Promise<OutsideJobRow | null> {
+  const row = await db.prepare('SELECT * FROM outside_jobs WHERE id = ?').bind(id).first<OutsideJobRow>();
+  return row || null;
+}
+
+/**
+ * Write a job.
+ *
+ * `no` is assigned once and never again, because it is the number the vendor
+ * writes on their own gate register. The stored `status` is what somebody last
+ * pressed; the screen reads the truth from `outsideState()`, which trusts the
+ * weights over the button.
+ */
+export async function saveOutsideJob(
+  db: D1Database,
+  input: Record<string, any>,
+  by: string,
+): Promise<{ id: string; no: string } | null> {
+  const orderId = String(input.order_id || '').trim();
+  const vendor = String(input.vendor || '').trim();
+  const process = String(input.process || '').trim();
+  if (!orderId || !vendor || !process) return null;
+
+  const num = (v: any, min = 0) => {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    if (!Number.isFinite(n)) return null;
+    return Math.max(min, Math.round(n * 1000) / 1000);
+  };
+  const money = (v: any) => {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(0, Math.round(n * 100) / 100) : null;
+  };
+  const basis = ['kg', 'kwp', 'nos'].includes(String(input.basis)) ? String(input.basis) : 'kg';
+
+  const id = input.id ? String(input.id) : `J-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const existing = await getOutsideJob(db, id);
+  const no = existing ? existing.no : outsideNo(nextOutsideSeq(await listOutsideJobs(db)));
+  const at = nowISO();
+
+  const cols: Record<string, any> = {
+    order_id: orderId,
+    vendor: vendor.slice(0, 120),
+    process: process.slice(0, 80),
+    basis,
+    rate: money(input.rate) ?? 0,
+    gst_pct: input.gst_pct === null || input.gst_pct === undefined || input.gst_pct === ''
+      ? 18 : Math.min(100, Math.max(0, Number(input.gst_pct) || 0)),
+    sent_kg: num(input.sent_kg),
+    back_kg: num(input.back_kg),
+    sent_nos: num(input.sent_nos),
+    back_nos: num(input.back_nos),
+    kwp: num(input.kwp),
+    challan_no: input.challan_no ? String(input.challan_no).trim().slice(0, 60) : null,
+    sent_on: validDate(String(input.sent_on || '')) || null,
+    back_on: validDate(String(input.back_on || '')) || null,
+    bill_no: input.bill_no ? String(input.bill_no).trim().slice(0, 60) : null,
+    bill_date: validDate(String(input.bill_date || '')) || null,
+    bill_amount: money(input.bill_amount),
+    status: ['draft', 'out', 'back', 'billed', 'closed'].includes(String(input.status))
+      ? String(input.status) : (existing ? existing.status : 'draft'),
+    notes: input.notes ? String(input.notes).slice(0, 2000) : null,
+  };
+
+  if (existing) {
+    const keys = OUTSIDE_COLS;
+    await db.prepare(
+      `UPDATE outside_jobs SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ?, updated_by = ? WHERE id = ?`,
+    ).bind(...keys.map((k) => cols[k]), at, by, id).run();
+  } else {
+    const keys = OUTSIDE_COLS;
+    await db.prepare(
+      `INSERT INTO outside_jobs (id, no, ${keys.join(', ')}, created_at, created_by)
+       VALUES (?, ?, ${keys.map(() => '?').join(', ')}, ?, ?)`,
+    ).bind(id, no, ...keys.map((k) => cols[k]), at, by).run();
+  }
+  return { id, no };
+}
+
+export async function setOutsideStatus(db: D1Database, id: string, status: string, by: string): Promise<boolean> {
+  const res = await db.prepare('UPDATE outside_jobs SET status = ?, updated_at = ?, updated_by = ? WHERE id = ?')
+    .bind(status, nowISO(), by, id).run();
+  return !!(res.meta && Number(res.meta.changes) > 0);
+}
+
+export async function deleteOutsideJob(db: D1Database, id: string): Promise<boolean> {
+  await db.prepare('DELETE FROM outside_jobs WHERE id = ?').bind(id).run();
+  return true;
 }

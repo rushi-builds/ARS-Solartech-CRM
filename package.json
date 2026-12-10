@@ -51,6 +51,14 @@
     "smoke:look": "node scripts/smoke-look.mjs",
     "smoke:card-links": "node scripts/smoke-card-links.mjs",
     "smoke:design-desk": "node scripts/smoke-design-desk.mjs",
+    "smoke:desks": "node scripts/smoke-desks.mjs",
+    "smoke:bom": "node scripts/smoke-bom.mjs",
+    "smoke:ship": "node scripts/smoke-ship.mjs",
+    "smoke:bom-ui": "node scripts/smoke-bom-ui.mjs",
+    "smoke:pay": "node scripts/smoke-pay.mjs",
+    "smoke:pay-ui": "node scripts/smoke-pay-ui.mjs",
+    "smoke:quote": "node scripts/smoke-quote.mjs",
+    "smoke:quote-ui": "node scripts/smoke-quote-ui.mjs",
     "smoke:person-access": "node scripts/smoke-person-access.mjs",
     "smoke:login-gate": "node scripts/smoke-login-gate.mjs",
     "smoke:grants": "node scripts/smoke-grants.mjs",
@@ -119,7 +127,11 @@
     "smoke:all": "bash scripts/all-smokes.sh",
     "smoke:mail-frame": "node scripts/smoke-mail-frame.mjs",
     "smoke:schema-bump": "node scripts/smoke-schema-bump.mjs",
-    "smoke:pages": "node scripts/smoke-pages.mjs"
+    "smoke:pages": "node scripts/smoke-pages.mjs",
+    "smoke:outside": "node scripts/smoke-outside.mjs",
+    "smoke:outside-ui": "node scripts/smoke-outside-ui.mjs",
+    "smoke:challan-parts": "node scripts/smoke-challan-parts.mjs",
+    "smoke:backup-cover": "node scripts/smoke-backup-cover.mjs"
   },
   "dependencies": {
     "@pdf-lib/fontkit": "^1.1.1",

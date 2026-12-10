@@ -32,6 +32,14 @@ export type AccessAction = (typeof ACCESS_ACTIONS)[number];
 export const WORK_PAGES = [
   'page_dashboard', 'page_orders', 'page_design', 'page_dispatch', 'page_reports',
   'page_customers', 'page_capacity', 'page_analytics',
+  // One desk per floor. A floor that had no screen reads the order book and
+  // guesses; these are the same three questions the Design desk asks, asked
+  // where the work actually happens.
+  'page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk',
+] as const;
+/** The four floor desks, as page ticks. */
+export const DESK_PAGES = [
+  'page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk',
 ] as const;
 export const ADMIN_PAGES = [
   'page_users', 'page_settings', 'page_activity', 'page_sessions',
@@ -138,7 +146,11 @@ export const DEFAULT_ACCESS: AccessMap = {
   // nothing else: no mail server, no team roster, no letterhead. Users & roles is
   // the admin's screen now, so the tick for it is not here either. An admin can
   // still hand any of it to an owner, one tick at a time.
-  owner: [...ACCESS_ACTIONS, ...WORK_PAGES, 'page_settings'],
+  // `page_activity` on the owner, and only that one of the four admin ticks: the
+  // backup route is gated on it, and the person who set the workspace up is
+  // exactly who should be able to take a copy of it. The other three stay with
+  // the admin, which is where this deliberately put them.
+  owner: [...ACCESS_ACTIONS, ...WORK_PAGES, 'page_settings', 'page_activity'],
   admin: [...ACCESS_ACTIONS, ...PAGE_ACTIONS],
   manager: [...ACCESS_ACTIONS, ...STAFF_PAGES],
   // `order` is listed even though the department also has to allow it: the tick
@@ -158,7 +170,7 @@ export const DEFAULT_ACCESS: AccessMap = {
  * to gain the tick the role already had, or the upgrade itself would take order
  * entry away from every Sales editor - the opposite of a fix.
  */
-export const ACCESS_VERSION = 8;
+export const ACCESS_VERSION = 10;
 
 /**
  * Bring a stored settings row up to the Access rules in this build.
@@ -200,6 +212,29 @@ export function withAccessVersion<S extends {
   const giveHold = (list: string[]) => {
     if (list.includes('hold')) return;
     if (list.includes('approve') || list.includes('ovr') || list.includes('page_settings')) list.push('hold');
+  };
+  /**
+   * The four floor desks, handed to the floors that already work those steps.
+   *
+   * A desk follows the tick for its own stage - the person who may mark Material
+   * done is the person whose morning the Purchase desk is - so nothing here
+   * invents a permission: every desk given is given to somebody who could
+   * already act on that step. `role` is passed only so the two roles that
+   * already see every screen keep seeing every screen.
+   */
+  const giveDesks = (list: string[], role: string) => {
+    const give = (tick: string, page: string) => {
+      if (list.includes(tick) && !list.includes(page)) list.push(page);
+    };
+    give('mat', 'page_purchase');
+    give('ps', 'page_production');
+    give('pf', 'page_production');
+    give('qc', 'page_qc');
+    give('dsp', 'page_dispatchdesk');
+    give('disp', 'page_dispatchdesk');
+    if (role === 'admin' || role === 'manager' || role === 'owner') {
+      for (const page of DESK_PAGES) if (!list.includes(page)) list.push(page);
+    }
   };
 
   // The v1 shortcut that let an Editor's department decide order entry. It is
@@ -287,7 +322,58 @@ export function withAccessVersion<S extends {
     const accessPeople = copyListMap(s.accessPeople);
     for (const list of Object.values(accessDept)) giveHold(list);
     for (const list of Object.values(accessPeople)) giveHold(list);
+    // v8 -> v9 rides in the same pass, for the same reason v7 -> v8 does: a
+    // workspace on v6 must not lose the desk pages because the hold step
+    // returned first.
+    for (const [role, list] of Object.entries(access)) if (Array.isArray(list)) giveDesks(list, role);
+    for (const list of Object.values(accessDept)) giveDesks(list, '');
+    for (const list of Object.values(accessPeople)) giveDesks(list, '');
     return { ...s, access, accessDept, accessPeople, accessVersion: ACCESS_VERSION };
+  }
+  // v8 -> v9: the four floor desks.
+  //
+  // A page nobody was given is a page nobody can open, and an upgrade that ships
+  // a tab greyed out for the whole shop is not an upgrade - it is the v6 -> v7
+  // mistake with four more tabs. Each desk follows the floor it belongs to:
+  // whoever may work that stage gets its desk, and the two full roles that
+  // already see everything (admin, manager) are covered by DEFAULT_ACCESS.
+  //
+  // Deliberately a *grant*, not a default: the shop then takes a desk away from
+  // somebody on a screen that finally has a box for it, which is a decision with
+  // a name and a date on it.
+  // The owner's Activity tick.
+  //
+  // A grant to the role only. A personal list beats the role's, so an owner who
+  // has been narrowed by hand would stay narrowed - and that is the right answer:
+  // somebody took that tick away from them on purpose, and an upgrade must not
+  // quietly put it back. Nobody else gains a view of the audit trail for the sake
+  // of a download.
+  const giveBackup = (access: AccessMap) => {
+    const list = access.owner;
+    if (Array.isArray(list) && !list.includes('page_activity')) list.push('page_activity');
+  };
+  if (from < 9) {
+    for (const [role, list] of Object.entries(access)) if (Array.isArray(list)) giveDesks(list, role);
+    const accessDept = copyListMap(s.accessDept);
+    const accessPeople = copyListMap(s.accessPeople);
+    for (const list of Object.values(accessDept)) giveDesks(list, '');
+    for (const list of Object.values(accessPeople)) giveDesks(list, '');
+    // v9 -> v10 rides in the same pass: a workspace still on v6 must not stop at
+    // the desks and never reach the backup tick.
+    giveBackup(access);
+    return { ...s, access, accessDept, accessPeople, accessVersion: ACCESS_VERSION };
+  }
+  // v9 -> v10: the owner holds Activity, so the workspace can be copied.
+  //
+  // The backup route is gated on the Activity screen, and the owner preset did
+  // not carry it - so the person who set the workspace up, and who has the most
+  // right to a copy of it, was the one account that could not take one. An
+  // opinion pinned to the owner, deliberately narrowed to that role: an admin
+  // already has the tick, and nobody else should gain a view of the audit trail
+  // for the sake of a download.
+  if (from < 10) {
+    giveBackup(access);
+    return { ...s, access, accessVersion: ACCESS_VERSION };
   }
   return { ...s, access, accessVersion: ACCESS_VERSION };
 }
