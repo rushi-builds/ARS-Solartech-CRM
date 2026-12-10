@@ -272,8 +272,8 @@ console.log('\nthe card shows both groups, and every page is a box');
   ok(/acc-group">Work</.test(markup) && /Administration/.test(markup), 'the rail draws both headings');
   ok(/function accessKeys\(\)[\s\S]{0,260}accessPages\(\)\.map/.test(appJs),
     'and saving keeps a page tick, from the same catalogue the rail is drawn from');
-  ok(/data-act="access-page"/.test(appJs) && /data-act="access-level"/.test(appJs),
-    'a page is a tab, and the panel answers in three words');
+  ok(/data-act="access-page"/.test(appJs) && !/data-act="access-level"/.test(appJs),
+    'a page is a door, and the panel answers in points, never in a word');
 }
 
 console.log(`\n${fails.length ? `${fails.length} check(s) failed` : 'all checks passed'}`);
