@@ -6371,9 +6371,22 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 /* ── Planning: one row per step, every number in days ─────── */
 .ps-table { margin-top: 12px; display: grid; gap: 2px; }
 .ps-head, .ps-row {
-  display: grid; grid-template-columns: minmax(150px, 1.4fr) 130px 130px 176px;
+  display: grid; grid-template-columns: minmax(140px, 1fr) 116px minmax(190px, 1.1fr);
   align-items: center; gap: 12px; padding: 9px 10px;
 }
+/* The chase answer and, only for Custom, the two numbers behind it. */
+.ps-remind { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.ps-custom { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.ps-custom[hidden] { display: none; }
+.ps-custom input {
+  width: 54px; padding: 5px 7px; font: inherit; font-size: 12.5px; text-align: right;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--text);
+}
+.ps-custom i { font-style: normal; font-size: 11px; color: var(--text-3); }
+.ps-note {
+  margin: 4px 12px 0; font-size: 11.5px; line-height: 1.5; color: var(--text-3);
+}
+.ps-hol-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .ps-head {
   font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
   color: var(--text-3); padding-bottom: 7px;
@@ -6399,7 +6412,8 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .ps-hol { display: grid; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 
 /* ── Team: a directory, read by department ────────────────── */
-.team-block { margin-top: 16px; }
+.team-block { margin-top: 16px; padding-top: 16px; border-top: 1px dashed var(--line); }
+.team-block:first-of-type { border-top: 0; padding-top: 0; }
 .team-block:first-of-type { margin-top: 8px; }
 .team-dept {
   display: flex; align-items: center; gap: 8px; margin: 0 0 8px;
@@ -6410,7 +6424,7 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   padding: 0 5px; border-radius: 999px; background: var(--hover); color: var(--text-2);
   font-size: 10.5px; letter-spacing: 0;
 }
-.team-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.team-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 
 /* ── Mail: three answers, then a log ─────────────────────── */
 .mm-opts { display: grid; gap: 8px; margin-top: 12px; }
@@ -6459,3 +6473,27 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   padding: 8px 2px; font-size: 12.5px; color: var(--text-2);
 }
 .team-empty-row small { margin-left: 8px; font-size: 11.5px; color: var(--text-3); }
+
+
+/* ── Planning: the numbers left, the chain they produce right ────
+ * The SOP is the same numbers as the form, so the two belong side by side: type
+ * seven days into procurement and the dispatch date moves while you watch. The
+ * right column is sticky, because the table is the thing being scrolled. */
+.set-plan2 { display: grid; grid-template-columns: minmax(0, 1fr) 390px; gap: 14px; align-items: start; }
+.sop-col { position: sticky; top: 14px; }
+.sop-plant {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line);
+}
+.sop-leave {
+  margin: 12px 0 0; padding: 10px 12px; border-radius: 10px;
+  background: var(--accent-soft, var(--panel-2)); font-size: 12.5px; color: var(--text-2);
+}
+.sop-leave b { color: var(--text); }
+@media (max-width: 1120px) {
+  .set-plan2 { grid-template-columns: minmax(0, 1fr); }
+  .sop-col { position: static; }
+}
+@media (max-width: 620px) {
+  .team-grid { grid-template-columns: minmax(0, 1fr); }
+}

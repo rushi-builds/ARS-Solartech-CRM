@@ -95,6 +95,7 @@
     "smoke:mail-routes": "node scripts/smoke-mail-routes.mjs",
     "smoke:mail-events": "node scripts/smoke-mail-events.mjs",
     "smoke:mail-sweep": "node scripts/smoke-mail-sweep.mjs",
+    "smoke:chase-ladder": "node scripts/smoke-chase-ladder.mjs",
     "smoke:mail-ai": "node scripts/smoke-mail-ai.mjs",
     "smoke:coherence": "node scripts/smoke-coherence.mjs",
     "smoke:count-up": "node scripts/smoke-count-up.mjs",

@@ -8811,26 +8811,62 @@ function sopCard(draft) {
   // `draft` is what is in the inputs right now. Reading the saved settings here
   // meant the reference column sat one save behind the form beside it: change 7
   // to 4 and the card still said 7. The form is the truth until Save.
-  const saved = S.d.settings;
-  const s = {
-    ...saved,
-    dur: { ...saved.dur, ...(draft && draft.dur ? draft.dur : {}) },
-    cap: draft && draft.cap !== undefined ? draft.cap : saved.cap,
-  };
+  const saved = (S.d && S.d.settings) || {};
+  const d = { ...(saved.dur || {}), ...((draft && draft.dur) || {}) };
+  const capVal = Number(draft && draft.cap !== undefined ? draft.cap : saved.cap) || 0;
+  const qcDays = Number(d.qc) || 0;
+  const dspDays = Number(d.dsp) || 0;
+  const desDays = Number(d.des) || 0;
+  const aprDays = Number(d.apr) || 0;
+  const proDays = Number(d.pro) || 0;
+  // The chain: design runs, then approval and procurement run side by side, and
+  // the later of the two is what production waits for. Production is not a
+  // number of days - it is the tonnage over the plant's capacity - so the card
+  // shows it as a rate and a worked example.
+  const parallel = Math.max(aprDays, proDays);
+  const base = desDays + parallel + qcDays + dspDays;
+  const sampleMt = 5;
+  const prodDays = capVal > 0 ? Math.max(1, Math.ceil(sampleMt / capVal)) : 0;
+  const today = String((S.d && S.d.today) || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const leave = addWorkingDays(today, Math.max(1, base + prodDays));
+  // The plant capacity is a planning number like the rest: drawn for everybody,
+  // movable only by the account that may save this tab.
+  const dis = cap('settings') ? '' : 'disabled';
+  const word = (n) => `${n} working ${n === 1 ? 'day' : 'days'}`;
   return `
-    <div class="card">
-      <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('gear')}</span>
+    <div class="card set-card sop-card">
+      <div class="set-card-top">
         <div><h3 class="set-h">The SOP</h3>
-          <p class="set-line">How a date on an order is worked out, in one place.</p></div></div></div>
-      <div class="stage-list sop-list">
-        <div class="stage-row"><div class="stage-no">1</div><div><div class="stage-name">Design &amp; BOM</div><div class="stage-meta">${s.dur.des} working days after confirmation</div></div></div>
-        <div class="stage-row"><div class="stage-no">2</div><div><div class="stage-name">Drawing approval + procurement</div><div class="stage-meta">parallel - approval ${s.dur.apr}d, materials ${s.dur.pro}d</div></div></div>
-        <div class="stage-row on"><div class="stage-no">3</div><div><div class="stage-name">Production</div><div class="stage-meta">starts next working day - ${n1(s.cap)} MT/day</div></div></div>
-        <div class="stage-row"><div class="stage-no">4</div><div><div class="stage-name">QC inspection</div><div class="stage-meta">${s.dur.qc} working day</div></div></div>
-        <div class="stage-row"><div class="stage-no">5</div><div><div class="stage-name">Packing &amp; dispatch</div><div class="stage-meta">${s.dur.dsp} working day</div></div></div>
+          <p class="set-line">How a date on an order is worked out, in one place.</p></div>
       </div>
-      <p class="sop-base"><span>${icon('clock')}</span>Base lead time: ${s.dur.des + Math.max(s.dur.apr, s.dur.pro) + s.dur.qc + s.dur.dsp} working days + Production</p>
-      <p class="sub-line" style="margin-top:12px">Forecast dispatch = latest of approval/material + production days + QC + dispatch. Buffer compares it with the customer due date.</p>
+      <div class="stage-list sop-list">
+        <div class="stage-row"><div class="stage-no">1</div><div>
+          <div class="stage-name">Order confirmed</div>
+          <div class="stage-meta">the date typed on the order by sales</div></div></div>
+        <div class="stage-row"><div class="stage-no">2</div><div>
+          <div class="stage-name">Design &amp; BOM</div>
+          <div class="stage-meta">${word(desDays)} after confirmation</div></div></div>
+        <div class="stage-row"><div class="stage-no">3</div><div>
+          <div class="stage-name">Drawing approval + procurement</div>
+          <div class="stage-meta">parallel - approval ${aprDays}d, materials ${proDays}d</div></div></div>
+        <div class="stage-row on"><div class="stage-no">4</div><div>
+          <div class="stage-name">Production</div>
+          <div class="stage-meta">starts the next working day - ${n1(capVal)} MT/day</div></div></div>
+        <div class="stage-row"><div class="stage-no">5</div><div>
+          <div class="stage-name">QC inspection</div>
+          <div class="stage-meta">${word(qcDays)}</div></div></div>
+        <div class="stage-row"><div class="stage-no">6</div><div>
+          <div class="stage-name">Packing &amp; dispatch</div>
+          <div class="stage-meta">${word(dspDays)}</div></div></div>
+      </div>
+      <p class="sop-base"><span>${icon('clock')}</span>Base lead time: ${word(base)} + Production</p>
+      <div class="sop-plant">
+        <label class="ps-num"><input type="number" min="0.1" max="200" step="0.1" data-set="cap"
+          value="${esc(capVal)}" ${dis} /><i>MT / day</i></label>
+        <span class="set-line" style="margin:0">Plant capacity. A ${sampleMt} MT order is ${word(prodDays)} on the plant.</span>
+      </div>
+      <p class="sop-leave">Confirmed today, ${sampleMt} MT: <b>dispatch ${leave ? fmt(leave) : '-'}</b></p>
+      <p class="set-line" style="margin:6px 0 0">Forecast dispatch = latest of approval/material + production days + QC + dispatch. The buffer compares it with the customer's date.</p>
     </div>`;
 }
 
@@ -9657,125 +9693,161 @@ function lockChip() {
     ${icon('lock')}<span>Administration</span></button>`;
 }
 
-/* Chase reminders are stored in hours (that is what the sweep counts), and a
- * number box showing "5" beside a word saying "hours" is how the old screen
- * ended up with two units in one table. A picker of real cadences keeps the
- * storage exact and the line readable. */
-const REMIND_HOURS = [2, 3, 4, 5, 6, 8, 12, 24, 48, 72];
-function remindWord(h) {
-  if (h === 12) return 'Twice a day';
-  if (h === 24) return 'Once a day';
-  if (h === 48) return 'Every 2 days';
-  if (h === 72) return 'Every 3 days';
-  return `Every ${h} hours`;
+/* The card asks one question - how often is the floor chased - and the honest
+ * answers are five, not a number box in hours. `auto` is the app's own ladder:
+ * daily on the first day late, twice a day from the second, every six hours
+ * from the fifth. `never` means no chase mail at all, and the dashboard still
+ * shows the step red. */
+const CHASE_MODES = [
+  ['auto', 'Auto'],
+  ['never', 'Never'],
+  ['daily', 'Once a day'],
+  ['twice', 'Twice a day'],
+  ['custom', 'Custom'],
+];
+const CHASE_HOURS = { auto: 24, never: 0, daily: 24, twice: 12 };
+
+function chaseOf(row) {
+  const c = String((row || {}).chase || '');
+  if (CHASE_MODES.some(([id]) => id === c)) return c;
+  // A row saved before this card asked the question is read from the cadence
+  // it already carries, so an upgrade never changes how a floor is chased.
+  const h = Number((row || {}).mailEvery) || 24;
+  if (h === 12) return 'twice';
+  if (h >= 24) return 'daily';
+  return 'custom';
 }
-function remindPick(key, hours, dis) {
-  // The Worker's own default is five hours (plan.ts), so a stage with no saved
-  // rule opens on the number the shop is actually running.
-  const v = Number(hours) || 5;
-  const near = REMIND_HOURS.includes(v)
-    ? v
-    : REMIND_HOURS.reduce((a, h) => (Math.abs(h - v) < Math.abs(a - v) ? h : a), 5);
-  return `<select class="ps-sel" data-sla="${esc(key)}:mail" ${dis}
-    aria-label="How often the floor is reminded">${REMIND_HOURS
-      .map((h) => `<option value="${h}"${h === near ? ' selected' : ''}>${remindWord(h)}</option>`)
-      .join('')}</select>`;
+
+function chasePick(key, row, dis) {
+  const mode = chaseOf(row);
+  const cells = CHASE_MODES.map(([id, label]) =>
+    `<option value="${id}"${id === mode ? ' selected' : ''}>${label}</option>`).join('');
+  const days = Number(row && row.days) || 0;
+  const hours = Number(row && row.mailEvery) || 24;
+  return `<span class="ps-remind">
+    <select class="ps-sel" data-chase="${esc(key)}" ${dis} aria-label="How often this step is chased">
+      ${cells}
+    </select>
+    <span class="ps-custom"${mode === 'custom' ? '' : ' hidden'}>
+      <input type="number" min="0" max="60" step="1" data-sla="${esc(key)}:days" value="${esc(days)}" ${dis} aria-label="Days late before the chase starts" />
+      <i>days late,</i>
+      <i>every</i>
+      <input type="number" min="1" max="168" step="1" data-sla="${esc(key)}:hours" value="${esc(hours)}" ${dis} aria-label="Hours between chases" />
+      <i>hours</i>
+    </span>
+  </span>`;
 }
 
 /**
- * Planning: a step's lead time, the day it counts as late, and the chase.
+ * Planning: the numbers on the left, the chain they produce on the right.
  *
- * One row per step, in the order the shop works, and every number is in days.
- * The two production steps have no lead time of their own - they are MT divided
- * by the plant's capacity, which is why the capacity is the row's second half
- * rather than a box in another card.
+ * One row per step. `Days` is the lead time - how long that step takes - and
+ * the two production steps have none of their own: they are MT divided by the
+ * plant's capacity, which is why capacity sits in the right-hand card as one
+ * line rather than as a card of its own. `Reminder` is the five-answer card.
+ *
+ * There is no "late after" column any more: a step is late the moment its date
+ * is behind us, which is what the shop means by late. A custom chase can still
+ * ask for a grace, and that is the only place the number appears.
  */
+const PLAN_DUR = {
+  des: ['dur_des', 'Design & BOM', 'Design'],
+  apr: ['dur_apr', 'Drawing approval', 'Design'],
+  mat: ['dur_pro', 'Material procurement', 'Purchase'],
+  qc: ['dur_qc', 'QC inspection', 'QA / QC'],
+  dsp: ['dur_dsp', 'Packing & dispatch', 'Dispatch'],
+};
+
 function planningPane(s, canEdit, canPlumb) {
   const dis = canEdit ? '' : 'disabled';
-  const stages = (S.d.meta && S.d.meta.stages) || [];
+  const sla = s.stageSla || {};
   const dur = s.dur || {};
-  const DUR_OF = { des: ['dur_des', 'Design &amp; BOM'], apr: ['dur_apr', 'Drawing approval'], mat: ['dur_pro', 'Material procurement'], qc: ['dur_qc', 'QC inspection'], dsp: ['dur_dsp', 'Packing &amp; dispatch'] };
-  const rows = stages.map((st) => {
-    const row = (s.stageSla || {})[st.key] || { days: 1, mailEvery: 5 };
-    const lead = DUR_OF[st.key];
+  const stages = [...((S.d.meta && S.d.meta.stages) || [])];
+  // Sales is step 0 and it is on this table: its date is the confirmation date
+  // typed on the order, so it has no lead time of its own - only a chase.
+  const rows = [{ key: 'sal', label: 'Sales handover', dept: 'Sales' },
+    ...stages.filter((st) => st.key !== 'sal')];
+  const body = rows.map((st) => {
+    const row = sla[st.key] || {};
+    const lead = PLAN_DUR[st.key];
+    const isSales = st.key === 'sal';
+    const daysCell = lead
+      ? `<label class="ps-num"><input type="number" min="0" max="60" step="1"
+           data-set="${lead[0]}" value="${esc(Number(dur[lead[0].slice(4)]) || 0)}" ${dis} /><i>${Number(dur[lead[0].slice(4)]) === 1 ? 'day' : 'days'}</i></label>`
+      : `<span class="ps-derived">${isSales ? 'from the order' : 'MT ÷ capacity'}</span>`;
     return `<div class="ps-row">
       <span class="ps-name">${esc(st.label)}<small>${esc(st.dept || '')}</small></span>
-      ${lead
-        ? `<label class="ps-num" title="Working days this step takes"><input type="number" min="0" max="60" step="1"
-             data-set="${lead[0]}" value="${esc(Number(dur[lead[0].slice(4)]) || 0)}" ${dis} /><i>days</i></label>`
-        : '<span class="ps-derived">MT &divide; capacity</span>'}
-      <label class="ps-num" title="Days past its date before the step counts as late"><input type="number" min="0" max="60" step="1"
-        data-sla="${esc(st.key)}:days" value="${esc(Number(row.days) || 0)}" ${dis} /><i>days late</i></label>
-      ${remindPick(st.key, row.mailEvery, dis)}
+      ${daysCell}
+      ${chasePick(st.key, row, dis)}
     </div>`;
   }).join('');
-  const escalate = Number((s.notify || {}).escalate) || 2;
+  const off = s.off || [];
   return `
-  <div class="card set-card">
-    <div class="set-card-top">
-      <div>
-        <h3 class="set-h">Step timings</h3>
-        <p class="set-line">How long each step takes, when it counts as late, and how often the floor is reminded.</p>
+  <div class="set-plan2">
+    <div class="set-col">
+      <div class="card set-card">
+        <div class="set-card-top">
+          <div>
+            <h3 class="set-h">Step timings</h3>
+            <p class="set-line">How long each step takes, and how often the floor is reminded.</p>
+          </div>
+          ${canEdit ? '' : lockChip()}
+        </div>
+        <div class="ps-table">
+          <div class="ps-head"><span>Step</span><span>Days</span><span>Reminder</span></div>
+          ${body}
+        </div>
+        <p class="ps-note">Auto chases by the app's own ladder: one mail from the first day late,
+          two a day from day two, and every six hours from day five, when the owner is told too.
+          Never means no chase mail at all; the step still shows red.</p>
+        <div class="ps-foot">
+          <label class="ps-num"><input type="number" min="1" max="60" step="1" data-notify="escalate"
+            value="${esc(Number((s.notify || {}).escalate) || 2)}" ${canPlumb ? '' : 'disabled'} /><i>days late</i></label>
+          <span class="set-line" style="margin:0">Escalate to the owner after this many days late.</span>
+        </div>
       </div>
-      ${canEdit ? '' : lockChip()}
-    </div>
-    <div class="ps-table">
-      <div class="ps-head"><span>Step</span><span>Lead time</span><span>Late after</span><span>Remind</span></div>
-      ${rows}
-    </div>
-    <div class="ps-foot">
-      <label class="ps-num"><input type="number" min="1" max="60" step="1" data-notify="escalate"
-        value="${esc(escalate)}" ${canPlumb ? '' : 'disabled'} /><i>days late</i></label>
-      <span class="set-line" style="margin:0">Escalate to the owner after this many days late. One mail per step, sent once.</span>
-    </div>
-  </div>
 
-  <div class="card set-card">
-    <div class="set-card-top">
-      <div>
-        <h3 class="set-h">The working week</h3>
-        <p class="set-line">Unticked days are a weekly off. Every date in the app skips them, and holidays.</p>
+      <div class="card set-card">
+        <div class="set-card-top">
+          <div>
+            <h3 class="set-h">The working week</h3>
+            <p class="set-line">Unticked days are a weekly off. Every date in the app skips them, and the holidays.</p>
+          </div>
+          <span class="set-pill" data-workweek>${DAYS.length - off.length} working days / week</span>
+        </div>
+        <div class="set-days">
+          ${DAYS.map((d, i) => `<label class="set-day${off.includes(i) ? '' : ' on'}">
+            <input type="checkbox" data-off="${i}" ${off.includes(i) ? 'checked' : ''} ${dis} />
+            <i aria-hidden="true">&#10003;</i><span>${d}</span></label>`).join('')}
+        </div>
+        <div class="ps-hol">
+          <div class="ps-hol-row">
+            <div class="inline">
+              <input type="date" id="holidayDate" ${dis} />
+              <button class="btn small ghost" data-act="add-holiday" ${dis}>+ Add holiday</button>
+            </div>
+            <label class="ps-num" title="Alert when the forecast sits inside the customer's date by this many days">
+              <input type="number" min="0" max="30" step="1" data-set="tight" value="${esc(Number(s.tight) || 0)}" ${dis} /><i>days buffer</i></label>
+          </div>
+          <div class="holiday-tags" id="holidayTags">
+            ${(s.holidays || []).length
+              ? s.holidays.map((h) => `<span class="tag">${fmt(h)}<button data-act="del-holiday" data-date="${esc(h)}" ${dis}>&times;</button></span>`).join('')
+              : '<span class="set-line" style="margin:0">No holidays added.</span>'}
+          </div>
+        </div>
       </div>
-      <span class="set-pill" data-workweek>${DAYS.length - (s.off || []).length} working days / week</span>
-    </div>
-    <div class="set-days">
-      ${DAYS.map((d, i) => `<label class="set-day${(s.off || []).includes(i) ? '' : ' on'}">
-        <input type="checkbox" data-off="${i}" ${(s.off || []).includes(i) ? 'checked' : ''} ${dis} />
-        <i aria-hidden="true">&#10003;</i><span>${d}</span></label>`).join('')}
-    </div>
-    <div class="ps-hol">
-      <div class="inline">
-        <input type="date" id="holidayDate" ${dis} />
-        <button class="btn small ghost" data-act="add-holiday" ${dis}>+ Add holiday</button>
-      </div>
-      <div class="holiday-tags" id="holidayTags">
-        ${(s.holidays || []).length
-          ? s.holidays.map((h) => `<span class="tag">${fmt(h)}<button data-act="del-holiday" data-date="${esc(h)}" ${dis}>&times;</button></span>`).join('')
-          : '<span class="set-line" style="margin:0">No holidays added.</span>'}
-      </div>
-    </div>
-  </div>
 
-  <div class="card set-card">
-    <div class="set-card-top">
-      <div>
-        <h3 class="set-h">Production</h3>
-        <p class="set-line">The two production steps run on the plant, not on a fixed lead time.</p>
-      </div>
+      ${canEdit ? `<div class="set-savebar">
+        <span class="set-savebar-note">The step timings, the chase answers, the week and the plant.</span>
+        <div class="inline">
+          <button class="btn ghost" data-act="reset-planning">Reset defaults</button>
+          <button class="btn primary" data-act="save-settings">Save planning</button>
+        </div>
+      </div>` : ''}
     </div>
-    <div class="set-grid">
-      ${unitField('Plant capacity', 'cap', s.cap, 'MT / day', canEdit, 0.1, true)}
-      ${unitField('Tight buffer', 'tight', s.tight, 'days', canEdit)}
-    </div>
-  </div>
 
-  ${canEdit ? `<div class="set-savebar">
-    <span class="set-savebar-note">The step timings, the chase cadence, the week and the plant.</span>
-    <div class="inline">
-      <button class="btn ghost" data-act="reset-planning">Reset defaults</button>
-      <button class="btn primary" data-act="save-settings">Save planning</button>
-    </div>
-  </div>` : ''}`;
+    <div class="set-col sop-col" data-sop-ref>${sopCard()}</div>
+  </div>`;
 }
 
 /**
@@ -9792,36 +9864,40 @@ function teamPane(canEdit) {
   const me = S.d.me || {};
   const buckets = new Map();
   const push = (dept, person, isContact) => {
-    const key = String(dept || '').trim();
-    if (!key) return;
+    const key = String(dept || '').trim() || 'No department';
     const fold = key.toLowerCase();
     if (!buckets.has(fold)) buckets.set(fold, { name: key, people: [] });
     const list = buckets.get(fold).people;
     if (list.some((x) => x.sub && person.sub && x.sub === person.sub)) return;
     list.push({ ...person, isContact });
   };
+  // A person is filed once, on the floor they sit on. A second department rides
+  // on their card as a chip: "who is in Design?" has one answer per person, and
+  // the same name in two blocks reads like two people.
   for (const u of peopleSorted(users)) {
     const depts = deptListOf(u);
-    if (!depts.length) push('No department', u, false);
-    else for (const d of depts) push(d, u, false);
+    push(depts[0] || u.dept || '', u, false);
   }
-  for (const c of contacts) for (const d of deptListOf(c)) push(d, c, true);
+  for (const c of contacts) {
+    const depts = deptListOf(c);
+    push(depts[0] || c.dept || '', c, true);
+  }
 
-  // The search text is the tile's own floor plus the person: a name that holds
-  // two departments is found under each, and typing one floor does not light up
-  // the tile standing in the other.
-  const card = (p, floor) => `<button type="button" class="person-tile${p.isContact ? ' is-contact' : ''}${p.active === 0 || p.active === false ? ' is-off' : ''}"
-      data-search="${esc([p.name, p.email, p.isContact ? 'contact' : roleLabel(p.role), floor].filter(Boolean).join(' ').toLowerCase())}"
+  const card = (p) => {
+    const others = deptListOf(p).slice(1);
+    return `<button type="button" class="person-tile${p.isContact ? ' is-contact' : ''}${p.active === 0 || p.active === false ? ' is-off' : ''}"
+      data-search="${esc([p.name, p.email, p.isContact ? 'contact' : roleLabel(p.role), ...deptListOf(p)].filter(Boolean).join(' ').toLowerCase())}"
       data-act="${p.isContact ? 'view-contact' : 'view-person'}"
       ${p.isContact ? `data-id="${esc(p.id || '')}"` : `data-sub="${esc(p.sub || '')}"`}
       aria-label="View ${esc(p.name || p.email || 'this person')}">
       <span class="person-tile-ava">${p.isContact ? avatarOf(p.sub, p.name, p.email, 'avatar') : avatarFor(p, 'avatar')}</span>
       <span class="person-tile-main">
         <b>${esc(p.name || 'Unnamed')}${!p.isContact && String(p.sub) === String(me.sub) ? ' <span class="badge blue">you</span>' : ''}</b>
-        <small>${p.isContact ? 'Contact' : esc(roleLabel(p.role))}${deptLineOf(p) ? ` · ${esc(deptLineOf(p))}` : ''}</small>
+        <small>${p.isContact ? 'Contact' : esc(roleLabel(p.role))}${others.map((d) => `<span class="dept-chip">${esc(d)}</span>`).join('')}</small>
       </span>
       <span class="person-tile-eye" aria-hidden="true">${icon('eye')}</span>
     </button>`;
+  };
 
   // A floor with nobody on it is a fact about the shop, not an empty box: it is
   // named once, with the one way to fix it beside it.
@@ -9832,7 +9908,7 @@ function teamPane(canEdit) {
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((b) => `<div class="team-block" data-team-dept="${esc(b.name)}" data-search-group>
       <p class="team-dept">${esc(b.name)}<span>${b.people.length}</span></p>
-      <div class="team-grid">${b.people.map((p) => card(p, b.name)).join('')}</div>
+      <div class="team-grid">${b.people.map(card).join('')}</div>
     </div>`).join('');
   const emptyRows = empty.length ? `<div class="team-empty">
       ${empty.map((d) => `<div class="team-empty-row">
@@ -9863,8 +9939,7 @@ function teamPane(canEdit) {
     ${emptyRows}
     <p class="set-line is-hidden" data-search-empty>No one matches that name.</p>
   </div>
-  </div>
-  <div data-sop-ref>${sopCard()}</div>`;
+  </div>`;
 }
 
 /**
@@ -9899,7 +9974,7 @@ function myMailPane() {
 
   return `
   <div class="card set-card">
-    <h3 class="set-h">Mera mail</h3>
+    <h3 class="set-h">My mail</h3>
     <p class="set-line">Which mail reaches this address.</p>
     <div class="mm-opts">
       ${pick('digest', 'Daily briefing', 'One mail each morning: what is late, what is due.')}
@@ -9916,7 +9991,7 @@ function myMailPane() {
   <div class="card set-card">
     <div class="set-card-top">
       <div>
-        <h3 class="set-h">Mera log</h3>
+        <h3 class="set-h">Mail log</h3>
         <p class="set-line">The last few mails sent to this address, and whether they arrived.</p>
       </div>
     </div>
@@ -10049,7 +10124,7 @@ function activityPane() {
   return `
   <div class="card set-card">
     <div class="set-card-top">
-      <div><h3 class="set-h">Meri requests</h3>
+      <div><h3 class="set-h">My requests</h3>
         <p class="set-line">What you have asked the office for, and where it stands.</p></div>
       ${FULL_ROLES.includes(me.role) ? '' : '<button class="btn ghost small" data-act="request-access">Ask for more</button>'}
     </div>
@@ -10058,7 +10133,7 @@ function activityPane() {
 
   <div class="card set-card">
     <div class="set-card-top">
-      <div><h3 class="set-h">Mere changes</h3>
+      <div><h3 class="set-h">My changes</h3>
         <p class="set-line">The last few things you changed yourself.</p></div>
       ${canSeeActivity() ? '<button class="btn ghost small" data-act="my-activity-refresh">Read again</button>' : ''}
     </div>
@@ -18375,8 +18450,8 @@ const ACTIONS = {
   },
 
   'mail-save': async () => {
-    // One button for one tab, and it sends only the two things that tab owns:
-    // the delivery settings and the late-mail numbers. Sending the whole
+    // One button for one tab, and it sends only the one thing that tab owns:
+    // the delivery settings. Sending the whole
     // settings object was how a save here could put back a planning number the
     // operator had changed a minute earlier - the same value written twice, from
     // two cards that did not know about each other.
@@ -18384,22 +18459,12 @@ const ACTIONS = {
     const notify = typedRoutes
       ? { ...mailNotifyFromDom(), routes: { ...(S.d.settings.notify.routes || {}), ...typedRoutes } }
       : mailNotifyFromDom();
-    const stageSla = { ...(S.d.settings.stageSla || {}) };
-    let bad = '';
-    $$('[data-sla]').forEach((input) => {
-      const [key, which] = String(input.dataset.sla || '').split(':');
-      if (!key || !which) return;
-      const n = Number(input.value);
-      if (!Number.isFinite(n) || n < (which === 'days' ? 0 : 1) || n > (which === 'days' ? 60 : 168)) {
-        bad = bad || `${key}: ${which === 'days' ? '0 to 60 days' : '1 to 168 hours'}`;
-        return;
-      }
-      stageSla[key] = { ...(stageSla[key] || { days: 1, mailEvery: 5 }), [which === 'days' ? 'days' : 'mailEvery']: n };
-    });
-    if (bad) { toast(`Check the late-mail numbers - ${bad}`, 'err'); return; }
-    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, notify, stageSla }; });
+    // The chase answers moved to Planning with the rest of the step timings, so
+    // this save no longer guesses at them from inputs that are not here. It
+    // sends the mail object and nothing else, and the Worker keeps the SLA.
+    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, notify }; });
     try {
-      const res = await apiWithDelta('/api/settings', 'PUT', { notify, stageSla });
+      const res = await apiWithDelta('/api/settings', 'PUT', { notify });
       preview.commit();
       apply(res); render();
       const warn = (res && res.warnings) || [];
@@ -18747,24 +18812,25 @@ const ACTIONS = {
   'save-settings': async () => {
     const dur = {};
     $$('[data-set^="dur_"]').forEach((i) => { dur[i.dataset.set.slice(4)] = Number(i.value); });
-    // The step timings and the chase cadence are on this tab now, so this save
-    // carries them. Same rules as the mail save: only the keys this tab owns.
+    // The step timings and the chase answers are on this tab now, so this save
+    // carries them. One row per step: the answer, and - only for Custom - the
+    // two numbers behind it. Everything else is derived from the answer, so a
+    // row can never hold a cadence its own dropdown contradicts.
     const stageSla = { ...(S.d.settings.stageSla || {}) };
-    let bad = '';
-    $$('[data-sla]').forEach((input) => {
-      const [key, which] = String(input.dataset.sla || '').split(':');
-      if (!key || !which) return;
-      const n = Number(input.value);
-      if (!Number.isFinite(n) || n < 0 || n > (which === 'days' ? 60 : 168)) {
-        bad = bad || `${key}: out of range`;
-        return;
+    $$('[data-chase]').forEach((sel) => {
+      const key = sel.dataset.chase;
+      if (!key) return;
+      const mode = CHASE_MODES.some(([id]) => id === sel.value) ? sel.value : 'auto';
+      const row = { chase: mode, days: 0, mailEvery: CHASE_HOURS[mode] };
+      if (mode === 'custom') {
+        const box = sel.closest('.ps-remind') || sel.parentElement;
+        const dEl = box && box.querySelector('[data-sla$=":days"]');
+        const hEl = box && box.querySelector('[data-sla$=":hours"]');
+        row.days = Math.max(0, Math.min(60, Math.round(Number(dEl && dEl.value) || 0)));
+        row.mailEvery = Math.max(1, Math.min(168, Math.round(Number(hEl && hEl.value) || 24)));
       }
-      stageSla[key] = { ...(stageSla[key] || { days: 1, mailEvery: 5 }), [which === 'days' ? 'days' : 'mailEvery']: n };
+      stageSla[key] = row;
     });
-    if (bad) { toast(`Check the step timings - ${bad}`, 'err'); return; }
-    // The escalation number is a mail setting, and only the account that may
-    // edit the mail can move it. A read-only tab draws it disabled, so the
-    // value it posts back is the one already stored.
     const escEl = $('[data-notify="escalate"]');
     const notify = escEl && !escEl.disabled
       ? { ...(S.d.settings.notify || {}), escalate: Math.max(1, Math.min(60, Number(escEl.value) || 2)) }
@@ -19800,6 +19866,30 @@ document.addEventListener('change', async (ev) => {
     } catch (e) {
       toast(e.message || 'Could not save that', 'err');
     }
+    return;
+  }
+
+  // The chase answer on Settings -> Planning. Four of the five answers are a
+  // cadence on their own; Custom opens the two numbers behind it.
+  const chaseSel = ev.target.closest('[data-chase]');
+  if (chaseSel) {
+    const custom = chaseSel.value === 'custom';
+    const box = chaseSel.closest('.ps-remind');
+    const inputs = box && box.querySelector('.ps-custom');
+    if (inputs) inputs.hidden = !custom;
+    return;
+  }
+
+  // A lead time or the plant capacity: the SOP on the right is the same numbers,
+  // so it is redrawn as they are typed - not one save behind them.
+  const planNum = ev.target.closest('[data-set^="dur_"], [data-set="cap"]');
+  if (planNum) {
+    const dur = {};
+    for (const i of document.querySelectorAll('[data-set^="dur_"]')) dur[i.dataset.set.slice(4)] = Number(i.value);
+    const capEl = document.querySelector('[data-set="cap"]');
+    document.querySelectorAll('[data-sop-ref]').forEach((el) => {
+      el.innerHTML = sopCard({ dur, cap: capEl ? Number(capEl.value) : undefined });
+    });
     return;
   }
 
