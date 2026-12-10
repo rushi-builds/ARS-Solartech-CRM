@@ -697,7 +697,7 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .me-mail-row { display: flex; align-items: center; gap: 14px; }
 /* How often is asked first - it has two real answers - and the switch that
    silences mail altogether sits under it, in the same box. */
-.me-mail-mode .me-mail-label { font-size: 13px; font-weight: 500; color: var(--muted); }
+.me-mail-mode .me-mail-label { font-size: 13px; font-weight: 500; color: var(--text-3); }
 .me-mail-mode .me-mail-label span { color: var(--text); font-weight: 600; }
 .me-mail-offrow { align-items: flex-start; }
 .me-mail-title { display: flex; align-items: center; gap: 9px; font-size: 14.5px; font-weight: 650; }
@@ -710,7 +710,7 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .me-mail .switch { margin-top: 2px; }
 
 .me-mail-txt { display: grid; gap: 4px; flex: 1; min-width: 0; }
-.me-mail-txt small { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.me-mail-txt small { color: var(--text-3); font-size: 12px; line-height: 1.45; }
 .me-mail-why { color: var(--text) !important; opacity: .75; font-style: italic; }
 .me-mail .switch { margin-top: 2px; flex: none; }
 /* The theme row: same shell as the mail row, with a two-button segment where
@@ -1946,7 +1946,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .mail-person-mail .mail-sent {
   display: inline-block; margin-left: 7px; padding: 1px 6px; border-radius: 999px;
   font-size: 10.5px; font-weight: 700; letter-spacing: .02em; vertical-align: 1px;
-  color: var(--muted); background: rgba(127, 127, 127, .12);
+  color: var(--text-3); background: rgba(127, 127, 127, .12);
 }
 .mail-person-mail .mail-sent.ok { color: #067647; background: rgba(6, 118, 71, .12); }
 .mail-person-mail .mail-sent.bad { color: #b42318; background: rgba(180, 35, 24, .12); cursor: help; }
@@ -5586,40 +5586,16 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .dept-single .role-input[hidden] { display: none; }
 .dept-single .sub-line { line-height: 1.55; }
 .dept-single .sub-line.is-bad { color: var(--danger, #b91c1c); }
-.dept-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 9px;
-  border: 1px solid var(--line-2, #e5e7eb);
-  border-radius: 999px;
-  background: var(--card, #fff);
-  font-size: 11.5px;
-  line-height: 1.3;
-  color: var(--text, #111827);
-  max-width: 100%;
-}
-.dept-chip b { font-weight: 650; }
-.dept-chip em {
-  font-style: normal;
-  font-size: 9px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--accent, #2563eb);
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: var(--accent-soft, #eff4ff);
-}
-.dept-chip.is-primary {
-  border-color: var(--accent-line, #bfd3ff);
-  background: var(--accent-soft, #eff4ff);
-}
+/* The chip itself is defined once, at the top, beside the tile it sits on: this
+ * block used to restate `.dept-chip` for a department editor that has no chips in
+ * it, and the copy won - a pill became a 9px-padded button with a white face.
+ * Two branches, one class name. The chip lives at the top of this file; this
+ * block only owns the "also ..." line that carries it. */
 .dept-also { display: block; margin-top: 3px; color: var(--text-3, #6b7280); }
 
 @media (max-width: 900px) {
   .dept-single select,
   .dept-single .role-input { min-height: 40px; font-size: 16px; }
-  .dept-chip { font-size: 12.5px; }
 }
 
 /* ── the change-password card, drawn as the sketch ────────────────────────
@@ -6327,6 +6303,525 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .ob-chip.on svg { opacity: 1; }
 .ob-chip:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
 
+/* ── the bill of material, on the order ───────────────────────
+ * A sheet read at a glance: how much steel, how many pieces, how many kg per
+ * kWp. The table is the sheet itself, so the numbers above it can be checked
+ * against the rows underneath rather than trusted.
+ */
+.bom-empty { padding: 16px 10px; color: var(--dim); font-size: 12.5px; }
+.bom-sum { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.bom-fig {
+  display: inline-flex; align-items: baseline; gap: 5px;
+  padding: 5px 10px; border-radius: 8px;
+  background: var(--surface-2); border: 1px solid var(--line);
+  font-size: 11px; color: var(--dim); letter-spacing: .3px;
+}
+.bom-fig b { font-size: 14px; color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.bom-table { border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.bom-head, .bom-row {
+  display: grid; grid-template-columns: 34px 1fr 1.1fr 56px 62px 56px;
+  gap: 8px; align-items: center; padding: 7px 10px;
+}
+.bom-head {
+  font-size: 9.5px; text-transform: uppercase; letter-spacing: .9px;
+  color: var(--dim); font-weight: 700; background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+.bom-row { font-size: 12px; border-bottom: 1px solid var(--line); }
+.bom-row:last-child { border-bottom: 0; }
+.bom-row:hover { background: var(--surface-2); }
+.bom-row .num, .bom-head .num { text-align: right; font-variant-numeric: tabular-nums; }
+.bom-part { display: flex; flex-direction: column; min-width: 0; }
+.bom-part b { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bom-part small { font-size: 10px; color: var(--dim); }
+.bom-sec { color: var(--dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fin {
+  font-size: 9.5px; font-weight: 700; letter-spacing: .5px;
+  padding: 2px 6px; border-radius: 5px; text-align: center;
+  background: var(--surface-2); color: var(--dim); border: 1px solid var(--line);
+}
+.fin.hdg { color: var(--warn-ink); border-color: var(--warn-line); }
+.fin.gp { color: var(--accent-text); border-color: var(--accent-line); }
+.fin.gl { color: var(--ok-ink); border-color: var(--ok-line); }
+
+.bom-picks { display: flex; flex-direction: column; gap: 8px; }
+.bom-pick-row {
+  display: grid; grid-template-columns: 120px 1fr auto; gap: 10px;
+  align-items: center; text-align: left; width: 100%;
+  padding: 11px 13px; border-radius: 9px;
+  background: var(--surface-2); border: 1px solid var(--line);
+  color: var(--text); cursor: pointer;
+}
+.bom-pick-row:hover { border-color: var(--accent); background: var(--hover); }
+.bom-pick-code { font-size: 12px; font-weight: 700; color: var(--accent); }
+.bom-pick-name { font-size: 12.5px; }
+.bom-pick-meta { font-size: 10.5px; color: var(--dim); text-align: right; }
+.modal-foot-line { margin-top: 12px; }
+.bom-paste {
+  width: 100%; min-height: 190px; resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px; line-height: 1.5;
+  padding: 11px 13px; border-radius: 9px;
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--text);
+}
+
+/* ── what the lorry is carrying ─────────────────────────────── */
+.disp-manifest { display: block; margin-top: 7px; }
+.ship-list { border-left: 2px solid var(--line); padding-left: 10px; }
+.ship-row {
+  display: flex; justify-content: space-between; gap: 10px;
+  padding: 3px 0; font-size: 11.5px;
+}
+.ship-part { display: flex; flex-direction: column; min-width: 0; }
+.ship-part b { font-weight: 600; color: var(--text); }
+.ship-part small { font-size: 10px; color: var(--dim); }
+.ship-qty { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ship-foot {
+  display: flex; justify-content: space-between;
+  margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line);
+  font-size: 11px; color: var(--dim);
+}
+.ship-foot b { color: var(--text); font-variant-numeric: tabular-nums; }
+
+/* The delivery chip. Three states, and only one of them is a fact. */
+.pod-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  margin-top: 5px; padding: 2px 8px; border-radius: 6px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: .2px;
+}
+.pod-chip.done { color: var(--ok-ink); background: var(--ok-soft); }
+.pod-chip.wait { color: var(--warn-ink); background: var(--warn-soft); }
+.pod-btn { margin-top: 5px; margin-left: 6px; }
+
+/* The packing-list editor: a table, because a lorry holds many rows.
+ * Eight columns is the width of a challan line, and it needs the wide modal -
+ * a part number, a section, a length, a quantity, a unit, a finish and a remark
+ * are not a form's worth of questions, they are one line of paper. */
+.ship-edit { border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.se-head, .se-row {
+  display: grid;
+  grid-template-columns: 96px minmax(130px, 1.7fr) minmax(110px, 1.4fr) 64px 52px 62px 84px minmax(90px, 1fr) 32px;
+  gap: 6px; align-items: center; padding: 6px 8px;
+}
+.se-head {
+  font-size: 9.5px; text-transform: uppercase; letter-spacing: .9px;
+  color: var(--dim); font-weight: 700; background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+.se-head .num { text-align: right; }
+.se-row { border-bottom: 1px solid var(--line); }
+.se-row:last-child { border-bottom: 0; }
+.se-row input, .se-row select {
+  width: 100%; font-size: 11.5px; padding: 5px 7px;
+  border-radius: 6px; background: var(--surface-2);
+  border: 1px solid var(--line); color: var(--text);
+}
+.se-row input[type="number"] { text-align: right; font-variant-numeric: tabular-nums; }
+
+.pod-form { display: flex; flex-direction: column; gap: 12px; }
+.pod-form .field { display: flex; flex-direction: column; gap: 5px; }
+.pod-form .field > span { font-size: 11px; color: var(--dim); font-weight: 600; }
+.pod-form input {
+  padding: 8px 11px; border-radius: 8px; font-size: 12.5px;
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--text);
+}
+
+/* Between a laptop and a phone: the remark is the first thing to go, because
+ * the part, its section and its finish are what the yard reads. */
+@media (max-width: 1180px) {
+  .se-head, .se-row {
+    grid-template-columns: 86px minmax(110px, 1.6fr) minmax(90px, 1.2fr) 58px 48px 58px 78px 30px;
+  }
+  .se-row [data-se="remark"], .se-head span:nth-child(8) { display: none; }
+}
+
+@media (max-width: 640px) {
+  .bom-head, .bom-row { grid-template-columns: 26px 1fr 54px 48px; }
+  .bom-sec, .bom-head span:nth-child(3) { display: none; }
+  /* A phone gets the four that are always filled in. The rest are still stored
+   * and still print on the challan - they are simply not worth a scroll each. */
+  .se-head, .se-row { grid-template-columns: 1fr 1fr 56px 30px; }
+  .se-row [data-se="part_code"], .se-row [data-se="section"],
+  .se-row [data-se="finish"], .se-row [data-se="remark"],
+  .se-head span:nth-child(1), .se-head span:nth-child(3),
+  .se-head span:nth-child(7), .se-head span:nth-child(8) { display: none; }
+  .se-row [data-se="length_m"], .se-head span:nth-child(4) { display: block; }
+}
+
+/* ── when the money comes in ──────────────────────────────────
+ * A card that answers two questions and no more: how much of it has arrived,
+ * and what to ask for next. The three tranches are bars, not a table of
+ * percentages, because a bar says "half of this is in" without being read.
+ */
+.pay-empty { padding: 16px 10px; color: var(--dim); font-size: 12.5px; }
+.pay-top { margin-bottom: 12px; }
+.pay-figs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.pay-figs > div {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 9px 11px; border-radius: 9px;
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.pay-figs span {
+  font-size: 9.5px; text-transform: uppercase; letter-spacing: .8px;
+  color: var(--dim); font-weight: 700;
+}
+.pay-figs b { font-size: 15px; color: var(--text); font-variant-numeric: tabular-nums; font-weight: 700; }
+.pay-figs b.good { color: var(--ok-ink); }
+.pay-figs b.owed { color: var(--warn-ink); }
+.pay-figs small { font-size: 10px; color: var(--dim); }
+
+.pay-bar { height: 5px; margin-top: 9px; border-radius: 3px; overflow: hidden; background: var(--surface-3); }
+.pay-bar i { display: block; height: 100%; border-radius: 3px; background: var(--ok); transition: width .35s ease; }
+
+.pay-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 9px; border-radius: 6px;
+  font-size: 10.5px; font-weight: 700; letter-spacing: .2px;
+  background: var(--surface-2); color: var(--dim); border: 1px solid var(--line);
+}
+.pay-chip.done { color: var(--ok-ink); background: var(--ok-soft); border-color: var(--ok-line); }
+.pay-chip.due { color: var(--warn-ink); background: var(--warn-soft); border-color: var(--warn-line); }
+.pay-chip.part { color: var(--accent-text); background: var(--accent-soft); border-color: var(--accent-line); }
+.pay-chip.warn { color: var(--bad); background: var(--bad-soft); border-color: var(--bad-line); }
+
+.pay-chase {
+  display: flex; gap: 9px; align-items: flex-start;
+  margin: 0 0 11px; padding: 10px 12px; border-radius: 9px;
+  font-size: 12px; line-height: 1.5;
+  background: var(--warn-soft); border: 1px solid var(--warn-line); color: var(--warn-ink);
+}
+.pay-chase.done { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok-ink); }
+.pay-chase b { color: inherit; }
+.pay-chase-ico { flex: 0 0 auto; display: flex; margin-top: 1px; }
+.pay-gate {
+  display: flex; gap: 8px; align-items: flex-start;
+  margin-bottom: 11px; padding: 9px 12px; border-radius: 9px;
+  font-size: 11.5px; line-height: 1.5;
+  background: var(--bad-soft); border: 1px solid var(--bad-line); color: var(--bad);
+}
+
+.pay-miles { display: flex; flex-direction: column; gap: 8px; }
+.pay-mile {
+  padding: 9px 11px; border-radius: 9px;
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.pay-mile.paid { border-color: var(--ok-line); }
+.pay-mile.part { border-color: var(--accent-line); }
+.pm-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.pm-head b { font-size: 12px; color: var(--text); font-weight: 600; }
+.pm-pct { font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.pm-bar { height: 3px; margin: 6px 0 5px; border-radius: 2px; overflow: hidden; background: var(--surface-3); }
+.pm-bar i { display: block; height: 100%; background: var(--accent); transition: width .35s ease; }
+.pay-mile.paid .pm-bar i { background: var(--ok); }
+.pm-foot {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  font-size: 10.5px; color: var(--dim); font-variant-numeric: tabular-nums;
+}
+.pm-state { display: inline-flex; align-items: center; gap: 4px; }
+.pm-state.done { color: var(--ok-ink); }
+.pm-add { margin-top: 7px; }
+
+.pay-rows { margin-top: 11px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.pr-head, .pr-row {
+  display: grid; grid-template-columns: 62px 1fr 1fr 92px 26px;
+  gap: 8px; align-items: center; padding: 6px 9px;
+}
+.pr-head {
+  font-size: 9px; text-transform: uppercase; letter-spacing: .9px;
+  color: var(--dim); font-weight: 700; background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+.pr-head .num, .pr-row .num { text-align: right; font-variant-numeric: tabular-nums; }
+.pr-row { font-size: 11.5px; border-bottom: 1px solid var(--line); }
+.pr-row:last-child { border-bottom: 0; }
+.pr-row > span:first-child { color: var(--dim); }
+
+.terms-form { display: flex; flex-direction: column; gap: 13px; }
+.terms-form .field { display: flex; flex-direction: column; gap: 5px; }
+.terms-form .field > span { font-size: 11px; color: var(--dim); font-weight: 600; }
+.terms-form .field small { font-size: 10.5px; color: var(--dim); }
+.pct-in { display: flex; align-items: center; gap: 7px; }
+.pct-in input {
+  width: 92px; padding: 8px 11px; border-radius: 8px; font-size: 13px;
+  text-align: right; font-variant-numeric: tabular-nums;
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--text);
+}
+.pct-in i { font-style: normal; font-size: 12px; color: var(--dim); }
+.terms-sum {
+  display: flex; align-items: center; gap: 7px;
+  padding: 9px 12px; border-radius: 9px; font-size: 12px;
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--dim);
+}
+.terms-sum.ok { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok-ink); }
+.terms-sum.off { background: var(--warn-soft); border-color: var(--warn-line); color: var(--warn-ink); }
+.terms-sum b { color: inherit; }
+
+@media (max-width: 640px) {
+  .pay-figs { grid-template-columns: 1fr 1fr; }
+  .pr-head, .pr-row { grid-template-columns: 56px 1fr 84px 24px; }
+  .pr-row > span:nth-child(3), .pr-head span:nth-child(3) { display: none; }
+}
+
+/* ── quotations: the paper before the order ───────────────────
+ * A list of offers, and a sheet you type into. The row carries the one thing
+ * that matters more than the amount - what to do next - because a quote that
+ * nobody chases is a rate the shop will honour from memory in March.
+ */
+.q-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 7px; border-radius: 5px;
+  font-size: 9.5px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase;
+  background: var(--surface-2); color: var(--dim); border: 1px solid var(--line);
+}
+.q-chip.done { color: var(--ok-ink); background: var(--ok-soft); border-color: var(--ok-line); }
+.q-chip.part { color: var(--accent-text); background: var(--accent-soft); border-color: var(--accent-line); }
+.q-chip.warn { color: var(--warn-ink); background: var(--warn-soft); border-color: var(--warn-line); }
+.q-chip.bad { color: var(--bad); background: var(--bad-soft); border-color: var(--bad-line); }
+
+.q-list { display: flex; flex-direction: column; }
+.q-row {
+  display: grid; grid-template-columns: 1fr auto auto; gap: 14px;
+  align-items: center; padding: 12px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.q-row:last-child { border-bottom: 0; }
+.q-row:hover { background: var(--hover); }
+.q-list.quiet .q-row { opacity: .78; }
+.q-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.q-no { font-size: 11.5px; color: var(--accent-text); font-weight: 700; }
+.q-cust { margin-top: 3px; font-size: 13px; font-weight: 600; color: var(--text); }
+.q-meta {
+  display: flex; gap: 10px; flex-wrap: wrap; margin-top: 3px;
+  font-size: 10.5px; color: var(--dim); font-variant-numeric: tabular-nums;
+}
+.q-next { margin-top: 5px; font-size: 11.5px; color: var(--dim); line-height: 1.45; }
+.q-next.warn { color: var(--warn-ink); }
+.q-next.bad { color: var(--bad); }
+.q-next.good { color: var(--ok-ink); }
+.q-money { text-align: right; }
+.q-money b { display: block; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--text); }
+.q-money small { font-size: 10px; color: var(--dim); }
+.q-acts { display: flex; align-items: center; gap: 5px; }
+
+/* the editor */
+.q-ed-head {
+  display: flex; justify-content: space-between; align-items: flex-start;
+  gap: 16px; flex-wrap: wrap; margin-bottom: 14px;
+}
+.q-ed-head h2 { margin: 2px 0 0; font-size: 19px; color: var(--text); }
+.inline-next { font-size: 11.5px; }
+.q-fields { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+.q-fields .field { display: flex; flex-direction: column; gap: 4px; }
+.q-fields .field > span { font-size: 10.5px; color: var(--dim); font-weight: 600; }
+.q-fields input {
+  padding: 7px 9px; border-radius: 7px; font-size: 12px;
+  background: var(--field); border: 1px solid var(--line); color: var(--text);
+}
+.q-fields input:focus, .ql-row input:focus {
+  outline: none; border-color: var(--accent-line); box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.q-lines { border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.ql-head, .ql-row {
+  display: grid;
+  grid-template-columns: 26px 1fr 74px 68px 54px 88px 96px 26px;
+  gap: 6px; align-items: center; padding: 6px 8px;
+}
+.ql-head {
+  font-size: 9px; text-transform: uppercase; letter-spacing: .9px;
+  color: var(--dim); font-weight: 700; background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+.ql-head .num { text-align: right; }
+.ql-row { border-bottom: 1px solid var(--line); }
+.ql-row:last-child { border-bottom: 0; }
+.ql-row input {
+  width: 100%; padding: 5px 7px; border-radius: 6px; font-size: 11.5px;
+  background: var(--field); border: 1px solid var(--line); color: var(--text);
+}
+.ql-row input.num { text-align: right; font-variant-numeric: tabular-nums; }
+.ql-amt { text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text); }
+.q-empty-lines {
+  display: flex; align-items: center; gap: 10px; padding: 14px 10px;
+  font-size: 12px; color: var(--dim);
+}
+
+.q-total { display: flex; justify-content: flex-end; margin-top: 12px; }
+.qt-rows {
+  min-width: 300px; padding: 10px 12px; border-radius: 9px;
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.qt-rows > div {
+  display: flex; justify-content: space-between; gap: 20px;
+  padding: 3px 0; font-size: 12px; color: var(--dim);
+}
+.qt-rows b { color: var(--text); font-variant-numeric: tabular-nums; }
+.qt-rows .grand {
+  margin-top: 6px; padding-top: 7px; border-top: 1px solid var(--line-2);
+  font-size: 13px; color: var(--text); font-weight: 600;
+}
+.qt-rows .grand b { font-size: 15px; }
+
+.q-po {
+  display: grid; grid-template-columns: 1fr 130px 150px auto; gap: 10px;
+  align-items: end;
+}
+.q-po .field { display: flex; flex-direction: column; gap: 4px; }
+.q-po .field > span { font-size: 10.5px; color: var(--dim); font-weight: 600; }
+.q-po input {
+  padding: 7px 9px; border-radius: 7px; font-size: 12px;
+  background: var(--field); border: 1px solid var(--line); color: var(--text);
+}
+.q-warn {
+  display: flex; gap: 8px; align-items: flex-start; margin-top: 11px;
+  padding: 9px 12px; border-radius: 9px; font-size: 11.5px; line-height: 1.5;
+  background: var(--warn-soft); border: 1px solid var(--warn-line); color: var(--warn-ink);
+}
+.q-warn b { color: inherit; }
+.q-foot-acts { display: flex; gap: 9px; flex-wrap: wrap; }
+.q-converted {
+  display: flex; gap: 9px; align-items: flex-start;
+  padding: 11px 13px; border-radius: 9px; font-size: 12px; line-height: 1.5;
+  background: var(--ok-soft); border: 1px solid var(--ok-line); color: var(--ok-ink);
+}
+.qe-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+.qe-facts > div {
+  padding: 8px 11px; border-radius: 8px;
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.qe-facts span { display: block; font-size: 9.5px; text-transform: uppercase; letter-spacing: .8px; color: var(--dim); font-weight: 700; }
+.qe-facts b { font-size: 13px; color: var(--text); }
+.qe-accept > span { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text); }
+
+@media (max-width: 1100px) {
+  .q-fields { grid-template-columns: repeat(3, 1fr); }
+  .q-po { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 720px) {
+  .q-row { grid-template-columns: 1fr; }
+  .q-money, .q-acts { text-align: left; justify-content: flex-start; }
+  .ql-head, .ql-row { grid-template-columns: 1fr 60px 80px 24px; }
+  .ql-head span:nth-child(3), .ql-row input[data-ql="hsn"],
+  .ql-head span:nth-child(5), .ql-row input[data-ql="unit"] { display: none; }
+  .q-fields { grid-template-columns: 1fr 1fr; }
+}
+
+/* ── the work that leaves the gate ───────────────────────────────
+ * Three weights and a bill. The missing weight is the loudest thing on the row
+ * when it is bad, because that is the number somebody has to act on.
+ */
+.jw-empty { padding: 14px 4px; }
+.jw-empty p { margin: 0 0 4px; color: var(--text); }
+.jw-empty .hint { color: var(--text-3); font-size: 12.5px; }
+
+.jw-bar {
+  display: flex; flex-wrap: wrap; gap: 10px 26px;
+  padding: 10px 4px 12px; border-bottom: 1px solid var(--line);
+}
+.jw-stat { display: flex; flex-direction: column; gap: 2px; }
+.jw-stat i { font-style: normal; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.jw-stat b { font-size: 15px; color: var(--text); }
+.jw-stat.warn b { color: var(--bad); }
+
+.jw-warn {
+  display: flex; gap: 8px; align-items: flex-start;
+  margin: 10px 0 0; padding: 10px 12px; border-radius: 8px;
+  background: var(--bad-soft, #fdecea); color: var(--bad); font-size: 12.5px;
+}
+.jw-warn svg { width: 15px; height: 15px; flex: none; margin-top: 1px; }
+
+.jw-list { display: flex; flex-direction: column; }
+.jw-row {
+  display: grid; grid-template-columns: 1fr 170px auto;
+  gap: 14px; align-items: center;
+  padding: 12px 4px; border-bottom: 1px solid var(--line);
+}
+.jw-row:last-child { border-bottom: 0; }
+.jw-main { min-width: 0; }
+.jw-line1 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.jw-line1 b.mono { font-size: 12.5px; color: var(--text); }
+.jw-proc { font-weight: 600; color: var(--text); font-size: 13px; }
+.jw-vendor { color: var(--text-3); font-size: 12.5px; }
+.jw-weigh {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-top: 5px; font-size: 12px; color: var(--text-3);
+}
+.jw-weigh i { font-style: normal; }
+.jw-weigh b { color: var(--text); font-size: 12.5px; }
+.jw-arrow { color: var(--text-3); }
+.jw-shrink {
+  padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600;
+}
+.jw-shrink.ok { background: var(--ok-soft, #e8f5ec); color: var(--ok); }
+.jw-shrink.watch { background: var(--warn-soft, #fff4e0); color: var(--warn); }
+.jw-shrink.bad { background: var(--bad-soft, #fdecea); color: var(--bad); }
+.jw-shrink.heavy { background: var(--warn-soft, #fff4e0); color: var(--warn); }
+.jw-chal { font-size: 11px; color: var(--text-3); }
+.jw-verdict { margin-top: 6px; font-size: 12px; }
+.jw-verdict.bad { color: var(--bad); }
+.jw-verdict.heavy { color: var(--warn); }
+
+.jw-money { text-align: right; }
+.jw-money b { display: block; font-size: 14px; color: var(--text); }
+.jw-money small { color: var(--text-3); font-size: 11px; }
+.jw-act { display: flex; gap: 6px; justify-content: flex-end; }
+
+.jw-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: .02em;
+}
+.jw-chip.mute { background: rgba(127, 127, 127, .12); color: var(--text-3); }
+.jw-chip.warn { background: var(--warn-soft, #fff4e0); color: var(--warn); }
+.jw-chip.ok { background: var(--ok-soft, #e8f5ec); color: var(--ok); }
+.jw-chip.info { background: var(--info-soft, #eaf1fb); color: var(--info, #2b6cb0); }
+
+.jw-form {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px;
+}
+.jw-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-3); }
+.jw-form input, .jw-form select { font-size: 13px; }
+.jw-form .jw-wide { grid-column: 1 / -1; }
+.jw-unit { color: var(--text-3); font-weight: 500; }
+
+@media (max-width: 720px) {
+  .jw-row { grid-template-columns: 1fr; gap: 8px; }
+  .jw-money { text-align: left; }
+  .jw-act { justify-content: flex-start; }
+  .jw-form { grid-template-columns: 1fr; }
+}
+
+/* ── the packing list on the lorry's own sheet ──────────────────
+ * The page called itself a packing list and carried a tonnage. This is the
+ * table that earns the name. Printed, it must read at arm's length in a yard,
+ * so the rows are roomier than the screen version and the part code is mono.
+ */
+.kit-parts { margin-top: 4px; }
+.kit-parts h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: #4b5563; margin: 0 0 8px; }
+.kit-lines { width: 100%; border-collapse: collapse; }
+.kit-lines th {
+  text-align: left; font-size: 8.5px; font-weight: 700; letter-spacing: .07em;
+  text-transform: uppercase; color: #6b7280; padding: 5px 6px;
+  border-bottom: 1.2px solid #14161a; white-space: nowrap;
+}
+.kit-lines td { padding: 6px; font-size: 11px; border-bottom: 1px solid #eceef1; vertical-align: top; }
+.kit-lines .mono { font-family: var(--mono, ui-monospace, monospace); font-size: 10.5px; }
+.kit-lines .n { text-align: right; font-variant-numeric: tabular-nums; }
+.kit-lines .rm { color: #6b7280; }
+.kit-lines tbody tr:nth-child(even) td { background: #fafbfc; }
+.kit-lines tfoot td {
+  border-bottom: 0; border-top: 1.2px solid #14161a;
+  font-weight: 700; font-size: 11.5px; padding-top: 8px;
+}
+.kit-parts .btn { margin-top: 10px; }
+.kit-none { margin: 0 0 8px; font-size: 11.5px; color: #6b7280; max-width: 62ch; }
+
+@media print {
+  .kit-parts .btn { display: none; }
+  .kit-lines { page-break-inside: auto; }
+  .kit-lines tr { page-break-inside: avoid; }
+  .kit-lines thead { display: table-header-group; }
+}
 /* ── Settings: one profile card, one subject per tab ──────────
  * The page is a strip of subjects now, so the shell is three things: a card
  * that says who is signed in, a bar that says which subject, and one panel.

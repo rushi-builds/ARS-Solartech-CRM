@@ -81,7 +81,7 @@ for (const a of writes) {
 }
 
 ok(waiters.length === 0, 'no act waits for the answer before it shows anything',
-  waiters.length ? waiters.join(', ') : 'every write paints first');
+  waiters.length ? 'WAITERS: ' + waiters.join(' | ') : 'every write paints first');
 console.log(`       (${jobs.length} declared as jobs: ${jobs.join(', ')})`);
 
 /* ── the ones the shop presses all day, named one by one ───────────────── */

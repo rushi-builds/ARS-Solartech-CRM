@@ -71,6 +71,12 @@ function n1(v) {
   if (!Number.isFinite(x)) return '-';
   return String(Math.round(x * 10) / 10);
 }
+/** Millimetre-accurate: a cut length is written 1.600, not 1.6. */
+function n3(v) {
+  const x = Number(v);
+  if (!Number.isFinite(x)) return '-';
+  return String(Math.round(x * 1000) / 1000);
+}
 function initials(name, email) {
   const src = (name || email || '?').trim();
   const parts = src.replace(/@.*/, '').split(/[\s._-]+/).filter(Boolean);
@@ -858,6 +864,9 @@ const ICONS = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/>',
   truck: '<rect x="1.5" y="6.5" width="12" height="9" rx="1.5"/><path d="M13.5 10h4l3 3v2.5h-7z"/><circle cx="6" cy="18" r="1.8"/><circle cx="17.5" cy="18" r="1.8"/>',
+  plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+  flame: '<path d="M12 3c3 4 5 6 5 9a5 5 0 0 1-10 0c0-1.4.6-2.6 1.6-3.8"/><path d="M12 21a2.5 2.5 0 0 0 2.5-2.5c0-1.5-2.5-4-2.5-4s-2.5 2.5-2.5 4A2.5 2.5 0 0 0 12 21z"/>',
+  rupee: '<path d="M7 4h9"/><path d="M7 9h9"/><path d="M13.5 4c3 0 4.5 1.9 4.5 4.2 0 3.1-2.4 4.8-6 4.8H7l6.5 7"/>',
   chart: '<path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/>',
   users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M17 5.2a3.2 3.2 0 0 1 0 6.1"/><path d="M18 14.6c2 .7 3 2.4 3 4.4"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
@@ -994,6 +1003,30 @@ const S = {
   // The QC sheet for the order in the drawer: its lines, its photos, and whether
   // this person may tick them (the server's answer, not a guess).
   qc: { orderId: null, items: [], note: '', photos: [], canCheck: false, loading: false, writing: false, dirty: false, seq: 0 },
+  /**
+   * The bill of material, per order, for the panel that shows it.
+   *
+   * Deliberately cached by order id: opening the same order twice must not make
+   * the drawer ask the server again, and closing one order must not leave its
+   * sheet under the next order's name.
+   */
+  bom: { orderId: null, lines: [], totals: null, loading: false, error: '' },
+  /** The sheet being pasted, before it is saved. */
+  bomPaste: '',
+  /** What a lorry is carrying, being edited. */
+  ship: { dispatchId: null, lines: [], loading: false, saving: false },
+  /** The signature being typed, per dispatch. */
+  pod: { dispatchId: null, by: '', date: '', no: '' },
+  /**
+   * Quotations.
+   *
+   * Deliberately not in the snapshot: quoting history grows without bound where
+   * the order book does not, and a quote is one sheet a person opens. Fetched on
+   * open, like Activity, and cached in `fresh` so a repaint does not re-ask.
+   */
+  quotes: { rows: [], fresh: false, loading: false, failed: false, error: '' },
+  /** One quote open in the editor, and its unsaved rows. */
+  qedit: { id: null, quote: null, lines: [], totals: null, today: '', po: null, state: 'draft', next: null },
   // Access control is edited one role, then one person, at a time; `draft`
   // holds unsaved ticks so a repaint cannot quietly undo them.
   accessUI: { role: '', sub: '', draft: null },
@@ -1025,10 +1058,19 @@ const VIEWS = {
   analytics: { title: 'Analytics', sub: 'Throughput, department cycle times and delivery performance', icon: 'chart' },
   kit: { title: 'Dispatch kit', sub: 'The paperwork for one lorry load', icon: 'truck' },
   design: { title: 'Design desk', sub: 'Drawings on the desk, in the pool and waiting on the TL', icon: 'pen' },
+  // One desk per floor, drawn by one function: the same three questions a
+  // department asks every morning, answered where that department works.
+  purchase: { title: 'Purchase desk', sub: 'Material to raise, material on its way, and material that is late', icon: 'box' },
+  production: { title: 'Production floor', sub: 'Batches to start, batches on the floor, and what is running late', icon: 'gear' },
+  qc: { title: 'QC desk', sub: 'Inspection coming in, inspection on the sheet, and what failed', icon: 'shield' },
+  dispatchdesk: { title: 'Dispatch desk', sub: 'Ready to load, partly gone, and what is still standing in the yard', icon: 'truck' },
   reports: { title: 'Reports', sub: 'The documents that leave the building - print, or save as PDF', icon: 'file' },
   // The report itself is a document rather than a page: it carries which one,
   // and for an order file which order. Like the kit it is not in the nav.
   report: { title: 'Report', sub: 'An A4 document', icon: 'file' },
+  // The paper before the order. Quoting history grows without bound, which is
+  // why this screen fetches its own list instead of riding in the snapshot.
+  quotes: { title: 'Quotations', sub: 'What was offered, at what rate, and until when', icon: 'rupee' },
 };
 
 /* ── API ───────────────────────────────────────────────────── */
@@ -1509,7 +1551,7 @@ function orderSort(a, b) {
    what was there - not an approximation of it. */
 
 /** Text fields a modal can set on an order, so a patch can be previewed. */
-const ORDER_FIELDS = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date', 'conf_date',
+const ORDER_FIELDS = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'tables', 'po_date', 'conf_date',
   'due_date', 'priority', 'sales_owner', 'remarks', 'status', 'desired_date', 'production_date',
   'approval'];
 
@@ -2530,7 +2572,7 @@ function render() {
     // A hand-typed hash, or a tick the admin took away while this tab was open.
     // Nothing behind it is drawn, and nothing is fetched for it.
     const was = VIEWS[S.view] ? VIEWS[S.view].title : 'That screen';
-    const fallback = ['dashboard', 'orders', 'design', 'dispatch', 'reports', 'customers',
+    const fallback = ['dashboard', 'orders', 'design', 'purchase', 'production', 'qc', 'dispatchdesk', 'dispatch', 'reports', 'customers',
       'capacity', 'analytics', 'users', 'settings', 'activity', 'sessions']
       .find((v) => canPage(v));
     if (fallback) {
@@ -2603,6 +2645,10 @@ function render() {
     dashboard: viewDashboard,
     orders: viewOrders,
     design: viewDesign,
+    purchase: () => viewDesk('purchase'),
+    production: () => viewDesk('production'),
+    qc: () => viewDesk('qc'),
+    dispatchdesk: () => viewDesk('dispatch'),
     dispatch: viewDispatch,
     capacity: viewCapacity,
     users: viewUsers,
@@ -2615,6 +2661,7 @@ function render() {
     kit: viewKit,
     reports: viewReports,
     report: viewReport,
+    quotes: viewQuotes,
   })[S.view]();
   const viewEl = $('#view');
   // The view used to be torn down and rebuilt with a staggered "rise" animation
@@ -2920,7 +2967,9 @@ function renderNav() {
   // exactly the list the admin handed this account - nothing is drawn that the
   // screen behind it would refuse to open.
   const items = [
-    { id: 'dashboard' }, { id: 'orders' }, { id: 'design' }, { id: 'dispatch' }, { id: 'reports' }, { id: 'customers' },
+    { id: 'dashboard' }, { id: 'orders' }, { id: 'design' }, { id: 'purchase' }, { id: 'production' },
+    { id: 'qc' }, { id: 'dispatchdesk' }, { id: 'dispatch' }, { id: 'quotes' },
+    { id: 'reports' }, { id: 'customers' },
     { id: 'capacity' }, { id: 'analytics' },
     { sep: 'Administration' },
     { id: 'users' },
@@ -3017,6 +3066,60 @@ function ragBadge(rag) {
  * It also refuses to flatter itself. If QC has not been cleared, the sheet says
  * so in the stage list instead of showing a clean document.
  */
+/**
+ * What is on the lorry, as the sheet the customer signs.
+ *
+ * This page has called itself "Packing list & delivery challan" since it was
+ * written, and until now the only list on it was the order's stages: the parts
+ * went out on a PDF nobody could edit, and the printable kit showed a tonnage.
+ * A packing list without the packing is a heading.
+ *
+ * The tonnage still prints underneath, because it is what the invoice is worked
+ * out from and the two must be readable against each other.
+ */
+function kitParts(d, dispatchId) {
+  const lines = shipLinesOf(dispatchId);
+  const pieces = lines.filter((l) => (l.unit || 'Nos') === 'Nos')
+    .reduce((n, l) => n + (Number(l.qty) || 0), 0);
+  if (!lines.length) {
+    return `<section class="kit-parts empty">
+      <h2>Packing list</h2>
+      <p class="kit-none">No pieces were recorded against this lorry. The sheet still carries the tonnage
+      below, which is what the customer signs for at the gate.</p>
+      ${cap('disp') ? `<button type="button" class="btn ghost small no-print" data-act="ship-edit"
+        data-id="${esc(dispatchId)}">${icon('box')} Add the pieces</button>` : ''}
+    </section>`;
+  }
+  return `<section class="kit-parts">
+    <h2>Packing list</h2>
+    <table class="kit-lines">
+      <thead><tr>
+        <th class="n">#</th><th>Part code</th><th>Description</th><th>Section</th>
+        <th class="n">L (m)</th><th class="n">Qty</th><th>Unit</th><th>Finish</th><th>Remark</th>
+      </tr></thead>
+      <tbody>
+        ${lines.map((l, i) => `<tr>
+          <td class="n">${i + 1}</td>
+          <td class="mono">${esc(l.part_code || '-')}</td>
+          <td><b>${esc(l.component || 'Part')}</b></td>
+          <td>${esc(l.section || '-')}</td>
+          <td class="n">${l.length_m ? n3(l.length_m) : '-'}</td>
+          <td class="n">${n1(l.qty)}</td>
+          <td>${esc(l.unit || 'Nos')}</td>
+          <td>${esc(l.finish || '-')}</td>
+          <td class="rm">${esc(l.remark || '')}</td>
+        </tr>`).join('')}
+      </tbody>
+      <tfoot><tr>
+        <td colspan="5">${lines.length} line${lines.length === 1 ? '' : 's'}</td>
+        <td class="n" colspan="4">${pieces} Nos${d.qty ? ` · ${n1(d.qty)} MT` : ''}</td>
+      </tr></tfoot>
+    </table>
+    ${cap('disp') ? `<button type="button" class="btn ghost small no-print" data-act="ship-edit"
+      data-id="${esc(dispatchId)}">${icon('pencil')} Edit the pieces</button>` : ''}
+  </section>`;
+}
+
 function viewKit(orderId, dispatchId) {
   const kit = orderId ? { orderId, dispatchId } : (S.kit || {});
   const o = (S.d.orders || []).find((x) => x.id === kit.orderId);
@@ -3089,6 +3192,8 @@ function viewKit(orderId, dispatchId) {
         <div><span>Quantity</span><b>${n1(d.qty)} MT</b></div>
         <div><span>Dispatched</span><b>${fmt(d.adate || d.pdate)}</b></div>
       </div>
+
+      ${kitParts(d, dispatchId)}
 
       <section class="kit-two">
         <div>
@@ -3686,6 +3791,57 @@ function daysLeftChip(o) {
  * Each one is a chip, and a chip only exists when there is a number in it,
  * because "E-way -" on every row is noise, not information.
  */
+/**
+ * Where this lorry got to - and the one button that makes it true.
+ *
+ * "Dispatched" is a departure. The customer's question is delivery, and the only
+ * honest answer is a name and a date. The chip carries both; the control beside
+ * it records them.
+ */
+function shipStateHtml(x) {
+  const pod = x.pod_date || '';
+  const by = x.pod_by || '';
+  const left = x.adate || '';
+  const today = (S.d && S.d.today) || '';
+  const daysOut = left && today ? Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${left}T00:00:00Z`)) / 86400000) : 0;
+  if (pod) {
+    return `<span class="pod-chip done" title="Delivered${x.pod_no ? ' · POD ' + esc(x.pod_no) : ''}">
+      ${icon('check')}<span>Delivered${by ? ' · ' + esc(by) : ''}${x.pod_date ? ' · ' + fmt(x.pod_date) : ''}</span></span>`;
+  }
+  if (!left) return '';
+  return `<span class="pod-chip wait">
+      ${icon('clock')}<span>In transit${daysOut > 0 ? ` · ${daysOut}d out` : ''}</span></span>
+    ${cap('disp') ? `<button type="button" class="btn ghost small pod-btn" data-act="pod-open" data-id="${esc(x.id)}"
+      title="Record who signed for this load">${icon('pencil')}<span>Signed?</span></button>` : ''}`;
+}
+
+/**
+ * The manifest of one lorry, with its balance.
+ *
+ * On an order with a sheet, every row says what was ordered, what has gone and
+ * what is left - which is the only way to answer "how much of this is still with
+ * you" without walking to the yard.
+ */
+function shipManifestHtml(dispatchId) {
+  const lines = shipLinesOf(dispatchId);
+  if (!lines.length) {
+    return `<div class="empty" style="padding:16px 10px">
+      <span>No packing list on this lorry.</span>
+      ${cap('disp') ? `<button class="btn small ghost" data-act="ship-edit" data-id="${esc(dispatchId)}" style="margin-top:8px">${icon('box')} Add the pieces</button>` : ''}
+    </div>`;
+  }
+  const pieces = lines.filter((l) => (l.unit || 'Nos') === 'Nos')
+    .reduce((n, l) => n + (Number(l.qty) || 0), 0);
+  return `<div class="ship-list">
+    ${lines.map((l) => `<div class="ship-row">
+      <span class="ship-part"><b>${esc(l.component)}</b>${l.section ? `<small>${esc(l.section)}</small>` : ''}</span>
+      <span class="ship-qty num">${n1(l.qty)} ${esc(l.unit || 'Nos')}</span>
+    </div>`).join('')}
+    <div class="ship-foot"><span>Total</span><b>${pieces} Nos</b></div>
+    ${cap('disp') ? `<button class="btn ghost small" data-act="ship-edit" data-id="${esc(dispatchId)}">${icon('pencil')} Edit pieces</button>` : ''}
+  </div>`;
+}
+
 function dispPapers(x) {
   const chips = [
     ['Invoice', x.invoice],
@@ -4917,6 +5073,37 @@ function openDrawer(id, silent) {
 
     <div class="card tight" style="margin-bottom:14px">
       <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('box')}</span>
+          <div><p class="h-eyebrow">Works</p><h3>Bill of material</h3></div></div>
+        ${(S.d.bom && S.d.bom.orders && (S.d.bom.orders[o.id] || []).length)
+          ? `<span class="hint">${(S.d.bom.orders[o.id] || []).length} parts</span>` : ''}
+      </div>
+      <div data-bom-body="${esc(o.id)}">${bomHtml(o.id)}</div>
+    </div>
+
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('flame')}</span>
+          <div><p class="h-eyebrow">Outside</p><h3>Job work</h3></div></div>
+        <div class="inline">
+          ${oJobsOf(o.id).length ? `<span class="count-pill">${oJobsOf(o.id).length}</span>` : ''}
+          <button class="btn ghost small" data-act="jw-new" data-order="${esc(o.id)}">+ Send out</button>
+        </div>
+      </div>
+      <div data-jw-body="${esc(o.id)}">${outsideHtml(o.id)}</div>
+    </div>
+
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('rupee')}</span>
+          <div><p class="h-eyebrow">Money</p><h3>Payment</h3></div></div>
+        <div class="inline">${payTermsButton(o)}</div>
+      </div>
+      <div data-pay-body="${esc(o.id)}">${payHtml(o.id)}</div>
+    </div>
+
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('truck')}</span>
           <div><p class="h-eyebrow">Logistics</p><h3>Dispatches</h3></div></div>
         <div class="inline">
@@ -4930,7 +5117,9 @@ function openDrawer(id, silent) {
           <span class="disp-main">
             <b>${n1(x.qty)} MT</b>
             <small>${x.adate ? fmt(x.adate) : 'not dispatched yet'}${x.vehicle ? ' · ' + esc(x.vehicle) : ''}${x.transporter ? ' · ' + esc(x.transporter) : ''}</small>
+            ${shipStateHtml(x)}
             ${dispPapers(x)}
+            <div class="disp-manifest">${shipManifestHtml(x.id)}</div>
           </span>
           <a class="btn ghost small kit-link" href="#/report/invoice/${encodeURIComponent(x.id)}"
             title="${x.invoice ? 'Invoice ' + esc(x.invoice) : 'Invoice sheet - no number yet'}">${icon('file')}<span>${x.invoice ? 'Invoice' : 'Challan'}</span></a>
@@ -6863,6 +7052,1767 @@ function viewDesign() {
   </div>`;
 }
 
+/* ── the department desks ───────────────────────────────────────
+ *
+ * Five floors ask the same question every morning: what is on my desk, what is
+ * in the pool, and what is late. The Design desk answered it first and its
+ * shape was right, so this is that shape written once and driven from a
+ * profile - not four more copies of it.
+ *
+ * The Design desk keeps its own function and its own words; `viewDesk` is the
+ * same idea for the floors that had no screen and no word yet. Every tab here
+ * is a question the floor actually asks, and every list is read from the same
+ * snapshot the rest of the app draws from: no new endpoint, no new table.
+ */
+
+/** The numbered stage meta for a key, or a fallback that still renders. */
+function stageMetaFor(key) {
+  const meta = (S.d && S.d.meta && Array.isArray(S.d.meta.stages)) ? S.d.meta.stages : [];
+  const hit = meta.find((m) => m.key === key);
+  if (hit) return hit;
+  const fallback = {
+    mat: { key: 'mat', no: 3, label: 'Material procurement', actual: 'Material planning', dept: 'Purchase' },
+    ps: { key: 'ps', no: 4, label: 'Production start', actual: 'Production', dept: 'Production' },
+    pf: { key: 'pf', no: 4, label: 'Production completion', actual: 'Production', dept: 'Production' },
+    qc: { key: 'qc', no: 5, label: 'QC inspection', actual: 'Quality inspection', dept: 'QA / QC' },
+    dsp: { key: 'dsp', no: 6, label: 'Dispatch', actual: 'Packing & dispatch', dept: 'Dispatch' },
+  }[key];
+  return fallback || { key, no: 0, label: key, actual: key, dept: '' };
+}
+
+/** Which floor is the one after this step - the people who find the fault. */
+const NEXT_STAGE_OF = { des: 'apr', sal: 'des', apr: 'mat', mat: 'ps', ps: 'pf', pf: 'qc', qc: 'dsp' };
+
+/**
+ * The four floors, and the two facts each of them needs.
+ *
+ * `arrived` is when the order has actually reached this floor - the step before
+ * is done, so there is something to work on. `open` is when the floor still has
+ * work: a batch stays on the Production floor from the moment it starts until
+ * Production is *complete*, which is two ticks, not one. Getting that wrong is
+ * how a running batch falls off the floor it is sitting on.
+ *
+ * `poolKey` is the tick that takes the work into somebody's hands, so the pool
+ * and "my work" are cut from the same seam the stage table uses.
+ */
+const DESK_PROFILES = {
+  purchase: {
+    stage: 'mat',
+    page: 'page_purchase',
+    title: 'Purchase desk',
+    sub: 'Material to raise, material on its way, and material that is late',
+    icon: 'box',
+    eyebrow: 'Purchase desk',
+    // Material can be raised once the drawing exists - it runs beside approval,
+    // which is the same overlap the plan itself makes.
+    arrived: (o) => !!((o.a || {}).des),
+    open: (o) => !(o.a || {}).mat,
+    poolKey: 'mat',
+    empty: {
+      pool: ['Nothing to raise', 'New orders arrive here as soon as the drawing is done.'],
+      mine: ['Nothing on your desk', 'Material you take lands here, with its planned date.'],
+      late: ['Nothing is late', 'Every order on this desk is inside its date.'],
+      all: ['No material is pending', 'Every order on the book has its material in.'],
+    },
+    labels: { pool: 'To raise', mine: 'My work', late: 'Late', all: 'All purchase' },
+    defaultTab: 'pool',
+  },
+  production: {
+    stage: 'ps',
+    page: 'page_production',
+    title: 'Production floor',
+    sub: 'Batches to start, batches on the floor, and what is running late',
+    icon: 'gear',
+    eyebrow: 'Production floor',
+    arrived: (o) => !!((o.a || {}).mat),
+    // Two ticks make one floor: it opens at Production start and closes only at
+    // Production completion. Until then the batch is standing in the shop.
+    open: (o) => !((o.a || {}).pf),
+    poolKey: 'ps',
+    empty: {
+      pool: ['Nothing to start', 'A batch arrives here when its drawing is approved and its material is in.'],
+      mine: ['Nothing on the floor', 'A batch you start lands here until it is finished.'],
+      late: ['Nothing is late', 'Every batch on the floor is inside its date.'],
+      all: ['No batch is open', 'Every order on the book has been produced.'],
+    },
+    labels: { pool: 'To start', mine: 'Running', late: 'Late', all: 'All production' },
+    defaultTab: 'pool',
+  },
+  qc: {
+    stage: 'qc',
+    page: 'page_qc',
+    title: 'QC desk',
+    sub: 'Inspection coming in, inspection on the sheet, and what failed',
+    icon: 'shield',
+    eyebrow: 'QC desk',
+    arrived: (o) => !!((o.a || {}).pf),
+    open: (o) => !(o.a || {}).qc,
+    // An inspection is a pool by nature: whoever is free picks it up. There is
+    // no "my work" here, and inventing one would draw a second Design desk.
+    poolKey: 'qc',
+    noMine: true,
+    empty: {
+      pool: ['Nothing to inspect', 'A batch arrives here the moment Production finishes it.'],
+      late: ['Nothing is late', 'Every inspection on this desk is inside its date.'],
+      all: ['No inspection is pending', 'Every order on the book has been cleared.'],
+    },
+    labels: { pool: 'To inspect', late: 'Late', all: 'All inspections' },
+    defaultTab: 'pool',
+  },
+  dispatch: {
+    stage: 'dsp',
+    page: 'page_dispatchdesk',
+    title: 'Dispatch desk',
+    sub: 'Ready to load, partly gone, and what is still standing in the yard',
+    icon: 'truck',
+    eyebrow: 'Dispatch desk',
+    arrived: (o) => !!((o.a || {}).qc),
+    open: (o) => !(o.a || {}).dsp,
+    poolKey: 'dsp',
+    empty: {
+      pool: ['Nothing is ready', 'An order arrives here when QC clears it.'],
+      mine: ['Nothing is being loaded', 'A load you take lands here until the lorry leaves.'],
+      late: ['Nothing is late', 'Every load on this desk is inside its date.'],
+      all: ['Nothing is waiting to go', 'Every order on the book has left the yard.'],
+    },
+    labels: { pool: 'Ready to load', mine: 'Loading', late: 'Late', all: 'All dispatch' },
+    defaultTab: 'pool',
+  },
+};
+
+/** The profile for a page, or null when the page is not a desk. */
+function deskProfileFor(view) {
+  return DESK_PROFILES[view] || null;
+}
+
+/** The people on a stage of an order, the same shape the stage table reads. */
+function deskPeople(o, stage) {
+  const a = ((o.asg || {})[stage]) || {};
+  if (Array.isArray(a.all) && a.all.length) return a.all.filter((p) => p && p.sub);
+  return a.sub ? [{ sub: a.sub, name: a.name }] : [];
+}
+
+/** How long is left on this step - the same number the Stages card shows. */
+function deskDue(o, stage) {
+  const d = ((o.live && o.live.countdown) || {})[stage];
+  if (d === null || d === undefined) return { text: '', tone: '', days: 9999 };
+  if (d < 0) return { text: `${Math.abs(d)}d late`, tone: 'late', days: d };
+  if (d === 0) return { text: 'due today', tone: 'today', days: d };
+  return { text: `${d}d left`, tone: '', days: d };
+}
+
+/** Where this order has got to on this step, in the words the floor uses. */
+function deskState(o, stage) {
+  const appr = ((o.apr || {})[stage]) || {};
+  if (appr.state === 'changes') return { label: 'Changes needed', tone: 'bad', icon: 'warn' };
+  if ((o.hold || {})[stage]) return { label: 'On hold', tone: 'wait', icon: 'clock' };
+  if (o.a && o.a[stage]) return { label: 'Done', tone: 'done', icon: 'check' };
+  if (deskPeople(o, stage).length) return { label: 'In progress', tone: 'on', icon: 'clock' };
+  return { label: 'Not started', tone: 'idle', icon: 'clock' };
+}
+
+/**
+ * One floor's desk.
+ *
+ * Read top to bottom: who am I on this floor, what can I do, which list am I
+ * looking at, then draw four cards and the rows behind them. Nothing here
+ * writes; accepting, assigning and finishing are the same handlers the stage
+ * table already uses, so a desk cannot drift from the drawer.
+ */
+function viewDesk(view) {
+  const P = DESK_PROFILES[view];
+  if (!P) return '';
+  const m = stageMetaFor(P.stage);
+  const stage = P.stage;
+  const team = stageTeam(m);
+  const me = (S.d.me || {}).sub;
+  const mayAct = cap(stage);
+  const all = (S.d.orders || []).filter((o) => o && o.status === 'open');
+
+  // What this floor actually has in front of it: the order has reached the
+  // floor, and the floor has not finished with it. A closed order is on no
+  // desk at all, and an order that has not arrived is on a floor below.
+  const live = all.filter((o) => P.arrived(o) && P.open(o));
+  const pool = live.filter((o) => !(o.a || {})[P.poolKey] && !deskPeople(o, P.poolKey).length);
+  const mine = P.noMine
+    ? []
+    : live.filter((o) => deskPeople(o, P.poolKey).some((p) => p.sub === me));
+  // "Late" is its own list, drawn from the same rows, so the tab and the card
+  // above it can never disagree about how many are late.
+  const lateAll = live.filter((o) => deskDue(o, stage).days < 0);
+  const changes = live.filter((o) => (((o.apr || {})[stage]) || {}).state === 'changes');
+
+  const wanted = (S.deskTab || {})[view];
+  const tabIds = ['pool', 'mine', 'late', 'changes', 'all']
+    .filter((id) => P.labels[id] && !(id === 'mine' && P.noMine)
+      && !(id === 'changes' && !changes.length));
+  const countOf = (id) => (id === 'pool' ? pool.length : id === 'mine' ? mine.length
+    : id === 'late' ? lateAll.length : id === 'changes' ? changes.length : live.length);
+  const tabs = tabIds.map((id) => ({ id, label: P.labels[id], count: countOf(id) }));
+
+  const tab = tabs.some((t) => t.id === wanted) ? wanted : P.defaultTab;
+  const list = tab === 'mine' ? mine : tab === 'pool' ? pool
+    : tab === 'late' ? lateAll : tab === 'changes' ? changes : live;
+  const ordered = list.slice().sort((a, b) =>
+    deskDue(a, stage).days - deskDue(b, stage).days || String(a.id).localeCompare(String(b.id)));
+
+  const empty = P.empty[tab] || P.empty.all;
+  const load = new Map();
+  for (const o of live) {
+    for (const p of deskPeople(o, stage)) {
+      const key = p.name || p.sub;
+      load.set(key, (load.get(key) || 0) + 1);
+    }
+  }
+  const loadChips = [...load.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([name, n]) => `<span class="dsg-load">${esc(name)} <b>${n}</b></span>`).join('');
+
+  const rowHtml = (o) => {
+    const st = deskState(o, stage);
+    const due = deskDue(o, stage);
+    const plan = ((o.live || {}).plan || {})[stage];
+    const people = deskPeople(o, stage);
+    const onIt = people.some((p) => p.sub === me);
+    const assignRight = stageAssignRight(m, onIt);
+    const canTake = !(o.a || {})[stage] && !people.length && mayAct;
+    const appr = ((o.apr || {})[stage]) || {};
+    const why = appr.note
+      ? `<div class="dsg-why">${icon('reopen')}
+          <div class="dsg-why-txt">
+            <b title="${esc(appr.note)}">${esc(appr.note)}</b>
+            <small>${esc(nameOfSub(appr.by) || 'a colleague')}${appr.at ? ` · ${fmt(String(appr.at).slice(0, 10))}` : ''}</small>
+          </div>
+        </div>`
+      : '';
+    const attr = `data-order="${esc(o.id)}" data-stage="${esc(stage)}"`;
+    return `<div class="dsg-row">
+      <div class="dsg-main">
+        <div class="dsg-line">
+          <button type="button" class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(o.id)}</button>
+          <span class="dsg-cust" title="${esc(o.customer || 'Customer')}">${esc(o.customer || 'Customer')}</span>
+          <span class="stage-chip ${esc(st.tone)}">${icon(st.icon)}<span>${esc(st.label)}</span></span>
+        </div>
+        <div class="dsg-meta">
+          <span>${esc(n1(o.kwp))} kWp</span><span class="dot">·</span>
+          <span>${esc(n1(o.mt))} MT</span><span class="dot">·</span>
+          <span class="dsg-date">${icon('calendar')}${esc(plan ? fmt(plan) : '-')}</span>
+          ${due.text ? `<span class="dsg-when ${esc(due.tone)}">${esc(due.text)}</span>` : ''}
+          ${o.files ? `<button type="button" class="dsg-files" data-act="look" data-id="${esc(o.id)}"
+            title="Look at the ${o.files === 1 ? 'file' : o.files + ' files'} on ${esc(o.id)}">${icon('paperclip')}${o.files}</button>` : ''}
+          ${(o.priority && o.priority !== 'Normal') ? `<span class="badge grey">${esc(o.priority)}</span>` : ''}
+        </div>
+        ${why}
+      </div>
+      <div class="dsg-side">
+        ${people.length || assignRight
+          ? `<div class="dsg-who stage-who">${assignRight
+              ? stagePickHtml(o, m, team, (o.asg || {})[stage] || {}, 'Assign to')
+              : `<span class="who-stack">${whoLines(people.map((p) => p.name || p.sub))}</span>`}</div>`
+          : '<span class="dsg-none">Nobody yet</span>'}
+        ${canTake ? `<button type="button" class="btn small primary" data-act="stage-claim" data-id="${esc(o.id)}" data-stage="${esc(stage)}">${icon('user')} Accept</button>` : ''}
+      </div>
+    </div>`;
+  };
+
+  const card = (tabId, html) => (tabs.some((t) => t.id === tabId)
+    ? `<button type="button" class="dsg-kpi" data-act="desk-tab" data-tab="${tabId}"
+        title="Show ${esc(P.labels[tabId] || tabId)}">${html}</button>`
+    : `<div class="dsg-kpi flat">${html}</div>`);
+
+  return `
+  <div class="grid cols-4">
+    ${card('mine', kpiTile(P.labels.mine || 'My work', mine.length, mine.length === 1 ? 'order on your desk' : 'orders on your desk', 'accent'))}
+    ${card('pool', kpiTile(P.labels.pool, pool.length, 'waiting to be taken', pool.length ? 'amber' : 'green'))}
+    ${card('late', kpiTile('Late', lateAll.length, 'past their date', lateAll.length ? 'red' : 'green'))}
+    ${card('all', kpiTile(P.labels.all, live.length, 'open on this floor', 'blue'))}
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="dsg-head">
+      <div class="lead"><span class="head-ico grey">${icon(P.icon)}</span>
+        <div><p class="h-eyebrow">${esc(P.eyebrow)}</p><h3>${esc(m.label)}</h3></div></div>
+      <div class="set-tabs" role="tablist" aria-label="${esc(P.title)}">
+        ${tabs.map((t) => `<button type="button" class="set-tab${t.id === tab ? ' on' : ''}"
+          role="tab" aria-selected="${t.id === tab ? 'true' : 'false'}"
+          data-act="desk-tab" data-tab="${esc(t.id)}">${esc(t.label)} <span class="tab-n">${t.count}</span></button>`).join('')}
+      </div>
+    </div>
+    ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the team</span>${loadChips}</div>` : ''}
+    ${ordered.length
+      ? `<div class="dsg-list">${ordered.map(rowHtml).join('')}</div>`
+      : `<div class="dsg-empty"><strong>${esc(empty[0])}</strong><span>${esc(empty[1])}</span></div>`}
+  </div>`;
+}
+
+/* ── when the lorry leaves ──────────────────────────────────────
+ *
+ * A load is not dispatched because a step was ticked; it is dispatched when the
+ * lorry leaves. These list the orders that are past QC, so the person loading
+ * the truck works from the same rows as the person who cleared it.
+ */
+function dispatchQueue() {
+  return (S.d.orders || [])
+    .filter((o) => o && o.status === 'open' && (o.a || {}).qc && !(o.a || {}).dsp)
+    .sort((a, b) => deskDue(a, 'dsp').days - deskDue(b, 'dsp').days);
+}
+
+/** Orders that have started going but not finished: the balance still in the yard. */
+function dispatchPartly() {
+  return (S.d.orders || [])
+    .filter((o) => o && o.status === 'open' && ((o.live || {}).dispatchedMt > 0))
+    .sort((a, b) => ((b.live || {}).balanceMt || 0) - ((a.live || {}).balanceMt || 0));
+}
+
+/* ── the bill of material, on the order ─────────────────────────
+ *
+ * The order already says what it weighs. This says what it is made of: the parts
+ * on one table, the finish each one needs, and - when it is priced - what the
+ * sheet comes to. The sheet is loaded on demand, because a drawer that fetched
+ * fourteen lines for every order would cost a request nobody asked for.
+ */
+const BOM_FINISHES = ['HDG', 'GP', 'GL', 'MS', 'SS', 'Paint'];
+
+function bomLines() {
+  return (S.d.bom && S.d.bom.orders && S.d.bom.orders[S.bom.orderId]) || S.bom.lines || [];
+}
+
+/** The same arithmetic the Worker uses, on the rows already on screen. */
+function bomWeigh(lines, tables) {
+  const t = Math.max(1, Number(tables) || 1);
+  let kg = 0;
+  let pieces = 0;
+  for (const l of lines || []) {
+    const code = String(l.part_code || '').toUpperCase();
+    const name = String(l.component || '').toUpperCase();
+    const hardware = code.startsWith('HW') || /\b(BOLT|NUT|WASHER|FASTENER)\b/.test(name);
+    const per = Number(l.pc_wt) || (Number(l.length_m) > 0 && Number(l.unit_wt) > 0
+      ? Number(l.length_m) * Number(l.unit_wt) : Number(l.unit_wt) || 0);
+    if (!hardware) kg += per * (Number(l.qty) || 0) * t;
+    pieces += (Number(l.qty) || 0) * t;
+  }
+  return { kg: Math.round(kg * 100) / 100, pieces };
+}
+
+function bomHtml(orderId) {
+  const o = (S.d.orders || []).find((x) => x.id === orderId) || {};
+  const loaded = S.bom.orderId === orderId;
+  // The snapshot carries a sheet only for the orders that have one - an order
+  // with no BOM has no key at all, and an older snapshot has no `bom` at all.
+  const sent = (S.d.bom && S.d.bom.orders) || {};
+  const lines = sent[orderId] || (loaded ? S.bom.lines : []) || [];
+  const tables = Math.max(1, Number(o.tables) || 1);
+  const can = cap('order');
+  if (!lines.length) {
+    return `<div class="bom-empty">
+      <span>No bill of material on this order.</span>
+      ${can ? `<div class="inline" style="margin-top:10px">
+        <button class="btn small primary" data-act="bom-pick" data-id="${esc(orderId)}">${icon('box')} Use a configuration</button>
+        <button class="btn small ghost" data-act="bom-paste" data-id="${esc(orderId)}">${icon('file')} Paste a sheet</button>
+      </div>` : ''}
+    </div>`;
+  }
+  const w = bomWeigh(lines, tables);
+  const kwpOf = Number(o.kwp) || 0;
+  const perKwp = kwpOf > 0 ? Math.round((w.kg / kwpOf) * 10) / 10 : null;
+  return `
+  <div class="bom-sum">
+    <span class="bom-fig"><b>${n1(w.kg)}</b> kg</span>
+    <span class="bom-fig"><b>${w.pieces}</b> pieces</span>
+    <span class="bom-fig"><b>${tables}</b> table${tables === 1 ? '' : 's'}</span>
+    ${perKwp ? `<span class="bom-fig" title="Kilograms of steel per kWp - the number that catches a wrong sheet"><b>${perKwp}</b> kg/kWp</span>` : ''}
+  </div>
+  <div class="bom-table">
+    <div class="bom-head"><span>#</span><span>Part</span><span>Section</span><span>Finish</span><span class="num">L (m)</span><span class="num">Qty</span></div>
+    ${lines.map((l, i) => `<div class="bom-row">
+      <span class="mono dim">${esc(l.item_no || i + 1)}</span>
+      <span class="bom-part"><b>${esc(l.component)}</b>${l.part_code ? `<small>${esc(l.part_code)}</small>` : ''}</span>
+      <span class="bom-sec">${esc(l.section || '-')}</span>
+      <span class="fin ${esc(String(l.finish || 'HDG').toLowerCase())}">${esc(l.finish || 'HDG')}</span>
+      <span class="num">${l.length_m ? n1(l.length_m) : '-'}</span>
+      <span class="num">${n1((Number(l.qty) || 0) * tables)}</span>
+    </div>`).join('')}
+  </div>
+  ${can ? `<div class="inline" style="margin-top:10px">
+    <button class="btn small ghost" data-act="bom-pick" data-id="${esc(orderId)}">${icon('box')} Change configuration</button>
+    <button class="btn small ghost" data-act="bom-clear" data-id="${esc(orderId)}">Clear sheet</button>
+  </div>` : ''}`;
+}
+
+/**
+ * Pick a configuration for this order.
+ *
+ * The list is the shop's own product list, and each row carries its weight, so
+ * the person choosing can see which sheet is the right one without opening it.
+ */
+function bomPickModal(orderId) {
+  const configs = (S.d.bom && S.d.bom.configs) || [];
+  if (!configs.length) {
+    toast('No configuration saved yet - paste a sheet instead', 'warn', 'Bill of material');
+    return bomPasteModal(orderId);
+  }
+  modal({
+    title: 'Which configuration?',
+    sub: 'The sheet is copied onto the order, so editing it later cannot change this order.',
+    body: `<div class="bom-picks">${configs.map((c) => {
+      const w = bomWeigh(c.lines || [], 1);
+      return `<button type="button" class="bom-pick-row" data-act="bom-apply"
+        data-id="${esc(orderId)}" data-cfg="${esc(c.id)}">
+        <span class="bom-pick-code mono">${esc(c.code)}</span>
+        <span class="bom-pick-name">${esc(c.name || c.code)}</span>
+        <span class="bom-pick-meta">${(c.lines || []).length} parts · ${n1(w.kg)} kg${c.module_wp ? ` · ${c.module_wp} Wp` : ''}</span>
+      </button>`;
+    }).join('')}</div>
+    <div class="modal-foot-line">
+      <button type="button" class="btn ghost small" data-act="bom-paste" data-id="${esc(orderId)}">Paste a one-off sheet instead</button>
+    </div>`,
+    submit: null,
+  });
+}
+
+/** Paste the sheet the design floor already keeps. */
+function bomPasteModal(orderId) {
+  modal({
+    title: 'Paste the sheet',
+    sub: 'Copy the rows out of Excel and paste them here - tab or comma separated. A heading row is ignored.',
+    body: `<textarea class="bom-paste" rows="12" spellcheck="false"
+        data-bom-paste placeholder="ITEM NO&#9;PART CODE&#9;COMPONENT DESCRIPTION&#9;PROFILE/SECTION&#9;FINISH&#9;LENGTH (M)&#9;UNIT WT.&#9;WT./PC&#9;ACTUAL WEIGHT&#9;QTY">${esc(S.bomPaste || '')}</textarea>
+      <p class="hint">Columns: item no, part code, component, section, finish, length, unit weight, per-piece weight, qty.</p>`,
+    submit: 'Save the sheet',
+    submitClass: 'primary',
+    onSubmit: async (body) => {
+      const sheet = body.querySelector('[data-bom-paste]')?.value || '';
+      await apiWithDelta(`/api/orders/${encodeURIComponent(orderId)}/bom/paste`, 'POST', {
+        sheet, tables: 1, modules: 0, module_wp: 0,
+      }).then((res) => {
+        loadBom(orderId, true);
+        toast('Sheet saved', 'ok', 'Bill of material');
+        return res;
+      });
+    },
+  });
+}
+
+/** Read the order's sheet, once. */
+async function loadBom(orderId, force) {
+  if (!force && S.bom.orderId === orderId) return;
+  S.bom = { ...S.bom, orderId, loading: true, error: '', lines: [] };
+  try {
+    const res = await api(`/api/orders/${encodeURIComponent(orderId)}/bom`);
+    if (S.bom.orderId !== orderId) return;
+    S.bom = { orderId, lines: res.lines || [], totals: res.totals || null, loading: false, error: '' };
+    render();
+  } catch (e) {
+    S.bom = { orderId, lines: [], totals: null, loading: false, error: e.message };
+    render();
+  }
+}
+
+/* ── the work that leaves the gate ──────────────────────────────
+ *
+ * Galvanising and powder coating happen in somebody else's shed. The shop's
+ * question is never "what is the status" - it is "how much of my steel is out,
+ * and how much came back". So the block leads with three weights and the money
+ * follows them, rather than a status field with the numbers buried behind it.
+ *
+ * Mirrors `src/outside.ts`, for the same reason `payState` mirrors `payPlan`:
+ * the figure must move as the person types a weighment, and a round trip to
+ * multiply two numbers is not a feature.
+ */
+
+const OUTSIDE_BASES = [
+  { key: 'kg', label: 'By kg', unit: 'kg', note: 'The galvaniser weighs the steel going through the bath.' },
+  { key: 'kwp', label: 'By kWp', unit: 'kWp', note: 'Charged against the array, not the steel.' },
+  { key: 'nos', label: 'By piece', unit: 'Nos', note: 'Per part. Reads naturally for machining.' },
+];
+
+const OUTSIDE_STATES = {
+  draft: { label: 'Being written', tone: 'mute' },
+  out: { label: 'Out with the vendor', tone: 'warn' },
+  back: { label: 'Back', tone: 'ok' },
+  billed: { label: 'Billed', tone: 'info' },
+  closed: { label: 'Closed', tone: 'mute' },
+};
+
+const oNum = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+const oRound = (n, p = 2) => Math.round((Number(n) || 0) * (10 ** p)) / (10 ** p);
+const oUnitOf = (basis) => (OUTSIDE_BASES.find((b) => b.key === basis) || OUTSIDE_BASES[0]).unit;
+
+/** What this job is charging for, mirroring `outsideQty`. */
+function oQty(job) {
+  if (job.basis === 'nos') {
+    if (oNum(job.back_nos) > 0) return oRound(oNum(job.back_nos), 3);
+    if (oNum(job.sent_nos) > 0) return oRound(oNum(job.sent_nos), 3);
+    return null;
+  }
+  if (job.basis === 'kwp') return oNum(job.kwp) > 0 ? oRound(oNum(job.kwp), 3) : null;
+  if (oNum(job.back_kg) > 0) return oRound(oNum(job.back_kg), 3);
+  if (oNum(job.sent_kg) > 0) return oRound(oNum(job.sent_kg), 3);
+  return null;
+}
+
+function oQtyLabel(job) {
+  if (job.basis === 'nos') {
+    if (oNum(job.back_nos) > 0) return 'pieces back';
+    if (oNum(job.sent_nos) > 0) return 'pieces sent';
+    return 'pieces not counted';
+  }
+  if (job.basis === 'kwp') return oNum(job.kwp) > 0 ? 'capacity' : 'capacity not set';
+  if (oNum(job.back_kg) > 0) return 'weight back';
+  if (oNum(job.sent_kg) > 0) return 'weight sent';
+  return 'not weighed';
+}
+
+/** The vendor's bill, mirroring `outsideCost`. No overhead: this is money out. */
+function oCost(job) {
+  const rate = oNum(job.rate);
+  const gstPct = job.gst_pct === null || job.gst_pct === undefined || job.gst_pct === ''
+    ? 18 : Math.min(100, Math.max(0, Number(job.gst_pct) || 0));
+  const qty = oQty(job);
+  const priced = qty !== null && rate > 0;
+  const basic = priced ? oRound(rate * qty) : 0;
+  const gst = oRound((basic * gstPct) / 100);
+  return { rate, qty, basic, gstPct, gst, total: oRound(basic + gst), priced };
+}
+
+/** The missing weight, mirroring `outsideShrink`. */
+function oShrink(job) {
+  const sent = oNum(job.sent_kg);
+  const back = oNum(job.back_kg);
+  if (sent <= 0 || back <= 0) return { lostKg: null, lostPct: null, verdict: '', tone: 'none' };
+  const lostKg = oRound(sent - back, 3);
+  const lostPct = oRound((lostKg / sent) * 100);
+  if (lostKg < 0) {
+    return { lostKg, lostPct, tone: 'heavy',
+      verdict: `${oRound(Math.abs(lostKg), 3)} kg came back heavier. Zinc, or the scale drifted.` };
+  }
+  if (lostPct <= 1) return { lostKg, lostPct, tone: 'ok', verdict: `${lostKg} kg stayed behind. Normal for a bath.` };
+  if (lostPct <= 3) return { lostKg, lostPct, tone: 'watch', verdict: `${lostKg} kg gone, ${lostPct}%. Worth a word.` };
+  if (lostPct <= 5) return { lostKg, lostPct, tone: 'bad', verdict: `${lostPct}% gone. Ask before paying.` };
+  return { lostKg, lostPct, tone: 'bad', verdict: `${lostPct}% did not come back. Hold the bill.` };
+}
+
+/** Where the job is, mirroring `outsideState`: the numbers win over the button. */
+function oState(job) {
+  const sent = oNum(job.sent_kg) > 0 || oNum(job.sent_nos) > 0;
+  const back = oNum(job.back_kg) > 0 || oNum(job.back_nos) > 0;
+  if (!sent && !back) return 'draft';
+  if (sent && !back) return 'out';
+  if (back && !String(job.bill_no || '').trim()) return 'back';
+  if (String(job.status || '') === 'closed') return 'closed';
+  return 'billed';
+}
+
+function oNext(state) {
+  return {
+    draft: { key: 'out', label: 'Send out' },
+    out: { key: 'back', label: 'It came back' },
+    back: { key: 'billed', label: 'Enter the bill' },
+    billed: { key: 'closed', label: 'Mark paid' },
+  }[state] || null;
+}
+
+function oChip(state) {
+  const meta = OUTSIDE_STATES[state] || OUTSIDE_STATES.draft;
+  return `<span class="jw-chip ${meta.tone}">${esc(meta.label)}</span>`;
+}
+
+/** The jobs on this order, from the block's own cache. */
+function oJobsOf(orderId) {
+  const all = (S.outside && S.outside.rows) || [];
+  return all.filter((j) => String(j.order_id) === String(orderId));
+}
+
+/**
+ * The outside-process block on the order.
+ *
+ * Three weighments and a rate, in that order, because that is the order the
+ * facts arrive in: steel goes out, steel comes back, the bill follows. The loss
+ * sits between the first two rather than at the end, so it cannot be read as a
+ * footnote to the money.
+ */
+function outsideHtml(orderId) {
+  const jobs = oJobsOf(orderId);
+  const st = S.outside || {};
+  if (!st.loaded && !st.loading) {
+    // Kicked off here, answered into this block's own host. It does not repaint
+    // the drawer, so calling it from inside the markup is safe.
+    loadOutside(orderId);
+    return '<p class="hint" style="padding:10px 0">Reading the job work…</p>';
+  }
+  if (st.loading && !jobs.length) return '<p class="hint" style="padding:10px 0">Reading the job work…</p>';
+  if (st.error) return `<p class="hint" style="padding:10px 0">${esc(st.error)}</p>`;
+
+  if (!jobs.length) {
+    return `<div class="jw-empty">
+      <p>Nothing has gone out for processing on this order.</p>
+      <p class="hint">Galvanising, powder coating, machining - anything done in somebody else's shed goes out on a challan and comes back weighed.</p>
+    </div>`;
+  }
+
+  // The order's steel, so the ledger can say how much of it is away.
+  const o = (S.d.orders || []).find((x) => String(x.id) === String(orderId));
+  const bomLines = ((S.d.bom && S.d.bom.orders && S.d.bom.orders[orderId]) || []);
+  const orderKg = bomLines.reduce((n, l) => n + (Number(l.weight) || 0), 0) * 1 || 0;
+
+  const sentKg = jobs.reduce((n, j) => n + oNum(j.sent_kg), 0);
+  const backKg = jobs.reduce((n, j) => n + oNum(j.back_kg), 0);
+  const away = jobs.filter((j) => oState(j) === 'out');
+  // Only jobs that have actually been priced contribute. An unweighed job added
+  // in as a zero turns "not weighed yet" into "no charge", and the bar is the one
+  // place a reader looks for what this order has cost.
+  const pricedJobs = jobs.filter((j) => oCost(j).priced);
+  const money = pricedJobs.reduce((n, j) => n + oCost(j).total, 0);
+  const unpriced = jobs.length - pricedJobs.length;
+  const outKg = Math.max(0, oRound(sentKg - backKg, 3));
+  const over = orderKg > 0 && sentKg > orderKg * 1.01;
+
+  const rows = jobs.map((j) => {
+    const state = oState(j);
+    const cost = oCost(j);
+    const shrink = oShrink(j);
+    const next = oNext(state);
+    return `<div class="jw-row" data-jw="${esc(j.id)}">
+      <div class="jw-main">
+        <div class="jw-line1">
+          <b class="mono">${esc(j.no)}</b>
+          ${oChip(state)}
+          <span class="jw-proc">${esc(j.process)}</span>
+          <span class="jw-vendor">${esc(j.vendor)}</span>
+        </div>
+        <div class="jw-weigh">
+          <span><i>sent</i> <b>${j.sent_kg === null ? 'not weighed' : n1(j.sent_kg) + ' kg'}</b></span>
+          <span class="jw-arrow">→</span>
+          <span><i>back</i> <b>${j.back_kg === null ? 'not yet' : n1(j.back_kg) + ' kg'}</b></span>
+          ${shrink.tone !== 'none' ? `<span class="jw-shrink ${shrink.tone}" title="${esc(shrink.verdict)}">${shrink.lostKg > 0 ? `${oRound(shrink.lostPct, 2)}% short` : 'heavier'}</span>` : ''}
+          ${j.challan_no ? `<span class="jw-chal mono">${esc(j.challan_no)}</span>` : ''}
+        </div>
+        ${shrink.tone === 'bad' || shrink.tone === 'heavy' ? `<div class="jw-verdict ${shrink.tone}">${esc(shrink.verdict)}</div>` : ''}
+      </div>
+      <div class="jw-money">
+        ${cost.priced
+          ? `<b>${inr(cost.total)}</b><small>${oRound(cost.qty, 3)} ${esc(oUnitOf(j.basis))} × ${inr(cost.rate)}${cost.gstPct ? ` + ${oRound(cost.gstPct, 1)}% GST` : ''}</small>`
+          : `<span class="hint">${esc(oQtyLabel(j))}</span>`}
+      </div>
+      <div class="jw-act">
+        ${next ? `<button class="btn ghost small" data-act="jw-next" data-id="${esc(j.id)}" data-s="${next.key}">${esc(next.label)}</button>` : ''}
+        <button class="btn ghost small" data-act="jw-edit" data-id="${esc(j.id)}">Edit</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  return `
+    <div class="jw-bar">
+      <div class="jw-stat"><i>out at vendors</i><b>${n1(outKg)} kg</b></div>
+      <div class="jw-stat"><i>returned</i><b>${n1(backKg)} kg</b></div>
+      <div class="jw-stat"><i>vendor cost</i><b>${pricedJobs.length ? inr(money) : 'not billed yet'}</b></div>
+      ${unpriced ? `<div class="jw-stat"><i>not priced</i><b>${unpriced}</b></div>` : ''}
+      ${away.length ? `<div class="jw-stat warn"><i>away</i><b>${away.length}</b></div>` : ''}
+    </div>
+    ${over ? `<p class="jw-warn">${icon('warn')} More steel has gone out for processing (${n1(sentKg)} kg) than the order's sheet weighs (${n1(orderKg)} kg). One of the two is wrong.</p>` : ''}
+    <div class="jw-list">${rows}</div>`;
+}
+
+/**
+ * Read the jobs for this order, once per open.
+ *
+ * Repaints the block's own host rather than calling `render()`, for the same
+ * reason the notes and files blocks do: this is reached from inside the drawer's
+ * markup, and a global repaint from there is the app asking itself to start over
+ * while it is still mid-paint. It also means the answer cannot land on whichever
+ * screen happens to be showing if the drawer was closed while the request was
+ * out.
+ */
+async function loadOutside(orderId, force) {
+  if (!S.outside) S.outside = { rows: [], loaded: false, loading: false, error: '', asking: false };
+  if (!force && S.outside.loaded && S.outside.orderId === orderId) return;
+  // Already in flight: one request, not one per repaint.
+  if (S.outside.asking && S.outside.orderId === orderId) return;
+  S.outside = { ...S.outside, orderId, loading: true, error: '', asking: true };
+  try {
+    const res = await api(`/api/outside?order=${encodeURIComponent(orderId || '')}`);
+    if (S.outside.orderId !== orderId) return;
+    S.outside = { rows: res.jobs || [], loaded: true, loading: false, error: '', orderId, asking: false };
+  } catch (e) {
+    if (S.outside.orderId !== orderId) return;
+    S.outside = { rows: [], loaded: true, loading: false, error: e.message, orderId, asking: false };
+  }
+  const host = document.querySelector(`[data-jw-body="${orderId}"]`);
+  if (host) {
+    host.__html = null;
+    host.innerHTML = outsideHtml(orderId);
+  }
+}
+
+/**
+ * The form for one job.
+ *
+ * The basis decides which two boxes are shown, because asking a galvaniser for
+ * pieces and a machinist for kilograms is how a form becomes a guess. The rate
+ * label follows the basis, so it says "per kg" when it is per kg.
+ */
+function outsideFormHtml(job) {
+  const j = job || { basis: 'kg', rate: '', gst_pct: 18, status: 'draft' };
+  const basis = j.basis || 'kg';
+  const unit = oUnitOf(basis);
+  const weigh = basis === 'nos'
+    ? `<label>Pieces sent<input data-jwf="sent_nos" type="number" step="1" min="0" value="${j.sent_nos ?? ''}" /></label>
+       <label>Pieces back<input data-jwf="back_nos" type="number" step="1" min="0" value="${j.back_nos ?? ''}" /></label>
+       <label>Installed kWp<input data-jwf="kwp" type="number" step="0.01" min="0" value="${j.kwp ?? ''}" disabled /></label>`
+    : basis === 'kwp'
+      ? `<label>Pieces sent<input data-jwf="sent_nos" type="number" step="1" min="0" value="${j.sent_nos ?? ''}" /></label>
+         <label>Pieces back<input data-jwf="back_nos" type="number" step="1" min="0" value="${j.back_nos ?? ''}" /></label>
+         <label>Installed kWp<input data-jwf="kwp" type="number" step="0.01" min="0" value="${j.kwp ?? ''}" disabled /></label>`
+      : `<label>Weight sent (kg)<input data-jwf="sent_kg" type="number" step="0.001" min="0" value="${j.sent_kg ?? ''}" /></label>
+         <label>Weight back (kg)<input data-jwf="back_kg" type="number" step="0.001" min="0" value="${j.back_kg ?? ''}" /></label>
+         <label>Installed kWp<input data-jwf="kwp" type="number" step="0.01" min="0" value="${j.kwp ?? ''}" disabled /></label>`;
+
+  return `
+    <div class="jw-form">
+      <label>Order<input data-jwf="order_id" value="${esc(j.order_id || '')}" ${job ? 'disabled' : ''} /></label>
+      <label>Vendor<input data-jwf="vendor" value="${esc(j.vendor || '')}" placeholder="Who is doing it" /></label>
+      <label>Process<input data-jwf="process" value="${esc(j.process || '')}" placeholder="Galvanising, powder coating…" /></label>
+      <label>Priced by
+        <select data-jwf="basis">
+          ${OUTSIDE_BASES.map((b) => `<option value="${b.key}" ${b.key === basis ? 'selected' : ''}>${esc(b.label)}</option>`).join('')}
+        </select>
+      </label>
+      <label>Rate <span class="jw-unit" data-jw-unit>per ${esc(unit)}</span>
+        <input data-jwf="rate" type="number" step="0.01" min="0" value="${j.rate ?? ''}" /></label>
+      <label>GST %<input data-jwf="gst_pct" type="number" step="0.5" min="0" max="100" value="${j.gst_pct ?? 18}" /></label>
+      ${weigh}
+      <label>Challan no<input data-jwf="challan_no" value="${esc(j.challan_no || '')}" /></label>
+      <label>Sent on<input data-jwf="sent_on" type="date" value="${esc(j.sent_on || '')}" /></label>
+      <label>Back on<input data-jwf="back_on" type="date" value="${esc(j.back_on || '')}" /></label>
+      <label>Vendor bill no<input data-jwf="bill_no" value="${esc(j.bill_no || '')}" /></label>
+      <label>Bill amount<input data-jwf="bill_amount" type="number" step="0.01" min="0" value="${j.bill_amount ?? ''}" /></label>
+      <label class="jw-wide">Notes<input data-jwf="notes" value="${esc(j.notes || '')}" /></label>
+    </div>`;
+}
+
+/** Read the form back, without guessing at blanks. */
+function readOutsideForm(root) {
+  const get = (k) => {
+    const el = root.querySelector(`[data-jwf="${k}"]`);
+    return el && !el.disabled ? el.value : undefined;
+  };
+  const num = (k) => {
+    const v = get(k);
+    if (v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  return {
+    order_id: get('order_id'),
+    vendor: get('vendor'),
+    process: get('process'),
+    basis: get('basis'),
+    rate: num('rate'),
+    gst_pct: num('gst_pct'),
+    sent_kg: num('sent_kg'),
+    back_kg: num('back_kg'),
+    sent_nos: num('sent_nos'),
+    back_nos: num('back_nos'),
+    kwp: num('kwp'),
+    challan_no: get('challan_no'),
+    sent_on: get('sent_on'),
+    back_on: get('back_on'),
+    bill_no: get('bill_no'),
+    bill_amount: num('bill_amount'),
+    notes: get('notes'),
+  };
+}
+
+/* ── what the lorry is carrying ─────────────────────────────────
+ *
+ * The manifest is edited where the lorry is: one row per part, add a row, take a
+ * row off, and the footer counts the pieces the way the challan does.
+ */
+function shipLinesOf(dispatchId) {
+  return ((S.d.ship && S.d.ship.lines && S.d.ship.lines[dispatchId]) || [])
+    .concat(S.ship.dispatchId === dispatchId ? S.ship.lines : []);
+}
+
+/**
+ * Edit what a lorry is carrying.
+ *
+ * A table rather than a form: a lorry holds five to twenty rows, and a form per
+ * row is how a feature like this stops being used. Rows can be added, removed and
+ * the footer counts the pieces the way the challan's own footer does.
+ */
+function shipEditModal(dispatchId) {
+  const d = (S.d.dispatches || []).find((x) => x.id === dispatchId) || {};
+  const start = shipLinesOf(dispatchId).map((l) => ({ ...l }));
+  const rows = start.length ? start : [{ component: '', section: '', length_m: null, qty: 1, unit: 'Nos' }];
+  // A lorry is almost always one finish - everything on it went through the same
+  // bath. New rows inherit it so twelve parts do not mean twelve selections.
+  shipFinish = (start.find((l) => l.finish) || {}).finish || '';
+  shipRows = rows;
+  modal({
+    title: `What is on ${dispatchId}?`,
+    sub: 'One row per part, the way the challan writes it. The total is what the customer counts at the gate.',
+    wide: true,
+    body: `<div class="ship-edit" data-ship-edit>
+      ${shipEditRowsHtml()}
+    </div>
+    <div class="inline" style="margin-top:10px">
+      <button type="button" class="btn ghost small" data-act="ship-add">+ Add a row</button>
+      <button type="button" class="btn ghost small" data-act="ship-from-bom" data-id="${esc(dispatchId)}"
+        title="Start from the order's sheet, with what is still to go">Fill from the BOM balance</button>
+      <span class="hint" data-ship-total>${shipEditTotal()}</span>
+    </div>`,
+    submit: 'Save the pieces',
+    submitClass: 'primary',
+    onSubmit: async () => {
+      const lines = readShipRows();
+      await apiWithDelta(`/api/dispatches/${encodeURIComponent(dispatchId)}/lines`, 'PUT', { lines })
+        .then((res) => {
+          S.ship = { dispatchId: null, lines: [], loading: false, saving: false };
+          toast(`${lines.length} line${lines.length === 1 ? '' : 's'} on the lorry`, 'ok', 'Packing list');
+          return res;
+        });
+    },
+  });
+}
+
+let shipRows = [];
+/** The finish a newly added row starts with, taken from what is already on the lorry. */
+let shipFinish = '';
+
+/**
+ * The finishes the shop actually sends steel out in.
+ *
+ * Free text would be more flexible and less useful: "HDG", "hdg" and "Hot dip"
+ * are three keys for one thing, and the challan is read by a customer who
+ * compares it against what arrived. A short fixed list with a blank for the
+ * uncoated case, and a finish that is not on it is written in the remark.
+ */
+const SHIP_FINISHES = ['HDG', 'Powder', 'Mild steel', 'Painted'];
+
+/**
+ * One row per part, with everything the challan prints.
+ *
+ * `part_code`, `finish` and `remark` were missing from this form for a season
+ * while the table, the API and the printed challan all carried them - so a yard
+ * that put "SB-4471, Powder" on a paper slip could not put it on the sheet the
+ * customer signs. The columns were already there; only the boxes were not.
+ *
+ * Six inputs on one line is a table, not a form: this is read left to right the
+ * way the challan reads, and a part is added by pressing + and typing.
+ */
+function shipEditRowsHtml() {
+  return `<div class="se-head">
+    <span>Part code</span><span>Part</span><span>Section</span>
+    <span class="num">L (m)</span><span class="num">Qty</span><span>Unit</span>
+    <span>Finish</span><span>Remark</span><span></span></div>
+  ${shipRows.map((r, i) => {
+    const finish = String(r.finish || '');
+    // A stored finish that is not on the list still has to survive an edit, so it
+    // is offered as its own option rather than silently dropped on save.
+    const extra = finish && !SHIP_FINISHES.includes(finish);
+    return `<div class="se-row" data-row="${i}">
+    <input data-se="part_code" value="${esc(r.part_code || '')}" placeholder="2PX3-01" aria-label="Part code" class="mono" />
+    <input data-se="component" value="${esc(r.component || '')}" placeholder="Column 100x50x15" aria-label="Part" />
+    <input data-se="section" value="${esc(r.section || '')}" placeholder="CLS 100X50X15" aria-label="Section" />
+    <input data-se="length_m" value="${r.length_m ?? ''}" type="number" step="0.001" placeholder="1.600" aria-label="Length in metres" />
+    <input data-se="qty" value="${r.qty ?? 0}" type="number" step="1" min="0" aria-label="Quantity" />
+    <select data-se="unit" aria-label="Unit">
+      ${['Nos', 'Mtr', 'Kg', 'Set'].map((u) => `<option value="${u}"${(r.unit || 'Nos') === u ? ' selected' : ''}>${u}</option>`).join('')}
+    </select>
+    <select data-se="finish" aria-label="Finish">
+      <option value=""${finish ? '' : ' selected'}>-</option>
+      ${SHIP_FINISHES.map((f) => `<option value="${esc(f)}"${finish === f ? ' selected' : ''}>${esc(f)}</option>`).join('')}
+      ${extra ? `<option value="${esc(finish)}" selected>${esc(finish)}</option>` : ''}
+    </select>
+    <input data-se="remark" value="${esc(r.remark || '')}" placeholder="site B, fragile" aria-label="Remark" />
+    <button type="button" class="icon-btn" data-act="ship-del" data-row="${i}" title="Remove this row">×</button>
+  </div>`;
+  }).join('')}`;
+}
+
+function readShipRows() {
+  const host = document.querySelector('[data-ship-edit]');
+  if (!host) return [];
+  return [...host.querySelectorAll('.se-row')].map((row) => {
+    const get = (k) => row.querySelector(`[data-se="${k}"]`)?.value || '';
+    return {
+      part_code: get('part_code').trim() || null,
+      component: get('component').trim(),
+      section: get('section').trim() || null,
+      finish: get('finish').trim() || null,
+      length_m: get('length_m') ? Number(get('length_m')) : null,
+      qty: Number(get('qty')) || 0,
+      unit: get('unit') || 'Nos',
+      remark: get('remark').trim() || null,
+    };
+  }).filter((r) => r.component);
+}
+
+function shipEditTotal() {
+  const rows = readShipRows();
+  const pieces = rows.filter((r) => (r.unit || 'Nos') === 'Nos').reduce((n, r) => n + r.qty, 0);
+  return `${rows.length} row${rows.length === 1 ? '' : 's'} · ${pieces} Nos`;
+}
+
+/**
+ * The signature.
+ *
+ * Three fields, because that is what a POD is: a number, a name, a date. The date
+ * defaults to today when a name is given, because the person typing it is holding
+ * the paper and today is nearly always right.
+ */
+function podModal(dispatchId) {
+  const d = (S.d.dispatches || []).find((x) => x.id === dispatchId) || {};
+  const today = (S.d && S.d.today) || '';
+  modal({
+    title: 'Proof of delivery',
+    sub: 'What the customer signed. This is what makes the load delivered rather than in transit.',
+    body: `<div class="pod-form">
+      <label class="field"><span>Signed by</span>
+        <input data-pod="by" value="${esc(d.pod_by || '')}" placeholder="R. Jadhav, site engineer" /></label>
+      <label class="field"><span>On</span>
+        <input data-pod="date" type="date" value="${esc(d.pod_date || today)}" /></label>
+      <label class="field"><span>POD / LR number</span>
+        <input data-pod="no" value="${esc(d.pod_no || '')}" placeholder="Optional" /></label>
+      ${d.pod_date ? `<button type="button" class="btn ghost small" data-act="pod-clear" data-id="${esc(dispatchId)}">Remove the signature</button>` : ''}
+    </div>`,
+    submit: 'Record delivery',
+    submitClass: 'primary',
+    onSubmit: async () => {
+      const get = (k) => document.querySelector(`[data-pod="${k}"]`)?.value || '';
+      await apiWithDelta(`/api/dispatches/${encodeURIComponent(dispatchId)}/pod`, 'POST', {
+        pod_by: get('by').trim(),
+        pod_date: get('date'),
+        pod_no: get('no').trim(),
+      }).then((res) => {
+        toast('Delivery recorded', 'ok', 'Proof of delivery');
+        return res;
+      });
+    },
+  });
+}
+
+/* ── when the money comes in ──────────────────────────────────
+ *
+ * The order has carried a value since it was priced. This is when that value is
+ * payable, and what has actually arrived against it.
+ *
+ * The arithmetic below is the same arithmetic as src/pay.ts, mirrored for the
+ * same reason orderValue() is mirrored from money.ts: the card must move on the
+ * press, and a round trip to divide a number by a hundred is not a feature. The
+ * Worker's copy is the one that decides an invoice; this one decides a colour.
+ */
+const PAY_META = [
+  { kind: 'advance', label: 'Advance with the order', short: 'Advance', when: 'buys the steel' },
+  { kind: 'before_dispatch', label: 'Before dispatch', short: 'Before dispatch', when: 'lets the lorry out' },
+  { kind: 'after_delivery', label: 'After delivery', short: 'After delivery', when: 'follows the signature' },
+];
+
+/** The terms on this order, read the way the Worker reads them. */
+function payTerms(o) {
+  const one = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? Math.min(100, Math.round(n * 100) / 100) : 0;
+  };
+  return {
+    advance: one(o && o.pay_advance),
+    before_dispatch: one(o && o.pay_before_dispatch),
+    after_delivery: one(o && o.pay_after_delivery),
+  };
+}
+
+/** Every payment recorded against this order, from the snapshot. */
+function payRowsOf(orderId) {
+  return ((S.d.payments && S.d.payments[orderId]) || []);
+}
+
+/**
+ * The whole picture: agreed, worth, received.
+ *
+ * Mirrors `payPlan` in src/pay.ts. Amounts are rounded to the paisa, and a
+ * milestone agreed at zero keeps a null amount only when the order is unpriced -
+ * a zero-per-cent tranche on a priced order is worth nothing, which is a fact.
+ */
+function payState(o) {
+  const terms = payTerms(o);
+  const pct = Math.round((terms.advance + terms.before_dispatch + terms.after_delivery) * 100) / 100;
+  const v = orderValue(o);
+  const basic = v.rate === null ? null : v.basic;
+  const gst = v.gst;
+  const contract = basic === null ? null
+    : Math.round((basic + (gst === null ? 0 : (basic * gst) / 100)) * 100) / 100;
+  const rows = payRowsOf(o.id);
+  const received = Math.round(rows.reduce((n, r) => n + (Number(r.amount) || 0), 0) * 100) / 100;
+  const milestones = PAY_META.map((m) => {
+    const share = terms[m.kind] || 0;
+    const amount = contract === null ? null : Math.round(((contract * share) / 100) * 100) / 100;
+    const got = Math.round(rows.filter((r) => String(r.kind) === m.kind)
+      .reduce((n, r) => n + (Number(r.amount) || 0), 0) * 100) / 100;
+    let state = 'open';
+    if (amount === null) state = 'unknown';
+    else if (amount <= 0) state = 'open';
+    else if (got >= amount - 0.005) state = 'paid';
+    else if (got > 0) state = 'part';
+    return { ...m, pct: share, amount, received: got, remaining: amount === null ? null : Math.round((amount - got) * 100) / 100, state };
+  });
+  const remaining = contract === null ? null : Math.round((contract - received) * 100) / 100;
+  let state;
+  if (contract === null) state = 'unpriced';
+  else if (pct <= 0) state = 'unset';
+  else if (Math.abs(pct - 100) >= 0.005) state = 'short';
+  else if (received >= contract - 0.005) state = 'paid';
+  else if (received > 0) state = 'part';
+  else state = 'due';
+  return { terms, pct, whole: Math.abs(pct - 100) < 0.005, basic, gst, contract, milestones, received, remaining, state };
+}
+
+/** A share as a person writes it: 10, 12.5, never 10.00. */
+function pctLabel(n) {
+  const v = Number(n) || 0;
+  return Number.isInteger(v) ? String(v) : String(v);
+}
+
+/**
+ * The next thing to ask for, in one sentence.
+ *
+ * Three milestones in a table are decoration. The reason to put terms on the
+ * order at all is that somebody can look at it and know what to chase - and a
+ * milestone the order has not physically reached is not chased yet.
+ */
+function payChaseOf(o, p) {
+  if (!p || p.state === 'unpriced' || p.state === 'unset' || p.state === 'paid') return null;
+  const open = p.milestones.filter((m) => (m.state === 'part' || m.state === 'open')
+    && m.remaining !== null && m.remaining > 0);
+  if (!open.length) return null;
+  const dispatched = (o.live && Number(o.live.dispatchedMt) > 0)
+    || (S.d.dispatches || []).some((d) => d.order_id === o.id && d.adate);
+  const delivered = (S.d.dispatches || []).some((d) => d.order_id === o.id && d.pod_date);
+  const pick = open.find((m) => m.state === 'part')
+    || open.find((m) => m.kind === 'advance')
+    || (dispatched ? open.find((m) => m.kind === 'before_dispatch') : null)
+    || (delivered ? open.find((m) => m.kind === 'after_delivery') : null);
+  return pick || null;
+}
+
+/**
+ * Whether the lorry may leave.
+ *
+ * The advance counts towards the same gate, so a customer who paid 60% up front
+ * has nothing left to pay before dispatch. Read as a fact, not a rule: the shop
+ * can always send a lorry when a director says so on the phone, so this draws a
+ * warning and never a disabled button.
+ */
+function payGateCleared(p) {
+  if (!p || p.state === 'unpriced' || p.state === 'unset') return true;
+  const gate = p.milestones.find((m) => m.kind === 'before_dispatch');
+  if (!gate || !gate.amount || gate.amount <= 0) return true;
+  const advance = p.milestones.find((m) => m.kind === 'advance');
+  return (advance?.received || 0) + (gate.received || 0) >= (advance?.amount || 0) + gate.amount - 0.005;
+}
+
+/** The chip that says where the money stands, in one word. */
+function payChip(p) {
+  if (p.state === 'unpriced') return `<span class="pay-chip plain">${icon('rupee')}Not priced</span>`;
+  if (p.state === 'unset') return `<span class="pay-chip plain">${icon('rupee')}No terms yet</span>`;
+  if (p.state === 'short') return `<span class="pay-chip warn">${icon('warn')}Adds to ${pctLabel(p.pct)}%</span>`;
+  if (p.state === 'paid') return `<span class="pay-chip done">${icon('check')}Paid in full</span>`;
+  if (p.state === 'part') return `<span class="pay-chip part">${icon('clock')}${inr(p.received)} of ${inr(p.contract)}</span>`;
+  return `<span class="pay-chip due">${icon('clock')}${inr(p.contract)} due</span>`;
+}
+
+function payTermsButton(o) {
+  const p = payState(o);
+  if (!cap('order')) return payChip(p);
+  const labels = p.pct > 0
+    ? `${pctLabel(p.terms.advance)}/${pctLabel(p.terms.before_dispatch)}/${pctLabel(p.terms.after_delivery)}`
+    : 'Set terms';
+  return `<div class="inline">${payChip(p)}<button class="btn ghost small" data-act="pay-terms" data-id="${esc(o.id)}"
+    title="How this customer pays - a share of the contract at each milestone">${icon('pencil')}<span>${esc(labels)}</span></button></div>`;
+}
+
+/**
+ * The card.
+ *
+ * One chip, one sentence saying what is next, and then the three tranches. The
+ * sentence is the point: a shop reads it and rings somebody. The table is what
+ * they check it against.
+ */
+function payHtml(orderId) {
+  const o = (S.d.orders || []).find((x) => x.id === orderId) || {};
+  const p = payState(o);
+  const can = cap('order');
+
+  if (p.state === 'unpriced') {
+    return `<div class="pay-empty">
+      <span>This order has no rate yet, so there is nothing to invoice against it.</span>
+      ${can ? `<button class="btn small ghost" data-act="edit-order" data-id="${esc(orderId)}" style="margin-top:10px">${icon('pencil')} Price the order</button>` : ''}
+    </div>`;
+  }
+
+  const chase = payChaseOf(o, p);
+  const gate = payGateCleared(p);
+  const rows = payRowsOf(orderId);
+  const bar = p.contract && p.contract > 0
+    ? Math.min(100, Math.round((p.received / p.contract) * 100))
+    : 0;
+
+  return `
+  <div class="pay-top">
+    <div class="pay-figs">
+      <div><span>Contract</span><b>${inr(p.contract)}</b><small>${inr(p.basic)} + ${p.gst === null ? 'no GST' : pctLabel(p.gst) + '% GST'}</small></div>
+      <div><span>Received</span><b>${inr(p.received)}</b><small>${rows.length} payment${rows.length === 1 ? '' : 's'} recorded</small></div>
+      <div><span>${p.remaining < 0 ? 'Overpaid by' : 'Outstanding'}</span>
+        <b class="${p.remaining < 0 ? 'good' : p.remaining > 0 ? 'owed' : ''}">${inr(Math.abs(p.remaining))}</b>
+        <small>${p.remaining < 0 ? 'check the payments below' : 'still to come'}</small></div>
+    </div>
+    <div class="pay-bar" title="${esc(inr(p.received))} of ${esc(inr(p.contract))}">
+      <i style="width:${bar}%"></i>
+    </div>
+  </div>
+
+  ${chase ? `<div class="pay-chase">
+      <span class="pay-chase-ico">${icon('clock')}</span>
+      <span><b>${esc(chase.short)}</b> - ${inr(chase.remaining)} ${chase.state === 'part' ? 'still outstanding' : 'due'}${chase.kind === 'before_dispatch' ? ', and it is what holds the lorry' : chase.kind === 'after_delivery' ? ', against the signed POD' : ', before steel is bought'}.</span>
+    </div>`
+    : p.state === 'paid' ? `<div class="pay-chase done"><span class="pay-chase-ico">${icon('check')}</span><span>Paid in full - nothing left to ask for.</span></div>`
+    : ''}
+
+  ${!gate ? `<div class="pay-gate">${icon('warn')}<span>Before-dispatch money is not in yet. The lorry can still go - that is the shop's call - but the card will say so until it lands.</span></div>` : ''}
+
+  <div class="pay-miles">
+    ${p.milestones.map((m) => {
+      const share = m.amount === null ? '-' : inr(m.amount);
+      const canAdd = can && m.amount !== null && m.remaining !== null && m.remaining > 0;
+      return `<div class="pay-mile ${m.state}">
+        <div class="pm-head"><b>${esc(m.short)}</b><span class="pm-pct">${pctLabel(m.pct)}%</span></div>
+        <div class="pm-bar"><i style="width:${m.amount && m.amount > 0 ? Math.min(100, Math.round((m.received / m.amount) * 100)) : 0}%"></i></div>
+        <div class="pm-foot">
+          <span>${m.received > 0 ? inr(m.received) : 'nothing'} of ${share}</span>
+          ${m.state === 'paid' ? `<span class="pm-state done">${icon('check')}paid</span>`
+            : m.remaining !== null && m.remaining > 0 ? `<span class="pm-state">${inr(m.remaining)} left</span>` : ''}
+        </div>
+        ${canAdd ? `<button class="btn ghost small pm-add" data-act="pay-add" data-id="${esc(orderId)}" data-kind="${esc(m.kind)}"
+          title="Record money received against this tranche">+ Record</button>` : ''}
+      </div>`;
+    }).join('')}
+  </div>
+
+  ${rows.length ? `<div class="pay-rows">
+    <div class="pr-head"><span>Received</span><span>Tranche</span><span>Reference</span><span class="num">Amount</span><span></span></div>
+    ${rows.map((r) => `<div class="pr-row">
+      <span>${r.paid_on ? fmt(r.paid_on) : '-'}</span>
+      <span class="dim">${esc((PAY_META.find((m) => m.kind === r.kind) || {}).short || r.kind)}</span>
+      <span class="dim">${esc(r.ref || '-')}</span>
+      <span class="num">${inr(r.amount)}</span>
+      ${cap('order') ? `<button class="icon-btn" data-act="pay-del" data-id="${esc(orderId)}" data-pay="${esc(r.id)}" title="Remove this payment">×</button>` : '<span></span>'}
+    </div>`).join('')}
+  </div>` : ''}`;
+}
+
+/** The three shares, as three numbers. */
+function payTermsModal(orderId) {
+  const o = (S.d.orders || []).find((x) => x.id === orderId) || {};
+  const t = payTerms(o);
+  const any = t.advance + t.before_dispatch + t.after_delivery > 0;
+  const start = any ? t : { advance: 10, before_dispatch: 50, after_delivery: 40 };
+  const field = (k, label, hint, val) => `<label class="field">
+    <span>${label}</span>
+    <div class="pct-in"><input data-terms="${k}" type="number" min="0" max="100" step="0.5" value="${val}" /> <i>%</i></div>
+    <small class="hint">${hint}</small></label>`;
+  modal({
+    title: 'How does this customer pay?',
+    sub: 'A share of the contract at each milestone. The three have to add up to a hundred - anything else is a term that cannot be invoiced against.',
+    body: `<div class="terms-form">
+      ${field('advance', 'Advance with the order', 'Buys the steel.', start.advance)}
+      ${field('before_dispatch', 'Before dispatch', 'What lets the lorry out of the yard.', start.before_dispatch)}
+      ${field('after_delivery', 'After delivery', 'Against the signed POD.', start.after_delivery)}
+      <div class="terms-sum" data-terms-sum></div>
+      <div class="inline" style="margin-top:2px">
+        <button type="button" class="btn ghost small" data-act="pay-preset" data-v="10,50,40">10 / 50 / 40</button>
+        <button type="button" class="btn ghost small" data-act="pay-preset" data-v="30,60,10">30 / 60 / 10</button>
+        <button type="button" class="btn ghost small" data-act="pay-preset" data-v="50,50,0">50 / 50 / 0</button>
+        <button type="button" class="btn ghost small" data-act="pay-preset" data-v="0,0,100">On delivery</button>
+      </div>
+    </div>`,
+    submit: 'Save terms',
+    submitClass: 'primary',
+    onSubmit: async (body) => {
+      const get = (k) => Number(body.querySelector(`[data-terms="${k}"]`)?.value) || 0;
+      const terms = { advance: get('advance'), before_dispatch: get('before_dispatch'), after_delivery: get('after_delivery') };
+      // A term that does not add up is saved anyway - it is the shop's commercial
+      // record, and the card reports it as short rather than refusing the write.
+      await apiWithDelta(`/api/orders/${encodeURIComponent(orderId)}/pay/terms`, 'PUT', { terms })
+        .then((res) => {
+          previewPatch(o, { pay_advance: terms.advance, pay_before_dispatch: terms.before_dispatch, pay_after_delivery: terms.after_delivery });
+          toast('Terms saved', 'ok', 'Payment');
+          return res;
+        });
+    },
+  });
+  // The sum follows the typing, so a term that does not add up is seen before it
+  // is saved rather than after.
+  const paintSum = () => {
+    const host = document.querySelector('[data-terms-sum]');
+    if (!host) return;
+    const get = (k) => Number(document.querySelector(`[data-terms="${k}"]`)?.value) || 0;
+    const total = Math.round((get('advance') + get('before_dispatch') + get('after_delivery')) * 100) / 100;
+    const whole = Math.abs(total - 100) < 0.005;
+    host.className = 'terms-sum' + (whole ? ' ok' : ' off');
+    host.innerHTML = whole
+      ? `${icon('check')} Adds to <b>100%</b> - a whole contract.`
+      : `${icon('warn')} Adds to <b>${pctLabel(total)}%</b>${total > 100 ? ' - more than the contract' : ` - ${pctLabel(100 - total)}% short of it`}.`;
+  };
+  requestAnimationFrame(paintSum);
+  document.addEventListener('input', (e) => {
+    if (e.target && e.target.closest && e.target.closest('.terms-form')) paintSum();
+  }, { once: true });
+}
+
+/** Record one transfer. */
+function payAddModal(orderId, kind) {
+  const o = (S.d.orders || []).find((x) => x.id === orderId) || {};
+  const p = payState(o);
+  const m = p.milestones.find((x) => x.kind === kind) || p.milestones[0];
+  const today = (S.d && S.d.today) || '';
+  modal({
+    title: `Money received - ${m.short}`,
+    sub: m.remaining !== null && m.remaining > 0
+      ? `${inr(m.remaining)} is still outstanding on this tranche.`
+      : 'This tranche is settled; anything recorded here is extra.',
+    body: `<div class="pod-form">
+      <label class="field"><span>Amount received</span>
+        <input data-pay-field="amount" type="number" min="0" step="0.01"
+          value="${m.remaining !== null && m.remaining > 0 ? m.remaining : ''}" placeholder="0.00" /></label>
+      <label class="field"><span>Tranche</span>
+        <select data-pay-field="kind">${PAY_META.map((x) =>
+          `<option value="${x.kind}"${x.kind === kind ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
+      <label class="field"><span>On</span>
+        <input data-pay-field="paid_on" type="date" value="${esc(today)}" /></label>
+      <label class="field"><span>Reference</span>
+        <input data-pay-field="ref" placeholder="NEFT / UTR / cheque number" /></label>
+    </div>`,
+    submit: 'Record the payment',
+    submitClass: 'primary',
+    onSubmit: async () => {
+      const get = (k) => document.querySelector(`[data-pay-field="${k}"]`)?.value || '';
+      const amount = Number(get('amount')) || 0;
+      if (!(amount > 0)) { toast('An amount above zero, please', 'err', 'Payment'); return; }
+      await apiWithDelta(`/api/orders/${encodeURIComponent(orderId)}/payments`, 'POST', {
+        kind: get('kind'), amount, paid_on: get('paid_on'), ref: get('ref').trim(),
+      }).then((res) => {
+        toast(`${inr(amount)} recorded`, 'ok', 'Payment');
+        return res;
+      });
+    },
+  });
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   QUOTATIONS - the paper before the order
+   ══════════════════════════════════════════════════════════════════
+   The workspace began at a confirmed order, so everything upstream of it
+   lived in WhatsApp and somebody's head. That works until a customer says
+   "we agreed a different rate in March".
+
+   The arithmetic here mirrors src/quote.ts for the same reason the payment
+   card mirrors pay.ts: the sheet must total as the person types. The Worker's
+   copy is the one that decides an invoice.
+*/
+const QUOTE_STATES = {
+  draft: { label: 'Draft', tone: 'plain' },
+  sent: { label: 'Sent', tone: 'part' },
+  accepted: { label: 'Accepted', tone: 'done' },
+  po_received: { label: 'PO received', tone: 'done' },
+  converted: { label: 'Entered as order', tone: 'done' },
+  expired: { label: 'Expired', tone: 'warn' },
+  lost: { label: 'Lost', tone: 'bad' },
+};
+
+/** A quote line's worth, exactly as the engine does it. */
+function qLineAmount(l) {
+  const qty = Number(l && l.qty);
+  const rate = Number(l && l.rate);
+  if (!Number.isFinite(qty) || !Number.isFinite(rate) || qty <= 0 || rate <= 0) return 0;
+  return Math.round(qty * rate * 100) / 100;
+}
+
+/** Overhead before GST, rounded once per step - the same order src/quote.ts uses. */
+function qTotals(lines, ohpPct, gstPct) {
+  const ohp = Math.min(100, Math.max(0, Number(ohpPct) || 0));
+  const gst = gstPct === null || gstPct === undefined || gstPct === ''
+    ? 18 : Math.min(50, Math.max(0, Number(gstPct) || 0));
+  const basic = Math.round((lines || []).reduce((s, l) => s + qLineAmount(l), 0) * 100) / 100;
+  const ohpAmt = Math.round((basic * ohp) / 100 * 100) / 100;
+  const taxable = Math.round((basic + ohpAmt) * 100) / 100;
+  const gstAmt = Math.round((taxable * gst) / 100 * 100) / 100;
+  return { basic, ohpPct: ohp, ohp: ohpAmt, taxable, gstPct: gst, gst: gstAmt, total: Math.round((taxable + gstAmt) * 100) / 100 };
+}
+
+/** The date an offer stops being real. Null when it never went out. */
+function qExpiry(sentOn, days) {
+  const sent = String(sentOn || '').slice(0, 10);
+  const n = Number(days);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(sent) || !Number.isFinite(n) || n <= 0) return null;
+  const at = Date.parse(`${sent}T00:00:00Z`);
+  if (!Number.isFinite(at)) return null;
+  return new Date(at + Math.min(365, Math.floor(n)) * 86400000).toISOString().slice(0, 10);
+}
+
+/** What this quote is today. Expiry is a fact of the calendar, not a status. */
+function qState(q, today) {
+  const status = String((q && q.status) || 'draft');
+  if (status === 'converted') return 'converted';
+  if (['lost', 'accepted', 'po_received', 'draft'].includes(status)) return status;
+  const until = qExpiry(q.sent_on, q.valid_days);
+  if (until && today && today > until) return 'expired';
+  return 'sent';
+}
+
+/** The one sentence that says what to do next. */
+function qNext(q, today) {
+  const state = qState(q, today);
+  const until = qExpiry(q.sent_on, q.valid_days);
+  const left = until && today ? Math.round((Date.parse(until + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000) : null;
+  switch (state) {
+    case 'draft': return { text: 'Not sent yet. Nothing here is promised to anybody.', tone: 'neutral' };
+    case 'sent':
+      if (left === null) return { text: 'Sent with no validity written on it. Add one so it can expire.', tone: 'warn' };
+      if (left < 0) return { text: 'Ran out of validity. Reissue before quoting this price again.', tone: 'bad' };
+      if (left === 0) return { text: 'Last day of validity. Chase them today.', tone: 'warn' };
+      if (left <= 3) return { text: `Valid ${left} more day${left === 1 ? '' : 's'}. Chase them.`, tone: 'warn' };
+      return { text: `Valid for ${left} more days. Chase when it gets close.`, tone: 'neutral' };
+    case 'expired': return { text: "The offer has lapsed. Reissue at today's rate before it is quoted again.", tone: 'bad' };
+    case 'accepted': return { text: 'Accepted. Get the PO number and enter the order from here.', tone: 'good' };
+    case 'po_received': return { text: 'PO in hand. Enter the order from here, and check the PO value first.', tone: 'good' };
+    case 'converted': return { text: 'Entered as an order. Nothing more to do on this sheet.', tone: 'good' };
+    case 'lost': return { text: 'Lost. Kept so the same price is not quoted again by mistake.', tone: 'bad' };
+    default: return { text: '', tone: 'neutral' };
+  }
+}
+
+/** Does the PO answer the quotation? A rupee of rounding is not a disagreement. */
+function qPoCheck(q) {
+  const poValue = q.po_value === null || q.po_value === undefined || q.po_value === '' ? null : Math.round(Number(q.po_value) * 100) / 100;
+  const quoteValue = q.total === null || q.total === undefined ? null : Math.round(Number(q.total) * 100) / 100;
+  if (poValue === null || !(poValue > 0)) return { state: 'none', poValue: null, quoteValue, delta: null };
+  if (quoteValue === null) return { state: 'ok', poValue, quoteValue: null, delta: null };
+  const delta = Math.round((poValue - quoteValue) * 100) / 100;
+  return { state: Math.abs(delta) <= 1 ? 'ok' : 'differs', poValue, quoteValue, delta };
+}
+
+function qChip(q, today) {
+  const state = qState(q, today);
+  const meta = QUOTE_STATES[state] || QUOTE_STATES.draft;
+  return `<span class="q-chip ${meta.tone}">${esc(meta.label)}</span>`;
+}
+
+/** Read the list once. */
+async function loadQuotes(force) {
+  const Q = S.quotes;
+  if (Q.loading || (Q.fresh && !force)) return;
+  S.quotes = { ...Q, loading: true, error: '' };
+  if (S.view === 'quotes') render();
+  try {
+    const res = await api('/api/quotes');
+    S.quotes = { rows: res.quotes || [], fresh: true, loading: false, failed: false, error: '' };
+  } catch (e) {
+    S.quotes = { rows: [], fresh: false, loading: false, failed: true, error: e.message };
+  }
+  if (S.view === 'quotes') render();
+}
+
+/** The band across the top: what is live, what is running out, what is in hand. */
+function quotesBand(rows, today) {
+  const live = rows.filter((q) => qState(q, today) === 'sent');
+  const soon = live.filter((q) => {
+    const until = qExpiry(q.sent_on, q.valid_days);
+    if (!until || !today) return false;
+    const left = Math.round((Date.parse(until + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000);
+    return left >= 0 && left <= 3;
+  });
+  const inHand = rows.filter((q) => ['po_received', 'accepted'].includes(qState(q, today)));
+  const openValue = live.concat(inHand).reduce((s, q) => s + (Number(q.total) || 0), 0);
+  return `
+  <div class="grid cols-4">
+    ${kpiTile('Open offers', live.length, 'sent and still valid', 'accent')}
+    ${kpiTile('Runs out soon', soon.length, 'three days or less', soon.length ? 'amber' : 'green')}
+    ${kpiTile('Waiting on a PO', inHand.length, 'accepted, or PO noted', inHand.length ? 'blue' : 'green')}
+    ${kpiTile('On the table', inr(openValue), 'offered, not yet an order', 'blue')}
+  </div>`;
+}
+
+/** One row. The action it offers is the next thing to do, not a menu. */
+function quoteRowHtml(q, today) {
+  const state = qState(q, today);
+  const next = qNext(q, today);
+  const po = qPoCheck(q);
+  const can = cap('order');
+  const tone = next.tone === 'bad' ? 'bad' : next.tone === 'warn' ? 'warn' : next.tone === 'good' ? 'good' : '';
+  return `<div class="q-row ${state}">
+    <div class="q-main">
+      <div class="q-top">
+        <span class="q-no mono">${esc(q.no)}</span>
+        ${qChip(q, today)}
+        ${po.state === 'differs' ? `<span class="q-chip warn" title="The PO is ${inr(Math.abs(po.delta))} ${po.delta > 0 ? 'more' : 'less'} than the quotation">${icon('warn')}PO differs</span>` : ''}
+      </div>
+      <div class="q-cust">${esc(q.customer)}${q.project ? `<span class="dim"> · ${esc(q.project)}</span>` : ''}</div>
+      <div class="q-meta">
+        ${q.mt ? `<span>${n1(q.mt)} MT</span>` : ''}
+        ${q.kwp ? `<span>${n1(q.kwp)} kWp</span>` : ''}
+        <span>${(q.lines || 0)} line${q.lines === 1 ? '' : 's'}</span>
+        ${q.po_no ? `<span>PO ${esc(q.po_no)}</span>` : ''}
+      </div>
+      <div class="q-next ${tone}">${esc(next.text)}</div>
+    </div>
+    <div class="q-money">
+      <b>${inr(q.total)}</b>
+      <small>${q.sent_on ? 'sent ' + fmt(q.sent_on) : 'not sent'}</small>
+    </div>
+    <div class="q-acts">
+      ${state === 'converted'
+        ? `<a class="btn ghost small" href="#/orders" title="Order ${esc(q.order_id || '')}">${icon('box')}<span>Order</span></a>`
+        : `<button class="btn ghost small" data-act="quote-open" data-id="${esc(q.id)}">${icon('pencil')}<span>Edit</span></button>`}
+      <a class="btn ghost small" href="#/report/quote/${encodeURIComponent(q.id)}" title="The PDF the customer receives">${icon('file')}<span>Sheet</span></a>
+      ${can && state !== 'converted' && state !== 'lost'
+        ? `<button class="btn ghost small" data-act="quote-enter" data-id="${esc(q.id)}" title="Enter the order from this sheet">${icon('check')}<span>Enter order</span></button>` : ''}
+      ${can && state !== 'converted' ? `<button class="icon-btn" data-act="quote-del" data-id="${esc(q.id)}" title="Delete this quotation">×</button>` : ''}
+    </div>
+  </div>`;
+}
+
+function viewQuotes() {
+  const Q = S.quotes;
+  if (!Q.fresh && !Q.loading && !Q.failed) loadQuotes();
+  const today = (S.d && S.d.today) || new Date().toISOString().slice(0, 10);
+  // An open sheet is the editor; the list is what is behind it.
+  if (S.qedit.id) return quoteEditorHtml();
+  if (!Q.fresh && !Q.loading) {
+    return `<div class="card">${Q.failed
+      ? `<div class="empty"><span class="empty-ico">${icon('warn')}</span><div>Quotations could not be read.</div>
+           <small class="hint">${esc(Q.error || '')}</small>
+           <button class="btn small ghost" data-act="quote-reload" style="margin-top:10px">Try again</button></div>`
+      : `<div class="empty"><span>Loading quotations…</span></div>`}</div>`;
+  }
+  if (!Q.fresh) return `<div class="card"><div class="empty"><span>Loading quotations…</span></div></div>`;
+
+  const rows = Q.rows || [];
+  const open = rows.filter((q) => !['converted', 'lost'].includes(qState(q, today)));
+  const closed = rows.filter((q) => ['converted', 'lost'].includes(qState(q, today)));
+
+  return `
+  ${quotesBand(rows, today)}
+  ${rows.length ? '' : `<div class="card" style="margin-top:14px">
+    <div class="empty"><span class="empty-ico">${icon('rupee')}</span>
+      <div>No quotation has been written yet.</div>
+      <small class="hint">A quotation is what goes to a customer before the PO. It keeps the rate you offered and the date it stops being real.</small>
+      ${cap('order') ? `<button class="btn primary small" data-act="quote-new" style="margin-top:12px">${icon('plus')} New quotation</button>` : ''}
+    </div></div>`}
+
+  ${open.length ? `<div class="card" style="margin-top:14px">
+    <div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('rupee')}</span>
+        <div><p class="h-eyebrow">On the table</p><h3>Open quotations</h3></div></div>
+      <div class="inline"><span class="count-pill">${open.length}</span>
+        ${cap('order') ? `<button class="btn primary small" data-act="quote-new">${icon('plus')} New quotation</button>` : ''}</div>
+    </div>
+    <div class="q-list">${open.map((q) => quoteRowHtml(q, today)).join('')}</div>
+  </div>` : ''}
+
+  ${closed.length ? `<div class="card" style="margin-top:14px">
+    <div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('file')}</span>
+        <div><p class="h-eyebrow">History</p><h3>Entered and lost</h3></div></div>
+      <span class="hint">${closed.length}</span>
+    </div>
+    <div class="q-list quiet">${closed.map((q) => quoteRowHtml(q, today)).join('')}</div>
+  </div>` : ''}`;
+}
+
+/**
+ * The editor.
+ *
+ * A sheet, not a form: the lines are typed straight into rows, and the total
+ * moves as they are typed. Nothing here waits for a round trip - the arithmetic
+ * is local, and saving is one press.
+ */
+function quoteEditorHtml() {
+  const E = S.qedit;
+  const q = E.quote || {};
+  const today = E.today || (S.d && S.d.today) || '';
+  const totals = qTotals(E.lines, q.ohp_pct, q.gst_pct);
+  const state = E.quote ? qState(E.quote, today) : 'draft';
+  const next = E.quote ? qNext(E.quote, today) : { text: 'Not sent yet. Nothing here is promised to anybody.', tone: 'neutral' };
+  const po = qPoCheck(q);
+  const can = cap('order');
+  const isNew = !E.id;
+
+  return `
+  <div class="q-editor">
+    <div class="q-ed-head">
+      <div>
+        <p class="h-eyebrow">${isNew ? 'New' : esc(q.no || '')}</p>
+        <h2>${isNew ? 'A new quotation' : esc(q.customer || '')}</h2>
+        <div class="inline" style="margin-top:6px">
+          ${isNew ? '' : qChip(q, today)}
+          <span class="q-next inline-next ${next.tone}">${esc(next.text)}</span>
+        </div>
+      </div>
+      <div class="inline">
+        <button class="btn ghost" data-act="quote-back">Close</button>
+        ${isNew ? '' : `<a class="btn" href="#/report/quote/${encodeURIComponent(E.id)}">${icon('file')}<span>Sheet</span></a>`}
+        ${can && state !== 'converted' ? `<button class="btn primary" data-act="quote-save" data-id="${esc(E.id || '')}">${icon('check')}<span>${isNew ? 'Save the sheet' : 'Save changes'}</span></button>` : ''}
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px">
+      <div class="q-fields">
+        <label class="field"><span>Customer</span>
+          <input data-qf="customer" value="${esc(q.customer || '')}" placeholder="Kirloskar Oil Engines Ltd" /></label>
+        <label class="field"><span>Project</span>
+          <input data-qf="project" value="${esc(q.project || '')}" placeholder="Pune rooftop" /></label>
+        <label class="field"><span>Structure</span>
+          <input data-qf="structure_type" value="${esc(q.structure_type || '')}" placeholder="2PX4 15°" /></label>
+        <label class="field"><span>Capacity (kWp)</span>
+          <input data-qf="kwp" type="number" step="0.01" value="${q.kwp ?? ''}" placeholder="3.3" /></label>
+        <label class="field"><span>Quantity (MT)</span>
+          <input data-qf="mt" type="number" step="0.01" value="${q.mt ?? ''}" placeholder="4.2" /></label>
+        <label class="field"><span>Tables</span>
+          <input data-qf="tables" type="number" step="1" min="1" value="${q.tables ?? 1}" /></label>
+        <label class="field"><span>Overhead &amp; profit %</span>
+          <input data-qf="ohp_pct" type="number" step="0.5" min="0" value="${q.ohp_pct ?? 0}" /></label>
+        <label class="field"><span>GST %</span>
+          <input data-qf="gst_pct" type="number" step="0.5" min="0" max="50" value="${q.gst_pct ?? 18}" /></label>
+        <label class="field"><span>Valid for (days)</span>
+          <input data-qf="valid_days" type="number" step="1" min="0" max="365" value="${q.valid_days ?? 30}" /></label>
+        <label class="field"><span>Sent on</span>
+          <input data-qf="sent_on" type="date" value="${esc(q.sent_on || '')}" /></label>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('file')}</span>
+          <div><p class="h-eyebrow">What is offered</p><h3>Lines</h3></div></div>
+        <button class="btn ghost small" data-act="quote-line-add">+ Add a line</button>
+      </div>
+      <div class="q-lines" data-q-lines>${quoteLinesHtml()}</div>
+      <div class="q-total" data-q-total>${quoteTotalsHtml(totals)}</div>
+    </div>
+
+    ${E.id ? `<div class="card" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('check')}</span>
+          <div><p class="h-eyebrow">The customer's answer</p><h3>Purchase order</h3></div></div>
+        ${po.state === 'ok' ? `<span class="q-chip done">${icon('check')}Matches the quotation</span>` : ''}
+        ${po.state === 'differs' ? `<span class="q-chip warn">${icon('warn')}${inr(Math.abs(po.delta))} ${po.delta > 0 ? 'more' : 'less'}</span>` : ''}
+      </div>
+      <div class="q-po">
+        <label class="field"><span>PO number</span>
+          <input data-qp="po_no" value="${esc(q.po_no || '')}" placeholder="KO/PO/8891" /></label>
+        <label class="field"><span>PO date</span>
+          <input data-qp="po_date" type="date" value="${esc(q.po_date || '')}" /></label>
+        <label class="field"><span>PO value (tax included)</span>
+          <input data-qp="po_value" type="number" step="0.01" value="${q.po_value ?? ''}" placeholder="${q.total ?? ''}" /></label>
+        <button class="btn ghost small" data-act="quote-po-save" data-id="${esc(E.id)}">${icon('check')}<span>Record the PO</span></button>
+      </div>
+      ${po.state === 'differs' ? `<div class="q-warn">${icon('warn')}
+        <span>The PO says <b>${inr(po.poValue)}</b> and the quotation says <b>${inr(po.quoteValue)}</b> - <b>${inr(Math.abs(po.delta))}</b> ${po.delta > 0 ? 'more on the PO' : 'less on the PO'}.
+        Entering the order at the PO's figure is a different sale; the screen will ask before it does.</span></div>` : ''}
+    </div>` : ''}
+
+    ${E.id && state !== 'converted' ? `<div class="q-foot-acts">
+      ${state === 'draft' ? `<button class="btn ghost" data-act="quote-status" data-id="${esc(E.id)}" data-s="sent">${icon('send')}<span>Mark sent - starts the clock</span></button>` : ''}
+      ${state === 'sent' || state === 'expired' ? `<button class="btn ghost" data-act="quote-status" data-id="${esc(E.id)}" data-s="accepted">${icon('check')}<span>The customer accepted</span></button>` : ''}
+      ${state === 'sent' || state === 'expired' ? `<button class="btn ghost danger" data-act="quote-status" data-id="${esc(E.id)}" data-s="lost">Lost it</button>` : ''}
+      ${['accepted', 'po_received', 'sent', 'expired'].includes(state)
+        ? `<button class="btn primary" data-act="quote-enter" data-id="${esc(E.id)}">${icon('box')}<span>Enter the order</span></button>` : ''}
+    </div>` : ''}
+    ${state === 'converted' ? `<div class="q-converted">${icon('check')}
+      <span>This quotation is order <b>${esc(q.order_id || '')}</b>. It is kept as the record of what was offered, and it does not change any more.</span></div>` : ''}
+  </div>`;
+}
+
+function quoteLinesHtml() {
+  const lines = S.qedit.lines || [];
+  return `<div class="ql-head">
+      <span>#</span><span>Description</span><span>HSN</span><span class="num">Qty</span>
+      <span>Unit</span><span class="num">Rate</span><span class="num">Amount</span><span></span>
+    </div>
+    ${lines.map((l, i) => `<div class="ql-row" data-line="${i}">
+      <span class="mono dim">${i + 1}</span>
+      <input data-ql="description" value="${esc(l.description || '')}" placeholder="Structural steel, 2PX4 15°" aria-label="Description" />
+      <input data-ql="hsn" value="${esc(l.hsn || '')}" placeholder="7308" aria-label="HSN" />
+      <input data-ql="qty" type="number" step="0.01" min="0" value="${l.qty ?? 1}" class="num" aria-label="Quantity" />
+      <input data-ql="unit" value="${esc(l.unit || '')}" placeholder="MT" aria-label="Unit" />
+      <input data-ql="rate" type="number" step="0.01" min="0" value="${l.rate ?? ''}" class="num" aria-label="Rate" />
+      <span class="num ql-amt">${inr(qLineAmount(l))}</span>
+      <button type="button" class="icon-btn" data-act="quote-line-del" data-row="${i}" title="Remove this line">×</button>
+    </div>`).join('')}
+    ${lines.length ? '' : `<div class="q-empty-lines"><span>No lines yet.</span>
+      <button class="btn ghost small" data-act="quote-line-add">+ Add the first line</button></div>`}`;
+}
+
+function quoteTotalsHtml(t) {
+  return `<div class="qt-rows">
+    <div><span>Basic</span><b>${inr(t.basic)}</b></div>
+    <div><span>Overhead &amp; profit (${n1(t.ohpPct)}%)</span><b>${inr(t.ohp)}</b></div>
+    <div><span>Taxable value</span><b>${inr(t.taxable)}</b></div>
+    <div><span>GST (${n1(t.gstPct)}%)</span><b>${inr(t.gst)}</b></div>
+    <div class="grand"><span>Total payable</span><b>${inr(t.total)}</b></div>
+  </div>`;
+}
+
+/** Read the typed sheet back out of the DOM. */
+function readQuoteForm() {
+  const get = (k) => {
+    const el = document.querySelector(`[data-qf="${k}"]`);
+    return el ? el.value : '';
+  };
+  const poGet = (k) => {
+    const el = document.querySelector(`[data-qp="${k}"]`);
+    return el ? el.value : '';
+  };
+  const host = document.querySelector('[data-q-lines]');
+  const lines = host ? [...host.querySelectorAll('.ql-row')].map((row) => ({
+    description: (row.querySelector('[data-ql="description"]')?.value || '').trim(),
+    hsn: (row.querySelector('[data-ql="hsn"]')?.value || '').trim(),
+    qty: Number(row.querySelector('[data-ql="qty"]')?.value) || 0,
+    unit: (row.querySelector('[data-ql="unit"]')?.value || '').trim(),
+    rate: Number(row.querySelector('[data-ql="rate"]')?.value) || 0,
+  })) : [];
+  const num = (k) => {
+    const v = get(k);
+    return v === '' ? null : Number(v);
+  };
+  return {
+    form: {
+      customer: get('customer').trim(),
+      project: get('project').trim(),
+      structure_type: get('structure_type').trim(),
+      kwp: num('kwp'), mt: num('mt'),
+      tables: Number(get('tables')) || 1,
+      ohp_pct: Number(get('ohp_pct')) || 0,
+      gst_pct: Number(get('gst_pct')) || 0,
+      valid_days: Number(get('valid_days')) || 0,
+      sent_on: get('sent_on') || '',
+    },
+    po: { po_no: poGet('po_no').trim(), po_date: poGet('po_date'), po_value: poGet('po_value') === '' ? null : Number(poGet('po_value')) },
+    lines,
+  };
+}
+
+/** Repaint the line table and the total from what is typed, without a round trip. */
+function repaintQuoteTotals() {
+  const { form, lines } = readQuoteForm();
+  const host = document.querySelector('[data-q-lines]');
+  const totalHost = document.querySelector('[data-q-total]');
+  if (host) {
+    // Only the amount column changes as a rate is typed; rebuilding the rows
+    // would take the cursor out of the box the person is typing in.
+    const rows = host.querySelectorAll('.ql-row');
+    rows.forEach((row, i) => {
+      const amt = row.querySelector('.ql-amt');
+      if (amt) amt.textContent = inr(qLineAmount(lines[i]));
+    });
+  }
+  if (totalHost) totalHost.innerHTML = quoteTotalsHtml(qTotals(lines, form.ohp_pct, form.gst_pct));
+}
+
+function openQuoteEditor(id) {
+  if (!id) {
+    S.qedit = {
+      id: null,
+      quote: { ohp_pct: 0, gst_pct: 18, valid_days: 30, tables: 1 },
+      lines: [{ description: '', hsn: '', qty: 1, unit: 'MT', rate: '' }],
+      totals: null, today: (S.d && S.d.today) || '', po: null, state: 'draft', next: null,
+    };
+    S.view = 'quotes';
+    if (location.hash !== '#/quotes') history.replaceState(null, '', '#/quotes');
+    render();
+    return;
+  }
+  const row = (S.quotes.rows || []).find((q) => String(q.id) === String(id));
+  if (!row) { toast('That quotation is not in the list - refresh and try again', 'err'); return; }
+  S.qedit = {
+    id: row.id,
+    quote: { ...row, lines: undefined },
+    lines: (row.lineRows || qLinesFromList(row)),
+    totals: null,
+    today: (S.d && S.d.today) || '',
+    po: qPoCheck(row),
+    state: qState(row, (S.d && S.d.today) || ''),
+    next: qNext(row, (S.d && S.d.today) || ''),
+  };
+  // The list does not carry the lines (one request for the whole list is the
+  // point), so the sheet is read when one is opened.
+  loadQuoteSheet(id);
+  render();
+}
+
+let QLINE_CACHE = {};
+function qLinesFromList(row) { return QLINE_CACHE[row.id] || []; }
+
+async function loadQuoteSheet(id) {
+  try {
+    const res = await api(`/api/quotes/${encodeURIComponent(id)}`);
+    if (String(S.qedit.id) !== String(id)) return;
+    QLINE_CACHE[id] = res.lines || [];
+    S.qedit = { ...S.qedit, quote: { ...res.quote }, lines: res.lines || [], totals: res.totals, today: res.today, po: res.po, state: res.state, next: res.next };
+    if (S.view === 'quotes') render();
+  } catch (e) {
+    toast(e.message, 'err', 'Quotation');
+  }
+}
+
+/**
+ * Enter the order from a quotation.
+ *
+ * The one write in this feature that matters. It sends to the Worker, which
+ * creates the order through the same path a typed order takes - so the sales
+ * handover, the stage plan and the design assignment all happen. A PO that
+ * disagrees with the sheet is refused once, by name, and only goes ahead when
+ * somebody confirms the PO's figure is the one to use.
+ */
+function quoteEnterModal(id) {
+  const row = (S.quotes.rows || []).find((q) => String(q.id) === String(id)) || (S.qedit.quote || {});
+  const po = qPoCheck(row);
+  const differs = po.state === 'differs';
+  modal({
+    title: `Enter the order from ${row.no || 'this quotation'}`,
+    sub: 'The order is created here, with the sales handover and the stage plan, exactly as a typed order would be. The quotation then becomes history.',
+    body: `<div class="quote-enter">
+      <div class="qe-facts">
+        <div><span>Customer</span><b>${esc(row.customer || '-')}</b></div>
+        <div><span>Project</span><b>${esc(row.project || '-')}</b></div>
+        <div><span>Quantity</span><b>${row.mt ? n1(row.mt) + ' MT' : '-'}</b></div>
+        <div><span>Order value</span><b>${inr(differs ? po.poValue : row.total)}</b></div>
+      </div>
+      ${differs ? `<div class="q-warn">${icon('warn')}
+        <span>The PO says <b>${inr(po.poValue)}</b> and this quotation says <b>${inr(po.quoteValue)}</b> - <b>${inr(Math.abs(po.delta))}</b> ${po.delta > 0 ? 'more on the PO' : 'less on the PO'}.
+        Tick below only if the PO's figure is the agreed one.</span></div>
+        <label class="field qe-accept"><span>
+          <input type="checkbox" data-qe-accept /> Enter the order at the PO's value, not the quotation's
+        </span></label>` : ''}
+      <p class="hint">The rate is derived from the total so that the first invoice reproduces what the customer agreed to. Nothing here changes the quotation itself.</p>
+    </div>`,
+    submit: 'Enter the order',
+    submitClass: 'primary',
+    onSubmit: async (body) => {
+      const accept = !!body.querySelector('[data-qe-accept]')?.checked;
+      await apiWithDelta(`/api/quotes/${encodeURIComponent(id)}/convert`, 'POST', { accept_po_value: accept })
+        .then((res) => {
+          S.qedit = { id: null, quote: null, lines: [], totals: null, today: '', po: null, state: 'draft', next: null };
+          S.quotes = { ...S.quotes, fresh: false };
+          toast(`Order ${res.orderId} entered`, 'ok', 'From the quotation');
+          setTimeout(() => { location.hash = '#/orders'; }, 400);
+          return res;
+        });
+    },
+  });
+}
+
 function viewCustomers() {
   const C = S.customers;
   // This page used to open on "Loading customers…" and stay there until the
@@ -7810,23 +9760,14 @@ const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
  * them is reading over a shoulder. Grouped the way the sidebar groups them, so
  * the box and the menu say the same words.
  */
-const ACCESS_PAGES = [
-  ['page_dashboard', 'Dashboard', 'Work pages'],
-  ['page_orders', 'Orders', 'Work pages'],
-  ['page_design', 'Design desk', 'Work pages'],
-  ['page_dispatch', 'Dispatch log', 'Work pages'],
-  ['page_reports', 'Reports', 'Work pages'],
-  ['page_customers', 'Customers', 'Work pages'],
-  ['page_capacity', 'Capacity plan', 'Work pages'],
-  ['page_analytics', 'Analytics', 'Work pages'],
-  ['page_users', 'Users & roles', 'Administration'],
-  ['page_settings', 'Settings', 'Administration'],
-  ['page_activity', 'Activity', 'Administration'],
-  ['page_sessions', 'Sessions & devices', 'Administration'],
-];
 const PAGE_OF_VIEW = {
   dashboard: 'page_dashboard', orders: 'page_orders', design: 'page_design', dispatch: 'page_dispatch',
+  purchase: 'page_purchase', production: 'page_production', qc: 'page_qc', dispatchdesk: 'page_dispatchdesk',
   reports: 'page_reports', report: 'page_reports', customers: 'page_customers',
+  // Quoting is a sales instrument, and a quote carries the shop's rates - so it
+  // sits behind the same tick as the order book rather than being readable by
+  // anyone with a login.
+  quotes: 'page_orders',
   capacity: 'page_capacity', analytics: 'page_analytics', users: 'page_users',
   settings: 'page_settings', activity: 'page_activity', sessions: 'page_sessions',
   kit: 'page_dispatch',
@@ -7901,9 +9842,16 @@ function accessCatalogue() {
   return [...ACCESS_BASE, ...defs.map((d) => [d.key, d.label])];
 }
 
-/** Every key the card can save: the actions, then the screens. */
+/**
+ * Every key the card can save: the actions, then the screens.
+ *
+ * The screens come from the same catalogue the rail is drawn from, so a screen
+ * the Worker knows about is a screen this card can save - the two lists used to
+ * be written separately, and the day a desk was added the access card quietly
+ * stopped being able to give it.
+ */
 function accessKeys() {
-  return [...accessCatalogue().map(([k]) => k), ...ACCESS_PAGES.map(([k]) => k)];
+  return [...accessCatalogue().map(([k]) => k), ...accessPages().map((p) => p.key)];
 }
 
 function accessRoles() {
@@ -8248,8 +10196,12 @@ function refreshAccessCard() {
  */
 const ACCESS_PAGE_FALLBACK = [
   { key: 'page_dashboard', label: 'Dashboard', group: 'Work', controls: [] },
-  { key: 'page_orders', label: 'Orders', group: 'Work', controls: ['order', 'sal', 'mat', 'ps', 'pf', 'qc', 'dsp', 'hold', 'approve', 'delete'] },
+  { key: 'page_orders', label: 'Orders', group: 'Work', controls: ['order', 'sal', 'hold', 'approve', 'delete'] },
   { key: 'page_design', label: 'Design desk', group: 'Work', controls: ['des', 'apr', 'das'] },
+  { key: 'page_purchase', label: 'Purchase desk', group: 'Work', controls: ['mat'] },
+  { key: 'page_production', label: 'Production floor', group: 'Work', controls: ['ps', 'pf'] },
+  { key: 'page_qc', label: 'QC desk', group: 'Work', controls: ['qc'] },
+  { key: 'page_dispatchdesk', label: 'Dispatch desk', group: 'Work', controls: ['dsp'] },
   { key: 'page_dispatch', label: 'Dispatch log', group: 'Work', controls: ['disp', 'send'] },
   { key: 'page_reports', label: 'Reports', group: 'Work', controls: [] },
   { key: 'page_customers', label: 'Customers', group: 'Work', controls: [] },
@@ -10749,6 +12701,9 @@ document.addEventListener('input', (ev) => {
     const host = $('#repPickList');
     if (host) host.innerHTML = repPickRows();
   }
+  // A quotation totals as it is typed. Only the amount column and the figures
+  // under it are rewritten, so the cursor stays in the box being typed in.
+  if (ev.target && ev.target.closest && ev.target.closest('.q-editor')) repaintQuoteTotals();
 });
 
 document.addEventListener('change', (ev) => {
@@ -11213,6 +13168,7 @@ function orderModal(existing) {
     ${field('Structure type', 'structure_type', o.structure_type)}
     ${field('kWp', 'kwp', o.kwp, 'number', 'step="0.01" min="0"')}
     ${field('Quantity (MT) *', 'mt', o.mt, 'number', 'step="0.001" min="0"')}
+    ${field('How many tables', 'tables', o.tables || 1, 'number', 'step="1" min="1" placeholder="1"')}
     ${designReadyField(o.design_ready)}
     ${designersField(o)}
     ${field('Rate ₹ per MT', 'rate', o.rate, 'number', 'step="0.01" min="0" placeholder="ex-works"')}
@@ -16429,6 +18385,101 @@ function viewReports() {
   </div>`;
 }
 
+/**
+ * One quotation, as paper.
+ *
+ * The sheet is drawn here from the same figures the PDF is built from, so what
+ * the office checks on screen is what the customer receives. Download and mail
+ * both go through the Worker's PDF, because a quotation that leaves the building
+ * must be the one document, not two renderings of it.
+ */
+function viewReportQuote(id) {
+  const q = S.qedit && String(S.qedit.id) === String(id) ? S.qedit.quote
+    : (S.quotes.rows || []).find((r) => String(r.id) === String(id));
+  if (!q) {
+    // Opened from a bookmark or a mail before the list was read.
+    if (!S.quotes.fresh && !S.quotes.loading) loadQuotes();
+    return `<div class="empty" style="padding:60px 12px">
+      <span class="empty-ico">${icon('rupee')}</span>
+      <div>Reading the quotation…</div>
+      <div style="margin-top:12px"><a class="btn ghost small" href="#/quotes">Back to quotations</a></div>
+    </div>`;
+  }
+  const lines = (S.qedit && String(S.qedit.id) === String(id) && (S.qedit.lines || []).length)
+    ? S.qedit.lines
+    : (QLINE_CACHE[id] || []);
+  if (!lines.length && !S.quotes.loading) loadQuoteSheetFor(id);
+  const today = (S.d && S.d.today) || '';
+  const t = qTotals(lines, q.ohp_pct, q.gst_pct);
+  const meta = {
+    title: `Quotation ${q.no || ''}`,
+    sub: `${q.customer || 'Customer'} · ${q.project || 'offer'}`,
+    code: 'SQ',
+    docNo: q.no || `ARS/SQ/${id}`,
+    bar: '',
+    meta: [
+      ['As on', esc(repDate(today))],
+      ['Ref', esc(q.no || '')],
+    ],
+  };
+  const pair = (k, v) => `<div class="rep-pair"><i>${esc(k)}</i><b>${v}</b></div>`;
+  const particulars = `<div class="rep-grid">
+    ${pair('Structure', esc(q.structure_type || '-'))}
+    ${pair('Capacity', q.kwp ? `${n1(q.kwp)} kWp` : '-')}
+    ${pair('Quantity', q.mt ? `${n1(q.mt)} MT` : '-')}
+    ${pair('Tables', String(q.tables || 1))}
+  </div>`;
+  const until = qExpiry(q.sent_on, q.valid_days);
+  const rows = lines.map((l, i) => `<tr>
+    <td class="mono">${i + 1}</td>
+    <td>${esc(l.description || '')}${l.remark ? `<small class="rep-sub">${esc(l.remark)}</small>` : ''}</td>
+    <td class="mono">${esc(l.hsn || '-')}</td>
+    <td class="num">${n1(l.qty)}</td>
+    <td>${esc(l.unit || 'Nos')}</td>
+    <td class="num">${inr(l.rate)}</td>
+    <td class="num">${inr(qLineAmount(l))}</td>
+  </tr>`).join('');
+  const sheet = `<div class="rep-sec">
+    <h4>What is offered</h4>
+    <table class="rep-table">
+      <thead><tr><th>#</th><th>Description</th><th>HSN</th><th class="num">Qty</th><th>Unit</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="7" class="dim" style="padding:14px">No lines on this sheet yet.</td></tr>'}</tbody>
+    </table>
+    <div class="rep-totals">
+      <div><span>Basic</span><b>${inr(t.basic)}</b></div>
+      <div><span>Overhead &amp; profit (${n1(t.ohpPct)}%)</span><b>${inr(t.ohp)}</b></div>
+      <div><span>Taxable value</span><b>${inr(t.taxable)}</b></div>
+      <div><span>GST (${n1(t.gstPct)}%)</span><b>${inr(t.gst)}</b></div>
+      <div class="grand"><span>Total payable</span><b>${inr(t.total)}</b></div>
+    </div>
+  </div>
+  <div class="rep-sec rep-validity">
+    <h4>Validity</h4>
+    <p>${until ? `This offer stands until <b>${esc(fmt(until))}</b>.` : 'This offer has no stated validity. Add one before it is sent again.'}</p>
+  </div>`;
+
+  return repFrame(meta, [particulars, sheet], '', {
+    back: { href: '#/quotes', label: 'Quotations' },
+    mid: cap('order') && qState(q, today) !== 'converted'
+      ? `<button class="btn ghost small" data-act="quote-open" data-id="${esc(id)}">${icon('pencil')}<span>Edit</span></button>
+         <button class="btn ghost small" data-act="quote-enter" data-id="${esc(id)}">${icon('box')}<span>Enter order</span></button>`
+      : '',
+    pdf: { kind: 'quote', id },
+    sent: qState(q, today) === 'converted'
+      ? `<div class="rep-sent ok">${icon('check')} Entered as order <b>${esc(q.order_id || '')}</b>.</div>` : '',
+  });
+}
+
+function loadQuoteSheetFor(id) {
+  if (!id) return;
+  api(`/api/quotes/${encodeURIComponent(id)}`)
+    .then((res) => {
+      QLINE_CACHE[id] = res.lines || [];
+      if (S.report && String(S.report.id) === String(id)) render();
+    })
+    .catch(() => {});
+}
+
 function viewReport() {
   const r = S.report || {};
   if (r.kind === 'order') {
@@ -16439,6 +18490,9 @@ function viewReport() {
   // The customer's own document has its own address, so a printed copy is the
   // customer's copy and a bookmark reopens it.
   if (r.kind === 'customer' && r.id) return viewReportCustomerPage(r.id);
+  // A quotation is its own paper with its own number, and it exists before any
+  // order does - so it gets its own page rather than a row on the report list.
+  if (r.kind === 'quote' && r.id) return viewReportQuote(r.id);
   return repSingleHtml(r.kind || 'full');
 }
 
@@ -18269,6 +20323,14 @@ const ACTIONS = {
     S.designTab = el.dataset.tab || 'pool';
     render();
   },
+  // One handler for every floor's desk, so choosing a list behaves the same
+  // whichever department is looking. The choice is remembered per page.
+  'desk-tab': (el) => {
+    const view = S.view;
+    if (!S.deskTab) S.deskTab = {};
+    S.deskTab[view] = el.dataset.tab || 'pool';
+    render();
+  },
   // The drawing, on screen, with the decision under it.
   'look': (el) => {
     lookOpen(el.dataset.id, el.dataset.file || '');
@@ -18333,6 +20395,318 @@ const ACTIONS = {
       el.disabled = false;
       toast(e.message, 'err');
     }
+  },
+
+  /* ── the bill of material ─────────────────────────────────── */
+  // Choosing a configuration: the sheet is copied onto the order, so what the
+  // order was built from cannot change under it later.
+  'bom-pick': (el) => bomPickModal(el.dataset.id),
+  'bom-paste': (el) => bomPasteModal(el.dataset.id),
+  'bom-apply': (el) => {
+    const { id, cfg } = el.dataset;
+    // The sheet is the shop's own product list, already in the snapshot, so the
+    // rows can go on the order before the Worker has agreed to them.
+    const sheet = ((S.d.bom && S.d.bom.configs) || []).find((c) => String(c.id) === String(cfg));
+    closeModal();
+    return paintThen(
+      () => {
+        if (!sheet) return;
+        S.bom = { orderId: id, lines: (sheet.lines || []).map((l) => ({ ...l })), totals: null, loading: false, error: '' };
+        S.d.bom = S.d.bom || {};
+        S.d.bom.orders = { ...(S.d.bom.orders || {}), [id]: S.bom.lines };
+      },
+      () => apiWithDelta(`/api/orders/${encodeURIComponent(id)}/bom`, 'POST', { config_id: cfg }),
+      () => { loadBom(id, true); toast('Sheet put on the order', 'ok', 'Bill of material'); },
+    );
+  },
+  'bom-clear': (el) => {
+    const id = el.dataset.id;
+    return paintThen(
+      () => {
+        S.bom = { orderId: id, lines: [], totals: null, loading: false, error: '' };
+        if (S.d.bom && S.d.bom.orders) S.d.bom.orders = { ...S.d.bom.orders, [id]: [] };
+      },
+      () => apiWithDelta(`/api/orders/${encodeURIComponent(id)}/bom`, 'DELETE'),
+      () => toast('Sheet cleared - the order still works without one', 'ok', 'Bill of material'),
+    );
+  },
+  /* ── the work that leaves the gate ────────────────────────── */
+  'jw-new': (el) => {
+    const orderId = el.dataset.order;
+    modal({
+      title: 'Send work out',
+      sub: 'Galvanising and powder coating go out on a challan, come back weighed, and are billed weeks later. Record all three here.',
+      body: outsideFormHtml({ order_id: orderId, basis: 'kg', gst_pct: 18 }),
+      submit: 'Save the job',
+      onSubmit: () => {
+        const root = document.querySelector('.modal-body') || document;
+        const form = readOutsideForm(root);
+        if (!form.vendor || !form.process) {
+          toast('A job needs a vendor and a process', 'warn', 'Outside'); return Promise.resolve();
+        }
+        closeModal();
+        return paintThen(
+          () => { S.outside = { ...(S.outside || {}), loading: true }; },
+          () => apiWithDelta('/api/outside', 'POST', { ...form, order_id: orderId }),
+          () => { toast('Job sent out', 'ok', 'Outside'); loadOutside(orderId, true); },
+        );
+      },
+    });
+  },
+  'jw-edit': (el) => {
+    const job = ((S.outside && S.outside.rows) || []).find((j) => String(j.id) === String(el.dataset.id));
+    if (!job) { toast('That job is not loaded any more', 'warn'); return; }
+    modal({
+      title: `Edit ${job.no}`,
+      sub: 'Weights, the challan and the vendor bill all move here. A closed job does not.',
+      body: outsideFormHtml(job),
+      submit: 'Save',
+      onSubmit: () => {
+        const root = document.querySelector('.modal-body') || document;
+        const form = readOutsideForm(root);
+        closeModal();
+        return paintThen(
+          () => { S.outside = { ...S.outside, loading: true }; },
+          () => apiWithDelta('/api/outside', 'POST', { ...form, id: job.id, order_id: job.order_id }),
+          () => { toast('Job updated', 'ok', 'Outside'); loadOutside(job.order_id, true); },
+        );
+      },
+    });
+  },
+  'jw-next': (el) => {
+    const id = el.dataset.id;
+    const status = el.dataset.s;
+    const job = ((S.outside && S.outside.rows) || []).find((j) => String(j.id) === String(id));
+    const say = {
+      out: 'Sent out', back: 'Back in the shed', billed: 'Billed', closed: 'Paid',
+    }[status] || 'Moved';
+    return paintThen(
+      () => {},
+      () => apiWithDelta(`/api/outside/${encodeURIComponent(id)}/status`, 'POST', { status }),
+      () => {
+        toast(say, 'ok', 'Outside');
+        if (job) loadOutside(job.order_id, true);
+      },
+    );
+  },
+
+  /* ── the packing list, and the signature ──────────────────── */
+  /* ── when the money comes in ──────────────────────────────── */
+  'pay-terms': (el) => payTermsModal(el.dataset.id),
+  'pay-preset': (el) => {
+    const [a, b, c] = String(el.dataset.v || '').split(',').map((n) => Number(n) || 0);
+    const set = (k, v) => {
+      const box = document.querySelector(`[data-terms="${k}"]`);
+      if (box) box.value = v;
+    };
+    set('advance', a); set('before_dispatch', b); set('after_delivery', c);
+    // The sum sits below the three boxes and has to follow a preset like it
+    // follows typing.
+    const host = document.querySelector('[data-terms-sum]');
+    if (host) {
+      const total = Math.round((a + b + c) * 100) / 100;
+      const whole = Math.abs(total - 100) < 0.005;
+      host.className = 'terms-sum' + (whole ? ' ok' : ' off');
+      host.innerHTML = whole
+        ? `${icon('check')} Adds to <b>100%</b> - a whole contract.`
+        : `${icon('warn')} Adds to <b>${pctLabel(total)}%</b>${total > 100 ? ' - more than the contract' : ` - ${pctLabel(100 - total)}% short of it`}.`;
+    }
+  },
+  'pay-add': (el) => payAddModal(el.dataset.id, el.dataset.kind),
+  'pay-del': (el) => {
+    const { id, pay } = el.dataset;
+    return paintThen(
+      () => {
+        const map = { ...(S.d.payments || {}) };
+        map[id] = (map[id] || []).filter((r) => String(r.id) !== String(pay));
+        S.d.payments = map;
+      },
+      () => apiWithDelta(`/api/orders/${encodeURIComponent(id)}/payments/${encodeURIComponent(pay)}`, 'DELETE'),
+      () => toast('Payment removed', 'warn', 'Money'),
+    );
+  },
+  /* ── quotations ───────────────────────────────────────────── */
+  'quote-reload': () => loadQuotes(true),
+  'quote-new': () => openQuoteEditor(null),
+  'quote-open': (el) => openQuoteEditor(el.dataset.id),
+  'quote-back': () => {
+    S.qedit = { id: null, quote: null, lines: [], totals: null, today: '', po: null, state: 'draft', next: null };
+    loadQuotes(true);
+    render();
+  },
+  'quote-line-add': () => {
+    S.qedit.lines = [...(S.qedit.lines || []), { description: '', hsn: '', qty: 1, unit: 'MT', rate: '' }];
+    const host = document.querySelector('[data-q-lines]');
+    if (host) {
+      host.innerHTML = quoteLinesHtml();
+      // The new row is the one the person wants to type in.
+      const rows = host.querySelectorAll('.ql-row');
+      rows[rows.length - 1]?.querySelector('[data-ql="description"]')?.focus();
+    }
+  },
+  'quote-line-del': (el) => {
+    const at = Number(el.dataset.row);
+    S.qedit.lines = (S.qedit.lines || []).filter((_, i) => i !== at);
+    const host = document.querySelector('[data-q-lines]');
+    if (host) host.innerHTML = quoteLinesHtml();
+    repaintQuoteTotals();
+  },
+  'quote-save': (el) => {
+    const id = el.dataset.id || null;
+    const { form, lines } = readQuoteForm();
+    if (!form.customer) { toast('Which customer is this quotation for?', 'err', 'Quotation'); return; }
+    if (!lines.filter((l) => l.description || l.rate > 0).length) {
+      toast('A quotation needs at least one priced line', 'err', 'Quotation');
+      return;
+    }
+    el.disabled = true;
+    return apiWithDelta('/api/quotes', 'POST', { ...form, id: id || undefined, lines })
+      .then((res) => {
+        toast(`${res.no} saved - ${inr(res.total)}`, 'ok', 'Quotation');
+        S.quotes = { ...S.quotes, fresh: false };
+        QLINE_CACHE[res.id] = lines;
+        if (!id) {
+          // A first save turns the editor into an edit of the saved sheet, so the
+          // PO block and the actions appear without leaving the page.
+          S.qedit = { ...S.qedit, id: res.id, quote: { ...form, id: res.id, no: res.no, total: res.total, status: 'draft' } };
+          loadQuoteSheet(res.id);
+        } else {
+          S.qedit = { ...S.qedit, quote: { ...S.qedit.quote, ...form, total: res.total } };
+          loadQuoteSheet(res.id);
+        }
+        loadQuotes(true);
+        return res;
+      })
+      .finally(() => { el.disabled = false; });
+  },
+  'quote-status': (el) => {
+    const { id, s: status } = el.dataset;
+    const body = status === 'sent' ? { on: (S.d && S.d.today) || '' , valid_days: Number(document.querySelector('[data-qf="valid_days"]')?.value) || 30 } : {};
+    const path = status === 'sent' ? `/api/quotes/${encodeURIComponent(id)}/sent` : `/api/quotes/${encodeURIComponent(id)}/status`;
+    el.disabled = true;
+    return apiWithDelta(path, 'POST', status === 'sent' ? body : { status })
+      .then((res) => {
+        toast(status === 'sent'
+          ? `Marked sent - the clock is running until ${fmt(res.expires)}`
+          : `Marked ${status}`, 'ok', 'Quotation');
+        S.quotes = { ...S.quotes, fresh: false };
+        loadQuoteSheet(id);
+        loadQuotes(true);
+        return res;
+      })
+      .finally(() => { el.disabled = false; });
+  },
+  'quote-po-save': (el) => {
+    const id = el.dataset.id;
+    const { po } = readQuoteForm();
+    if (!po.po_no) { toast('A PO needs its number', 'err', 'Quotation'); return; }
+    el.disabled = true;
+    return apiWithDelta(`/api/quotes/${encodeURIComponent(id)}/po`, 'POST', po)
+      .then((res) => {
+        if (res.po && res.po.state === 'differs') {
+          toast(`PO differs from the quotation by ${inr(res.po.delta)}`, 'warn', 'Check before entering the order');
+        } else {
+          toast('PO recorded', 'ok', 'Quotation');
+        }
+        S.quotes = { ...S.quotes, fresh: false };
+        loadQuoteSheet(id);
+        loadQuotes(true);
+        return res;
+      })
+      .finally(() => { el.disabled = false; });
+  },
+  'quote-enter': (el) => quoteEnterModal(el.dataset.id),
+  'quote-del': (el) => {
+    const id = el.dataset.id;
+    const row = (S.quotes.rows || []).find((q) => String(q.id) === String(id)) || {};
+    modal({
+      title: `Delete ${row.no || 'this quotation'}?`,
+      sub: 'The sheet goes. If an order was entered from it, the quotation is kept as that order\'s record and cannot be deleted.',
+      body: '<p class="hint">This cannot be undone.</p>',
+      submit: 'Delete it',
+      submitClass: 'danger',
+      onSubmit: () => {
+        // The row leaves on the press, like every other write in the app.
+        closeModal();
+        return paintThen(
+          () => { S.quotes = { ...S.quotes, rows: (S.quotes.rows || []).filter((q) => String(q.id) !== String(id)) }; },
+          () => apiWithDelta(`/api/quotes/${encodeURIComponent(id)}`, 'DELETE'),
+          () => { toast('Quotation deleted', 'warn'); loadQuotes(true); },
+        );
+      },
+    });
+  },
+  'ship-edit': (el) => shipEditModal(el.dataset.id),
+  'pod-open': (el) => podModal(el.dataset.id),
+  'ship-add': () => {
+    // Pick up whatever the last row says before adding, so the reader is not
+    // looking at a stale list when they press + after typing.
+    const typed = readShipRows();
+    if (typed.length) shipRows = typed;
+    shipRows.push({
+      component: '', section: '', part_code: null, remark: null,
+      finish: shipFinish || (shipRows.find((r) => r.finish) || {}).finish || null,
+      length_m: null, qty: 1, unit: 'Nos',
+    });
+    const host = document.querySelector('[data-ship-edit]');
+    if (host) host.innerHTML = shipEditRowsHtml();
+    const total = document.querySelector('[data-ship-total]');
+    if (total) total.textContent = shipEditTotal();
+  },
+  'ship-del': (el) => {
+    const at = Number(el.dataset.row);
+    shipRows.splice(at, 1);
+    if (!shipRows.length) shipRows.push({ component: '', section: '', length_m: null, qty: 1, unit: 'Nos' });
+    const host = document.querySelector('[data-ship-edit]');
+    if (host) host.innerHTML = shipEditRowsHtml();
+    const total = document.querySelector('[data-ship-total]');
+    if (total) total.textContent = shipEditTotal();
+  },
+  // The order's sheet, minus what has already gone: the packing list for the
+  // next lorry is the balance, and filling it by hand is how a row gets missed.
+  'ship-from-bom': async (el) => {
+    const orderId = (S.d.dispatches || []).find((x) => x.id === el.dataset.id)?.order_id;
+    if (!orderId) return;
+    el.disabled = true;
+    // Working at once: the rows cannot be known before the balance is read, so
+    // the press is answered here - the footer says it is fetching - and the job
+    // then reports how much of the order is still to go.
+    const tell = document.querySelector('[data-ship-total]');
+    if (tell) tell.textContent = 'Reading the balance\u2026';
+    try {
+      const res = await api(`/api/orders/${encodeURIComponent(orderId)}/ship`);
+      const left = (res.balance || []).filter((r) => r.balance > 0);
+      if (!left.length) {
+        if (tell) tell.textContent = shipEditTotal();
+        toast('Nothing is left to send on this order', 'warn');
+        el.disabled = false;
+        return;
+      }
+      shipRows = left.map((r) => ({
+        component: r.component, section: r.section || '', length_m: r.length_m, qty: r.balance, unit: r.unit || 'Nos',
+      }));
+      const host = document.querySelector('[data-ship-edit]');
+      if (host) host.innerHTML = shipEditRowsHtml();
+      const total = document.querySelector('[data-ship-total]');
+      if (total) total.textContent = shipEditTotal();
+      toast(`${left.length} part${left.length === 1 ? '' : 's'} still to go`, 'ok', 'From the balance');
+    } catch (e) {
+      if (tell) tell.textContent = shipEditTotal();
+      toast(e.message, 'err');
+    }
+    el.disabled = false;
+  },
+  'pod-clear': (el) => {
+    const id = el.dataset.id;
+    closeModal();
+    return paintThen(
+      () => {
+        S.d.dispatches = (S.d.dispatches || []).map((d) => (String(d.id) === String(id)
+          ? { ...d, pod_by: '', pod_date: '', pod_no: '' } : d));
+      },
+      () => apiWithDelta(`/api/dispatches/${encodeURIComponent(id)}/pod`, 'POST', { clear: true }),
+      () => toast('Signature removed', 'warn', 'Proof of delivery'),
+    );
   },
   'stage-blocked': (el) => {
     const wait = el.dataset.wait || 'the step above';
@@ -20664,7 +23038,7 @@ function routeFromHash() {
   // is even asked for. `render` checks again, because a tick can be taken away
   // while a tab is open.
   if (S.d && !canPage(want)) {
-    const fallback = ['dashboard', 'orders', 'design', 'dispatch', 'reports', 'customers',
+    const fallback = ['dashboard', 'orders', 'design', 'purchase', 'production', 'qc', 'dispatchdesk', 'dispatch', 'reports', 'customers',
       'capacity', 'analytics', 'users', 'settings', 'activity', 'sessions']
       .find((v) => canPage(v)) || 'dashboard';
     S.view = fallback;

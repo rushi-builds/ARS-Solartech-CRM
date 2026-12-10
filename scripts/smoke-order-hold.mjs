@@ -58,7 +58,7 @@ ok(paused.dsp === '2026-11-26', 'five working days of hold move dispatch to Thu 
 ok(paused.ps > fresh.ps && paused.qc > fresh.qc, 'and every step after the hold moves with it');
 
 /* ── the schema and the route ───────────────────────────────── */
-ok(/SCHEMA_VERSION = 33/.test(schemaSrc), 'the database is on version 33');
+ok(/SCHEMA_VERSION = 38/.test(schemaSrc), 'the database is on version 38');
 ok(/ALTER TABLE orders ADD COLUMN hold_at TEXT/.test(schemaSrc), 'the order carries its hold date');
 ok(/ALTER TABLE orders ADD COLUMN hold_note TEXT/.test(schemaSrc), 'its reason');
 ok(/ALTER TABLE orders ADD COLUMN hold_days INTEGER NOT NULL DEFAULT 0/.test(schemaSrc), 'and the days it has lost');
@@ -74,10 +74,11 @@ ok(/if \(o\.live\.held\) continue;/.test(workerSrc), 'the alert sweep skips a he
 
 /* ── the Access Control tick ────────────────────────────────── */
 ok(/export const ACCESS_ACTIONS = \[[\s\S]*?'hold'/.test(planSrc), "'hold' is an access action");
-ok(/ACCESS_VERSION = 8/.test(planSrc), 'the matrix rules are on version 8');
+ok(/ACCESS_VERSION = 10/.test(planSrc), 'the matrix rules are on version 10');
 ok(/const giveHold =/.test(planSrc) && /list\.includes\('approve'\) \|\| list\.includes\('ovr'\)/.test(planSrc),
   'an upgrade gives the tick to whoever already overrides or approves');
-ok(/\[...ACCESS_ACTIONS, ...WORK_PAGES, 'page_settings'\]/.test(planSrc), 'and the owner has it by default');
+ok(/\[...ACCESS_ACTIONS, ...WORK_PAGES, 'page_settings', 'page_activity'\]/.test(planSrc),
+  'and the owner has it by default, plus the Activity tick the backup route needs');
 ok(/\['hold', 'Hold order'\]/.test(appSrc), "the Access screen shows it as 'Hold order'");
 ok(/const caps = capabilities\(head, settings\.access/.test(workerSrc), 'the Worker answers with the same matrix');
 // The `das` lesson, held: the Access screen once offered a tick that

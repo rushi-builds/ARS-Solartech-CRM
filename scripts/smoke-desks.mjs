@@ -1,0 +1,257 @@
+/**
+ * The floor desks.
+ *
+ * Four departments had no screen of their own: Purchase, Production, QC and
+ * Dispatch read the order book and the drawer and worked out from it what was
+ * theirs. The Design desk answered that question first and its shape was right,
+ * so this checks that the same shape reaches those four floors - and, just as
+ * importantly, that it is the *same* shape: one engine, four profiles, no fifth
+ * and sixth copy of a page that then drifts.
+ *
+ * What it pins:
+ *   - every floor has a profile, a page tick and a tab set that answers its own
+ *     questions (QC has no "mine" because an inspection is a pool, not a desk);
+ *   - a desk only ever lists orders whose step on that floor is unfinished;
+ *   - a desk never invents a permission: Accept appears only where the account
+ *     holds the stage tick;
+ *   - a desk cannot drift from the drawer: it draws the same data-act the stage
+ *     table already handles.
+ */
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+
+const source = readFileSync('public/app.js', 'utf8');
+const planSrc = readFileSync('src/plan.ts', 'utf8');
+const styles = readFileSync('public/styles.css', 'utf8');
+
+const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+  url: 'https://crm.test/',
+  runScripts: 'dangerously',
+});
+const { window } = dom;
+window.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: 'unauthorized' }) });
+const script = window.document.createElement('script');
+script.textContent = source;
+window.document.body.appendChild(script);
+
+const problems = [];
+const ok = (cond, msg) => { if (!cond) problems.push(msg); };
+
+const result = window.eval(`(() => {
+  const stages = [
+    { key: 'mat', no: 3, label: 'Material procurement', actual: 'Material planning', dept: 'Purchase' },
+    { key: 'ps', no: 4, label: 'Production start', actual: 'Production', dept: 'Production' },
+    { key: 'pf', no: 4, label: 'Production completion', actual: 'Production', dept: 'Production' },
+    { key: 'qc', no: 5, label: 'QC inspection', actual: 'Quality inspection', dept: 'QA / QC' },
+    { key: 'dsp', no: 6, label: 'Dispatch', actual: 'Packing & dispatch', dept: 'Dispatch' },
+  ];
+  // Four orders, one per floor, plus one that is closed and must appear nowhere.
+  const orders = [
+    // Material still to raise: in the pool.
+    { id: 'ARS-2627-101', customer: 'Kirloskar Oil', status: 'open', kwp: 120, mt: 4.2, priority: 'Normal',
+      a: { sal: '2026-11-01', des: '2026-11-10' }, apr: {}, asg: {},
+      live: { stageNo: 3, countdown: { mat: 3 }, plan: { mat: '2026-12-06' }, dispatchedMt: 0, balanceMt: 4.2 } },
+    // Material taken by somebody, and late.
+    { id: 'ARS-2627-102', customer: 'Bharat Forge', status: 'open', kwp: 250, mt: 9, priority: 'High',
+      a: { sal: '2026-11-01', des: '2026-11-10', apr: '2026-11-12' }, apr: {},
+      asg: { mat: { sub: 'vp', name: 'Vishal Patil', all: [{ sub: 'vp', name: 'Vishal Patil' }] } },
+      live: { stageNo: 3, countdown: { mat: -2 }, plan: { mat: '2026-12-01' }, dispatchedMt: 0, balanceMt: 9 } },
+    // Production running.
+    { id: 'ARS-2627-103', customer: 'Tata Motors', status: 'open', kwp: 90, mt: 3, priority: 'Normal',
+      a: { sal: '2026-11-01', des: '2026-11-05', apr: '2026-11-08', mat: '2026-11-20', ps: '2026-11-25' }, apr: {},
+      asg: { ps: { sub: 'rk', name: 'Rahul Kale', all: [{ sub: 'rk', name: 'Rahul Kale' }] } },
+      live: { stageNo: 4, countdown: { pf: 4 }, plan: { pf: '2026-12-08' }, dispatchedMt: 0, balanceMt: 3 } },
+    // QC waiting, in the pool.
+    { id: 'ARS-2627-104', customer: 'Cummins', status: 'open', kwp: 60, mt: 2, files: 2, priority: 'Normal',
+      a: { sal: '2026-11-01', des: '2026-11-04', apr: '2026-11-06', mat: '2026-11-10', ps: '2026-11-12', pf: '2026-11-28' },
+      apr: {}, asg: {}, live: { stageNo: 5, countdown: { qc: 0 }, plan: { qc: '2026-12-03' }, dispatchedMt: 0, balanceMt: 2 } },
+    // QC cleared, waiting for the lorry.
+    { id: 'ARS-2627-105', customer: 'Godrej', status: 'open', kwp: 40, mt: 1.5, priority: 'Normal',
+      a: { sal: '2026-11-01', des: '2026-11-03', apr: '2026-11-05', mat: '2026-11-08', ps: '2026-11-10', pf: '2026-11-20', qc: '2026-11-25' },
+      apr: {}, asg: {}, files: 4,
+      live: { stageNo: 6, countdown: { dsp: -1 }, plan: { dsp: '2026-12-02' }, dispatchedMt: 0, balanceMt: 1.5 } },
+    // Partly gone: 1 of 1.5 MT left the yard.
+    { id: 'ARS-2627-106', customer: 'Thermax', status: 'open', kwp: 30, mt: 1.5, priority: 'Normal',
+      a: { sal: '2026-11-01', des: '2026-11-03', apr: '2026-11-05', mat: '2026-11-08', ps: '2026-11-10', pf: '2026-11-20' },
+      apr: {}, asg: {}, live: { stageNo: 5, countdown: { qc: 6 }, plan: { qc: '2026-12-10' }, dispatchedMt: 0.5, balanceMt: 1 } },
+    // Closed: no floor has anything left for it.
+    { id: 'ARS-2627-199', customer: 'Closed Co', status: 'closed', kwp: 10, mt: 1, priority: 'Normal',
+      a: { sal: '2026-10-01', des: '2026-10-02', apr: '2026-10-03', mat: '2026-10-04', ps: '2026-10-05', pf: '2026-10-06', qc: '2026-10-07', dsp: '2026-10-08' },
+      apr: {}, asg: {}, live: { stageNo: 7, countdown: {}, plan: {}, dispatchedMt: 1, balanceMt: 0 } },
+  ];
+  const people = [
+    { dept: 'Purchase', sub: 'vp', name: 'Vishal Patil' },
+    { dept: 'Production', sub: 'rk', name: 'Rahul Kale' },
+    { dept: 'QA / QC', sub: 'qa', name: 'Sneha Rao' },
+    { dept: 'Dispatch', sub: 'dp', name: 'Amit Jadhav' },
+  ];
+  const boot = (me, caps) => {
+    S.d = { me, today: '2026-12-03', deptPeople: people, orders, stageRequests: [],
+      meta: { stages, depts: ['Purchase', 'Production', 'QA / QC', 'Dispatch'] } };
+    S.deskTab = {};
+    cap = (k) => caps.includes(k);
+  };
+  const view = (name) => { S.view = name; return viewDesk(name); };
+  const out = {};
+
+  // A Purchase editor: has the stage tick, so Accept and assign are theirs.
+  boot({ sub: 'vp', role: 'editor', dept: 'Purchase' }, ['mat']);
+  out.purchasePool = view('purchase');
+  S.deskTab.purchase = 'mine';
+  out.purchaseMine = view('purchase');
+  S.deskTab.purchase = 'late';
+  out.purchaseLate = view('purchase');
+  S.deskTab.purchase = 'all';
+  out.purchaseAll = view('purchase');
+
+  // A Purchase viewer: may look, may not take.
+  boot({ sub: 'vp2', role: 'viewer', dept: 'Purchase' }, []);
+  out.purchaseViewer = view('purchase');
+
+  boot({ sub: 'rk', role: 'editor', dept: 'Production' }, ['ps', 'pf']);
+  S.deskTab.production = 'mine';
+  out.production = view('production');
+  out.productionTabs = (out.production.match(/data-tab="(\w+)"/g) || []).join(',');
+
+  boot({ sub: 'qa', role: 'editor', dept: 'QA / QC' }, ['qc']);
+  out.qc = view('qc');
+
+  boot({ sub: 'dp', role: 'editor', dept: 'Dispatch' }, ['dsp']);
+  S.deskTab.dispatch = 'all';
+  out.dispatch = view('dispatch');
+
+  // The desks with a number on them, and the two hand-built lists.
+  boot({ sub: 'rk', role: 'editor', dept: 'Production' }, ['ps', 'pf']);
+  out.queue = dispatchQueue().map((o) => o.id);
+  out.partly = dispatchPartly().map((o) => o.id);
+  out.profiles = Object.keys(DESK_PROFILES);
+  // The tabs a floor is drawn with, in order - read from the profile, which is
+  // the one place that knows whether a floor has a 'mine' list at all.
+  out.tabs = Object.fromEntries(Object.entries(DESK_PROFILES).map(([k, p]) => [k, Object.keys(p.labels)]));
+  return out;
+})()`);
+
+const parse = (html) => {
+  const el = window.document.createElement('div');
+  el.innerHTML = html;
+  return el;
+};
+
+/* ── one profile per floor, and no more copies of the page ───── */
+ok(result.profiles.join(',') === 'purchase,production,qc,dispatch',
+  'the four floors do not each have a profile: ' + result.profiles.join(','));
+// The engine is written once. A second copy of the desk would show up as a
+// second definition of the row markup.
+const rowDefs = (source.match(/class="dsg-row/g) || []).length;
+ok(rowDefs === 2, 'the desk row is drawn in more than one place (' + rowDefs + ')');
+
+/* ── every tab a floor has is a question it asks ─────────────── */
+ok(result.tabs.purchase.join(',') === 'pool,mine,late,all',
+  'the Purchase tabs are not To raise / My work / Late / All: ' + result.tabs.purchase.join(','));
+ok(result.tabs.production.join(',') === 'pool,mine,late,all',
+  'the Production tabs are wrong: ' + result.tabs.production.join(','));
+ok(result.tabs.qc.join(',') === 'pool,late,all',
+  'QC is a pool, not a desk: it must not have a "mine" list (' + result.tabs.qc.join(',') + ')');
+ok(result.tabs.dispatch.join(',') === 'pool,mine,late,all',
+  'the Dispatch tabs are wrong: ' + result.tabs.dispatch.join(','));
+
+/* ── the pool, the desk, and what is late ───────────────────── */
+const pool = parse(result.purchasePool);
+const poolText = pool.textContent || '';
+ok(/ARS-2627-101/.test(poolText), 'material nobody has taken is not in the Purchase pool');
+ok(!/ARS-2627-102/.test(poolText), 'material already with a buyer is still in the pool');
+ok(!/ARS-2627-103/.test(poolText), 'an order past Purchase is still in the Purchase pool');
+ok(!/ARS-2627-199/.test(poolText), 'a closed order is on a floor desk');
+ok(/120 kWp/.test(poolText), 'a desk row does not show its kWp');
+ok(/4\.2 MT/.test(poolText), 'a desk row does not show its weight');
+ok(/3d left/.test(poolText), 'a desk row does not say how long is left');
+ok(/06 Dec 26/.test(poolText), 'a desk row does not show its planned date');
+
+// The Accept button is the same act as the drawer's, on the same endpoint.
+const take = pool.querySelector('[data-act="stage-claim"][data-stage="mat"][data-id="ARS-2627-101"]');
+ok(!!take, 'material in the pool has no Accept button');
+ok(!!take && /Accept/.test(take.textContent || ''), 'the button on pool material does not say Accept');
+
+const mine = parse(result.purchaseMine).textContent || '';
+ok(/ARS-2627-102/.test(mine), 'a buyer\'s own material is not on his desk');
+ok(!/ARS-2627-101/.test(mine), 'somebody else\'s pool work is on his desk');
+ok(!/ARS-2627-103/.test(mine), 'another floor\'s work is on his desk');
+
+const late = parse(result.purchaseLate).textContent || '';
+ok(/ARS-2627-102/.test(late), '"Late" hides the order that is late');
+ok(!/ARS-2627-101/.test(late), '"Late" shows an order that is inside its date');
+ok(/2d late/.test(late), 'a late row does not say by how much');
+
+const all = parse(result.purchaseAll).textContent || '';
+ok(/ARS-2627-101/.test(all) && /ARS-2627-102/.test(all), 'the all-purchase list is missing open material');
+ok(!/ARS-2627-103/.test(all), 'the all-purchase list carries another floor\'s order');
+ok(/With the team/.test(all), 'the all list does not show who is carrying what');
+ok(/Vishal Patil/.test(all), 'the load list does not name the buyers');
+
+/* ── a desk never invents a permission ──────────────────────── */
+const viewer = parse(result.purchaseViewer).textContent || '';
+ok(!/stage-claim/.test(result.purchaseViewer),
+  'a viewer without the Material tick is given an Accept button');
+ok(/ARS-2627-101/.test(viewer), 'a viewer cannot even read the pool');
+ok(!/assign-toggle/.test(result.purchaseViewer),
+  'a viewer without the tick can put a name on somebody else');
+
+/* ── the other three floors ─────────────────────────────────── */
+const prod = parse(result.production).textContent || '';
+ok(/ARS-2627-103/.test(prod), 'a running batch is not on the Production floor');
+ok(!/ARS-2627-104/.test(prod), 'a batch past Production is still on the Production floor');
+ok(/Rahul Kale/.test(prod), 'the production floor does not name who is on the batch');
+
+const qc = parse(result.qc);
+const qcText = qc.textContent || '';
+ok(/ARS-2627-104/.test(qcText), 'a batch waiting for inspection is not on the QC desk');
+ok(!/ARS-2627-103/.test(qcText), 'a batch still in production is on the QC desk');
+ok(!!qc.querySelector('[data-act="stage-claim"][data-stage="qc"][data-id="ARS-2627-104"]'),
+  'QC has no way to take an inspection');
+ok(!!qc.querySelector('.dsg-files'), 'the QC row does not say how many files it has to read');
+ok(/due today/.test(qcText), 'a QC row due today does not say so');
+
+const dsp = parse(result.dispatch).textContent || '';
+ok(/ARS-2627-105/.test(dsp), 'a cleared order waiting for the lorry is not on the Dispatch desk');
+ok(!/ARS-2627-104/.test(dsp), 'an order still in QC is on the Dispatch desk');
+
+/* ── the two hand-built lists behind the lorry ──────────────── */
+ok(result.queue.join(',') === 'ARS-2627-105',
+  'the dispatch queue is not "past QC, not yet dispatched": ' + result.queue.join(','));
+ok(result.partly.join(',') === 'ARS-2627-106',
+  'the partly-dispatched list is not the balance still in the yard: ' + result.partly.join(','));
+
+/* ── the wiring a page needs, in four places plus a tick ────── */
+for (const name of ['purchase', 'production', 'qc', 'dispatchdesk']) {
+  ok(new RegExp(`${name}: \\{ title:`).test(source), `the ${name} desk is not in VIEWS`);
+  ok(new RegExp(`${name}: \\(\\) => viewDesk\\('`).test(source), `the ${name} desk is not in the render table`);
+  ok(new RegExp(`\\{ id: '${name}' \\}`).test(source), `the ${name} desk is not in the sidebar`);
+}
+for (const page of ['page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk']) {
+  ok(new RegExp(`key: '${page}'`).test(source), `${page} has no tab on the Access screen`);
+  ok(new RegExp(`${page}:'`).test(source.replace(/\s+/g, '')) || source.includes(`'${page}'`),
+    `${page} is not tied to its tick`);
+  ok(planSrc.includes(`'${page}'`), `the server has no ${page}`);
+}
+ok(/ACCESS_VERSION = 10/.test(planSrc), 'the access rules were not versioned for the owner backup tick');
+ok(/DESK_PAGES/.test(planSrc), 'the four desk pages are not named on the server');
+// The desks are handed to the floors that already work those steps, not to
+// everybody: that is the difference between an upgrade and a free-for-all.
+ok(/give\('mat', 'page_purchase'\)/.test(planSrc), 'the Purchase desk does not follow the Material tick');
+ok(/give\('qc', 'page_qc'\)/.test(planSrc), 'the QC desk does not follow the QC tick');
+ok(/give\('dsp', 'page_dispatchdesk'\)/.test(planSrc), 'the Dispatch desk does not follow the Dispatch tick');
+ok(/give\('ps', 'page_production'\)/.test(planSrc), 'the Production floor does not follow Production start');
+ok(/give\('pf', 'page_production'\)/.test(planSrc), 'the Production floor does not follow Production completion');
+
+/* ── the styles are the ones the Design desk already had ─────── */
+ok(styles.includes('.dsg-row'), 'the desk row has no style');
+ok(styles.includes('.dsg-kpi'), 'the desk cards are not styled');
+ok(styles.includes('.dsg-empty'), 'the empty list has no style');
+
+if (problems.length) {
+  console.error('FAIL - floor desks smoke test:');
+  for (const p of problems) console.error('  • ' + p);
+  process.exit(1);
+}
+console.log('ok - four floors get the Design desk\'s shape, from one engine');
+process.exit(0);

@@ -590,6 +590,231 @@ export const ALTERS: string[] = [
     last_view_at TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_doc_links_doc ON doc_links(doc_kind, doc_id)`,
+  // ---------------------------------------------------------------- the bill of material
+  //
+  // A configuration is the sheet the design floor already keeps: one named
+  // structure (2PX4_15°, 2PX3_10° Without Walkway) with its parts, its finish,
+  // its section and its weight. It is a template, not an order - the same
+  // configuration is sold again and again with a different table count.
+  //
+  // Nothing here is required for an order to work. An order with no BOM keeps
+  // behaving exactly as it did: a weight in MT, one line on a challan.
+  `CREATE TABLE IF NOT EXISTS bom_configs (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT,
+    angle REAL,
+    walkway INTEGER NOT NULL DEFAULT 0,
+    module_wp REAL,
+    notes TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    updated_at TEXT,
+    updated_by TEXT
+  )`,
+  // One part on one configuration. The column order is the sheet's own, left to
+  // right, because the person maintaining this is reading the sheet beside it.
+  `CREATE TABLE IF NOT EXISTS bom_config_lines (
+    config_id TEXT NOT NULL,
+    item_no TEXT NOT NULL,
+    part_code TEXT,
+    component TEXT NOT NULL,
+    section TEXT,
+    finish TEXT NOT NULL DEFAULT 'HDG',
+    length_m REAL,
+    unit_wt REAL,
+    qty REAL NOT NULL DEFAULT 1,
+    sort INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (config_id, item_no)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_bom_lines_config ON bom_config_lines(config_id, sort)`,
+  // The BOM as it was sold on this order. Copied, never referenced: a
+  // configuration edited next month must not rewrite an order that was priced
+  // and dispatched against last month's sheet.
+  `CREATE TABLE IF NOT EXISTS order_bom (
+    order_id TEXT NOT NULL,
+    item_no TEXT NOT NULL,
+    part_code TEXT,
+    component TEXT NOT NULL,
+    section TEXT,
+    finish TEXT NOT NULL DEFAULT 'HDG',
+    length_m REAL,
+    unit_wt REAL,
+    qty REAL NOT NULL DEFAULT 1,
+    sort INTEGER NOT NULL DEFAULT 0,
+    -- Copied at the moment the order took the sheet, so the order can always
+    -- answer "which sheet was I built from".
+    config_code TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    PRIMARY KEY (order_id, item_no)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_order_bom_order ON order_bom(order_id, sort)`,
+  // ---------------------------------------------------------------- what left on the lorry
+  //
+  // A dispatch was one row: a quantity in MT, a vehicle and an invoice. A real
+  // challan is a list - "Column 100x50x15x3mm, L-1600 25 Nos, L-2130 2 Nos" -
+  // because a customer signs for pieces, not for a tonnage. This is that list.
+  //
+  // Against `order_bom` when the order has a sheet, so the balance per item is
+  // arithmetic; against nothing when it does not, because a shop that has not
+  // started using BOMs still sends lorries.
+  `CREATE TABLE IF NOT EXISTS dispatch_lines (
+    dispatch_id TEXT NOT NULL,
+    line_no INTEGER NOT NULL,
+    part_code TEXT,
+    component TEXT NOT NULL,
+    section TEXT,
+    finish TEXT,
+    length_m REAL,
+    qty REAL NOT NULL DEFAULT 0,
+    unit TEXT NOT NULL DEFAULT 'Nos',
+    remark TEXT,
+    PRIMARY KEY (dispatch_id, line_no)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_dispatch_lines_disp ON dispatch_lines(dispatch_id, line_no)`,
+  // Proof of delivery. The CRM stopped at "the lorry left", which is the moment
+  // the shop stops being able to answer the only question a customer asks after
+  // dispatch: did it arrive, and who signed for it.
+  `ALTER TABLE dispatches ADD COLUMN pod_no TEXT`,
+  `ALTER TABLE dispatches ADD COLUMN pod_date TEXT`,
+  `ALTER TABLE dispatches ADD COLUMN pod_by TEXT`,
+  `ALTER TABLE dispatches ADD COLUMN pod_note TEXT`,
+  // How many tables of the configuration this order is. The BOM sheet counts one
+  // table; an order for six tables is the same sheet six times over. Kept on the
+  // order rather than multiplied into every BOM row, so changing it re-costs the
+  // whole order instead of silently rewriting line quantities.
+  `ALTER TABLE orders ADD COLUMN tables INTEGER`,
+  // ---------------------------------------------------------------- when the money comes in
+  //
+  // An order has carried a rate and a tonnage since it was priced, so its value
+  // was never in question. When that value is payable was, and the shop runs on
+  // the answer: the advance buys the steel, the second tranche lets the lorry
+  // leave, the balance follows the signature.
+  //
+  // Three integer-ish shares on the order rather than three enum values, because
+  // a customer who pays on delivery and one who pays a third up front are doing
+  // the same thing in different proportions. `pay.ts` is the only place that
+  // divides a contract by them.
+  `ALTER TABLE orders ADD COLUMN pay_advance REAL`,
+  `ALTER TABLE orders ADD COLUMN pay_before_dispatch REAL`,
+  `ALTER TABLE orders ADD COLUMN pay_after_delivery REAL`,
+  // Money that arrived. One row per transfer, because a customer who pays the
+  // advance in two NEFTs has paid the advance and the screen should say so; and
+  // because a payment can be filed against the wrong milestone and has to be
+  // movable without rewriting the order.
+  `CREATE TABLE IF NOT EXISTS payments (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    amount REAL NOT NULL,
+    paid_on TEXT,
+    ref TEXT,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    updated_at TEXT,
+    updated_by TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_payments_order ON payments(order_id, paid_on)`,
+  // ---------------------------------------------------------------- the paper before the order
+  //
+  // The workspace began at a confirmed order, so everything upstream of it lived
+  // in WhatsApp and somebody's head. A quotation is a priced promise with a date
+  // after which it is worth nothing, and the customer's PO is checked against it
+  // before an order exists at that figure. `src/quote.ts` holds the arithmetic.
+  //
+  // Kept out of the snapshot on purpose: a quote is one sheet a person opens, and
+  // quoting history grows without bound - an order book does not, but a file of
+  // every sheet ever offered does.
+  `CREATE TABLE IF NOT EXISTS quotes (
+    id TEXT PRIMARY KEY,
+    no TEXT NOT NULL UNIQUE,
+    customer TEXT NOT NULL,
+    project TEXT,
+    structure_type TEXT,
+    kwp REAL,
+    mt REAL,
+    tables INTEGER,
+    ohp_pct REAL,
+    gst_pct REAL,
+    basic REAL,
+    taxable REAL,
+    total REAL,
+    status TEXT NOT NULL DEFAULT 'draft',
+    sent_on TEXT,
+    valid_days INTEGER,
+    po_no TEXT,
+    po_date TEXT,
+    po_value REAL,
+    order_id TEXT,
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    updated_at TEXT,
+    updated_by TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_quotes_status ON quotes(status, created_at)`,
+
+  // A job that leaves the gate.
+  //
+  // The three numbers that matter are sent weight, returned weight and the
+  // vendor's bill, and they only make sense together - which is why they live on
+  // one row rather than in a ledger nobody joins up. The loss is deliberately
+  // stored as nothing at all: it is sent minus returned, computed in outside.ts,
+  // because a stored difference is a number that goes stale the first time
+  // somebody corrects a weight.
+  `CREATE TABLE IF NOT EXISTS outside_jobs (
+    id TEXT PRIMARY KEY,
+    no TEXT NOT NULL UNIQUE,
+    order_id TEXT NOT NULL,
+    vendor TEXT NOT NULL,
+    process TEXT NOT NULL,
+    basis TEXT NOT NULL DEFAULT 'kg',
+    rate REAL NOT NULL DEFAULT 0,
+    gst_pct REAL,
+    sent_kg REAL,
+    back_kg REAL,
+    sent_nos REAL,
+    back_nos REAL,
+    kwp REAL,
+    challan_no TEXT,
+    sent_on TEXT,
+    back_on TEXT,
+    bill_no TEXT,
+    bill_date TEXT,
+    bill_amount REAL,
+    status TEXT NOT NULL DEFAULT 'draft',
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    updated_at TEXT,
+    updated_by TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_outside_order ON outside_jobs(order_id, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_outside_status ON outside_jobs(status, created_at)`,
+  // One challan is one job. Two rows for the same challan is how a bill gets
+  // paid twice.
+  //
+  // Partial, and only where a challan number exists: two jobs for the same
+  // vendor and process with no challan yet is the ordinary case - the first has
+  // not been numbered, and the second is the next lot. Indexing those as equal
+  // would refuse a real job with a database error, which is exactly what
+  // happened the first time this ran.
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_outside_once ON outside_jobs(order_id, vendor, process, challan_no)
+     WHERE challan_no IS NOT NULL AND challan_no <> ''`,
+  `CREATE TABLE IF NOT EXISTS quote_lines (
+    quote_id TEXT NOT NULL,
+    line_no INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    hsn TEXT,
+    qty REAL NOT NULL DEFAULT 1,
+    unit TEXT,
+    rate REAL NOT NULL DEFAULT 0,
+    remark TEXT,
+    PRIMARY KEY (quote_id, line_no)
+  )`,
 ];
 /**
  * `ALTERS` holds two different kinds of statement, and the repair has to treat
@@ -631,12 +856,28 @@ const ALTERS_COLUMN = ALTERS.filter((sql) => !ALTERS_CREATE.includes(sql));
 //     touches nothing in this list, the poll returns the same token and open
 //     tabs never notice the change.
 const REVISION_TABLES = [
+  // A payment moves the card the moment it is recorded, so it must wake the tabs
+  // exactly like a stage does.
+  'payments',
+  // A quote that becomes an order changes the order book, and another tab with
+  // the quote list open should see it. Not in the snapshot, but still a change
+  // worth waking for.
+  'quotes',
+  // A job going out or coming back changes what is in the shed, and the order
+  // screen says so. It must wake the tabs the way a dispatch does.
+  'outside_jobs',
   'settings', 'orders', 'order_stages', 'dispatches', 'users', 'dept_people',
   'access_requests', 'notifications', 'events', 'alerts', 'order_notes', 'order_tags',
   // These reach the snapshot or a screen, so a change must wake the tabs:
   'customers', 'attachments', 'saved_views', 'notification_reads',
   // A send is shown on the invoice it belongs to, so it must wake the poll.
   'doc_sends',
+  // The BOM reaches the screen that prices the order, so a change to a
+  // configuration or an order's own sheet has to wake the tabs.
+  'bom_configs', 'bom_config_lines', 'order_bom',
+  // A lorry's manifest reaches the challan, the order drawer and the balance
+  // per item, so it has to wake the poll like any other row.
+  'dispatch_lines',
 ] as const;
 
 /**
@@ -701,7 +942,27 @@ const REVISION_TABLES = [
 // 33: `login_otps`, the code mailed to a mailbox when the authenticator app is
 // not to hand. Keyed by the login ticket, so it dies with the sign-in it belongs
 // to and cannot be replayed from another browser.
-export const SCHEMA_VERSION = 33;
+//
+// 34: the bill of material - `bom_configs`, `bom_config_lines`, `order_bom`.
+// The exchange rate between the unit the shop sells in (kWp) and the unit it
+// buys, makes and weighs in (kg) is the sheet, and until now that sheet lived in
+// Excel beside the app. Three tables, nothing dropped, no existing row touched:
+// an order without a BOM behaves exactly as it did before this version.
+//
+// 35: `dispatch_lines` and the four POD columns on `dispatches`. A challan is a
+// list of pieces, not a tonnage, and delivery is a signature, not a departure.
+// Additive only: an existing dispatch keeps its quantity, gets no lines, and
+// prints the single line it always printed.
+//
+// 36: `payments`, and the three payment shares on `orders`. When the money comes
+// in, as opposed to how much of it there is. Additive: an order with no shares
+// reads as "no terms yet" and is not chased, and an order with no payments owes
+// what it always owed.
+//
+// 37: `quotes` and `quote_lines`. The paper before the order: what was offered,
+// at what rate, until when, and the PO that answered it. Two new tables and no
+// change to anything existing, so an order book is untouched by it.
+export const SCHEMA_VERSION = 38;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

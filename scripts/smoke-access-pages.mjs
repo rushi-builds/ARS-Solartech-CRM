@@ -63,13 +63,22 @@ console.log('\nthe catalogue is the permission list, page by page');
   ok(unplaced.length === 0, 'every permission has a page to be found on', unplaced.join(', ') || 'none loose');
 
   const orders = PAGES.find((p) => p.key === 'page_orders');
-  ok(orders.controls.join(',') === 'order,sal,mat,ps,pf,qc,dsp,hold,approve,delete',
-    'Orders owns the work its screen does, in the order it does it', orders.controls.join(' · '));
+  ok(orders.controls.join(',') === 'order,sal,hold,approve,delete',
+    'Orders raises, confirms, holds, approves and deletes', orders.controls.join(' · '));
+  // Each stage tick sits on the desk that works it: one place to book material,
+  // one place to mark production, and no second place to disagree with.
+  const deskOf = (k) => (PAGES.find((p) => p.controls.includes(k)) || {}).key;
+  ok(deskOf('mat') === 'page_purchase' && deskOf('ps') === 'page_production' && deskOf('pf') === 'page_production',
+    'material on the Purchase desk, production on the floor');
+  ok(deskOf('qc') === 'page_qc' && deskOf('dsp') === 'page_dispatchdesk' && deskOf('des') === 'page_design',
+    'QC on the QC desk, dispatch-ready on the dispatch desk, design on Design');
   ok(!orders.controls.includes('send') && PAGES.find((p) => p.key === 'page_dispatch').controls.includes('send'),
     'send documents belongs to Dispatch, where the challan is made');
   ok(PAGES.filter((p) => p.group === 'Administration').map((p) => p.key).join(',')
     === 'page_users,page_settings,page_activity,page_sessions',
   'four Administration screens, named one by one');
+  ok(['Purchase desk', 'Production floor', 'QC desk', 'Dispatch desk'].every((l) => PAGES.some((p) => p.label === l)),
+    'one desk per floor, each its own screen');
   ok(DEFAULT_ACCESS.owner.concat(DEFAULT_ACCESS.admin).every((k) => k === 'page_*' || true),
     'the role presets still speak the same keys');
 }

@@ -67,7 +67,11 @@ ok(Object.values(actionsOnly(capabilities(user('owner', null), A, { u1: [] }))).
 
 console.log('the screens are a different question, and the owner is not exempt');
 ok(can(user('owner', null), 'page_dashboard', A) === true, 'an owner sees the work pages its role holds');
-ok(can(user('owner', null), 'page_activity', A) === false, 'but not the activity trail, which is the admin\'s');
+// Changed on purpose: the backup route is gated on this tick, and the person who
+// set the workspace up should be able to copy it. Only this one of the four admin
+// screens moved; the roster, the devices and Settings' siblings did not.
+ok(can(user('owner', null), 'page_activity', A) === true, 'and the activity trail, because a backup needs it');
+ok(can(user('owner', null), 'page_users', A) === false, 'but still not the roster, which stays the admin\'s');
 ok(can(user('admin', null), 'page_activity', A) === true, 'the admin always keeps its own Administration screens');
 ok(can(user('admin', null), 'page_activity', { admin: [] }) === true,
   'even against a matrix that ticks nothing for it: the keys cannot lock themselves out');
@@ -279,7 +283,7 @@ ok(tickOf('des')?.disabled === false, 'and an admin can change it');
 await openPage('page_orders');
 await chooseWho('u2');
 ok(/Ravi/.test(d.querySelector('.access-person')?.textContent || ''), 'the person on screen is named');
-await openPage('page_orders');
+await openPage('page_purchase');
 ok(tickOf('mat')?.checked === false, 'their own ticks start from their role');
 tickOf('mat').checked = true;
 fire(tickOf('mat'), 'change');
@@ -291,6 +295,7 @@ ok(!!personal && !personal.accessDept?.Design, 'and does not touch the departmen
 
 await chooseDept('Design');
 await chooseWho('');
+await openPage('page_purchase');
 tickOf('mat').checked = true;
 fire(tickOf('mat'), 'change');
 await save();
@@ -306,8 +311,10 @@ await chooseWho('');
 if (tickOf('order')) { tickOf('order').checked = false; fire(tickOf('order'), 'change'); }
 await save();
 await chooseWho('u4');
+await openPage('page_orders');
 ok(tickOf('order')?.checked === false,
   'what All took away is gone for the person too - they follow the department');
+await openPage('page_purchase');
 ok(tickOf('mat')?.checked === true, 'and everything the department still allows is still ticked');
 await save();
 const unchanged = puts[puts.length - 1];
