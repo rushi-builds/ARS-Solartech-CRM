@@ -200,7 +200,7 @@ jobs:
       # the pool - and Off stays the default, because a rule nobody wrote must
       # not start handing out work on the morning a workspace upgrades.
       - name: Smoke-test who gets the work
-        run: npm run smoke:assign-rules
+        run: npm run smoke:auto-assign
       # A TL has to see the drawing to approve it. The viewer is one click and
       # the decision is under the drawing; this holds the file, the stepping and
       # the forgetting-when-it-closes.

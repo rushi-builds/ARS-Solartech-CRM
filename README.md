@@ -436,24 +436,28 @@ neither the picker nor the button.
 
 ### Who gets the work
 
-A step that is nobody's sits until somebody takes it. **Settings → Planning → Who
-gets the work** lets the shop say otherwise, step by step, for the five steps that
-are somebody's day job - Design & BOM, Material, Production, Packing and Dispatch:
+A step that is nobody's sits until somebody takes it. **Settings → Team → Auto-assign
+work** is one switch that says otherwise:
 
 * **Off** (the default) - nothing is written; the step waits for whoever accepts it.
-* **Pool** - left to the floor, the way it worked before the rule existed.
-* **Least busy on the floor** - the person with the fewest unfinished steps, so the
-  order goes where there is room. Ties go to whoever was given work longest ago,
-  and somebody with nothing at all goes first, which is how a new designer gets
-  work on day one. Inactive accounts, owners and admins are never picked.
-* **A named person** - that one person, every time.
+* **On** - when a step goes live, the system puts a name on it.
+
+The name is the person on that floor carrying the least work, and "least" means
+steel before it means steps: the tonnage of the orders whose open steps are
+theirs, then how many open steps there are, then the name so the answer does not
+flicker between two people. The card draws that ranking live, so the person
+flipping the switch can see who would get the next job before flipping it.
+
+Nobody is handed more than six open steps. When a whole floor is at the ceiling
+the step stays in the pool and the Activity log says why - an overloaded desk is a
+decision for a person, not something an algorithm should make quietly.
 
 The rule fires when a step becomes live: the order is taken in (with no designer
 named), or the step above it is finished. It writes into the same stage row a
-person's **Accept** would, so the desk, the drawer, the planned dates and the chase
-mail all read one record. It never assigns over somebody - a person who has already
-accepted a step keeps it - and a named person whose account is switched off falls
-back to the least busy on that floor rather than leaving the work in the air.
+person's **Accept** would, so the desk, the drawer, the planned dates and the
+chase mail all read one record. It never assigns over somebody - a person who has
+already accepted a step, or a designer named at intake, keeps it. Approval and QC
+are never handed out this way: the TL has to look, and QC has to inspect.
 
 ### Seeing the drawing
 

@@ -635,17 +635,55 @@ export type AssignMode = 'off' | 'pool' | 'busy' | 'named';
 export type AssignRule = { mode: AssignMode; sub?: string | null };
 
 /**
- * Off until the shop says otherwise.
+ * The old per-step rule, kept only so a workspace saved under it still reads.
  *
- * Auto-assignment changes who owns work without anybody clicking, so it must
- * never arrive switched on: a plant that upgrades on a Monday morning should not
- * find its drawings handed out by a rule nobody wrote. One select per stage in
- * Settings, and the rule starts working from the next hand-over.
+ * The screen no longer offers it: one switch on the Team tab decides now, and
+ * the system does the choosing. `autoAssign` is what the app reads; a `named` or
+ * `busy` row found in an old record is how the switch learns it should start
+ * switched on (see the migration in `getSettings`).
  */
 export const DEFAULT_ASSIGN: Record<string, AssignRule> = ASSIGN_STAGES.reduce(
   (out, key) => { out[key] = { mode: 'off' as AssignMode, sub: null }; return out; },
   {} as Record<string, AssignRule>,
 );
+
+/**
+ * How much work one person is carrying, and how big it is.
+ *
+ * `mt` is the tonnage of the orders they hold open steps on, which is what makes
+ * this different from counting steps: one man holding a 40 MT job is carrying
+ * more steel than one holding four 2 MT jobs, and the shop says so out loud.
+ */
+export type FloorLoad = { sub: string; name: string; open: number; mt: number };
+
+/**
+ * Nobody is handed a seventh open step.
+ *
+ * A rule that keeps piling work on the least-loaded person still ends up piling
+ * it on somebody, so there is a ceiling. When the whole floor is at it, the step
+ * stays in the pool and waits for a person - an overloaded desk is a decision,
+ * not something an algorithm should make quietly.
+ */
+export const AUTO_ASSIGN_CAP = 6;
+
+/**
+ * Who gets this step: the person on the floor carrying the least steel.
+ *
+ * Ties go to the fewest open steps, then to the name, so the same input always
+ * picks the same person - a rule that flickers between two people on every
+ * hand-over is one nobody can plan around.
+ */
+export function pickForFloor(rows: FloorLoad[], cap: number = AUTO_ASSIGN_CAP): FloorLoad | null {
+  const eligible = rows.filter((r) => (Number(r.open) || 0) < cap);
+  if (!eligible.length) return null;
+  return eligible.slice().sort((a, b) => {
+    const byMt = (Number(a.mt) || 0) - (Number(b.mt) || 0);
+    if (byMt) return byMt;
+    const byOpen = (Number(a.open) || 0) - (Number(b.open) || 0);
+    if (byOpen) return byOpen;
+    return String(a.name || a.sub).localeCompare(String(b.name || b.sub));
+  })[0];
+}
 
 export type Settings = {
   dur: { des: number; apr: number; pro: number; qc: number; dsp: number };
@@ -688,11 +726,15 @@ export type Settings = {
    */
   stageSla: Record<StageKey, { days: number; mailEvery: number; chase?: ChaseMode }>;
   /**
-   * Who gets the work when a step becomes live. Off / pool / least busy / a named
-   * person, per step, because a plant hands out drawings and lorry loads on
-   * different rules.
+   * The legacy per-step rule. Still stored and still read back, but the screen
+   * no longer edits it - `autoAssign` is the answer now.
    */
   assign?: Record<string, AssignRule>;
+  /**
+   * One switch: when a step goes live and nobody holds it, the system picks the
+   * person on that floor carrying the least steel.
+   */
+  autoAssign: boolean;
   notify: NotifySettings;
   company: CompanySettings;
 };
@@ -750,6 +792,9 @@ export const DEFAULT_SETTINGS: Settings = {
   profileDepts: {},
   accessCustom: [],
   assign: { ...DEFAULT_ASSIGN },
+  // Off until the shop says otherwise: a plant that upgrades on a Monday should
+  // not find its drawings handed out by a rule nobody switched on.
+  autoAssign: false,
   stageSla: {
     sal: { days: 0, mailEvery: 24, chase: 'auto' },
     des: { days: 0, mailEvery: 24, chase: 'auto' },

@@ -9804,16 +9804,6 @@ function canPage(view) {
  * The five steps that are somebody's day job, in pipeline order. Approval and QC
  * are not here on purpose: a pool is what they are.
  */
-const ASSIGN_STAGE_ROWS = [
-  { key: 'des' }, { key: 'mat' }, { key: 'ps' }, { key: 'pf' }, { key: 'dsp' },
-];
-const ASSIGN_MODES = [
-  { id: 'off', label: 'Nobody', hint: 'The step waits in the pool like it always has' },
-  { id: 'pool', label: 'Pool', hint: 'Anyone on that floor may accept it' },
-  { id: 'busy', label: 'Least busy', hint: 'The person on that floor with the fewest open steps' },
-  { id: 'named', label: 'Named person', hint: 'One person gets every step of this kind' },
-];
-
 const ACCESS_PRESET_ROLES = ['owner', 'admin', 'manager', 'editor', 'viewer'];
 
 /** Everything tickable: the built-ins, then whatever the admin invented. */
@@ -12374,44 +12364,99 @@ function dataPane() {
   </div>`;
 }
 
-/** Who gets the work when a step goes live: a people question, so it is on the
- *  Team tab, with a save of its own. */
+/**
+ * Who gets the work: one switch, and the system does the choosing.
+ *
+ * The old card asked the shop to write a rule per step - Off, Pool, least busy,
+ * a named person - which is four answers to a question nobody asked. What the
+ * office actually wants is "hand it to whoever is free", and that is a decision
+ * the app can make better than a table can: it can see how much work is already
+ * on every desk, and how big that work is.
+ *
+ * So: one switch, and the picture behind it. On the right of each floor is the
+ * same ranking the Worker uses - steel first, steps as the tie-break - drawn from
+ * the snapshot this screen already holds, so the person switching it on can see
+ * who would get the next job before they switch it on.
+ */
+const AUTO_STAGE_KEYS = ['des', 'mat', 'ps', 'pf', 'dsp'];
+
+/** The ceiling the Worker enforces, so the two screens cannot say different numbers. */
+const AUTO_ASSIGN_CAP = 6;
+
+/** The floors that auto-assign can hand work to, in the order the app lists them. */
+function autoFloors() {
+  const out = [];
+  for (const m of (S.d.meta.stages || [])) {
+    if (!AUTO_STAGE_KEYS.includes(m.key)) continue;
+    if (!m.dept || out.some((f) => f.dept === m.dept)) continue;
+    out.push({ dept: m.dept, label: m.label });
+  }
+  return out;
+}
+
+/**
+ * Who is carrying what on one floor, by the same score the Worker picks with.
+ *
+ * Steel first (the MT of the orders whose open steps are theirs), then the count
+ * of open steps, then the name. Reading the snapshot means this can never
+ * disagree with the assignment it is describing for long: both sides count the
+ * same rows.
+ */
+function autoLoads(dept) {
+  const people = (S.d.users || []).filter((u) => u.active
+    && !['owner', 'admin'].includes(String(u.role || '').toLowerCase())
+    && deptListOf(u).some((d) => foldDeptUi(d) === foldDeptUi(dept)));
+  const acc = new Map(people.map((u) => [u.sub, { sub: u.sub, name: u.name || u.email || '-', open: 0, mt: 0 }]));
+  for (const o of (S.d.orders || [])) {
+    if (o.status === 'closed' || (o.live && o.live.rag === 'CLOSED')) continue;
+    const mt = Number(o.mt) || 0;
+    for (const key of AUTO_STAGE_KEYS) {
+      const who = (o.asg || {})[key];
+      const sub = who && who.sub;
+      if (!sub || (o.a || {})[key] || !acc.has(sub)) continue;
+      const row = acc.get(sub);
+      row.open += 1;
+      row.mt = Math.round((row.mt + mt) * 10) / 10;
+    }
+  }
+  return [...acc.values()].sort((x, y) => (x.mt - y.mt) || (x.open - y.open) || x.name.localeCompare(y.name));
+}
+
+/** One floor, and who would get the next step on it. */
+function autoFloorLine(f) {
+  const loads = autoLoads(f.dept);
+  if (!loads.length) {
+    return `<div class="auto-floor"><span class="auto-floor-h">${esc(f.dept)}</span>
+      <span class="auto-floor-empty">Nobody on this floor yet - add them in Team.</span></div>`;
+  }
+  const shown = loads.slice(0, 4).map((p) => `<span class="auto-who${p === loads[0] ? ' next' : ''}">
+      ${esc(p.name)} <i>${p.open} step${p.open === 1 ? '' : 's'} · ${p.mt} MT</i></span>`).join('');
+  const full = loads.every((p) => p.open >= AUTO_ASSIGN_CAP);
+  return `<div class="auto-floor"><span class="auto-floor-h">${esc(f.dept)}</span>
+    <span class="auto-floor-list">${shown}</span>
+    ${full ? `<span class="auto-floor-full">Every desk is at ${AUTO_ASSIGN_CAP} - the next step waits in the pool.</span>` : ''}</div>`;
+}
+
 function assignPane(s, canEdit) {
-  const dis = canEdit ? '' : 'disabled';
-  const rows = ASSIGN_STAGE_ROWS.map((row) => {
-    const st = (S.d.meta.stages || []).find((m) => m.key === row.key) || { label: row.key, dept: '' };
-    const rule = (s.assign || {})[row.key] || { mode: 'off' };
-    const mode = ASSIGN_MODES.some((m) => m.id === rule.mode) ? rule.mode : 'off';
-    const team = [...(S.d.deptPeople || [])].filter((p) => p.sub && p.dept === st.dept);
-    const who = team.find((p) => p.sub === rule.sub);
-    return `<div class="asg-row">
-      <span class="asg-name">${esc(st.label)}<small>${esc(st.dept)}</small></span>
-      <label class="asg-field">
-        <select data-assign="${esc(row.key)}" ${dis}>
-          ${ASSIGN_MODES.map((m) => `<option value="${m.id}" title="${esc(m.hint)}"${m.id === mode ? ' selected' : ''}>${m.label}</option>`).join('')}
-        </select>
-      </label>
-      <label class="asg-field asg-who"${mode === 'named' ? '' : ' hidden'}>
-        <select data-assign-sub="${esc(row.key)}" ${dis}>
-          <option value="">Pick a person</option>
-          ${team.map((p) => `<option value="${esc(p.sub)}"${who && who.sub === p.sub ? ' selected' : ''}>${esc(p.name || p.email)}</option>`).join('')}
-        </select>
-      </label>
-    </div>`;
-  }).join('');
+  const on = s.autoAssign === true;
+  const floors = autoFloors();
   return `<details class="set-door" ${S.doors && S.doors['assign'] ? 'open' : ''} data-drawer="assign">
     <summary>${icon('users')}<span>Administration</span><small>who gets the work, and the SOP</small></summary>
     <div class="door-body">
       <div class="card set-card" data-assign-card>
         <div class="set-card-top">
-          <div><h3 class="set-h">Who gets the work</h3>
-            <p class="set-line">When a step goes live and nobody holds it. Approval and QC stay a pool.</p></div>
-          ${canEdit ? '<button class="btn primary small" data-act="save-assign">Save rules</button>' : lockChip()}
+          <div><h3 class="set-h">Auto-assign work</h3>
+            <p class="set-line">When a step goes live and nobody holds it, it goes to the person on that floor with the least work.</p></div>
+          <label class="switch auto-switch" title="${on ? 'On: the system picks the person' : 'Off: the step waits in the pool'}">
+            <input type="checkbox" data-auto-assign ${on ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
+            <span class="switch-track"><span class="switch-dot"></span></span>
+            <b>${on ? 'On' : 'Off'}</b>
+          </label>
         </div>
-        <div class="asg-rows">
-          <div class="asg-hrow"><span>Stage</span><span>Rule</span><span>Person</span></div>
-          ${rows}
-        </div>
+        <div class="auto-floors">${floors.map(autoFloorLine).join('')}</div>
+        <p class="sub-line auto-note">Work is weighed by order size, then by steps. Nobody passes <b>${AUTO_ASSIGN_CAP}</b> open steps.</p>
+        <p class="sub-line auto-note">A full floor leaves the step in the pool, and a step already accepted stays put.</p>
+        ${canEdit ? '' : `<p class="sub-line">${lockChip()} Only an account that may change the plan can switch this on.</p>`}
       </div>
     </div>
   </details>`;
@@ -21398,29 +21443,6 @@ const ACTIONS = {
   // argues with the person reading it.
   'locked': () => toast('Administration locked', 'warn'),
 
-  // The assignment rules are a Team question with a save of their own, so this
-  // button cannot put back a planning number that was changed a minute earlier.
-  'save-assign': async () => {
-    const assign = { ...(S.d.settings.assign || {}) };
-    $$('[data-assign]').forEach((sel) => {
-      const key = sel.dataset.assign;
-      const row = sel.closest('.asg-row');
-      const who = row && row.querySelector('[data-assign-sub]');
-      const asked = ['off', 'pool', 'busy', 'named'].includes(sel.value) ? sel.value : 'off';
-      const sub = who ? who.value : '';
-      const mode = asked === 'named' && !sub ? 'busy' : asked;
-      assign[key] = { mode, sub: mode === 'named' ? sub : null };
-    });
-    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, assign }; });
-    try {
-      const res = await apiWithDelta('/api/settings', 'PUT', { assign });
-      preview.commit();
-      apply(res); render(); toast('Who gets the work saved', 'ok');
-    } catch (e) {
-      preview.rollback(); render(); toast(e.message, 'err');
-    }
-  },
-
   'my-activity-refresh': () => { S.myActivity = null; render(); },
 
   'save-settings': async () => {
@@ -21452,29 +21474,16 @@ const ACTIONS = {
     const capVal = $('[data-set="cap"]');
     const tight = $('[data-set="tight"]');
     const off = $$('[data-off]').filter((i) => i.checked).map((i) => Number(i.dataset.off));
-    // Who gets the work, read off the same card. A named rule with no person is
-    // saved as least busy: a rule that assigns to nobody is not a rule.
-    const assign = { ...(S.d.settings.assign || {}) };
-    $$('[data-assign]').forEach((sel) => {
-      const key = sel.dataset.assign;
-      const row = sel.closest('.asg-row');
-      const who = row && row.querySelector('[data-assign-sub]');
-      const asked = ['off', 'pool', 'busy', 'named'].includes(sel.value) ? sel.value : 'off';
-      const sub = who ? who.value : '';
-      const mode = asked === 'named' && !sub ? 'busy' : asked;
-      assign[key] = { mode, sub: mode === 'named' ? sub : null };
-    });
-    // Only the plan: the lead times, the calendar and who gets the work. The
-    // mail numbers moved to the Mail tab, and the access matrix has its own
-    // card - a save that carries every key is a save that can undo somebody
-    // else's change.
+    // Only the plan: the lead times, the calendar and the chase. The mail
+    // numbers moved to the Mail tab, the access matrix has its own card, and
+    // auto-assign has a switch that saves itself - a save that carries every key
+    // is a save that can undo somebody else's change.
     const body = {
       dur,
       cap: capVal ? Number(capVal.value) : S.d.settings.cap,
       tight: tight ? Number(tight.value) : S.d.settings.tight,
       off,
       holidays: S.d.settings.holidays,
-      assign,
       stageSla,
     };
     if (notify) body.notify = notify;
@@ -22360,6 +22369,31 @@ document.addEventListener('click', (ev) => {
 });
 
 document.addEventListener('change', async (ev) => {
+  // One switch for who gets the work. It saves on its own: a switch that needs a
+  // Save button beside it is a switch nobody trusts to have taken.
+  const auto = ev.target.closest && ev.target.closest('[data-auto-assign]');
+  if (!auto) return;
+  const want = !!auto.checked;
+  const before = S.d.settings.autoAssign === true;
+  if (want === before) return;
+  const preview = optimistic(() => { S.d.settings = { ...S.d.settings, autoAssign: want }; });
+  render();
+  try {
+    const res = await apiWithDelta('/api/settings', 'PUT', { autoAssign: want });
+    preview.commit();
+    apply(res);
+    render();
+    toast(want
+      ? 'Auto-assign is on - the next live step goes to the least loaded desk'
+      : 'Auto-assign is off - the next live step waits in the pool', 'ok');
+  } catch (e) {
+    preview.rollback();
+    render();
+    toast(e.message || 'That did not save', 'err');
+  }
+});
+
+document.addEventListener('change', async (ev) => {
   // The inspection's one note is written when the field is left, like any other
   // text on this screen: one save per note, and only when the words are done.
   const sheetNote = ev.target.closest && ev.target.closest('[data-qc-sheet-note]');
@@ -22552,15 +22586,6 @@ document.addEventListener('change', async (ev) => {
       toast(e.message, 'err');
       if (S.open) openDrawer(S.open, true);
     }
-    return;
-  }
-  // The assignment rule on Settings -> Planning. Changing it only shows or hides
-  // the person picker; the rule is saved with the rest of the card.
-  const asgRule = ev.target.closest('[data-assign]');
-  if (asgRule) {
-    const row = asgRule.closest('.asg-row');
-    const who = row && row.querySelector('.asg-who');
-    if (who) who.hidden = asgRule.value !== 'named';
     return;
   }
   const pick = ev.target.closest('[data-pick]');
