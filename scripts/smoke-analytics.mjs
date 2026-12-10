@@ -1,0 +1,356 @@
+/**
+ * The sales dashboard's arithmetic, tested where it can actually be wrong.
+ *
+ * The two bugs this desk already shipped were both a function reading a column it
+ * had been handed in a spelling it did not expect, and neither could be seen on a
+ * screen - the chart just drew a smaller number, plausibly. So this file does the
+ * same thing to `analytics.ts`: it hands it rows exactly as D1 spells them, and
+ * then tests the four places a dashboard is usually wrong in a way nobody
+ * notices.
+ *
+ *  1. **Whose order it is.** A free-text `sales_owner` with two Nehas in the shop
+ *     must not become one Neha's bar. The refusal is the feature.
+ *  2. **What an order is worth.** `rate × mt` on the order, else the quote, else
+ *     the lead - and the screen has to know which one it got.
+ *  3. **When it counts.** The PO date, not the invoice date, or last month's
+ *     figure moves every time a lorry is late.
+ *  4. **That the shapes add up.** The pie is built from the same rows as the
+ *     total, and the calendar's days sum to the month.
+ */
+import { readFileSync } from 'node:fs';
+import { buildSync } from 'esbuild';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const fails = [];
+const ok = (cond, label, detail) => {
+  if (cond) console.log('  ok   ' + label);
+  else { console.log('  FAIL ' + label + (detail ? '  - ' + detail : '')); fails.push(label); }
+};
+const eq = (a, b, label) => ok(a === b, label, `${JSON.stringify(a)} !== ${JSON.stringify(b)}`);
+
+const outDir = mkdtempSync(join(tmpdir(), 'analytics-smoke-'));
+// Bundled, not transpiled: the module imports one helper from `sales.ts`, and a
+// bare file-to-file build leaves that import pointing at a file that is not
+// there. The bundle is what the Worker actually loads, so this tests the same
+// thing the shop runs.
+buildSync({
+  entryPoints: ['src/analytics.ts'],
+  outfile: join(outDir, 'analytics.mjs'),
+  bundle: true, format: 'esm', target: 'node20', logLevel: 'silent',
+});
+const A = await import('file://' + join(outDir, 'analytics.mjs'));
+
+const TODAY = '2026-12-10';
+
+// A row exactly as the Worker builds it from an order.
+const deal = (o = {}) => ({
+  id: 'ARS-2627-001', no: 'ARS-2627-001', customer: 'Sunrise Textiles',
+  project: 'Shed 1', date: '2026-12-05', owner_sub: null, owner_name: null,
+  kwp: 120, mt: 40, value: 850000, source: 'order', stage: 'ps', status: 'open',
+  ...o,
+});
+
+// ---------------------------------------------------------------------------
+console.log('\nthe period a chip asks for');
+{
+  const m = A.periodOf('month', TODAY);
+  eq(m.from, '2026-12-01', 'this month starts on the 1st');
+  eq(m.to, TODAY, 'and ends today, not at the end of a month that has not happened');
+  const l = A.periodOf('last', TODAY);
+  eq(l.from, '2026-11-01', 'last month starts on the 1st');
+  eq(l.to, '2026-11-30', 'and runs to its real last day - November has no 31st');
+  const feb = A.periodOf('last', '2026-03-15');
+  eq(feb.to, '2026-02-28', 'February is 28 days, like the calendar says');
+  // April to March is the shop's financial year, not January to December.
+  eq(A.periodOf('fy', '2026-12-10').from, '2026-04-01', 'the FY starts in April');
+  eq(A.periodOf('fy', '2026-02-10').from, '2025-04-01', 'and in February it is still last April');
+  eq(A.periodOf('quarter', '2026-12-10').from, '2026-10-01', 'the quarter is Oct-Dec');
+  eq(A.periodOf('quarter', '2026-05-02').from, '2026-04-01', 'and Apr-Jun in May');
+  eq(A.periodOf('12m', TODAY).from, '2025-12-11', 'twelve months is 365 days back');
+  eq(A.periodOf('all', TODAY).from, '', '"all" has no start');
+  // A backwards custom range is a typo, not a window that contains nothing.
+  const c = A.periodOf('custom', TODAY, { from: '2026-12-31', to: '2026-12-01' });
+  eq(c.from, '2026-12-01', 'a backwards range is put back in order');
+  eq(c.to, '2026-12-31', 'both ends kept');
+  // Nonsense dates must not become a window.
+  eq(A.periodOf('custom', TODAY, { from: '31/12/2026' }).from, '2026-12-01',
+    'a date in the wrong format falls back to the month rather than making an empty window');
+  eq(A.humanRange('2026-12-01', '2026-12-10'), '1 - 10 December 2026', 'a range reads like a person wrote it');
+  eq(A.humanRange('2026-12-05', '2026-12-05'), '5 December 2026', 'one day is one date');
+  eq(A.humanRange('2025-12-01', '2026-01-10'), '1 December 2025 - 10 January 2026', 'across years both are named');
+}
+
+console.log('\nthe window to compare with');
+{
+  const p = A.periodOf('custom', TODAY, { from: '2026-12-01', to: '2026-12-10' });
+  const prev = A.previousPeriod(p);
+  eq(prev.to, '2026-11-30', 'the previous window ends the day before this one began');
+  eq(prev.from, '2026-11-21', 'and is the same length - ten days, not a whole month');
+  // Same length matters: comparing ten days with thirty is how a good month
+  // gets reported as a collapse.
+  const days = (a, b) => (new Date(b) - new Date(a)) / 86400000 + 1;
+  eq(days(prev.from, prev.to), 10, 'ten days against ten days');
+  eq(A.previousPeriod(A.periodOf('all', TODAY)), null, 'nothing came before "all"');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\nwhat an order is worth, and where the number came from');
+{
+  eq(A.dealValue({ rate: 21000, mt: 40 }).value, 840000, 'rate times tonnage is the order value');
+  eq(A.dealValue({ rate: 21000, mt: 40 }).source, 'order', 'and it is the order\'s own figure');
+  // An unpriced order falls to the quote, then to the lead - never to a guess.
+  eq(A.dealValue({ rate: 0, mt: 40, quoteTotal: 900000 }).source, 'quote', 'an unpriced order takes the quote');
+  eq(A.dealValue({ rate: 0, mt: 40, quoteTotal: 900000 }).value, 900000, 'at the number the customer saw');
+  eq(A.dealValue({ rate: null, mt: null, quoteTotal: 0, leadValue: 500000 }).source, 'lead',
+    'then the enquiry\'s own estimate');
+  eq(A.dealValue({}).source, 'none', 'and with nothing at all it says so instead of ₹0 being "priced"');
+  eq(A.dealValue({}).value, 0, 'the value is zero, the source is what tells the screen it is not a real zero');
+  eq(A.dealValue({ rate: -5, mt: 40 }).source, 'none', 'a negative rate is not a price');
+  eq(A.dealValue({ rate: 21000, mt: 0 }).source, 'none', 'nor is an order with no tonnage');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\nwhose order it is - the part that must refuse to guess');
+{
+  const accounts = [
+    { sub: 's-neha', name: 'Neha Shetty', email: 'neha@ars.test' },
+    { sub: 's-ravi', name: 'Ravi Patil', email: 'ravi@ars.test' },
+  ];
+  const who = A.attributor(accounts);
+  eq(who.subFor('Neha Shetty'), 's-neha', 'the exact name finds the account');
+  eq(who.subFor('  neha shetty '), 's-neha', 'case and space do not make a second person');
+  eq(who.subFor('NEHA SHETTY'), 's-neha', 'nor do capitals');
+  // The address is a spelling people use: "neha@ars.test" is one account, and
+  // the part before the '@' is how that person is written down short.
+  eq(who.subFor('neha'), 's-neha', 'the work address\'s first half finds its owner');
+  // But a name that is NOT an address's local part must still refuse.
+  eq(who.subFor('Neha S'), null, 'an abbreviation nobody set up is not matched');
+  eq(who.subFor('Neha Shetty ji'), null, 'nor is a name with extra words in it');
+  eq(who.subFor('neha@ars.test'), 's-neha', 'and the whole address resolves too');
+  eq(who.subFor('NEHA@ARS.TEST'), 's-neha', 'whatever case it was typed in');
+  eq(who.subFor(''), null, 'nobody typed nothing');
+  eq(who.nameFor('s-ravi'), 'Ravi Patil', 'an account id reads as the name');
+  eq(who.nameFor('s-gone', 'Old Name'), 'Old Name', 'a departed account keeps the name on the order');
+  eq(who.nameFor('s-gone'), '(unattributed)', 'and with no name at all it says so');
+
+  // Two people who fold to one name: the answer is "ask", never "first one wins".
+  const twins = A.attributor([
+    { sub: 's-1', name: 'Neha' }, { sub: 's-2', name: 'neha' },
+  ]);
+  eq(twins.subFor('Neha'), null, 'two accounts called Neha refuse to resolve');
+  // And a bare first name refuses when nobody's address starts with it either.
+  const bare = A.attributor([
+    { sub: 's-a', name: 'Sunil Jadhav', email: 'sj@ars.test' },
+    { sub: 's-b', name: 'Suresh Jadhav', email: 'suresh@ars.test' },
+  ]);
+  eq(bare.subFor('Sunil'), null, 'a first name that is nobody\'s short form is not guessable');
+  eq(A.foldName('Neha  Shetty.'), 'neha shetty', 'folding is what both sides compare on');
+
+  // Who the screen has to offer to fix. The rule is "an order with no account
+  // whose typed name does not resolve", and both halves matter: a departed
+  // employee's name and a typo are the same problem to the person fixing it.
+  const loose = who.unresolved.bind(who)([
+    { owner_name: 'Suraj Chaudhari', owner_sub: null },   // nobody by that name
+    { owner_name: 'Neha', owner_sub: null },              // resolves, via the address
+    { owner_name: 'Ravi Patil', owner_sub: null },        // resolves, exactly
+    { owner_name: null, owner_sub: null },                // nothing typed at all
+    { owner_name: 'Somebody Else', owner_sub: 's-neha' }, // already attributed
+  ]);
+  ok(loose.includes('Suraj Chaudhari'), 'a name nobody answers to is listed for repair', JSON.stringify(loose));
+  ok(!loose.includes('Somebody Else'), 'an order that already has an account is never listed');
+  ok(!loose.includes('Ravi Patil'), 'a name that does resolve is not listed');
+  ok(loose.includes('(no name)'), 'an order with no name at all is listed too');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\nthe totals, and the change against last period');
+{
+  const rows = [
+    deal({ id: 'a', value: 100000, mt: 10, kwp: 30 }),
+    deal({ id: 'b', value: 250000, mt: 20, kwp: 60 }),
+  ];
+  const t = A.totalsOf(rows);
+  eq(t.value, 350000, 'value adds up');
+  eq(t.tons, 30, 'tonnage adds up');
+  eq(t.kwp, 90, 'capacity adds up');
+  eq(t.count, 2, 'orders are counted');
+  eq(A.totalsOf([]).value, 0, 'no rows is zero, not NaN');
+  eq(A.measureTotal(t, 'value'), 350000, 'the big number and the chart share one measure');
+  eq(A.measureTotal(t, 'orders'), 2, 'orders is the count');
+
+  eq(A.deltaOf(120, 100).pct, 20, 'a fifth more is +20%');
+  eq(A.deltaOf(80, 100).pct, -20, 'a fifth less is -20%');
+  // The one that matters: no earlier work is not "0% change", it is a different
+  // fact, and the screen must be able to say so.
+  eq(A.deltaOf(500, 0).pct, null, 'nothing before is null, not a fake 0%');
+  eq(A.deltaOf(500, 0).amount, 500, 'though the amount is still known');
+  eq(A.deltaOf(0, 0).pct, null, 'and nothing at all is still null');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\nthe year of bars');
+{
+  const rows = [
+    deal({ id: 'a', date: '2026-12-05', value: 100000 }),
+    deal({ id: 'b', date: '2026-12-20', value: 50000 }),
+    deal({ id: 'c', date: '2026-10-02', value: 200000 }),
+  ];
+  const buckets = A.monthBuckets(rows, '2026-01-01', '2026-12-31', TODAY);
+  eq(buckets.length, 12, 'one bar per month, twelve of them');
+  eq(buckets[11].value, 150000, 'December holds both of its orders');
+  eq(buckets[9].value, 200000, 'October holds its own');
+  eq(buckets[0].value, 0, 'a month with no orders is zero rather than missing');
+  eq(buckets[11].label, 'Dec', 'the axis label is short enough to fit');
+  eq(buckets[11].longLabel, 'December 2026', 'and the tooltip is not');
+  // A future month is drawn as a ghost, not as a month of no work: those are
+  // different facts and a bar chart that confuses them lies about a forecast.
+  ok(!buckets[11].future, 'the current month is not future');
+  eq(A.monthBuckets(rows, '2026-01-01', '2027-03-31', TODAY).filter((b) => b.future).length, 3,
+    'three months after today are marked future');
+  // A row outside the buckets is ignored rather than stretching the axis.
+  const narrow = A.monthBuckets([deal({ date: '2025-01-01' })], '2026-01-01', '2026-03-31', TODAY);
+  eq(narrow.length, 3, 'a short window is a short chart');
+  eq(narrow.reduce((s, b) => s + b.value, 0), 0, 'and last year does not leak into it');
+  eq(A.monthsBetween('2026-11-15', '2027-02-02').join(','), '2026-11,2026-12,2027-01,2027-02',
+    'months cross the year boundary in order');
+  // February clamping: the chart must not grow an extra month.
+  eq(A.addMonthsTo('2026-08-31', -6), '2026-02-28', 'six months before a 31st clamps to a short month');
+  eq(A.addMonthsTo('2026-12-10', -11), '2026-01-10', 'the twelve-month window is eleven months back');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\nthe calendar, laid out the way a person reads it');
+{
+  const rows = [
+    deal({ id: 'a', date: '2026-12-05', value: 100000 }),
+    deal({ id: 'b', date: '2026-12-05', value: 50000 }),
+    deal({ id: 'c', date: '2026-12-31', value: 20000 }),
+  ];
+  const weeks = A.calendarWeeks('2026-12', rows);
+  ok(weeks.length >= 5, 'a month is at least five rows of weeks', String(weeks.length));
+  ok(weeks.every((w) => w.length === 7), 'every row is seven days');
+  const flat = weeks.flat();
+  eq(flat.filter((c) => c).length, 31, 'December has 31 days in the grid');
+  // Monday first: 1 December 2026 is a Tuesday, so exactly one blank before it.
+  eq(flat[0], null, 'the grid starts with a blank, not with the 1st');
+  eq(flat[1].date, '2026-12-01', 'and the 1st is in the second cell');
+  const fifth = flat.find((c) => c && c.date === '2026-12-05');
+  eq(fifth.count, 2, 'a day with two orders counts two');
+  eq(fifth.value, 150000, 'and adds both');
+  eq(fifth.rows.length, 2, 'and carries the rows so the day can open itself');
+  eq(flat.reduce((s, c) => s + (c ? c.count : 0), 0), 3, 'the days add up to the month');
+  eq(A.calendarWeeks('nonsense', []).length, 0, 'a bad month is an empty calendar, not a crash');
+  // February in a leap year, because that is the one that breaks.
+  eq(A.calendarWeeks('2028-02', []).flat().filter((c) => c).length, 29, 'a leap February has 29 days');
+  eq(A.calendarWeeks('2026-02', []).flat().filter((c) => c).length, 28, 'a normal one has 28');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\nwho brought it, and the colour they keep');
+{
+  const rows = [
+    deal({ id: 'a', owner_sub: 's-neha', value: 400000, mt: 20 }),
+    deal({ id: 'b', owner_sub: 's-neha', value: 100000, mt: 10 }),
+    deal({ id: 'c', owner_sub: 's-ravi', value: 300000, mt: 40 }),
+    deal({ id: 'd', owner_sub: null, value: 900000, mt: 5 }),
+  ];
+  const names = (sub) => ({ 's-neha': 'Neha', 's-ravi': 'Ravi' }[sub] || sub);
+  const owners = A.byOwner(rows, names, 'value');
+  // The unattributed row is the biggest bar here, and it stays where its money
+  // puts it: hiding it at the bottom would bury the one question the chart asks.
+  eq(owners[0].name, 'Not attributed', 'the biggest bar is first, even when it is the unknown one');
+  eq(owners[1].name, 'Neha', 'then the biggest person');
+  eq(owners[1].value, 500000, 'and her two orders are one person, not two rows');
+  eq(owners[2].name, 'Ravi', 'then the smaller one');
+  // The colour rule the shop asked for: follows the person, not the row.
+  const nehaColour = owners.find((o) => o.name === 'Neha').colour;
+  const again = A.byOwner(rows, names, 'value').find((o) => o.name === 'Neha').colour;
+  eq(again, nehaColour, 'the same person keeps the same colour between two reads');
+  eq(owners.find((o) => o.sub === null).colour, -1, 'unattributed is grey, never a member colour');
+  eq(A.ownerInk({ colour: -1 }), 'var(--text-3)', 'and its ink says so');
+  ok(/^#[0-9a-f]{6}$/i.test(A.ownerInk({ colour: 0 })), 'a member gets a real colour');
+
+  // The sort follows the measure being shown - on tonnage, the biggest tonnage
+  // wins, or the chart's tallest bar would not be the top row.
+  const byTons = A.byOwner(rows, names, 'tons');
+  eq(byTons[0].name, 'Ravi', 'on tonnage the heaviest is first');
+  const byCount = A.byOwner(rows, names, 'orders');
+  eq(byCount[0].name, 'Neha', 'on order count the busiest is first');
+
+  // Colours wrap rather than clamp: an eleventh member must not become colour 9
+  // by accident.
+  eq(A.colourFor(10), A.colourFor(0), 'the palette repeats after ten');
+  eq(A.colourFor(11), A.colourFor(1), 'and repeats in step');
+  eq(A.OWNER_COLOURS.length, 10, 'ten colours, as promised');
+  // None of them may be the app's meaning colours: amber means attention, green
+  // means good, red means bad, and a salesperson is none of those.
+  const banned = ['#f5a524', '#e8940f', '#3ad39c', '#0f9d69', '#d13b32', '#c2410c'];
+  ok(A.OWNER_COLOURS.every((c) => !banned.includes(c.ink.toLowerCase())),
+    'no member colour collides with the app\'s attention/good/bad colours');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\nwhere the business came from');
+{
+  const leads = [
+    { source: 'referral' }, { source: 'referral' }, { source: 'walkin' },
+    { source: '' }, { source: 'exhibition' },
+  ];
+  const src = A.bySource(leads, (k) => k.toUpperCase(), () => true);
+  eq(src[0].key, 'referral', 'the commonest source leads the list');
+  eq(src[0].count, 2, 'and counts its wins');
+  eq(Math.round(src[0].share * 100), 40, 'the share is of the whole');
+  ok(src.some((s) => s.key === '(none)' && s.label === 'Not recorded'),
+    'an enquiry with no source is named, not dropped');
+  eq(A.bySource(leads, (k) => k, () => false).length, 0, 'nothing won is an empty chart, not a flat one');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\nthe sparkline on a member card');
+{
+  const path = A.sparkPath([0, 5, 10], 100, 20);
+  ok(path.startsWith('M'), 'a path starts at the first month');
+  ok(path.split('L').length === 3, 'and has a point for each month');
+  eq(A.sparkPath([], 100, 20), '', 'no months is no path');
+  eq(A.sparkPath([0, 0], 100, 20), 'M0 20 L100 20', 'nothing sold draws along the floor');
+  ok(A.sparkPath([10, 5], 100, 20).includes('M0 0'), 'the biggest month touches the top');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\nthe wiring: schema, save path, routes');
+{
+  const schema = readFileSync('src/schema.ts', 'utf8');
+  const db = readFileSync('src/db.ts', 'utf8');
+  const worker = readFileSync('src/worker.ts', 'utf8');
+
+  ok(/ALTER TABLE orders ADD COLUMN owner_sub TEXT/.test(schema), 'the order carries the account, not just the name');
+  ok(/ALTER TABLE leads ADD COLUMN from_sub TEXT/.test(schema), 'a lead remembers who referred it');
+  ok(/idx_orders_owner/.test(schema), 'and the dashboard\'s grouping column is indexed');
+  ok(/SCHEMA_VERSION = 40/.test(schema), 'the shape is versioned for it');
+  ok(/backfillOrderOwners/.test(schema), 'old orders are given an owner, once');
+  // The rule that makes the backfill safe: only a name that resolves to one
+  // account is written. A second match must leave the order alone.
+  ok(/list\.length === 1/.test(schema), 'and only where exactly one account answers to the name');
+  ok(/owner_sub IS NULL AND TRIM/.test(schema), 'the backfill never overwrites an owner a person set');
+
+  ok(/'sales_owner', 'owner_sub'/.test(db), 'the order save path writes the account');
+  ok(/'from_sub'/.test(db), 'and the lead save path writes the referrer');
+
+  ok(/app\.get\('\/api\/sales\/board'/.test(worker), 'the dashboard has its own route');
+  ok(/app\.get\('\/api\/sales\/team'/.test(worker), 'so does the team list');
+  ok(/resolveOrderOwner/.test(worker), 'a new order resolves its owner from the lead, then the picker, then the typist');
+  ok(/body\.from_lead/.test(worker), 'the lead -> order chain is explicit, not inferred');
+  ok(/salesTeam:/.test(worker), 'the snapshot carries who may be credited');
+  ok(/ownerless:/.test(worker), 'and the orders nobody can be credited for');
+
+  // The dashboard must not invent a fourth tick: it reads, and the desk's three
+  // acts already cover everything it links to.
+  const plan = readFileSync('src/plan.ts', 'utf8');
+  ok(/'lead', 'lfup', 'lwon'/.test(plan), 'the desk still asks for its three acts');
+  eq((plan.match(/label: 'Sales & CRM'/g) || []).length, 1, 'and there is still one sales page, not two');
+}
+
+console.log(`\n${fails.length ? fails.length + ' failed' : 'all checks passed'}`);
+process.exit(fails.length ? 1 : 0);
