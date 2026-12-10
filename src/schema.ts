@@ -901,6 +901,48 @@ export const ALTERS: string[] = [
  * after a deploy cannot afford to spend on statements that only re-learn that a
  * table exists.
  */
+// ---------------------------------------------------------- the sales dashboard
+//
+// `orders.owner_sub` is the account that brought the order. `sales_owner` stays
+// exactly as it is - it is printed on documents and typed by people who know who
+// took the call - but it is a name, and a name is not an identity. Everything
+// that groups work by person reads the sub and falls back to the name only where
+// the dashboard can say out loud that it is guessing.
+//
+// `leads.from_sub` is who referred the enquiry, for the case the desk already
+// supports: a telecaller records it, a rep owns it. Without it, the chain from
+// "whose lead was this" to "whose order is this" breaks at exactly the point
+// somebody asks the question.
+// The columns first, then the indexes on them.
+//
+// This split is not tidiness. These two lived in the one create-batch at first,
+// and `CREATE INDEX ... ON orders(owner_sub)` failed because the column it named
+// did not exist yet - which failed the *whole* batch, so the columns were never
+// added either, and every request 500'd with "no such column: owner_sub". An
+// index has to be built after the thing it indexes, so it gets its own batch
+// that runs after the column loop.
+// The columns go into ALTERS itself, so they are part of the declared shape and
+// the schema fingerprint sees them. Only the indexes need their own batch, and
+// they run after the column loop below.
+ALTERS.push(
+  'ALTER TABLE orders ADD COLUMN owner_sub TEXT',
+  'ALTER TABLE leads ADD COLUMN from_sub TEXT',
+);
+const ALTERS_SALES_INDEXES = [
+  'CREATE INDEX IF NOT EXISTS idx_orders_owner ON orders(owner_sub)',
+  'CREATE INDEX IF NOT EXISTS idx_orders_podate ON orders(po_date)',
+];
+
+/**
+ * The statements that may run in the idempotent create batch.
+ *
+ * `CREATE ... IF NOT EXISTS` cannot fail - with one exception that cost a
+ * workspace its boot: a `CREATE INDEX` on a column added by the loop *below* it.
+ * The index is idempotent but the column it names is not there yet, so it failed
+ * the whole batch, the columns never ran, and every request answered "no such
+ * column: owner_sub". An index on a new column therefore never travels here; it
+ * runs in `ALTERS_SALES_INDEXES`, after the columns.
+ */
 const ALTERS_CREATE = ALTERS.filter((sql) =>
   /^CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX)\s+IF\s+NOT\s+EXISTS/i.test(sql.trim()),
 );
@@ -1038,7 +1080,15 @@ const REVISION_TABLES = [
 // 37: `quotes` and `quote_lines`. The paper before the order: what was offered,
 // at what rate, until when, and the PO that answered it. Two new tables and no
 // change to anything existing, so an order book is untouched by it.
-export const SCHEMA_VERSION = 39;
+//
+// 38, 39: see the comment on the columns themselves.
+//
+// 40: the sales dashboard. `orders.owner_sub` and `leads.from_sub` - the account,
+// not the typed name. `orders.sales_owner` has always been free text, so a
+// per-person chart grouped by it turns "Neha", "neha" and "Neha Shetty" into
+// three salespeople, and a typo into a fourth. Two nullable columns and one
+// backfill that refuses to guess; see `backfillOrderOwners` below for the rule.
+export const SCHEMA_VERSION = 40;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
@@ -1152,6 +1202,72 @@ async function existingColumns(db: D1Database): Promise<Map<string, Set<string>>
   }
 }
 
+/**
+ * Give old orders the account they belong to - but only when there is exactly one.
+ *
+ * Every order in the book before this version carries a name and no account.
+ * Without a backfill the first thing the new dashboard would say is that the
+ * shop has never sold anything, which is worse than saying nothing.
+ *
+ * The rule is deliberately narrow. A name is turned into an account only when
+ * **exactly one** account folds to it; two people called Neha, or a name nobody
+ * answers to, leaves the order unattributed. That is not laziness - a bar with
+ * the wrong person's name on it is a figure somebody quotes in a review, and the
+ * fix for "unattributed" is one click while the fix for "quietly wrong" is a
+ * quarter of bad decisions.
+ *
+ * Folding here matches `foldName` in `analytics.ts`: case, punctuation and runs
+ * of spaces go, and nothing else. It is spelled out rather than imported because
+ * the schema module is loaded on every cold start and must not pull the
+ * dashboard's dependencies in with it.
+ */
+export async function backfillOrderOwners(db: D1Database): Promise<number> {
+  // `.all()` rather than `.first()`, and both statements guarded: this runs inside
+  // the boot path, and a reader that throws here on an empty or half-built
+  // database would take the whole workspace down to fix a bar chart.
+  const pending = await db
+    .prepare("SELECT id, sales_owner FROM orders WHERE owner_sub IS NULL AND TRIM(COALESCE(sales_owner, '')) != ''")
+    .all<{ id: string; sales_owner: string }>()
+    .catch(() => ({ results: [] as Array<{ id: string; sales_owner: string }> }));
+  const rows = (pending && pending.results) || [];
+  if (!rows.length) return 0;
+  const people = await db.prepare('SELECT sub, name, email FROM users WHERE active = 1').all<any>()
+    .catch(() => ({ results: [] as any[] }));
+  const fold = (v: unknown) =>
+    String(v || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const byName = new Map<string, string[]>();
+  for (const p of (people && people.results) || []) {
+    const keys = new Set<string>();
+    const name = fold(p.name);
+    if (name) keys.add(name);
+    const email = String(p.email || '');
+    if (email.includes('@')) {
+      const local = fold(email.split('@')[0].replace(/[._-]+/g, ' '));
+      if (local) keys.add(local);
+    }
+    for (const k of keys) {
+      const list = byName.get(k) || [];
+      if (!list.includes(String(p.sub))) list.push(String(p.sub));
+      byName.set(k, list);
+    }
+  }
+  const writes: Array<{ id: string; sub: string }> = [];
+  for (const r of rows) {
+    const list = byName.get(fold(r.sales_owner));
+    if (list && list.length === 1) writes.push({ id: String(r.id), sub: list[0] });
+  }
+  // One statement per match, in a single batch: D1 charges per query, and a book
+  // of two hundred orders must not cost two hundred round trips on the first
+  // request after a deploy.
+  const chunk = 40;
+  for (let i = 0; i < writes.length; i += chunk) {
+    const slice = writes.slice(i, i + chunk);
+    await db.batch(slice.map((w) =>
+      db.prepare('UPDATE orders SET owner_sub = ? WHERE id = ? AND owner_sub IS NULL').bind(w.sub, w.id)));
+  }
+  return writes.length;
+}
+
 export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> {
   // The whole schema check is ONE row: `revision` carries the change counter, the
   // schema version and the newest audit id, so a poll learns everything it needs
@@ -1227,6 +1343,9 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
         /* column already present, or a shape this runtime will not change */
       }
     }
+    // Indexes on columns the loop above just added. Own batch, after the
+    // columns, because an index cannot be built on a column that is not there.
+    await db.batch(ALTERS_SALES_INDEXES.map((sql) => db.prepare(sql)));
     // After ALTERS: every table the triggers reference now exists. Kept in
     // batches so it costs two round trips rather than ninety.
     await db.batch(POST_DDL_DROP.map((sql) => db.prepare(sql)));
@@ -1248,6 +1367,18 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
       )
       .bind(SCHEMA_VERSION)
       .run();
+    // Work that depends on rows rather than on shape, run once, after the columns
+    // exist. Guarded by its own column so a repair in the middle does not do it
+    // twice: an owner is written once and then belongs to the person.
+    try {
+      await backfillOrderOwners(db);
+    } catch (e) {
+      // A backfill that fails must not stop the app from opening: the column
+      // stays empty, those orders show as unattributed, and the screen offers a
+      // one-click fix. Losing a bar is survivable; a workspace that will not load
+      // is not.
+      console.error('owner backfill skipped', e);
+    }
     // The row as it now stands, so the caller's poll does not read it again.
     const fresh = await db
       .prepare('SELECT n, schema_version, events_seq FROM revision WHERE id = 1')

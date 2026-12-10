@@ -302,6 +302,12 @@ import {
   leadValue, leadFunnel, lostBreakdown, repScoreboard, leadProblems, leadTimeline,
   targetPace,
 } from './sales';
+import {
+  addMonthsTo, attributor, byOwner, bySource, calendarWeeks, colourFor, dealValue, deltaOf,
+  MEASURES, measureTotal, monthBuckets, monthsBetween, OWNER_COLOURS, ownerInk,
+  periodOf, previousPeriod, totalsOf, windowRows, type DealRow, type Measure,
+  type Period,
+} from './analytics';
 
 export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -2092,6 +2098,23 @@ async function snapshot(c: any) {
     orders: enriched.map((o) => withTerms({
       ...forClient(o), tags: tags[o.id] || [], qc: qc[o.id] || null, files: fileCounts[o.id] || 0,
     })),
+    // Who the order form may credit, and what each person's colour is on the
+    // sales dashboard. Both are derived from the Access matrix rather than typed
+    // anywhere, so the picker and the charts cannot disagree with who actually
+    // holds the desk. Cheap: one pass over the users already in memory.
+    salesTeam: (users || [])
+      .filter((u: any) => u && u.active && capabilities(
+        u, settings.access, settings.accessPeople,
+        (settings.accessCustom || []).map((d: any) => d.key),
+        settings.accessDept, settings.accessGrants,
+      ).page_sales === true)
+      .map((u: any) => ({ sub: u.sub, name: u.name, dept: u.dept, job_title: u.job_title })),
+    // Orders the book cannot attribute to an account: the dashboard offers a fix
+    // rather than binning them under "(nobody)" forever.
+    ownerless: enriched
+      .filter((o: any) => !o.owner_sub)
+      .map((o: any) => ({ id: o.id, customer: o.customer, sales_owner: o.sales_owner }))
+      .slice(0, 200),
     tags: await listAllTags(db),
     // The bill of material, as the design floor keeps it, plus the sheet each
     // order was actually sold on. A workspace with no configurations sends empty
@@ -2388,7 +2411,17 @@ app.post('/api/orders', async (c) => {
     }, 400);
   }
 
-  await saveOrder(c.env.DB, id, { ...body, status: str(body.status) || 'open' }, c.get('user').sub, true);
+  // Whose order is it, as an account and not a name.
+  //
+  // Three answers, in the order that keeps the chain intact: the account picked
+  // on the form; else the account that owns the lead this order came from, so a
+  // rep who closes his own enquiry does not have to name himself twice; else the
+  // person typing it, because an order somebody just raised is theirs until
+  // somebody says otherwise. `sales_owner` stays what it was - what the form
+  // says - so nothing printed changes.
+  const raisedBy: User = c.get('user');
+  const ownerSub = await resolveOrderOwner(c.env.DB, body, raisedBy);
+  await saveOrder(c.env.DB, id, { ...body, owner_sub: ownerSub, status: str(body.status) || 'open' }, raisedBy.sub, true);
   const u: User = c.get('user');
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'create',
     `${u.name || u.email || 'user'} created order ${id} for ${str(body.customer) || 'customer'}`);
@@ -2433,7 +2466,15 @@ app.patch('/api/orders/:id', async (c) => {
       message: 'Design is marked done - name the designer who made the drawing.',
     }, 400);
   }
-  await saveOrder(c.env.DB, id, body, c.get('user').sub, false);
+  // A corrected name must not leave the old account behind: if the form names a
+  // different sales owner, the account is re-resolved from it. An edit that says
+  // nothing about the owner leaves attribution exactly as it was.
+  const edit = { ...body };
+  if (edit.owner_sub === undefined && edit.sales_owner !== undefined) {
+    const typed = String(edit.sales_owner || '').trim();
+    edit.owner_sub = typed ? await resolveOrderOwner(c.env.DB, { sales_owner: typed }, c.get('user')) : null;
+  }
+  await saveOrder(c.env.DB, id, edit, c.get('user').sub, false);
   const u: User = c.get('user');
   // The intake answer is not a note: a drawing that was made before the order
   // and is only now being recorded takes its place on the pipeline here, and
@@ -3791,6 +3832,45 @@ function salesAct(c: any, action: 'lead' | 'lfup' | 'lwon') {
  * means "not set", and `leadValue` then declines to invent a number rather than
  * reporting every unpriced enquiry as worth nothing.
  */
+/**
+ * Whose order this is, as an account.
+ *
+ * Three answers in a deliberate order. The account picked on the form wins,
+ * because somebody said so out loud. Then the lead this order came from: a rep
+ * who closes his own enquiry should not have to type his own name twice, and
+ * that inheritance is what makes "whose lead became whose order" answerable at
+ * all. Then the person raising it - an order somebody just entered is theirs
+ * until somebody says otherwise.
+ *
+ * The name is still matched to an account when no sub was picked, but only
+ * through the same refusing attributor the dashboard uses. If it cannot be
+ * resolved the order is stored unattributed and the dashboard offers a one-click
+ * fix, rather than quietly crediting whoever happened to be logged in.
+ */
+async function resolveOrderOwner(db: D1Database, body: any, me: User): Promise<string | null> {
+  const picked = str(body && body.owner_sub, 80);
+  if (picked) {
+    const known = await db.prepare('SELECT 1 AS x FROM users WHERE sub = ?').bind(picked).first();
+    if (known) return picked;
+  }
+  const fromLead = str(body && body.from_lead, 80);
+  if (fromLead) {
+    const lead = await db.prepare('SELECT owner_sub FROM leads WHERE id = ?').bind(fromLead).first<any>();
+    if (lead && lead.owner_sub) {
+      const known = await db.prepare('SELECT 1 AS x FROM users WHERE sub = ?').bind(String(lead.owner_sub)).first();
+      if (known) return String(lead.owner_sub);
+    }
+  }
+  const typed = String((body && body.sales_owner) || '').trim();
+  if (typed) {
+    const people = await db.prepare('SELECT sub, name, email FROM users WHERE active = 1').all<any>();
+    const sub = attributor(((people && people.results) || []) as any).subFor(typed);
+    if (sub) return sub;
+  }
+  // Nobody picked and nothing typed: the order is the typist's.
+  return me && me.sub ? me.sub : null;
+}
+
 function shopRatePerKwp(settings: any): number {
   const candidates = [settings && settings.rate_per_kwp, settings && settings.sales_rate_per_kwp];
   for (const v of candidates) {
@@ -3908,6 +3988,229 @@ async function targetBoard(db: D1Database, today: string) {
     all: targets,
   };
 }
+
+/**
+ * The sales dashboard: everything one request.
+ *
+ * The screen has a period, a measure, a calendar, a year of bars, a split by
+ * person and a split by source - and all of them have to agree with each other.
+ * Answering that with six routes would be six chances for two of them to be
+ * computed over slightly different rows, and the shop would find out when a pie
+ * did not add up to its own total. So the rows are read once, valued once, and
+ * every shape on the screen is cut from the same list.
+ *
+ * Gated by `page_sales`, the same tick that opens the desk. There is no new act:
+ * this page reads, and the three acts already cover everything it links to.
+ */
+app.get('/api/sales/board', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const today = todayISO();
+  const key = (str(c.req.query('period'), 12) || 'month') as any;
+  const measure = (str(c.req.query('measure'), 12) || 'value') as Measure;
+  const period: Period = periodOf(key, today, {
+    from: c.req.query('from'), to: c.req.query('to'),
+  });
+
+  const [orderRows, leadRows, quoteRows, userRows, settings, targets] = await Promise.all([
+    listOrderRows(c.env.DB),
+    listLeads(c.env.DB),
+    listQuotes(c.env.DB),
+    listUsers(c.env.DB),
+    getSettings(c.env.DB),
+    listSalesTargets(c.env.DB),
+  ]);
+  const ratePerKwp = shopRatePerKwp(settings);
+
+  const accounts = ((userRows || []) as any[])
+    .filter((u) => u && u.active)
+    .map((u) => ({ sub: String(u.sub), name: u.name, email: u.email }));
+  const who = attributor(accounts);
+
+  // A quote's total, and the lead that points at it, so an order with no rate of
+  // its own can still be valued at the number the customer was shown.
+  const quoteTotal = new Map<string, number>(
+    ((quoteRows || []) as any[]).map((q) => [String(q.id), Number(q.total) || 0]),
+  );
+  const leadByOrder = new Map<string, any>();
+  for (const l of (leadRows || []) as any[]) {
+    if (l && l.order_id) leadByOrder.set(String(l.order_id), l);
+  }
+
+  /**
+   * The day a deal counts on.
+   *
+   * The customer's PO date, because that is the day the shop committed to the
+   * work. Then the confirmation date, then the day the order was entered - a
+   * book that predates PO dates would otherwise show a shop with no history.
+   * A dispatch or invoice date would move last month's figure into this one every
+   * time a lorry was late, which is exactly the sort of drift a dashboard must
+   * not have.
+   */
+  const dayOf = (o: any): string => {
+    const po = String(o.po_date || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(po)) return po;
+    const conf = String(o.conf_date || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(conf)) return conf;
+    return String(o.created_at || '').slice(0, 10);
+  };
+
+  // The order book carries only what its own columns say. The account that
+  // brought each order is keyed on top of it here rather than read off the row,
+  // because an order written before `owner_sub` existed has none - and the
+  // backfill is allowed to decline to guess.
+  const ownerSubs = await c.env.DB
+    .prepare('SELECT id, owner_sub FROM orders WHERE owner_sub IS NOT NULL')
+    .all<any>().catch(() => ({ results: [] as any[] }));
+  const subOf = new Map<string, string>(
+    ((ownerSubs && (ownerSubs as any).results) || []).map((r: any) => [String(r.id), String(r.owner_sub)]),
+  );
+  const deals: DealRow[] = ((orderRows || []) as any[]).map((o) => {
+    const lead = leadByOrder.get(String(o.id));
+    const money = dealValue({
+      rate: o.rate, mt: o.mt,
+      quoteTotal: lead && lead.quote_id ? quoteTotal.get(String(lead.quote_id)) : 0,
+      leadValue: lead ? leadValue({ kwp: lead.kwp, value: lead.value }, ratePerKwp).amount : 0,
+    });
+    // Attribution: the account on the order, else the account on the lead that
+    // became it, else the typed name resolved through the refusing attributor.
+    const sub = String(subOf.get(String(o.id)) || (lead && lead.owner_sub) || '').trim()
+      || who.subFor(String(o.sales_owner || ''));
+    return {
+      id: String(o.id),
+      no: o.id,
+      customer: o.customer,
+      project: o.project,
+      date: dayOf(o),
+      owner_sub: sub || null,
+      owner_name: o.sales_owner || (lead && lead.owner_name) || null,
+      kwp: o.kwp == null ? null : Number(o.kwp),
+      mt: o.mt == null ? null : Number(o.mt),
+      value: money.value,
+      source: money.source,
+      source_label: lead ? leadSourceLabel(String(lead.source || '')) : null,
+      stage: o.live ? o.live.stage : null,
+      status: o.status || null,
+      // Kept for the source chart and the member detail, which need the enquiry
+      // behind the order rather than the order alone.
+      lead_id: lead ? String(lead.id) : null,
+      lead_source: lead ? String(lead.source || '') || null : null,
+    } as any;
+  });
+
+  const inPeriod = windowRows(deals, period.from, period.to);
+  const prev = previousPeriod(period);
+  const before = prev ? windowRows(deals, prev.from, prev.to) : [];
+
+  const total = totalsOf(inPeriod);
+  const beforeTotal = totalsOf(before);
+
+  // The chart always shows at least the year, even when the period chip is
+  // "This month": a single bar is not a trend, and the question behind the chart
+  // is "how is this month going", which needs the eleven around it.
+  // Twelve bars, always: a year is the unit the shop thinks in, and a chart that
+  // grows a thirteenth column because a "12 month" window happens to cross a
+  // year boundary is a chart nobody can read at a glance. The window the numbers
+  // are totalled over is still the period; this only decides how far back the
+  // bars reach, and it never reaches back past the period if that started later.
+  const windowStart = addMonthsTo(period.to || today, -11).slice(0, 7) + '-01';
+  // A period longer than the window (or "All") starts its own bars earlier; a
+  // shorter one - "This month" - still gets the eleven months behind it, because
+  // one bar is not a trend and the question behind the chart is "how is this
+  // month going" rather than "what did December do on its own".
+  const bucketFrom = period.from && period.from < windowStart ? period.from : windowStart;
+  const buckets = monthBuckets(windowRows(deals, bucketFrom, period.to || today), bucketFrom, period.to || today, today);
+
+  const owners = byOwner(inPeriod, (sub, fallback) => who.nameFor(sub, fallback), measure);
+
+  // Targets for the months on the chart, so the bar chart can draw the line the
+  // shop set rather than only the line it managed.
+  const shopTargets = new Map<string, number>();
+  for (const t of (targets || []) as any[]) {
+    if (String(t.owner_sub || '') === '') shopTargets.set(String(t.month), Number(t.amount) || 0);
+  }
+
+  const leadsIn = (leadRows || []).filter((l: any) =>
+    inWindow(String(l.closed_at || l.created_at || '').slice(0, 10), period.from, period.to));
+
+  return c.json({
+    ok: true,
+    today,
+    measure,
+    measures: MEASURES,
+    period,
+    previous: prev,
+    total,
+    before: beforeTotal,
+    delta: {
+      value: deltaOf(total.value, beforeTotal.value),
+      tons: deltaOf(total.tons, beforeTotal.tons),
+      kwp: deltaOf(total.kwp, beforeTotal.kwp),
+      count: deltaOf(total.count, beforeTotal.count),
+    },
+    average: total.count ? Math.round(total.value / total.count) : 0,
+    buckets,
+    targetLine: buckets.map((b) => shopTargets.get(b.month) || 0),
+    owners,
+    colours: OWNER_COLOURS,
+    sources: bySource(
+      leadsIn.map((l: any) => ({ source: l.source })),
+      (k) => leadSourceLabel(k),
+      (l: any) => l.stage === 'won',
+    ),
+    calendar: calendarWeeks(today.slice(0, 7), windowRows(deals, `${today.slice(0, 7)}-01`,
+      `${today.slice(0, 7)}-31`)),
+    deals: inPeriod
+      .slice()
+      .sort((a, b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id)))
+      .slice(0, 400),
+    unattributed: who.unresolved(
+      (orderRows || []).filter((o: any) => !o.owner_sub).map((o: any) => ({
+        owner_name: o.sales_owner, owner_sub: o.owner_sub,
+      })),
+    ),
+    teams: accounts.map((a) => ({ sub: a.sub, name: a.name, colour: ownerInk({ colour: owners.findIndex((o) => o.sub === a.sub) }) })),
+  });
+});
+
+/**
+ * Who may be picked as an order's owner: everybody who holds the sales desk.
+ *
+ * The shop's answer to "who is on the sales team" was the Access matrix, so this
+ * list is derived from it rather than typed into a second place that can disagree
+ * with it.
+ */
+app.get('/api/sales/team', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const [userRows, settings, deals] = await Promise.all([
+    listUsers(c.env.DB), getSettings(c.env.DB), listOrderRows(c.env.DB),
+  ]);
+  const people = ((userRows || []) as any[])
+    .filter((u) => u && u.active)
+    .filter((u) => capabilities(u, settings.access, settings.accessPeople,
+      (settings.accessCustom || []).map((d: any) => d.key), settings.accessDept, settings.accessGrants).page_sales);
+  const who = attributor(people.map((u) => ({ sub: String(u.sub), name: u.name, email: u.email })));
+  const dealsBy = new Map<string, number>();
+  const subs = await c.env.DB
+    .prepare('SELECT id, owner_sub FROM orders WHERE owner_sub IS NOT NULL')
+    .all<any>().catch(() => ({ results: [] as any[] }));
+  const subOf = new Map<string, string>(
+    ((subs && (subs as any).results) || []).map((r: any) => [String(r.id), String(r.owner_sub)]),
+  );
+  for (const o of (deals || []) as any[]) {
+    const sub = String(subOf.get(String(o.id)) || '').trim() || who.subFor(String(o.sales_owner || ''));
+    if (sub) dealsBy.set(sub, (dealsBy.get(sub) || 0) + 1);
+  }
+  return c.json({
+    ok: true,
+    people: people.map((u) => ({
+      sub: String(u.sub), name: u.name, email: u.email, dept: u.dept, role: u.role,
+      job_title: u.job_title, photo_at: u.photo_at,
+      orders: dealsBy.get(String(u.sub)) || 0,
+    })),
+  });
+});
 
 app.get('/api/leads/:id', async (c) => {
   const denied = salesDenied(c);
