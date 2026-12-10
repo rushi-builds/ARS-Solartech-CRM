@@ -530,7 +530,19 @@ export type Settings = {
    * check, and a Production reminder every four hours is noise while a Design
    * reminder every four hours is useful.
    */
-  stageSla: Record<StageKey, { days: number; mailEvery: number }>;
+  /**
+   * How long a step may sit, and how the floor is chased about it.
+   *
+   * `days` is the grace past the step's date (0 = late the day after it was
+   * due). `chase` is the answer the Settings screen actually asks for:
+   *
+   *   auto    the app decides - daily on the first day late, twice a day from
+   *           the second, every six hours from the fifth;
+   *   never   no chase mail at all; the dashboard still shows it red;
+   *   daily / twice   one or two mails a day;
+   *   custom  `days` and `mailEvery` as typed.
+   */
+  stageSla: Record<StageKey, { days: number; mailEvery: number; chase?: ChaseMode }>;
   /**
    * Who gets the work when a step becomes live. Off / pool / least busy / a named
    * person, per step, because a plant hands out drawings and lorry loads on
@@ -540,6 +552,43 @@ export type Settings = {
   notify: NotifySettings;
   company: CompanySettings;
 };
+
+export const CHASE_MODES = ['auto', 'never', 'daily', 'twice', 'custom'] as const;
+export type ChaseMode = typeof CHASE_MODES[number];
+
+/**
+ * The app's own ladder, for the Auto answer.
+ *
+ * One mail on the first day a step is late, twice a day while it is a couple of
+ * days behind, and every six hours once it is a working week late - by then it
+ * is not a reminder, it is a fire. Days, not hours: the shop reads dates.
+ */
+export function chaseLadder(lateBy: number): number {
+  const n = Math.max(0, Math.round(Number(lateBy) || 0));
+  return n <= 1 ? 24 : n <= 4 ? 12 : 6;
+}
+
+/**
+ * How often a late step is chased, in hours. 0 means never - the bell and the
+ * red row still say the step is late, but no mail leaves.
+ *
+ * This is the only place the question is answered. The sweep asks it, the
+ * Settings card shows the five answers it comes from, and the smoke proves the
+ * two agree - a cadence written twice is a cadence that drifts.
+ */
+export function chaseEveryHours(mode: ChaseMode, lateBy: number, mailEvery?: number): number {
+  switch (mode) {
+    case 'never': return 0;
+    case 'daily': return 24;
+    case 'twice': return 12;
+    case 'custom': {
+      const n = Math.round(Number(mailEvery));
+      if (!Number.isFinite(n) || n <= 0) return 0;
+      return Math.max(1, Math.min(168, n));
+    }
+    default: return chaseLadder(lateBy);
+  }
+}
 
 export const DEFAULT_SETTINGS: Settings = {
   dur: { des: 5, apr: 2, pro: 7, qc: 1, dsp: 1 },
@@ -558,14 +607,14 @@ export const DEFAULT_SETTINGS: Settings = {
   accessCustom: [],
   assign: { ...DEFAULT_ASSIGN },
   stageSla: {
-    sal: { days: 1, mailEvery: 5 },
-    des: { days: 1, mailEvery: 5 },
-    apr: { days: 1, mailEvery: 5 },
-    mat: { days: 1, mailEvery: 5 },
-    ps: { days: 1, mailEvery: 5 },
-    pf: { days: 1, mailEvery: 5 },
-    qc: { days: 1, mailEvery: 5 },
-    dsp: { days: 1, mailEvery: 5 },
+    sal: { days: 0, mailEvery: 24, chase: 'auto' },
+    des: { days: 0, mailEvery: 24, chase: 'auto' },
+    apr: { days: 0, mailEvery: 24, chase: 'auto' },
+    mat: { days: 0, mailEvery: 24, chase: 'auto' },
+    ps: { days: 0, mailEvery: 24, chase: 'auto' },
+    pf: { days: 0, mailEvery: 24, chase: 'auto' },
+    qc: { days: 0, mailEvery: 24, chase: 'auto' },
+    dsp: { days: 0, mailEvery: 24, chase: 'auto' },
   },
   notify: {
     email: false, whatsapp: false, webhook: '', escalate: 2,

@@ -103,6 +103,11 @@ jobs:
       # can never silence a security warning.
       - name: Smoke-test the event-mail sweep
         run: npm run smoke:mail-sweep
+      # The chase card asks one question with five answers, and Auto is a ladder
+      # the Worker owns. This imports that function and proves the page says the
+      # same thing, so the two cannot drift apart.
+      - name: Smoke-test the chase ladder
+        run: npm run smoke:chase-ladder
       # The assistant may reword a line and nothing else. This misbehaves the
       # model on purpose — an invented date, a 500, no key at all — and proves
       # the mail still arrives and the invented figure never does.

@@ -128,17 +128,18 @@ console.log('\nPlanning: one row per step, every number in days');
 const plan = d.querySelector('[data-set-panel="planning"]');
 {
   const heads = [...(plan.querySelector('.ps-head') || plan).children].map((c) => c.textContent.trim());
-  ok(heads.join('|') === 'Step|Lead time|Late after|Remind', 'the four questions, in order', heads.join(' | '));
-  ok(plan.querySelectorAll('.ps-row').length === 7, 'seven steps, one line each',
+  ok(heads.join('|') === 'Step|Days|Reminder', 'three questions, in order', heads.join(' | '));
+  ok(plan.querySelectorAll('.ps-row').length === 8, 'sales handover and the seven steps, one line each',
     String(plan.querySelectorAll('.ps-row').length));
-  ok(plan.querySelectorAll('[data-sla$=":days"]').length === 7, 'a late-after number per step');
-  ok(plan.querySelectorAll('[data-sla$=":hours"]').length === 0,
-    'and no hours box: the second unit is a picker of cadences, not a number');
-  ok(plan.querySelectorAll('select[data-sla]').length === 7, 'one cadence picker per step',
-    String(plan.querySelectorAll('select[data-sla]').length));
-  const words = [...plan.querySelectorAll('select[data-sla] option')].map((o) => o.textContent.trim());
-  ok(words.includes('Once a day') && words.includes('Twice a day') && !words.some((w) => /hrs/i.test(w)),
-    'the cadence is said in words a person uses', words.slice(0, 4).join(' | '));
+  ok(plan.querySelectorAll('[data-set^="dur_"]').length === 5, 'a lead time on every step that has one',
+    String(plan.querySelectorAll('[data-set^="dur_"]').length));
+  ok(!/Late after/.test(plan.textContent), 'no "late after" column: a step is late the day its date passes');
+  ok(plan.querySelectorAll('[data-chase]').length === 8, 'one chase answer per step',
+    String(plan.querySelectorAll('[data-chase]').length));
+  const words = [...plan.querySelectorAll('[data-chase] option')].map((o) => o.textContent.trim());
+  ok(words.slice(0, 5).join('|') === 'Auto|Never|Once a day|Twice a day|Custom',
+    'five answers, said in words a person uses', [...new Set(words)].join(' | '));
+  ok(!/[Hh]rs/.test(plan.textContent), 'and the page never says "hrs"');
   ok(plan.querySelectorAll('[data-notify="escalate"]').length === 1, 'the escalation day, once');
   ok(plan.querySelectorAll('[data-set^="dur_"]').length === 5, 'the five lead times are still here');
   ok(!!plan.querySelector('[data-set="cap"]') && !!plan.querySelector('[data-set="tight"]'),
@@ -156,7 +157,7 @@ const mail = await open('mail');
   const choices = mm ? [...mm.querySelectorAll('[data-mail-choice]')].map((x) => x.dataset.mailChoice) : [];
   ok(choices.join('|') === 'digest|all|off', 'how much mail I get is three answers, not a wall',
     choices.join(' | '));
-  ok(/Mera mail/.test(mail.textContent) && /Mera log/.test(mail.textContent),
+  ok(/My mail/.test(mail.textContent) && /Mail log/.test(mail.textContent),
     'my mail, then my log - the two things a person opens this tab for');
   const door = mail.querySelector('details.set-door');
   ok(!!door, 'the workspace mail is one folded section');
@@ -188,7 +189,7 @@ console.log('\nActivity: requests and my own changes');
 const act = await open('activity');
 {
   ok(act.querySelectorAll('input, select, textarea').length === 0, 'a read, not a form');
-  ok(/Meri requests/.test(act.textContent) && /Mere changes/.test(act.textContent), 'two halves, two headings');
+  ok(/My requests/.test(act.textContent) && /My changes/.test(act.textContent), 'two halves, two headings');
 }
 
 console.log('\nnothing says "admin" on a page a person reads');
@@ -244,13 +245,12 @@ console.log('\nthe default on screen is the default in the Worker');
 {
   const appSrc = readFileSync('public/app.js', 'utf8');
   const planSrc = readFileSync('src/plan.ts', 'utf8');
-  const server = (planSrc.match(/sal: \{ days: (\d+), mailEvery: (\d+) \}/) || []);
-  const client = (appSrc.match(/\{ days: 1, mailEvery: (\d+) \}/) || []);
-  ok(server[1] === '1' && client[1] && server[2] === client[1],
-    'a step with no saved rule shows the Worker\'s own default', `server ${server[1]}d/${server[2]}h, client ${client[1]}h`);
-  const fallbacks = (appSrc.match(/days: 1, mailEvery: (\d+)/g) || []);
-  ok(fallbacks.every((f) => f === `days: 1, mailEvery: ${client[1]}`),
-    'and no second fallback disagrees with it', fallbacks.join(','));
+  const server = (planSrc.match(/sal: \{ days: (\d+), mailEvery: (\d+), chase: '([a-z]+)' \}/) || []);
+  ok(server[1] === '0' && server[2] === '24' && server[3] === 'auto',
+    'a step with no saved rule is late from its date and chased by the app', server[0] || 'missing');
+  const modes = (appSrc.match(/const CHASE_HOURS = \{([^}]*)\}/) || ['', ''])[1];
+  ok(/auto: 24/.test(modes) && /never: 0/.test(modes) && /daily: 24/.test(modes) && /twice: 12/.test(modes),
+    'and the page agrees with that answer, answer by answer', modes.trim());
 }
 
 if (fail.length) {

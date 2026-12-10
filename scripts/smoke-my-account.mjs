@@ -134,7 +134,7 @@ console.log('a person with no workspace powers sees their own account');
   ok(!!q('[data-act="change-my-password"]'), 'with Change password');
   ok(!!q('.me-actions a[href="#/sessions"]'), 'and a way to their devices');
   ok(/The SOP/.test(text), 'the SOP is still readable');
-  ok(/Meri requests/.test(text), 'and what they have asked for is on their own page');
+  ok(/My requests/.test(text), 'and what they have asked for is on their own page');
   ok(/Waiting/.test(text), 'a pending request shows as waiting');
 
   // The plan is drawn, because a shop reads its own timings - but every field
