@@ -32,6 +32,15 @@ export type AccessAction = (typeof ACCESS_ACTIONS)[number];
 export const WORK_PAGES = [
   'page_dashboard', 'page_orders', 'page_design', 'page_dispatch', 'page_reports',
   'page_customers', 'page_capacity', 'page_analytics',
+  // The sales desk. Its own tick and not `page_orders`, because the two answer
+  // different questions: the order book is the work the plant has agreed to do,
+  // and a lead is a conversation that may never become work. Somebody who may
+  // read every order in the shed has no business reading a prospect's phone
+  // number, and a salesperson chasing enquiries should not have to be trusted
+  // with the production schedule to do it. The quote carryover below keeps the
+  // existing rule - quoting still follows Orders - so nothing gained a door and
+  // nothing lost one.
+  'page_sales',
   // One desk per floor. A floor that had no screen reads the order book and
   // guesses; these are the same three questions the Design desk asks, asked
   // where the work actually happens.
@@ -107,6 +116,14 @@ export const DEFAULT_ACCESS: AccessMap = {
   // is what an admin unticks to take order entry away, and a default that leaves
   // it out would show the box empty while every Sales editor raised orders.
   editor: ['order', 'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp', ...STAFF_PAGES],
+  // A rep is an editor whose day is the sales desk. The tick is a page, so it
+  // changes what they can open and nothing about what they can do - a rep still
+  // cannot raise an order without the Sales department allowing it.
+  // `page_sales` arrives through STAFF_PAGES (it is a work page), and listing it
+  // twice here made the default save a list the matrix then stored twice - which
+  // read as "access changed" on every subsequent save and locked an owner out of
+  // their own Settings. One mention, from the one place every role gets it.
+  'sales rep': ['order', 'sal', ...STAFF_PAGES],
   viewer: [...STAFF_PAGES],
 };
 
@@ -120,7 +137,7 @@ export const DEFAULT_ACCESS: AccessMap = {
  * to gain the tick the role already had, or the upgrade itself would take order
  * entry away from every Sales editor - the opposite of a fix.
  */
-export const ACCESS_VERSION = 10;
+export const ACCESS_VERSION = 11;
 
 /**
  * Bring a stored settings row up to the Access rules in this build.
@@ -302,6 +319,16 @@ export function withAccessVersion<S extends {
     const list = access.owner;
     if (Array.isArray(list) && !list.includes('page_activity')) list.push('page_activity');
   };
+  // The sales desk follows the order book, for roles and for nobody else: a
+  // department rule and a personal list can only ever *narrow* what a role
+  // holds, so the role is the one place this grant has to land.
+  const giveSales = (access: AccessMap) => {
+    for (const list of Object.values(access)) {
+      if (Array.isArray(list) && list.includes('page_orders') && !list.includes('page_sales')) {
+        list.push('page_sales');
+      }
+    }
+  };
   if (from < 9) {
     for (const [role, list] of Object.entries(access)) if (Array.isArray(list)) giveDesks(list, role);
     const accessDept = copyListMap(s.accessDept);
@@ -323,6 +350,24 @@ export function withAccessVersion<S extends {
   // for the sake of a download.
   if (from < 10) {
     giveBackup(access);
+    // v10 -> v11 rides in the same pass, for the reason every step since v7 has:
+    // a workspace still on v6 must not stop at the backup tick and never reach
+    // the sales desk.
+    giveSales(access);
+    return { ...s, access, accessVersion: ACCESS_VERSION };
+  }
+  // v10 -> v11: the sales desk, given to exactly the people who already quote.
+  //
+  // Quoting is gated on `page_orders` today (see PAGE_OF_VIEW in the browser),
+  // and a sales desk that arrived ticked nowhere would be a tab that opens a
+  // blank screen for the whole shop - the v6 -> v7 mistake with a new name.
+  //
+  // So it follows Orders, and follows it in the shape of an *implication* rather
+  // than a copy: whoever may open the order book may open the desk. Somebody who
+  // was given the desk on its own keeps it, because a list is only ever added to
+  // here. Nobody who could not quote gains a view of a prospect's phone number.
+  if (from < 11) {
+    giveSales(access);
     return { ...s, access, accessVersion: ACCESS_VERSION };
   }
   return { ...s, access, accessVersion: ACCESS_VERSION };

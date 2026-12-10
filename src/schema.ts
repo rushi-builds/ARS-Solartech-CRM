@@ -815,6 +815,79 @@ export const ALTERS: string[] = [
     remark TEXT,
     PRIMARY KEY (quote_id, line_no)
   )`,
+
+  // ------------------------------------------------------------- sales desk
+  // The enquiry, before there is a customer. Every other table in this file
+  // starts from a customer that already exists; this is the only one that may
+  // not, because that is the order in which the work actually arrives.
+  //
+  // `prospect` rather than `customer` on purpose: it is free text, it may be a
+  // person's first name, and half of them will never become a `customers` row.
+  // `customer_id` is written only when the lead is won and an order is raised.
+  `CREATE TABLE IF NOT EXISTS leads (
+    id TEXT PRIMARY KEY,
+    no TEXT NOT NULL UNIQUE,
+    prospect TEXT NOT NULL,
+    customer_id TEXT,
+    project TEXT,
+    site TEXT,
+    stage TEXT NOT NULL DEFAULT 'new',
+    source TEXT,
+    owner_sub TEXT,
+    owner_name TEXT,
+    phone TEXT,
+    email TEXT,
+    contact TEXT,
+    kwp REAL,
+    value REAL,
+    quote_id TEXT,
+    order_id TEXT,
+    follow_up_on TEXT,
+    last_touch_at TEXT,
+    lost_reason TEXT,
+    lost_note TEXT,
+    notes TEXT,
+    response_days INTEGER,
+    closed_at TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    updated_at TEXT,
+    updated_by TEXT
+  )`,
+
+  // One row per time a person touched the lead. The stage is recorded with the
+  // touch so the history survives the lead's own stage moving on - "contacted on
+  // the 3rd, measured on the 9th" is the shape of a deal being worked, and it
+  // cannot be reconstructed from the current stage alone.
+  `CREATE TABLE IF NOT EXISTS lead_touches (
+    id TEXT PRIMARY KEY,
+    lead_id TEXT NOT NULL,
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'note',
+    stage TEXT,
+    note TEXT,
+    by_sub TEXT,
+    by_name TEXT,
+    next_on TEXT
+  )`,
+
+  // A month's number for one person, or for the shop when `owner_sub` is ''.
+  // Separate from `settings` because it is a row per month per person and
+  // rewriting a JSON blob to change one number is how two people's targets get
+  // lost at once.
+  `CREATE TABLE IF NOT EXISTS sales_targets (
+    owner_sub TEXT NOT NULL,
+    month TEXT NOT NULL,
+    amount REAL NOT NULL DEFAULT 0,
+    updated_at TEXT,
+    updated_by TEXT,
+    PRIMARY KEY (owner_sub, month)
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_leads_stage ON leads (stage)`,
+  `CREATE INDEX IF NOT EXISTS idx_leads_follow ON leads (follow_up_on)`,
+  `CREATE INDEX IF NOT EXISTS idx_leads_owner ON leads (owner_sub)`,
+  `CREATE INDEX IF NOT EXISTS idx_lead_touches_lead ON lead_touches (lead_id)`,
 ];
 /**
  * `ALTERS` holds two different kinds of statement, and the repair has to treat
@@ -878,6 +951,9 @@ const REVISION_TABLES = [
   // A lorry's manifest reaches the challan, the order drawer and the balance
   // per item, so it has to wake the poll like any other row.
   'dispatch_lines',
+  // Two salespeople on the same enquiry is the one thing a lead board must
+  // never allow, so a stage move on one screen has to reach the other tab.
+  'leads', 'lead_touches', 'sales_targets',
 ] as const;
 
 /**
@@ -962,7 +1038,7 @@ const REVISION_TABLES = [
 // 37: `quotes` and `quote_lines`. The paper before the order: what was offered,
 // at what rate, until when, and the PO that answered it. Two new tables and no
 // change to anything existing, so an order book is untouched by it.
-export const SCHEMA_VERSION = 38;
+export const SCHEMA_VERSION = 39;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

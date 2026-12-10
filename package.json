@@ -129,7 +129,8 @@
     "smoke:outside": "node scripts/smoke-outside.mjs",
     "smoke:outside-ui": "node scripts/smoke-outside-ui.mjs",
     "smoke:challan-parts": "node scripts/smoke-challan-parts.mjs",
-    "smoke:backup-cover": "node scripts/smoke-backup-cover.mjs"
+    "smoke:backup-cover": "node scripts/smoke-backup-cover.mjs",
+    "smoke:sales": "node scripts/smoke-sales.mjs"
   },
   "dependencies": {
     "@pdf-lib/fontkit": "^1.1.1",

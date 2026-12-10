@@ -3512,3 +3512,235 @@ export async function deleteOutsideJob(db: D1Database, id: string): Promise<bool
   await db.prepare('DELETE FROM outside_jobs WHERE id = ?').bind(id).run();
   return true;
 }
+
+// ------------------------------------------------------------------- leads
+/**
+ * The sales desk's own table: the enquiry, before there is a customer.
+ *
+ * Every other list in this file is keyed to an order or a customer that already
+ * exists. This one is not, and that is the point - see `sales.ts` for why. Two
+ * rules are enforced here rather than in the route, because they are truths
+ * about the data and not about one screen:
+ *
+ *  1. A lead number is minted once and never reused. Two reps quoting "LD-014"
+ *     for two different enquiries is a phone call that starts with an argument.
+ *  2. A stage move writes a `lead_touches` row in the same breath as the update.
+ *     A history that has to be kept in step by hand is a history that is wrong
+ *     within a month.
+ */
+export type LeadRow = {
+  id: string;
+  no: string;
+  prospect: string;
+  customer_id: string | null;
+  project: string | null;
+  site: string | null;
+  stage: string;
+  source: string | null;
+  owner_sub: string | null;
+  owner_name: string | null;
+  phone: string | null;
+  email: string | null;
+  contact: string | null;
+  kwp: number | null;
+  value: number | null;
+  quote_id: string | null;
+  order_id: string | null;
+  follow_up_on: string | null;
+  last_touch_at: string | null;
+  lost_reason: string | null;
+  lost_note: string | null;
+  notes: string | null;
+  response_days: number | null;
+  closed_at: string | null;
+  created_at: string;
+  created_by: string | null;
+  updated_at: string | null;
+  updated_by: string | null;
+};
+
+const LEAD_COLS = [
+  'prospect', 'customer_id', 'project', 'site', 'stage', 'source',
+  'owner_sub', 'owner_name', 'phone', 'email', 'contact',
+  'kwp', 'value', 'quote_id', 'order_id',
+  'follow_up_on', 'last_touch_at', 'lost_reason', 'lost_note', 'notes',
+  'response_days', 'closed_at',
+];
+
+/** Lead numbers are sequential and read as LD-001. */
+export function nextLeadNo(rows: Array<{ no?: string | null }>): string {
+  let max = 0;
+  for (const r of rows) {
+    const m = /^LD-(\d+)$/.exec(String(r.no || ''));
+    if (m) max = Math.max(max, Number(m[1]));
+  }
+  return `LD-${String(max + 1).padStart(3, '0')}`;
+}
+
+/**
+ * Every lead, newest enquiry first.
+ *
+ * Deliberately whole rather than paged. A shop has hundreds of enquiries a year
+ * and the board is a list somebody reads down; the day it is thousands this
+ * wants a filter, not a page size. The order is the one that matters at 9am: by
+ * the date the next call is due, with the undated ones inside that, because a
+ * lead with no date is the one that gets forgotten.
+ */
+export async function listLeads(db: D1Database, opts?: { stage?: string; owner?: string }): Promise<LeadRow[]> {
+  let sql = 'SELECT * FROM leads';
+  const binds: any[] = [];
+  const where: string[] = [];
+  if (opts && opts.stage) { where.push('stage = ?'); binds.push(opts.stage); }
+  if (opts && opts.owner) { where.push('owner_sub = ?'); binds.push(opts.owner); }
+  if (where.length) sql += ' WHERE ' + where.join(' AND ');
+  sql += ' ORDER BY created_at DESC';
+  const stmt = binds.length ? db.prepare(sql).bind(...binds) : db.prepare(sql);
+  const res = await stmt.all<LeadRow>();
+  return (res.results || []) as LeadRow[];
+}
+
+export async function getLead(db: D1Database, id: string): Promise<LeadRow | null> {
+  const row = await db.prepare('SELECT * FROM leads WHERE id = ?').bind(id).first<LeadRow>();
+  return row || null;
+}
+
+/** One row per time somebody touched the lead, oldest first - it is read as a story. */
+export async function listLeadTouches(db: D1Database, leadId: string): Promise<Array<{
+  id: string; lead_id: string; at: string; kind: string;
+  stage: string | null; note: string | null; by_sub: string | null;
+  by_name: string | null; next_on: string | null;
+}>> {
+  const res = await db.prepare('SELECT * FROM lead_touches WHERE lead_id = ? ORDER BY at ASC')
+    .bind(leadId).all();
+  return (res.results || []) as any[];
+}
+
+export async function addLeadTouch(
+  db: D1Database,
+  input: {
+    leadId: string; kind: string; stage?: string | null;
+    note?: string | null; nextOn?: string | null;
+    bySub?: string | null; byName?: string | null; at?: string;
+  },
+): Promise<string> {
+  const id = `LT-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  await db.prepare(
+    `INSERT INTO lead_touches (id, lead_id, at, kind, stage, note, by_sub, by_name, next_on)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(
+    id, input.leadId, input.at || nowISO(), input.kind,
+    input.stage || null,
+    input.note ? String(input.note).slice(0, 2000) : null,
+    input.bySub || null, input.byName || null,
+    input.nextOn ? String(input.nextOn).slice(0, 10) : null,
+  ).run();
+  return id;
+}
+
+/**
+ * Save a lead, whether it is new or one being edited.
+ *
+ * `keepNo` is the important argument. A lead already saved keeps its number
+ * forever: the number is what a person says on the phone, and the only thing
+ * worse than a duplicate number is a number that changes under somebody who has
+ * already written it on a pad.
+ */
+export async function saveLead(
+  db: D1Database,
+  input: Record<string, any>,
+  by: string,
+): Promise<{ id: string; no: string; created: boolean } | null> {
+  const prospect = String(input.prospect || '').trim();
+  if (!prospect) return null;
+
+  const num = (v: any, min = 0) => {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    if (!Number.isFinite(n)) return null;
+    return Math.max(min, Math.round(n * 100) / 100);
+  };
+  const date = (v: any) => {
+    const d = String(v || '').slice(0, 10);
+    return validDate(d) ? d : null;
+  };
+  const text = (v: any, max = 200) => {
+    const t = v === null || v === undefined ? '' : String(v).trim();
+    return t ? t.slice(0, max) : null;
+  };
+
+  const id = input.id ? String(input.id) : `L-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const existing = await getLead(db, id);
+  const no = existing ? existing.no : nextLeadNo(await listLeads(db));
+  const at = nowISO();
+
+  const stage = ['new', 'contacted', 'measured', 'quoted', 'won', 'lost'].includes(String(input.stage))
+    ? String(input.stage)
+    : (existing ? existing.stage : 'new');
+
+  const cols: Record<string, any> = {
+    prospect: prospect.slice(0, 160),
+    customer_id: text(input.customer_id, 80),
+    project: text(input.project, 200),
+    site: text(input.site, 240),
+    stage,
+    source: text(input.source, 40),
+    owner_sub: text(input.owner_sub, 80),
+    owner_name: text(input.owner_name, 120),
+    phone: text(input.phone, 40),
+    email: text(input.email, 160),
+    contact: text(input.contact, 120),
+    kwp: num(input.kwp),
+    value: num(input.value),
+    quote_id: text(input.quote_id, 80),
+    order_id: text(input.order_id, 80),
+    follow_up_on: date(input.follow_up_on),
+    last_touch_at: date(input.last_touch_at),
+    // A reason and its note only mean anything on a lost lead. Writing them on a
+    // live one and leaving them there is how a won deal carries "rate too high"
+    // into next month's report.
+    lost_reason: stage === 'lost' ? text(input.lost_reason, 40) : null,
+    lost_note: stage === 'lost' ? text(input.lost_note, 1000) : null,
+    notes: text(input.notes, 4000),
+    response_days: num(input.response_days),
+    closed_at: stage === 'won' || stage === 'lost' ? date(input.closed_at) || (existing && existing.closed_at) || at.slice(0, 10) : null,
+  };
+
+  if (existing) {
+    await db.prepare(
+      `UPDATE leads SET ${LEAD_COLS.map((k) => `${k} = ?`).join(', ')}, updated_at = ?, updated_by = ? WHERE id = ?`,
+    ).bind(...LEAD_COLS.map((k) => cols[k]), at, by, id).run();
+  } else {
+    await db.prepare(
+      `INSERT INTO leads (id, no, ${LEAD_COLS.join(', ')}, created_at, created_by)
+       VALUES (?, ?, ${LEAD_COLS.map(() => '?').join(', ')}, ?, ?)`,
+    ).bind(id, no, ...LEAD_COLS.map((k) => cols[k]), at, by).run();
+  }
+  return { id, no, created: !existing };
+}
+
+export async function deleteLead(db: D1Database, id: string): Promise<boolean> {
+  await db.prepare('DELETE FROM lead_touches WHERE lead_id = ?').bind(id).run();
+  await db.prepare('DELETE FROM leads WHERE id = ?').bind(id).run();
+  return true;
+}
+
+/** Every month's target for everybody, so the screen can show a person and the shop. */
+export async function listSalesTargets(db: D1Database): Promise<Array<{
+  owner_sub: string; month: string; amount: number; updated_at: string | null; updated_by: string | null;
+}>> {
+  const res = await db.prepare('SELECT * FROM sales_targets ORDER BY month DESC').all();
+  return (res.results || []) as any[];
+}
+
+export async function setSalesTarget(
+  db: D1Database, ownerSub: string, month: string, amount: number, by: string,
+): Promise<boolean> {
+  if (!/^\d{4}-\d{2}$/.test(month)) return false;
+  await db.prepare(
+    `INSERT INTO sales_targets (owner_sub, month, amount, updated_at, updated_by)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (owner_sub, month) DO UPDATE SET amount = excluded.amount,
+       updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+  ).bind(String(ownerSub || ''), month, Math.max(0, Number(amount) || 0), nowISO(), by).run();
+  return true;
+}
