@@ -40,6 +40,56 @@ export const PAGE_ACTIONS = [...WORK_PAGES, ...ADMIN_PAGES] as const;
 export type AccessMap = Record<string, string[]>;
 
 /**
+ * The screens, and what a person can *do* on each one.
+ *
+ * The Access screen is a mirror, not a second vocabulary: every page here is a
+ * tab in the sidebar, and the controls listed under it are the ones that page
+ * actually draws. "Full" on Orders therefore means the eight stage ticks plus
+ * holding, approving, deleting and confirming a sale - the things a person
+ * pressing buttons on that screen would use - rather than a permission name
+ * invented for a settings page.
+ *
+ * A control belongs to exactly one page. Two copies of one tick is how two
+ * screens end up disagreeing about the same person, and the person finds out by
+ * being refused at the moment they needed to work.
+ */
+export interface PageDef {
+  key: string;
+  label: string;
+  group: 'Work' | 'Administration';
+  /** The controls this page draws, in the order the screen draws them. */
+  controls: string[];
+}
+
+export const PAGES: PageDef[] = [
+  { key: 'page_dashboard', label: 'Dashboard', group: 'Work', controls: [] },
+  {
+    key: 'page_orders', label: 'Orders', group: 'Work',
+    controls: ['order', 'sal', 'mat', 'ps', 'pf', 'qc', 'dsp', 'hold', 'approve', 'delete'],
+  },
+  { key: 'page_design', label: 'Design desk', group: 'Work', controls: ['des', 'apr', 'das'] },
+  { key: 'page_dispatch', label: 'Dispatch log', group: 'Work', controls: ['disp', 'send'] },
+  { key: 'page_reports', label: 'Reports', group: 'Work', controls: [] },
+  { key: 'page_customers', label: 'Customers', group: 'Work', controls: [] },
+  { key: 'page_capacity', label: 'Capacity plan', group: 'Work', controls: [] },
+  { key: 'page_analytics', label: 'Analytics', group: 'Work', controls: [] },
+  { key: 'page_users', label: 'Users & roles', group: 'Administration', controls: ['users'] },
+  { key: 'page_settings', label: 'Settings', group: 'Administration', controls: ['settings', 'ovr'] },
+  { key: 'page_activity', label: 'Activity', group: 'Administration', controls: [] },
+  { key: 'page_sessions', label: 'Sessions & devices', group: 'Administration', controls: [] },
+];
+
+/**
+ * The powers that are not a screen: signing in, and any access control the
+ * office invents for itself. They are edited on the same screen, in the same
+ * way, under one heading - a tick nobody can find is a tick nobody can give.
+ */
+export const WORKSPACE_PAGE: PageDef = {
+  key: 'page_workspace', label: 'Workspace', group: 'Work', controls: [],
+};
+
+
+/**
  * Per-person overrides, keyed by account sub. A key that is present replaces
  * the role's list for that one account; no key means "follow the role". An
  * empty list is a real value - it takes one person down to read-only without

@@ -179,7 +179,7 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
   ok(pills.every((c) => !!c.querySelector('.pill-dot')),
     'and every pill carries the little circle that decides the card');
   ok(!!d.querySelector('[data-grant-pick]'), 'and there is a way to give him another one');
-  ok(/Saurabh gets these ticks\./.test(d.querySelector('.access-scope').textContent),
+  ok(/Saurabh gets these\./.test(d.querySelector('.access-scope').textContent),
     'the line under the chips names the person and nothing else',
     d.querySelector('.access-scope').textContent);
 
@@ -190,7 +190,7 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
   const onPill = [...p2.querySelectorAll('.dept-pill')]
     .find((c) => /Production/.test(c.querySelector('.pill-name').textContent));
   ok(onPill && onPill.classList.contains('is-on'), 'the slipped-to floor is the one that is open');
-  ok(/Saurabh gets these ticks in Production\./.test(p2.querySelector('.access-scope').textContent),
+  ok(/Saurabh gets these in Production\./.test(p2.querySelector('.access-scope').textContent),
     'and the line says which floor', p2.querySelector('.access-scope').textContent);
   const ticked = (doc) => [...doc.querySelectorAll('[data-access-tick]')].filter((b) => b.checked)
     .map((b) => b.dataset.accessTick).sort().join(',');
@@ -377,7 +377,7 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
   // The own-department view is the person's own list, as before.
   window.eval(`S.accessUI.scope = '';`);
   const ownAgain = new JSDOM(`<body>${window.eval('accessCardHtml(true, true)')}</body>`).window.document;
-  ok(ownAgain.querySelector('.access-scope').textContent === 'Saurabh gets these ticks.',
+  ok(ownAgain.querySelector('.access-scope').textContent === 'Saurabh gets these.',
     'and with no floor open the ticks are his own');
 }
 

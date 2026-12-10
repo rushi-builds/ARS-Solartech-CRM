@@ -103,6 +103,11 @@ jobs:
       # can never silence a security warning.
       - name: Smoke-test the event-mail sweep
         run: npm run smoke:mail-sweep
+      # Access is a mirror of the screens: one tab per page, the controls that
+      # page draws under it, and three answers that are a shortcut over those
+      # boxes rather than a second model.
+      - name: Smoke-test the access pages
+        run: npm run smoke:access-pages
       # The chase card asks one question with five answers, and Auto is a ladder
       # the Worker owns. This imports that function and proves the page says the
       # same thing, so the two cannot drift apart.

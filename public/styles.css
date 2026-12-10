@@ -6497,3 +6497,68 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 @media (max-width: 620px) {
   .team-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ── Access: the pages down the left, the chosen page's controls right ──
+ * The question is asked the way the shop asks it - "what may this person do on
+ * Orders?" - so the screen is a list of screens, and one panel. The rail is a
+ * column of tabs, not a menu: every page is visible with its answer in one word,
+ * so nothing is hidden behind a click that decides it. */
+.acc-split {
+  display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 12px;
+  margin-top: 12px; align-items: start;
+}
+.acc-rail {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2, var(--panel));
+}
+.acc-page {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; padding: 7px 9px; border: 0; border-radius: 8px; background: transparent;
+  font: inherit; font-size: 12.5px; color: var(--text-2); text-align: left; cursor: pointer;
+}
+.acc-page:hover { background: var(--hover, rgba(0, 0, 0, 0.04)); color: var(--text); }
+.acc-page.is-on { background: var(--accent-soft, var(--panel)); color: var(--text); font-weight: 600; }
+.acc-page.all { margin-bottom: 2px; }
+.acc-page-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acc-state {
+  flex: 0 0 auto; font-size: 10.5px; letter-spacing: 0.02em; padding: 1px 6px;
+  border-radius: 999px; border: 1px solid var(--line); color: var(--text-3);
+}
+.acc-state.s-all { color: var(--ok, #15803d); border-color: currentColor; }
+.acc-state.s-part { color: var(--warn, #b45309); border-color: currentColor; }
+.acc-state.s-none { opacity: 0.6; }
+.acc-group {
+  margin: 8px 4px 2px; font-size: 10.5px; text-transform: uppercase;
+  letter-spacing: 0.08em; color: var(--text-3);
+}
+.acc-group:first-child { margin-top: 2px; }
+.acc-lock { font-size: 10px; }
+.acc-detail {
+  padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
+  min-height: 180px;
+}
+.acc-detail-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.acc-detail-h { margin: 0; font-size: 14px; font-weight: 650; }
+.acc-lock-chip {
+  font-size: 10.5px; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--text-3); white-space: nowrap;
+}
+.acc-levels { display: flex; gap: 6px; margin: 10px 0 4px; flex-wrap: wrap; }
+.acc-lvl {
+  padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line);
+  background: transparent; font: inherit; font-size: 12.5px; color: var(--text-2); cursor: pointer;
+}
+.acc-lvl:hover:not(:disabled) { color: var(--text); border-color: var(--text-3); }
+.acc-lvl.is-on { background: var(--accent, #1f2937); color: #fff; border-color: transparent; }
+.acc-lvl:disabled { opacity: 0.45; cursor: not-allowed; }
+.acc-nothing { margin: 8px 0 0; font-size: 12px; color: var(--text-3); }
+.acc-diff {
+  margin: 6px 0 0; padding: 7px 10px; border-radius: 8px; font-size: 12px;
+  background: var(--accent-soft, var(--panel-2)); color: var(--text-2);
+}
+@media (max-width: 860px) {
+  .acc-split { grid-template-columns: minmax(0, 1fr); }
+  .acc-rail { flex-direction: row; flex-wrap: wrap; }
+  .acc-rail .acc-page { width: auto; }
+  .acc-group { width: 100%; margin: 4px 2px 0; }
+}
