@@ -1,0 +1,665 @@
+/**
+ * The enquiry, before there is a customer.
+ *
+ * Everything else in this app starts from an order, and an order starts from a
+ * customer who already exists. That is exactly backwards to how the work
+ * arrives. Somebody rings up about a 500 kWp shed, a name is written on a pad,
+ * and for three weeks nobody knows whether it is a real job or a man thinking
+ * out loud. The customer master cannot hold it - a "customer" who never buys is
+ * a row somebody has to delete - and the order book refuses it, because there is
+ * no PO, no rate and no site.
+ *
+ * So a lead is its own thing, and it is the only record in this app that may
+ * exist without a customer. It carries what the shop actually knows at that
+ * moment: whose enquiry it is, how big, roughly what it is worth, where it came
+ * from, and the one date that makes it a piece of work rather than a note -
+ * when to call them next.
+ *
+ * Three ideas hold the file together and the rest is arithmetic:
+ *
+ *  - **A lead has a shape, and the shape has a direction.** `stage` may move
+ *    forwards, backwards, or sideways to lost - but it may never leave won or
+ *    lost. A won lead is an order; a lost lead is a decision somebody already
+ *    took. Reopening either one by editing a field is how two people end up
+ *    working the same job twice.
+ *
+ *  - **A follow-up date is a promise.** "Call them Tuesday" is the only thing
+ *    that makes a lead actionable, so it is required from the moment there is a
+ *    next step, and the day it passes it becomes overdueness - a number, not a
+ *    colour. A list sorted by how late it is, is the whole day's work.
+ *
+ *  - **Won is not finished.** A lead marked won still has to become a real order
+ *    against a real customer, and until it does it is a promise the plant is
+ *    not making yet. That gap is why `won` carries `order_id` and why the page
+ *    shows won-but-not-converted separately rather than as a win.
+ *
+ * Pure by design, like `bom.ts`, `pay.ts`, `quote.ts`, `ship.ts` and
+ * `outside.ts`: numbers and dates in, numbers and dates out, no database
+ * anywhere near it. The screen, the server and the arithmetic test all run this
+ * same code, which is the only reason a number on paper can be trusted.
+ */
+
+// --------------------------------------------------------------------- stages
+
+/**
+ * The funnel, in the order a lead actually travels through it.
+ *
+ * `quoted` sits between `measured` and `won` and is not optional: the shop's own
+ * sales instrument is a quotation (see `quote.ts`), so a lead that skipped it
+ * would be a lead whose price nobody wrote down. A deal that closes without a
+ * quote is entered as a quote anyway, because the customer will ask for one.
+ */
+export const LEAD_STAGES = [
+  {
+    key: 'new',
+    label: 'New',
+    short: 'New',
+    note: 'Somebody enquired and nothing has been done about it yet.',
+    open: true,
+  },
+  {
+    key: 'contacted',
+    label: 'Contacted',
+    short: 'Contacted',
+    note: 'They are reachable and the requirement is being discussed.',
+    open: true,
+  },
+  {
+    key: 'measured',
+    label: 'Site measured',
+    short: 'Measured',
+    note: 'Somebody has seen the roof or the ground and counted the tables.',
+    open: true,
+  },
+  {
+    key: 'quoted',
+    label: 'Quotation sent',
+    short: 'Quoted',
+    note: 'The SQ has gone out. Waiting is now the work.',
+    open: true,
+  },
+  {
+    key: 'won',
+    label: 'Won',
+    short: 'Won',
+    note: 'They said yes. The order is the next form to fill.',
+    open: false,
+  },
+  {
+    key: 'lost',
+    label: 'Lost',
+    short: 'Lost',
+    note: 'They said no, or stopped answering. The reason is the useful part.',
+    open: false,
+  },
+] as const;
+
+export type LeadStage = (typeof LEAD_STAGES)[number]['key'];
+
+/** A lead in play: still being worked. The only kind that can be followed up. */
+export function leadIsOpen(stage: string): boolean {
+  const found = LEAD_STAGES.find((s) => s.key === stage);
+  return !!(found && found.open);
+}
+
+/** A lead that reached an end. It does not move again (see `leadMayMove`). */
+export function leadIsClosed(stage: string): boolean {
+  return stage === 'won' || stage === 'lost';
+}
+
+export function leadStageLabel(stage: string): string {
+  return LEAD_STAGES.find((s) => s.key === stage)?.label || stage || 'New';
+}
+
+/** How far along the funnel a lead is, for sorting and for a bar's width. */
+export function leadProgress(stage: string): number {
+  const i = LEAD_STAGES.findIndex((s) => s.key === stage);
+  if (i < 0) return 0;
+  // `lost` is not "the far end". It is off the funnel, and drawing it as the
+  // rightmost step would make a loss look like the most progressed deal.
+  if (stage === 'lost') return 0;
+  return Math.round((i / (LEAD_STAGES.length - 1)) * 100);
+}
+
+/**
+ * May this lead move to that stage?
+ *
+ * Forwards any number of steps is allowed - a phone call can settle a deal and a
+ * shop that forces four clicks through a funnel is a shop that stops recording
+ * stages. Backwards is allowed too, because a returned quotation really does put
+ * a deal back into discussion, and a field nobody may correct is a field people
+ * lie in. What is refused is leaving an end: a won lead is an order and a lost
+ * lead is a decision.
+ */
+export function leadMayMove(from: string, to: string): { ok: boolean; why?: string } {
+  if (from === to) return { ok: true };
+  const known = LEAD_STAGES.some((s) => s.key === to);
+  if (!known) return { ok: false, why: `"${to}" is not a stage a lead can be in.` };
+  if (leadIsClosed(from)) {
+    const label = leadStageLabel(from);
+    return {
+      ok: false,
+      why: from === 'won'
+        ? 'This lead is won and is an order now. Put the change on the order, not on the enquiry that produced it.'
+        : 'This lead is closed as lost. If the customer has come back, open a new enquiry against them - the old one is the record of why it was lost.',
+    };
+  }
+  if (to === 'won' && from === 'new') {
+    // Not an error, a warning worth saying out loud: a win with no contact and
+    // no measurement is almost always a mis-click, and if it is real the record
+    // simply has an empty history.
+    return { ok: true, why: 'Moving straight to won from New. That is allowed, but there is no contact, measurement or quotation on this lead.' };
+  }
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------- the sources
+
+/**
+ * Where the enquiry came from.
+ *
+ * The list is short on purpose. It is not a marketing channel taxonomy - it is
+ * the answer to one question the shop asks every quarter: which of these ways of
+ * getting the phone to ring is worth the money.
+ */
+export const LEAD_SOURCES = [
+  { key: 'referral', label: 'Referral', note: 'Somebody who has already bought sent them.' },
+  { key: 'repeat', label: 'Repeat customer', note: 'They bought before.' },
+  { key: 'walk-in', label: 'Walk-in', note: 'They turned up at the works.' },
+  { key: 'tender', label: 'Tender', note: 'A quoted tender, public or private.' },
+  { key: 'digital', label: 'Digital', note: 'Website, Google, IndiaMART, a WhatsApp group.' },
+  { key: 'dealer', label: 'Dealer / channel', note: 'Through somebody who sells on the shop\'s behalf.' },
+  { key: 'field', label: 'Field visit', note: 'Somebody from the shop found them.' },
+  { key: 'other', label: 'Other', note: 'Anything the list does not name.' },
+] as const;
+
+export type LeadSource = (typeof LEAD_SOURCES)[number]['key'];
+
+export function leadSourceLabel(key: string): string {
+  return LEAD_SOURCES.find((s) => s.key === key)?.label || (key || 'Other');
+}
+
+// ------------------------------------------------------------ why it was lost
+
+/**
+ * The reasons a deal dies, and they are not interchangeable.
+ *
+ * A shop that records "lost" and nothing else learns nothing. These eight are
+ * chosen so that each one points at a different thing to fix: a rate problem is
+ * a pricing decision, a competitor problem is a competitive one, a "no decision"
+ * is a follow-up problem, and a site problem is somebody else's delay. Counting
+ * them is the only way to find out which of those the month was.
+ */
+export const LOST_REASONS = [
+  { key: 'rate', label: 'Rate too high', fixes: 'Pricing' },
+  { key: 'competitor', label: 'Competitor won it', fixes: 'Offer' },
+  { key: 'no-decision', label: 'Went quiet', fixes: 'Follow-up' },
+  { key: 'site', label: 'Site not ready', fixes: 'Timing' },
+  { key: 'finance', label: 'Their finance fell through', fixes: 'Timing' },
+  { key: 'capacity', label: 'We could not take it on', fixes: 'Capacity' },
+  { key: 'spec', label: 'Specification did not fit', fixes: 'Product' },
+  { key: 'other', label: 'Other', fixes: '-' },
+] as const;
+
+export type LostReason = (typeof LOST_REASONS)[number]['key'];
+
+export function lostReasonLabel(key: string): string {
+  return LOST_REASONS.find((r) => r.key === key)?.label || '';
+}
+
+/**
+ * A loss has to say why.
+ *
+ * `other` is allowed and so is free text beside it, because the eight will never
+ * cover everything - but "lost, no reason" is the row that teaches nothing and
+ * it is refused at the door rather than left to be filled in later, which it
+ * never is.
+ */
+export function leadLostProblem(reason: string | null | undefined, note?: string | null): string {
+  const key = String(reason || '').trim();
+  if (!key) return 'A lost lead needs a reason. "Went quiet" is a reason; an empty box is not.';
+  if (!LOST_REASONS.some((r) => r.key === key)) return `"${key}" is not one of the reasons a deal is marked lost.`;
+  if (key === 'other' && !String(note || '').trim()) {
+    return 'Choose "Other" and then say what happened - the box beside it is the whole value of that option.';
+  }
+  return '';
+}
+
+// --------------------------------------------------------------- follow-ups
+
+/** Days from `from` to `to` (both ISO dates). Negative means `to` is in the past. */
+export function daysBetween(from: string, to: string): number {
+  const a = Date.parse(String(from).slice(0, 10) + 'T00:00:00Z');
+  const b = Date.parse(String(to).slice(0, 10) + 'T00:00:00Z');
+  if (!isFinite(a) || !isFinite(b)) return 0;
+  return Math.round((b - a) / 86400000);
+}
+
+/** Add days to an ISO date and give back an ISO date, in UTC. */
+export function addDays(iso: string, days: number): string {
+  const t = Date.parse(String(iso).slice(0, 10) + 'T00:00:00Z');
+  if (!isFinite(t)) return String(iso).slice(0, 10);
+  return new Date(t + days * 86400000).toISOString().slice(0, 10);
+}
+
+export type LeadTouch = {
+  stage: string;
+  followUpOn?: string | null;
+  lastTouchAt?: string | null;
+  /**
+   * The database spells these the other way, and both spellings are accepted
+   * here.
+   *
+   * This file is pure and has no idea what a row looks like; the caller passes
+   * either an object it built or a row straight out of D1. Requiring one spelling
+   * meant the screen passed rows and every single lead read as "no follow-up
+   * date" - a bug that looked like data loss and was in fact two names for the
+   * same field. Accepting both costs one `??` and removes the class of mistake.
+   */
+  follow_up_on?: string | null;
+  last_touch_at?: string | null;
+};
+
+/** The follow-up date, whichever way the caller spelled it. */
+export function leadDueOn(lead: LeadTouch): string {
+  const raw = lead.followUpOn !== undefined && lead.followUpOn !== null
+    ? lead.followUpOn
+    : lead.follow_up_on;
+  return String(raw || '').slice(0, 10);
+}
+
+/**
+ * How overdue this lead is, in whole days.
+ *
+ * `null` means there is nothing to be late for - the lead is won or lost, or it
+ * has no next date because somebody has not decided one yet. That last case is
+ * not a zero: a lead with no follow-up is not "due today", it is a lead going
+ * cold, and `leadChase` below names it separately. Collapsing the two is how a
+ * call list becomes a list of everything.
+ */
+export function leadOverdue(lead: LeadTouch, today: string): number | null {
+  if (!leadIsOpen(lead.stage)) return null;
+  const due = leadDueOn(lead);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(due)) return null;
+  const d = daysBetween(due, today);
+  return d > 0 ? d : 0;
+}
+
+/**
+ * What this lead needs from a person, in one word.
+ *
+ * These are the only four answers the call list can give, and each one has a
+ * different action behind it:
+ *
+ *  - `chase`   - a date has passed; ring them, today.
+ *  - `today`   - the date is today.
+ *  - `ahead`   - the date is in the future; leave it alone.
+ *  - `undated` - a live lead with no next date. Nobody is going to ring them.
+ *
+ * `undated` is the one that matters most and looks least urgent, which is why it
+ * gets its own word rather than being folded into `ahead`.
+ */
+export type LeadChase = 'chase' | 'today' | 'ahead' | 'undated' | 'closed';
+
+export function leadChase(lead: LeadTouch, today: string): LeadChase {
+  if (!leadIsOpen(lead.stage)) return 'closed';
+  const due = leadDueOn(lead);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(due)) return 'undated';
+  const d = daysBetween(today, due);
+  if (d < 0) return 'chase';
+  if (d === 0) return 'today';
+  return 'ahead';
+}
+
+/**
+ * The order the call list is drawn in: the latest first, then today, then the
+ * undated, then what is still ahead.
+ *
+ * `undated` sorts above `ahead` on purpose. A lead with a date three weeks out
+ * is being worked; a lead with no date is not, and the whole point of the list
+ * is to put the second kind in front of somebody before it quietly expires.
+ */
+const CHASE_ORDER: Record<LeadChase, number> = { chase: 0, today: 1, undated: 2, ahead: 3, closed: 4 };
+
+export function leadSortKey(lead: LeadTouch, today: string): number {
+  return CHASE_ORDER[leadChase(lead, today)];
+}
+
+// ------------------------------------------------------------------- value
+
+export type LeadMoney = {
+  kwp?: number | null;
+  value?: number | null;
+  /** What a quotation for this lead actually came to, when one went out. */
+  quoted?: number | null;
+};
+
+/**
+ * What this lead is worth, in rupees, and where the number came from.
+ *
+ * Three answers, best first, and the source is returned with the number because
+ * a total built from three different kinds of guess must not be presented as if
+ * it were one kind of fact:
+ *
+ *  - `quoted`   - a quotation went out; that is the number the customer saw.
+ *  - `estimate` - the rep typed a value.
+ *  - `kwp`      - nothing else, so the shop's own rate per kWp is applied.
+ *
+ * The rate is passed in rather than compiled in: it changes, it is the shop's
+ * commercial decision, and hard-coding it would make this file wrong the moment
+ * the price list moved.
+ */
+export function leadValue(
+  lead: LeadMoney,
+  ratePerKwp: number,
+): { amount: number; source: 'quoted' | 'estimate' | 'kwp' | 'none' } {
+  const quoted = Number(lead.quoted);
+  if (isFinite(quoted) && quoted > 0) return { amount: round2(quoted), source: 'quoted' };
+  const typed = Number(lead.value);
+  if (isFinite(typed) && typed > 0) return { amount: round2(typed), source: 'estimate' };
+  const kwp = Number(lead.kwp);
+  const rate = Number(ratePerKwp);
+  if (isFinite(kwp) && kwp > 0 && isFinite(rate) && rate > 0) {
+    return { amount: round2(kwp * rate), source: 'kwp' };
+  }
+  return { amount: 0, source: 'none' };
+}
+
+export function round2(n: number): number {
+  if (!isFinite(n)) return 0;
+  return Math.round(n * 100) / 100;
+}
+
+// ------------------------------------------------------------------- targets
+
+/** One month's target for one person, or for the whole shop when `sub` is ''. */
+export type Target = { sub: string; month: string; amount: number };
+
+/** 'YYYY-MM' from an ISO date. The month a booking counts in is the date it was booked. */
+export function monthOf(iso: string): string {
+  return String(iso || '').slice(0, 7);
+}
+
+/**
+ * Progress against a target, with the two numbers a shop actually argues about.
+ *
+ * `pace` is what the month says should have been booked by `today` if the target
+ * were spread evenly - so on the 10th of a 30-day month, a third. It is a crude
+ * instrument and it is still the right one: it turns "we are at 40%" into "we
+ * are behind" or "we are ahead", which is the only form anybody acts on.
+ *
+ * The days come from the calendar, not from 30: February is shorter and a month
+ * that ends on the 28th has to be able to reach its target.
+ */
+export function targetPace(target: number, booked: number, month: string, today: string) {
+  const days = daysInMonth(month);
+  const day = monthOf(today) === month ? Number(String(today).slice(8, 10)) : 0;
+  const elapsed = day > 0 ? day : days;
+  const expected = days > 0 ? round2((Number(target) || 0) * (elapsed / days)) : 0;
+  const amount = Number(target) || 0;
+  const got = Number(booked) || 0;
+  return {
+    target: amount,
+    booked: round2(got),
+    left: round2(Math.max(0, amount - got)),
+    pct: amount > 0 ? Math.round((got / amount) * 100) : 0,
+    expected,
+    // Positive means ahead of pace, negative means behind it. Named so a screen
+    // cannot show the sign the wrong way round.
+    ahead: round2(got - expected),
+    days,
+    elapsed,
+  };
+}
+
+export function daysInMonth(month: string): number {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(month || ''));
+  if (!m) return 0;
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]), 0)).getUTCDate();
+}
+
+// ------------------------------------------------------------------- the funnel
+
+/**
+ * Read a field that may arrive in either spelling.
+ *
+ * This file is pure, so it is handed both objects it built and rows straight out
+ * of D1 - and those disagree: `orderId` here, `order_id` there. Two separate
+ * bugs came from exactly that (`follow_up_on` and `order_id`), each one looking
+ * like lost data. Rather than fix them one at a time and wait for the third, the
+ * snake_case spelling is accepted everywhere it is read.
+ */
+function field(row: any, camel: string, snake: string): any {
+  if (!row) return undefined;
+  if (row[camel] !== undefined && row[camel] !== null) return row[camel];
+  return row[snake];
+}
+
+export type LeadRow = LeadTouch & {
+  id: string;
+  stage: string;
+  source?: string | null;
+  owner?: string | null;
+  customer?: string | null;
+  project?: string | null;
+  kwp?: number | null;
+  value?: number | null;
+  quoted?: number | null;
+  orderId?: string | null;
+  lostReason?: string | null;
+  createdAt?: string | null;
+  closedAt?: string | null;
+};
+
+/**
+ * The funnel, counted - and the one number that is easy to get wrong.
+ *
+ * `inPlay` is the open leads only. A board that adds won and lost into the same
+ * total as open work says the pipeline is bigger than it is, every month, by
+ * exactly the amount the shop has already decided. So they are counted apart and
+ * the value is reported per stage, not pooled.
+ */
+export function leadFunnel(leads: LeadRow[], today: string, ratePerKwp: number) {
+  const by: Record<string, { count: number; amount: number }> = {};
+  for (const s of LEAD_STAGES) by[s.key] = { count: 0, amount: 0 };
+  let inPlay = 0;
+  let inPlayAmount = 0;
+  let won = 0;
+  let wonAmount = 0;
+  let lost = 0;
+  let undated = 0;
+  let overdue = 0;
+  let dueToday = 0;
+
+  for (const lead of leads) {
+    const stage = LEAD_STAGES.some((s) => s.key === lead.stage) ? lead.stage : 'new';
+    const money = leadValue(lead as any, ratePerKwp);
+    if (!by[stage]) by[stage] = { count: 0, amount: 0 };
+    by[stage].count += 1;
+    by[stage].amount = round2(by[stage].amount + money.amount);
+    if (leadIsOpen(stage)) {
+      inPlay += 1;
+      inPlayAmount = round2(inPlayAmount + money.amount);
+      const chase = leadChase(lead, today);
+      if (chase === 'undated') undated += 1;
+      if (chase === 'chase') overdue += 1;
+      if (chase === 'today') dueToday += 1;
+    } else if (stage === 'won') {
+      won += 1;
+      wonAmount = round2(wonAmount + money.amount);
+    } else if (stage === 'lost') {
+      lost += 1;
+    }
+  }
+
+  const decided = won + lost;
+  return {
+    by,
+    inPlay,
+    inPlayAmount,
+    won,
+    wonAmount,
+    lost,
+    // A win rate over one decided deal is 100% and means nothing, so the count
+    // is returned beside it and the screen is expected to say when it is thin.
+    winRate: decided > 0 ? Math.round((won / decided) * 100) : null,
+    decided,
+    undated,
+    overdue,
+    dueToday,
+  };
+}
+
+/** The reason a loss is counted under, defaulted so the tally never has a hole. */
+export function lostBreakdown(leads: LeadRow[]) {
+  const counts: Record<string, number> = {};
+  for (const r of LOST_REASONS) counts[r.key] = 0;
+  for (const lead of leads) {
+    if (lead.stage !== 'lost') continue;
+    const key = String(field(lead, 'lostReason', 'lost_reason') || 'other');
+    counts[key] = (counts[key] || 0) + 1;
+  }
+  return counts;
+}
+
+/** One rep's month: leads taken, quotes sent, deals won, and what came of them. */
+export type RepLine = {
+  owner: string;
+  name: string;
+  leads: number;
+  open: number;
+  quoted: number;
+  won: number;
+  lost: number;
+  wonAmount: number;
+  inPlayAmount: number;
+  winRate: number | null;
+};
+
+export function repScoreboard(leads: LeadRow[], today: string, ratePerKwp: number): RepLine[] {
+  const map = new Map<string, RepLine>();
+  for (const lead of leads) {
+    const key = String(lead.owner || '').trim() || '(nobody)';
+    if (!map.has(key)) {
+      map.set(key, {
+        owner: key, name: key, leads: 0, open: 0, quoted: 0, won: 0, lost: 0,
+        wonAmount: 0, inPlayAmount: 0, winRate: null,
+      });
+    }
+    const line = map.get(key)!;
+    const money = leadValue(lead as any, ratePerKwp);
+    line.leads += 1;
+    // A lead that reached `quoted` counts as a quote sent even if it later won
+    // or lost: the work of quoting it happened either way, and a scoreboard that
+    // hides the quotes behind the outcome rewards only the wins.
+    const stageIdx = LEAD_STAGES.findIndex((s) => s.key === lead.stage);
+    const quotedIdx = LEAD_STAGES.findIndex((s) => s.key === 'quoted');
+    if (lead.stage === 'lost' || stageIdx >= quotedIdx) {
+      if (stageIdx >= quotedIdx && lead.stage !== 'lost') line.quoted += 1;
+      else if (lead.stage === 'lost' && lead.quoted) line.quoted += 1;
+    }
+    if (leadIsOpen(lead.stage)) {
+      line.open += 1;
+      line.inPlayAmount = round2(line.inPlayAmount + money.amount);
+    } else if (lead.stage === 'won') {
+      line.won += 1;
+      line.wonAmount = round2(line.wonAmount + money.amount);
+    } else if (lead.stage === 'lost') {
+      line.lost += 1;
+    }
+  }
+  const rows = [...map.values()];
+  for (const line of rows) {
+    const decided = line.won + line.lost;
+    line.winRate = decided > 0 ? Math.round((line.won / decided) * 100) : null;
+  }
+  // The busiest first, then the biggest. A scoreboard sorted by name hides the
+  // person who is not working, which is the row somebody opens it to find.
+  rows.sort((a, b) => (b.wonAmount - a.wonAmount) || (b.leads - a.leads) || a.name.localeCompare(b.name));
+  void today;
+  return rows;
+}
+
+// ------------------------------------------------------------------- checks
+
+/**
+ * What is wrong with this lead, if anything.
+ *
+ * Returned as a list rather than one at a time so the screen can show every
+ * problem in one pass - being told about three missing fields one save apart is
+ * how a form gets abandoned. Empty list means it is good to save.
+ */
+export function leadProblems(lead: Partial<LeadRow> & { customer?: string | null; prospect?: string | null }): string[] {
+  const out: string[] = [];
+  const name = String((lead as any).prospect || lead.customer || '').trim();
+  if (!name) out.push('Who is it? A lead needs a name - the company, or the person who rang.');
+  const stage = String(lead.stage || 'new');
+  if (!LEAD_STAGES.some((s) => s.key === stage)) {
+    out.push(`"${stage}" is not a stage a lead can be in.`);
+  }
+  const kwp = Number(lead.kwp);
+  if (lead.kwp != null && String(lead.kwp) !== '' && (!isFinite(kwp) || kwp < 0)) {
+    out.push('The size has to be a number of kWp, or left empty.');
+  }
+  const value = Number(lead.value);
+  if (lead.value != null && String(lead.value) !== '' && (!isFinite(value) || value < 0)) {
+    out.push('The value has to be an amount in rupees, or left empty.');
+  }
+  if (String(lead.source || '').trim() && !LEAD_SOURCES.some((s) => s.key === lead.source)) {
+    out.push(`"${lead.source}" is not one of the ways an enquiry arrives.`);
+  }
+  if (stage === 'lost') {
+    const why = leadLostProblem(field(lead, 'lostReason', 'lost_reason'), field(lead, 'lostNote', 'lost_note'));
+    if (why) out.push(why);
+  }
+  // A lead in play with no next date is a lead nobody will ring. It is not an
+  // error - a brand new enquiry may not have one yet - so it is said once, at
+  // the point it starts to rot rather than at the moment it is typed.
+  if (leadIsOpen(stage) && lead.followUpOn) {
+    const due = String(lead.followUpOn).slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(due)) out.push('The follow-up date has to be a date.');
+  }
+  return out;
+}
+
+/**
+ * The next reasonable thing to do with this lead.
+ *
+ * Used by the screen's one-line prompt and by the server when a save leaves the
+ * stage where it was. Deliberately a sentence, not a status code: the person
+ * reading it is a salesperson at 9am deciding who to ring.
+ */
+export function leadNext(lead: LeadRow, today: string): string {
+  if (lead.stage === 'won') {
+    return field(lead, 'orderId', 'order_id')
+      ? 'Won, and the order is raised.'
+      : 'Won, but no order is raised yet. That is the next form.';
+  }
+  if (lead.stage === 'lost') {
+    const why = lostReasonLabel(String(field(lead, 'lostReason', 'lost_reason') || ''));
+    return why ? `Closed: ${why.toLowerCase()}.` : 'Closed as lost.';
+  }
+  const chase = leadChase(lead, today);
+  if (chase === 'undated') return 'No follow-up date. Nobody is going to ring them.';
+  if (chase === 'chase') {
+    const d = leadOverdue(lead, today) || 0;
+    return `Overdue by ${d} day${d === 1 ? '' : 's'}.`;
+  }
+  if (chase === 'today') return 'Follow up today.';
+  const due = leadDueOn(lead);
+  const inDays = daysBetween(today, due);
+  return `Follow up in ${inDays} day${inDays === 1 ? '' : 's'} (${due}).`;
+}
+
+/**
+ * What a lead's own history says, in the order it happened.
+ *
+ * A lead is edited many times and the reason it died is usually visible in the
+ * shape of that history - three follow-ups, then silence. The screen draws this
+ * as a line rather than a table because it is read once, quickly, before a call.
+ */
+export type LeadStep = { at: string; stage: string; note?: string };
+
+export function leadTimeline(steps: LeadStep[]): LeadStep[] {
+  return [...steps].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+}

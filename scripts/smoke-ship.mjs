@@ -155,7 +155,7 @@ console.log('\nthe server, the document and the schema agree');
     ok(new RegExp(`ALTER TABLE dispatches ADD COLUMN ${col}`).test(schema), `dispatches gains ${col}`);
   }
   ok(/ALTER TABLE orders ADD COLUMN tables/.test(schema), 'and the order gains its table count');
-  ok(/SCHEMA_VERSION = 38/.test(schema), 'the schema was versioned for it (38)');
+  ok(/SCHEMA_VERSION = 39/.test(schema), 'the schema was versioned for it (39)');
   ok(/'dispatch_lines',/.test(schema), 'a manifest wakes the poll');
 
   // Plain string checks: a route is a literal, and a regex written through a

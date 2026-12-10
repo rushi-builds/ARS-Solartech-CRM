@@ -1025,6 +1025,23 @@ const S = {
    * open, like Activity, and cached in `fresh` so a repaint does not re-ask.
    */
   quotes: { rows: [], fresh: false, loading: false, failed: false, error: '' },
+  /**
+   * The sales desk.
+   *
+   * Same shape as quotes and for the same reason: a lead board is a list a
+   * person opens, not data every screen draws from, and the history behind one
+   * lead grows without bound. `filter` is the only thing kept locally - which
+   * tab of the board is showing - so a repaint does not throw somebody back to
+   * the first tab while they are reading.
+   */
+  sales: {
+    rows: [], fresh: false, loading: false, failed: false, error: '',
+    stages: [], sources: [], lostReasons: [], funnel: null, lost: null,
+    reps: [], targets: null, rate: 0, today: '',
+    filter: 'today', owner: '', q: '',
+  },
+  /** One lead open, with its history and whatever is half-typed into it. */
+  lead: { id: null, row: null, touches: [], loading: false, error: '', form: null },
   /** One quote open in the editor, and its unsaved rows. */
   qedit: { id: null, quote: null, lines: [], totals: null, today: '', po: null, state: 'draft', next: null },
   // Access control is edited one role, then one person, at a time; `draft`
@@ -1071,6 +1088,9 @@ const VIEWS = {
   // The paper before the order. Quoting history grows without bound, which is
   // why this screen fetches its own list instead of riding in the snapshot.
   quotes: { title: 'Quotations', sub: 'What was offered, at what rate, and until when', icon: 'rupee' },
+  // The enquiry, before there is a customer - and the only screen in the app
+  // whose whole subject is a conversation that may never become work.
+  sales: { title: 'Sales & CRM', sub: 'Every enquiry, what it is worth, and who to ring today', icon: 'rupee' },
 };
 
 /* ── API ───────────────────────────────────────────────────── */
@@ -2662,6 +2682,7 @@ function render() {
     reports: viewReports,
     report: viewReport,
     quotes: viewQuotes,
+    sales: viewSales,
   })[S.view]();
   const viewEl = $('#view');
   // The view used to be torn down and rebuilt with a staggered "rise" animation
@@ -2740,6 +2761,12 @@ const ALERT_TONE = {
   // A step nobody has taken. Amber, not red: nothing is late yet, but a drawing
   // with no name on it is the one thing the TL can still fix today.
   unclaimed: 'amber',
+  // The sales desk's own events. All blue on purpose: an enquiry recorded, a
+  // lead edited, a stage moved or a call logged is somebody working, not
+  // something broken and not something waiting on the reader. Blue is the colour
+  // of "this happened" - and it is said here rather than left to fall through,
+  // because a fall-through cannot be told apart from a kind nobody mapped.
+  created: 'blue', edit: 'blue', stage: 'blue', touch: 'blue', converted: 'blue',
 };
 function alertTone(kind) { return ALERT_TONE[String(kind || '')] || 'blue'; }
 
@@ -2967,7 +2994,8 @@ function renderNav() {
   // exactly the list the admin handed this account - nothing is drawn that the
   // screen behind it would refuse to open.
   const items = [
-    { id: 'dashboard' }, { id: 'orders' }, { id: 'design' }, { id: 'purchase' }, { id: 'production' },
+    { id: 'dashboard' }, { id: 'orders' }, { id: 'sales' },
+    { id: 'design' }, { id: 'purchase' }, { id: 'production' },
     { id: 'qc' }, { id: 'dispatchdesk' }, { id: 'dispatch' }, { id: 'quotes' },
     { id: 'reports' }, { id: 'customers' },
     { id: 'capacity' }, { id: 'analytics' },
@@ -8485,6 +8513,638 @@ function quoteRowHtml(q, today) {
   </div>`;
 }
 
+
+/* ── the sales desk ──────────────────────────────────────────
+ * The enquiry, before there is a customer.
+ *
+ * Two ideas decide the shape of this screen:
+ *
+ *  1. **The day comes first.** A board that opens on a funnel chart is a board
+ *     somebody looks at in a review. A board that opens on "these four people
+ *     are overdue a call" is a board somebody uses at nine in the morning. So
+ *     the first tab is the call list, and it is the default.
+ *
+ *  2. **A number is never shown without its source.** Three different kinds of
+ *     guess can put a rupee figure on a lead - a quotation that went out, an
+ *     amount a rep typed, and the shop's rate per kWp applied to an unpriced
+ *     size - and a total that mixes them is only honest if each row says which
+ *     it is. `value_source` travels with every row for exactly that reason.
+ */
+
+async function loadSales(force) {
+  const D = S.sales;
+  if (D.loading || (D.fresh && !force)) return;
+  S.sales = { ...D, loading: true, error: '' };
+  if (S.view === 'sales') render();
+  try {
+    const res = await api('/api/leads');
+    S.sales = {
+      ...D,
+      rows: res.leads || [],
+      stages: res.stages || [],
+      sources: res.sources || [],
+      lostReasons: res.lostReasons || [],
+      funnel: res.funnel || null,
+      lost: res.lost || null,
+      reps: res.reps || [],
+      targets: res.targets || null,
+      rate: Number(res.ratePerKwp) || 0,
+      today: res.today || '',
+      fresh: true, loading: false, failed: false, error: '',
+    };
+  } catch (e) {
+    S.sales = { ...D, rows: [], fresh: false, loading: false, failed: true, error: e.message };
+  }
+  if (S.view === 'sales') render();
+}
+
+async function loadLead(id) {
+  S.lead = { ...S.lead, id, loading: true, error: '', row: null, touches: [] };
+  if (S.view === 'sales') render();
+  try {
+    const res = await api('/api/leads/' + encodeURIComponent(id));
+    S.lead = { id, row: res.lead, touches: res.touches || [], loading: false, error: '', form: null };
+  } catch (e) {
+    S.lead = { id, row: null, touches: [], loading: false, error: e.message, form: null };
+  }
+  if (S.view === 'sales') render();
+}
+
+/** How a lead's money is described, in the shop's words rather than in code. */
+const VALUE_SOURCE = {
+  quoted: 'quoted',
+  estimate: 'estimate',
+  kwp: 'at your rate',
+  none: 'not valued',
+};
+
+/** Rupees, short enough for a tile: 12.4 L, 1.2 Cr. */
+function inrShort(n) {
+  const v = Number(n) || 0;
+  if (Math.abs(v) >= 1e7) return '₹' + (v / 1e7).toFixed(v % 1e7 === 0 ? 0 : 2) + ' Cr';
+  if (Math.abs(v) >= 1e5) return '₹' + (v / 1e5).toFixed(v % 1e5 === 0 ? 0 : 2) + ' L';
+  if (Math.abs(v) >= 1e3) return '₹' + Math.round(v / 1e3) + 'k';
+  return '₹' + Math.round(v);
+}
+
+/** The dates a shop actually types, as buttons: today, tomorrow, next week. */
+function quickDateButtons(id) {
+  const today = (S.sales && S.sales.today) || new Date().toISOString().slice(0, 10);
+  const add = (iso, d) => {
+    const t = Date.parse(iso + 'T00:00:00Z');
+    return new Date(t + d * 86400000).toISOString().slice(0, 10);
+  };
+  return `
+    <span class="inline" style="gap:6px">
+      <button class="btn ghost small" data-act="lead-date" data-id="${esc(id)}" data-days="1">Tomorrow</button>
+      <button class="btn ghost small" data-act="lead-date" data-id="${esc(id)}" data-days="3">In 3 days</button>
+      <button class="btn ghost small" data-act="lead-date" data-id="${esc(id)}" data-days="7">Next week</button>
+      <button class="btn ghost small" data-act="lead-date" data-id="${esc(id)}" data-days="0" title="${esc(add(today, 0))}">Today</button>
+    </span>`;
+}
+
+/** The whole desk. */
+function viewSales() {
+  const D = S.sales;
+  if (!D.fresh && !D.loading && !D.failed) loadSales();
+  // An open lead is a drawer over the board, not a separate page: a rep works
+  // down a call list and opens four in a row, and losing the list between them
+  // is the difference between a tool and a form.
+  if (S.lead.id === '__new__') {
+    // A sheet nobody may save is a form that lies. The button is hidden without
+    // `lead`, and this is the second half of that: reaching it by any other way
+    // gets a sentence rather than a save that fails.
+    if (!cap('lead')) {
+      return `<div class="card"><div class="empty">Recording an enquiry needs the Record an enquiry tick.
+        An admin can give it in Access control, under Sales & CRM.</div></div>`;
+    }
+    return leadNewHtml();
+  }
+  if (S.lead.id) return leadDrawerHtml();
+
+  if (!D.fresh) {
+    return `<div class="card">${D.failed
+      ? `<div class="empty"><span class="empty-ico">${icon('warn')}</span>
+           <div>The sales desk could not be read.</div>
+           <small class="hint">${esc(D.error || '')}</small>
+           <button class="btn small ghost" data-act="sales-reload" style="margin-top:10px">Try again</button></div>`
+      : `<div class="empty"><span>Loading enquiries…</span></div>`}</div>`;
+  }
+
+  const today = D.today || new Date().toISOString().slice(0, 10);
+  const rows = (D.rows || []).filter((l) => {
+    if (D.owner && String(l.owner_name || '') !== D.owner) return false;
+    const q = String(D.q || '').trim().toLowerCase();
+    if (!q) return true;
+    return [l.no, l.prospect, l.project, l.site, l.phone, l.contact, l.owner_name]
+      .filter(Boolean).join(' ').toLowerCase().includes(q);
+  });
+
+  const tabs = [
+    { key: 'today', label: 'Today', count: rows.filter((l) => l.chase === 'chase' || l.chase === 'today').length },
+    { key: 'open', label: 'In play', count: rows.filter((l) => l.open).length },
+    { key: 'undated', label: 'No date', count: rows.filter((l) => l.chase === 'undated').length },
+    { key: 'won', label: 'Won', count: rows.filter((l) => l.stage === 'won').length },
+    { key: 'lost', label: 'Lost', count: rows.filter((l) => l.stage === 'lost').length },
+    { key: 'all', label: 'All', count: rows.length },
+  ];
+  const tab = tabs.find((t) => t.key === D.filter) ? D.filter : 'today';
+  const shown = salesFiltered(rows, tab, today);
+
+  const fn = D.funnel || { by: {}, inPlay: 0, inPlayAmount: 0, won: 0, wonAmount: 0, lost: 0, winRate: null, decided: 0, undated: 0, overdue: 0, dueToday: 0 };
+
+  return `
+  <div class="grid cols-4">
+    ${kpiTile('In play', fn.inPlay, `${inrShort(fn.inPlayAmount)} being worked`, 'accent')}
+    ${kpiTile('Won', fn.won, `${inrShort(fn.wonAmount)} this board`, 'green')}
+    ${kpiTile('To ring', (fn.overdue || 0) + (fn.dueToday || 0), fn.overdue ? `${fn.overdue} already late` : 'nothing late', fn.overdue ? 'amber' : 'blue')}
+    ${kpiTile('No date', fn.undated, 'nobody is going to ring them', fn.undated ? 'amber' : 'green')}
+  </div>
+
+  ${salesTargetBand(D, today)}
+
+  <div class="card flush" style="margin-top:14px">
+    <div class="card-head">
+      <div class="lead">
+        <span class="head-ico grey">${icon('rupee')}</span>
+        <div><p class="h-eyebrow">Enquiries</p><h3>${shown.length} lead${shown.length === 1 ? '' : 's'}</h3></div>
+      </div>
+      <div class="inline">
+        <label class="search-wrap">${icon('search')}
+          <input class="search" id="salesQ" placeholder="Search name, site, phone, rep…" value="${esc(D.q || '')}" />
+        </label>
+        ${cap('lead') ? `<button class="btn primary small" data-act="lead-new">${icon('plus')} New enquiry</button>` : ''}
+      </div>
+    </div>
+    <div class="sales-tabs">
+      ${tabs.map((t) => `<button class="sales-tab${t.key === tab ? ' on' : ''}" data-act="sales-tab" data-tab="${t.key}">
+        ${esc(t.label)}<b>${t.count}</b></button>`).join('')}
+      ${D.reps.length > 1 ? `<label class="sales-owner">
+        <span class="hint">Rep</span>
+        <select data-act="sales-owner">
+          <option value="">Everybody</option>
+          ${D.reps.map((r) => `<option value="${esc(r.name)}"${D.owner === r.name ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}
+        </select></label>` : ''}
+    </div>
+    ${shown.length ? `<div class="sales-list">${shown.map((l) => salesRowHtml(l, today)).join('')}</div>`
+      : `<div class="empty"><span class="empty-ico">${icon('rupee')}</span>
+           <div>${rows.length ? 'Nothing in this tab.' : 'No enquiry is recorded yet.'}</div>
+           <small class="hint">${rows.length ? 'Try another tab, or clear the search.'
+             : 'Every order starts as a phone call. Record it here and it will not be forgotten.'}</small>
+           ${rows.length ? '' : (cap('lead') ? `<button class="btn primary small" data-act="lead-new" style="margin-top:12px">${icon('plus')} New enquiry</button>` : '')}
+         </div>`}
+  </div>
+
+  ${salesFunnelCard(D, fn)}
+  ${salesLostCard(D)}
+  ${D.reps.length ? salesRepCard(D) : ''}`;
+}
+
+/** The tab, turned into rows. Kept apart from the markup so the smoke can test it. */
+function salesFiltered(rows, tab, today) {
+  const list = [...rows];
+  if (tab === 'today') {
+    return list.filter((l) => l.chase === 'chase' || l.chase === 'today')
+      .sort((a, b) => (b.overdue || 0) - (a.overdue || 0));
+  }
+  if (tab === 'open') {
+    return list.filter((l) => l.open)
+      .sort((a, b) => (a.chase === 'undated' ? 1 : 0) - (b.chase === 'undated' ? 1 : 0)
+        || String(a.follow_up_on || '9999').localeCompare(String(b.follow_up_on || '9999')));
+  }
+  if (tab === 'undated') return list.filter((l) => l.chase === 'undated');
+  if (tab === 'won') return list.filter((l) => l.stage === 'won');
+  if (tab === 'lost') return list.filter((l) => l.stage === 'lost');
+  void today;
+  return list;
+}
+
+/** One lead, as a line on the board. */
+function salesRowHtml(l, today) {
+  const late = l.chase === 'chase';
+  const tone = late ? 'late' : (l.chase === 'today' ? 'today' : (l.chase === 'undated' ? 'undated' : ''));
+  return `<div class="sales-row ${tone}" data-act="lead-open" data-id="${esc(l.id)}">
+    <div class="sales-who">
+      <div class="sales-name">${esc(l.prospect)}${l.stage === 'won' ? ' <span class="pill ok">won</span>'
+        : (l.stage === 'lost' ? ' <span class="pill">lost</span>' : '')}</div>
+      <small class="sub-line">${esc(l.no)}${l.site ? ' · ' + esc(l.site) : ''}${l.project ? ' · ' + esc(l.project) : ''}</small>
+    </div>
+    <div class="sales-stage">
+      <span class="sales-chip">${esc(l.stage_label || l.stage)}</span>
+      <div class="sales-bar"><i style="width:${Number(l.progress) || 0}%"></i></div>
+    </div>
+    <div class="sales-money">
+      <b>${inrShort(l.value_calc)}</b>
+      <small class="sub-line">${esc(VALUE_SOURCE[l.value_source] || '')}${l.kwp ? ' · ' + n1(l.kwp) + ' kWp' : ''}</small>
+    </div>
+    <div class="sales-when">
+      ${l.open
+        ? (late ? `<span class="sales-due late">${l.overdue}d late</span>`
+          : (l.chase === 'today' ? `<span class="sales-due today">today</span>`
+            : (l.chase === 'undated' ? `<span class="sales-due undated">no date</span>`
+              : `<span class="sales-due">${fmt(String(l.follow_up_on || ''))}</span>`)))
+        : `<span class="sales-due">${l.closed_at ? fmt(String(l.closed_at)) : ''}</span>`}
+      <small class="sub-line">${esc(l.owner_name || 'unassigned')}</small>
+    </div>
+  </div>`;
+}
+
+/** The funnel, drawn as a row of counters rather than a chart nobody reads. */
+function salesFunnelCard(D, fn) {
+  const stages = (D.stages || []).filter((s) => s.key !== 'lost');
+  const total = Math.max(1, ...stages.map((s) => (fn.by[s.key] || {}).count || 0));
+  return `<div class="card" style="margin-top:14px">
+    <div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('chart')}</span>
+        <div><p class="h-eyebrow">The funnel</p><h3>Where the enquiries are</h3></div></div>
+      <small class="hint">${fn.decided ? `win rate ${fn.winRate}% over ${fn.decided} decided` : 'nothing decided yet'}</small>
+    </div>
+    <div class="sales-funnel">
+      ${stages.map((s) => {
+        const c = fn.by[s.key] || { count: 0, amount: 0 };
+        return `<div class="sales-step">
+          <div class="sales-step-label">${esc(s.label)}</div>
+          <div class="sales-step-bar"><i style="width:${Math.round((c.count / total) * 100)}%"></i></div>
+          <div class="sales-step-num"><b>${c.count}</b><small>${inrShort(c.amount)}</small></div>
+        </div>`;
+      }).join('')}
+    </div>
+    ${fn.decided && fn.decided < 5 ? `<p class="hint" style="margin-top:10px">Only ${fn.decided} decided dealt${fn.decided === 1 ? '' : 's'} so far - the win rate will move a lot for a while.</p>` : ''}
+  </div>`;
+}
+
+/** Why the deals that died, died. The useful part of a lost lead. */
+function salesLostCard(D) {
+  const lost = D.lost || {};
+  const reasons = (D.lostReasons || []);
+  const total = reasons.reduce((s, r) => s + (lost[r.key] || 0), 0);
+  if (!total) return '';
+  return `<div class="card" style="margin-top:14px">
+    <div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('withdraw')}</span>
+        <div><p class="h-eyebrow">What went wrong</p><h3>${total} lost, by reason</h3></div></div>
+    </div>
+    <div class="sales-lost">
+      ${reasons.filter((r) => lost[r.key]).map((r) => `<div class="sales-lost-row">
+        <span>${esc(r.label)}</span>
+        <div class="sales-lost-bar"><i style="width:${Math.round(((lost[r.key] || 0) / total) * 100)}%"></i></div>
+        <b>${lost[r.key]}</b>
+        <small class="hint">${esc(r.fixes)}</small>
+      </div>`).join('')}
+    </div>
+  </div>`;
+}
+
+/** Who is doing the work, busiest first. */
+function salesRepCard(D) {
+  return `<div class="card flush" style="margin-top:14px">
+    <div class="card-head">
+      <div class="lead"><span class="head-ico grey">${icon('users')}</span>
+        <div><p class="h-eyebrow">The desk</p><h3>Who is working what</h3></div></div>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Rep</th><th class="num">Leads</th><th class="num">Open</th>
+        <th class="num">Quoted</th><th class="num">Won</th><th class="num">Lost</th>
+        <th class="num">Won value</th><th class="num">Win rate</th></tr></thead>
+      <tbody>${D.reps.map((r) => `<tr>
+        <td><span class="cust">${esc(r.name)}</span></td>
+        <td class="num">${r.leads}</td>
+        <td class="num">${r.open}${r.inPlayAmount ? `<small class="sub-line">${inrShort(r.inPlayAmount)}</small>` : ''}</td>
+        <td class="num">${r.quoted}</td>
+        <td class="num">${r.won}</td>
+        <td class="num">${r.lost}</td>
+        <td class="num">${inrShort(r.wonAmount)}</td>
+        <td class="num">${r.winRate === null ? '<span class="hint">-</span>' : r.winRate + '%'}</td>
+      </tr>`).join('')}</tbody>
+    </table></div>
+  </div>`;
+}
+
+/** Target against what has actually been booked. */
+function salesTargetBand(D, today) {
+  const T = (D.targets || {}).shop;
+  const month = (D.targets || {}).month || today.slice(0, 7);
+  const monthLabel = new Date(month + '-01T00:00:00Z').toLocaleString('en-GB', { month: 'long', year: 'numeric' });
+  if (!T || !T.target) {
+    return `<div class="card" style="margin-top:14px">
+      <div class="note"><strong>No target for ${esc(monthLabel)}.</strong>
+        A target is what turns "we booked twelve" into "we are behind".
+        ${cap('ovr') ? `<div style="flex:1"></div><button class="btn small" data-act="sales-target">Set the month's target</button>` : ''}</div>
+    </div>`;
+  }
+  const ahead = Number(T.ahead) >= 0;
+  return `<div class="card" style="margin-top:14px">
+    <div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('chart')}</span>
+        <div><p class="h-eyebrow">Target</p><h3>${esc(monthLabel)}</h3></div></div>
+      <div class="inline">
+        <span class="sales-pace ${ahead ? 'ahead' : 'behind'}">${ahead ? '+' : ''}${inrShort(T.ahead)} ${ahead ? 'ahead of pace' : 'behind pace'}</span>
+        ${cap('ovr') ? `<button class="btn ghost small" data-act="sales-target">Change</button>` : ''}
+      </div>
+    </div>
+    <div class="sales-target-bar">
+      <div class="sales-target-fill" style="width:${Math.min(100, Number(T.pct) || 0)}%"></div>
+      <div class="sales-target-pace" style="left:${Math.min(100, Math.round((T.expected / (T.target || 1)) * 100))}%" title="where the month should be by today"></div>
+    </div>
+    <div class="sales-target-legend">
+      <span><b>${inrShort(T.booked)}</b> booked of ${inrShort(T.target)}</span>
+      <span class="hint">${T.pct}% · day ${T.elapsed} of ${T.days} · ${inrShort(T.left)} to go</span>
+    </div>
+  </div>`;
+}
+
+/** One lead open: what is known, what happened, and what to do next. */
+function leadDrawerHtml() {
+  const L = S.lead;
+  if (L.loading || !L.row) {
+    return `<div class="card">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('rupee')}</span><div><h3>Lead</h3></div></div>
+        <button class="btn ghost small" data-act="lead-close">Close</button>
+      </div>
+      <div class="empty">${L.error ? esc(L.error) : 'Reading the lead…'}</div>
+    </div>`;
+  }
+  const l = L.row;
+  const form = L.form || {};
+  // Read-only here is "holds none of the desk's three acts", not "cannot raise an
+  // order". A telecaller has `lead` and not `order`, and the drawer used to hide
+  // every control from them - a screen where the person doing the work saw no
+  // way to do it.
+  const readOnly = !(cap('lead') || cap('lfup') || cap('lwon'));
+  const v = (k, d) => (k in form ? form[k] : (l[k] === null || l[k] === undefined ? (d === undefined ? '' : d) : l[k]));
+  const stages = (S.sales.stages || []);
+  const open = l.open;
+  const nextStage = stages.filter((s) => s.key !== l.stage && (s.key !== 'won' || l.stage !== 'lost'));
+
+  return `
+  <div class="card flush lead-drawer">
+    <div class="card-head">
+      <div class="lead">
+        <span class="head-ico grey">${icon('rupee')}</span>
+        <div>
+          <p class="h-eyebrow">${esc(l.no)} · ${esc(l.stage_label)}</p>
+          <h3>${esc(l.prospect)}</h3>
+          <small class="sub-line">${esc(l.next || '')}</small>
+        </div>
+      </div>
+      <div class="inline">
+        ${open && l.phone ? `<a class="btn small" href="tel:${esc(l.phone)}">${icon('phone')} Call</a>` : ''}
+        ${open && cap('send') && l.phone ? `<a class="btn ghost small" href="https://wa.me/91${esc(String(l.phone).replace(/\\D/g, '').slice(-10))}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
+        <button class="btn ghost small" data-act="lead-close">Close</button>
+      </div>
+    </div>
+
+    <div class="lead-facts">
+      <div><span class="hint">Value</span><b>${inrShort(l.value_calc)}</b>
+        <small class="sub-line">${esc(VALUE_SOURCE[l.value_source] || '')}</small></div>
+      <div><span class="hint">Size</span><b>${l.kwp ? n1(l.kwp) + ' kWp' : '-'}</b></div>
+      <div><span class="hint">Rep</span><b>${esc(l.owner_name || '-')}</b></div>
+      <div><span class="hint">Source</span><b>${esc(l.source_label || '-')}</b></div>
+      <div><span class="hint">Next call</span><b>${l.follow_up_on ? fmt(String(l.follow_up_on)) : 'not set'}</b>
+        ${l.overdue ? `<small class="sub-line">${l.overdue}d late</small>` : ''}</div>
+    </div>
+
+    ${open && !readOnly && (cap('lead') || cap('lfup')) ? `<div class="lead-followup">
+      <strong>${cap('lfup') ? 'Log a call and set the next one.' : 'Log a call.'}</strong>
+      <div class="inline" style="margin-top:8px">
+        <input class="input" id="leadNote" placeholder="They said…" value="${esc(v('note') || '')}" style="flex:1" />
+        ${cap('lfup') ? `<input class="input" id="leadNext" type="date" value="${esc(v('follow_up_on_quick') || '')}" style="max-width:170px" />` : ''}
+        ${cap('lead') ? `<button class="btn primary small" data-act="lead-touch">Log it</button>` : ''}
+      </div>
+      ${cap('lfup') ? `<div style="margin-top:8px">${quickDateButtons(l.id)}</div>`
+        : `<p class="hint" style="margin-top:6px">Logging the call is yours. Setting the next date belongs to somebody with Follow-up.</p>`}
+    </div>` : ''}
+
+    ${open && !readOnly && (cap('lfup') || cap('lwon')) ? `<div class="lead-move">
+      <strong>Move it</strong>
+      <div class="inline" style="margin-top:8px;flex-wrap:wrap">
+        ${nextStage.map((s) => {
+          // Moving a deal along is Follow-up work; ending it - won, or lost with
+          // a reason - is the tick that moves the numbers a review is held on.
+          const needs = (s.key === 'won' || s.key === 'lost') ? 'lwon' : 'lfup';
+          if (!cap(needs)) return '';
+          return `<button class="btn ${s.key === 'won' ? 'primary' : ''} small" data-act="lead-stage"
+          data-id="${esc(l.id)}" data-stage="${esc(s.key)}">${esc(s.label)}</button>`;
+        }).join('')}
+      </div>
+    </div>` : (open && !readOnly ? `<div class="note" style="margin:0 16px 14px">
+      <strong>The stage is not yours to move.</strong> Moving it along needs Follow-up; closing it won or lost with a reason needs Close a deal.</div>` : '')}
+
+    ${l.stage === 'won' && !l.order_id && cap('order') ? `<div class="lead-move">
+      <strong>Won - but no order yet.</strong>
+      <small class="hint">That is the next form. Raise the order on the order book, then point this lead at it.</small>
+      <div class="inline" style="margin-top:8px">
+        <input class="input" id="leadOrder" placeholder="Order id, e.g. ARS-2627-004" />
+        <button class="btn primary small" data-act="lead-convert" data-id="${esc(l.id)}">Link the order</button>
+      </div>
+    </div>` : (l.order_id ? `<div class="note" style="margin:0 16px 14px">
+      <strong>Became order ${esc(l.order_id)}.</strong> The order book is where the work lives now.</div>` : '')}
+
+    ${l.stage === 'lost' ? `<div class="note" style="margin:0 16px 14px">
+      <strong>Closed: ${esc(l.lost_label || 'lost')}.</strong> ${esc(l.lost_note || '')}</div>` : ''}
+
+    ${open && readOnly ? `<div class="note" style="margin:0 16px 14px">
+      <strong>A read-only seat on the desk.</strong> You can see every enquiry, its stage and its history. Recording an enquiry, setting a follow-up and closing a deal are three separate ticks - ask an admin for the ones your work needs.</div>` : ''}
+
+    <div class="drawer-sec-head" style="padding:0 16px">
+      <div class="lead"><div><p class="h-eyebrow">History</p><h3>${L.touches.length} entries</h3></div></div>
+    </div>
+    <div class="lead-history">
+      ${L.touches.length ? L.touches.map((t) => `<div class="lead-touch">
+        <span class="lead-touch-at">${esc(fmt(String(t.at || '').slice(0, 10)))}</span>
+        <span class="lead-touch-kind">${esc(t.kind)}</span>
+        <span class="lead-touch-note">${esc(t.note || '')}</span>
+        <small class="hint">${esc(t.by_name || '')}${t.next_on ? ' · next ' + esc(String(t.next_on)) : ''}</small>
+      </div>`).join('') : `<div class="empty"><span>Nothing recorded yet.</span></div>`}
+    </div>
+
+    ${!readOnly && cap('lead') ? `<div class="drawer-sec-head" style="padding:14px 16px 0">
+      <div class="lead"><div><p class="h-eyebrow">The record</p><h3>Edit the enquiry</h3></div></div>
+    </div>
+    <div class="lead-edit">
+      ${leadField('prospect', 'Name', v('prospect'), 'text', 'Company, or the person who rang')}
+      ${leadField('project', 'Project', v('project'), 'text', 'What are they building')}
+      ${leadField('site', 'Site', v('site'), 'text', 'Where it goes')}
+      ${leadField('contact', 'Contact person', v('contact'), 'text')}
+      ${leadField('phone', 'Phone', v('phone'), 'tel')}
+      ${leadField('email', 'Email', v('email'), 'email')}
+      ${leadField('kwp', 'Size (kWp)', v('kwp'), 'number')}
+      ${leadField('value', 'Value (₹)', v('value'), 'number', 'Leave empty and the shop rate is used')}
+      ${leadField('follow_up_on', 'Next follow-up', v('follow_up_on'), 'date')}
+      ${leadSelect('source', 'Came from', v('source'), [{ key: '', label: 'Not recorded' }, ...(S.sales.sources || [])])}
+      ${leadSelect('owner_name', 'Rep', v('owner_name'), [{ key: '', label: 'Unassigned' },
+        ...(S.sales.reps || []).map((r) => ({ key: r.name, label: r.name }))])}
+      <label class="field span2"><span>Notes</span>
+        <textarea class="input" id="leadNotesField" rows="3">${esc(v('notes') || '')}</textarea></label>
+      <div class="span2 inline" style="justify-content:flex-end">
+        ${cap('delete') && l.stage !== 'won' && !l.order_id ? `<button class="btn ghost small" data-act="lead-del" data-id="${esc(l.id)}" data-name="${esc(l.prospect)}">Delete</button>` : ''}
+        <button class="btn primary small" data-act="lead-save" data-id="${esc(l.id)}">Save</button>
+      </div>
+    </div>` : ''}
+  </div>`;
+}
+
+function leadField(name, label, value, type, hint) {
+  return `<label class="field"><span>${esc(label)}</span>
+    <input class="input" data-lead-field="${esc(name)}" type="${esc(type || 'text')}"
+      value="${esc(value === null || value === undefined ? '' : value)}"${hint ? ` title="${esc(hint)}"` : ''} />
+    ${hint ? `<small class="hint">${esc(hint)}</small>` : ''}</label>`;
+}
+
+function leadSelect(name, label, value, opts) {
+  return `<label class="field"><span>${esc(label)}</span>
+    <select class="input" data-lead-field="${esc(name)}">
+      ${opts.map((o) => `<option value="${esc(o.key)}"${String(value || '') === String(o.key) ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}
+    </select></label>`;
+}
+
+/** The new-enquiry sheet. A card, not a page: it is four fields and a date. */
+function leadNewHtml() {
+  const today = (S.sales && S.sales.today) || new Date().toISOString().slice(0, 10);
+  const sources = S.sales.sources || [];
+  return `<div class="card lead-drawer">
+    <div class="card-head">
+      <div class="lead"><span class="head-ico grey">${icon('plus')}</span>
+        <div><p class="h-eyebrow">New</p><h3>A new enquiry</h3></div></div>
+      <button class="btn ghost small" data-act="lead-close">Close</button>
+    </div>
+    <div class="lead-edit">
+      ${leadField('prospect', 'Name', '', 'text', 'Company, or the person who rang')}
+      ${leadField('phone', 'Phone', '', 'tel')}
+      ${leadField('project', 'Project', '', 'text', 'What are they building')}
+      ${leadField('site', 'Site', '', 'text')}
+      ${leadField('kwp', 'Size (kWp)', '', 'number')}
+      ${leadField('value', 'Value (₹)', '', 'number', 'Leave empty and the shop rate is used')}
+      ${leadSelect('source', 'Came from', sources.length ? sources[0].key : '', sources)}
+      ${leadField('contact', 'Contact person', '', 'text')}
+      <label class="field span2"><span>What was said</span>
+        <textarea class="input" id="leadNotesField" rows="2" placeholder="They rang about a 500 kWp shed in Chakan…"></textarea></label>
+      <div class="span2 inline" style="justify-content:flex-end">
+        <span class="hint">${esc(quickDateLabel(today))}</span>
+        <button class="btn primary small" data-act="lead-create">Record the enquiry</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function quickDateLabel(today) {
+  return 'It will be yours, and it will be at the top of your call list until somebody gives it a date.';
+}
+
+
+/* ── the sales desk's two small forms ─────────────────────────
+ * Both are `modal()`, because both are one decision each: why this deal died,
+ * and what this month is worth. Anything longer belongs on the page.
+ */
+
+/**
+ * Why a deal was lost.
+ *
+ * Eight reasons and a box for the one that is not among them, because the tally
+ * is the whole point - a "lost" with no reason is a row that teaches the shop
+ * nothing, and it is refused on the server too rather than only here.
+ */
+function leadLostModal(id) {
+  const reasons = S.sales.lostReasons || [];
+  modal({
+    title: 'Why was it lost?',
+    sub: 'The reason is the useful part. It is what next quarter\'s rate is decided on.',
+    body: `<div class="pod-form">
+      <label class="field"><span>What happened</span>
+        <select data-lost="reason">${reasons.map((r) =>
+          `<option value="${esc(r.key)}">${esc(r.label)}</option>`).join('')}</select></label>
+      <label class="field"><span>In your words</span>
+        <textarea data-lost="note" rows="3" placeholder="They went with a cheaper fabricator in Bhosari."></textarea></label>
+      <label class="field"><span>Anything to do about it later?</span>
+        <input data-lost="later" placeholder="Optional - a note for whoever rings them next" /></label>
+    </div>`,
+    submit: 'Close it as lost',
+    submitClass: 'primary',
+    onSubmit: async () => {
+      const get = (k) => document.querySelector(`[data-lost="${k}"]`)?.value || '';
+      const reason = get('reason');
+      const note = get('note');
+      if (reason === 'other' && !note.trim()) {
+        toast('Choose "Other" and then say what happened', 'err', 'Sales');
+        return;
+      }
+      await apiWithDelta(`/api/leads/${encodeURIComponent(id)}/stage`, 'POST', {
+        stage: 'lost', lost_reason: reason, lost_note: note,
+      });
+      toast('Closed as lost', 'warn', 'Sales');
+      closeModal();
+      await loadLead(id);
+      await loadSales(true);
+      render();
+    },
+  });
+}
+
+/**
+ * This month's number.
+ *
+ * One box and who it is for, because a target is a single figure - the shop's,
+ * or one person's. There is no "edit the whole plan" screen here on purpose: the
+ * number that gets missed is the one nobody agreed to out loud.
+ */
+function salesTargetModal() {
+  const D = S.sales;
+  const month = (D.targets || {}).month || (D.today || '').slice(0, 7);
+  const shop = (D.targets || {}).shop || {};
+  const reps = D.reps || [];
+  modal({
+    title: 'A target for the month',
+    sub: `What ${month} is supposed to be worth. A target is what turns a count into a pace.`,
+    body: `<div class="pod-form">
+      <label class="field"><span>For</span>
+        <select data-target="sub">
+          <option value="">The whole shop</option>
+          ${reps.map((r) => `<option value="${esc(r.name)}">${esc(r.name)}</option>`).join('')}
+        </select></label>
+      <label class="field"><span>Month</span>
+        <input data-target="month" type="month" value="${esc(month)}" /></label>
+      <label class="field"><span>Amount (₹)</span>
+        <input data-target="amount" type="number" min="0" step="1000"
+          value="${Number(shop.target) || ''}" placeholder="e.g. 25000000" /></label>
+    </div>
+    <p class="hint">The bar on the desk fills from what has actually been won this month, against this number.</p>`,
+    submit: 'Save the target',
+    submitClass: 'primary',
+    onSubmit: async () => {
+      const get = (k) => document.querySelector(`[data-target="${k}"]`)?.value || '';
+      const amount = Number(get('amount')) || 0;
+      const m = get('month');
+      if (!/^\d{4}-\d{2}$/.test(m)) { toast('Which month?', 'err', 'Sales'); return; }
+      await apiWithDelta('/api/sales/target', 'POST', { sub: get('sub'), month: m, amount });
+      toast('Target saved', 'ok', 'Sales');
+      closeModal();
+      await loadSales(true);
+      render();
+    },
+  });
+}
+
+/** Everything typed into the lead form, as the API wants it. */
+function readLeadForm() {
+  const out = {};
+  document.querySelectorAll('[data-lead-field]').forEach((el) => {
+    const key = el.dataset.leadField;
+    const raw = el.value === undefined ? '' : el.value;
+    if (key === 'kwp' || key === 'value') out[key] = raw === '' ? null : Number(raw);
+    else out[key] = raw;
+  });
+  const notes = document.getElementById('leadNotesField');
+  if (notes) out.notes = notes.value || '';
+  // The rep picker writes a name; the server keys its scoreboard on the name, so
+  // the sub travels as the name when one was picked from the list.
+  if (out.owner_name) {
+    const found = (S.sales.reps || []).find((r) => r.name === out.owner_name);
+    out.owner_sub = found ? found.name : out.owner_name;
+  }
+  return out;
+}
+
 function viewQuotes() {
   const Q = S.quotes;
   if (!Q.fresh && !Q.loading && !Q.failed) loadQuotes();
@@ -9751,6 +10411,11 @@ const ACCESS_BASE = [
   ['mat', 'Material'], ['ps', 'Prod start'], ['pf', 'Prod done'], ['qc', 'QC'],
   ['dsp', 'Dispatch ready'], ['disp', 'Dispatch log'], ['send', 'Send documents'],
   ['hold', 'Hold order'], ['ovr', 'Overrides'], ['users', 'Users'],
+  // The sales desk's three acts, in the order a lead travels: record it, give it
+  // a next date, end it. Split from the screen for the reason spelled out in
+  // `plan.ts`: reading the board and deciding a deal is dead are different
+  // amounts of trust.
+  ['lead', 'Record an enquiry'], ['lfup', 'Set a follow-up'], ['lwon', 'Close a deal won or lost'],
   ['settings', 'Settings'], ['approve', 'Final approval'], ['delete', 'Delete'],
 ];
 const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
@@ -9771,6 +10436,9 @@ const PAGE_OF_VIEW = {
   // sits behind the same tick as the order book rather than being readable by
   // anyone with a login.
   quotes: 'page_orders',
+  // Its own tick, not the order book: see page_sales in plan.ts for why the two
+  // audiences are different.
+  sales: 'page_sales',
   capacity: 'page_capacity', analytics: 'page_analytics', users: 'page_users',
   settings: 'page_settings', activity: 'page_activity', sessions: 'page_sessions',
   kit: 'page_dispatch',
@@ -10191,6 +10859,10 @@ function refreshAccessCard() {
 const ACCESS_PAGE_FALLBACK = [
   { key: 'page_dashboard', label: 'Dashboard', group: 'Work', controls: [] },
   { key: 'page_orders', label: 'Orders', group: 'Work', controls: ['order', 'sal', 'hold', 'approve', 'delete'] },
+  // Its own screen, and its own controls: an enquiry is worked (logged, moved,
+  // closed) but a lead never becomes an order from here - that act stays under
+  // Orders, because putting work on the plant is a different promise.
+  { key: 'page_sales', label: 'Sales & CRM', group: 'Work', controls: ['lead', 'lfup', 'lwon'] },
   { key: 'page_design', label: 'Design desk', group: 'Work', controls: ['des', 'apr', 'das'] },
   { key: 'page_purchase', label: 'Purchase desk', group: 'Work', controls: ['mat'] },
   { key: 'page_production', label: 'Production floor', group: 'Work', controls: ['ps', 'pf'] },
@@ -12680,6 +13352,22 @@ document.addEventListener('input', (ev) => {
   if (box) S.noticeDraft = String(box.value || '');
   // The project list filters under the cursor: only the list is rewritten, so
   // the box keeps focus and the page does not move while somebody types.
+  // The sales desk's search filters as it is typed, without a round trip: the
+  // whole board is already in the browser.
+  const salesQ = ev.target && ev.target.closest ? ev.target.closest('#salesQ') : null;
+  if (salesQ) {
+    S.sales = { ...S.sales, q: String(salesQ.value || '') };
+    const host = $('#view');
+    if (host) {
+      const live = $('#salesQ');
+      const keep = live ? live.value : '';
+      const pos = live && live.selectionStart !== undefined ? live.selectionStart : null;
+      render();
+      const again = $('#salesQ');
+      if (again) { again.value = keep; if (pos !== null) { try { again.setSelectionRange(pos, pos); } catch (_) { /* not a text input */ } } }
+    }
+    return;
+  }
   const search = ev.target && ev.target.closest ? ev.target.closest('[data-rep-search]') : null;
   if (search) {
     S.repPick = String(search.value || '');
@@ -12692,6 +13380,12 @@ document.addEventListener('input', (ev) => {
 });
 
 document.addEventListener('change', (ev) => {
+  const owner = ev.target && ev.target.closest ? ev.target.closest('[data-act="sales-owner"]') : null;
+  if (owner) {
+    S.sales = { ...S.sales, owner: owner.value || '' };
+    render();
+    return;
+  }
   const status = ev.target && ev.target.closest ? ev.target.closest('[data-rep-status]') : null;
   if (status) {
     S.repStatus = status.value || '';
@@ -20511,6 +21205,111 @@ const ACTIONS = {
     );
   },
   /* ── quotations ───────────────────────────────────────────── */
+  /* ── the sales desk ───────────────────────────────────────── */
+  'sales-reload': () => loadSales(true),
+  'sales-tab': (el) => {
+    S.sales = { ...S.sales, filter: el.dataset.tab || 'today' };
+    render();
+  },
+  'lead-new': () => {
+    S.lead = { id: '__new__', row: null, touches: [], loading: false, error: '', form: null };
+    render();
+  },
+  'lead-open': (el) => loadLead(el.dataset.id),
+  'lead-close': () => {
+    S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
+    loadSales(true);
+    render();
+  },
+  'lead-date': (el) => {
+    // The three buttons under the follow-up box write straight into it. They do
+    // not save: the date belongs with the note that explains why, and saving a
+    // date on its own is how a call list fills with dates nobody remembers
+    // agreeing to.
+    const box = document.getElementById('leadNext');
+    if (!box) return;
+    const days = Number(el.dataset.days) || 0;
+    const today = (S.sales && S.sales.today) || new Date().toISOString().slice(0, 10);
+    const t = Date.parse(today + 'T00:00:00Z');
+    box.value = new Date(t + days * 86400000).toISOString().slice(0, 10);
+    box.focus();
+  },
+  'lead-touch': (el) => {
+    void el;
+    const note = (document.getElementById('leadNote') || {}).value || '';
+    const next = (document.getElementById('leadNext') || {}).value || '';
+    const id = S.lead.id;
+    if (!id || id === '__new__') return;
+    return paintThen(
+      () => render(),
+      () => apiWithDelta(`/api/leads/${encodeURIComponent(id)}/touch`, 'POST', { kind: 'call', note, next_on: next }),
+      () => { toast(next ? `Follow-up logged, next on ${next}` : 'Follow-up logged', 'ok', 'Sales'); return loadLead(id); },
+    );
+  },
+  'lead-stage': (el) => {
+    const { id, stage } = el.dataset;
+    // `lost` needs a reason, so it opens a small form rather than silently
+    // recording the one thing that teaches the shop nothing.
+    if (stage === 'lost') return leadLostModal(id);
+    return paintThen(
+      () => render(),
+      () => apiWithDelta(`/api/leads/${encodeURIComponent(id)}/stage`, 'POST', { stage }),
+      async (res) => {
+        toast(`${String(stage).replace(/^./, (c) => c.toUpperCase())}${res && res.note ? ' - ' + res.note : ''}`, 'ok', 'Sales');
+        return loadLead(id);
+      },
+    );
+  },
+  'lead-save': (el) => {
+    const id = el.dataset.id;
+    const body = readLeadForm();
+    if (!body.prospect) return toast('A lead needs a name', 'warn', 'Sales');
+    return paintThen(
+      () => render(),
+      () => apiWithDelta(`/api/leads`, 'POST', { ...body, id, stage: S.lead.row.stage }),
+      () => { toast('Enquiry saved', 'ok', 'Sales'); return loadLead(id).then(() => loadSales(true)); },
+    );
+  },
+  'lead-create': () => {
+    const body = readLeadForm();
+    if (!body.prospect) return toast('A lead needs a name', 'warn', 'Sales');
+    return paintThen(
+      () => render(),
+      () => apiWithDelta('/api/leads', 'POST', body),
+      async (res) => {
+        toast(`${res && res.no ? res.no : 'Enquiry'} recorded`, 'ok', 'Sales');
+        S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
+        await loadSales(true);
+        return render();
+      },
+    );
+  },
+  'lead-del': (el) => {
+    const { id, name } = el.dataset;
+    if (!confirm(`Delete the enquiry from ${name}? Its history goes with it.`)) return;
+    return (() =>
+      paintThen(
+        () => render(),
+        () => apiWithDelta(`/api/leads/${encodeURIComponent(id)}`, 'DELETE'),
+        async () => {
+          toast('Enquiry deleted', 'warn', 'Sales');
+          S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
+          await loadSales(true);
+          return render();
+        },
+      ))();
+  },
+  'lead-convert': () => {
+    const id = S.lead.id;
+    const orderId = ((document.getElementById('leadOrder') || {}).value || '').trim();
+    if (!orderId) return toast('Which order? Type its id.', 'warn', 'Sales');
+    return paintThen(
+      () => render(),
+      () => apiWithDelta(`/api/leads/${encodeURIComponent(id)}/convert`, 'POST', { order_id: orderId }),
+      () => { toast(`Linked to ${orderId}`, 'ok', 'Sales'); return loadLead(id); },
+    );
+  },
+  'sales-target': () => salesTargetModal(),
   'quote-reload': () => loadQuotes(true),
   'quote-new': () => openQuoteEditor(null),
   'quote-open': (el) => openQuoteEditor(el.dataset.id),

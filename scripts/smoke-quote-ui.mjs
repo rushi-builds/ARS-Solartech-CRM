@@ -230,7 +230,7 @@ ok(/CREATE TABLE IF NOT EXISTS quotes/.test(schema), 'the schema carries quotes'
 ok(/CREATE TABLE IF NOT EXISTS quote_lines/.test(schema), 'and their lines');
 ok(/CREATE TABLE IF NOT EXISTS quotes/.test(sql), 'schema.sql mirrors it');
 ok(/CREATE TABLE IF NOT EXISTS quote_lines/.test(sql), 'both tables');
-ok(/SCHEMA_VERSION = 38/.test(schema), 'and the version moved with it');
+ok(/SCHEMA_VERSION = 39/.test(schema), 'and the version moved with it');
 ok(schema.includes("'quotes',"), 'a quote change wakes the other tabs');
 // Deliberately not in the snapshot: quoting history has no bound.
 const snap = worker.slice(worker.indexOf('async function snapshot('), worker.indexOf('async function snapshot(') + 14000);
@@ -243,7 +243,13 @@ for (const route of [
   "app.post('/api/quotes/:id/convert'", "app.post('/api/quotes/:id/status'",
   "app.delete('/api/quotes/:id'",
 ]) ok(worker.includes(route), `the route ${route.split("'")[1]} exists`);
-const quotesBlock = worker.slice(worker.indexOf("app.get('/api/quotes'"), worker.indexOf('// ---------------------------------------------------------------- when the money comes in'));
+// The slice ends at the next section heading, not at "when the money comes in":
+// two more sections were added between the quotes routes and that one, and the
+// old end marker swallowed their routes into this count.
+const quotesBlock = worker.slice(
+  worker.indexOf("app.get('/api/quotes'"),
+  worker.indexOf('// ---------------------------------------------------------------- the sales desk'),
+);
 const guards = (quotesBlock.match(/guard\(c, 'order'\)/g) || []).length;
 const routes = (quotesBlock.match(/^app\.(get|post|delete|put)\('/gm) || []).length;
 ok(guards >= routes, 'every quotation route is gated on the order power', `${guards} guards for ${routes} routes`);

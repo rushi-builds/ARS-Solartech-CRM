@@ -194,6 +194,8 @@ import {
   markQuoteConverted,
   deleteQuote,
   listOutsideJobs,
+  listLeads, getLead, saveLead, deleteLead, listLeadTouches, addLeadTouch,
+  listSalesTargets, setSalesTarget,
   getOutsideJob,
   saveOutsideJob,
   setOutsideStatus,
@@ -290,6 +292,13 @@ import {
   OUTSIDE_BASES, outsideCost, outsideState, outsideNext, outsideShrink, outsideUnit,
   outsideQtyLabel, outsideMissingPieces, outsideLedger, outsideOverSent,
 } from './outside';
+import {
+  LEAD_STAGES, LEAD_SOURCES, LOST_REASONS,
+  leadIsOpen, leadStageLabel, leadProgress, leadMayMove, leadSourceLabel,
+  lostReasonLabel, leadLostProblem, leadOverdue, leadChase, leadNext,
+  leadValue, leadFunnel, lostBreakdown, repScoreboard, leadProblems, leadTimeline,
+  targetPace,
+} from './sales';
 
 export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -3713,6 +3722,480 @@ app.delete('/api/outside/:id', async (c) => {
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', row.order_id, 'outside',
     `Job work ${row.no} deleted`);
   return c.json({ ok: true, ...await receipt(c) });
+});
+
+// ---------------------------------------------------------------- the sales desk
+/**
+ * The enquiry, before there is a customer.
+ *
+ * Gated on `page_sales` and on nothing else, which is the difference between
+ * this and the order book. `page_orders` is "the plant has agreed to build this"
+ * and it carries rates, tonnage and dates. A lead carries a phone number, a
+ * guess at the size and a follow-up date - it is a conversation, and the two
+ * audiences are different: a production manager has no business reading a
+ * prospect's phone number, and a salesperson chasing enquiries should not need
+ * the production schedule to do their job.
+ *
+ * A read is gated the same as a write. A lead list is a list of everybody the
+ * shop is talking to and what they are worth, which is the most commercially
+ * useful thing in the building to somebody who has just left to work for a
+ * competitor.
+ */
+function salesDenied(c: any) {
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  if (!caps.page_sales) {
+    return c.json({
+      error: 'forbidden',
+      message: 'The sales desk needs the Sales screen. An admin can hand it over in Access control.',
+    }, 403);
+  }
+  return null;
+}
+
+/**
+ * May this account work the sales desk at all, and may it do this particular act?
+ *
+ * Two questions, in this order, because they fail differently. No `page_sales`
+ * means the screen is not theirs at all - a 403 that says so. The screen but no
+ * act means they can read the board and change nothing - a 403 that names the
+ * act, so the fix is obvious ("ask for Follow-up").
+ *
+ * `guardWrite` is deliberately not used here: its question is "do you work here
+ * at all", and a salesperson whose only power is `lead` still works here. That is
+ * what the three ticks in `plan.ts` are for.
+ */
+function salesAct(c: any, action: 'lead' | 'lfup' | 'lwon') {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  if (caps[action]) return null;
+  const words = {
+    lead: 'Recording an enquiry',
+    lfup: 'Setting a follow-up date',
+    lwon: 'Closing a deal as won or lost',
+  } as const;
+  return c.json({
+    error: 'forbidden',
+    message: `${words[action]} needs its own tick. An admin can give it in Access control, under Sales & CRM.`,
+  }, 403);
+}
+
+/**
+ * What the shop's own rate per kWp is, for valuing a lead nobody has priced.
+ *
+ * Read from settings rather than compiled in: it is a commercial decision that
+ * moves, and a constant in a Worker file would be wrong the week it moved. Zero
+ * means "not set", and `leadValue` then declines to invent a number rather than
+ * reporting every unpriced enquiry as worth nothing.
+ */
+function shopRatePerKwp(settings: any): number {
+  const candidates = [settings && settings.rate_per_kwp, settings && settings.sales_rate_per_kwp];
+  for (const v of candidates) {
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return 0;
+}
+
+/** A lead, with its arithmetic already done by `sales.ts`. */
+function leadView(row: any, today: string, ratePerKwp: number) {
+  const money = leadValue({
+    kwp: row.kwp, value: row.value, quoted: row.quoted_amount,
+  }, ratePerKwp);
+  return {
+    ...row,
+    stage_label: leadStageLabel(row.stage),
+    open: leadIsOpen(row.stage),
+    chase: leadChase(row, today),
+    overdue: leadOverdue(row, today),
+    next: leadNext(row, today),
+    value_calc: money.amount,
+    value_source: money.source,
+    source_label: leadSourceLabel(row.source || ''),
+    lost_label: lostReasonLabel(row.lost_reason || ''),
+    progress: leadProgress(row.stage),
+  };
+}
+
+app.get('/api/leads', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const today = todayISO();
+  const settings = await getSettings(c.env.DB);
+  const ratePerKwp = shopRatePerKwp(settings);
+  const rows = await listLeads(c.env.DB, {
+    stage: c.req.query('stage') || undefined,
+    owner: c.req.query('owner') || undefined,
+  });
+  // A quotation's total, where a lead has one, so the board can value a deal at
+  // the number the customer actually saw rather than at a guess.
+  const quotes = await listQuotes(c.env.DB);
+  const quotedById = new Map(quotes.map((q: any) => [String(q.id), Number(q.total) || 0]));
+  const enriched = rows.map((r) => ({
+    ...r,
+    quoted_amount: r.quote_id ? (quotedById.get(String(r.quote_id)) || 0) : 0,
+  }));
+  const leads = enriched.map((r) => leadView(r, today, ratePerKwp));
+  const months = monthsWithTargets(await listSalesTargets(c.env.DB));
+  return c.json({
+    ok: true,
+    today,
+    ratePerKwp,
+    leads,
+    stages: LEAD_STAGES,
+    sources: LEAD_SOURCES,
+    lostReasons: LOST_REASONS,
+    funnel: leadFunnel(enriched.map((r) => ({ ...r, quoted: r.quoted_amount, owner: r.owner_name })) as any, today, ratePerKwp),
+    lost: lostBreakdown(enriched as any),
+    reps: repScoreboard(enriched.map((r) => ({ ...r, quoted: r.quoted_amount, owner: r.owner_name })) as any, today, ratePerKwp),
+    targets: await targetBoard(c.env.DB, today),
+    months,
+  });
+});
+
+/** The months that have a target, newest first, so the screen offers the right ones. */
+function monthsWithTargets(rows: Array<{ month: string }>): string[] {
+  const set = new Set(rows.map((r) => String(r.month)));
+  set.add(todayISO().slice(0, 7));
+  return [...set].sort().reverse();
+}
+
+/**
+ * Target against bookings, for the shop and for each person.
+ *
+ * "Booked" is won leads, valued the way the board values them. That is a choice
+ * and it is the defensible one: the thing a sale is measured by here is the deal
+ * the customer said yes to, not the invoice that follows it, because the plant
+ * books capacity the day the deal lands.
+ */
+async function targetBoard(db: D1Database, today: string) {
+  const month = today.slice(0, 7);
+  const rows = await listLeads(db);
+  const settings = await getSettings(db);
+  const ratePerKwp = shopRatePerKwp(settings);
+  const quotes = await listQuotes(db);
+  const quotedById = new Map(quotes.map((q: any) => [String(q.id), Number(q.total) || 0]));
+  const targets = await listSalesTargets(db);
+
+  const wonIn = (ownerName: string | null) =>
+    rows.filter((r) =>
+      r.stage === 'won' &&
+      String(r.closed_at || '').slice(0, 7) === month &&
+      (ownerName === null || String(r.owner_name || '') === ownerName))
+      .reduce((s, r) => s + leadValue({
+        kwp: r.kwp, value: r.value,
+        quoted: r.quote_id ? quotedById.get(String(r.quote_id)) : 0,
+      }, ratePerKwp).amount, 0);
+
+  const shopTarget = Number(targets.find((t) => t.owner_sub === '' && t.month === month)?.amount) || 0;
+  const perRep = targets
+    .filter((t) => t.month === month && t.owner_sub !== '')
+    .map((t) => ({
+      owner: t.owner_sub,
+      amount: Number(t.amount) || 0,
+      ...targetPace(Number(t.amount) || 0, wonIn(t.owner_sub), month, today),
+    }));
+
+  return {
+    month,
+    shop: { amount: shopTarget, ...targetPace(shopTarget, wonIn(null), month, today) },
+    reps: perRep,
+    // Every target anyone has written for a month that is not this one, so the
+    // screen can show history without a second request.
+    all: targets,
+  };
+}
+
+app.get('/api/leads/:id', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const row = await getLead(c.env.DB, c.req.param('id'));
+  if (!row) return c.json({ error: 'not_found', message: 'No such lead' }, 404);
+  const today = todayISO();
+  const settings = await getSettings(c.env.DB);
+  const touches = await listLeadTouches(c.env.DB, row.id);
+  let quoted = 0;
+  if (row.quote_id) {
+    const q = await getQuote(c.env.DB, String(row.quote_id));
+    quoted = q ? Number(q.quote.total) || 0 : 0;
+  }
+  return c.json({
+    ok: true,
+    today,
+    lead: leadView({ ...row, quoted_amount: quoted }, today, shopRatePerKwp(settings)),
+    touches: leadTimeline(touches as any),
+  });
+});
+
+app.post('/api/leads', async (c) => {
+  const denied = salesAct(c, 'lead');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const body = await jsonBody(c).catch(() => ({} as any));
+
+  // A closed lead is a decision somebody already took. Moving it is the one edit
+  // that could undo that quietly - see `leadMayMove` in `sales.ts` for why the
+  // ends are one-way.
+  if (body && body.id) {
+    const before = await getLead(c.env.DB, String(body.id));
+    if (before) {
+      const move = leadMayMove(before.stage, String(body.stage || before.stage));
+      if (!move.ok) {
+        return c.json({ error: 'closed', message: move.why }, 409);
+      }
+    }
+  }
+
+  const problems = leadProblems(body || {});
+  if (problems.length) {
+    return c.json({ error: 'invalid', message: problems[0], problems }, 400);
+  }
+
+  // A fresh lead is owned by whoever is entering it unless somebody else is named:
+  // "whose enquiry is this" is the question the scoreboard is built on, and a
+  // lead with no owner shows up under "(nobody)" forever.
+  const input = { ...(body || {}) };
+  if (!input.id && !input.owner_sub) {
+    input.owner_sub = me.name;
+    input.owner_name = me.name;
+  }
+  if (input.owner_sub && !input.owner_name) input.owner_name = String(input.owner_sub);
+
+  const saved = await saveLead(c.env.DB, input, me.sub);
+  if (!saved) return c.json({ error: 'bad_request', message: 'A lead needs a name' }, 400);
+
+  // The stage a lead is in and the story of how it got there are written in one
+  // act, because two acts is two chances for them to disagree.
+  const stage = String(input.stage || 'new');
+  if (saved.created) {
+    await addLeadTouch(c.env.DB, {
+      leadId: saved.id, kind: 'created', stage,
+      note: `Enquiry recorded${input.source ? ` (${leadSourceLabel(String(input.source))})` : ''}`,
+      nextOn: input.follow_up_on || null, bySub: me.sub, byName: me.name,
+    });
+  } else {
+    await addLeadTouch(c.env.DB, {
+      leadId: saved.id, kind: 'edit', stage,
+      note: null, nextOn: input.follow_up_on || null, bySub: me.sub, byName: me.name,
+    });
+  }
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', saved.id, saved.created ? 'created' : 'edited',
+    `${saved.no}: ${String(input.prospect || '')} - ${leadStageLabel(stage)}`);
+  return c.json({ ok: true, id: saved.id, no: saved.no, created: saved.created, ...await receipt(c) });
+});
+
+/**
+ * Move a lead, and say why in a line.
+ *
+ * A stage change is its own route rather than a field on the edit form because
+ * it is the event the whole desk is about: it is what write-ups report, what the
+ * funnel counts, and what a rep does four times before lunch. Burying it inside
+ * a general save makes "how long did this sit at quoted" unanswerable.
+ */
+app.post('/api/leads/:id/stage', async (c) => {
+  const id0 = c.req.param('id');
+  // Which tick this needs depends on where it is going, so the body is read
+  // first and the act is chosen from it: moving a deal along is Follow-up work,
+  // and ending it - won, or lost with a reason - is the tick that moves the
+  // numbers a review is held on.
+  const peek = await jsonBody(c).catch(() => ({} as any));
+  const targetStage = String((peek && peek.stage) || '');
+  const needs = targetStage === 'won' || targetStage === 'lost' ? 'lwon' : 'lfup';
+  const denied = salesAct(c, needs);
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const id = id0;
+  const body = peek;
+  const to = String((body && body.stage) || '');
+  const before = await getLead(c.env.DB, id);
+  if (!before) return c.json({ error: 'not_found', message: 'No such lead' }, 404);
+
+  const move = leadMayMove(before.stage, to);
+  if (!move.ok) return c.json({ error: 'closed', message: move.why }, 409);
+
+  if (to === 'lost') {
+    const why = leadLostProblem(body && body.lost_reason, body && body.lost_note);
+    if (why) return c.json({ error: 'invalid', message: why }, 400);
+  }
+
+  const saved = await saveLead(c.env.DB, {
+    ...before,
+    stage: to,
+    follow_up_on: body && body.follow_up_on !== undefined ? body.follow_up_on : before.follow_up_on,
+    lost_reason: to === 'lost' ? body && body.lost_reason : null,
+    lost_note: to === 'lost' ? body && body.lost_note : null,
+    closed_at: to === 'won' || to === 'lost' ? todayISO() : null,
+  }, me.sub);
+  if (!saved) return c.json({ error: 'bad_request' }, 400);
+
+  await addLeadTouch(c.env.DB, {
+    leadId: id, kind: 'stage', stage: to,
+    note: (body && body.note) || null,
+    nextOn: body && body.follow_up_on ? String(body.follow_up_on) : null,
+    bySub: me.sub, byName: me.name,
+  });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', id, 'stage',
+    `${before.no}: ${leadStageLabel(before.stage)} -> ${leadStageLabel(to)}`);
+  return c.json({ ok: true, stage: to, note: move.why || null, ...await receipt(c) });
+});
+
+/**
+ * A call happened, or a note was written against a lead.
+ *
+ * The follow-up date is set in the same act as the note, because "I rang them
+ * and they said call back Thursday" is one thought and typing it into two boxes
+ * is how the Thursday gets lost. An empty date clears it, which is how somebody
+ * says "do not chase this again".
+ */
+app.post('/api/leads/:id/touch', async (c) => {
+  const denied = salesAct(c, 'lead');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  // Logging the call is one act; promising the next one is another.
+  const setsDate = body && body.next_on !== undefined && String(body.next_on || '') !== '';
+  if (setsDate && !(c.get('caps') || {}).lfup) {
+    return c.json({
+      error: 'forbidden',
+      message: 'Logging the call is fine. Setting the next date needs Follow-up - an admin can give it in Access control.',
+    }, 403);
+  }
+  const before = await getLead(c.env.DB, id);
+  if (!before) return c.json({ error: 'not_found', message: 'No such lead' }, 404);
+  if (!leadIsOpen(before.stage)) {
+    return c.json({
+      error: 'closed',
+      message: `${before.no} is ${leadStageLabel(before.stage).toLowerCase()} and does not take follow-ups.`,
+    }, 409);
+  }
+  const nextOn = body && body.next_on !== undefined ? String(body.next_on || '').slice(0, 10) : undefined;
+  await addLeadTouch(c.env.DB, {
+    leadId: id, kind: String((body && body.kind) || 'call'),
+    stage: before.stage,
+    note: body && body.note ? String(body.note) : null,
+    nextOn: nextOn || null,
+    bySub: me.sub, byName: me.name,
+  });
+  // `last_touch_at` and `follow_up_on` move with it, so the board's ordering is
+  // one column read rather than a join against the history on every draw.
+  await saveLead(c.env.DB, {
+    ...before,
+    last_touch_at: todayISO(),
+    follow_up_on: nextOn !== undefined ? nextOn : before.follow_up_on,
+  }, me.sub);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', id, 'touch',
+    `${before.no}: follow-up recorded${nextOn ? `, next ${nextOn}` : ''}`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+app.delete('/api/leads/:id', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const me: User = c.get('user');
+  if (!(c.get('caps') || {}).delete) {
+    return c.json({ error: 'forbidden', message: 'Deleting an enquiry needs the Delete control' }, 403);
+  }
+  const row = await getLead(c.env.DB, c.req.param('id'));
+  if (!row) return c.json({ error: 'not_found', message: 'No such lead' }, 404);
+  // A won lead became an order. Deleting the enquiry would leave the order
+  // without the record of where it came from, and the win rate would drop by one
+  // for a deal that is still being built in the shed.
+  if (row.stage === 'won' || row.order_id) {
+    return c.json({
+      error: 'converted',
+      message: `${row.no} is won and became an order. Delete the order instead if that is what you mean.`,
+    }, 409);
+  }
+  await deleteLead(c.env.DB, row.id);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', row.id, 'deleted',
+    `${row.no}: ${row.prospect} deleted`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+/**
+ * A lead becomes an order.
+ *
+ * Deliberately the last step and deliberately manual. The obvious "one click"
+ * would raise an order from a lead with no customer, no rate and no PO, which is
+ * the form the shop has to fill in properly anyway - so the link is recorded and
+ * the order itself is raised on the order book, where the customer master and
+ * the quotation already live. What this route does is close the loop on the
+ * lead: its stage, its order id, its customer.
+ */
+app.post('/api/leads/:id/convert', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  // Raising an order is a different power from working an enquiry. A rep may
+  // open the desk without being trusted to put work on the plant.
+  const canOrder = guard(c, 'order');
+  if (canOrder) return canOrder;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const before = await getLead(c.env.DB, id);
+  if (!before) return c.json({ error: 'not_found', message: 'No such lead' }, 404);
+  if (before.stage !== 'won') {
+    return c.json({
+      error: 'not_won',
+      message: 'Only a won enquiry becomes an order. Mark it won first - that is the moment the customer said yes.',
+    }, 409);
+  }
+  const orderId = String((body && body.order_id) || '').trim();
+  if (!orderId) return c.json({ error: 'bad_request', message: 'Which order? Give the order id.' }, 400);
+  const order = await c.env.DB.prepare('SELECT id, customer FROM orders WHERE id = ?').bind(orderId).first<any>();
+  if (!order) return c.json({ error: 'not_found', message: `There is no order ${orderId}` }, 404);
+  if (before.order_id) {
+    return c.json({
+      error: 'converted',
+      message: `${before.no} already points at ${before.order_id}.`,
+    }, 409);
+  }
+  await saveLead(c.env.DB, { ...before, order_id: orderId, customer_id: before.customer_id }, me.sub);
+  await addLeadTouch(c.env.DB, {
+    leadId: id, kind: 'converted', stage: before.stage,
+    note: `Became order ${orderId}`, bySub: me.sub, byName: me.name,
+  });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', orderId, 'lead',
+    `${before.no}: ${before.prospect} became this order`);
+  return c.json({ ok: true, order_id: orderId, ...await receipt(c) });
+});
+
+/**
+ * A month's number, per person or for the shop.
+ *
+ * One route for both because they are the same row with a different key, and a
+ * second route would be a second place for "which month" to be decided. `sub` of
+ * empty means the whole shop.
+ */
+app.post('/api/sales/target', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const me: User = c.get('user');
+  // A target is a commitment the shop is held to, so it is not something every
+  // rep writes for themselves.
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  const who = String((c.get('user') as User).role || '');
+  const maySet = caps.ovr || who === 'owner' || who === 'admin' || who === 'manager';
+  if (!maySet) {
+    return c.json({
+      error: 'forbidden',
+      message: 'Setting a target is a manager\'s job. Ask for the Override control if you need it.',
+    }, 403);
+  }
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const month = String((body && body.month) || '').slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(month)) {
+    return c.json({ error: 'bad_request', message: 'Which month? Give it as 2026-12.' }, 400);
+  }
+  const amount = Number((body && body.amount) || 0);
+  if (!Number.isFinite(amount) || amount < 0) {
+    return c.json({ error: 'bad_request', message: 'A target is an amount in rupees, zero or more.' }, 400);
+  }
+  await setSalesTarget(c.env.DB, String((body && body.sub) || ''), month, amount, me.sub);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'settings', 'sales-target', 'target',
+    `${month}: target ${amount} for ${String((body && body.sub) || 'the shop')}`);
+  return c.json({ ok: true, month, amount, ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- when the money comes in
@@ -7225,6 +7708,10 @@ const BACKUP_TABLES = [
   // Work asked for and not yet done. Not a cache: a request somebody made that
   // the next person has to answer.
   'stage_requests',
+  // The sales desk: the enquiries themselves, the story of how each one moved,
+  // and the numbers the shop is held to. Lose these and the win rate, the
+  // funnel and the reason last quarter was bad all go with them.
+  'leads', 'lead_touches', 'sales_targets',
   // The bytes of a file. `attachments` without these restores an index of
   // filenames pointing at nothing.
   'attachment_chunks',

@@ -11,6 +11,9 @@ export const ACCESS_ACTIONS = [
   // may stop the order.
   'hold',
   'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp',
+  // The sales desk's three acts, and they are three because they are three
+  // different amounts of trust - see the note below on why they are not one.
+  'lead', 'lfup', 'lwon',
   // Sending a document out of the building: a mail to a customer, a share link,
   // a WhatsApp hand-off. It is deliberately its own tick rather than part of
   // `disp`: recording that a lorry left and telling the customer about it are
@@ -18,6 +21,30 @@ export const ACCESS_ACTIONS = [
   'send',
 ] as const;
 export type AccessAction = (typeof ACCESS_ACTIONS)[number];
+
+/**
+ * Why the sales desk is three ticks and not one.
+ *
+ * `page_sales` decides who reads the board. That is a different question from
+ * what they may do on it, and the shop asks the second one constantly: a field
+ * engineer should be able to put an enquiry in and follow it up, but closing one
+ * as lost is a judgement that changes the shop's own record of why it is not
+ * getting the work. A telecaller takes the calls; the person who decides a deal
+ * is dead is the one who has to say why.
+ *
+ * So:
+ *
+ *  - `lead` - record an enquiry and log a call against it. The two acts of
+ *    somebody whose job is to answer the phone and keep the note.
+ *  - `lfup` - give the enquiry its next date. Without it a lead can be created
+ *    and read, and can still drift: the follow-up is the promise, and who makes
+ *    promises is worth deciding.
+ *  - `lwon` - close a deal one way or the other: won, or lost with a reason.
+ *    This is the one that moves the numbers a review is held on.
+ *
+ * None of them raises an order. A won lead becomes work through `order`, under
+ * Orders, which is where putting work on the plant has always lived.
+ */
 
 /**
  * The screens themselves, ticked one by one.
@@ -32,6 +59,15 @@ export type AccessAction = (typeof ACCESS_ACTIONS)[number];
 export const WORK_PAGES = [
   'page_dashboard', 'page_orders', 'page_design', 'page_dispatch', 'page_reports',
   'page_customers', 'page_capacity', 'page_analytics',
+  // The sales desk. Its own tick and not `page_orders`, because the two answer
+  // different questions: the order book is the work the plant has agreed to do,
+  // and a lead is a conversation that may never become work. Somebody who may
+  // read every order in the shed has no business reading a prospect's phone
+  // number, and a salesperson chasing enquiries should not have to be trusted
+  // with the production schedule to do it. The quote carryover below keeps the
+  // existing rule - quoting still follows Orders - so nothing gained a door and
+  // nothing lost one.
+  'page_sales',
   // One desk per floor. A floor that had no screen reads the order book and
   // guesses; these are the same three questions the Design desk asks, asked
   // where the work actually happens.
@@ -78,6 +114,18 @@ export const PAGES: PageDef[] = [
     // "material" is two places to disagree about whether it was booked.
     key: 'page_orders', label: 'Orders', group: 'Work',
     controls: ['order', 'sal', 'hold', 'approve', 'delete'],
+  },
+  // The enquiry, before there is a customer - a screen of its own and no
+  // controls of its own, because the acts on it (record, log a call, close as
+  // lost) are the working of a lead rather than a plant permission. Raising the
+  // order a won lead becomes is `order`, under Orders, where it already lived.
+  {
+    // Three ticks, in the order a lead travels: record it, give it a next date,
+    // end it. A screen with no controls of its own would be one decision for the
+    // whole desk, and the shop does not make it that way - see the note on
+    // `lead`/`lfup`/`lwon` above.
+    key: 'page_sales', label: 'Sales & CRM', group: 'Work',
+    controls: ['lead', 'lfup', 'lwon'],
   },
   { key: 'page_design', label: 'Design desk', group: 'Work', controls: ['des', 'apr', 'das'] },
   { key: 'page_purchase', label: 'Purchase desk', group: 'Work', controls: ['mat'] },
@@ -164,7 +212,21 @@ export const DEFAULT_ACCESS: AccessMap = {
   // `order` is listed even though the department also has to allow it: the tick
   // is what an admin unticks to take order entry away, and a default that leaves
   // it out would show the box empty while every Sales editor raised orders.
-  editor: ['order', 'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp', ...STAFF_PAGES],
+  // `lead`/`lfup` are the desk's everyday work and an editor had all of it
+  // before this was split, so they keep it - taking an ability away in an
+  // upgrade is the one thing a version step must never do quietly. `lwon` is
+  // *not* here: closing a deal as lost is the judgement this split exists for,
+  // and it becomes a tick somebody makes on purpose.
+  editor: ['order', 'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp',
+    'lead', 'lfup', ...STAFF_PAGES],
+  // A rep is an editor whose day is the sales desk. The tick is a page, so it
+  // changes what they can open and nothing about what they can do - a rep still
+  // cannot raise an order without the Sales department allowing it.
+  // `page_sales` arrives through STAFF_PAGES (it is a work page), and listing it
+  // twice here made the default save a list the matrix then stored twice - which
+  // read as "access changed" on every subsequent save and locked an owner out of
+  // their own Settings. One mention, from the one place every role gets it.
+  'sales rep': ['order', 'sal', 'lead', 'lfup', 'lwon', ...STAFF_PAGES],
   viewer: [...STAFF_PAGES],
 };
 
@@ -178,7 +240,7 @@ export const DEFAULT_ACCESS: AccessMap = {
  * to gain the tick the role already had, or the upgrade itself would take order
  * entry away from every Sales editor - the opposite of a fix.
  */
-export const ACCESS_VERSION = 10;
+export const ACCESS_VERSION = 12;
 
 /**
  * Bring a stored settings row up to the Access rules in this build.
@@ -360,6 +422,26 @@ export function withAccessVersion<S extends {
     const list = access.owner;
     if (Array.isArray(list) && !list.includes('page_activity')) list.push('page_activity');
   };
+  // The sales desk follows the order book, for roles and for nobody else: a
+  // department rule and a personal list can only ever *narrow* what a role
+  // holds, so the role is the one place this grant has to land.
+  // The two acts that were implicit in "may open the desk" until v12. Given to
+  // whoever holds the screen, because that is exactly what they could do the day
+  // before the split.
+  const giveSalesActs = (access: AccessMap) => {
+    for (const list of Object.values(access)) {
+      if (!Array.isArray(list) || !list.includes('page_sales')) continue;
+      if (!list.includes('lead')) list.push('lead');
+      if (!list.includes('lfup')) list.push('lfup');
+    }
+  };
+  const giveSales = (access: AccessMap) => {
+    for (const list of Object.values(access)) {
+      if (Array.isArray(list) && list.includes('page_orders') && !list.includes('page_sales')) {
+        list.push('page_sales');
+      }
+    }
+  };
   if (from < 9) {
     for (const [role, list] of Object.entries(access)) if (Array.isArray(list)) giveDesks(list, role);
     const accessDept = copyListMap(s.accessDept);
@@ -381,6 +463,43 @@ export function withAccessVersion<S extends {
   // for the sake of a download.
   if (from < 10) {
     giveBackup(access);
+    // v10 -> v11 rides in the same pass, for the reason every step since v7 has:
+    // a workspace still on v6 must not stop at the backup tick and never reach
+    // the sales desk.
+    giveSales(access);
+    return { ...s, access, accessVersion: ACCESS_VERSION };
+  }
+  // v10 -> v11: the sales desk, given to exactly the people who already quote.
+  //
+  // Quoting is gated on `page_orders` today (see PAGE_OF_VIEW in the browser),
+  // and a sales desk that arrived ticked nowhere would be a tab that opens a
+  // blank screen for the whole shop - the v6 -> v7 mistake with a new name.
+  //
+  // So it follows Orders, and follows it in the shape of an *implication* rather
+  // than a copy: whoever may open the order book may open the desk. Somebody who
+  // was given the desk on its own keeps it, because a list is only ever added to
+  // here. Nobody who could not quote gains a view of a prospect's phone number.
+  if (from < 11) {
+    giveSales(access);
+    // v11 -> v12 rides in the same pass: a workspace still on v6 must reach the
+    // sales ticks as well as the sales screen.
+    giveSalesActs(access);
+    return { ...s, access, accessVersion: ACCESS_VERSION };
+  }
+  // v11 -> v12: the sales desk's acts, split out of the screen.
+  //
+  // `page_sales` shipped with no controls of its own, which meant one decision
+  // for the whole desk: either somebody worked every enquiry or none. The three
+  // acts are now ticks. Two of them - record an enquiry, set its next date - go
+  // to everybody who already had the desk, because they already had that
+  // ability and an upgrade must not quietly take it away.
+  //
+  // `lwon` - closing a deal as won or lost - is *not* given to editors. It is
+  // the judgement the split exists for, and a role that never had a name for it
+  // should meet it as a box somebody ticks on purpose. Owners, admins, managers
+  // and the sales-rep preset hold it already, so no desk goes unworkable.
+  if (from < 12) {
+    giveSalesActs(access);
     return { ...s, access, accessVersion: ACCESS_VERSION };
   }
   return { ...s, access, accessVersion: ACCESS_VERSION };
