@@ -380,8 +380,12 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/key: 'board', label: 'Dashboard'/.test(app), 'the sales page opens on the dashboard');
   ok(/key: 'pipeline', label: 'Pipeline'/.test(app), 'the pipeline has its own tab, because a board needs width');
   ok(/key: 'desk', label: 'Enquiries'/.test(app), 'and the enquiry list has the third');
+  ok(/key: 'members', label: 'Members'/.test(app), 'Members is the fourth, which is the tab the shop asked for');
+  ok(/function dashMembersPage\(D\)/.test(app), 'and it is a page of its own, not the dashboard again');
+  ok(/function dashMember\(D\)/.test(app), 'with a person opened into their file');
   ok(!/key: 'team', label: 'Team'/.test(app), 'and there is no Team tab to lose the month in');
-  ok(/function dashPeople\(D\)/.test(app), 'the team is a strip on the dashboard, one row each');
+  ok(/function dashPeople\(D\)/.test(app), 'the team is also a strip on the dashboard, one row each');
+  ok(/\bsc-person-dot\b/.test(readFileSync('public/app.js', 'utf8')), 'a row is a dot, a name, a bar and a number');
   ok(/function dashFunnel\(fn\)/.test(app), 'the funnel is drawn on the pipeline page');
   ok(/function dashMonthPane\(D\)/.test(app), 'and a bar opens its month, because a bar that does nothing looks unfinished');
 

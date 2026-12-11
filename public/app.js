@@ -9065,6 +9065,69 @@ function dashMember(D) {
   </div>`;
 }
 
+/**
+ * The Members tab.
+ *
+ * "Who is on the desk" is a different question from "how is the month going", so
+ * it is its own tab - the one the shop asked for. It is the same list as the
+ * dashboard's strip, built by the same function, because two lists of the same
+ * people is two lists that disagree by the third release.
+ *
+ * A click opens the person's file: their numbers, their open / won / lost, their
+ * trend, and everything they are working on right now.
+ */
+function dashMembersPage(D) {
+  const d = D.data;
+  if (!d) {
+    return `<div class="sc-card">${D.error
+      ? `<div class="sc-fail"><p>The team could not be read.</p>
+           <p class="muted">${esc(D.error)}</p>
+           <button class="sc-btn" data-act="dash-reload">Try again</button></div>`
+      : `<div class="sc-skeleton"><i></i><i></i><i></i></div>`}</div>`;
+  }
+  const people = d.teams || [];
+  const measure = d.measure || 'value';
+  if (!people.length) {
+    return `<div class="sc-page">
+      ${dashControls(D)}
+      <div class="sc-card">
+        <div class="sc-card-head"><div><h2>Nobody on the desk</h2>
+          <p>Set a person's department to Sales and they appear here.</p></div></div>
+        <p class="sc-empty">Access control decides what a person may do; the department decides whether they are on this desk.</p>
+      </div>
+    </div>`;
+  }
+  return `<div class="sc-page">
+    ${dashControls(D)}
+    ${S.dash.member ? dashMember(D) : ''}
+    <div class="sc-card">
+      <div class="sc-card-head">
+        <div><h2>Members</h2><p>${people.length} in Sales. Open one for their file.</p></div>
+        <span class="sc-card-total">${esc(measureText(measureOf({ value: d.total.value, tons: d.total.tons, kwp: d.total.kwp, count: d.total.count }, measure), measure))}</span>
+      </div>
+      <div class="sc-people">
+        ${people.map((p) => {
+          const line = (d.owners || []).find((o) => o.sub === p.sub);
+          const ink = line ? ownerColour(line) : 'var(--text-3)';
+          const mine = measureOf({ value: p.value, tons: p.tons, kwp: p.kwp, count: p.count }, measure);
+          const file = (d.members || []).find((m) => m.sub === p.sub) || null;
+          const peak = Math.max(1, ...people.map((x) => measureOf(x, measure)));
+          // The same five columns as the dashboard strip: dot, name, bar,
+          // number, and the line under the number. A person who has enquiries
+          // but no order still gets a row, and the row says what they have.
+          return `<button class="sc-person${S.dash.member === p.sub ? ' on' : ''}" data-act="dash-member" data-sub="${esc(p.sub)}">
+            <i class="sc-person-dot" style="background:${ink}"></i>
+            <span class="sc-person-name">${esc(p.name)}</span>
+            <span class="sc-person-bar"><i style="width:${Math.round((mine / peak) * 100)}%;background:${ink}"></i></span>
+            <b class="sc-person-num">${esc(measureText(mine, measure))}</b>
+            <span class="sc-person-sub">${file && file.open ? `${file.open} open` : `${p.count} ${p.count === 1 ? 'order' : 'orders'}`}</span>
+          </button>`;
+        }).join('')}
+      </div>
+    </div>
+  </div>`;
+}
+
 /** The dashboard: five blocks, in the order the questions are asked. */
 function dashBoard() {
   const D = S.dash;
@@ -9285,30 +9348,35 @@ function dashQuality(D) {
 function viewSalesDash() {
   const D = S.dash;
   if (!D.data && !D.loading && !D.error) loadDash();
-  // Two tabs, not three. "Who sold what" is not a separate place from "how did
-  // we do": a manager reads the team strip while looking at the month, and
-  // sending them to another tab to answer the next question loses the first one.
-  // The strip sits at the bottom of the dashboard and opens a person in a sheet.
-  // Three places, each answering one question, because the last build put all
-  // three answers on one page and the page became a wall:
+  // Four places, each answering one question, because the last build put all of
+  // them on one page and the page became a wall:
   //
   //   Dashboard - how is the month going
   //   Pipeline  - what am I doing about it
   //   Enquiries - the list of everybody
+  //   Members   - who is on the desk, and their file
   //
-  // The team is not a tab: "who sold what" is read while looking at the month,
-  // so the strip lives on the dashboard and a person opens as a sheet.
+  // Members is the shop's own ask. The dashboard still carries the strip,
+  // because "who sold what" is read while looking at the month - but the tab is
+  // where a person is opened, and it is the same list built by the same code, so
+  // the two can never disagree.
   const tabs = [
     { key: 'board', label: 'Dashboard' },
     { key: 'pipeline', label: 'Pipeline' },
     { key: 'desk', label: 'Enquiries' },
+    // The shop asked for this one by name: the people on the desk, and their
+    // file behind a click. It is not the Team page in Settings - that is the
+    // whole shop; this is the six people who sell.
+    { key: 'members', label: 'Members' },
   ];
   const tab = tabs.some((t) => t.key === D.tab) ? D.tab : 'board';
   return `<div class="dash-tabs">
     ${tabs.map((t) => `<button class="dash-tab${tab === t.key ? ' on' : ''}"
       data-act="dash-tab" data-tab="${t.key}">${esc(t.label)}</button>`).join('')}
   </div>
-  ${tab === 'desk' ? viewSales() : (tab === 'pipeline' ? dashPipelinePage() : dashBoard())}`;
+  ${tab === 'desk' ? viewSales()
+    : (tab === 'pipeline' ? dashPipelinePage()
+      : (tab === 'members' ? dashMembersPage(D) : dashBoard()))}`;
 }
 
 /** The tab, turned into rows. Kept apart from the markup so the smoke can test it. */

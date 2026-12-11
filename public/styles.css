@@ -7756,3 +7756,10 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .conn-grid { grid-template-columns: minmax(0, 1fr); }
   .conn-head h2 { font-size: 22px; }
 }
+
+/* A member row that is open, on the Members tab. The file below it is the same
+   sheet the dashboard opens, so the row only has to say which one is showing. */
+.sc-person.on { background: var(--s-soft); box-shadow: inset 2px 0 0 var(--s-accent); }
+
+/* The Members tab's own spacing: the file sits under the list that opened it. */
+.sc-page > .sc-sheet { margin-top: -4px; }
