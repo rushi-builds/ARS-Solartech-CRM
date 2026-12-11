@@ -4153,6 +4153,21 @@ app.get('/api/sales/board', async (c) => {
   const buckets = monthBuckets(windowRows(deals, bucketFrom, period.to || today), bucketFrom, period.to || today, today);
 
   const owners = byOwner(inPeriod, (sub, fallback) => who.nameFor(sub, fallback), measure);
+  // A person with enquiries but no order yet is still a person on the team, and
+  // their card has to be clickable - a zero bar that does nothing is a dead end
+  // on the one screen that is supposed to start a conversation about them.
+  const ownerSeen = new Set(owners.map((o) => o.sub));
+  for (const l of (leadRows || []) as any[]) {
+    const sub = String(l.owner_sub || '').trim() || who.subFor(String(l.owner_name || ''));
+    if (!sub || ownerSeen.has(sub)) continue;
+    ownerSeen.add(sub);
+    const name = who.nameFor(sub, String(l.owner_name || ''));
+    if (!name) continue;
+    owners.push({
+      sub, name, value: 0, tons: 0, kwp: 0, count: 0, share: 0,
+      colour: owners.length,
+    } as any);
+  }
 
   // Targets for the months on the chart, so the bar chart can draw the line the
   // shop set rather than only the line it managed.
@@ -4242,6 +4257,78 @@ app.get('/api/sales/board', async (c) => {
       next: nextActionFor(c, dwell[c.stage] === undefined ? null : dwell[c.stage]),
     })),
   }));
+  /**
+   * One person's file: what they brought, what is open, and what they lost.
+   *
+   * A leaderboard that only counts wins rewards the wrong thing - a rep with
+   * twelve enquiries and three orders may be working harder than one with three
+   * enquiries and three orders. So each person carries their own funnel, and the
+   * board shows the rate as well as the total.
+   */
+  const byPerson = new Map<string, {
+    open: number; openValue: number; won: number; wonValue: number;
+    lost: number; lostValue: number; leads: any[];
+  }>();
+  const personOf = (l: any): string => String(l.owner_sub || '') || (who.subFor(String(l.owner_name || '')) || '');
+  for (const l of (leadRows || []) as any[]) {
+    const sub = personOf(l);
+    if (!sub) continue;
+    if (!byPerson.has(sub)) byPerson.set(sub, { open: 0, openValue: 0, won: 0, wonValue: 0, lost: 0, lostValue: 0, leads: [] });
+    const box = byPerson.get(sub)!;
+    const worth = leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+    if (leadIsOpen(String(l.stage))) { box.open += 1; box.openValue += worth; }
+    else if (l.stage === 'won') { box.won += 1; box.wonValue += worth; }
+    else if (l.stage === 'lost') { box.lost += 1; box.lostValue += worth; }
+    box.leads.push({
+      id: String(l.id), no: String(l.no || ''), prospect: String(l.prospect || ''),
+      stage: String(l.stage || ''), value: worth,
+      follow_up_on: l.follow_up_on ? String(l.follow_up_on).slice(0, 10) : null,
+      last_touch_at: lastTouch.get(String(l.id)) || l.created_at || null,
+      closed_at: l.closed_at ? String(l.closed_at).slice(0, 10) : null,
+      lost_reason: l.lost_reason ? String(l.lost_reason) : null,
+    });
+  }
+  const memberFiles = [...byPerson.entries()].map(([sub, box]) => {
+    const decided = box.won + box.lost;
+    return {
+      sub,
+      name: who.nameFor(sub, null),
+      ...box,
+      winRate: decided > 0 ? Math.round((box.won / decided) * 100) : null,
+      decided,
+    };
+  });
+
+  /**
+   * Why the shop loses, and which source actually pays.
+   *
+   * Two questions that are cheap to answer here and impossible to answer from a
+   * total: a channel that sends three enquiries and wins two is better than one
+   * that sends thirty and wins three, and a "rate too high" loss is a pricing
+   * decision while "stopped answering" is a follow-up decision. Neither is worth
+   * a separate screen; both are worth one line each.
+   */
+  const lossRows = ((leadRows || []) as any[]).filter((l) => l.stage === 'lost');
+  const lossBy = new Map<string, { label: string; count: number; value: number }>();
+  for (const l of lossRows) {
+    const key = String(l.lost_reason || 'other');
+    if (!lossBy.has(key)) lossBy.set(key, { label: lostReasonLabel(key), count: 0, value: 0 });
+    const row = lossBy.get(key)!;
+    row.count += 1;
+    row.value += leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+  }
+  const sourceRows = new Map<string, { label: string; leads: number; won: number; value: number }>();
+  for (const l of (leadRows || []) as any[]) {
+    const key = String(l.source || 'other');
+    if (!sourceRows.has(key)) sourceRows.set(key, { label: leadSourceLabel(key), leads: 0, won: 0, value: 0 });
+    const row = sourceRows.get(key)!;
+    row.leads += 1;
+    if (l.stage === 'won') {
+      row.won += 1;
+      row.value += leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+    }
+  }
+
   const weighted = cards.reduce(
     (sum, c) => sum + c.value * ((oddsOf.get(c.stage) || { rate: 0.5 }).rate), 0,
   );
@@ -4262,6 +4349,12 @@ app.get('/api/sales/board', async (c) => {
       count: deltaOf(total.count, beforeTotal.count),
     },
     average: total.count ? Math.round(total.value / total.count) : 0,
+    members: memberFiles,
+    losses: [...lossBy.entries()].map(([key, v]) => ({ key, ...v }))
+      .sort((a, b) => b.count - a.count),
+    sourceQuality: [...sourceRows.entries()].map(([key, v]) => ({
+      key, ...v, rate: v.leads > 0 ? Math.round((v.won / v.leads) * 100) : null,
+    })).sort((a, b) => b.value - a.value || b.leads - a.leads),
     pipeline: {
       columns,
       cards,

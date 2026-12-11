@@ -9071,17 +9071,57 @@ function dashOwners(D) {
   </div>`;
 }
 
-/** The member picker's card: one person, their year, their orders. */
+/**
+ * One person's file.
+ *
+ * Opened from the team strip or from an owner bar, and it answers the four
+ * questions a manager actually asks about somebody: what did they bring, is the
+ * trend going the right way, where do their deals die, and what is still open.
+ *
+ * The funnel is per person on purpose. A leaderboard sorted by money hides the
+ * rep who generates twice the enquiries and converts half of them - which is a
+ * coaching conversation, not a ranking problem.
+ */
 function dashMember(D) {
   const d = D.data;
   const sub = S.dash.member;
   if (!d || !sub) return '';
   const rows = (d.deals || []).filter((x) => String(x.owner_sub || '') === sub);
   const line = (d.owners || []).find((o) => o.sub === sub);
+  // The enquiry side of a person's file is looked up by account, which is the
+  // only key that identifies a person. An owner line exists only when they have
+  // booked something, and a rep with eleven enquiries and no order yet is exactly
+  // the person a manager wants to open.
+  const file = (d.members || []).find((m) => m.sub === sub) || null;
   const ink = line ? ownerColour(line) : 'var(--accent)';
-  const name = line ? line.name : ((d.teams || []).find((t) => t.sub === sub) || {}).name || 'This member';
-  const total = rows.reduce((s, r) => s + (Number(r.value) || 0), 0);
-  const tons = rows.reduce((s, r) => s + (Number(r.mt) || 0), 0);
+  const name = (line && line.name) || (file && file.name)
+    || ((d.teams || []).find((t) => t.sub === sub) || {}).name || 'This member';
+  const total = rows.reduce((s2, r) => s2 + (Number(r.value) || 0), 0);
+  const tons = rows.reduce((s2, r) => s2 + (Number(r.mt) || 0), 0);
+  const kwp = rows.reduce((s2, r) => s2 + (Number(r.kwp) || 0), 0);
+  const avg = rows.length ? Math.round(total / rows.length) : 0;
+
+  // Their six months, from the same rows the chart above uses.
+  const months = [];
+  const byMonth = new Map();
+  for (const r of rows) {
+    const m = String(r.date || '').slice(0, 7);
+    if (!m) continue;
+    byMonth.set(m, (byMonth.get(m) || 0) + (Number(r.value) || 0));
+  }
+  const keys = [...byMonth.keys()].sort();
+  const peak = Math.max(1, ...byMonth.values());
+  for (const m of keys) {
+    months.push(`<i title="${esc(m)} · ${esc(inrShort(byMonth.get(m)))}"
+      style="height:${Math.max(6, Math.round((byMonth.get(m) / peak) * 100))}%"></i>`);
+  }
+
+  const funnel = file && (file.open + file.won + file.lost) > 0 ? [
+    { label: 'Open', n: file.open, cls: '' },
+    { label: 'Won', n: file.won, cls: 'good' },
+    { label: 'Lost', n: file.lost, cls: 'bad' },
+  ] : [];
+
   return `<div class="card dash-member" style="--member:${ink}">
     <div class="drawer-sec-head">
       <div class="lead"><span class="head-ico" style="background:${ink};color:#0b0d11">${icon('user')}</span>
@@ -9091,12 +9131,26 @@ function dashMember(D) {
         <button class="btn ghost small" data-act="dash-member" data-sub="">Close</button>
       </div>
     </div>
-    <div class="member-figs">
-      <div><span class="hint">Booked</span><b>${esc(inrShort(total))}</b></div>
-      <div><span class="hint">Orders</span><b>${rows.length}</b></div>
-      <div><span class="hint">Tonnage</span><b>${n1(tons)} MT</b></div>
-      <div><span class="hint">Capacity</span><b>${n1(rows.reduce((s, r) => s + (Number(r.kwp) || 0), 0))} kWp</b></div>
-    </div>
+    ${file && !rows.length ? `<div class="member-figs">
+      <div><span>Enquiries open</span><b>${file.open}</b></div>
+      <div><span>Won</span><b>${file.won}</b></div>
+      <div><span>Lost</span><b>${file.lost}</b></div>
+      <div><span>Open value</span><b>${esc(inrShort(file.openValue))}</b></div>
+      ${file.winRate !== null ? `<div><span>Win rate</span><b>${file.winRate}%<i class="member-thin"> of ${file.decided}</i></b></div>` : ''}
+    </div>` : `<div class="member-figs">
+      <div><span>Booked</span><b>${esc(inrShort(total))}</b></div>
+      <div><span>Orders</span><b>${rows.length}</b></div>
+      <div><span>Average order</span><b>${esc(inrShort(avg))}</b></div>
+      <div><span>Tonnage</span><b>${n1(tons)} MT</b></div>
+      <div><span>Capacity</span><b>${n1(kwp)} kWp</b></div>
+      ${file && file.winRate !== null ? `<div><span>Win rate</span><b>${file.winRate}%<i class="member-thin"> of ${file.decided}</i></b></div>` : ''}
+    </div>`}
+    ${months.length > 1 ? `<div class="member-trend">${months.join('')}</div>` : ''}
+    ${funnel.length ? `<div class="member-funnel">
+      ${funnel.map((f) => `<span class="${f.cls}"><b>${f.n}</b> ${esc(f.label.toLowerCase())}</span>`).join('')}
+      ${file.open ? `<span class="muted"><b>${esc(inrShort(file.openValue))}</b> open</span>` : ''}
+      ${file.lost ? `<span class="muted"><b>${esc(inrShort(file.lostValue))}</b> lost</span>` : ''}
+    </div>` : ''}
     ${rows.length ? `<div class="table-wrap"><table>
       <thead><tr><th>Order</th><th>Date</th><th>Customer</th><th class="num">kWp</th>
         <th class="num">MT</th><th class="num">Value</th><th>Stage</th><th></th></tr></thead>
@@ -9111,8 +9165,55 @@ function dashMember(D) {
         <td class="num"><button class="btn ghost small" data-act="open-order" data-id="${esc(r.id)}">Open</button></td>
       </tr>`).join('')}</tbody>
     </table></div>`
-      : `<div class="empty"><span>No order yet.</span>
-          <small class="hint">This member has not brought an order in this period. Their enquiries are on the Enquiries tab.</small></div>`}
+      : (file && file.leads.length ? `<div class="table-wrap"><table>
+          <thead><tr><th>Enquiry</th><th>Prospect</th><th>Stage</th><th class="num">Value</th><th>Next</th><th></th></tr></thead>
+          <tbody>${file.leads.map((l) => `<tr>
+            <td><span class="cust">${esc(l.no || l.id)}</span></td>
+            <td>${esc(l.prospect || '-')}</td>
+            <td>${esc(l.stage)}</td>
+            <td class="num">${esc(inrShort(l.value))}</td>
+            <td>${esc(l.follow_up_on || '-')}</td>
+            <td class="num"><button class="btn ghost small" data-act="dash-lead" data-id="${esc(l.id)}">Open</button></td>
+          </tr>`).join('')}</tbody>
+        </table></div>`
+        : `<div class="empty"><span>No order and no enquiry yet in this period.</span></div>`)}
+  </div>`;
+}
+
+/** Why deals are lost, and which channel actually pays. */
+function dashQuality(D) {
+  const d = D.data;
+  if (!d) return '';
+  const losses = d.losses || [];
+  const sources = d.sourceQuality || [];
+  if (!losses.length && !sources.length) return '';
+  return `<div class="grid cols-2 dash-sec">
+    <div class="card">
+      <div class="drawer-sec-head"><div class="lead"><span class="head-ico grey">${icon('warn')}</span>
+        <div><p class="h-eyebrow">Losses</p><h3>Why enquiries were lost</h3></div></div>
+        <small class="hint">${losses.reduce((s2, l) => s2 + l.count, 0)} lost</small></div>
+      <div class="quality-rows">
+        ${losses.length ? losses.map((l) => `<div class="quality-row">
+          <span class="q-name">${esc(l.label)}</span>
+          <span class="q-bar"><i style="width:${Math.round((l.count / losses[0].count) * 100)}%"></i></span>
+          <span class="q-num">${l.count}</span>
+          <span class="q-val">${esc(inrShort(l.value))}</span>
+        </div>`).join('') : '<p class="pipe-empty">Nothing has been lost.</p>'}
+      </div>
+    </div>
+    <div class="card">
+      <div class="drawer-sec-head"><div class="lead"><span class="head-ico grey">${icon('tag')}</span>
+        <div><p class="h-eyebrow">Channels</p><h3>Which source pays</h3></div></div>
+        <small class="hint">won, of everything that arrived</small></div>
+      <div class="quality-rows">
+        ${sources.length ? sources.slice(0, 6).map((q) => `<div class="quality-row">
+          <span class="q-name">${esc(q.label)}</span>
+          <span class="q-bar"><i style="width:${q.rate === null ? 0 : q.rate}%"></i></span>
+          <span class="q-num">${q.won}/${q.leads}</span>
+          <span class="q-val">${esc(inrShort(q.value))}</span>
+        </div>`).join('') : '<p class="pipe-empty">No enquiries with a source yet.</p>'}
+      </div>
+    </div>
   </div>`;
 }
 
@@ -9333,6 +9434,7 @@ function dashBoard() {
       </div>
     </div>
     ${dashRings(D)}
+    ${dashQuality(D)}
     ${dashTeam(D)}`;
 }
 

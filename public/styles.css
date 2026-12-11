@@ -7518,6 +7518,37 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 @media (max-width: 1100px) {
   .pipe-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+/* The member sheet: what one person brought, whether it is trending, and where
+ * their deals stop. The trend bars are the same six months the chart above uses,
+ * cut to one person. */
+.member-figs b { font-size: 17px; }
+.member-thin { font-style: normal; font-size: 10px; font-weight: 600; color: var(--text-3); }
+.member-trend {
+  display: flex; align-items: flex-end; gap: 5px; height: 34px;
+  padding: 0 16px 12px;
+}
+.member-trend i { display: block; flex: 1 1 0; border-radius: 3px 3px 0 0; background: var(--member, var(--accent)); opacity: .8; min-width: 6px; }
+.member-funnel {
+  display: flex; flex-wrap: wrap; gap: 16px; padding: 0 16px 12px;
+  font-size: 11px; color: var(--text-3);
+}
+.member-funnel b { color: var(--text); font-size: 14px; }
+.member-funnel .good b { color: #0f9d69; }
+.member-funnel .bad b { color: #d13b32; }
+.member-funnel .muted b { color: var(--text-3); }
+
+/* Why deals die, and which channel pays: two short lists, not two more charts. */
+.quality-rows { padding: 4px 16px 14px; display: flex; flex-direction: column; gap: 7px; }
+.quality-row { display: grid; grid-template-columns: minmax(70px, 118px) minmax(0, 1fr) 42px 58px; align-items: center; gap: 9px; }
+.q-name { font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; display: block; }
+.q-bar i { display: block; height: 100%; border-radius: 4px; background: #d13b32; }
+.quality-row:nth-child(1) .q-bar i { background: #d13b32; }
+.quality-row:nth-child(2) .q-bar i { background: #e8940f; }
+.quality-row:nth-child(3) .q-bar i { background: #f5a524; }
+.q-num { font-size: 11.5px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.q-val { font-size: 11px; color: var(--text-3); text-align: right; font-variant-numeric: tabular-nums; }
+
 @media (max-width: 760px) {
   .pipe-board { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; }
   .pipe-col { flex: 0 0 78%; scroll-snap-align: start; }
