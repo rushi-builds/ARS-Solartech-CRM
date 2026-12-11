@@ -5851,10 +5851,10 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
    The phone card below sets the same two selectors later, so the warm card it
    draws there is untouched: only a laptop sees the hairline. */
 .gate-form .note {
-  display: flex; flex-wrap: nowrap; align-items: center; gap: 12px;
-  margin-top: 18px; padding: 16px 0 0; border: 1px solid transparent; border-top-color: var(--line);
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 10px;
+  margin-top: 16px; padding: 13px 0 0; border: 1px solid transparent; border-top-color: var(--line);
   border-radius: 0; background: none; color: var(--text-2);
-  font-size: 14px; line-height: 1.5;
+  font-size: 12px; line-height: 1.55;
 }
 /* The shield is a column of its own and the sentence takes what is left. Without
    this the sentence asked for its full width on one line, the row wrapped, and
@@ -5863,8 +5863,8 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .gate-form .note > span { flex: 1 1 0%; min-width: 0; }
 .gate-form .note strong { color: var(--text); font-weight: 650; }
 .gate-form .note .gate-note-ico {
-  display: block; width: 46px; height: 46px; flex: 0 0 46px; margin: 0; opacity: 1;
-  filter: drop-shadow(0 0 5px rgba(124, 90, 255, 0.28));
+  display: block; width: 34px; height: 34px; flex: 0 0 34px; margin: 0; opacity: 1;
+  filter: drop-shadow(0 0 4px rgba(124, 90, 255, 0.24));
 }
 
 /* ── the sign-in card on a phone: the ARS sunrise card ─────────────
