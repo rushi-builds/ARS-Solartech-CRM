@@ -10911,6 +10911,12 @@ const POINT_LABEL = {
   dsp: 'Mark ready to dispatch',
   disp: 'Log a dispatch',
   send: 'Send documents to a customer',
+  // The Sales & CRM board's three acts: an enquiry, its follow-up, and the
+  // judgement that a deal is won or lost. Without these, Save would name the
+  // keys (`lead`, `lfup`, `lwon`) to the person reading it.
+  lead: 'Record an enquiry',
+  lfup: 'Set a follow-up',
+  lwon: 'Close a deal won or lost',
   users: 'Add people and change access',
   settings: 'Change the planning numbers',
   ovr: 'Override a step',
@@ -11048,7 +11054,7 @@ function accessCardHtml(canEdit, canPower) {
   // A label says the act; a detail line, where one is needed, says the reach of
   // it. Only the keys whose reach is wider than their name carry one.
   const POINT_DETAIL = {
-    settings: 'the planning days, capacity, holidays, chase timings, the notices and who owns a step',
+    settings: 'Also the holidays, chase timings, the notices and who owns a step.',
   };
   const tickBox = (key, label, detail) => {
     // An owner's Users box shows the matrix, which is the one thing that decides
@@ -11062,7 +11068,7 @@ function accessCardHtml(canEdit, canPower) {
     const custom = customKeys.has(key);
     return `<label class="access-tick${on ? ' on' : ''}${custom ? ' custom' : ''}">
       <input type="checkbox" data-access-tick="${esc(key)}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''} />
-      <span>${esc(label)}${detail ? `<i class="access-detail">${esc(detail)}</i>` : ''}</span>
+      <span>${esc(label)}${detail ? ` <i class="access-detail">${esc(detail)}</i>` : ''}</span>
       ${custom && canEdit ? `<button type="button" class="access-x" data-act="del-access-key" data-key="${esc(key)}" title="Remove this access control">×</button>` : ''}
     </label>`;
   };
@@ -11082,10 +11088,13 @@ function accessCardHtml(canEdit, canPower) {
   const drawControls = (page.controls || []).map((k) => [k, catalogue.get(k) || k]);
   const ticks = drawControls.map(([k, fallback]) => tickBox(k, POINT_LABEL[k] || fallback, POINT_DETAIL[k]));
 
+  // A department is many people, and a sentence that says "this person" over a
+  // floor is the screen forgetting who it is talking about.
+  const whose = person ? 'this person' : `everyone in ${esc(ui.dept)}`;
   const subtitle = page.key === 'page_workspace'
     ? 'Signing in, and any access the office adds for itself.'
     : (drawControls.length
-      ? 'Tick what this person may do here. Opening the page is the first point.'
+      ? `Tick what ${whose} may do here. Opening the page is the first point.`
       : 'There is nothing to do on this page beyond opening it.');
 
   const addAccess = page.key === 'page_workspace' ? `<div class="access-add">
