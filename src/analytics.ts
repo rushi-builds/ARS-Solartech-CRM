@@ -36,7 +36,9 @@
  *     guessing at a bar nobody can defend in a review.
  */
 
-import { round2 } from './sales';
+import {
+  round2, leadIsOpen, leadChase, leadOverdue, leadNext,
+} from './sales';
 
 // ------------------------------------------------------------------ the period
 
@@ -725,4 +727,215 @@ export function sparkPath(values: number[], width: number, height: number): stri
     const y = max > 0 ? round2(height - (v / max) * height) : round2(height);
     return `${i === 0 ? 'M' : 'L'}${x} ${y}`;
   }).join(' ');
+}
+
+/** Whole days from one date to another. Local, so this file stays pure. */
+function daysBetween(from: string, to: string): number {
+  const a = Date.parse(from + 'T00:00:00Z');
+  const b = Date.parse(to + 'T00:00:00Z');
+  if (!isFinite(a) || !isFinite(b)) return 0;
+  return Math.round((b - a) / 86400000);
+}
+
+// --------------------------------------------------------------- the pipeline
+
+/**
+ * What a stage is worth, weighted.
+ *
+ * The probabilities are **not** industry defaults pasted in. Each one is what
+ * this shop has actually converted at, computed from its own closed leads: of the
+ * enquiries that ever reached "quoted", how many were won. That makes the
+ * forecast an honest average of the shop's own behaviour instead of a number a
+ * vendor invented, and it gets better every month the desk is used.
+ *
+ * A stage nobody has closed from yet falls back to a mid-point rather than 0 or
+ * 1, and `samples` says how thin the evidence is so the screen can be quiet
+ * about it.
+ */
+export type StageOdds = { key: string; rate: number; samples: number; assumed: boolean };
+
+/**
+ * A new shop must not forecast zero.
+ *
+ * With three enquiries and no win yet, `won / pool` is 0%, which would price the
+ * whole pipeline at nothing - and a shop that has not closed anything yet is
+ * exactly the shop that needs the number most. So the rate is smoothed towards a
+ * flat prior with the weight of two observations: half a win's worth of belief
+ * spread over the funnel, shrinking as real results arrive. At 20 won from 40
+ * quoted the prior moves the answer by two points; at 2 from 4 it is doing most
+ * of the work, and `samples` says so.
+ */
+const PRIOR_WEIGHT = 2;
+const PRIOR_RATE = 0.5;
+
+export function stageOdds(reached: Array<{ key: string; reached: number }>, wonReached: number): StageOdds[] {
+  const won = Math.max(0, wonReached);
+  return (reached || []).map((step) => {
+    if (step.key === 'won') return { key: step.key, rate: 1, samples: won, assumed: false };
+    const pool = Math.max(0, step.reached);
+    const rate = (won + PRIOR_WEIGHT * PRIOR_RATE) / (pool + PRIOR_WEIGHT);
+    return {
+      key: step.key,
+      rate: Math.max(0.02, Math.min(0.98, rate)),
+      samples: pool,
+      // Thin evidence: the screen should not present this as history.
+      assumed: pool < 5 || won < 2,
+    };
+  });
+}
+
+/**
+ * The pipeline, as a board.
+ *
+ * One card per open enquiry, in the order they should be worked: the ones with
+ * nothing scheduled first, then the ones whose date has passed, then the rest -
+ * because the first kind is the kind that quietly expires.
+ *
+ * `daysIdle` is measured from the last thing that happened to the enquiry, not
+ * from when it was created: a three month old deal that was quoted yesterday is
+ * being worked, and calling it "old" teaches people to ignore the number.
+ */
+export type PipelineCard = {
+  id: string;
+  no: string;
+  prospect: string;
+  stage: string;
+  value: number;
+  kwp: number | null;
+  owner_name: string | null;
+  owner_sub: string | null;
+  follow_up_on: string | null;
+  daysIdle: number | null;
+  idle: boolean;
+  overdue: number | null;
+  chase: string;
+  next: string;
+  source: string | null;
+};
+
+export const IDLE_DAYS = 7;
+
+export function pipelineCards(
+  leads: any[],
+  today: string,
+  opts: { valueOf: (lead: any) => number; names?: (lead: any) => string | null; stageLabel?: (k: string) => string },
+): PipelineCard[] {
+  const stageLabel = opts.stageLabel || ((k: string) => k);
+  const cards: PipelineCard[] = [];
+  for (const l of leads || []) {
+    const stage = String(l && l.stage || '');
+    if (!leadIsOpen(stage)) continue;
+    const idleDay = String(l.last_touch_at || l.updated_at || l.created_at || '').slice(0, 10);
+    const idle = /^\d{4}-\d{2}-\d{2}$/.test(idleDay) ? daysBetween(idleDay, today) : null;
+    const chase = leadChase(l as any, today);
+    cards.push({
+      id: String(l.id),
+      no: String(l.no || l.id),
+      prospect: String(l.prospect || '(no name)'),
+      stage,
+      value: opts.valueOf(l),
+      kwp: l.kwp == null || !isFinite(Number(l.kwp)) ? null : Number(l.kwp),
+      owner_name: (opts.names ? opts.names(l) : (l.owner_name || null)) || null,
+      owner_sub: l.owner_sub ? String(l.owner_sub) : null,
+      follow_up_on: l.follow_up_on ? String(l.follow_up_on).slice(0, 10) : null,
+      daysIdle: idle,
+      idle: idle !== null && idle >= IDLE_DAYS,
+      overdue: leadOverdue(l as any, today),
+      chase,
+      next: leadNext(l as any, today),
+      source: l.source ? String(l.source) : null,
+    });
+  }
+  // The order to work them in. Undated first (nobody is going to ring them),
+  // then late, then the longest-idle, then the soonest date.
+  const rank = (c: PipelineCard): number =>
+    c.chase === 'undated' ? 0 : (c.chase === 'chase' ? 1 : 2);
+  return cards.sort((a, b) =>
+    rank(a) - rank(b)
+    || (b.daysIdle || 0) - (a.daysIdle || 0)
+    || String(a.follow_up_on || '9999-99-99').localeCompare(String(b.follow_up_on || '9999-99-99')));
+}
+
+/** Group the cards into the board's columns, in funnel order. */
+export function pipelineColumns(cards: PipelineCard[], stages: Array<{ key: string; label: string }>) {
+  return stages
+    .filter((s) => ['new', 'contacted', 'measured', 'quoted'].includes(s.key))
+    .map((s) => {
+      const inStage = cards.filter((c) => c.stage === s.key);
+      return {
+        key: s.key,
+        label: s.label,
+        count: inStage.length,
+        value: inStage.reduce((sum, c) => sum + c.value, 0),
+        cards: inStage,
+      };
+    });
+}
+
+/**
+ * The one line that turns a number into a morning's work.
+ *
+ * Every open deal gets an answer, in plain words and in the order that matters:
+ * a passed date, then nothing scheduled, then a stage that has gone quiet, then
+ * the quote nobody has heard about since it went out. A dashboard whose only
+ * output is a total is a dashboard people read once.
+ */
+export function nextActionFor(card: PipelineCard, stageDays: number | null): string {
+  if (card.chase === 'chase' && card.overdue) {
+    return `Ring today - the follow-up was due ${card.overdue} day${card.overdue === 1 ? '' : 's'} ago.`;
+  }
+  if (card.chase === 'undated') {
+    return 'No follow-up date. Put one on it or nobody will call.';
+  }
+  if (card.stage === 'quoted' && card.daysIdle !== null && card.daysIdle >= 5) {
+    return `Quotation sent ${card.daysIdle} days ago and nothing since. Ask for a yes or a no.`;
+  }
+  if (card.idle && card.daysIdle !== null) {
+    return `Nothing has moved for ${card.daysIdle} days.`;
+  }
+  if (stageDays !== null && card.daysIdle !== null && stageDays > 0 && card.daysIdle > stageDays * 2) {
+    return `${card.daysIdle} days in this stage, against a ${stageDays}-day average. Nobody is pushing it.`;
+  }
+  if (card.follow_up_on) return `Chase on ${card.follow_up_on}.`;
+  return 'Being worked.';
+}
+
+/**
+ * How long a lead sits in a stage, on average, in this shop.
+ *
+ * Read from the touches, which are already written on every stage move. A stage
+ * with too few moves to average returns null rather than a made-up number: the
+ * point of this figure is to catch a deal that is slower than normal, and a
+ * baseline built on one sample will flag everything or nothing.
+ */
+export function stageDwell(
+  touches: Array<{ lead_id: string; at: string; kind: string; stage: string | null }>,
+  minSamples = 3,
+): Record<string, number | null> {
+  const byLead = new Map<string, Array<{ at: string; stage: string }>>();
+  for (const t of touches || []) {
+    if (t.kind !== 'stage' && t.kind !== 'created') continue;
+    const day = String(t.at || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !t.stage) continue;
+    const list = byLead.get(t.lead_id) || [];
+    list.push({ at: day, stage: String(t.stage) });
+    byLead.set(t.lead_id, list);
+  }
+  const spans = new Map<string, number[]>();
+  for (const list of byLead.values()) {
+    list.sort((a, b) => a.at.localeCompare(b.at));
+    for (let i = 0; i < list.length - 1; i += 1) {
+      const days = Math.max(0, daysBetween(list[i].at, list[i + 1].at));
+      const key = list[i].stage;
+      if (!spans.has(key)) spans.set(key, []);
+      spans.get(key)!.push(days);
+    }
+  }
+  const out: Record<string, number | null> = {};
+  for (const [key, values] of spans) {
+    out[key] = values.length >= minSamples
+      ? Math.round((values.reduce((a, b) => a + b, 0) / values.length) * 10) / 10
+      : null;
+  }
+  return out;
 }

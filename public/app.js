@@ -9181,6 +9181,100 @@ function dashFunnel(fn) {
   </div>`;
 }
 
+/**
+ * The pipeline, as a board.
+ *
+ * Four columns, one card per open enquiry, and each card says the thing that
+ * makes it worth opening: what it is worth, and whether anybody has touched it.
+ * The order inside a column is the order to work them in, so the leftmost card
+ * in "New" is the one that has gone quiet longest.
+ *
+ * Cards are buttons, not drag handles. Dragging is a mouse gesture that cannot be
+ * done from a phone and cannot be done with a keyboard, and the desk already has
+ * a drawer with the stage buttons in it. Opening the card is the same click on
+ * every device.
+ */
+function dashPipeline(D) {
+  const d = D.data;
+  const p = d && d.pipeline;
+  if (!p) return '';
+  const cols = p.columns || [];
+  if (!cols.length) return '';
+  const worker = (c) => {
+    const ink = c.owner_sub
+      ? ownerColour({ sub: c.owner_sub, colour: (d.owners || []).findIndex((o) => o.sub === c.owner_sub) })
+      : 'var(--text-3)';
+    return `<button class="pipe-card${c.idle ? ' idle' : ''}${c.chase === 'undated' ? ' undated' : ''}"
+      data-act="dash-lead" data-id="${esc(c.id)}">
+      <span class="pipe-top">
+        <span class="pipe-name">${esc(c.prospect)}</span>
+        <span class="pipe-dot" style="background:${ink}" title="${esc(c.owner_name || 'Nobody')}"></span>
+      </span>
+      <span class="pipe-mid">
+        <b>${esc(inrShort(c.value))}</b>
+        <small>${c.kwp ? esc(n1(c.kwp)) + ' kWp' : 'no size'}</small>
+      </span>
+      <span class="pipe-next">${esc(c.next)}</span>
+      <span class="pipe-foot">
+        <span>${esc(c.owner_name || 'Nobody')}</span>
+        <span>${c.daysIdle === null ? '' : esc(String(c.daysIdle)) + 'd'}</span>
+      </span>
+    </button>`;
+  };
+  return `<div class="dash-sec pipe-wrap">
+    <div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('funnel')}</span>
+        <div><p class="h-eyebrow">The work</p><h3>Pipeline</h3></div></div>
+      <div class="inline pipe-flags">
+        ${p.undated ? `<span class="pipe-flag warn">${p.undated} with no date</span>` : ''}
+        ${p.late ? `<span class="pipe-flag bad">${p.late} late</span>` : ''}
+        ${p.idle ? `<span class="pipe-flag">${p.idle} quiet 7+ days</span>` : ''}
+      </div>
+    </div>
+    <div class="pipe-board">
+      ${cols.map((col) => `<div class="pipe-col" data-stage="${esc(col.key)}">
+        <div class="pipe-col-head">
+          <span class="pipe-col-name">${esc(col.label)}</span>
+          <span class="pipe-col-num">${col.count}</span>
+          <span class="pipe-col-val">${esc(inrShort(col.value))}</span>
+        </div>
+        <div class="pipe-cards">
+          ${col.cards.length ? col.cards.map(worker).join('') : '<p class="pipe-empty">Nothing here.</p>'}
+        </div>
+      </div>`).join('')}
+    </div>
+  </div>`;
+}
+
+/** What the pipeline is worth if the shop's own conversion rates hold. */
+function dashForecast(D) {
+  const d = D.data;
+  const p = d && d.pipeline;
+  if (!p) return '';
+  const booked = (d.total || {}).value || 0;
+  const total = booked + p.weighted;
+  const thin = (p.odds || []).filter((o) => o.assumed && o.key !== 'won').length;
+  return `<div class="card dash-sec forecast">
+    <div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('chart')}</span>
+        <div><p class="h-eyebrow">Likely</p><h3>What this period will close at</h3></div></div>
+      <small class="hint">${thin ? 'Weighted by this shop\'s own rates where there is enough history' : 'Weighted by this shop\'s own conversion rates'}</small>
+    </div>
+    <div class="fc-row">
+      <div class="fc-fig"><b>${esc(inrShort(booked))}</b><span>booked</span></div>
+      <div class="fc-op">+</div>
+      <div class="fc-fig"><b>${esc(inrShort(p.weighted))}</b><span>pipeline, weighted</span></div>
+      <div class="fc-op">=</div>
+      <div class="fc-fig strong"><b>${esc(inrShort(total))}</b><span>expected</span></div>
+    </div>
+    <div class="fc-odds">
+      ${(p.odds || []).filter((o) => o.key !== 'won').map((o) => `<span class="${o.assumed ? 'thin' : ''}">
+        ${esc(o.key === 'new' ? 'New' : (o.key === 'contacted' ? 'Contacted' : (o.key === 'measured' ? 'Measured' : 'Quoted')))}
+        <b>${o.rate}%</b>${o.assumed ? '<i>assumed</i>' : ''}</span>`).join('')}
+    </div>
+  </div>`;
+}
+
 /** The whole board tab. */
 function dashBoard() {
   const D = S.dash;
@@ -9213,6 +9307,7 @@ function dashBoard() {
       </div>
       ${chartMonths(d.buckets, d.targetLine, measure)}
       ${dashMonth(D)}
+      ${dashForecast(D)}
       ${(d.unattributed || []).length ? `<div class="note" style="margin:10px 16px 0">
         <strong>${d.unattributed.length} name${d.unattributed.length === 1 ? '' : 's'} nobody can be matched to:</strong>
         ${d.unattributed.map((n) => `<span class="pill">${esc(n)}</span>`).join(' ')}
@@ -9220,6 +9315,7 @@ function dashBoard() {
     </div>
     ${dashFunnel(fn)}
     </div>
+    ${dashPipeline(D)}
     ${dashCalendar(D)}
     ${S.dash.member ? dashMember(D) : ''}
     <div class="grid cols-2" style="margin-top:14px">
@@ -21892,6 +21988,9 @@ const ACTIONS = {
   // A bar is a month: clicking it opens that month's orders in the day panel's
   // place, because "what was October" is the same question as "what was the
   // 5th", asked at a different size.
+  // A pipeline card opens the enquiry itself, in the same drawer the desk uses -
+  // the board is a way of choosing what to work, not a second place to edit it.
+  'dash-lead': (el) => { loadLead(el.dataset.id); },
   'dash-month': (el) => {
     const month = el.dataset.month || '';
     S.dash = { ...S.dash, month: S.dash.month === month ? '' : month, day: '' };

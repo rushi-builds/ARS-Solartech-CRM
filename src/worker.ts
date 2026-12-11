@@ -306,7 +306,8 @@ import {
 import {
   addMonthsTo, attributor, byOwner, bySource, calendarWeeks, colourFor, dealValue, deltaOf,
   MEASURES, measureTotal, monthBuckets, monthsBetween, OWNER_COLOURS, ownerInk,
-  inWindow, periodOf, previousPeriod, totalsOf, windowRows, type DealRow, type Measure,
+  inWindow, nextActionFor, pipelineCards, pipelineColumns, stageDwell, stageOdds,
+  periodOf, previousPeriod, totalsOf, windowRows, type DealRow, type Measure,
   type Period,
 } from './analytics';
 
@@ -4009,13 +4010,18 @@ app.get('/api/sales/board', async (c) => {
     from: c.req.query('from'), to: c.req.query('to'),
   });
 
-  const [orderRows, leadRows, quoteRows, userRows, settings, targets] = await Promise.all([
+  const [orderRows, leadRows, quoteRows, userRows, settings, targets, touchRows] = await Promise.all([
     listOrderRows(c.env.DB),
     listLeads(c.env.DB),
     listQuotes(c.env.DB),
     listUsers(c.env.DB),
     getSettings(c.env.DB),
     listSalesTargets(c.env.DB),
+    // Every touch, once: the board needs the last thing that happened to each
+    // enquiry (that is what "idle" means) and how long a stage usually takes.
+    // Read here rather than per lead, because the board draws all of them.
+    c.env.DB.prepare('SELECT lead_id, at, kind, stage FROM lead_touches ORDER BY at ASC')
+      .all<any>().then((r) => (r.results || []) as any[]).catch(() => [] as any[]),
   ]);
   // The rate the shop sells at. Settings first; when nobody has set it, the order
   // book is the better answer than zero - an enquiry with 150 kWp and no typed
@@ -4025,9 +4031,13 @@ app.get('/api/sales/board', async (c) => {
   const bookedRate = ((orderRows || []) as any[])
     .filter((o) => Number(o.kwp) > 0 && Number(o.rate) > 0)
     .reduce((acc, o) => ({ kwp: acc.kwp + Number(o.kwp), value: acc.value + Number(o.kwp) * Number(o.rate) }), { kwp: 0, value: 0 });
+  // Last resort: a new shop with no orders yet still has a selling price in the
+  // quotation form. Without this the pipeline reads Rs 0 on the day the desk is
+  // first used, which is the day somebody decides the dashboard is broken.
+  const fallbackRate = 45000;
   const ratePerKwp = settingsRate > 0
     ? settingsRate
-    : (bookedRate.kwp > 0 ? Math.round(bookedRate.value / bookedRate.kwp) : 0);
+    : (bookedRate.kwp > 0 ? Math.round(bookedRate.value / bookedRate.kwp) : fallbackRate);
 
   // Who is on the sales team: the accounts that stand in the Sales department.
   //
@@ -4196,6 +4206,46 @@ app.get('/api/sales/board', async (c) => {
   const decided = (stageCount.get('won')!.count) + (stageCount.get('lost')!.count);
   const winRate = decided > 0 ? Math.round((stageCount.get('won')!.count / decided) * 100) : null;
 
+  /**
+   * The pipeline: every open enquiry as a card, the odds the shop actually
+   * closes at, and how long a stage normally takes.
+   *
+   * `last touch` is stamped onto each lead here, because "nothing has happened
+   * for nine days" is the number that catches a deal going quiet and it is not a
+   * column on the lead - it is the newest row in `lead_touches`.
+   */
+  const lastTouch = new Map<string, string>();
+  for (const t of touchRows as any[]) {
+    const at = String(t.at || '');
+    if (!at) continue;
+    const id = String(t.lead_id);
+    if (!lastTouch.has(id) || at > lastTouch.get(id)!) lastTouch.set(id, at);
+  }
+  const leadsForBoard = ((leadRows || []) as any[]).map((l) => ({
+    ...l,
+    last_touch_at: lastTouch.get(String(l.id)) || l.created_at || null,
+  }));
+  const cardValue = (l: any) => leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+  const cards = pipelineCards(leadsForBoard, today, {
+    valueOf: cardValue,
+    names: (l: any) => l.owner_name || null,
+    stageLabel: leadStageLabel,
+  });
+  const odds = stageOdds(funnelSteps, stageCount.get('won')!.count);
+  const oddsOf = new Map(odds.map((o) => [o.key, o]));
+  const dwell = stageDwell(touchRows as any[]);
+  const columns = pipelineColumns(cards, LEAD_STAGES as any).map((col) => ({
+    ...col,
+    cards: col.cards.map((c) => ({
+      ...c,
+      weight: Math.round(c.value * ((oddsOf.get(c.stage) || { rate: 0.5 }).rate)),
+      next: nextActionFor(c, dwell[c.stage] === undefined ? null : dwell[c.stage]),
+    })),
+  }));
+  const weighted = cards.reduce(
+    (sum, c) => sum + c.value * ((oddsOf.get(c.stage) || { rate: 0.5 }).rate), 0,
+  );
+
   return c.json({
     ok: true,
     today,
@@ -4212,6 +4262,16 @@ app.get('/api/sales/board', async (c) => {
       count: deltaOf(total.count, beforeTotal.count),
     },
     average: total.count ? Math.round(total.value / total.count) : 0,
+    pipeline: {
+      columns,
+      cards,
+      weighted: Math.round(weighted),
+      idle: cards.filter((c) => c.idle).length,
+      undated: cards.filter((c) => c.chase === 'undated').length,
+      late: cards.filter((c) => c.chase === 'chase').length,
+      odds: odds.map((o) => ({ ...o, rate: Math.round(o.rate * 1000) / 10 })),
+      dwell,
+    },
     funnel: {
       steps: funnelSteps,
       lost: stageCount.get('lost')!.count,
