@@ -219,7 +219,7 @@ console.log('\nthe points are the work, one line each');
   ok(setLabels.join(' | ') === 'Open Settings | Change the planning numbers | Override a step',
     'Settings says what may be changed, one act at a time', setLabels.join(' · '));
   const detail = card().querySelector('[data-access-tick="settings"]')?.parentElement.querySelector('.access-detail')?.textContent || '';
-  ok(/planning days/.test(detail) && /owner of a step|who owns a step/.test(detail),
+  ok(/chase timings/.test(detail) && /who owns a step/.test(detail),
     'and the widest point spells out how far it reaches', detail);
   const boxes = tickBoxes().map((b) => b.dataset.accessTick).sort().join(',');
   ok(boxes === 'ovr,settings', 'nothing else on Settings is invented', boxes);
@@ -248,8 +248,34 @@ console.log('\na point ticked is the point, and Save says which');
   ok(!mine.includes('delete') && !mine.includes('approve'),
     'and not the points that were left unticked');
   const diff = card().querySelector('[data-access-diff]')?.textContent || '';
-  ok(/Hold an order/.test(diff) && /Open Orders/.test(diff),
-    'the record names the point, not a level', diff);
+  ok(/Hold an order/.test(diff) && /Orders/.test(diff),
+    'the record names the point and the page, never a level', diff);
+  ok(!/\bFull\b|Everything|level/i.test(diff), 'and no level word sneaks back in', diff);
+}
+
+console.log('\nevery page that grew a point is named too');
+{
+  // Sales & CRM arrived after the card did. Its three acts have to read as acts
+  // the moment they are saved, or Save answers with keys - "lwon" - and the
+  // sentence that is supposed to be checkable is not.
+  await openPage('page_sales');
+  const labels = allBoxes().map((b) => b.parentElement.querySelector('span').childNodes[0].textContent.trim());
+  ok(labels.join(' | ') === 'Open Sales & CRM | Record an enquiry | Set a follow-up | Close a deal won or lost',
+    'the new board says its acts in words', labels.join(' · '));
+  const won = tickBoxes().find((b) => b.dataset.accessTick === 'lwon');
+  ok(!!won, 'and the act that decides a deal is a point of its own');
+  won.checked = true;
+  won.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 80));
+  puts.length = 0;
+  click(card().querySelector('[data-act="save-access"]'));
+  await new Promise((r) => setTimeout(r, 250));
+  const diff = card().querySelector('[data-access-diff]')?.textContent || '';
+  ok(/Close a deal won or lost/.test(diff), 'Save names it, not the key', diff);
+  ok(!/lwon|lfup|lead/.test(diff), 'and never falls back to the raw key', diff);
+  const saved = ((puts[puts.length - 1] || {}).accessPeople || {}).u2 || [];
+  ok(saved.includes('lwon') && saved.includes('page_sales'), 'with the page it lives on',
+    JSON.stringify(saved));
 }
 
 console.log('\nclosing the door takes its points with it');

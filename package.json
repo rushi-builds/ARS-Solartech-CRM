@@ -134,7 +134,8 @@
     "smoke:challan-parts": "node scripts/smoke-challan-parts.mjs",
     "smoke:backup-cover": "node scripts/smoke-backup-cover.mjs",
     "smoke:sales": "node scripts/smoke-sales.mjs",
-    "smoke:analytics": "node scripts/smoke-analytics.mjs"
+    "smoke:analytics": "node scripts/smoke-analytics.mjs",
+    "smoke:access-hold": "node scripts/smoke-access-hold.mjs"
   },
   "dependencies": {
     "@pdf-lib/fontkit": "^1.1.1",

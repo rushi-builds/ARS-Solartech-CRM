@@ -353,10 +353,13 @@ if (newInput) {
   newInput.value = 'Login';
   d.querySelector('[data-act="add-access-key"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 150));
+  ok(!puts.some((b) => Array.isArray(b.accessCustom) && b.accessCustom.some((x) => x.key === 'login')),
+    'adding it writes nothing yet - the card waits for Save');
+  ok(!!tickOf('login'), 'a tick box for it appears in the list');
+  await save();
   const added = puts[puts.length - 1];
   ok(!!added && Array.isArray(added.accessCustom) && added.accessCustom.some((x) => x.key === 'login' && x.label === 'Login'),
-    'it is saved as a real control named Login', JSON.stringify(added?.accessCustom));
-  ok(!!tickOf('login'), 'a tick box for it appears in the list');
+    'and Save writes it as a real control named Login', JSON.stringify(added?.accessCustom));
   ok(!!d.querySelector('[data-act="del-access-key"]'), 'an invented control can be removed again');
 }
 

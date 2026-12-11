@@ -58,7 +58,7 @@ const WRITE = /apiWithDelta\(|\bapi\(|\bpost\(|\bdel\(|api\b/;
 // and `render` are here because a few acts (a link being copied, a device being
 // signed out) answer the press in words rather than in rows, and words on the
 // same frame are still an answer.
-const PAINT_BEFORE = /optimistic\(|paintThen\(|previewStage\(|previewOrderHold\(|previewPatch\(|decideRequestLocally\(|paintFiles\(|closeModal\(|classList\.toggle\(|toast\(|render\(\)/;
+const PAINT_BEFORE = /optimistic\(|paintThen\(|previewStage\(|previewOrderHold\(|previewPatch\(|decideRequestLocally\(|paintFiles\(|closeModal\(|classList\.toggle\(|toast\(|render\(\)|refreshAccessCard\(\)/;
 // Answering the press can be a toast, a disabled button, or a line of text that
 // changes under the pointer - all three are the screen saying "taken".
 const ANSWERED = /toast\(|el\.disabled\s*=\s*true|if \(el\) el\.disabled|textContent\s*=/;
