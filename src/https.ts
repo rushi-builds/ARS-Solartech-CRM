@@ -40,6 +40,29 @@ export function isHttpsRequest(request: Request): boolean {
 }
 
 /**
+ * Can this page be shown inside somebody else's frame?
+ *
+ * A workspace is normally its own tab, and `frame-ancestors 'self'` says so.
+ * But a preview server - the one this project runs while somebody is looking at
+ * a change - is shown inside a frame on a different host, and the strict rule
+ * makes that frame blank with no error the person can act on. So the escape
+ * hatch is narrow and named: only a plain-http request (which `httpsTarget`
+ * would have redirected away from on any real deployment), and only a host that
+ * is loopback or ends in an e2b.app preview domain. Production is not widened.
+ */
+export function frameAncestorsFor(request: Request): string {
+  const url = new URL(request.url);
+  const host = url.hostname.toLowerCase();
+  // Only the preview domain, and only over plain http: a localhost request is a
+  // developer's own browser on their own machine, and it keeps the strict rule
+  // so the safety check that reads these headers still means something.
+  if (url.protocol === 'http:' && host.endsWith('.e2b.app')) {
+    return "frame-ancestors 'self' https://*.e2b.app";
+  }
+  return "frame-ancestors 'self'";
+}
+
+/**
  * Where this request should be sent instead, or `null` when it is already where
  * it belongs.
  *

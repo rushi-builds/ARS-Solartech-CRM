@@ -55,6 +55,15 @@ html[data-theme="dark"] {
   --ok-soft: rgba(58, 211, 156, 0.12);
   --ok-line: rgba(58, 211, 156, 0.3);
   --ok-ink: #86efc9;
+  /* The four dashboard tile tones: gold (booked), blue (pipeline), violet
+     (win rate), green (orders). Roles, not decoration - each has a wash for
+     its icon and a line for its edge so a tile is known before it is read. */
+  --t-blue: #6aa5ff;
+  --t-blue-soft: rgba(106, 165, 255, 0.14);
+  --t-blue-line: rgba(106, 165, 255, 0.36);
+  --t-violet: #a78bfa;
+  --t-violet-soft: rgba(167, 139, 250, 0.15);
+  --t-violet-line: rgba(167, 139, 250, 0.36);
 
   --warn: #f0b429;
   --warn-soft: rgba(240, 180, 41, 0.12);
@@ -127,6 +136,12 @@ html[data-theme="light"] {
   --ok-soft: rgba(15, 157, 105, 0.1);
   --ok-line: rgba(15, 157, 105, 0.26);
   --ok-ink: #0a7b51;
+  --t-blue: #3f7ae0;
+  --t-blue-soft: rgba(63, 122, 224, 0.11);
+  --t-blue-line: rgba(63, 122, 224, 0.32);
+  --t-violet: #7c5ce0;
+  --t-violet-soft: rgba(124, 92, 224, 0.12);
+  --t-violet-line: rgba(124, 92, 224, 0.3);
 
   --warn: #b98200;
   --warn-soft: rgba(185, 130, 0, 0.12);
@@ -7507,6 +7522,16 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   --s-gold: var(--accent);
   --s-green: var(--ok);
   --s-wash: var(--surface-2);
+  /* Four tile tones, in the order the dashboard uses them. They are roles, not
+     decoration: gold is money in, blue is money waiting, violet is the ratio,
+     green is the work done. Each has a wash for the icon and a line for the top
+     edge, so a tile is recognisable before its number is read. */
+  --t-gold: var(--accent);
+  --t-gold-soft: var(--accent-soft);
+  --t-gold-line: var(--accent-line);
+  --t-green: var(--ok);
+  --t-green-soft: var(--ok-soft);
+  --t-green-line: var(--ok-line);
   max-width: 1360px;
   display: flex;
   flex-direction: column;
@@ -7532,21 +7557,10 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 }
 .sc-when { margin-left: auto; font-size: 12px; color: var(--s-muted); }
 
-/* ---- the four numbers ---- */
-.sc-figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
-.sc-figure {
-  border: 1px solid var(--s-line); border-radius: 15px; background: var(--s-surface);
-  padding: 21px 22px; display: flex; flex-direction: column; gap: 8px; min-width: 0;
-}
-.sc-figure-label { font-size: 12px; color: var(--s-muted); }
-.sc-figure-value {
-  font-size: 31px; font-weight: 500; letter-spacing: -1.1px; line-height: 1;
-  font-variant-numeric: tabular-nums; word-break: break-word;
-}
-.sc-figure-note { font-size: 12px; color: var(--s-muted); }
-.sc-figure-note.up { color: var(--ok); }
-.sc-figure-note.down { color: var(--bad); }
-.sc-figure.featured { background: var(--s-soft); border-color: var(--line-2); }
+/* ---- the four numbers ----
+   The .sc-figure block that used to live here was replaced by the coloured
+   .sc-tile set further down; it is written once, next to the calendar and the
+   targets it sits above. */
 
 /* ---- a card, and its head ---- */
 .sc-card { border: 1px solid var(--s-line); border-radius: 15px; background: var(--s-surface); overflow: hidden; min-width: 0; }
@@ -7673,14 +7687,10 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .sc-sheet-trend i { flex: 1 1 0; min-width: 10px; border-radius: 3px 3px 0 0; opacity: .85; }
 
 @media (max-width: 1100px) {
-  .sc-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sc-split { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 700px) {
   .sc-page { gap: 16px; }
-  .sc-figures { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .sc-figure { padding: 17px 18px; }
-  .sc-figure-value { font-size: 26px; }
   .sc-card-head { padding: 17px 18px 12px; flex-wrap: wrap; }
   .sc-when { margin-left: 0; width: 100%; }
   .sc-person { grid-template-columns: 10px minmax(0, 1fr) 72px; row-gap: 8px; }
@@ -7791,3 +7801,135 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 
 /* The Members tab's own spacing: the file sits under the list that opened it. */
 .sc-page > .sc-sheet { margin-top: -4px; }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   The sales dashboard - tiles, targets, calendar
+
+   Four equal tiles across the top, then two rows of two. The tiles carry the
+   colour, everything below is white on the page colour - that is the whole
+   trick of a CRM screen that reads at a glance: colour only where it indexes
+   something, and quiet cards everywhere else.
+   ══════════════════════════════════════════════════════════════════════════ */
+.sc-tiles {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px;
+}
+.sc-tile {
+  position: relative; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 15px; padding: 18px 18px 14px; display: flex; flex-direction: column;
+  gap: 6px; min-height: 132px; overflow: hidden;
+}
+/* A 3px edge in the tile's own colour: the fastest thing to see when scanning
+   four boxes, and it survives a screenshot in black and white better than a
+   tinted background does. */
+.sc-tile::before {
+  content: ''; position: absolute; inset: 0 0 auto; height: 3px; background: var(--tone, var(--line));
+}
+.sc-tile.gold { --tone: var(--t-gold); --tone-soft: var(--t-gold-soft); }
+.sc-tile.blue { --tone: var(--t-blue); --tone-soft: var(--t-blue-soft); }
+.sc-tile.violet { --tone: var(--t-violet); --tone-soft: var(--t-violet-soft); }
+.sc-tile.green { --tone: var(--t-green); --tone-soft: var(--t-green-soft); }
+
+.sc-tile-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.sc-tile-label { font-size: 12px; font-weight: 600; color: var(--text-2); letter-spacing: .01em; }
+.sc-tile-ico {
+  width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
+  background: var(--tone-soft); color: var(--tone); flex: 0 0 auto;
+}
+.sc-tile-ico svg { width: 15px; height: 15px; }
+.sc-tile-value {
+  font-size: 31px; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums;
+  color: var(--text); font-weight: 600;
+}
+.sc-tile-note { margin: 0; font-size: 12px; color: var(--text-3); line-height: 1.4; }
+.sc-tile-foot { margin-top: auto; display: flex; }
+.sc-tile-delta {
+  font-size: 11px; font-weight: 600; color: var(--text-3);
+  padding: 3px 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line);
+}
+.sc-tile-delta.up { color: var(--ok); border-color: var(--ok-line); background: var(--ok-soft); }
+.sc-tile-delta.down { color: var(--bad); border-color: var(--bad-line); background: var(--bad-soft); }
+
+/* ---- two cards side by side ---- */
+.sc-split {
+  display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 16px;
+  align-items: start;
+}
+.sc-split > .sc-card { height: 100%; }
+
+/* ---- targets ---- */
+.sc-goals-body { display: flex; flex-direction: column; gap: 14px; padding: 4px 0 8px; }
+.sc-goal { display: flex; flex-direction: column; gap: 7px; }
+.sc-goal-line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.sc-goal-line span { font-size: 12px; color: var(--text-2); }
+.sc-goal-line em {
+  display: block; font-style: normal; font-size: 11px; color: var(--text-3); margin-top: 2px;
+}
+.sc-goal-line b {
+  font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text);
+}
+.sc-goal-line small { font-size: 11px; font-weight: 500; color: var(--text-3); }
+.sc-goal-bar { height: 8px; border-radius: 5px; background: var(--surface-3); overflow: hidden; display: block; }
+.sc-goal-bar i { display: block; height: 100%; border-radius: 5px; background: var(--accent); }
+.sc-goal-pct {
+  font-size: 13px; font-weight: 700; color: var(--text-2);
+  padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2);
+}
+.sc-goal-pct.done { color: var(--ok); border-color: var(--ok-line); background: var(--ok-soft); }
+.sc-goal-hint { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-3); }
+
+/* ---- calendar ---- */
+.sc-cal-card { display: flex; flex-direction: column; }
+.sc-cal { padding: 2px 0 4px; }
+.sc-cal-dow, .sc-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
+.sc-cal-dow { margin-bottom: 6px; }
+.sc-cal-dow span {
+  font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--text-3); text-align: center;
+}
+.sc-cal-day {
+  appearance: none; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600;
+  aspect-ratio: 1; border-radius: 9px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--text-2); display: grid; place-items: center;
+  font-variant-numeric: tabular-nums; transition: background .12s ease, color .12s ease;
+}
+.sc-cal-day:hover:not(:disabled) { border-color: var(--line-2); background: var(--surface-2); }
+.sc-cal-day.empty { color: var(--text-3); border-color: transparent; }
+.sc-cal-day.has { color: var(--text); border-color: var(--accent-line); }
+.sc-cal-day.l1 { background: var(--accent-soft); }
+.sc-cal-day.l2 { background: var(--accent-3); }
+.sc-cal-day.l3 { background: var(--accent-2); }
+.sc-cal-day.l4 { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.sc-cal-day.today { box-shadow: inset 0 0 0 2px var(--accent); }
+.sc-cal-day.on { box-shadow: inset 0 0 0 2px var(--text); }
+.sc-cal-blank { aspect-ratio: 1; }
+
+.sc-cal-legend { display: flex; gap: 14px; padding-top: 4px; }
+.sc-cal-legend span { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-3); }
+.sc-cal-legend i { width: 10px; height: 10px; border-radius: 3px; border: 1px solid var(--line); }
+.sc-cal-legend .d0 { background: var(--surface); }
+.sc-cal-legend .d2 { background: var(--accent-3); border-color: var(--accent-line); }
+.sc-cal-legend .d4 { background: var(--accent); border-color: var(--accent); }
+
+.sc-cal-list { padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+.sc-cal-list-head { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.sc-cal-row {
+  appearance: none; cursor: pointer; font: inherit; text-align: left; width: 100%;
+  display: grid; grid-template-columns: 8px 1fr auto; gap: 10px; align-items: center;
+  padding: 7px 8px; border: 0; border-radius: 8px; background: none; color: var(--text);
+}
+.sc-cal-row:hover { background: var(--surface-2); }
+.sc-cal-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: block; }
+.sc-cal-row span { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-cal-row b { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sc-cal-empty { margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--text-3); }
+
+@media (max-width: 1100px) {
+  .sc-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sc-split { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 700px) {
+  .sc-tiles { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .sc-tile { min-height: 0; padding: 16px; }
+  .sc-tile-value { font-size: 27px; }
+  .sc-cal-day { font-size: 11px; }
+}

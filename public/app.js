@@ -8788,6 +8788,8 @@ function measureOf(row, measure) {
   if (measure === 'value') return Number(row.value) || 0;
   if (measure === 'tons') return Number(row.tons) || 0;
   if (measure === 'kwp') return Number(row.kwp) || 0;
+  // The board calls the counting measure "orders"; anything else falls through
+  // to it, because a row always has a count and never has an unknown unit.
   return Number(row.count) || 0;
 }
 
@@ -8821,26 +8823,6 @@ function dashControls(D) {
       <button class="sc-btn" data-act="dash-apply">Apply</button>
     </div>` : ''}
     <span class="sc-when">${esc((d.period || {}).label || (d.period || {}).range || '')}</span>
-  </div>`;
-}
-
-/**
- * One number, its label, and what it is compared with.
- *
- * The comparison is not decoration: "45 orders" says nothing until it says
- * "against 38 last month". The arrow is the fastest thing on the page to read,
- * so it goes first and the sentence backs it up.
- */
-function dashFigure(label, value, delta, note, tone) {
-  const dir = delta && delta.pct !== null ? (delta.pct > 0 ? 'up' : (delta.pct < 0 ? 'down' : 'flat')) : 'none';
-  const arrow = dir === 'up' ? '▲' : (dir === 'down' ? '▼' : '');
-  const change = dir === 'none'
-    ? esc(note || 'no earlier period')
-    : `${arrow} ${Math.abs(delta.pct)}% against the period before`;
-  return `<div class="sc-figure${tone ? ' ' + tone : ''}">
-    <span class="sc-figure-label">${esc(label)}</span>
-    <b class="sc-figure-value">${esc(value)}</b>
-    <span class="sc-figure-note ${dir}">${change}</span>
   </div>`;
 }
 
@@ -9140,6 +9122,16 @@ function dashMembersPage(D) {
 }
 
 /** The dashboard: five blocks, in the order the questions are asked. */
+/**
+ * The dashboard: four coloured figures, the year, the targets, the calendar and
+ * the people - in the order the questions are asked.
+ *
+ * The layout is the one a CRM screen should have: a row of four equal tiles at
+ * the top, each with its own colour and its own one-line note so the eye can
+ * find "the one that is wrong" without reading all four; then the chart and the
+ * targets side by side; then the calendar and the people. Each card is one
+ * subject and none of them is a paragraph.
+ */
 function dashBoard() {
   const D = S.dash;
   const d = D.data;
@@ -9150,26 +9142,232 @@ function dashBoard() {
            <button class="sc-btn" data-act="dash-reload">Try again</button></div>`
       : `<div class="sc-skeleton"><i></i><i></i><i></i></div>`}</div>`;
   }
+  return `<div class="sc-page">
+    ${dashControls(D)}
+    ${dashTiles(D)}
+    <div class="sc-split">
+      ${dashYear(D)}
+      ${dashTargets(D)}
+    </div>
+    <div class="sc-split">
+      ${dashCalendar(D)}
+      ${dashPeople(D)}
+    </div>
+    ${S.dash.member ? dashMember(D) : ''}
+    ${dashRecent(D)}
+  </div>`;
+}
+
+/**
+ * Four figures, each its own colour.
+ *
+ * A colour per tile rather than one accent for all four, because on a dashboard
+ * the colour is the fastest index: "the amber one" is how somebody tells another
+ * person which number they mean. The icon is a second index, and it is drawn in
+ * the tile's own tint rather than a picture of its own.
+ */
+function dashTiles(D) {
+  const d = D.data;
   const t = d.total || { value: 0, tons: 0, kwp: 0, count: 0 };
   const dlt = d.delta || {};
   const fn = d.funnel || null;
-  return `<div class="sc-page">
-    ${dashControls(D)}
-
-    <div class="sc-figures">
-      ${dashFigure('Booked', inrShort(t.value), dlt.value, '', 'featured')}
-      ${dashFigure('Open pipeline', fn ? inrShort(fn.openValue) : '-', null,
-        fn ? `${fn.openCount} enquir${fn.openCount === 1 ? 'y' : 'ies'}` : '', '')}
-      ${dashFigure('Win rate', fn && fn.winRate !== null ? fn.winRate + '%' : '-', null,
-        fn ? `${fn.decided} decided` : 'nothing decided yet', '')}
-      ${dashFigure('Orders', String(t.count), dlt.count, '', '')}
-    </div>
-
-    ${dashYear(D)}
-    ${S.dash.member ? dashMember(D) : ''}
-    ${dashPeople(D)}
-    ${dashRecent(D)}
+  const measure = d.measure || 'value';
+  const deal = (n) => `${n} ${n === 1 ? 'enquiry' : 'enquiries'}`;
+  // The first tile follows the measure chips, because it is the same number as
+  // the chart underneath it: switching the chart to kWp and leaving "Booked"
+  // in rupees above it is a page that disagrees with itself. The other three
+  // keep their own unit, and their note names it.
+  const booked = measureOf(t, measure);
+  const bookedLabel = measure === 'value' ? 'Booked'
+    : (measure === 'orders' ? 'Orders booked' : `${measureLabel(measure)} booked`);
+  const bookedNote = measure === 'value'
+    ? `${t.count} order${t.count === 1 ? '' : 's'} in ${esc((d.period || {}).label || 'this period')}`
+    : `${t.count} order${t.count === 1 ? '' : 's'} · ${inrShort(t.value)}`;
+  const bookedDelta = dlt[measure] || (measure === 'value' ? dlt.value : null);
+  return `<div class="sc-tiles">
+    ${dashTile({
+      key: 'booked', icon: 'trend', tone: 'gold', label: bookedLabel,
+      value: measureText(booked, measure),
+      note: bookedNote,
+      foot: bookedDelta && bookedDelta.pct !== null
+        ? `${bookedDelta.pct > 0 ? '+' : ''}${bookedDelta.pct}% against before` : 'no earlier period',
+      delta: bookedDelta,
+    })}
+    ${dashTile({
+      key: 'pipeline', icon: 'layers', tone: 'blue', label: 'Open pipeline',
+      value: fn ? inrShort(fn.openValue) : '-',
+      note: fn ? deal(fn.openCount) : 'nothing open',
+      foot: 'not yet won or lost',
+    })}
+    ${dashTile({
+      key: 'win', icon: 'target', tone: 'violet', label: 'Win rate',
+      value: fn && fn.winRate !== null ? fn.winRate + '%' : '-',
+      note: fn ? `${fn.decided} decided` : 'nothing decided yet',
+      foot: fn && fn.decided ? `${fn.decided} closed` : 'no result to rate yet',
+    })}
+    ${dashTile({
+      key: 'orders', icon: 'check', tone: 'green', label: 'Orders',
+      value: String(t.count),
+      note: `${n1(t.tons)} MT · ${n1(t.kwp)} kWp`,
+      foot: 'delivered to date',
+    })}
   </div>`;
+}
+
+/** One tile. The tone names a colour role; the stylesheet holds the values. */
+function dashTile(o) {
+  const dir = o.delta && o.delta.pct !== null ? (o.delta.pct > 0 ? 'up' : (o.delta.pct < 0 ? 'down' : 'flat')) : 'none';
+  return `<div class="sc-tile ${esc(o.tone)}" data-tile="${esc(o.key)}">
+    <div class="sc-tile-top">
+      <span class="sc-tile-label">${esc(o.label)}</span>
+      <span class="sc-tile-ico">${icon(o.icon)}</span>
+    </div>
+    <b class="sc-tile-value">${esc(o.value)}</b>
+    <p class="sc-tile-note">${o.note}</p>
+    <div class="sc-tile-foot">
+      <span class="sc-tile-delta ${dir}">${esc(o.foot)}</span>
+    </div>
+  </div>`;
+}
+
+/**
+ * The month, small, with the days that have work on them marked.
+ *
+ * A calendar on a dashboard is not a diary - it is the answer to "which days
+ * were busy", so the only thing it encodes is how much was booked on a day. A
+ * day with work is filled; the busiest is filled darkest. Clicking one opens that
+ * day's orders, because a mark that cannot be opened is a decoration.
+ */
+function dashCalendar(D) {
+  const d = D.data;
+  const weeks = d.calendar || [];
+  const today = (d.today || '').slice(0, 10);
+  const days = weeks.flat().filter(Boolean);
+  if (!days.length) {
+    return `<div class="sc-card">
+      <div class="sc-card-head"><div><h2>Calendar</h2><p>Nothing booked this month yet.</p></div></div>
+    </div>`;
+  }
+  const month = days[0].date.slice(0, 7);
+  const pretty = new Date(month + '-01T00:00:00Z')
+    .toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const peak = Math.max(1, ...days.map((x) => Number(x.value) || 0));
+  const dow = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const chosen = S.dash.day || '';
+  return `<div class="sc-card sc-cal-card">
+    <div class="sc-card-head">
+      <div><h2>Calendar</h2><p>${esc(pretty)} · what was booked on each day</p></div>
+      ${S.dash.day ? `<button class="sc-btn ghost" data-act="dash-day" data-day="">Close</button>` : ''}
+    </div>
+    <div class="sc-cal">
+      <div class="sc-cal-dow">${dow.map((x) => `<span>${x}</span>`).join('')}</div>
+      <div class="sc-cal-grid">
+        ${weeks.flatMap((w) => w.map((cell) => {
+          if (!cell) return '<span class="sc-cal-blank"></span>';
+          const n = Number(cell.value) || 0;
+          const level = n ? Math.max(1, Math.round((n / peak) * 4)) : 0;
+          const cls = [
+            'sc-cal-day',
+            level ? 'has l' + level : 'empty',
+            cell.date === today ? 'today' : '',
+            chosen === cell.date ? 'on' : '',
+          ].filter(Boolean).join(' ');
+          // Every day is pressable, including the empty ones: "nothing was
+          // booked on the 9th" is a real answer, and a calendar where only the
+          // busy days can be clicked is a grid with two working squares.
+          const tip = n ? `${cell.date} · ${inrShort(n)} · ${cell.count}` : `${cell.date} · nothing booked`;
+          return `<button class="${cls}" data-act="dash-day" data-day="${esc(cell.date)}"
+            title="${esc(tip)}" aria-label="${esc(tip)}">${Number(cell.date.slice(8, 10))}</button>`;
+        }).join('')).join('')}
+      </div>
+    </div>
+    ${chosen ? dashDay(d, chosen) : `<div class="sc-cal-legend">
+      <span><i class="d0"></i>nothing</span>
+      <span><i class="d2"></i>little</span>
+      <span><i class="d4"></i>busiest</span>
+    </div>`}
+  </div>`;
+}
+
+/** The chosen day, listed under the grid so the click has an answer on screen. */
+function dashDay(d, date) {
+  const cell = (d.calendar || []).flat().find((x) => x && x.date === date);
+  const rows = (cell && cell.rows) || [];
+  const pretty = new Date(date + 'T00:00:00Z')
+    .toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+  if (!rows.length) {
+    return `<p class="sc-cal-empty">Nothing was booked on ${esc(pretty)}.</p>`;
+  }
+  const total = rows.reduce((s, r) => s + (Number(r.value) || 0), 0);
+  return `<div class="sc-cal-list">
+    <p class="sc-cal-list-head">${esc(pretty)} · ${rows.length} order${rows.length === 1 ? '' : 's'} · ${esc(inrShort(total))}</p>
+    ${rows.map((r) => `<button class="sc-cal-row" data-act="open-order" data-id="${esc(r.id)}">
+      <i class="sc-cal-dot"></i>
+      <span>${esc(r.customer || r.no || '-')}</span>
+      <b>${esc(inrShort(r.value))}</b>
+    </button>`).join('')}
+  </div>`;
+}
+
+/**
+ * Targets, and how far the month has got.
+ *
+ * A bar, not a dial: the question is "how much of the number is done", and a bar
+ * answers a fraction better than an arc does - it has a length you can compare
+ * with the one under it. The figure is printed to the right so the bar does not
+ * have to be read precisely.
+ */
+function dashTargets(D) {
+  const d = D.data;
+  const line = d.targetLine || [];
+  const buckets = d.buckets || [];
+  const monthKey = (d.today || '').slice(0, 7);
+  const thisMonth = buckets.find((b) => String(b.month) === monthKey);
+  const target = (() => {
+    const idx = buckets.findIndex((b) => String(b.month) === monthKey);
+    return idx >= 0 ? Number(line[idx]) || 0 : 0;
+  })();
+  const booked = thisMonth ? Number(thisMonth.value) || 0 : 0;
+  const pct = target > 0 ? Math.min(999, Math.round((booked / target) * 100)) : 0;
+  const t = d.total || { kwp: 0, tons: 0 };
+  // Only a row with something to be measured against gets a bar. The pipeline
+  // is not a slice of the month's target - it is work for later - so it is
+  // shown as its own number rather than drawn as 300% of a bar that means
+  // something else.
+  const openValue = Number((d.funnel || {}).openValue) || 0;
+  const rows = [
+    { label: 'Booked this month', value: booked, of: target, money: true },
+    { label: 'Open pipeline', value: openValue, of: 0, money: true, note: 'not part of the target' },
+    { label: 'Capacity booked', value: t.kwp || 0, of: 0, money: false, unit: 'kWp', note: 'on the floor' },
+  ];
+  return `<div class="sc-card sc-goals">
+    <div class="sc-card-head">
+      <div><h2>Targets</h2><p>${target > 0 ? `${esc(inrShort(target))} set for ${esc(fmtMonth(monthKey))}` : 'No target set for this month'}</p></div>
+      ${target > 0 ? `<span class="sc-goal-pct${pct >= 100 ? ' done' : ''}">${pct}%</span>` : ''}
+    </div>
+    <div class="sc-goals-body">
+      ${rows.map((r) => {
+        const have = r.of > 0 ? Math.min(100, Math.round((r.value / r.of) * 100)) : 0;
+        const say = r.money ? inrShort(r.value) : `${n1(r.value)} ${r.unit}`;
+        const of = r.of > 0 ? (r.money ? ` of ${esc(inrShort(r.of))}` : ` of ${n1(r.of)}`) : '';
+        return `<div class="sc-goal">
+          <div class="sc-goal-line">
+            <span>${esc(r.label)}${r.note ? `<em>${esc(r.note)}</em>` : ''}</span>
+            <b>${esc(say)}<small>${of}</small></b>
+          </div>
+          ${r.of > 0 ? `<span class="sc-goal-bar"><i style="width:${Math.max(have > 0 ? 2 : 0, have)}%"></i></span>` : ''}
+        </div>`;
+      }).join('')}
+    </div>
+    ${target > 0 ? '' : `<p class="sc-goal-hint">An admin can set this month's number in Settings -> Planning, and it appears here with the line on the chart.</p>`}
+  </div>`;
+}
+
+/** "December 2026" from "2026-12", and "" from anything else. */
+function fmtMonth(key) {
+  if (!/^\d{4}-\d{2}$/.test(String(key || ''))) return '';
+  return new Date(key + '-01T00:00:00Z')
+    .toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 }
 
 /**
