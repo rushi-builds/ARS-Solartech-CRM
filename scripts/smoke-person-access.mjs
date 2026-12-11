@@ -263,11 +263,12 @@ ok(window.eval('pickMenuCap(2000, 170, 900)') === 320, 'capped at 320px however 
 ok(window.eval('pickMenuCap(300, 290, 900)') === 140, 'and never squashed to nothing');
 proto.getBoundingClientRect = realRect;
 d.body.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-ok(JSON.stringify(deptOptions.slice(0, EIGHT.length)) === JSON.stringify(EIGHT),
-  'it offers exactly the eight departments first', deptOptions.join(' · '));
-ok(deptOptions[deptOptions.length - 2] === '__custom__', 'then + Custom department…');
-ok(deptOptions[deptOptions.length - 1] === '__all__',
-  'and All departments last, for a job that belongs to everybody', deptOptions.join(' · '));
+ok(deptOptions[0] === '__all__', 'All departments comes first, where it is easy to find',
+  deptOptions.join(' · '));
+ok(JSON.stringify(deptOptions.slice(1, 1 + EIGHT.length)) === JSON.stringify(EIGHT),
+  'then exactly the eight departments', deptOptions.join(' · '));
+ok(deptOptions[deptOptions.length - 1] === '__custom__', 'with + Custom department… at the end');
+ok(!deptOptions.includes('Super Admin') && !deptOptions.includes('Production Planning'), 'and none of the retired names');
 ok(!deptOptions.includes('Super Admin') && !deptOptions.includes('Production Planning') && !deptOptions.includes('Inventory'),
   'and none of the retired names');
 ok(whoPick?.querySelector('.pick-lbl')?.textContent === 'All (Everyone in this department)',
@@ -373,8 +374,8 @@ dWrap.querySelector('[data-act="pick-open"]').dispatchEvent(new window.MouseEven
 await new Promise((r) => setTimeout(r, 20));
 const customOpt = [...dWrap.querySelectorAll('.pick-opt')].find((o) => o.dataset.value === '__custom__');
 ok(!!customOpt, '+ Custom department… is in that list');
-ok([...dWrap.querySelectorAll('.pick-opt')].pop()?.dataset.value === '__all__',
-  'and All departments is the very last option, as asked');
+ok([...dWrap.querySelectorAll('.pick-opt')][0]?.dataset.value === '__all__',
+  'and All departments is the very first option in it');
 if (customOpt) {
   customOpt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 120));
