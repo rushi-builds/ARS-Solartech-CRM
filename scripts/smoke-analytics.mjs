@@ -386,6 +386,16 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/nextActionFor/.test(worker), 'every card carries its next action from the server');
   ok(/stageOdds/.test(worker), 'the forecast is weighted by rates, not by a constant');
   ok(/stageDwell/.test(worker), 'and the board knows how long a stage usually takes here');
+
+  // One person's file, and the two lists that explain the month.
+  ok(/function dashQuality\(D\)/.test(app), 'the dashboard says why deals were lost and which channel pays');
+  ok(/const file = \(d\.members \|\| \[\]\)\.find/.test(app), 'a member sheet is keyed on the account, not the name');
+  ok(/Enquiries open/.test(app), 'and a rep with enquiries and no order still gets a sheet worth opening');
+  ok(/members: memberFiles/.test(worker), 'the board answers with each person\'s own funnel');
+  ok(/sourceQuality:/.test(worker), 'and with what each channel actually converted');
+  ok(/losses:/.test(worker), 'and with what the losses were worth, by reason');
+  // A person with enquiries but no order must still be clickable on the board.
+  ok(/const ownerSeen = new Set/.test(worker), 'a rep with enquiries but no order still has a line to click');
 }
 
 // ---------------------------------------------------------------------------
