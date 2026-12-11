@@ -100,6 +100,12 @@ console.log('the phone layouts that already existed are still there');
   ok(/\.gate-ico \{[^}]*width: 27px/.test(block('(max-width: 640px)')), 'the fields carry their icon inside them');
   ok(/\.gate-fld input \{[^}]*font-size: 16px/.test(css), 'and the fields stay 16px so iOS does not zoom');
   ok(/\.gate-note-ico \{[^}]*width: 34px/.test(block('(max-width: 640px)')), 'the administrator note keeps its shield');
+  // The shield and the sentence are one row at every width. The row used to
+  // inherit flex-wrap from .note, and a sentence that asks for its whole width
+  // on one line then simply dropped to the next line - the mark sat above the
+  // words it belongs to.
+  ok(/\.gate-form \.note \{[^}]*flex-wrap: nowrap/.test(css), 'and the shield stays beside the sentence, never above it');
+  ok(/\.gate-form \.note > span \{[^}]*flex: 1 1 0%/.test(css), 'with the words taking the room the shield leaves');
 }
 
 console.log('a notch and a home bar do not sit on top of anything');
