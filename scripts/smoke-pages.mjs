@@ -202,8 +202,8 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   const wS = boot(ownerCaps, '#/settings', [ownerRow, ADMIN_ROW]);
   await wait(500);
   const ownerTabs = tiles(wS);
-  ok(ownerTabs.join(' ') === 'planning mail team activity',
-    'an owner\'s Settings is Planning, Mail, Team and Activity', ownerTabs.join(' '));
+  ok(ownerTabs.join(' ') === 'connections planning mail team activity',
+    'an owner\'s Settings is Connections, then Planning, Mail, Team and Activity', ownerTabs.join(' '));
   const ownerSettingsHtml = wS.document.querySelector('#view').innerHTML;
   ok(!!wS.document.querySelector('[data-set="cap"]') && /Step timings/.test(ownerSettingsHtml),
     'Planning opens on the numbers, one table');
@@ -226,7 +226,7 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   const wm = boot(managerCaps, '#/settings', [ownerRow, ADMIN_ROW]);
   await wait(400);
   const managerTabs = tiles(wm);
-  ok(managerTabs.join(' ') === 'planning mail team activity', 'a manager gets the same four', managerTabs.join(' '));
+  ok(managerTabs.join(' ') === 'connections planning mail team activity', 'a manager gets Connections and the same four', managerTabs.join(' '));
   ok(!wm.document.querySelector('[data-access-card]'), 'and no Access control card');
 
   // The admin keeps the workspace tools.
@@ -234,7 +234,7 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   const wa = boot(adminCaps, '#/settings', [ownerRow, ADMIN_ROW], 'admin');
   await wait(400);
   const adminTabs = tiles(wa);
-  ok(adminTabs.join(' ') === 'planning mail team activity access documents data',
+  ok(adminTabs.join(' ') === 'connections planning mail team activity access documents data',
     'the admin keeps Access, the letterhead and the data', adminTabs.join(' '));
 
   // A fresh workspace has no Admin yet, and then the owner must be able to
@@ -242,7 +242,7 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   const wFresh = boot(ownerCaps, '#/settings');
   await wait(400);
   const freshTabs = tiles(wFresh);
-  ok(freshTabs.join(' ') === 'planning mail team activity documents',
+  ok(freshTabs.join(' ') === 'connections planning mail team activity documents',
     'with no Admin account yet, the owner can still finish the setup', freshTabs.join(' '));
 
   // A hand-typed address is turned away before the screen is drawn.

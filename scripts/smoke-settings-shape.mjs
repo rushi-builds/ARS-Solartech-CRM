@@ -117,9 +117,12 @@ console.log('\nthe page is a person, then a subject');
 console.log('\nfour subjects for everybody, three more for the office');
 {
   const labels = [...d.querySelectorAll('.set-tab')].map((b) => b.textContent.trim());
-  ok(labels.slice(0, 4).join('|') === 'Planning|Mail|Team|Activity',
+  // Connections is first because it is the only tab that decides whether
+  // anything reaches the desk at all; the four subjects follow it.
+  ok(labels[0] === 'Connections', 'Connections leads, because nothing arrives without it', labels.join(' | '));
+  ok(labels.slice(1, 5).join('|') === 'Planning|Mail|Team|Activity',
     'Planning, Mail, Team, Activity - in the order a shop uses them', labels.join(' | '));
-  ok(labels.join('|') === 'Planning|Mail|Team|Activity|Access|Documents|Data',
+  ok(labels.join('|') === 'Connections|Planning|Mail|Team|Activity|Access|Documents|Data',
     'the workspace tools are the last three, and only for the account that runs them', labels.join(' | '));
   ok(d.querySelectorAll('.set-tab .h-eyebrow').length === 0, 'no eyebrow over a tab');
 }
@@ -221,8 +224,8 @@ console.log('\na lock, and nothing else, is what a read-only page shows');
   window.eval("S.d.capabilities = {}; S.d.me = { ...S.d.me, role: 'viewer', accessControl: false }; render();");
   await new Promise((r) => setTimeout(r, 220));
   const labels = [...d.querySelectorAll('.set-tab')].map((b) => b.textContent.trim());
-  ok(labels.join('|') === 'Planning|Mail|Team|Activity',
-    'a viewer gets four tabs, and no Doors tab to stare at', labels.join(' | '));
+  ok(labels.join('|') === 'Connections|Planning|Mail|Team|Activity',
+    'a viewer gets Connections and four subjects, and no Doors tab to stare at', labels.join(' | '));
   for (const id of ['planning', 'mail', 'team', 'activity']) {
     const pane = await open(id);
     // The search box is a filter over a list, not a setting: it stays live.

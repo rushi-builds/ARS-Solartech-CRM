@@ -331,7 +331,9 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/ALTER TABLE orders ADD COLUMN owner_sub TEXT/.test(schema), 'the order carries the account, not just the name');
   ok(/ALTER TABLE leads ADD COLUMN from_sub TEXT/.test(schema), 'a lead remembers who referred it');
   ok(/idx_orders_owner/.test(schema), 'and the dashboard\'s grouping column is indexed');
-  ok(/SCHEMA_VERSION = 40/.test(schema), 'the shape is versioned for it');
+  // The dashboard's own version was 40; connections moved it on. What matters
+  // here is that the shape is versioned at all, not which number it reached.
+  ok(/SCHEMA_VERSION = (4[1-9]|[5-9]\d)/.test(schema), 'the shape is versioned for it');
   ok(/backfillOrderOwners/.test(schema), 'old orders are given an owner, once');
   // The rule that makes the backfill safe: only a name that resolves to one
   // account is written. A second match must leave the order alone.
