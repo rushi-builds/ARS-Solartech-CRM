@@ -377,17 +377,21 @@ console.log('\nthe wiring: schema, save path, routes');
   // Two tabs. "Who sold what" is read while looking at the month, so it belongs
   // on the dashboard; a third tab loses the month the moment you open it.
   const app = readFileSync('public/app.js', 'utf8');
-  ok(/key: 'board', label: 'Dashboard'/.test(app), 'the sales page opens on the dashboard');
+  // Three tabs, and no more. The desk has three jobs; the enquiry list is the
+  // whole book and opens from the head, so it is not a fourth tab that makes the
+  // page look like a toolbar.
+  ok(/key: 'board', label: 'Overview'/.test(app), 'the sales page opens on the overview');
   ok(/key: 'pipeline', label: 'Pipeline'/.test(app), 'the pipeline has its own tab, because a board needs width');
-  ok(/key: 'desk', label: 'Enquiries'/.test(app), 'and the enquiry list has the third');
-  ok(/key: 'members', label: 'Members'/.test(app), 'Members is the fourth, which is the tab the shop asked for');
+  ok(/key: 'members', label: 'Members'/.test(app), 'and Members is the third, which is the tab the shop asked for');
+  ok(!/key: 'desk', label: 'Enquiries'/.test(app), 'with no fourth tab for a list that the head button already opens');
   ok(/function dashMembersPage\(D\)/.test(app), 'and it is a page of its own, not the dashboard again');
   ok(/function dashMember\(D\)/.test(app), 'with a person opened into their file');
   ok(!/key: 'team', label: 'Team'/.test(app), 'and there is no Team tab to lose the month in');
   ok(/function dashPeople\(D\)/.test(app), 'the team is also a strip on the dashboard, one row each');
   ok(/\bsc-person-dot\b/.test(readFileSync('public/app.js', 'utf8')), 'a row is a dot, a name, a bar and a number');
   ok(/function dashFunnel\(fn\)/.test(app), 'the funnel is drawn on the pipeline page');
-  ok(/function dashMonthPane\(D\)/.test(app), 'and a bar opens its month, because a bar that does nothing looks unfinished');
+  ok(/function dashMonth\(D\)/.test(app), 'the month is drawn as a calendar');
+  ok(!/function dashYear\(D\)/.test(app), 'and the year-long bar chart is gone: nobody opens a dashboard to ask about March');
 
   // The pipeline is the part of a CRM that is actually worked. It has to be on
   // the board, not behind a tab, and a card has to say what to do next.
@@ -400,7 +404,7 @@ console.log('\nthe wiring: schema, save path, routes');
   // One person's file, and the two lists that explain the month.
   ok(/function dashQuality\(D\)/.test(app), 'the dashboard says why deals were lost and which channel pays');
   ok(/const file = \(d\.members \|\| \[\]\)\.find/.test(app), 'a member sheet is keyed on the account, not the name');
-  ok(/sc-sheet-strip/.test(app), 'and a rep with enquiries and no order still gets a sheet worth opening');
+  ok(/sc-file-stage/.test(app), 'and a rep with enquiries and no order still gets a file worth opening');
   ok(/members: memberFiles/.test(worker), 'the board answers with each person\'s own funnel');
   ok(/sourceQuality:/.test(worker), 'and with what each channel actually converted');
   ok(/losses:/.test(worker), 'and with what the losses were worth, by reason');
@@ -430,11 +434,24 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(!/preserveAspectRatio="none"/.test(app), 'the chart keeps its shape instead of stretching to the card');
   // The calendar is a real month, not a list of the busy days: every square
   // opens, and an empty one says so rather than sitting inert.
-  ok(/function dashCalendar\(D\)/.test(app), 'the month is drawn as a calendar');
+  ok(/function dashMonth\(D\)/.test(app), 'and it is drawn as a month of squares');
   ok(/data-act="dash-day"/.test(app) && !/data-act="dash-day"[^>]*disabled/.test(app),
     'and every day of it can be pressed, including the empty ones');
   ok(/'dash-day': \(el\) =>/.test(app) && /day: /.test(app), 'a day press is handled and remembered');
   ok(/\.sc-cal-day\.l4 \{[^}]*var\(--accent\)/.test(css), 'a busy day is filled, so the month reads as a shape');
+  // The day sits beside the month, not under it: the calendar answers "which
+  // day" in a glance, and what happened on it is the part that gets read.
+  ok(/\.sc-month \{[^}]*grid-template-columns: minmax\(0, 300px\) minmax\(0, 1fr\)/.test(css),
+    'a small month on the left and the day beside it');
+  ok(/function dashDay\(d, date\)/.test(app) && /sc-day-row/.test(app), 'and the day lists what happened, row by row');
+  ok(/const chosen = S\.dash\.day \|\| today;/.test(app), 'which opens on today, so the page is never a blank panel');
+  // A person's file is a kundali, not a row of names: their numbers, what they
+  // are carrying, what they have closed, and their last twelve months.
+  ok(/function dashMember\(D\)/.test(app) && /sc-file-kpis/.test(app), 'a member opens into their own numbers');
+  ok(/sc-file-stage/.test(app) && /What they are carrying/.test(app), 'with the stage their book is sitting in');
+  ok(/sc-file-pill/.test(app) && /What they booked/.test(app), 'and what they actually booked, order by order');
+  ok(/membersChart/.test(worker), 'the board sends each person their own last twelve months');
+  ok(/\.sc-file-months/.test(css), 'which is drawn small inside their card');
   // The dashboard has to agree with itself: the chart switches to kWp on a
   // chip, so the tile above it must switch too, or the page shows two answers.
   ok(/const booked = measureOf\(t, measure\)/.test(app) && /measureText\(booked, measure\)/.test(app),
