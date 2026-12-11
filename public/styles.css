@@ -3732,6 +3732,13 @@ kbd {
 .scope-btn:hover { color: var(--text); }
 .scope-btn.on { background: var(--panel); color: var(--text); box-shadow: var(--shadow-sm); }
 .scope-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The rest of a long list: a line that says what you are seeing, and a way to
+ * the whole of it. The sentence alone was a dead end. */
+.today-more {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  flex-wrap: wrap; padding: 8px 18px 14px;
+}
+.today-more .link-btn { font-size: 12px; }
 
 /* ── the orders table, on a phone ─────────────────────────────────
    Eleven columns do not fit a phone and never will; horizontal scroll

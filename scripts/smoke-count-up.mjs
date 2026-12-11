@@ -112,12 +112,9 @@ console.log('the card says the real number before any frame runs');
   const value = t.querySelector('.k-value');
   ok(value.dataset.count === '12', 'the figure is carried in the markup', value.dataset.count);
   ok(value.textContent.trim() === '0', 'and the first paint starts at zero', value.textContent.trim());
-  const late = tile('Late');
-  ok(late.querySelector('.k-value').dataset.count === '2', 'every tile carries its own figure');
-  ok(!!d.querySelector('.h-stat strong[data-count="12"]'), 'the hero figures are counted too');
-  const balance = d.querySelector('.h-stat strong[data-count="3.4"]');
-  ok(!!balance && balance.dataset.countDec === '1' && balance.dataset.countSuffix === ' MT',
-    'a figure with a unit keeps its unit while it moves');
+  const late = tile('Will miss due date');
+  ok(!!late && late.querySelector('.k-value').dataset.count === '2', 'every tile carries its own figure');
+  ok(!d.querySelector('.h-stat'), 'and the hero carries none, so no figure is counted twice');
 }
 
 console.log('\na figure that arrived formatted is left exactly as it was');

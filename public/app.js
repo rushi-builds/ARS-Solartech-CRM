@@ -1091,8 +1091,8 @@ const VIEWS = {
   design: { title: 'Design desk', sub: 'Drawings on the desk, in the pool and waiting on the TL', icon: 'pen' },
   // One desk per floor, drawn by one function: the same three questions a
   // department asks every morning, answered where that department works.
-  purchase: { title: 'Purchase desk', sub: 'Material to raise, material on its way, and material that is late', icon: 'box' },
-  production: { title: 'Production floor', sub: 'Batches to start, batches on the floor, and what is running late', icon: 'gear' },
+  purchase: { title: 'Purchase desk', sub: 'Material to raise, material on its way, and material that is overdue', icon: 'box' },
+  production: { title: 'Production floor', sub: 'Batches to start, batches on the floor, and what is overdue', icon: 'gear' },
   qc: { title: 'QC desk', sub: 'Inspection coming in, inspection on the sheet, and what failed', icon: 'shield' },
   dispatchdesk: { title: 'Dispatch desk', sub: 'Ready to load, partly gone, and what is still standing in the yard', icon: 'truck' },
   reports: { title: 'Reports', sub: 'The documents that leave the building - print, or save as PDF', icon: 'file' },
@@ -3092,7 +3092,9 @@ function greeting() {
 
 function ragBadge(rag) {
   const cls = rag === 'RED' ? 'red' : rag === 'AMBER' ? 'amber' : rag === 'GREEN' ? 'green' : 'grey';
-  const label = ({ RED: 'Late', AMBER: 'At risk', GREEN: 'On track', CLOSED: 'Closed', 'NOT PLANNED': 'Not planned' })[rag] || rag;
+  // RED is an order whose forecast misses its due date, so the badge says that
+  // instead of the word "Late", which sat beside "Delayed" and meant neither.
+  const label = ({ RED: 'Misses date', AMBER: 'At risk', GREEN: 'On track', CLOSED: 'Closed', 'NOT PLANNED': 'Not planned' })[rag] || rag;
   return `<span class="badge ${cls}">${esc(label)}</span>`;
 }
 
@@ -3296,24 +3298,36 @@ const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').
 
 function todayBoard() {
   const me = S.d.me || {};
-  const mine = S.todayScope === 'mine';
+  // Three questions, not one: the whole plant, the steps with my name on them,
+  // and my floor's steps. "Mine" used to mean the second and the third at once,
+  // which is not an answer a department head can work from.
+  const scope = ['me', 'dept'].includes(S.todayScope) ? S.todayScope : 'all';
   const everyone = (S.d.orders || [])
     .filter((o) => o.live.rag !== 'CLOSED')
     .map((o) => {
       const meta = S.d.meta.stages.find((m) => m.key !== 'ps' && !(o.a || {})[m.key]);
       const asg = (o.asg || {})[meta?.key] || {};
       const d = o.live.daysLeft;
-      // "Mine" is two things: the step whose name is on me, and the step that
-      // belongs to my department - which is what a person means by "my work".
-      const isMine = (asg.name && same(asg.name, me.name)) || (meta && same(meta.dept, me.dept));
-      return { o, stageKey: meta?.key, who: asg.name || '', d, isMine: !!isMine };
+      return {
+        o,
+        stageKey: meta?.key,
+        who: asg.name || '',
+        d,
+        onMe: !!(asg.name && same(asg.name, me.name)),
+        onDept: !!(meta && same(meta.dept, me.dept)),
+      };
     })
     .sort((a, b) => (a.d ?? 9999) - (b.d ?? 9999));
-  const rows = mine ? everyone.filter((r) => r.isMine) : everyone;
+  const rows = scope === 'me' ? everyone.filter((r) => r.onMe)
+    : scope === 'dept' ? everyone.filter((r) => r.onDept)
+      : everyone;
 
+  const scopeBtn = (id, label, title) => `<button type="button" class="scope-btn${scope === id ? ' on' : ''}"
+      data-act="today-scope" data-scope="${id}" title="${esc(title)}">${esc(label)}</button>`;
   const scopeSwitch = `<span class="scope-switch">
-      <button type="button" class="scope-btn${mine ? '' : ' on'}" data-act="today-scope" data-scope="all">Everyone</button>
-      <button type="button" class="scope-btn${mine ? ' on' : ''}" data-act="today-scope" data-scope="mine">Mine</button>
+      ${scopeBtn('all', 'Everyone', 'Every live step in the plant')}
+      ${scopeBtn('me', 'Me', 'Only the steps with your name on them')}
+      ${scopeBtn('dept', 'My dept', `Steps on the ${me.dept || 'your'} desk`)}
     </span>`;
 
   if (!everyone.length) {
@@ -3326,7 +3340,9 @@ function todayBoard() {
           <div><p class="h-eyebrow">Today</p><h3>Who does what next</h3></div></div>
         ${scopeSwitch}
       </div>
-      <div class="empty">Nothing of yours is next - the ${everyone.length} live step${everyone.length === 1 ? '' : 's'} below belong${everyone.length === 1 ? 's' : ''} to other departments.
+      <div class="empty">${scope === 'me'
+    ? `Nothing has your name on it right now - the ${everyone.length} live step${everyone.length === 1 ? '' : 's'} belong to other people.`
+    : `Nothing is on the ${esc(me.dept || 'your')} desk right now - the ${everyone.length} live step${everyone.length === 1 ? '' : 's'} belong to other floors.`}
         <button type="button" class="btn ghost small" data-act="today-scope" data-scope="all" style="margin-top:10px">Show everyone</button></div>
     </div>`;
   }
@@ -3338,7 +3354,7 @@ function todayBoard() {
         <div><p class="h-eyebrow">Today</p><h3>Who does what next</h3></div>
       </div>
       <div class="inline">
-        <span class="hint">${rows.filter((r) => (r.d ?? 0) < 0).length} late · ${rows.filter((r) => r.d === 0).length} due today</span>
+        <span class="hint">${rows.filter((r) => r.d === 0).length} due today</span>
         ${scopeSwitch}
       </div>
     </div>
@@ -3357,7 +3373,11 @@ function todayBoard() {
         </button>`;
       }).join('')}
     </div>
-    ${rows.length > 8 ? `<p class="sub-line" style="margin:6px 18px 14px">Showing the 8 most urgent of ${rows.length}. Open Orders for the rest.</p>` : ''}
+    ${rows.length > 8 ? `<div class="today-more">
+      <span class="sub-line">Showing the 8 most urgent of ${rows.length}.</span>
+      <button type="button" class="link-btn" data-act="kpi-go"
+        data-go="${esc(JSON.stringify({ view: 'orders', status: 'open' }))}">See all ${rows.length} in Orders</button>
+    </div>` : ''}
   </div>`;
 }
 
@@ -3371,38 +3391,29 @@ function viewDashboard() {
 
   const top = stages.reduce((a, b) => (b.count > a.count ? b : a), stages[0] || { count: 0, stage: '-' });
   const peak = Math.max(1, ...stages.map((s) => s.count));
-  // Each figure carries where it is counted from, because a number with no way
-  // to the rows behind it is a number to write on paper.
-  const heroStats = [
-    ['Open orders', k.active, 0, '', 'hero-open', { view: 'orders', status: 'open' }],
-    ['Balance', k.balanceMt, 1, ' MT', 'hero-balance', { view: 'orders', status: 'open' }],
-    ['Late stages', k.overdue, 0, '', 'hero-late', { view: 'orders', status: 'open', late: true }],
-  ];
 
+  // No figures in the hero. It used to carry "Open orders" and "Late stages",
+  // which are the first and third tiles written a second time, two lines above
+  // themselves - and a number nobody has to read twice is the only kind worth
+  // showing. The band says the one thing the tiles cannot: where the work is
+  // stacked.
   return `
   <section class="hero">
     <div class="hero-copy">
       <p class="h-eyebrow">Operations control tower</p>
       <h2 class="h-title">${greeting()}</h2>
-      <p class="h-sub">${k.active} live order${k.active === 1 ? '' : 's'} · bottleneck at <strong>${esc(top.stage || '-')}</strong> · ${n1(k.balanceMt)} MT still to dispatch</p>
-    </div>
-    <div class="h-stats">
-      ${heroStats.map(([l, v, dec, suffix, key, go]) => {
-        const inner = `<span>${esc(l)}</span><strong${countAttrs(v, dec, key, suffix)}>${countLabel(v, dec, suffix)}</strong>`;
-        return go
-          ? `<button type="button" class="h-stat h-go" data-act="kpi-go" data-go="${esc(JSON.stringify(go))}"
-              title="Show ${esc(l)}">${inner}</button>`
-          : `<div class="h-stat">${inner}</div>`;
-      }).join('')}
+      <p class="h-sub">${top.count
+        ? `Bottleneck at <strong>${esc(top.stage || '-')}</strong> · the four figures below are the whole book`
+        : 'The four figures below are the whole book.'}</p>
     </div>
   </section>
 
   <div class="grid cols-4">
     ${kpiTile('Active orders', k.active, `${n1(k.activeMt)} MT in the pipeline`, 'accent', 'open orders',
       { view: 'orders', status: 'open' })}
-    ${kpiTile('Late', k.red, 'forecast misses the due date', 'red', 'past due',
+    ${kpiTile('Will miss due date', k.red, 'the forecast is past the promised date', 'red', 'past due',
       { view: 'orders', status: 'open', rag: 'RED' })}
-    ${kpiTile('Delayed', k.overdue, 'stages past their planned date', 'amber', 'past plan',
+    ${kpiTile('Steps overdue', k.overdue, 'live steps past their planned date', 'amber', 'past plan',
       { view: 'orders', status: 'open', late: true })}
     ${kpiTile('On track', k.green, `${k.closed} dispatched / closed`, 'green', 'on schedule',
       { view: 'orders', status: 'open', rag: 'GREEN' })}
@@ -3416,7 +3427,7 @@ function viewDashboard() {
           <span class="head-ico grey">${icon('chart')}</span>
           <div><p class="h-eyebrow">Flow</p><h3>Pipeline by department</h3></div>
         </div>
-        <span class="hint">${k.active} active · bottleneck: ${esc(top.stage || '-')}</span>
+        <span class="hint">bar length is the work waiting on that stage</span>
       </div>
       <div class="flow">
         ${stages.map((s) => {
@@ -3454,7 +3465,7 @@ function viewDashboard() {
               <small>${fmt(a.forecast)}</small>
             </span>
           </div>`).join('')}
-      </div>` : `<div class="empty">Nothing is late. Every stage is inside its planned date.</div>`}
+      </div>` : `<div class="empty">Nothing is overdue. Every stage is inside its planned date.</div>`}
   </div>
 
   <div class="card tight" style="margin-top:14px">
@@ -3704,7 +3715,7 @@ function viewOrders() {
       ${opt('all', 'All status', S.status)}${opt('open', 'Open', S.status)}${opt('closed', 'Closed', S.status)}${opt('cancelled', 'Cancelled', S.status)}
     </select>
     <select id="fRag" class="ob-sel">
-      ${opt('all', 'Any timeline', S.rag)}${opt('RED', 'Late', S.rag)}${opt('AMBER', 'At risk', S.rag)}${opt('GREEN', 'On track', S.rag)}${opt('CLOSED', 'Closed', S.rag)}
+      ${opt('all', 'Any timeline', S.rag)}${opt('RED', 'Will miss due date', S.rag)}${opt('AMBER', 'At risk', S.rag)}${opt('GREEN', 'On track', S.rag)}${opt('CLOSED', 'Closed', S.rag)}
     </select>
     <select id="fStage" class="ob-sel">
       ${opt('all', 'Any stage', S.stage)}
@@ -3714,7 +3725,7 @@ function viewOrders() {
     <button type="button" class="ob-chip${S.lateStep ? ' on' : ''}" data-act="ord-late-step"
       aria-pressed="${S.lateStep ? 'true' : 'false'}"
       title="${S.lateStep ? 'Show every step again' : 'Only orders whose live step is past its planned date'}">
-      ${icon('clock')} Late step${S.lateStep ? ` <b>${rows.length}</b>` : ''}
+      ${icon('clock')} Overdue step${S.lateStep ? ` <b>${rows.length}</b>` : ''}
     </button>
     <span class="pill ob-shown">${rows.length} shown</span>
     ${S.picked.size ? `<div class="bulk-bar">
@@ -3750,7 +3761,7 @@ function viewOrders() {
       <div class="strip">
         <span class="stat"><b>${n1(mt)}</b>MT to dispatch</span>
         <span class="stat"><b>${open.length}</b>open</span>
-        <span class="stat late"><b>${rows.filter((o) => o.live.rag === 'RED').length}</b>late</span>
+        <span class="stat late"><b>${rows.filter((o) => o.live.rag === 'RED').length}</b>past due</span>
       </div>
     </div>
     <div class="table-wrap">
@@ -3912,7 +3923,7 @@ function lateProductionTag(o, size) {
   if (!late) return '';
   const what = late.days === 1 ? '1 day' : `${late.days} days`;
   return `<span class="late-production-tag${size ? ' ' + size : ''}" title="Production was planned to finish ${esc(late.due)} - ${what} ago">`
-    + `<i></i>Production late<small>${late.days}d</small></span>`;
+    + `<i></i>Production overdue<small>${late.days}d</small></span>`;
 }
 
 /* What the office calls this order.
@@ -6328,7 +6339,7 @@ function viewUsers() {
         </tbody>
       </table>
     </div>
-    <p class="sub-line" style="margin:8px 18px 14px">Counts come from stage assignments: open = still to do, late = past its planned date, done = finished in the last 30 days.</p>
+    <p class="sub-line" style="margin:8px 18px 14px">Counts come from stage assignments: open = still to do, overdue = past its planned date, done = finished in the last 30 days.</p>
   </div>
 
   <div class="card flush" style="margin-bottom:14px">
@@ -6930,7 +6941,7 @@ function viewDesign() {
     return d === null || d === undefined ? 9999 : d;
   };
   const ordered = list.slice().sort((a, b) => urgency(a) - urgency(b) || String(a.id).localeCompare(String(b.id)));
-  // "Late only" is a switch on the list in front of you, not a fourth tab: the
+  // "Overdue only" is a switch on the list in front of you, not a fourth tab: the
   // same question is asked of the pool, of your own desk and of the TL's queue.
   const lateAll = ordered.filter((o) => urgency(o) < 0);
   const late = !!S.designLate;
@@ -7083,14 +7094,14 @@ function viewDesign() {
       </div>` : ''}
       <button type="button" class="dsg-filter${late ? ' on' : ''}" data-act="dsg-late"
         aria-pressed="${late ? 'true' : 'false'}"
-        title="${late ? 'Show every drawing again' : 'Show only the drawings that are late'}">
-        ${icon('clock')}<span>Late only</span><b>${lateAll.length}</b>
+        title="${late ? 'Show every drawing again' : 'Show only the drawings that are past their date'}">
+        ${icon('clock')}<span>Overdue only</span><b>${lateAll.length}</b>
       </button>
     </div>
     ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the designers</span>${loadChips}</div>` : ''}
     ${shown.length
       ? `<div class="dsg-list">${shown.map(rowHtml).join('')}</div>`
-      : `<div class="dsg-empty"><strong>${esc(late ? 'Nothing is late' : empty[0])}</strong><span>${esc(late ? 'Every drawing on this list is on time.' : empty[1])}</span></div>`}
+      : `<div class="dsg-empty"><strong>${esc(late ? 'Nothing is overdue' : empty[0])}</strong><span>${esc(late ? 'Every drawing on this list is on time.' : empty[1])}</span></div>`}
   </div>`;
 }
 
@@ -7153,10 +7164,10 @@ const DESK_PROFILES = {
     empty: {
       pool: ['Nothing to raise', 'New orders arrive here as soon as the drawing is done.'],
       mine: ['Nothing on your desk', 'Material you take lands here, with its planned date.'],
-      late: ['Nothing is late', 'Every order on this desk is inside its date.'],
+      late: ['Nothing is overdue', 'Every order on this desk is inside its date.'],
       all: ['No material is pending', 'Every order on the book has its material in.'],
     },
-    labels: { pool: 'To raise', mine: 'My work', late: 'Late', all: 'All purchase' },
+    labels: { pool: 'To raise', mine: 'My work', late: 'Overdue', all: 'All purchase' },
     defaultTab: 'pool',
   },
   production: {
@@ -7174,10 +7185,10 @@ const DESK_PROFILES = {
     empty: {
       pool: ['Nothing to start', 'A batch arrives here when its drawing is approved and its material is in.'],
       mine: ['Nothing on the floor', 'A batch you start lands here until it is finished.'],
-      late: ['Nothing is late', 'Every batch on the floor is inside its date.'],
+      late: ['Nothing is overdue', 'Every batch on the floor is inside its date.'],
       all: ['No batch is open', 'Every order on the book has been produced.'],
     },
-    labels: { pool: 'To start', mine: 'Running', late: 'Late', all: 'All production' },
+    labels: { pool: 'To start', mine: 'Running', late: 'Overdue', all: 'All production' },
     defaultTab: 'pool',
   },
   qc: {
@@ -7195,10 +7206,10 @@ const DESK_PROFILES = {
     noMine: true,
     empty: {
       pool: ['Nothing to inspect', 'A batch arrives here the moment Production finishes it.'],
-      late: ['Nothing is late', 'Every inspection on this desk is inside its date.'],
+      late: ['Nothing is overdue', 'Every inspection on this desk is inside its date.'],
       all: ['No inspection is pending', 'Every order on the book has been cleared.'],
     },
-    labels: { pool: 'To inspect', late: 'Late', all: 'All inspections' },
+    labels: { pool: 'To inspect', late: 'Overdue', all: 'All inspections' },
     defaultTab: 'pool',
   },
   dispatch: {
@@ -7214,10 +7225,10 @@ const DESK_PROFILES = {
     empty: {
       pool: ['Nothing is ready', 'An order arrives here when QC clears it.'],
       mine: ['Nothing is being loaded', 'A load you take lands here until the lorry leaves.'],
-      late: ['Nothing is late', 'Every load on this desk is inside its date.'],
+      late: ['Nothing is overdue', 'Every load on this desk is inside its date.'],
       all: ['Nothing is waiting to go', 'Every order on the book has left the yard.'],
     },
-    labels: { pool: 'Ready to load', mine: 'Loading', late: 'Late', all: 'All dispatch' },
+    labels: { pool: 'Ready to load', mine: 'Loading', late: 'Overdue', all: 'All dispatch' },
     defaultTab: 'pool',
   },
 };
@@ -7279,7 +7290,7 @@ function viewDesk(view) {
   const mine = P.noMine
     ? []
     : live.filter((o) => deskPeople(o, P.poolKey).some((p) => p.sub === me));
-  // "Late" is its own list, drawn from the same rows, so the tab and the card
+  // "Overdue" is its own list, drawn from the same rows, so the tab and the card
   // above it can never disagree about how many are late.
   const lateAll = live.filter((o) => deskDue(o, stage).days < 0);
   const changes = live.filter((o) => (((o.apr || {})[stage]) || {}).state === 'changes');
@@ -7365,7 +7376,7 @@ function viewDesk(view) {
   <div class="grid cols-4">
     ${card('mine', kpiTile(P.labels.mine || 'My work', mine.length, mine.length === 1 ? 'order on your desk' : 'orders on your desk', 'accent'))}
     ${card('pool', kpiTile(P.labels.pool, pool.length, 'waiting to be taken', pool.length ? 'amber' : 'green'))}
-    ${card('late', kpiTile('Late', lateAll.length, 'past their date', lateAll.length ? 'red' : 'green'))}
+    ${card('late', kpiTile('Overdue', lateAll.length, 'past their date', lateAll.length ? 'red' : 'green'))}
     ${card('all', kpiTile(P.labels.all, live.length, 'open on this floor', 'blue'))}
   </div>
 
@@ -18508,7 +18519,7 @@ function repTag(word, tone) {
 function repStatus(o) {
   if (o.status === 'cancelled') return repTag('Cancelled', 'grey');
   if (o.status === 'closed' || (o.live && o.live.rag === 'CLOSED')) return repTag('Closed', 'grey');
-  if (o.live && o.live.rag === 'RED') return repTag('Late', 'red');
+  if (o.live && o.live.rag === 'RED') return repTag('Misses date', 'red');
   if (o.live && o.live.rag === 'AMBER') return repTag('At risk', 'amber');
   return repTag('On track', 'green');
 }
@@ -18618,7 +18629,7 @@ function repSummarySec(no) {
     return s + (v.basic || 0);
   }, 0);
   const stats = `<div class="rep-stats">
-    ${stat('orders', String(orders.length), `${orders.filter((o) => o.status === 'open').length} open · ${late} late`)}
+    ${stat('orders', String(orders.length), `${orders.filter((o) => o.status === 'open').length} open · ${late} past due`)}
     ${stat('MT booked', n1(mt), 'across the book')}
     ${stat('MT dispatched', n1(sent), `${disp.length} lorry load${disp.length === 1 ? '' : 's'}`)}
     ${stat('kWp', n1(kwp), 'total capacity')}
@@ -18656,7 +18667,7 @@ function repSummarySec(no) {
     ]);
   const custTable = repTable(
     [{ h: 'Customer', w: 38 }, { h: 'Orders', w: 11, num: true }, { h: 'MT booked', w: 14, num: true },
-      { h: 'MT sent', w: 13, num: true }, { h: 'Balance', w: 13, num: true }, { h: 'Late', w: 11 }],
+      { h: 'MT sent', w: 13, num: true }, { h: 'Balance', w: 13, num: true }, { h: 'Misses date', w: 11 }],
     custRows,
     ['<b>Total</b>', String(orders.length), n1(mt), n1(sent), n1(Math.max(0, mt - sent)), ''],
     'No customers on the book yet.',
@@ -18696,7 +18707,7 @@ function repOrdersSec(no) {
   const late = rows.filter((o) => o.live && o.live.rag === 'RED').length;
   const foot = [
     `<b>${rows.length} order${rows.length === 1 ? '' : 's'}</b>`,
-    `${open} open · ${late} late`, n1(mt), n1(kwp), '', '', '', '',
+    `${open} open · ${late} past due`, n1(mt), n1(kwp), '', '', '', '',
   ];
   return repSec('Order book', `${rows.length} order${rows.length === 1 ? '' : 's'} · ${n1(mt)} MT`,
     repTable(cols, body, foot, 'No orders on the book yet.'), no);
@@ -19325,7 +19336,7 @@ function repSingleHtml(kind) {
     const late = orders.filter((o) => o.live && o.live.rag === 'RED').length;
     const invoices = disp.filter((d) => d.invoice).length;
     const figures = [
-      [String(orders.length), 'orders on the book', `${orders.filter((o) => o.status === 'open').length} open · ${late} late`],
+      [String(orders.length), 'orders on the book', `${orders.filter((o) => o.status === 'open').length} open · ${late} past due`],
       [n1(mt), 'MT booked', 'across every order'],
       [n1(sent), 'MT despatched', `${disp.length} lorry load${disp.length === 1 ? '' : 's'}`],
       [String(invoices), 'invoices raised', 'with a number on them'],
@@ -23623,8 +23634,9 @@ const ACTIONS = {
     }
   },
   'today-scope': (el) => {
-    const scope = el.dataset.scope === 'mine' ? 'mine' : 'all';
-    if (scope === S.todayScope) return;
+    const wanted = el.dataset.scope;
+    const scope = wanted === 'me' || wanted === 'dept' ? wanted : 'all';
+    if (scope === (S.todayScope || 'all')) return;
     S.todayScope = scope;
     render();
   },

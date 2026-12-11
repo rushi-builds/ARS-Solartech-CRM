@@ -82,7 +82,7 @@ console.log('the toolbar is the mock: pills on the page, two colours on the righ
   // Exactly the mock, plus the one switch the dashboard's Delayed card needs:
   // "only the orders whose live step is past its date". Nothing else.
   const labels = [...tool.querySelectorAll('button, a')].map((b) => b.textContent.replace(/\s+/g, ' ').trim());
-  ok(labels.join(' | ') === 'Late step | Import order | + New order',
+  ok(labels.join(' | ') === 'Overdue step | Import order | + New order',
     'and the toolbar carries nothing but those three', labels.join(' | '));
   ok(!/Save view|\bReport\b|\bExport\b/.test(tool.textContent),
     'no Save view, Report or Export beside them');
@@ -107,10 +107,10 @@ console.log('\nthe head says the book, the count and the three figures');
   const stats = [...head.querySelectorAll('.stat')];
   ok(stats.length === 3, 'three figures', String(stats.length));
   ok(stats.map((s) => s.textContent.replace(/\s+/g, ' ').trim()).join(' | ')
-    === '12MT to dispatch | 1open | 1late',
-    'the weight, the open count and the late count, each with its label',
+    === '12MT to dispatch | 1open | 1past due',
+    'the weight, the open count and the past-due count, each with its label',
     stats.map((s) => s.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
-  ok(!!head.querySelector('.stat.late'), 'and the late one can wear the red');
+  ok(!!head.querySelector('.stat.late'), 'and the past-due one can wear the red');
   ok(/\.order-book \.strip \.stat \{[^}]*border-left/.test(css), 'the figures are separated by hairlines');
 }
 
@@ -143,7 +143,7 @@ console.log('\na row answers the same questions in the same order');
   ok(!!row.querySelector('.badge.amber'), 'the buffer as a chip');
   const prog = row.querySelector('.prog');
   ok(!!prog && !!prog.querySelector('.bar i') && /25%/.test(prog.textContent), 'the progress bar and its number');
-  ok(!!row.querySelector('.badge.red') && /Late/.test(row.textContent), 'and the status as a chip');
+  ok(!!row.querySelector('.badge.red') && /Misses date/.test(row.textContent), 'and the status as a chip');
   ok(/\.order-book \.prog \.bar \{ width/.test(css), 'the bar is the width the mock draws');
 }
 
