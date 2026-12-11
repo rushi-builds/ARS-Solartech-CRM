@@ -186,12 +186,36 @@ console.log('\nthe screen and the server agree on the six');
     ok(labels.includes(ch.key + ':'), `the screen has a label for ${ch.key}`);
   }
   // Settings is where the shop looks for this, and the tab list is the only
-  // place that decides it.
+  // place that decides it. Last, and only for the accounts ticked for it: a
+  // webhook key is not the same thing to trust somebody with as a planning
+  // number, so it is its own point in Access control.
   ok(/id: 'connections', label: 'Connections'/.test(app), 'Connections is a tab in Settings');
+  ok(/if \(cap\('conn'\)\) TABS\.push\(\{ id: 'connections'/.test(app),
+    'and it is the last tab, behind its own tick');
   ok(/function connectionsPane\(/.test(app), 'and it has a pane of its own');
+
+  // The tab and the door must agree. Holding `conn` alone opens Settings on
+  // Connections; it must not open Settings on Planning, whose every field would
+  // refuse to save, and it must not leave the screen shut.
+  ok(/key === 'page_settings' && \(caps\.conn \|\| caps\.settings\)/.test(app),
+    'Settings opens for either of its two ticks');
+  // A tab somebody cannot use is drawn closed, not hidden: greyed fields with a
+  // lock say "you cannot change this", which is a different sentence from "this
+  // does not exist". Only Connections, which is nothing but keys, is absent.
+  ok(/const TABS = \[\n    \{ id: 'planning', label: 'Planning'/.test(app),
+    'Planning, Mail and Team are always drawn, and closed for the accounts without the tick');
+  ok(/\$\{panel\('planning', planningPane\(s, canEdit, canPlumb\)\)\}/.test(app),
+    'so their panels are present and locked, not left out');
+
+  const plan = readFileSync('src/plan.ts', 'utf8');
+  ok(/'conn',\n\] as const/.test(plan), 'the tick exists as an action, beside settings');
+  ok(/controls: \['settings', 'conn', 'ovr'\]/.test(plan),
+    'and Settings draws it, in the order the tab bar shows');
+  ok(/\['conn', 'Connections'\]/.test(app), 'the Access screen names it');
   // One address per channel, built on the server, so the screen cannot print an
   // address that does not exist.
   const worker = readFileSync('src/worker.ts', 'utf8');
+  ok(/caps\.conn/.test(worker), 'and the route refuses without it');
   ok(/app\.all\('\/api\/intake\/:key'/.test(worker), 'one intake route serves all six');
   ok(/pathname\.startsWith\('\/api\/intake\/'\)\) return next\(\)/.test(worker),
     'and it is outside the session, because a website form has no login');

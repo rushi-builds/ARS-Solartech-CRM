@@ -69,7 +69,9 @@ const bootstrap = {
   dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [], sopAlerts: 0, red: 0 },
   accessRequests: [], stakeholders: [], workload: [], escalations: [], tags: [], unreadAlerts: 0,
   meta: { stages, depts: ['Design', 'Purchase', 'Production', 'QA / QC', 'Dispatch'], roles: ['owner'], channels: { email: true } },
-  capabilities: { settings: true, users: true, order: true },
+  // `conn` is the Settings page's second tick: Connections is the last tab, and
+  // only the people ticked for it see it.
+  capabilities: { settings: true, conn: true, users: true, order: true },
 };
 
 const dom = new JSDOM(html, { url: 'https://x.test/#/settings', runScripts: 'dangerously', pretendToBeVisual: true });
@@ -117,13 +119,12 @@ console.log('\nthe page is a person, then a subject');
 console.log('\nfour subjects for everybody, three more for the office');
 {
   const labels = [...d.querySelectorAll('.set-tab')].map((b) => b.textContent.trim());
-  // Connections is first because it is the only tab that decides whether
-  // anything reaches the desk at all; the four subjects follow it.
-  ok(labels[0] === 'Connections', 'Connections leads, because nothing arrives without it', labels.join(' | '));
-  ok(labels.slice(1, 5).join('|') === 'Planning|Mail|Team|Activity',
+  ok(labels.slice(0, 4).join('|') === 'Planning|Mail|Team|Activity',
     'Planning, Mail, Team, Activity - in the order a shop uses them', labels.join(' | '));
-  ok(labels.join('|') === 'Connections|Planning|Mail|Team|Activity|Access|Documents|Data',
-    'the workspace tools are the last three, and only for the account that runs them', labels.join(' | '));
+  // The workspace tools sit before Connections, and Connections is the last tab
+  // of all - it is the one that writes webhook keys, so it goes at the end.
+  ok(labels.join('|') === 'Planning|Mail|Team|Activity|Access|Documents|Data|Connections',
+    'the workspace tools are before it, and Connections is last', labels.join(' | '));
   ok(d.querySelectorAll('.set-tab .h-eyebrow').length === 0, 'no eyebrow over a tab');
 }
 
@@ -224,8 +225,8 @@ console.log('\na lock, and nothing else, is what a read-only page shows');
   window.eval("S.d.capabilities = {}; S.d.me = { ...S.d.me, role: 'viewer', accessControl: false }; render();");
   await new Promise((r) => setTimeout(r, 220));
   const labels = [...d.querySelectorAll('.set-tab')].map((b) => b.textContent.trim());
-  ok(labels.join('|') === 'Connections|Planning|Mail|Team|Activity',
-    'a viewer gets Connections and four subjects, and no Doors tab to stare at', labels.join(' | '));
+  ok(labels.join('|') === 'Planning|Mail|Team|Activity',
+    'a viewer gets the four subjects and no Connections tab, because nobody ticked it', labels.join(' | '));
   for (const id of ['planning', 'mail', 'team', 'activity']) {
     const pane = await open(id);
     // The search box is a filter over a list, not a setting: it stays live.

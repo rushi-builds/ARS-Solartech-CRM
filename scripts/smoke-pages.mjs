@@ -170,7 +170,7 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   const links = (w) => [...w.document.querySelectorAll('#nav a')]
     .filter((a) => !a.hasAttribute('hidden')).map((a) => a.getAttribute('href'));
 
-  const ownerCaps = { settings: true, users: true, order: true };
+  const ownerCaps = { settings: true, conn: true, users: true, order: true };
   for (const p of WORK_PAGES) ownerCaps[p] = true;
   ownerCaps.page_settings = true;
   ownerCaps.page_users = false;
@@ -202,8 +202,8 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   const wS = boot(ownerCaps, '#/settings', [ownerRow, ADMIN_ROW]);
   await wait(500);
   const ownerTabs = tiles(wS);
-  ok(ownerTabs.join(' ') === 'connections planning mail team activity',
-    'an owner\'s Settings is Connections, then Planning, Mail, Team and Activity', ownerTabs.join(' '));
+  ok(ownerTabs.join(' ') === 'planning mail team activity connections',
+    'an owner\'s Settings is Planning, Mail, Team, Activity, then Connections last', ownerTabs.join(' '));
   const ownerSettingsHtml = wS.document.querySelector('#view').innerHTML;
   ok(!!wS.document.querySelector('[data-set="cap"]') && /Step timings/.test(ownerSettingsHtml),
     'Planning opens on the numbers, one table');
@@ -222,19 +222,21 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   ok(!!wS.document.querySelector('.mm-opts .mm-opt.on'), 'one of them drawn as the one in force');
 
   // A manager holds no roster tick either, so the back office stays shut.
-  const managerCaps = { settings: true, order: true, users: false, page_settings: true, page_dashboard: true, page_users: false };
+  // A manager holds Settings but not Connections: the two are separate ticks, and
+  // this is the fixture that proves the tab bar reads them separately.
+  const managerCaps = { settings: true, conn: false, order: true, users: false, page_settings: true, page_dashboard: true, page_users: false };
   const wm = boot(managerCaps, '#/settings', [ownerRow, ADMIN_ROW]);
   await wait(400);
   const managerTabs = tiles(wm);
-  ok(managerTabs.join(' ') === 'connections planning mail team activity', 'a manager gets Connections and the same four', managerTabs.join(' '));
+  ok(managerTabs.join(' ') === 'planning mail team activity', 'a manager gets the four and no Connections tab, because the ticks are separate', managerTabs.join(' '));
   ok(!wm.document.querySelector('[data-access-card]'), 'and no Access control card');
 
   // The admin keeps the workspace tools.
-  const adminCaps = { settings: true, users: true, page_settings: true, page_users: true, page_dashboard: true };
+  const adminCaps = { settings: true, conn: true, users: true, page_settings: true, page_users: true, page_dashboard: true };
   const wa = boot(adminCaps, '#/settings', [ownerRow, ADMIN_ROW], 'admin');
   await wait(400);
   const adminTabs = tiles(wa);
-  ok(adminTabs.join(' ') === 'connections planning mail team activity access documents data',
+  ok(adminTabs.join(' ') === 'planning mail team activity access documents data connections',
     'the admin keeps Access, the letterhead and the data', adminTabs.join(' '));
 
   // A fresh workspace has no Admin yet, and then the owner must be able to
@@ -242,7 +244,7 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   const wFresh = boot(ownerCaps, '#/settings');
   await wait(400);
   const freshTabs = tiles(wFresh);
-  ok(freshTabs.join(' ') === 'connections planning mail team activity documents',
+  ok(freshTabs.join(' ') === 'planning mail team activity documents connections',
     'with no Admin account yet, the owner can still finish the setup', freshTabs.join(' '));
 
   // A hand-typed address is turned away before the screen is drawn.

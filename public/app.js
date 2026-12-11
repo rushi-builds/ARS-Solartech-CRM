@@ -11107,6 +11107,10 @@ const ACCESS_BASE = [
   // amounts of trust.
   ['lead', 'Record an enquiry'], ['lfup', 'Set a follow-up'], ['lwon', 'Close a deal won or lost'],
   ['settings', 'Settings'], ['approve', 'Final approval'], ['delete', 'Delete'],
+  // Settings is two ticks because it is two jobs: the shop's numbers, and the
+  // channels that let the outside world write into the desk. `ovr` follows
+  // `settings` in the same tab, so it is listed once, above, where it was.
+  ['conn', 'Connections'],
 ];
 const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
 
@@ -11144,6 +11148,11 @@ function canPage(view) {
   // while the deploy lands: a key that is absent means "no opinion, show it".
   // An explicit false - the server's own answer - is what hides a page.
   if (!(key in caps)) return true;
+  // Settings is one screen holding two ticks, so the door opens for either of
+  // them and the tab bar inside decides which rooms are there. Holding
+  // Connections without the planning numbers must open Settings on Connections,
+  // not a tab whose only content refuses to save.
+  if (key === 'page_settings' && (caps.conn || caps.settings)) return true;
   if (!caps[key]) return false;
   // The Design desk is one floor's desk, so the tick is not the whole answer: a
   // Sales editor holding it would open a screen where every button refuses them.
@@ -11679,7 +11688,7 @@ const ACCESS_PAGE_FALLBACK = [
   { key: 'page_capacity', label: 'Capacity plan', group: 'Work', controls: [] },
   { key: 'page_analytics', label: 'Analytics', group: 'Work', controls: [] },
   { key: 'page_users', label: 'Users & roles', group: 'Administration', controls: ['users'] },
-  { key: 'page_settings', label: 'Settings', group: 'Administration', controls: ['settings', 'ovr'] },
+  { key: 'page_settings', label: 'Settings', group: 'Administration', controls: ['settings', 'conn', 'ovr'] },
   { key: 'page_activity', label: 'Activity', group: 'Administration', controls: [] },
   { key: 'page_sessions', label: 'Sessions & devices', group: 'Administration', controls: [] },
 ];
@@ -11890,6 +11899,7 @@ function accessCardHtml(canEdit, canPower) {
   // it. Only the keys whose reach is wider than their name carry one.
   const POINT_DETAIL = {
     settings: 'Also the holidays, chase timings, the notices and who owns a step.',
+    conn: 'The six channels, their keys, and what each one last brought. A key lets whoever holds it write enquiries into the desk.',
   };
   const tickBox = (key, label, detail) => {
     // An owner's Users box shows the matrix, which is the one thing that decides
@@ -14058,7 +14068,7 @@ function assignPane(s, canEdit) {
  */
 function connectionsPane() {
   const C = S.conn || {};
-  const canEdit = C.canEdit !== false && cap('settings');
+  const canEdit = C.canEdit !== false && cap('conn');
   if (C.error) {
     return `<div class="card conn-card"><div class="conn-empty">
       <p>The connections could not be read.</p>
@@ -14190,11 +14200,18 @@ function viewSettings() {
   const channels = (S.d.meta && S.d.meta.channels) || {};
   const outbox = S.d.notifications || [];
 
+  // Planning, Mail and Team are the `settings` tick. Connections is `conn`, and
+  // it is the last tab. The two are separate so an admin can hand out the
+  // channels without handing out the shop's planning numbers.
+  // Planning, Mail and Team are the `settings` tick; Connections is `conn`, and it
+  // is the last tab. The two are separate so an admin can hand out the channels
+  // without handing out the shop's own planning numbers.
+  //
+  // Both sets are always drawn, and closed rather than hidden: the fields show
+  // greyed with a lock, which is the difference between "you cannot change this"
+  // and "this does not exist". Only Connections - which is nothing but a form of
+  // keys - is absent entirely for somebody who was never given it.
   const TABS = [
-    // Sales & CRM's own settings live here rather than in a page of their own:
-    // "where do the leads come from" is a settings question, and the person
-    // asking it is already in Settings.
-    { id: 'connections', label: 'Connections', icon: 'link' },
     { id: 'planning', label: 'Planning', icon: 'chart' },
     { id: 'mail', label: 'Mail', icon: 'send' },
     { id: 'team', label: 'Team', icon: 'users' },
@@ -14203,8 +14220,18 @@ function viewSettings() {
   if (canAccess) TABS.push({ id: 'access', label: 'Access', icon: 'lock' });
   if (backOffice) TABS.push({ id: 'documents', label: 'Documents', icon: 'file' });
   if (canAccess) TABS.push({ id: 'data', label: 'Data', icon: 'gear' });
+  // Last, and only for the people ticked for it. Connections is its own point in
+  // Access control: it hands out webhook keys, which is a different thing to
+  // trust somebody with than the planning numbers.
+  if (cap('conn')) TABS.push({ id: 'connections', label: 'Connections', icon: 'link' });
 
-  const tab = TABS.some((t) => t.id === S.settingsTab) ? S.settingsTab : 'planning';
+  // Opens on the first tab this account actually has: somebody ticked only for
+  // Connections would otherwise land on an empty Planning panel.
+  // Opens where the work is, not where the tab bar starts. Activity is a log, so
+  // an account holding only `conn` would otherwise land there; the first tab the
+  // person can actually change is the one they came for.
+  const firstEdit = ['planning', 'connections'].find((id) => TABS.some((t) => t.id === id));
+  const tab = TABS.some((t) => t.id === S.settingsTab) ? S.settingsTab : (firstEdit || TABS[0].id);
   const panel = (id, html) => `<div class="set-panel" data-set-panel="${id}"${tab === id ? '' : ' hidden'}>${html}</div>`;
 
   return `
@@ -14217,7 +14244,7 @@ function viewSettings() {
       ${icon(t.icon)}<span>${esc(t.label)}</span></button>`).join('')}
   </div>
 
-  ${panel('connections', connectionsPane())}
+  ${cap('conn') ? panel('connections', connectionsPane()) : ''}
   ${panel('planning', planningPane(s, canEdit, canPlumb))}
   ${panel('mail', `${myMailPane()}${mailAdminPane(s, nfy, canEdit, canPlumb, tzNow, channels, outbox)}`)}
   ${panel('team', `${teamPane(canEdit)}${canEdit || canAccess ? assignPane(s, canEdit) : ''}`)}

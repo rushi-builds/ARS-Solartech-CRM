@@ -19,6 +19,13 @@ export const ACCESS_ACTIONS = [
   // `disp`: recording that a lorry left and telling the customer about it are
   // two different things to trust somebody with.
   'send',
+  // Where the enquiries come from: the six channels, their keys, and the address
+  // each sender posts to. It is `settings` split in two, because the two are
+  // different amounts of trust: changing a planning number is a decision about
+  // the work, and switching on a webhook is a key to the front door of the
+  // enquiry list. A manager may do the first and should not have to be the
+  // person who holds the second.
+  'conn',
 ] as const;
 export type AccessAction = (typeof ACCESS_ACTIONS)[number];
 
@@ -138,7 +145,13 @@ export const PAGES: PageDef[] = [
   { key: 'page_capacity', label: 'Capacity plan', group: 'Work', controls: [] },
   { key: 'page_analytics', label: 'Analytics', group: 'Work', controls: [] },
   { key: 'page_users', label: 'Users & roles', group: 'Administration', controls: ['users'] },
-  { key: 'page_settings', label: 'Settings', group: 'Administration', controls: ['settings', 'ovr'] },
+  {
+    // Two powers, because the Settings screen holds two different things: the
+    // planning numbers and the mail server, and - last tab - where enquiries
+    // come from. A person can be trusted with one and not the other.
+    key: 'page_settings', label: 'Settings', group: 'Administration',
+    controls: ['settings', 'conn', 'ovr'],
+  },
   { key: 'page_activity', label: 'Activity', group: 'Administration', controls: [] },
   { key: 'page_sessions', label: 'Sessions & devices', group: 'Administration', controls: [] },
 ];
