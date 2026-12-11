@@ -248,8 +248,9 @@ console.log('\na point ticked is the point, and Save says which');
   ok(!mine.includes('delete') && !mine.includes('approve'),
     'and not the points that were left unticked');
   const diff = card().querySelector('[data-access-diff]')?.textContent || '';
-  ok(/Hold an order/.test(diff) && /Open Orders/.test(diff),
-    'the record names the point, not a level', diff);
+  ok(/Hold an order/.test(diff) && /Orders/.test(diff),
+    'the record names the point and the page, never a level', diff);
+  ok(!/\bFull\b|Everything|level/i.test(diff), 'and no level word sneaks back in', diff);
 }
 
 console.log('\nevery page that grew a point is named too');

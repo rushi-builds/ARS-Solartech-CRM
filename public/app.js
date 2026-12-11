@@ -10673,6 +10673,98 @@ function accessSelKey(ui) {
   return 'sub:' + ui.sub + (ui.scope ? '|' + foldDeptUi(ui.scope) : '');
 }
 
+/* ── One Save, and nothing before it ────────────────────────────────
+ * The card is an editor, not a switchboard. A click moves the screen; the
+ * record moves when Save is pressed, and not one moment before. The working
+ * copy is S.d.settings itself - so a tick, a department, a new access and the
+ * page it lives on are all read from one place while somebody works - and
+ * `staged.before` is the copy put back if they press Discard or the save fails.
+ *
+ * It used to be a draft over the ticks only, wiped the moment somebody changed
+ * department. Ten ticks into a floor-wide list, one glance at a person threw
+ * them away silently, and the Save that followed wrote whatever was left.
+ */
+const ACCESS_STAGED_GROUPS = ['access', 'accessPeople', 'accessDept', 'accessGrants', 'accessCustom', 'profileDepts'];
+const accessClone = (v) => JSON.parse(JSON.stringify(v === undefined ? null : v));
+
+/** The working copy, when there is one. */
+function accessStaged() {
+  return (S.accessUI && S.accessUI.staged) || null;
+}
+
+/** The first click opens the working copy; every click after it adds a line. */
+function accessStageBegin(note) {
+  const ui = accessUi();
+  if (!ui.staged) {
+    const s = S.d.settings || {};
+    const before = {};
+    for (const k of ACCESS_STAGED_GROUPS) before[k] = accessClone(s[k]);
+    ui.staged = { before, notes: [], users: {} };
+  }
+  if (note) accessStageNote(note);
+  return ui.staged;
+}
+
+/** One line for the bar: what is waiting to be saved, in the shop's words. */
+function accessStageNote(text) {
+  const st = S.accessUI && S.accessUI.staged;
+  if (!st || !text) return;
+  if (!st.notes.includes(text)) st.notes.push(text);
+}
+
+/** An account whose departments move with these ticks, remembered for the save. */
+function accessStageUserBefore(sub) {
+  const st = accessStageBegin();
+  if (st.users[sub]) return;
+  const u = (S.d.users || []).find((x) => String(x.sub) === String(sub)) || {};
+  st.users[sub] = { dept: u.dept || null, depts: accessClone(deptListOf(u)) };
+}
+
+/** Put everything back the way it was, exactly. */
+function accessDiscardStaged(silent) {
+  const st = accessStaged();
+  if (!st) return;
+  const s = (S.d.settings = S.d.settings || {});
+  for (const k of ACCESS_STAGED_GROUPS) {
+    if (st.before[k] === null) delete s[k];
+    else s[k] = accessClone(st.before[k]);
+  }
+  for (const [sub, was] of Object.entries(st.users || {})) {
+    S.d.users = (S.d.users || []).map((u) => (String(u.sub) === String(sub)
+      ? { ...u, dept: was.dept, depts: JSON.stringify(was.depts || []) } : u));
+  }
+  const ui = accessUi();
+  ui.staged = null;
+  ui.diff = '';
+  refreshAccessCard();
+  if (!silent) toast('Changes discarded', 'ok');
+}
+
+/** The ticks, written to the working copy - never to a draft that can vanish. */
+function stageAccessKeys(keys) {
+  const ui = accessUi();
+  const cat = new Set(accessKeys());
+  const out = [];
+  for (const k of keys) if (cat.has(k) && !out.includes(k)) out.push(k);
+  const s = (S.d.settings = S.d.settings || {});
+  accessStageBegin();
+  if (ui.sub && ui.scope) {
+    const grants = { ...(s.accessGrants || {}) };
+    grants[ui.sub] = { ...(grants[ui.sub] || {}), [ui.scope]: out };
+    s.accessGrants = grants;
+  } else if (ui.sub) {
+    s.accessPeople = { ...(s.accessPeople || {}), [ui.sub]: out };
+  } else {
+    const dept = { ...(s.accessDept || {}) };
+    for (const name of Object.keys(dept)) {
+      if (foldDeptUi(name).toLowerCase() === String(ui.dept).toLowerCase()) delete dept[name];
+    }
+    dept[ui.dept] = out;
+    s.accessDept = dept;
+  }
+  return out;
+}
+
 /**
  * What this subject may do today, straight from the saved lists.
  *
@@ -10720,54 +10812,10 @@ function accessEffective(ui) {
   return (((s.access || {})[person ? person.role : 'editor'] || []).slice());
 }
 
-/**
- * Remember the ticks on screen, so a repaint mid-edit cannot lose them.
- *
- * One page is drawn at a time, so the boxes on screen are not the whole answer:
- * the other pages keep what they had, and only the controls of the page being
- * looked at are replaced by what is drawn.
- */
-function rememberAccessTicks() {
-  const page = accessPageNow(accessPages());
-  if (!page || page.key === 'page_all') return;
-  const owned = new Set([page.key, ...(page.controls || [])]);
-  const drawn = new Set(Array.from(document.querySelectorAll('[data-access-tick]'))
-    .filter((b) => b.checked).map((b) => b.dataset.accessTick));
-  const kept = accessWorking().filter((k) => !owned.has(k) || drawn.has(k));
-  // Only ever added to: unticking is the change handler's job, and a box this
-  // card draws from the matrix rather than from the list must not be dropped
-  // because it looked unticked for a moment.
-  const added = [...drawn].filter((k) => !kept.includes(k));
-  const next = [...kept, ...added];
-  const had = accessWorking().includes(page.key) || [...owned].some((k) => drawn.has(k));
-  if (had && !next.includes(page.key)) next.unshift(page.key);
-  setAccessDraft(next);
-}
 
+/** What the card is holding for this subject: the working copy, never a draft. */
 function accessTicked(ui) {
-  const sel = accessSelKey(ui);
-  if (S.accessUI && S.accessUI.draft && S.accessUI.draft.sel === sel) return S.accessUI.draft.keys.slice();
   return accessEffective(ui);
-}
-
-/** Put a working list on screen, so a repaint mid-edit cannot lose it. */
-function setAccessDraft(keys) {
-  const ui = accessUi();
-  const cat = accessKeys();
-  const seen = new Set();
-  const out = [];
-  for (const k of keys) {
-    if (!cat.includes(k) || seen.has(k)) continue;
-    seen.add(k);
-    out.push(k);
-  }
-  S.accessUI.draft = { sel: accessSelKey(ui), keys: out };
-  return out;
-}
-
-/** The list being edited: the draft if there is one, else what is saved. */
-function accessWorking() {
-  return accessTicked(accessUi());
 }
 
 /** The page a control belongs to - one page owns a control, always. */
@@ -10777,18 +10825,23 @@ function pageOwning(key) {
 
 /** One control ticked or unticked, and the page it lives on follows it. */
 function applyTick(key, on) {
-  const list = accessWorking();
+  const ui = accessUi();
+  const list = accessTicked(ui);
   const owner = pageOwning(key);
   const rest = list.filter((k) => k !== key);
+  const label = POINT_LABEL[key] || key;
+  accessStageBegin();
   if (!on) {
-    return setAccessDraft(rest);
+    accessStageNote(`${owner ? owner.label + ': ' : ''}\u2212 ${label}`);
+    return stageAccessKeys(rest);
   }
   const next = [...rest, key];
   // A control without its page is a permission nobody can use - the screen it
   // acts on would be hidden. Ticking one opens its page; unticking them all
   // leaves the page itself, because "view only" is a real answer.
   if (owner && !next.includes(owner.key)) next.push(owner.key);
-  return setAccessDraft(next);
+  accessStageNote(`${owner ? owner.label + ': ' : ''}+ ${label}`);
+  return stageAccessKeys(next);
 }
 
 /**
@@ -10823,8 +10876,10 @@ function applyPageTick(key, on) {
   const page = accessPages().find((p) => p.key === key);
   if (!page) return;
   const owned = new Set([page.key, ...(page.controls || [])]);
-  const rest = accessWorking().filter((k) => !owned.has(k));
-  return setAccessDraft(on ? [...rest, page.key] : rest);
+  const rest = accessTicked(accessUi()).filter((k) => !owned.has(k));
+  accessStageBegin();
+  accessStageNote(on ? `${page.label}: opened` : `${page.label}: closed, with its points`);
+  return stageAccessKeys(on ? [...rest, page.key] : rest);
 }
 
 function refreshAccessCard() {
@@ -11105,15 +11160,50 @@ function accessCardHtml(canEdit, canPower) {
   const diffLine = S.accessUI && S.accessUI.diff
     ? `<p class="acc-diff" data-access-diff>${esc(S.accessUI.diff)}</p>` : '';
 
+  // The card is an editor: everything below is held until Save. The bar is the
+  // one place that says so, and the one place that can throw it all away.
+  const st = accessStaged();
+  const notes = st ? st.notes.slice() : [];
+  const pendingBar = st ? `<div class="access-pending" data-access-pending>
+      <span class="access-pending-mark" aria-hidden="true"></span>
+      <span class="access-pending-text"><b>Not saved yet</b> - ${esc(notes[notes.length - 1] || 'changes waiting')}${notes.length > 1 ? ` and ${notes.length - 1} more` : ''}. Nothing has reached the record.</span>
+      ${canEdit ? '<button type="button" class="link-btn" data-act="discard-access">Discard changes</button>' : ''}
+    </div>` : '';
+
+  // Why a box will not move. A disabled tick with no sentence is the screen
+  // saying no without saying why, and the next click is a guess.
+  const reasons = [];
+  if (locked) {
+    reasons.push(canEdit
+      ? 'You can see this, not change it: give the change to another account with the Users tick.'
+      : 'You can see this, not change it: giving access is the Administration account\u2019s job.');
+  } else if (roleLocked) {
+    reasons.push(`An ${accessDefaultLabel(person.role)} may change what a person sees here, not what they may do.`);
+  }
+  if (canEdit && !canPower) {
+    const powers = (page.controls || []).filter((k) => ACCESS_POWER.includes(k));
+    if (powers.length) {
+      const names = powers.map((k) => POINT_LABEL[k] || k);
+      reasons.push(`${names.join(' and ')} ${names.length === 1 ? 'comes' : 'come'} with the Users tick, not with this page.`);
+    }
+  }
+  // A desk that opens on the work floor, not on the door: the tick is the outer
+  // gate, but the screen also asks whether they do that work at all.
+  const draws = ['des', 'apr', 'das'].some((k) => body.includes(k));
+  if (person && page.key === 'page_design' && !draws && !FULL_ROLES.includes(person.role)) {
+    reasons.push('Only the people who draw, approve or hand out drawings open this desk - the tick alone will not show it to them.');
+  }
+  const reasonLines = reasons.map((r) => `<p class="sub-line access-why">${esc(r)}</p>`).join('');
+
   return `
     <div class="card-head">
       <div class="lead">
         <span class="head-ico grey">${icon('gear')}</span>
         <div><h3 class="set-h">Access</h3>
-          <p class="set-line">Pick a page, then tick exactly what this person may do on it.</p></div>
+          <p class="set-line">Pick a department, then a page, then tick exactly what may be done on it. Nothing is saved until you press Save.</p></div>
       </div>
       <div class="inline">
-        ${canEdit ? `<button class="btn primary small" data-act="save-access">Save access</button>` : ''}
+        ${canEdit ? `<button class="btn primary small" data-act="save-access"${st ? '' : ' disabled'} title="${st ? 'Write these changes' : 'Nothing changed yet'}">Save access</button>` : ''}
       </div>
     </div>
     <div class="access-top">
@@ -11131,8 +11221,9 @@ function accessCardHtml(canEdit, canPower) {
     <div class="access-person">${who}</div>
     ${grantRow}
     ${scopeLine}
+    ${pendingBar}
     ${diffLine}
-    ${ownerSel ? `<p class="sub-line access-owner-note">An Owner has full access by role, so these other boxes change nothing for them. <b>Users</b> is the one that does: ticked, that owner opens this screen; unticked, it belongs to the Administration account alone.</p>` : ''}
+    ${ownerSel ? `<p class="sub-line access-owner-note">An Owner already has every act by role, so the act boxes below change nothing for them. The page boxes do: they decide which screens the owner sees. <b>Users</b> decides who opens this screen - ticked, the owner has it; unticked, it belongs to the Administration account alone.</p>` : ''}
     <div class="acc-split">
       ${rail}
       <div class="acc-detail" role="tabpanel">
@@ -11147,7 +11238,7 @@ function accessCardHtml(canEdit, canPower) {
         ${page.key === 'page_workspace' ? `<p class="sub-line" style="margin:2px 0 0">Workspace is not a screen: signing in, and any access the office adds for itself. A new access arrives ticked for everybody - take it away from the people who should not have it.</p>` : ''}
         ${customKeys.has('login') && page.key === 'page_workspace'
           ? `<p class="sub-line" style="margin:2px 0 0">Login is the door: ticked, this person gets in at the sign-in screen; unticked, they are told Access denied and their sessions close when you save.</p>` : ''}
-        ${roleLocked ? `<p class="sub-line" style="margin:2px 0 0">An ${esc(accessDefaultLabel(person.role))} may change what a person sees here, not what they may do.</p>` : ''}
+        ${reasonLines}
         <p class="acc-count">${held} of ${points.length} ${points.length === 1 ? 'point' : 'points'} given on this page</p>
       </div>
     </div>`;
@@ -22308,136 +22399,117 @@ const ACTIONS = {
       toast(e.message, 'err');
     }
   },
-  // Save is about the one selection on screen: the role's defaults, or this
-  // person's own list. Nothing else is touched - a role you did not open keeps
-  // exactly the ticks it already had.
-  // Access: one page on screen at a time. Switching page is a repaint of the
-  // panel, not a save - nothing is written until Save.
+  // Access: one page on screen at a time, and one Save. Switching page, subject
+  // or floor is a repaint of the panel - nothing is written until Save.
   'access-page': (el) => {
     const page = el.getAttribute('data-page');
     if (!page) return;
-    rememberAccessTicks();
     if (S.accessUI) S.accessUI.page = page;
     refreshAccessCard();
   },
 
+  // Discard: everything the card is holding goes back to what the record says.
+  'discard-access': () => accessDiscardStaged(false),
+
+  // The one button that writes. Everything the card holds - the ticks, the
+  // floors, the grants and the accesses the office invented - goes in one
+  // request, and the departments a person was given go with it, so a granted
+  // floor is never half saved.
   'save-access': async () => {
-    const s0 = S.d.settings || {};
     const ui = accessUi();
-    const cat = accessKeys();
-    // What was saved, and what the screen is holding: the second is the answer,
-    // and the first is what Save is allowed to talk about afterwards.
-    rememberAccessTicks();
-    const before = accessEffective(ui).filter((k) => cat.includes(k));
-    const keys = accessWorking().filter((k) => cat.includes(k));
-    const diff = accessDiffText(before, keys);
+    const st = accessStaged();
+    const s0 = S.d.settings || {};
+    const cat = new Set(accessKeys());
+    if (!st) {
+      toast('Nothing changed yet - tick what should change, then Save', '');
+      return;
+    }
     const who = ui.sub
       ? ((S.d.users || []).find((p) => String(p.sub) === String(ui.sub)) || {}).name || 'this person'
       : `everyone in ${ui.dept}`;
-    const accessDept = { ...(s0.accessDept || {}) };
+    // A list that says exactly what their floor or their role already says is not
+    // a list: it is deleted, so nobody is stranded on a frozen copy of a rule
+    // somebody else is still editing.
     const accessPeople = { ...(s0.accessPeople || {}) };
-    // A department this person was given: the ticks are written for them and that
-    // floor, and the save also puts the department on their account - the list
-    // assignment and alerts read - so the two can never disagree.
-    if (ui.sub && ui.scope) {
-      const sub = ui.sub;
-      const scope = ui.scope;
-      const person = (S.d.users || []).find((p) => p.sub === sub) || {};
-      const had = JSON.parse(JSON.stringify((s0.accessGrants || {})[sub] || {}));
-      // The ticks are on the screen the moment Save is pressed, and the request
-      // goes out behind them: a save that waits for a round trip feels like it
-      // did not happen, and gets pressed twice.
-      const grants = accessGrantLocal(sub, scope, keys);
-      if (S.accessUI) S.accessUI.draft = null;
-      refreshAccessCard();
-      toast(diff || `Nothing changed for ${person.name || 'this person'}`, diff ? 'ok' : '', diff ? `Saved for ${person.name || 'this person'}` : '');
-      apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants })
-        .then((res) => apply(res))
-        .catch((e) => {
-          S.d.settings.accessGrants = { ...(S.d.settings.accessGrants || {}), [sub]: had };
-          refreshAccessCard();
-          toast(e.message || 'That save did not go through', 'err');
-        });
-      return;
-    }
-    const beforePeople = JSON.parse(JSON.stringify(s0.accessPeople || {}));
-    const beforeDept = JSON.parse(JSON.stringify(s0.accessDept || {}));
-    if (!ui.sub) {
-      // "All": the department's own rule, which every account in it follows.
-      // Old spellings of the same department are dropped as they are replaced,
-      // so a rule cannot exist twice under two names.
-      for (const name of Object.keys(accessDept)) {
-        if (foldDeptUi(name).toLowerCase() === String(ui.dept).toLowerCase()) delete accessDept[name];
-      }
-      accessDept[ui.dept] = keys;
-    } else {
-      const person = (S.d.users || []).find((p) => p.sub === ui.sub) || {};
-      const ownRole = person.role || 'editor';
-      // What they would have without a list of their own: the department's rule
-      // when there is one, their role when there is not. Comparing against the
-      // role alone would have written a frozen copy of the department's rule the
-      // moment someone pressed Save without changing anything.
-      const personDept = foldDeptUi(person.dept) || ui.dept;
+    for (const sub of Object.keys(accessPeople)) {
+      const person = (S.d.users || []).find((p) => String(p.sub) === String(sub));
+      if (!person) continue;
+      const personDept = foldDeptUi(person.dept);
       const ruleKey = Object.keys(s0.accessDept || {})
         .find((k) => foldDeptUi(k).toLowerCase() === String(personDept).toLowerCase());
-      // What they would have without a list of their own, for anybody - the owner
-      // included, because its screens are ticks like everybody else's now.
-      const roleKeys = ruleKey && Array.isArray(s0.accessDept[ruleKey])
-        ? s0.accessDept[ruleKey] : ((s0.access || {})[ownRole] || []);
-      const same = keys.length === roleKeys.length && keys.every((k) => roleKeys.includes(k));
-      // Matching their role means "no list of my own", so a person needs no setup
-      // at all and an account can never be stranded on an old list.
-      if (same) delete accessPeople[ui.sub];
-      else accessPeople[ui.sub] = keys;
+      const base = ruleKey && Array.isArray(s0.accessDept[ruleKey])
+        ? s0.accessDept[ruleKey] : ((s0.access || {})[person.role || 'editor'] || []);
+      const keys = (accessPeople[sub] || []).filter((k) => cat.has(k));
+      if (keys.length === base.length && keys.every((k) => base.includes(k))) delete accessPeople[sub];
+      else accessPeople[sub] = keys;
     }
-    // The ticks are the save: the card and the menus move now, and the request
-    // follows. A rule that waited for its own round trip looked unsaved, so it
-    // was saved again - and again.
-    S.d.settings.accessPeople = accessPeople;
-    S.d.settings.accessDept = accessDept;
-    // The sentence stays on the card until the subject changes: the diff is the
-    // record of what was just decided, and a toast that disappears in four
-    // seconds is not one.
+    const body = {
+      ...s0,
+      access: s0.access || {},
+      accessPeople,
+      accessDept: s0.accessDept || {},
+      accessGrants: s0.accessGrants || {},
+      accessCustom: s0.accessCustom || [],
+      profileDepts: s0.profileDepts || {},
+    };
+    const notes = st.notes.slice();
+    const line = notes.length ? notes.join(' \u00b7 ') : 'no point changed';
+    // The bar clears and the sentence appears before the request leaves: a save
+    // that waits for its own round trip looks unsaved and gets pressed twice.
     if (S.accessUI) {
-      S.accessUI.draft = null;
-      S.accessUI.diff = diff ? `Saved for ${who}: ${diff}` : `Saved for ${who}: nothing changed`;
+      S.accessUI.staged = null;
+      S.accessUI.diff = `Saved for ${who}: ${line}`;
     }
     refreshAccessCard();
     render();
-    toast(diff || 'Nothing changed', diff ? 'ok' : '', diff ? `Saved for ${who}` : '');
-    apiWithDelta('/api/settings', 'PUT', {
-      ...s0, accessPeople, accessDept, accessCustom: s0.accessCustom || [],
-    })
-      .then((res) => apply(res))
-      .catch((e) => {
-        S.d.settings.accessPeople = beforePeople;
-        S.d.settings.accessDept = beforeDept;
-        refreshAccessCard();
-        render();
-        toast(e.message || 'That save did not go through', 'err');
-      });
+    toast(notes.length ? 'Access saved' : 'Nothing changed', notes.length ? 'ok' : '', `Saved for ${who}`);
+    try {
+      const res = await apiWithDelta('/api/settings', 'PUT', body);
+      apply(res);
+    } catch (e) {
+      // A save that did not go through is not a save: the screen goes back to
+      // what the record still says, and the operator is told once.
+      S.accessUI.staged = { before: st.before, notes, users: st.users };
+      accessDiscardStaged(true);
+      S.accessUI.diff = '';
+      refreshAccessCard();
+      render();
+      toast(e.message || 'That save did not go through - nothing changed', 'err');
+      return;
+    }
+    // The floors this person was given are also on the account: assignment and
+    // the hand-over alerts read that list, and the two must not disagree.
+    let accountFailed = false;
+    for (const sub of Object.keys(st.users || {})) {
+      const u = (S.d.users || []).find((x) => String(x.sub) === String(sub));
+      if (!u) continue;
+      try {
+        const list = deptListOf(u);
+        const userRes = await api(`/api/users/${encodeURIComponent(sub)}`, 'PATCH',
+          { dept: list[0] || u.dept || null, depts: list });
+        if (userRes && userRes.user) patchUserLocal(userRes.user);
+      } catch (e) {
+        accountFailed = true;
+      }
+    }
+    if (accountFailed) {
+      toast('Access saved, but the department on that account did not - press Save again', 'err');
+    }
+    refreshAccessCard();
+    render();
   },
-
   // Undo a department rule: everyone in it goes back to following their role,
   // which is the state every workspace was in before this screen existed.
   'reset-dept-access': (el) => {
     const dept = el.dataset.dept;
-    const s0 = S.d.settings || {};
-    const before = JSON.parse(JSON.stringify(s0.accessDept || {}));
+    accessStageBegin(`${dept}: back to their role defaults`);
+    const s0 = (S.d.settings = S.d.settings || {});
     const accessDept = { ...(s0.accessDept || {}) };
     for (const name of Object.keys(accessDept)) {
       if (foldDeptUi(name).toLowerCase() === String(dept).toLowerCase()) delete accessDept[name];
     }
     s0.accessDept = accessDept;
     refreshAccessCard();
-    apiWithDelta('/api/settings', 'PUT', { ...s0, accessDept })
-      .then((res) => apply(res))
-      .catch((e) => {
-        S.d.settings.accessDept = before;
-        refreshAccessCard();
-        toast(e.message || 'That did not save', 'err');
-      });
-    toast(`${dept} follows its roles again`, 'ok');
   },
 
   // The department picker: switching department drops the person selection,
@@ -22449,9 +22521,8 @@ const ACTIONS = {
     if (value === '__custom__') { ACTIONS['add-access-dept'](); return; }
     ui.dept = value;
     ui.sub = '';
-    // A new subject means a new question: the record of the last save goes with
-    // the person it was about.
-    S.accessUI.draft = null;
+    // A new subject is a new question, but not a new working copy: what was
+    // ticked for the last person is still waiting for the one Save.
     S.accessUI.diff = '';
     refreshAccessCard();
   },
@@ -22463,7 +22534,6 @@ const ACTIONS = {
     // A person opens on their own department, never on a floor the last person
     // was being given.
     ui.scope = '';
-    S.accessUI.draft = null;
     S.accessUI.diff = '';
     refreshAccessCard();
   },
@@ -22474,16 +22544,14 @@ const ACTIONS = {
     const ui = accessUi();
     if (!ui.sub) return;
     const dept = foldDeptUi(el.dataset.dept || '');
-    S.accessUI.draft = null;
     S.accessUI.diff = '';
     ui.scope = dept;
     accessUi();
     refreshAccessCard();
   },
 
-  // Which of their departments the person's own card shows. A display choice, so
-  // it saves the moment it is clicked rather than waiting for Save access - and
-  // the card cannot be left with nothing on it.
+  // Which of their departments the person's own card shows. A display choice,
+  // but still a change to the record: it waits for the same Save.
   'access-card-dept': (el) => {
     const ui = accessUi();
     if (!ui.sub) return;
@@ -22501,27 +22569,18 @@ const ACTIONS = {
     const want = on ? cur.filter((d) => d.toLowerCase() !== dept.toLowerCase()) : [dept, ...cur];
     // The person's own order, so the primary stays first on the card.
     const ordered = all.filter((d) => want.some((x) => x.toLowerCase() === d.toLowerCase()));
-    const s0 = S.d.settings || {};
-    const before = JSON.parse(JSON.stringify(s0.profileDepts || {}));
+    const s0 = (S.d.settings = S.d.settings || {});
     const map = { ...(s0.profileDepts || {}) };
     if (ordered.length === all.length) delete map[ui.sub];
     else map[ui.sub] = ordered;
-    // The circle fills now; the save follows it.
-    S.d.settings.profileDepts = map;
+    accessStageBegin(`${person.name || 'This person'}: ${dept} ${on ? 'hidden on' : 'shown on'} the card`);
+    s0.profileDepts = map;
     refreshAccessCard();
-    apiWithDelta('/api/settings', 'PUT', { ...s0, profileDepts: map })
-      .then((res) => apply(res))
-      .catch((e) => {
-        S.d.settings.profileDepts = before;
-        refreshAccessCard();
-        toast(e.message || 'The card list did not save', 'err');
-      });
   },
 
-  // Give this person another department. It is written straight away - the pill
-  // appears in the row and the department goes onto the account, which is what
-  // assignment and the hand-over alerts read - and the ticks for that floor open
-  // underneath, starting from the floor's own rule, ready to be cut down.
+  // Give this person another department. The pill appears and the floor's ticks
+  // open underneath, starting from that floor's own rule - and the account gets
+  // the department when Save is pressed, so nothing half-happens.
   'access-grant-add': (el) => {
     const value = String(el.dataset.value || '').trim();
     closePicks();
@@ -22535,61 +22594,33 @@ const ACTIONS = {
     const s0 = S.d.settings || {};
     // Already theirs: just open it, so a click is never a no-op.
     if (Object.keys((s0.accessGrants || {})[sub] || {}).some((k) => foldDeptUi(k).toLowerCase() === dept.toLowerCase())) {
-      S.accessUI.draft = null;
       ui.scope = dept;
       refreshAccessCard();
       return;
     }
-    // On screen first - the pill, the department on the account, its ticks open -
-    // then the save. Nothing is ticked for them until somebody ticks it.
+    accessStageBegin(`${dept} added to ${name}`);
+    accessStageUserBefore(sub);
     accessGrantLocal(sub, dept, []);
-    S.accessUI.draft = null;
     S.accessUI.scope = dept;
     refreshAccessCard();
     toast(`${dept} added to ${name} - tick what they need, then Save access`, 'ok');
-    const grants = { ...(S.d.settings.accessGrants || {}) };
-    apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants })
-      .then((res) => apply(res))
-      .catch((e) => {
-        accessGrantOffLocal(sub, dept);
-        if (S.accessUI && String(S.accessUI.scope) === dept) S.accessUI.scope = '';
-        refreshAccessCard();
-        toast(e.message || `Could not add ${dept}`, 'err');
-      });
   },
-
   // Take a department away from this person: the grant and the department both
   // go, so they stop being counted on that floor for assignment and alerts too.
+  // No question is asked - Discard is the question, and it is on the bar.
   'access-grant-off': (el) => {
     const ui = accessUi();
     const person = (S.d.users || []).find((p) => String(p.sub) === String(ui.sub));
     const dept = foldDeptUi(String(el.dataset.dept || ''));
     if (!person || !dept) return;
     const name = person.name || person.email || 'this person';
-    if (!confirm(`Take ${dept} away from ${name}? Their ticks for that department are removed with it.`)) return;
     const sub = person.sub;
-    const s0 = S.d.settings || {};
-    const before = { grants: JSON.parse(JSON.stringify(s0.accessGrants || {})), depts: deptListOf(person) };
-    // The pill, the ticks and the department leave together, in one frame.
-    const grants = accessGrantOffLocal(sub, dept);
-    S.accessUI.scope = '';
-    S.accessUI.draft = null;
+    accessStageBegin(`${dept} taken away from ${name}`);
+    accessStageUserBefore(sub);
+    accessGrantOffLocal(sub, dept);
+    if (S.accessUI && String(S.accessUI.scope) === dept) S.accessUI.scope = '';
     refreshAccessCard();
-    toast(`${dept} taken away from ${name}`, 'ok');
-    const list = before.depts.filter((d) => foldDeptUi(d).toLowerCase() !== dept.toLowerCase());
-    const undo = () => {
-      S.d.settings.accessGrants = before.grants;
-      S.d.users = (S.d.users || []).map((u) => (String(u.sub) === String(sub) ? { ...u, depts: JSON.stringify(before.depts) } : u));
-      refreshAccessCard();
-    };
-    api(`/api/users/${encodeURIComponent(sub)}`, 'PATCH',
-      { dept: list[0] || person.dept || null, depts: list })
-      .then((userRes) => patchUserLocal(userRes.user))
-      .then(() => apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants }))
-      .then((res) => apply(res))
-      .catch((e) => { undo(); toast(e.message || `Could not take ${dept} away`, 'err'); });
   },
-
   // A department that has no account yet - the rule can exist before the people
   // do, which is how a new team is set up on purpose rather than by accident.
   'add-access-dept': () => {
@@ -22611,7 +22642,6 @@ const ACTIONS = {
         accessUi();
         S.accessUI.dept = foldDeptUi(name);
         S.accessUI.sub = '';
-        S.accessUI.draft = null;
         closeModal();
         refreshAccessCard();
         toast(`${name} selected - tick what it may do, then Save`, 'ok');
@@ -22620,83 +22650,60 @@ const ACTIONS = {
   },
   // A new access control, added under the last one - "Login" is the example the
   // operator gave. The slug is derived from what they type, so the tick the
-  // server checks and the tick on screen can never drift apart.
-  'add-access-key': async () => {
+  // server checks and the tick on screen can never drift apart. Like every other
+  // click on this card, it waits for Save.
+  'add-access-key': () => {
     const input = document.querySelector('[data-access-new]');
     const label = String((input && input.value) || '').trim();
     if (!label) return toast('Type what the access is for, e.g. Login', 'err');
     const key = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24);
     if (!/^[a-z][a-z0-9_]{1,23}$/.test(key)) return toast('Use letters and digits, e.g. Login or Store entry', 'err');
-    const s0 = S.d.settings || {};
+    const s0 = (S.d.settings = S.d.settings || {});
     const custom = Array.isArray(s0.accessCustom) ? s0.accessCustom : [];
     if (ACCESS_BASE.some(([k]) => k === key) || custom.some((d) => d.key === key)) {
       return toast(`"${label}" is already in the list`, 'err');
     }
     if (custom.length >= 12) return toast('Twelve custom access controls are enough', 'err');
-    const accessCustom = [...custom, { key, label }];
-    const preview = optimistic(() => { S.d.settings = { ...s0, accessCustom }; });
-    try {
-      const res = await apiWithDelta('/api/settings', 'PUT', { ...s0, accessCustom });
-      // Keep the screen honest even if the reply is a delta: the new control is
-      // in the list from this moment, so the tick appears under Delete.
-      S.d.settings = { ...s0, accessCustom };
-      apply(res);
-      // Show it ticked for whoever is on screen: adding a control and then having
-      // to hunt for it is how a permission gets half-applied.
-      const ui = accessUi();
-      const keys = accessTicked(ui).concat([key]);
-      S.accessUI.draft = { sel: accessSelKey(ui), keys };
-      refreshAccessCard();
-      toast(`"${label}" added - tick who may use it, then Save`, 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    accessStageBegin(`New access: ${label}`);
+    s0.accessCustom = [...custom, { key, label }];
+    if (input) input.value = '';
+    // Show it ticked for whoever is on screen: adding a control and then having
+    // to hunt for it is how a permission gets half-applied.
+    const ui = accessUi();
+    stageAccessKeys([...accessTicked(ui), key]);
+    refreshAccessCard();
+    toast(`"${label}" added - tick who may use it, then Save`, 'ok');
   },
-  'del-access-key': async (el) => {
+  // Removing an invented access takes it off every list in the same breath: a key
+  // nobody can see is a tick that lies whichever way it is left.
+  'del-access-key': (el) => {
     const key = el.dataset.key;
-    const s0 = S.d.settings || {};
+    const s0 = (S.d.settings = S.d.settings || {});
     const custom = Array.isArray(s0.accessCustom) ? s0.accessCustom : [];
     const def = custom.find((d) => d.key === key);
     if (!def) return;
-    if (!confirm(`Remove the access control "${def.label}"? It disappears from every role and every person.`)) return;
+    accessStageBegin(`${def.label} removed`);
+    accessStageKeys(accessTicked(accessUi()).filter((k) => k !== key));
     const access = {};
     for (const [role, list] of Object.entries(s0.access || {})) access[role] = (list || []).filter((k) => k !== key);
     const accessPeople = {};
     for (const [sub, list] of Object.entries(s0.accessPeople || {})) accessPeople[sub] = (list || []).filter((k) => k !== key);
     const accessCustom = custom.filter((d) => d.key !== key);
-    const preview = optimistic(() => { S.d.settings = { ...s0, access, accessPeople, accessCustom }; });
-    try {
-      const res = await apiWithDelta('/api/settings', 'PUT', {
-        ...s0, access, accessPeople, accessCustom,
-      });
-      preview.commit();
-      S.d.settings = { ...s0, access, accessPeople, accessCustom };
-      if (S.accessUI) S.accessUI.draft = null;
-      apply(res); render(); toast(`"${def.label}" removed`, 'ok');
-    } catch (e) {
-      preview.rollback();
-      render();
-      toast(e.message, 'err');
-    }
+    s0.access = access;
+    s0.accessPeople = accessPeople;
+    s0.accessCustom = accessCustom;
+    refreshAccessCard();
   },
   // Back to the role: drop this person's own list, so the role decides again.
   'reset-person-access': (el) => {
     const sub = el.dataset.sub;
-    const s0 = S.d.settings || {};
-    const before = JSON.parse(JSON.stringify(s0.accessPeople || {}));
+    const s0 = (S.d.settings = S.d.settings || {});
     const accessPeople = { ...(s0.accessPeople || {}) };
     if (!(sub in accessPeople)) return;
+    accessStageBegin(`${el.dataset.role || 'Role'} defaults restored`);
     delete accessPeople[sub];
-    // One click, one visible answer: the screen shows the role default at once.
     s0.accessPeople = accessPeople;
-    if (S.accessUI) S.accessUI.draft = null;
     refreshAccessCard();
-    toast(`Back to ${el.dataset.role || 'role'} default`, 'ok');
-    apiWithDelta('/api/settings', 'PUT', { ...s0, accessPeople })
-      .then((res) => apply(res))
-      .catch((e) => {
-        S.d.settings.accessPeople = before;
-        refreshAccessCard();
-        toast(e.message || 'That did not save', 'err');
-      });
   },
   'save-stakeholders': async () => {
     const map = new Map();

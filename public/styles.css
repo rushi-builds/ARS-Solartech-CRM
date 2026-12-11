@@ -7229,6 +7229,28 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   margin: 6px 0 0; padding: 7px 10px; border-radius: 8px; font-size: 12px;
   background: var(--accent-soft, var(--panel-2)); color: var(--text-2);
 }
+
+/* The bar that says the card is only an editor: nothing below it has reached
+ * the record yet. Amber, because "waiting" is a state and not a result, and a
+ * Discard beside it, because a pending change nobody can throw away is a trap. */
+.access-pending {
+  display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+  margin: 8px 0 0; padding: 8px 11px; border-radius: 10px;
+  border: 1px solid var(--warn-line); background: var(--warn-soft); color: var(--text-2);
+  font-size: 12px;
+}
+.access-pending-mark {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex: none;
+}
+.access-pending-text { flex: 1 1 220px; min-width: 0; }
+.access-pending b { color: var(--text); font-weight: 650; }
+.access-pending .link-btn { flex: none; }
+/* Why a box will not move. A quiet line, not an alarm: the answer, not a fault. */
+.access-why {
+  margin: 8px 0 0; padding-left: 9px; border-left: 2px solid var(--line);
+}
+.acc-page:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.acc-page.is-on .acc-state { border-color: var(--accent-line); color: var(--text-2); }
 @media (max-width: 860px) {
   .acc-split { grid-template-columns: minmax(0, 1fr); }
   .acc-rail { flex-direction: row; flex-wrap: wrap; }

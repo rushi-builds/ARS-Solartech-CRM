@@ -298,7 +298,20 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
         document.body.appendChild(b); b.click(); b.remove();
       `);
       await wait(150);
-      ok(window.__net.puts.length === before + 1, 'adding a department saves it at once',
+      // The click is held on the card, like every other click on it: the record
+      // moves when Save is pressed and not before.
+      ok(window.__net.puts.length === before, 'adding a department waits for Save',
+        `${before} -> ${window.__net.puts.length}`);
+      ok(window.eval('accessUi().scope') === 'Store', 'and its ticks open underneath',
+        window.eval('accessUi().scope'));
+      ok(window.eval('!!accessStaged()'), 'the card is holding it, not the record');
+      // This page has no dashboard to repaint, so Save is run with the repaint
+      // held: the request is what this block is asking about.
+      window.eval("window.__keepRender = render; render = () => {};");
+      window.eval("ACTIONS['save-access']()");
+      await wait(400);
+      window.eval("render = window.__keepRender;");
+      ok(window.__net.puts.length === before + 1, 'Save writes it once',
         `${before} -> ${window.__net.puts.length}`);
       const put = window.__net.puts[window.__net.puts.length - 1] || {};
       const grants = (put.accessGrants || {}).u9 || {};
@@ -307,8 +320,6 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
       ok(JSON.stringify(grants.Store || grants.store) === '[]',
         'with nothing ticked in it yet - access is given, never assumed',
         JSON.stringify(grants.Store || grants.store));
-      ok(window.eval('accessUi().scope') === 'Store', 'and its ticks open underneath',
-        window.eval('accessUi().scope'));
       ok(/store/i.test(String(window.eval("(S.d.users.find((u) => u.sub === 'u9') || {}).depts"))),
         'the department is on the account too, which is what assignment and alerts read',
         String(window.eval("(S.d.users.find((u) => u.sub === 'u9') || {}).depts")));
