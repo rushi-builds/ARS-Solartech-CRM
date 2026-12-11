@@ -314,5 +314,21 @@ console.log('\nthe Access screen says what the Login tick means');
   ok(again.status === 200, 'and the Sales editor signs in again', String(again.status));
 }
 
+console.log('\nthe line under the sign-in button says who to ask');
+{
+  // It is the one thing a person reads when they cannot get in, so it has to be
+  // one sentence, say who to go to, and not say the same thing twice.
+  const dom = new JSDOM(html, { url: 'https://crm.test/' });
+  const d = dom.window.document;
+  const hint = d.getElementById('loginHint');
+  const text = hint ? hint.textContent.replace(/\s+/g, ' ').trim() : '';
+  ok(!hint.hidden && /^Accounts are managed by your administration\. Contact them for any account-related issues\.$/.test(text),
+    'it says who manages an account, and who to ask', text);
+  ok(!!hint.querySelector('strong') && hint.querySelector('strong').textContent === 'administration',
+    'with the one word worth scanning for in bold');
+  ok(!!hint.querySelector('svg.gate-note-ico'), 'and a shield beside it, not a bare paragraph');
+  ok(!/otherwise|ask an admin/i.test(text), 'and nothing second-guessing it in the same breath');
+}
+
 console.log(bad ? `\n${bad} check(s) failed` : '\nall checks passed');
 process.exit(bad ? 1 : 0);
