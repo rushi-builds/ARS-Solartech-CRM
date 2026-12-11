@@ -8804,26 +8804,38 @@ function ownerColour(line) {
 
 function dashControls(D) {
   const d = D.data || {};
+  // One control instead of seven chips. The period is a single choice out of a
+  // short list, and a row of seven buttons spends the width of the page saying
+  // so; a select says the same thing in one line and keeps the row quiet.
   const periods = [
     { key: 'month', label: 'This month' },
     { key: 'last', label: 'Last month' },
-    { key: 'quarter', label: 'Quarter' },
-    { key: 'fy', label: 'FY' },
-    { key: '12m', label: '12 months' },
-    { key: 'all', label: 'All' },
+    { key: 'quarter', label: 'This quarter' },
+    { key: 'fy', label: 'This financial year' },
+    { key: '12m', label: 'Last 12 months' },
+    { key: 'all', label: 'Everything' },
   ];
+  const now = (d.period || {}).label || (d.period || {}).range || '';
+  const custom = S.dash.period === 'custom';
+  const chosen = custom
+    ? (S.dash.from && S.dash.to ? `${fmt(S.dash.from)} - ${fmt(S.dash.to)}` : 'Pick the two dates')
+    : ((periods.find((p) => p.key === S.dash.period) || periods[0]).label);
   return `<div class="sc-periods">
-    <div class="sc-chips">
-      ${periods.map((p) => `<button class="sc-chip${S.dash.period === p.key ? ' on' : ''}"
-        data-act="dash-period" data-period="${p.key}">${esc(p.label)}</button>`).join('')}
-      <button class="sc-chip${S.dash.period === 'custom' ? ' on' : ''}" data-act="dash-period" data-period="custom">Range</button>
+    <div class="sc-picker">
+      <span class="sc-picker-label">Showing</span>
+      ${custom ? `<span class="sc-picker-value">${esc(chosen)}</span>`
+        : `<select class="sc-select" data-act="dash-period-pick" aria-label="Which period">
+            ${periods.map((p) => `<option value="${p.key}"${S.dash.period === p.key ? ' selected' : ''}>${esc(p.label)}</option>`).join('')}
+            <option value="custom"${custom ? ' selected' : ''}>Custom dates</option>
+          </select>`}
+      ${custom ? `<span class="sc-range">
+        <label>From <input type="date" id="dashFrom" value="${esc(S.dash.from || '')}" /></label>
+        <label>To <input type="date" id="dashTo" value="${esc(S.dash.to || '')}" /></label>
+        <button class="sc-btn" data-act="dash-apply">Apply</button>
+        <button class="sc-btn ghost" data-act="dash-period-pick" data-period="month">Cancel</button>
+      </span>` : `<button class="sc-btn ghost sc-any" data-act="dash-period" data-period="custom">Custom dates</button>`}
     </div>
-    ${S.dash.period === 'custom' ? `<div class="sc-range">
-      <label>From <input type="date" id="dashFrom" value="${esc(S.dash.from || '')}" /></label>
-      <label>To <input type="date" id="dashTo" value="${esc(S.dash.to || '')}" /></label>
-      <button class="sc-btn" data-act="dash-apply">Apply</button>
-    </div>` : ''}
-    <span class="sc-when">${esc((d.period || {}).label || (d.period || {}).range || '')}</span>
+    ${now && !custom ? `<span class="sc-when">${esc(now)}</span>` : ''}
   </div>`;
 }
 
@@ -22487,6 +22499,16 @@ const ACTIONS = {
     S.sales = { ...S.sales, filter: el.dataset.tab || 'open' };
     render();
   },
+  'dash-period-pick': (el) => {
+    // A <select> fires change, not click. Custom dates need the two boxes, so
+    // picking it opens them and waits; every other choice reloads at once.
+    const period = el.dataset.period
+      || (el.target && el.target.value)
+      || (el.currentTarget && el.currentTarget.value) || 'month';
+    S.dash = { ...S.dash, period, day: '', month: '', member: '' };
+    if (period === 'custom') render();
+    else loadDash(true);
+  },
   'dash-period': (el) => {
     // A chip is a period; "Range" opens the two dates and does not reload until
     // they are given, so typing a date does not fire a request per keystroke.
@@ -24415,6 +24437,15 @@ document.addEventListener('click', async (ev) => {
   ev.stopPropagation();
   if (!['notif', 'account', 'theme'].includes(el.dataset.act)) closePanels();
   await fn(el);
+});
+
+/* A <select> is the one control that answers with change rather than click, so
+ * the period picker is wired here and not through the click delegate. */
+document.addEventListener('change', async (ev) => {
+  const el = ev.target.closest('select[data-act]');
+  if (!el) return;
+  const fn = ACTIONS[el.dataset.act];
+  if (fn) await fn(el);
 });
 
 /* Focusing a stage date field is the signal that somebody is working on it. */
