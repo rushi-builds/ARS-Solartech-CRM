@@ -2864,8 +2864,12 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   color: var(--text-3); font-size: 14px; line-height: 1; cursor: pointer;
 }
 .access-x:hover { color: var(--bad); }
-.access-add { display: flex; align-items: center; gap: 8px; grid-column: 1 / -1; padding-top: 2px; }
-.access-add .role-input { max-width: 260px; }
+/* The box that adds a point of the office's own: right-hand side of the page
+ * card, on the same row as its title, so it sits under the card's own Save and
+ * never wanders down beside the ticks. */
+.access-add { display: flex; align-items: center; gap: 6px; }
+.access-add .role-input { width: 186px; max-width: 46vw; }
+.access-add .btn { white-space: nowrap; }
 
 /* The screens, under the powers: two labelled groups so the sidebar and this
  * card say the same words. A heading that owns a row of its own, not a chip
@@ -7212,7 +7216,9 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
   min-height: 180px;
 }
-.acc-detail-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.acc-detail-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.acc-detail-top > div:first-child { min-width: 0; }
+.acc-detail-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex: 0 1 auto; }
 .acc-detail-h { margin: 0; font-size: 14px; font-weight: 650; }
 .acc-lock-chip {
   font-size: 10.5px; padding: 2px 8px; border-radius: 999px;
@@ -7253,6 +7259,10 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .acc-page.is-on .acc-state { border-color: var(--accent-line); color: var(--text-2); }
 @media (max-width: 860px) {
   .acc-split { grid-template-columns: minmax(0, 1fr); }
+  .acc-detail-top { flex-wrap: wrap; }
+  .acc-detail-side { width: 100%; align-items: stretch; }
+  .access-add { width: 100%; }
+  .access-add .role-input { flex: 1; width: auto; }
   .acc-rail { flex-direction: row; flex-wrap: wrap; }
   .acc-rail .acc-page { width: auto; }
   .acc-group { width: 100%; margin: 4px 2px 0; }

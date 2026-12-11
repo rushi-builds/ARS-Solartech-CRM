@@ -11297,6 +11297,13 @@ function accessDepts() {
 function accessUi() {
   if (!S.accessUI) S.accessUI = { dept: '', sub: '', scope: '', draft: null };
   const ui = S.accessUI;
+  // "All departments" is a subject, not a department: it must not be folded onto
+  // a real one, and it has no members.
+  if (ui.dept === ACCESS_ALL_DEPTS) {
+    ui.sub = '';
+    ui.scope = '';
+    return ui;
+  }
   const depts = accessDepts();
   const shown = foldDeptUi(ui.dept);
   const hit = depts.find((d) => d.toLowerCase() === String(shown).toLowerCase());
@@ -11335,6 +11342,39 @@ function accessPeopleInDept(dept) {
   const want = String(dept || '').toLowerCase();
   return (S.d.users || []).filter((p) => p.active !== 0
     && deptListOf(p).some((d) => String(d).toLowerCase() === want));
+}
+
+/**
+ * "All departments" is a subject like any other: something to do for the whole
+ * shop at once. It is written as one rule per floor, so a floor keeps the points
+ * nobody else needed - ticking here adds to everyone, unticking takes away from
+ * everyone, and nothing else moves.
+ */
+const ACCESS_ALL_DEPTS = '__all__';
+
+/** The floors that exist in practice: people on them, or a rule already written. */
+function accessLiveDepts() {
+  const rules = (S.d && S.d.settings && S.d.settings.accessDept) || {};
+  return accessDepts().filter((d) => accessPeopleInDept(d).length
+    || Object.keys(rules).some((k) => foldDeptUi(k).toLowerCase() === d.toLowerCase()));
+}
+
+/** What one floor's rule says - else what its people's roles say. */
+function accessDeptKeys(dept) {
+  const s = (S.d && S.d.settings) || {};
+  const cat = accessKeys();
+  const rules = s.accessDept || {};
+  const key = Object.keys(rules).find((d) => foldDeptUi(d).toLowerCase() === String(dept).toLowerCase());
+  const list = key && Array.isArray(rules[key]) ? rules[key] : accessRolePreview(dept);
+  return list.filter((k) => cat.includes(k));
+}
+
+/** The points every floor holds: what "everyone" means on this screen. */
+function accessEveryoneKeys() {
+  const depts = accessLiveDepts();
+  if (!depts.length) return [];
+  const lists = depts.map(accessDeptKeys);
+  return lists[0].filter((k) => lists.every((l) => l.includes(k)));
 }
 
 /** The role list a department's people follow, unioned - only as a preview. */
@@ -11461,6 +11501,23 @@ function stageAccessKeys(keys) {
     s.accessGrants = grants;
   } else if (ui.sub) {
     s.accessPeople = { ...(s.accessPeople || {}), [ui.sub]: out };
+  } else if (ui.dept === ACCESS_ALL_DEPTS) {
+    // Everyone together: the change lands on every floor, and the points only
+    // some floors needed stay exactly where they are.
+    const prev = accessEveryoneKeys();
+    const added = out.filter((k) => !prev.includes(k));
+    const removed = prev.filter((k) => !out.includes(k));
+    const dept = { ...(s.accessDept || {}) };
+    for (const name of accessLiveDepts()) {
+      const cur = accessDeptKeys(name);
+      for (const old of Object.keys(dept)) {
+        if (foldDeptUi(old).toLowerCase() === name.toLowerCase()) delete dept[old];
+      }
+      // A floor that already has a point keeps it once: adding a point for
+      // everybody must not write the same key twice into a rule.
+      dept[name] = [...cur.filter((k) => !removed.includes(k)), ...added.filter((k) => !cur.includes(k))];
+    }
+    s.accessDept = dept;
   } else {
     const dept = { ...(s.accessDept || {}) };
     for (const name of Object.keys(dept)) {
@@ -11482,6 +11539,7 @@ function stageAccessKeys(keys) {
 function accessEffective(ui) {
   const s = (S.d && S.d.settings) || {};
   const cat = accessKeys();
+  if (!ui.sub && ui.dept === ACCESS_ALL_DEPTS) return accessEveryoneKeys();
   if (!ui.sub) {
     // "All" edits the department's own rule. With no rule yet, the screen shows
     // what those people can do today (their roles) so nothing looks empty that
@@ -11738,10 +11796,14 @@ function accessCardHtml(canEdit, canPower) {
   const roleLocked = !canPower && (!!person && (person.role === 'admin' || person.role === 'manager'));
   const customKeys = new Set(((s.accessCustom) || []).map((d) => d.key));
 
+  const everyone = !ui.sub && ui.dept === ACCESS_ALL_DEPTS;
   const deptList = accessDepts();
-  if (!deptList.some((d) => d.toLowerCase() === String(ui.dept).toLowerCase())) deptList.push(ui.dept);
+  if (!everyone && !deptList.some((d) => d.toLowerCase() === String(ui.dept).toLowerCase())) deptList.push(ui.dept);
   const deptOptions = deptList.map((d) => ({ value: d, label: d }));
   if (canEdit) deptOptions.push({ value: '__custom__', label: '+ Custom department…' });
+  // Last in the list, where "the whole shop at once" belongs: one job for
+  // everybody, written onto every floor's rule.
+  deptOptions.push({ value: ACCESS_ALL_DEPTS, label: 'All departments (everyone)' });
 
   const whoName = person ? (person.name || person.email || 'This person') : '';
   const ownDept = person ? (foldDeptUi(person.dept) || ui.dept) : '';
@@ -11781,7 +11843,7 @@ function accessCardHtml(canEdit, canPower) {
     ? (scope
       ? `<p class="sub-line access-scope">${esc(whoName)} gets these in ${esc(scope)}.</p>`
       : `<p class="sub-line access-scope">${esc(whoName)} gets these.</p>`)
-    : `<p class="sub-line access-scope">Everyone in ${esc(ui.dept)} gets these.</p>`;
+    : `<p class="sub-line access-scope">${everyone ? 'Everyone in the shop gets these.' : `Everyone in ${esc(ui.dept)} gets these.`}</p>`;
   const personOptions = [
     { value: '', label: 'All (Everyone in this department)' },
     ...people.map((p) => ({ value: p.sub, label: `${p.name || p.email || 'Unnamed'} · ${roleLabel(p.role)}` })),
@@ -11791,9 +11853,11 @@ function accessCardHtml(canEdit, canPower) {
     ? `<span class="access-who"><span class="team-ava">${esc(initials(person.name, person.email))}</span>
         <span><b>${esc(person.name || person.email || 'Unnamed')}</b>${isMe ? ' <span class="badge blue">you</span>' : ''}
         <small class="sub-line">${esc(roleLabel(person.role))}${person.role === 'owner' ? ' · full access by role' : (ownList ? ' · own list' : (deptRule ? ' · follows the department' : ' · follows the role'))}</small></span></span>`
-    : `<span class="access-who"><span class="team-ava">${esc(initials(ui.dept, ''))}</span>
-        <span><b>All of ${esc(ui.dept)}</b>
-        <small class="sub-line">${people.length} active ${people.length === 1 ? 'person' : 'people'}${deptRule ? ' · department rule' : ' · no department rule yet - everyone here follows their role'}</small></span></span>`;
+    : `<span class="access-who"><span class="team-ava">${esc(initials(everyone ? 'All' : ui.dept, ''))}</span>
+        <span><b>${everyone ? 'All departments' : `All of ${esc(ui.dept)}`}</b>
+        <small class="sub-line">${everyone
+    ? `${accessLiveDepts().length} ${accessLiveDepts().length === 1 ? 'department' : 'departments'} · everyone together`
+    : `${people.length} active ${people.length === 1 ? 'person' : 'people'}${deptRule ? ' · department rule' : ' · no department rule yet - everyone here follows their role'}`}</small></span></span>`;
 
   const pages = accessPages();
   const page = accessPageNow(pages);
@@ -11868,7 +11932,7 @@ function accessCardHtml(canEdit, canPower) {
 
   // A department is many people, and a sentence that says "this person" over a
   // floor is the screen forgetting who it is talking about.
-  const whose = person ? 'this person' : `everyone in ${esc(ui.dept)}`;
+  const whose = person ? 'this person' : (everyone ? 'everyone' : `everyone in ${esc(ui.dept)}`);
   const subtitle = page.key === 'page_workspace'
     ? 'Not a screen. Sign in is the door to the whole app; anything else here is an access the office invented for itself.'
     : (drawControls.length
@@ -11881,7 +11945,7 @@ function accessCardHtml(canEdit, canPower) {
   const addAccess = `<div class="access-add">
         <input class="role-input" data-access-new maxlength="40" autocomplete="off"
           placeholder="${isScreen ? `New access on ${esc(page.label)}, e.g. Store entry` : 'New access, e.g. Login'}" ${canEdit ? '' : 'disabled'} />
-        <button class="btn ghost small" data-act="add-access-key" ${canEdit ? '' : 'disabled'}>+ Add access on this page</button>
+        <button class="btn ghost small" data-act="add-access-key" ${canEdit ? '' : 'disabled'}>+ Add access</button>
       </div>`;
 
   const diffLine = S.accessUI && S.accessUI.diff
@@ -11942,7 +12006,7 @@ function accessCardHtml(canEdit, canPower) {
         ${accessPickHtml('data-access-person-pick', 'access-person-set', ui.sub, personOptions,
           { title: 'Members', disabled: !canEdit })}
       </div>
-      ${!person && deptRule && canEdit ? `<button class="link-btn access-default" data-act="reset-dept-access" data-dept="${esc(ui.dept)}" aria-label="Let ${esc(ui.dept)} follow their roles">Follow roles instead</button>` : ''}
+      ${!person && !everyone && deptRule && canEdit ? `<button class="link-btn access-default" data-act="reset-dept-access" data-dept="${esc(ui.dept)}" aria-label="Let ${esc(ui.dept)} follow their roles">Follow roles instead</button>` : ''}
       ${person && ownList && !isMe && canEdit ? `<button class="link-btn access-default" data-act="reset-person-access" data-sub="${esc(person.sub)}" data-role="${esc(accessDefaultLabel(person.role))}" aria-label="Use ${esc(accessDefaultLabel(person.role))} role default">Default-${esc(accessDefaultLabel(person.role))}</button>` : ''}
     </div>
     <div class="access-person">${who}</div>
@@ -11958,10 +12022,12 @@ function accessCardHtml(canEdit, canPower) {
           <div><h4 class="acc-detail-h">${esc(page.label)}</h4>
             <p class="set-line">${esc(subtitle)}</p>
             ${page.key === 'page_orders' ? '<p class="set-line" style="margin:6px 0 0">Quotations open with this page.</p>' : ''}</div>
-          ${page.group === 'Administration' ? `<span class="acc-lock-chip" title="Only an Administration account can give this">&#128274; Administration</span>` : ''}
+          <div class="acc-detail-side">
+            ${addAccess}
+            ${page.group === 'Administration' ? `<span class="acc-lock-chip" title="Only an Administration account can give this">&#128274; Administration</span>` : ''}
+          </div>
         </div>
         <div class="access-ticks acc-points">${pageTick}${ticks.join('')}</div>
-        ${addAccess}
         ${customKeys.has('login') && page.key === 'page_workspace'
           ? `<p class="sub-line" style="margin:2px 0 0">Sign in is the door to the whole app: ticked, this person gets in at the sign-in screen; unticked, they are told Access denied and their sessions close when you save.</p>` : ''}
         ${page.key === 'page_workspace'
@@ -11969,7 +12035,7 @@ function accessCardHtml(canEdit, canPower) {
         ${isScreen && (page.controls || []).some((k) => customKeys.has(k))
           ? '<p class="sub-line" style="margin:2px 0 0">The dashed points are access this office invented. Each one is saved against the person; <b>Sign in</b> is the one the app itself enforces at the door.</p>' : ''}
         ${reasonLines}
-        <p class="acc-count">${held} of ${points.length} ${points.length === 1 ? 'point' : 'points'} given on this page</p>
+        <p class="acc-count">${held} of ${points.length} ${points.length === 1 ? 'point' : 'points'} given ${everyone ? 'to everyone' : 'on this page'}</p>
       </div>
     </div>`;
 }
@@ -23474,14 +23540,24 @@ const ACTIONS = {
     const def = custom.find((d) => d.key === key);
     if (!def) return;
     accessStageBegin(`${def.label} removed`);
-    accessStageKeys(accessTicked(accessUi()).filter((k) => k !== key));
+    stageAccessKeys(accessTicked(accessUi()).filter((k) => k !== key));
     const access = {};
     for (const [role, list] of Object.entries(s0.access || {})) access[role] = (list || []).filter((k) => k !== key);
     const accessPeople = {};
     for (const [sub, list] of Object.entries(s0.accessPeople || {})) accessPeople[sub] = (list || []).filter((k) => k !== key);
+    const accessDept = {};
+    for (const [dept, list] of Object.entries(s0.accessDept || {})) accessDept[dept] = (list || []).filter((k) => k !== key);
+    const accessGrants = {};
+    for (const [sub, byDept] of Object.entries(s0.accessGrants || {})) {
+      const mine = {};
+      for (const [dept, list] of Object.entries(byDept || {})) mine[dept] = (list || []).filter((k) => k !== key);
+      accessGrants[sub] = mine;
+    }
     const accessCustom = custom.filter((d) => d.key !== key);
     s0.access = access;
     s0.accessPeople = accessPeople;
+    s0.accessDept = accessDept;
+    s0.accessGrants = accessGrants;
     s0.accessCustom = accessCustom;
     refreshAccessCard();
   },
