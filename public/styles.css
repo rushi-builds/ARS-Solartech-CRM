@@ -5844,6 +5844,25 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .gate-eye.is-on .when-off { display: none; }
 .gate-eye.is-on .when-on { display: block; }
 
+/* The line under the sign-in button: who manages an account. It used to be a
+   grey filled box carrying one long sentence that said "administrator" and then
+   "admin" again - the shape of a sentence nobody finishes. It is a hairline, the
+   shield, and one sentence with the one word worth scanning for in bold.
+   The phone card below sets the same two selectors later, so the warm card it
+   draws there is untouched: only a laptop sees the hairline. */
+.gate-form .note {
+  display: flex; align-items: flex-start; gap: 11px;
+  margin-top: 16px; padding: 14px 0 0; border: 0; border-top: 1px solid var(--line);
+  border-radius: 0; background: none; color: var(--text-3);
+  font-size: 12.5px; line-height: 1.55;
+}
+.gate-form .note > span { min-width: 0; }
+.gate-form .note strong { color: var(--text-2); font-weight: 650; }
+.gate-note-ico {
+  display: block; width: 20px; height: 20px; flex: 0 0 20px; margin: 1px 0 0;
+  color: var(--accent); opacity: .9;
+}
+
 /* ── the sign-in card on a phone: the ARS sunrise card ─────────────
    The photograph runs edge to edge, the HD logo sits on the sky, and one warm
    white card holds the heading, the two icon fields, the orange action, the
