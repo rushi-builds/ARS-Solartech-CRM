@@ -350,6 +350,34 @@ console.log('\nthe wiring: schema, save path, routes');
   const plan = readFileSync('src/plan.ts', 'utf8');
   ok(/'lead', 'lfup', 'lwon'/.test(plan), 'the desk still asks for its three acts');
   eq((plan.match(/label: 'Sales & CRM'/g) || []).length, 1, 'and there is still one sales page, not two');
+
+  // The team is a department, not "everybody who can open the page". A bug that
+  // shipped once: the owner and the design desk appeared on the sales scoreboard
+  // with zero orders beside their names, because the list was filtered on the
+  // access tick alone.
+  ok(/export function onSalesTeam/.test(db), 'the sales team is the Sales department, and the rule lives in one place');
+  ok(/departmentsOf\(u\)\.includes\('Sales'\)/.test(db), 'which is the department, folded, and nobody else');
+  eq((worker.match(/onSalesTeam\(u\)/g) || []).length, 3,
+    'all three places that ask use that one rule (board, picker, team route)');
+
+  // The funnel has to answer "where did it stop", so a step carries the step
+  // above it and the rate between them. Counts alone are the flattering version.
+  ok(/funnelSteps/.test(worker), 'the board answers with the funnel');
+  ok(/rate: i === 0 \? null/.test(worker), 'and each step carries its conversion rate');
+
+  // A pipeline of Rs 0 because a setting was blank is a number nobody believes.
+  ok(/bookedRate\.kwp > 0 \? Math\.round/.test(worker),
+    'with no rate in settings, the order book sets it rather than zero');
+
+  // Two tabs. "Who sold what" is read while looking at the month, so it belongs
+  // on the dashboard; a third tab loses the month the moment you open it.
+  const app = readFileSync('public/app.js', 'utf8');
+  ok(/\{ key: 'board', label: 'Dashboard' \},\s*\{ key: 'desk', label: 'Enquiries' \}/.test(app),
+    'the sales page has two tabs: the dashboard and the enquiries');
+  ok(!/key: 'team', label: 'Team'/.test(app), 'and no separate Team tab to lose the month in');
+  ok(/function dashTeam\(D\)/.test(app), 'the team strip is a section of the dashboard');
+  ok(/function dashFunnel\(fn\)/.test(app), 'the funnel is drawn on the dashboard');
+  ok(/function dashMonth\(D\)/.test(app), 'and a bar opens its month, because a bar that does nothing looks unfinished');
 }
 
 console.log(`\n${fails.length ? fails.length + ' failed' : 'all checks passed'}`);
