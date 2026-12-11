@@ -5851,7 +5851,7 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
    The phone card below sets the same two selectors later, so the warm card it
    draws there is untouched: only a laptop sees the hairline. */
 .gate-form .note {
-  display: flex; align-items: center; gap: 13px;
+  display: flex; align-items: center; gap: 12px;
   margin-top: 18px; padding: 16px 0 0; border: 1px solid transparent; border-top-color: var(--line);
   border-radius: 0; background: none; color: var(--text-2);
   font-size: 14px; line-height: 1.5;
@@ -5859,9 +5859,8 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .gate-form .note > span { min-width: 0; }
 .gate-form .note strong { color: var(--text); font-weight: 650; }
 .gate-form .note .gate-note-ico {
-  display: block; width: 38px; height: 38px; flex: 0 0 38px; margin: 0;
-  stroke: url(#gateAcctGrad); opacity: 1;
-  filter: drop-shadow(0 0 7px rgba(122, 96, 255, 0.35));
+  display: block; width: 46px; height: 46px; flex: 0 0 46px; margin: 0; opacity: 1;
+  filter: drop-shadow(0 0 5px rgba(124, 90, 255, 0.28));
 }
 
 /* ── the sign-in card on a phone: the ARS sunrise card ─────────────
@@ -5954,8 +5953,7 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
     color: #171717; font-size: 12px; line-height: 1.55; text-align: center;
   }
   .gate-form .note .gate-note-ico {
-    display: block; width: 34px; height: 34px; flex: 0 0 34px; margin: 0;
-    color: #c68c32; stroke: currentColor; filter: none;
+    display: block; width: 34px; height: 34px; flex: 0 0 34px; margin: 0; filter: none;
   }
 }
 @media (max-width: 360px) {
