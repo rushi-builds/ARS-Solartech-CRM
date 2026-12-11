@@ -331,7 +331,9 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/ALTER TABLE orders ADD COLUMN owner_sub TEXT/.test(schema), 'the order carries the account, not just the name');
   ok(/ALTER TABLE leads ADD COLUMN from_sub TEXT/.test(schema), 'a lead remembers who referred it');
   ok(/idx_orders_owner/.test(schema), 'and the dashboard\'s grouping column is indexed');
-  ok(/SCHEMA_VERSION = 40/.test(schema), 'the shape is versioned for it');
+  // The dashboard's own version was 40; connections moved it on. What matters
+  // here is that the shape is versioned at all, not which number it reached.
+  ok(/SCHEMA_VERSION = (4[1-9]|[5-9]\d)/.test(schema), 'the shape is versioned for it');
   ok(/backfillOrderOwners/.test(schema), 'old orders are given an owner, once');
   // The rule that makes the backfill safe: only a name that resolves to one
   // account is written. A second match must leave the order alone.
@@ -378,8 +380,12 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/key: 'board', label: 'Dashboard'/.test(app), 'the sales page opens on the dashboard');
   ok(/key: 'pipeline', label: 'Pipeline'/.test(app), 'the pipeline has its own tab, because a board needs width');
   ok(/key: 'desk', label: 'Enquiries'/.test(app), 'and the enquiry list has the third');
+  ok(/key: 'members', label: 'Members'/.test(app), 'Members is the fourth, which is the tab the shop asked for');
+  ok(/function dashMembersPage\(D\)/.test(app), 'and it is a page of its own, not the dashboard again');
+  ok(/function dashMember\(D\)/.test(app), 'with a person opened into their file');
   ok(!/key: 'team', label: 'Team'/.test(app), 'and there is no Team tab to lose the month in');
-  ok(/function dashPeople\(D\)/.test(app), 'the team is a strip on the dashboard, one row each');
+  ok(/function dashPeople\(D\)/.test(app), 'the team is also a strip on the dashboard, one row each');
+  ok(/\bsc-person-dot\b/.test(readFileSync('public/app.js', 'utf8')), 'a row is a dot, a name, a bar and a number');
   ok(/function dashFunnel\(fn\)/.test(app), 'the funnel is drawn on the pipeline page');
   ok(/function dashMonthPane\(D\)/.test(app), 'and a bar opens its month, because a bar that does nothing looks unfinished');
 

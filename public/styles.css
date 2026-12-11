@@ -7662,3 +7662,104 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .sc-table th, .sc-table td { padding-left: 18px; padding-right: 18px; }
   .sc-skeleton { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Settings - Connections
+
+   A hub of equal cards. The same four facts in the same place on every card,
+   so the page is scanned rather than read: on / off, the address, the key, and
+   what it last brought. 15px radius, 21px padding, 11px labels - the same
+   numbers as the sales screen, because it is the same app.
+   ══════════════════════════════════════════════════════════════════════════ */
+.conn-page { display: flex; flex-direction: column; gap: 24px; max-width: 1120px; }
+.conn-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 24px; flex-wrap: wrap;
+}
+.conn-head h2 { margin: 0 0 4px; font-size: 25px; letter-spacing: -.02em; }
+.conn-head p { margin: 0; max-width: 62ch; font-size: 13px; line-height: 1.55; color: var(--text-2); }
+
+.conn-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 16px; align-items: start;
+}
+
+.conn-service {
+  border: 1px solid var(--line); border-radius: 15px; background: var(--panel);
+  padding: 21px 22px; display: flex; flex-direction: column; gap: 16px;
+}
+.conn-service.is-on { border-color: var(--accent-line); }
+
+.conn-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.conn-top h3 { margin: 0 0 4px; font-size: 15px; letter-spacing: -.01em; }
+.conn-top p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+
+.conn-state {
+  flex: 0 0 auto; font-size: 11px; font-weight: 700; letter-spacing: .04em;
+  text-transform: uppercase; padding: 3px 9px; border-radius: 999px;
+  border: 1px solid var(--line-2); color: var(--text-3); background: var(--surface-3);
+}
+.conn-state.on { color: var(--ok); border-color: var(--ok-line); background: var(--ok-soft); }
+.conn-state.warn { color: var(--accent-text); border-color: var(--accent-line); background: var(--accent-soft); }
+
+.conn-url {
+  display: grid; grid-template-columns: 1fr auto; gap: 8px 10px;
+  align-items: center; padding: 12px; border-radius: 11px;
+  background: var(--field); border: 1px solid var(--line);
+}
+.conn-url > span { grid-column: 1 / -1; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); }
+.conn-url input {
+  font: inherit; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: none; border: 0; color: var(--text-2); width: 100%; padding: 0;
+  overflow: hidden; text-overflow: ellipsis;
+}
+
+.conn-fields { display: flex; flex-direction: column; gap: 10px; }
+.conn-field { display: flex; flex-direction: column; gap: 5px; }
+.conn-field > span { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); }
+.conn-field input {
+  font: inherit; font-size: 13px; padding: 8px 10px; border-radius: 9px;
+  border: 1px solid var(--line-2); background: var(--field); color: var(--text); width: 100%;
+}
+.conn-field input:focus { outline: 2px solid var(--accent-line); outline-offset: -1px; }
+.conn-key input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+
+.conn-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--line);
+}
+.conn-last { font-size: 12px; color: var(--text-3); }
+.conn-last.bad { color: var(--bad); }
+.conn-actions { display: flex; gap: 8px; margin-left: auto; }
+
+.conn-setup {
+  margin: 0; padding: 12px 14px; border-radius: 11px; font-size: 12px; line-height: 1.55;
+  background: var(--surface-3); border: 1px solid var(--line); color: var(--text-2);
+}
+
+.conn-once {
+  display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 11px;
+  border: 1px solid var(--accent-line); background: var(--accent-soft);
+}
+.conn-once p { margin: 0; font-size: 12px; color: var(--text-2); }
+.conn-once code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+  word-break: break-all; color: var(--text);
+}
+
+.conn-empty { display: flex; flex-direction: column; gap: 8px; padding: 32px 8px; text-align: center; }
+.conn-empty p { margin: 0; font-size: 13px; color: var(--text-2); }
+
+.conn-log { margin-top: 0; }
+
+@media (max-width: 700px) {
+  .conn-grid { grid-template-columns: minmax(0, 1fr); }
+  .conn-head h2 { font-size: 22px; }
+}
+
+/* A member row that is open, on the Members tab. The file below it is the same
+   sheet the dashboard opens, so the row only has to say which one is showing. */
+.sc-person.on { background: var(--s-soft); box-shadow: inset 2px 0 0 var(--s-accent); }
+
+/* The Members tab's own spacing: the file sits under the list that opened it. */
+.sc-page > .sc-sheet { margin-top: -4px; }

@@ -2781,6 +2781,8 @@ const ALERT_TONE = {
   // of "this happened" - and it is said here rather than left to fall through,
   // because a fall-through cannot be told apart from a kind nobody mapped.
   created: 'blue', edit: 'blue', stage: 'blue', touch: 'blue', converted: 'blue',
+  // An enquiry that came in from a channel: the same blue, for the same reason.
+  inbound: 'blue',
 };
 function alertTone(kind) { return ALERT_TONE[String(kind || '')] || 'blue'; }
 
@@ -9063,6 +9065,69 @@ function dashMember(D) {
   </div>`;
 }
 
+/**
+ * The Members tab.
+ *
+ * "Who is on the desk" is a different question from "how is the month going", so
+ * it is its own tab - the one the shop asked for. It is the same list as the
+ * dashboard's strip, built by the same function, because two lists of the same
+ * people is two lists that disagree by the third release.
+ *
+ * A click opens the person's file: their numbers, their open / won / lost, their
+ * trend, and everything they are working on right now.
+ */
+function dashMembersPage(D) {
+  const d = D.data;
+  if (!d) {
+    return `<div class="sc-card">${D.error
+      ? `<div class="sc-fail"><p>The team could not be read.</p>
+           <p class="muted">${esc(D.error)}</p>
+           <button class="sc-btn" data-act="dash-reload">Try again</button></div>`
+      : `<div class="sc-skeleton"><i></i><i></i><i></i></div>`}</div>`;
+  }
+  const people = d.teams || [];
+  const measure = d.measure || 'value';
+  if (!people.length) {
+    return `<div class="sc-page">
+      ${dashControls(D)}
+      <div class="sc-card">
+        <div class="sc-card-head"><div><h2>Nobody on the desk</h2>
+          <p>Set a person's department to Sales and they appear here.</p></div></div>
+        <p class="sc-empty">Access control decides what a person may do; the department decides whether they are on this desk.</p>
+      </div>
+    </div>`;
+  }
+  return `<div class="sc-page">
+    ${dashControls(D)}
+    ${S.dash.member ? dashMember(D) : ''}
+    <div class="sc-card">
+      <div class="sc-card-head">
+        <div><h2>Members</h2><p>${people.length} in Sales. Open one for their file.</p></div>
+        <span class="sc-card-total">${esc(measureText(measureOf({ value: d.total.value, tons: d.total.tons, kwp: d.total.kwp, count: d.total.count }, measure), measure))}</span>
+      </div>
+      <div class="sc-people">
+        ${people.map((p) => {
+          const line = (d.owners || []).find((o) => o.sub === p.sub);
+          const ink = line ? ownerColour(line) : 'var(--text-3)';
+          const mine = measureOf({ value: p.value, tons: p.tons, kwp: p.kwp, count: p.count }, measure);
+          const file = (d.members || []).find((m) => m.sub === p.sub) || null;
+          const peak = Math.max(1, ...people.map((x) => measureOf(x, measure)));
+          // The same five columns as the dashboard strip: dot, name, bar,
+          // number, and the line under the number. A person who has enquiries
+          // but no order still gets a row, and the row says what they have.
+          return `<button class="sc-person${S.dash.member === p.sub ? ' on' : ''}" data-act="dash-member" data-sub="${esc(p.sub)}">
+            <i class="sc-person-dot" style="background:${ink}"></i>
+            <span class="sc-person-name">${esc(p.name)}</span>
+            <span class="sc-person-bar"><i style="width:${Math.round((mine / peak) * 100)}%;background:${ink}"></i></span>
+            <b class="sc-person-num">${esc(measureText(mine, measure))}</b>
+            <span class="sc-person-sub">${file && file.open ? `${file.open} open` : `${p.count} ${p.count === 1 ? 'order' : 'orders'}`}</span>
+          </button>`;
+        }).join('')}
+      </div>
+    </div>
+  </div>`;
+}
+
 /** The dashboard: five blocks, in the order the questions are asked. */
 function dashBoard() {
   const D = S.dash;
@@ -9283,30 +9348,35 @@ function dashQuality(D) {
 function viewSalesDash() {
   const D = S.dash;
   if (!D.data && !D.loading && !D.error) loadDash();
-  // Two tabs, not three. "Who sold what" is not a separate place from "how did
-  // we do": a manager reads the team strip while looking at the month, and
-  // sending them to another tab to answer the next question loses the first one.
-  // The strip sits at the bottom of the dashboard and opens a person in a sheet.
-  // Three places, each answering one question, because the last build put all
-  // three answers on one page and the page became a wall:
+  // Four places, each answering one question, because the last build put all of
+  // them on one page and the page became a wall:
   //
   //   Dashboard - how is the month going
   //   Pipeline  - what am I doing about it
   //   Enquiries - the list of everybody
+  //   Members   - who is on the desk, and their file
   //
-  // The team is not a tab: "who sold what" is read while looking at the month,
-  // so the strip lives on the dashboard and a person opens as a sheet.
+  // Members is the shop's own ask. The dashboard still carries the strip,
+  // because "who sold what" is read while looking at the month - but the tab is
+  // where a person is opened, and it is the same list built by the same code, so
+  // the two can never disagree.
   const tabs = [
     { key: 'board', label: 'Dashboard' },
     { key: 'pipeline', label: 'Pipeline' },
     { key: 'desk', label: 'Enquiries' },
+    // The shop asked for this one by name: the people on the desk, and their
+    // file behind a click. It is not the Team page in Settings - that is the
+    // whole shop; this is the six people who sell.
+    { key: 'members', label: 'Members' },
   ];
   const tab = tabs.some((t) => t.key === D.tab) ? D.tab : 'board';
   return `<div class="dash-tabs">
     ${tabs.map((t) => `<button class="dash-tab${tab === t.key ? ' on' : ''}"
       data-act="dash-tab" data-tab="${t.key}">${esc(t.label)}</button>`).join('')}
   </div>
-  ${tab === 'desk' ? viewSales() : (tab === 'pipeline' ? dashPipelinePage() : dashBoard())}`;
+  ${tab === 'desk' ? viewSales()
+    : (tab === 'pipeline' ? dashPipelinePage()
+      : (tab === 'members' ? dashMembersPage(D) : dashBoard()))}`;
 }
 
 /** The tab, turned into rows. Kept apart from the markup so the smoke can test it. */
@@ -12410,6 +12480,24 @@ function twoStepCard() {
 }
 
 /** Reads the account's own two-step state, once per visit to the card. */
+/**
+ * The channels, read once and repainted from the server after every save.
+ *
+ * `S.conn` holds the last answer rather than the switch positions: the server
+ * generates a key on the first save and returns it exactly once, so the screen
+ * has no business guessing what a channel now looks like.
+ */
+function loadConnections(force) {
+  if (S.conn && !force) return;
+  api('/api/sales/connections').then((res) => {
+    S.conn = res;
+    if (S.view === 'settings') render();
+  }).catch((e) => {
+    S.conn = { error: e.message, channels: [] };
+    if (S.view === 'settings') render();
+  });
+}
+
 function loadTwoStep(force) {
   if (S.twoStep && !force) return;
   api('/api/account/2fa').then((res) => {
@@ -13945,8 +14033,129 @@ function assignPane(s, canEdit) {
 }
 
 /* ── the page ──────────────────────────────────────────────── */
+/**
+ * Connections: where enquiries come from.
+ *
+ * One card per channel, and each card answers the same four questions in the
+ * same place - is it on, is it keyed, what address does the sender post to, and
+ * what did it last bring. That is the whole page: a hub of equal cards reads as
+ * a list to scan, where a page of forms reads as a page to work through.
+ *
+ * The address is the load-bearing element, so it is the widest thing on the
+ * card and it copies with one click. Everything needed to finish the job beside
+ * it is a second line, not a paragraph.
+ */
+function connectionsPane() {
+  const C = S.conn || {};
+  const canEdit = C.canEdit !== false && cap('settings');
+  if (C.error) {
+    return `<div class="card conn-card"><div class="conn-empty">
+      <p>The connections could not be read.</p>
+      <p class="muted">${esc(C.error)}</p>
+      <button class="sc-btn" data-act="conn-reload">Try again</button>
+    </div></div>`;
+  }
+  if (!C.channels) {
+    return `<div class="card conn-card"><div class="conn-empty"><p>Reading the connections...</p></div></div>`;
+  }
+  const live = C.channels.filter((ch) => ch.enabled).length;
+  const recent = C.recent || [];
+  const when = (iso) => {
+    if (!iso) return 'never';
+    const days = Math.round((Date.now() - new Date(iso).getTime()) / 86400000);
+    if (days <= 0) return 'today';
+    if (days === 1) return 'yesterday';
+    if (days < 30) return `${days} days ago`;
+    return fmt(String(iso).slice(0, 10));
+  };
+  const card = (ch) => {
+    const level = !ch.enabled ? 'off' : (ch.needsSecret && !ch.hasSecret ? 'warn' : 'on');
+    const word = level === 'on' ? 'On' : (level === 'warn' ? 'Needs a key' : 'Off');
+    return `<div class="conn-service${ch.enabled ? ' is-on' : ''}" data-conn="${esc(ch.key)}">
+      <div class="conn-top">
+        <div>
+          <h3>${esc(ch.label)}</h3>
+          <p>${esc(ch.note)}</p>
+        </div>
+        <span class="conn-state ${level}">${word}</span>
+      </div>
+
+      <label class="conn-url">
+        <span>Posts to</span>
+        <input type="text" readonly value="${esc(ch.url)}" data-conn-url="${esc(ch.key)}" />
+        <button type="button" class="sc-btn ghost" data-act="conn-copy" data-key="${esc(ch.key)}">Copy</button>
+      </label>
+
+      ${ch.fields && ch.fields.length ? `<div class="conn-fields">
+        ${ch.fields.map((f) => `<label class="conn-field">
+          <span>${esc(f.label)}${f.secret && f.set ? ' · set' : ''}</span>
+          <input type="${f.secret ? 'password' : 'text'}" data-conn-field="${esc(f.key)}"
+            data-channel="${esc(ch.key)}" placeholder="${esc(f.hint || '')}"
+            value="${f.secret ? '' : esc(f.value || '')}" autocomplete="off" ${canEdit ? '' : 'disabled'} />
+        </label>`).join('')}
+      </div>` : ''}
+
+      ${ch.needsSecret ? `<label class="conn-field conn-key">
+        <span>Key${ch.hasSecret ? ' · one is set' : ''}</span>
+        <input type="password" data-conn-key="${esc(ch.key)}" autocomplete="off"
+          placeholder="${ch.hasSecret ? 'Leave blank to keep the one you have' : 'Generate or paste the sender\'s key'}"
+          ${canEdit ? '' : 'disabled'} />
+      </label>` : ''}
+
+      <div class="conn-foot">
+        <span class="conn-last${ch.lastOk === false ? ' bad' : ''}">
+          Last enquiry: ${esc(when(ch.lastAt))}${ch.lastNote ? ` · ${esc(ch.lastNote)}` : ''}
+        </span>
+        <div class="conn-actions">
+          <button class="sc-btn ghost" data-act="conn-help" data-key="${esc(ch.key)}">How it works</button>
+          <button class="sc-btn${ch.enabled ? ' ghost' : ''}" data-act="conn-toggle"
+            data-key="${esc(ch.key)}" data-on="${ch.enabled ? '0' : '1'}" ${canEdit ? '' : 'disabled'}>
+            ${ch.enabled ? 'Switch off' : 'Switch on'}
+          </button>
+        </div>
+      </div>
+      ${S.connHelp === ch.key ? `<p class="conn-setup">${esc(ch.setup)}</p>` : ''}
+      ${S.conn && S.conn.secretOnce && S.conn.secretOnce.key === ch.key ? `<div class="conn-once">
+        <p>Paste this into ${esc(ch.label)} now - it is shown once and cannot be read back.</p>
+        <code>${esc(S.conn.secretOnce.value)}</code>
+      </div>` : ''}
+    </div>`;
+  };
+
+  return `<div class="conn-page">
+    <div class="conn-head">
+      <div>
+        <h2>Connections</h2>
+        <p>${live ? `${live} of ${C.channels.length} switched on.` : 'Nothing is switched on yet.'} Leads from these land in Enquiries, with the phone number as the key so the same person does not arrive twice.</p>
+      </div>
+      <button class="sc-btn ghost" data-act="conn-reload">Refresh</button>
+    </div>
+
+    <div class="conn-grid">${C.channels.map(card).join('')}</div>
+
+    <div class="card conn-log">
+      <div class="sc-card-head"><div><h2>What arrived</h2><p>The last ${recent.length} messages from every channel.</p></div></div>
+      ${recent.length ? `<table class="sc-table">
+        <thead><tr><th>When</th><th>Channel</th><th>What happened</th><th>Enquiry</th></tr></thead>
+        <tbody>${recent.map((r) => `<tr>
+          <td>${esc(fmt(String(r.at || '').slice(0, 10)))}</td>
+          <td>${esc((CHANNEL_LABELS[r.channel] || r.channel))}</td>
+          <td>${esc(r.note || r.outcome)}</td>
+          <td>${r.lead_id ? `<button class="sc-link" data-act="dash-lead" data-id="${esc(r.lead_id)}">Open</button>` : '<span class="muted">-</span>'}</td>
+        </tr>`).join('')}</tbody>
+      </table>` : `<p class="sc-empty">Nothing yet. The first message a channel delivers appears here, including the ones it could not read.</p>`}
+    </div>
+  </div>`;
+}
+
+const CHANNEL_LABELS = {
+  indiamart: 'IndiaMART', website: 'Website form', email: 'Email',
+  whatsapp: 'WhatsApp', phone: 'Phone', instagram: 'Instagram',
+};
+
 function viewSettings() {
   loadTwoStep();
+  loadConnections();
   const me = S.d.me || {};
   const s = S.d.settings || {};
   const users = S.d.users || [];
@@ -13971,6 +14180,10 @@ function viewSettings() {
   const outbox = S.d.notifications || [];
 
   const TABS = [
+    // Sales & CRM's own settings live here rather than in a page of their own:
+    // "where do the leads come from" is a settings question, and the person
+    // asking it is already in Settings.
+    { id: 'connections', label: 'Connections', icon: 'link' },
     { id: 'planning', label: 'Planning', icon: 'chart' },
     { id: 'mail', label: 'Mail', icon: 'send' },
     { id: 'team', label: 'Team', icon: 'users' },
@@ -13993,6 +14206,7 @@ function viewSettings() {
       ${icon(t.icon)}<span>${esc(t.label)}</span></button>`).join('')}
   </div>
 
+  ${panel('connections', connectionsPane())}
   ${panel('planning', planningPane(s, canEdit, canPlumb))}
   ${panel('mail', `${myMailPane()}${mailAdminPane(s, nfy, canEdit, canPlumb, tzNow, channels, outbox)}`)}
   ${panel('team', `${teamPane(canEdit)}${canEdit || canAccess ? assignPane(s, canEdit) : ''}`)}
@@ -23070,6 +23284,62 @@ const ACTIONS = {
       render();
       toast(e.message, 'err');
       el.disabled = false;
+    }
+  },
+  // ------------------------------------------------------------- connections
+  'conn-reload': () => { S.conn = null; loadConnections(true); },
+  'conn-help': (el) => { S.connHelp = S.connHelp === el.dataset.key ? '' : el.dataset.key; render(); },
+  'conn-copy': async (el) => {
+    const input = document.querySelector(`[data-conn-url="${el.dataset.key}"]`);
+    const text = input ? input.value : '';
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Address copied');
+    } catch {
+      // A browser that will not give the clipboard (or a page not on https) still
+      // gets the address selected, which is one keystroke from copied.
+      if (input) { input.focus(); input.select(); }
+      toast('Select and copy the address');
+    }
+  },
+  'conn-toggle': async (el) => {
+    const key = el.dataset.key;
+    const on = el.dataset.on === '1';
+    // The switch moves under the pointer before the round trip: a switch that
+    // sits still for 300ms reads as a broken switch.
+    // The card repaints on the press, not on the answer: the switch, the chip and
+    // the footer are all local facts until the server disagrees, and a switch
+    // that sits still for 300ms reads as a broken switch.
+    const before = S.conn && S.conn.channels ? S.conn.channels.slice() : null;
+    if (S.conn && S.conn.channels) {
+      S.conn = {
+        ...S.conn,
+        channels: S.conn.channels.map((x) => (x.key === key ? { ...x, enabled: on } : x)),
+      };
+      render();
+    }
+    if (el) el.disabled = true;
+    const keyField = document.querySelector(`[data-conn-key="${key}"]`);
+    const secret = keyField ? keyField.value.trim() : undefined;
+    const body = { enabled: on };
+    if (secret) body.secret = secret;
+    try {
+      const res = await api(`/api/sales/connections/${encodeURIComponent(key)}`, 'POST', body);
+      S.conn = { ...(S.conn || {}), channels: res.channels, canEdit: true };
+      if (res.secret) {
+        // Shown once, on the save that made it. It is the only time the server
+        // will say it, so it is put in front of the person rather than filed.
+        S.conn.secretOnce = { key, value: res.secret };
+      }
+      render();
+      toast(on ? 'Channel switched on' : 'Channel switched off');
+    } catch (e) {
+      // The switch goes back where it was: a channel that reads "on" while the
+      // server refused it is a channel the shop thinks is delivering.
+      if (before) S.conn = { ...S.conn, channels: before };
+      render();
+      toast(e.message || 'That did not save');
     }
   },
   'set-tab': (el) => {

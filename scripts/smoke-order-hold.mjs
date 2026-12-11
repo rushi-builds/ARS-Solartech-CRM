@@ -58,7 +58,9 @@ ok(paused.dsp === '2026-11-26', 'five working days of hold move dispatch to Thu 
 ok(paused.ps > fresh.ps && paused.qc > fresh.qc, 'and every step after the hold moves with it');
 
 /* ── the schema and the route ───────────────────────────────── */
-ok(/SCHEMA_VERSION = 40/.test(schemaSrc), 'the database is on version 40');
+// The hold's own version was 40; connections moved it on, so this asks for 40
+// or later rather than pinning a number another feature owns.
+ok(/SCHEMA_VERSION = (4[0-9]|[5-9]\d)/.test(schemaSrc), 'the database is versioned for it');
 ok(/ALTER TABLE orders ADD COLUMN hold_at TEXT/.test(schemaSrc), 'the order carries its hold date');
 ok(/ALTER TABLE orders ADD COLUMN hold_note TEXT/.test(schemaSrc), 'its reason');
 ok(/ALTER TABLE orders ADD COLUMN hold_days INTEGER NOT NULL DEFAULT 0/.test(schemaSrc), 'and the days it has lost');

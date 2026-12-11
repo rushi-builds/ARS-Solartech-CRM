@@ -884,6 +884,48 @@ export const ALTERS: string[] = [
     PRIMARY KEY (owner_sub, month)
   )`,
 
+  // ---------------------------------------------------------------- connections
+  //
+  // Where enquiries come from, and what happened to the last one that arrived.
+  //
+  // One row per channel the shop has switched on, not one row per lead: the
+  // questions here are "is this working" and "when did it last bring anything",
+  // and neither can be answered from the leads alone - a channel that has gone
+  // quiet looks exactly like a shop with no leads.
+  //
+  // `secret` is the token the sender signs with. It is stored because the
+  // endpoint has to compare it on a request that carries no session; it is never
+  // read back out to the browser (see `connectionView`), only replaced.
+  `CREATE TABLE IF NOT EXISTS sales_connections (
+    key TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    label TEXT,
+    secret TEXT,
+    config TEXT,
+    last_at TEXT,
+    last_note TEXT,
+    last_ok INTEGER,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    updated_at TEXT,
+    updated_by TEXT
+  )`,
+
+  // What arrived, and what became of it. Kept apart from `leads` because the
+  // interesting rows are the ones that did NOT become a lead: a duplicate that
+  // updated an enquiry, or a payload this shop could not read, is exactly what
+  // somebody is looking for when the channel "stopped working".
+  `CREATE TABLE IF NOT EXISTS sales_intake (
+    id TEXT PRIMARY KEY,
+    channel TEXT NOT NULL,
+    at TEXT NOT NULL,
+    external_id TEXT,
+    lead_id TEXT,
+    outcome TEXT NOT NULL,
+    note TEXT,
+    payload TEXT
+  )`,
+
   `CREATE INDEX IF NOT EXISTS idx_leads_stage ON leads (stage)`,
   `CREATE INDEX IF NOT EXISTS idx_leads_follow ON leads (follow_up_on)`,
   `CREATE INDEX IF NOT EXISTS idx_leads_owner ON leads (owner_sub)`,
@@ -927,10 +969,20 @@ export const ALTERS: string[] = [
 ALTERS.push(
   'ALTER TABLE orders ADD COLUMN owner_sub TEXT',
   'ALTER TABLE leads ADD COLUMN from_sub TEXT',
+  // Where an enquiry arrived from, and the sender's own id for it. Both are
+  // written by the intake route only; a lead typed in by hand has neither, which
+  // is why both are nullable rather than defaulted.
+  'ALTER TABLE leads ADD COLUMN channel TEXT',
+  'ALTER TABLE leads ADD COLUMN external_id TEXT',
+  'ALTER TABLE leads ADD COLUMN last_inbound_at TEXT',
 );
 const ALTERS_SALES_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_orders_owner ON orders(owner_sub)',
   'CREATE INDEX IF NOT EXISTS idx_orders_podate ON orders(po_date)',
+  // The intake route looks an arrival up by these two before it writes anything,
+  // so they are indexed like any other lookup a request makes.
+  'CREATE INDEX IF NOT EXISTS idx_leads_external ON leads(external_id)',
+  'CREATE INDEX IF NOT EXISTS idx_leads_phone ON leads(phone)',
 ];
 
 /**
@@ -996,6 +1048,9 @@ const REVISION_TABLES = [
   // Two salespeople on the same enquiry is the one thing a lead board must
   // never allow, so a stage move on one screen has to reach the other tab.
   'leads', 'lead_touches', 'sales_targets',
+  // Switching a channel on, or the last enquiry it delivered, is shown on the
+  // settings tab beside the switch, so it has to wake the poll.
+  'sales_connections', 'sales_intake',
 ] as const;
 
 /**
@@ -1083,12 +1138,16 @@ const REVISION_TABLES = [
 //
 // 38, 39: see the comment on the columns themselves.
 //
+// 41: connections. Where an enquiry comes from, what the last one did, and the
+// sender's own id so a lead that arrives twice updates instead of duplicating.
+// Two new tables and three nullable columns on `leads`; nothing existing changes.
+//
 // 40: the sales dashboard. `orders.owner_sub` and `leads.from_sub` - the account,
 // not the typed name. `orders.sales_owner` has always been free text, so a
 // per-person chart grouped by it turns "Neha", "neha" and "Neha Shetty" into
 // three salespeople, and a typo into a fourth. Two nullable columns and one
 // backfill that refuses to guess; see `backfillOrderOwners` below for the rule.
-export const SCHEMA_VERSION = 40;
+export const SCHEMA_VERSION = 41;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

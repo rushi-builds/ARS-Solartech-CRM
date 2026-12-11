@@ -200,6 +200,8 @@ import {
   listOutsideJobs,
   listLeads, getLead, saveLead, deleteLead, listLeadTouches, addLeadTouch,
   listSalesTargets, setSalesTarget,
+  listConnections, getConnection, saveConnection, markConnection,
+  recordIntake, listIntake,
   getOutsideJob,
   saveOutsideJob,
   setOutsideStatus,
@@ -303,6 +305,10 @@ import {
   leadValue, leadFunnel, lostBreakdown, repScoreboard, leadProblems, leadTimeline,
   targetPace,
 } from './sales';
+import {
+  CHANNELS, channelOf, sourceFor, readArrival, sameLead, mergeArrival, phoneKey,
+  type Arrival,
+} from './intake';
 import {
   addMonthsTo, attributor, byOwner, bySource, calendarWeeks, colourFor, dealValue, deltaOf,
   MEASURES, measureTotal, monthBuckets, monthsBetween, OWNER_COLOURS, ownerInk,
@@ -1295,6 +1301,10 @@ app.use('/api/*', async (c, next) => {
   // session and cannot: they are authenticated by their own signature, checked
   // in the route itself, and the route answers 401 to anything unsigned.
   if (new URL(c.req.url).pathname.startsWith('/api/webhooks/')) return next();
+  // The enquiry intake is the same kind of request: a website form or IndiaMART
+  // posting from its own server, with no session. It authenticates with the
+  // channel's key, checked in the route, and answers 403 to anything without it.
+  if (new URL(c.req.url).pathname.startsWith('/api/intake/')) return next();
   // The row itself, not just a yes/no: it carries the change counter and the
   // newest audit id, so the poll below does not pay for a second read of a row
   // this request has already paid for.
@@ -1341,7 +1351,10 @@ app.use('/api/*', async (c, next) => {
 // Every state change must come from this site's own pages.
 app.use('/api/*', async (c, next) => {
   if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
-    if (!sameOrigin(c.req.raw, siteOrigin(c))) {
+    // A sender posting an enquiry is not a browser on this site, so it has no
+    // Origin to match. It is guarded by its own token instead - see the route.
+    const path = new URL(c.req.url).pathname;
+    if (!path.startsWith('/api/intake/') && !sameOrigin(c.req.raw, siteOrigin(c))) {
       return c.json({ error: 'bad_origin' }, 403);
     }
   }
@@ -4423,6 +4436,275 @@ app.get('/api/sales/board', async (c) => {
  * list is derived from it rather than typed into a second place that can disagree
  * with it.
  */
+/**
+ * The channels, as the settings tab sees them.
+ *
+ * The secret never leaves the server - `secret` here is a boolean saying "one is
+ * set", which is all the card needs to draw (`Replace the key` vs `Add the key`).
+ * A screen that can read a webhook token back out is a screen that puts it in a
+ * screenshot.
+ */
+function connectionView(ch: (typeof CHANNELS)[number], row: any, origin: string) {
+  const config = (() => {
+    try {
+      const v = row && row.config ? JSON.parse(String(row.config)) : {};
+      return v && typeof v === 'object' ? v : {};
+    } catch {
+      return {};
+    }
+  })();
+  return {
+    key: ch.key,
+    label: ch.label,
+    note: ch.note,
+    source: ch.source,
+    setup: ch.setup,
+    needsSecret: ch.needsSecret,
+    fields: (ch.fields || []).map((f) => ({
+      key: f.key, label: f.label, hint: f.hint || null, secret: !!f.secret,
+      value: f.secret ? null : str(config[f.key], 120),
+      set: f.secret ? !!str(config[`${f.key}_set`], 10) : true,
+    })),
+    enabled: !!(row && row.enabled),
+    hasSecret: !!(row && str(row.secret, 200)),
+    lastAt: (row && row.last_at) || null,
+    lastOk: row && row.last_ok == null ? null : !!(row && row.last_ok),
+    lastNote: (row && row.last_note) || null,
+    // The address every sender posts to. One route, six channels: a shop adds a
+    // channel by switching it on, not by deploying anything.
+    url: `${origin}/api/intake/${ch.key}`,
+  };
+}
+
+app.get('/api/sales/connections', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const rows = await listConnections(c.env.DB);
+  const byKey = new Map(rows.map((r: any) => [String(r.key), r]));
+  const recent = await listIntake(c.env.DB, 30);
+  const origin = siteOrigin(c);
+  return c.json({
+    ok: true,
+    channels: CHANNELS.map((ch) => connectionView(ch, byKey.get(ch.key), origin)),
+    recent,
+    canEdit: !!(c.get('caps') || {}).settings,
+  });
+});
+
+/**
+ * Switch a channel on, or give it its key.
+ *
+ * Editing is `settings`, because a webhook token is a key to the front door: it
+ * can write enquiries into the list, and the list is what the shop works from.
+ * The route answers with the whole set, so the screen repaints from one truth.
+ */
+app.post('/api/sales/connections/:key', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  if (!caps.settings) {
+    return c.json({ error: 'forbidden', message: 'Connections need the Settings tick. An admin can give it in Access control.' }, 403);
+  }
+  const key = c.req.param('key');
+  const ch = channelOf(key);
+  if (!ch) return c.json({ error: 'unknown_channel', message: `There is no "${key}" channel.` }, 404);
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const me: User = c.get('user');
+
+  // A channel cannot be switched on without what it needs: an endpoint with no
+  // key is an endpoint anybody on the internet can post leads through.
+  const before = await getConnection(c.env.DB, key);
+  const givenSecret = body.secret === undefined
+    ? (before && before.secret ? null : null)   // undefined means "unchanged"
+    : str(body.secret, 200) || null;
+  const secretNow = body.secret === undefined ? (before ? before.secret : null) : givenSecret;
+  const enabled = body.enabled === undefined ? !!(before && before.enabled) : !!body.enabled;
+
+  // Extra fields are stored as they are, with secrets kept under a `_set` flag
+  // rather than in the clear: WhatsApp's verify token is echoed by Meta on a GET
+  // and has to be compared, so it is stored, but it is never sent back.
+  const prevConfig = (() => {
+    try { return before && before.config ? JSON.parse(String(before.config)) : {}; } catch { return {}; }
+  })() as Record<string, any>;
+  const config: Record<string, any> = { ...prevConfig };
+  for (const f of ch.fields || []) {
+    if (body[f.key] === undefined) continue;
+    const val = str(body[f.key], 200);
+    if (f.secret) {
+      if (val) { config[f.key] = val; config[`${f.key}_set`] = '1'; }
+      else if (val === '') { config[f.key] = ''; config[`${f.key}_set`] = ''; }
+    } else {
+      config[f.key] = val;
+    }
+  }
+
+  // A switch that is on and has never had a key gets one generated, so the shop
+  // can paste it into IndiaMART without inventing a password first.
+  let secret = secretNow;
+  if (enabled && ch.needsSecret && !secret) secret = crypto.randomUUID().replace(/-/g, '');
+
+  await saveConnection(c.env.DB, key, {
+    enabled,
+    secret: secret || null,
+    config: Object.keys(config).length ? JSON.stringify(config) : null,
+  }, me.sub);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'settings', 'sales_connections', 'edited',
+    `${ch.label} switched ${enabled ? 'on' : 'off'}`);
+
+  const rows = await listConnections(c.env.DB);
+  const byKey = new Map(rows.map((r: any) => [String(r.key), r]));
+  return c.json({
+    ok: true,
+    channels: CHANNELS.map((x) => connectionView(x, byKey.get(x.key), siteOrigin(c))),
+    // Returned once, on the save that created it, so it can be pasted into the
+    // sender. It is not returned by the GET, which is what keeps it out of a
+    // screenshot of the settings page.
+    secret: body.secret === undefined || body.secret === '' ? (secret || null) : null,
+  });
+});
+
+/**
+ * The one intake endpoint.
+ *
+ * Six senders, one address per channel. It is outside the session on purpose: a
+ * website form has no login, and IndiaMART posts from its own servers. What
+ * stands in for the session is the channel's own secret, in `X-Webhook-Token`,
+ * `?token=` or a `token` in the body - whichever the sender can do, because some
+ * of them can only do one.
+ *
+ * The order of work is the order of the questions:
+ *   1. Is this channel known and switched on?
+ *   2. Did it bring its key?
+ *   3. Can the payload be read into an enquiry?
+ *   4. Is this person already in the list?
+ *   5. Write it, and say what happened.
+ */
+app.all('/api/intake/:key', async (c) => {
+  const key = c.req.param('key');
+  const ch = channelOf(key);
+  if (!ch) return c.json({ ok: false, error: 'unknown_channel' }, 404);
+
+  // Meta verifies a WhatsApp webhook with a GET that carries a challenge and has
+  // to be echoed back, or the number is never connected. It is answered before
+  // the switch is checked, because the switch is what the verification lets you
+  // turn on.
+  if (c.req.method === 'GET') {
+    const mode = c.req.query('hub.mode');
+    const token = c.req.query('hub.verify_token');
+    const challenge = c.req.query('hub.challenge');
+    if (mode && token !== undefined && challenge !== undefined) {
+      const row = await getConnection(c.env.DB, key);
+      let want = '';
+      try {
+        want = String((JSON.parse(String((row && row.config) || '{}')) || {}).verify_token || '');
+      } catch { want = ''; }
+      if (want && token === want) return c.text(String(challenge), 200);
+      return c.json({ ok: false, error: 'bad_verify_token' }, 403);
+    }
+    return c.json({ ok: false, error: 'method' }, 405);
+  }
+
+  const row = await getConnection(c.env.DB, key);
+  if (!row || !row.enabled) {
+    return c.json({
+      ok: false,
+      error: 'channel_off',
+      message: `${ch.label} is switched off. Turn it on in Sales & CRM -> Settings -> Connections.`,
+    }, 403);
+  }
+
+  const body = await jsonBody(c).catch(() => ({}) as any);
+  const given = c.req.header('x-webhook-token') || c.req.query('token')
+    || (body && typeof body.token === 'string' ? body.token : '');
+  const want = String(row.secret || '');
+  if (!want) {
+    return c.json({ ok: false, error: 'no_secret', message: 'This channel has no key set.' }, 403);
+  }
+  if (!(await sameSecret(want, given))) {
+    await recordIntake(c.env.DB, { channel: key, outcome: 'refused', note: 'Wrong or missing token', payload: body });
+    await markConnection(c.env.DB, key, false, 'Refused a request with the wrong token');
+    return c.json({ ok: false, error: 'bad_token' }, 403);
+  }
+
+  const arrival: Arrival = readArrival(key, body);
+  if (arrival.problem) {
+    await recordIntake(c.env.DB, {
+      channel: key, externalId: arrival.external_id, outcome: 'unreadable',
+      note: arrival.problem, payload: body,
+    });
+    await markConnection(c.env.DB, key, false, arrival.problem);
+    // 200 on an unreadable body: the sender retries a 4xx forever, and a retry
+    // storm on a mailing list is worse than one row in the intake log.
+    return c.json({ ok: false, error: 'unreadable', message: arrival.problem }, 200);
+  }
+
+  // Who owns it: the channel's default owner when one was set, else nobody. A
+  // website enquiry does not belong to a rep until somebody claims it, and
+  // inventing an owner would make the scoreboard lie.
+  let defaultOwner = '';
+  try {
+    defaultOwner = str((JSON.parse(String(row.config || '{}')) || {}).owner_sub, 80);
+  } catch { defaultOwner = ''; }
+
+  const all = await listLeads(c.env.DB);
+  const matchId = sameLead(arrival, all as any[]);
+  const nowIso = nowISO();
+
+  if (matchId) {
+    const before = all.find((l: any) => String(l.id) === matchId) as any;
+    // A closed lead is a decision somebody took. A new enquiry from the same
+    // person is a new conversation, not a reason to reopen the old one - so the
+    // note is written and the stage is left alone.
+    const patch: Record<string, any> = mergeArrival(before || {}, arrival);
+    patch.last_inbound_at = nowIso;
+    if (!before.channel) patch.channel = key;
+    if (arrival.external_id && !before.external_id) patch.external_id = arrival.external_id;
+    const saved = await saveLead(c.env.DB, { ...(before || {}), ...patch, id: matchId }, before.created_by || 'intake');
+    await addLeadTouch(c.env.DB, {
+      leadId: matchId, kind: 'inbound', stage: before.stage,
+      note: `Came in again from ${ch.label}${arrival.notes ? ` - ${arrival.notes.slice(0, 200)}` : ''}`,
+      bySub: null, byName: ch.label, at: nowIso,
+    });
+    await recordIntake(c.env.DB, {
+      channel: key, externalId: arrival.external_id, leadId: matchId,
+      outcome: 'updated', note: `Matched ${before.no}`, payload: body,
+    });
+    await markConnection(c.env.DB, key, true, `Updated ${before.no}`);
+    return c.json({ ok: true, action: 'updated', id: matchId, no: saved ? saved.no : before.no });
+  }
+
+  const input: Record<string, any> = {
+    prospect: arrival.prospect,
+    stage: 'new',
+    source: sourceFor(key),
+    channel: key,
+    external_id: arrival.external_id,
+    phone: arrival.phone,
+    email: arrival.email,
+    site: arrival.site,
+    kwp: arrival.kwp,
+    value: arrival.value,
+    notes: arrival.notes,
+    last_inbound_at: nowIso,
+    owner_sub: defaultOwner || null,
+  };
+  const saved = await saveLead(c.env.DB, input, defaultOwner || 'intake');
+  if (!saved) {
+    await recordIntake(c.env.DB, { channel: key, outcome: 'refused', note: 'No name to save', payload: body });
+    return c.json({ ok: false, error: 'bad_request' }, 400);
+  }
+  await addLeadTouch(c.env.DB, {
+    leadId: saved.id, kind: 'created', stage: 'new',
+    note: `Arrived from ${ch.label}`, bySub: null, byName: ch.label, at: nowIso,
+  });
+  await recordIntake(c.env.DB, {
+    channel: key, externalId: arrival.external_id, leadId: saved.id,
+    outcome: 'created', note: arrival.prospect, payload: body,
+  });
+  await markConnection(c.env.DB, key, true, `New enquiry: ${arrival.prospect}`);
+  return c.json({ ok: true, action: 'created', id: saved.id, no: saved.no });
+});
+
 app.get('/api/sales/team', async (c) => {
   const denied = salesDenied(c);
   if (denied) return denied;
@@ -8282,6 +8564,12 @@ const BACKUP_TABLES = [
   // and the numbers the shop is held to. Lose these and the win rate, the
   // funnel and the reason last quarter was bad all go with them.
   'leads', 'lead_touches', 'sales_targets',
+  // Where those enquiries come from. The table carries the channels' keys, and a
+  // restore without it leaves six switched-off channels whose senders are still
+  // posting into an endpoint that now refuses them - so it travels with the rest.
+  // The intake log travels too: it is the only record of what a channel sent
+  // that could not be read.
+  'sales_connections', 'sales_intake',
   // The bytes of a file. `attachments` without these restores an index of
   // filenames pointing at nothing.
   'attachment_chunks',
@@ -8291,6 +8579,11 @@ const BACKUP_TABLES = [
 const BACKUP_HIDDEN: Record<string, string[]> = {
   users: ['pass_hash', 'photo'],
   notifications: ['html'],
+  // A channel's key is a credential: it lets whoever holds it write enquiries
+  // into the desk. A backup file gets mailed around, so the key does not travel
+  // in it. A restored channel comes back switched on with no key, which the
+  // intake log says plainly, and the shop pastes the key once.
+  sales_connections: ['secret'],
 };
 
 /** Hex SHA-256 of a file body, for the manifest inside a backup. */
