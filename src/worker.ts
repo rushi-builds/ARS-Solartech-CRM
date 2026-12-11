@@ -4487,7 +4487,7 @@ app.get('/api/sales/connections', async (c) => {
     ok: true,
     channels: CHANNELS.map((ch) => connectionView(ch, byKey.get(ch.key), origin)),
     recent,
-    canEdit: !!(c.get('caps') || {}).settings,
+    canEdit: !!(c.get('caps') || {}).conn,
   });
 });
 
@@ -4501,9 +4501,16 @@ app.get('/api/sales/connections', async (c) => {
 app.post('/api/sales/connections/:key', async (c) => {
   const denied = salesDenied(c);
   if (denied) return denied;
+  // `conn`, not `settings`: the Connections tab is its own point in Access
+  // control, because a webhook key is a different thing to trust somebody with
+  // than a planning number. See `ACCESS_INCLUDES` in plan.ts for why the two are
+  // not one tick.
   const caps: Record<string, boolean> = c.get('caps') || {};
-  if (!caps.settings) {
-    return c.json({ error: 'forbidden', message: 'Connections need the Settings tick. An admin can give it in Access control.' }, 403);
+  if (!caps.conn) {
+    return c.json({
+      error: 'forbidden',
+      message: 'Connections need their own tick. An admin can give it in Access control, under Settings.',
+    }, 403);
   }
   const key = c.req.param('key');
   const ch = channelOf(key);

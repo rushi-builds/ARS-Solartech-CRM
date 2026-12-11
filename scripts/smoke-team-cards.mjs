@@ -108,7 +108,9 @@ const go = async (window, hash) => {
 
 console.log('Settings: the team is a directory, read by department');
 {
-  const { window } = await buildPage(OWNER, { users: true, settings: true, order: true });
+  // `conn` is what puts Connections at the end of the tab bar; without it the
+  // tab is correctly absent, and the other assertions here are about the rest.
+  const { window } = await buildPage(OWNER, { users: true, settings: true, conn: true, order: true });
   await wait(150);
   await go(window, '#/settings');
   const doc = window.document;
@@ -175,24 +177,23 @@ console.log('Settings: the team is a directory, read by department');
 
   const tabs = [...doc.querySelectorAll('.set-tab')];
   const labels = tabs.map((t) => t.textContent.trim());
-  // Connections leads, because it is the one tab that decides whether anything
-  // arrives at all; the four subjects follow it in the order a shop uses them.
-  ok(labels.join('|') === 'Connections|Planning|Mail|Team|Activity|Documents',
-    'Settings is Connections, four subjects, and Documents while no Admin exists to own it', labels.join(' / '));
+  // The four subjects in the order a shop uses them, then Documents while no
+  // Admin exists to own it, then Connections - last, behind its own tick.
+  ok(labels.join('|') === 'Planning|Mail|Team|Activity|Documents|Connections',
+    'Settings is four subjects, Documents, and Connections last', labels.join(' / '));
   const shown = () => [...doc.querySelectorAll('[data-set-panel]')].filter((x) => !x.hidden);
   ok(shown().length === 1 && shown()[0].dataset.setPanel === 'planning', 'Planning is the one open');
   ok(!!shown()[0].querySelector('[data-set="dur_des"]'), 'the planning numbers are in it');
   ok(!!shown()[0].querySelector('#holidayDate'), 'with the working week and holidays');
 
-  // One further along than it used to be: Connections took the first slot.
-  tabs[3].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  tabs[2].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(140);
   ok(shown().length === 1 && shown()[0].dataset.setPanel === 'team', 'Team opens on its own panel',
     shown().map((x) => x.dataset.setPanel).join(','));
   ok(/5 people in 5 departments/.test(shown()[0].textContent), 'with the team in it');
   ok(!shown()[0].querySelector('[data-access-card]'), 'and no access card inside it');
 
-  tabs[2].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  tabs[1].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(140);
   ok(shown().length === 1 && shown()[0].dataset.setPanel === 'mail', 'Mail opens on its own panel',
     shown().map((x) => x.dataset.setPanel).join(','));
