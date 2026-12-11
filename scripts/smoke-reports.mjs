@@ -783,9 +783,9 @@ console.log('\nthe order register adds up');
   const foot = flat(doc.querySelector('.rep-table tfoot'));
   ok(/2 orders/.test(foot), 'the total row counts them', foot);
   ok(/60/.test(foot), 'and sums the tonnes (42 \+ 18)', foot);
-  ok(/2 open/.test(foot) && /1 late/.test(foot), 'splitting open from late', foot);
+  ok(/2 open/.test(foot) && /1 past due/.test(foot), 'splitting open from past due', foot);
   ok(/Material procurement/.test(flat(rows[0])), 'each row says who is holding it now');
-  ok(/At risk/.test(flat(rows[0])) && /Late/.test(flat(rows[1])), 'and its status in words, not only colour');
+  ok(/At risk/.test(flat(rows[0])) && /Misses date/.test(flat(rows[1])), 'and its status in words, not only colour');
 }
 
 console.log('\nthe dispatch register does not pretend a lorry has gone');

@@ -211,6 +211,12 @@ jobs:
       # behind it stays a card rather than a button that goes nowhere.
       - name: Smoke-test the cards that open their own list
         run: npm run smoke:card-links
+      # The board on the dashboard answered "Mine" with two different
+      # questions at once - my name, and my department - so neither answer
+      # could be trusted. This holds the three buttons apart, the empty answer
+      # that says whose work it is, and the way from eight rows to the whole book.
+      - name: Smoke-test the today board's three questions
+        run: npm run smoke:today-board
       # The screen moves before the network answers: every stage act paints its
       # row first, and every preview writes the fields the row actually reads.
       - name: Every click lands in the same frame

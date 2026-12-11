@@ -292,14 +292,14 @@ if (!/nav-count/.test(source) || !/designBadge\(\)/.test(source)) problems.push(
 if (!styles.includes('.nav a .nav-count')) problems.push('the sidebar count has no style');
 // Late only: one order is two days late, and the switch must leave only that one.
 const late = parse(result.tlLate).textContent || '';
-if (/ARS-2627-009/.test(late)) problems.push('"Late only" still shows a drawing that is on time');
-if (!/ARS-2627-011/.test(late)) problems.push('"Late only" hides the drawing that is late');
-if (!/Late only/.test(late)) problems.push('the desk has no late switch');
+if (/ARS-2627-009/.test(late)) problems.push('"Overdue only" still shows a drawing that is on time');
+if (!/ARS-2627-011/.test(late)) problems.push('"Overdue only" hides the drawing that is past its date');
+if (!/Overdue only/.test(late)) problems.push('the desk has no overdue switch');
 if (!/data-act="dsg-late"/.test(result.tlLate)) problems.push('the late switch is not wired');
 // Empty is not broken: the list says why it is empty.
 {
   const none = window.eval('(() => { S.designLate = true; const html = viewDesign(); S.designLate = false; return html; })()');
-  if (!/Nothing is late/.test(none)) problems.push('an empty "Late only" list does not say nothing is late');
+  if (!/Nothing is overdue/.test(none)) problems.push('an empty "Late only" list does not say nothing is late');
 }
 
 /* ── files behind the drawing, on the queue the TL reads ─────── */

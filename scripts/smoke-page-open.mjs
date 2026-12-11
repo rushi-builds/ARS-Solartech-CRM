@@ -248,7 +248,14 @@ console.log('\nthe tiles are counted from the rows, not from a cached summary');
   ]);
   const active = tiles.find(([l]) => /Active orders/.test(l));
   ok(!!active && active[1].trim() === '0', 'an empty book shows 0 active orders', JSON.stringify(active));
-  ok(/0 live orders/.test(d.querySelector('.h-sub').textContent), 'and the hero says the same');
+  // The hero carries no figure of its own, so there is nothing for it to
+  // disagree with: it only says that no stage is stacked, and sends you down.
+  const hero = d.querySelector('.hero');
+  const noFigure = !/\d/.test(hero.querySelector('.h-sub').textContent);
+  ok(noFigure && /four figures below/.test(hero.querySelector('.h-sub').textContent),
+    'and the hero repeats no number, it points at the tiles',
+    hero.querySelector('.h-sub').textContent);
+  ok(hero.querySelectorAll('.h-stat').length === 0, 'the empty book has no second copy of the figures');
 
   // And the reverse: one open order in the rows is one, whatever the summary said.
   const one = JSON.parse(JSON.stringify(boot));

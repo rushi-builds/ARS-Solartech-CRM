@@ -1,0 +1,154 @@
+#!/usr/bin/env node
+/**
+ * The Today board: three questions, and a way to the whole list.
+ *
+ * "Mine" used to be one answer built from two different questions - the steps
+ * with my name on them, and the steps on my department's desk. A department head
+ * asking "what is mine" got their floor's work and called it their own. It is
+ * three buttons now: Everyone, Me, My dept.
+ *
+ * And a list cut to eight rows needs a way to the ninth. The old sentence
+ * ("Open Orders for the rest") was a dead end: it named a destination without
+ * being one.
+ */
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+
+let fails = 0;
+const ok = (cond, what, detail = '') => {
+  console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${what}${detail ? `  ${detail}` : ''}`);
+  if (!cond) fails += 1;
+};
+
+const STAGES = [
+  { key: 'des', label: 'Design', actual: 'Designer', dept: 'Design', no: 1 },
+  { key: 'prd', label: 'Production', actual: 'Production', dept: 'Production', no: 2 },
+  { key: 'dsp', label: 'Dispatch', actual: 'Dispatch', dept: 'Dispatch', no: 3 },
+];
+const me = { sub: 'u1', name: 'Amol Sonar', role: 'manager', dept: 'Design', email: 'amol@ars.test', active: 1 };
+
+// Ten live orders: four on the Design desk (two of them on my name), four on
+// Production, two waiting to go out.
+const plan = [
+  ['des', 'Amol Sonar', -5], ['des', 'Amol Sonar', -1], ['des', 'Ravi Deshmukh', 0], ['des', 'Priya', 2],
+  ['prd', 'Saurabh', -2], ['prd', 'Saurabh', 1], ['prd', 'Kiran', 3], ['prd', 'Kiran', 4],
+  ['dsp', 'Neha', -3], ['dsp', 'Neha', 5],
+];
+const done = (stage) => (stage === 'prd' ? { des: '2026-11-20' } : stage === 'dsp' ? { des: '2026-11-20', prd: '2026-11-22' } : {});
+const orders = plan.map(([stage, who, daysLeft], i) => {
+  const meta = STAGES.find((s) => s.key === stage);
+  return {
+    id: `ARS-2627-${100 + i}`, customer: `Customer ${i}`, mt: 2, status: 'open',
+    due_date: '2026-12-20', priority: 'Normal',
+    a: done(stage),
+    asg: { [stage]: { name: who } },
+    live: {
+      rag: 'GREEN', stage: meta.label, dept: meta.dept, daysLeft, ragLabel: 'On track',
+      balanceMt: 1, progress: 30, bufferDays: 3, daysOverdue: 0,
+    },
+  };
+});
+
+const boot = {
+  me, today: '2026-11-27', revision: '5', seq: 5,
+  settings: {
+    dur: { des: 5, apr: 3, pro: 10, qc: 2, dsp: 2 }, cap: 12, tight: 3, off: [0], holidays: [],
+    access: { manager: [] }, notify: { email: false, mailMute: [] },
+  },
+  users: [me], orders, stages: [], dispatches: [], notifications: [], alerts: [],
+  accessRequests: [], deptPeople: [], workload: { rows: [], unassigned: 0 },
+  dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [] },
+  meta: { depts: ['Design', 'Production', 'Dispatch'], stages: STAGES, channels: {} },
+  capabilities: { settings: true, users: true, order: true },
+};
+
+const dom = new JSDOM(readFileSync('public/index.html', 'utf8'), {
+  url: 'https://x.test/#/dashboard', runScripts: 'dangerously', pretendToBeVisual: true,
+});
+const { window } = dom;
+const d = window.document;
+window.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} };
+window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+window.open = () => ({});
+window.fetch = async (p) => {
+  const url = String(p);
+  const json = (b) => ({ ok: true, status: 200, json: async () => b });
+  if (url.includes('/api/bootstrap')) return json(JSON.parse(JSON.stringify(boot)));
+  if (url.includes('/api/delta')) return json({ revision: '5', seq: 5, changes: {} });
+  return json({ ok: true });
+};
+const script = d.createElement('script');
+script.textContent = readFileSync('public/app.js', 'utf8');
+d.body.appendChild(script);
+const wait = (ms = 120) => new Promise((r) => setTimeout(r, ms));
+await wait(450);
+
+const view = () => d.querySelector('#view');
+const card = () => [...view().querySelectorAll('.card')].find((c) => /Who does what next/.test(c.textContent));
+const rows = () => [...(card()?.querySelectorAll('.today-row') || [])];
+const switchBtn = (scope) => card()?.querySelector(`.scope-btn[data-scope="${scope}"]`);
+const click = async (el) => {
+  el?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(220);
+};
+const labels = () => [...(card()?.querySelectorAll('.scope-btn') || [])].map((b) => b.textContent.trim());
+
+console.log('\nthe board asks three questions, not one');
+{
+  ok(labels().join(' | ') === 'Everyone | Me | My dept', 'Everyone, Me and My dept', labels().join(' | '));
+  ok(!!switchBtn('all')?.classList.contains('on'), 'it opens on Everyone');
+  ok(!switchBtn('me')?.classList.contains('on') && !switchBtn('dept')?.classList.contains('on'),
+    'and neither narrow answer is pretended');
+  ok(/Every live step in the plant/.test(switchBtn('all')?.getAttribute('title') || ''),
+    'each button says what it will show');
+}
+
+console.log('\nMe means my name, My dept means my floor');
+{
+  const all = rows().length;
+  ok(all === 8, 'the board draws eight rows at a time', String(all));
+  await click(switchBtn('me'));
+  const mine = rows();
+  ok(mine.length === 2, 'Me shows only the steps with my name on them', String(mine.length));
+  ok(mine.every((r) => /Amol Sonar/.test(r.textContent)), 'and every one of them is mine');
+  ok(window.eval('S.todayScope') === 'me', 'the card remembers the answer');
+
+  await click(switchBtn('dept'));
+  const dept = rows();
+  ok(dept.length === 4, 'My dept shows the steps on the Design desk', String(dept.length));
+  ok(dept.some((r) => /Ravi Deshmukh/.test(r.textContent)), 'including somebody else on that desk');
+  ok(!dept.some((r) => /Saurabh/.test(r.textContent)), 'and none from Production');
+
+  await click(switchBtn('all'));
+  ok(rows().length === 8, 'Everyone brings the whole book back');
+}
+
+console.log('\nan empty answer says whose work it is, and offers the way back');
+{
+  const was = window.eval('S.d.me.name');
+  window.eval("S.d.me.name = 'Nobody At All'; S.todayScope = 'me'; render();");
+  await wait(200);
+  const text = card()?.textContent || '';
+  ok(/Nothing has your name on it right now/.test(text), 'Me with nothing of mine says exactly that');
+  ok(/belong to other people/.test(text), 'and says whose they are');
+  const back = card()?.querySelector('[data-act="today-scope"][data-scope="all"]');
+  ok(!!back, 'with a button back to everyone');
+  window.eval(`S.d.me.name = ${JSON.stringify(was)}; S.todayScope = 'all'; render();`);
+  await wait(200);
+}
+
+console.log('\nthe rest of a long list is one click away');
+{
+  const more = card()?.querySelector('.today-more');
+  ok(!!more, 'a list cut short says so');
+  ok(/Showing the 8 most urgent of 10\./.test(more.textContent), 'with the number it is hiding', more.textContent.trim().slice(0, 60));
+  const go = more.querySelector('[data-act="kpi-go"]');
+  ok(!!go, 'and a real button, not a sentence pointing at one');
+  ok(/See all 10 in Orders/.test(go.textContent), 'which says where it goes', go.textContent.trim());
+  await click(go);
+  ok(window.eval('S.view') === 'orders', 'and it goes there', window.eval('S.view'));
+  ok(window.eval('S.status') === 'open', 'with the open book in front of you');
+}
+
+console.log(`\n${fails ? fails + ' check(s) failed' : 'all checks passed'}`);
+process.exit(fails ? 1 : 0);
