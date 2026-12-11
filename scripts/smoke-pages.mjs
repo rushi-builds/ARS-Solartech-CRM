@@ -270,8 +270,10 @@ console.log('\nthe card shows both groups, and every page is a box');
     'with Activity and Sessions & devices');
   const markup = appJs.slice(appJs.indexOf('const rail ='), appJs.indexOf('const rail =') + 1400);
   ok(/acc-group">Work</.test(markup) && /Administration/.test(markup), 'the rail draws both headings');
-  ok(/function accessKeys\(\)[\s\S]{0,260}accessPages\(\)\.map/.test(appJs),
+  ok(/function accessKeys\(\)[\s\S]{0,300}flatMap\(pagePoints\)/.test(appJs),
     'and saving keeps a page tick, from the same catalogue the rail is drawn from');
+  ok(/function pagePoints\(p\)[\s\S]{0,400}page_workspace/.test(appJs),
+    'Workspace has no door: it is where invented accesses live, not a screen');
   ok(/data-act="access-page"/.test(appJs) && !/data-act="access-level"/.test(appJs),
     'a page is a door, and the panel answers in points, never in a word');
 }

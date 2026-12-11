@@ -252,6 +252,44 @@ console.log('\na box that will not move says why');
   ok(!/undefined/.test(plain.body.textContent), 'no undefined leaks into the words');
 }
 
+console.log('\nan access invented on a page stays on that page');
+{
+  window.eval("S.accessUI.dept = 'Purchase'; S.accessUI.sub = ''; S.accessUI.scope = ''; S.accessUI.page = 'page_purchase'; render();");
+  await wait(100);
+  const input = card().querySelector('[data-access-new]');
+  ok(!!input, 'every page can grow a point of its own');
+  ok(/Purchase/.test(input.placeholder), 'and the box says which page it will belong to', input.placeholder);
+  const before = puts.length;
+  input.value = 'Store entry';
+  click(card().querySelector('[data-act="add-access-key"]'));
+  await wait(120);
+  const added = tick('store_entry');
+  ok(!!added, 'the new point appears under the page it was added on');
+  ok(!!added && added.parentElement.classList.contains('custom'), 'drawn as invented, not as one of the app\'s own');
+  ok(!!added && added.checked, 'and arriving ticked for whoever is on screen');
+  ok(puts.length === before, 'still nothing written - it waits for Save');
+  click(saveBtn());
+  await wait(300);
+  const body = puts[puts.length - 1] || {};
+  const def = (body.accessCustom || []).find((x) => x.key === 'store_entry');
+  ok(!!def && def.page === 'page_purchase', 'Save records the page it belongs to', JSON.stringify(def));
+  ok(((body.accessDept || {}).Purchase || []).includes('store_entry'),
+    'and the floor it was ticked for keeps it', JSON.stringify((body.accessDept || {}).Purchase));
+  ok(((body.accessDept || {}).Purchase || []).includes('page_purchase'),
+    'with the page it lives on, so it can be reached', JSON.stringify((body.accessDept || {}).Purchase));
+  ok(!((body.accessDept || {}).Workspace || []).includes('store_entry'), 'it is not filed under Workspace');
+}
+
+console.log('\nWorkspace is where invented access lives, not a screen');
+{
+  window.eval("S.accessUI.page = 'page_workspace'; S.accessUI.sub = 'u2'; render();");
+  await wait(100);
+  ok(!card().querySelector('[data-access-page]'), 'there is no "Open Workspace" box any more');
+  ok(/Not a screen/.test(card().textContent), 'the card says so in words');
+  ok(!tick('store_entry'), 'and an access invented on Purchase is not listed here');
+  ok(!!tick('login') === false, 'with no Sign in invented yet, Workspace is empty on purpose');
+}
+
 console.log('\nnothing waits for the network to be believed');
 {
   window.eval("S.accessUI.sub = 'u2'; S.accessUI.scope = ''; S.accessUI.page = 'page_orders'; render();");

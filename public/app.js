@@ -11309,7 +11309,19 @@ function accessCatalogue() {
  * stopped being able to give it.
  */
 function accessKeys() {
-  return [...accessCatalogue().map(([k]) => k), ...accessPages().map((p) => p.key)];
+  return [...accessCatalogue().map(([k]) => k), ...accessPages().flatMap(pagePoints)];
+}
+
+/**
+ * The points one page holds: its door (when it is a screen) then its acts.
+ *
+ * Workspace is not a screen - nothing opens into it - so it has no door. It used
+ * to draw one, and the Worker dropped the tick on every save: an "Open
+ * Workspace" box that came back unticked the next morning.
+ */
+function pagePoints(p) {
+  const acts = Array.isArray(p.controls) ? p.controls : [];
+  return p.key === 'page_workspace' ? acts.slice() : [p.key, ...acts];
 }
 
 function accessRoles() {
@@ -11728,13 +11740,26 @@ function accessPages() {
   const list = (sent && sent.length ? sent : ACCESS_PAGE_FALLBACK)
     .filter((p) => p && p.key)
     .map((p) => ({ ...p, controls: Array.isArray(p.controls) ? p.controls : [] }));
-  // The control that is not a screen - signing in, and any access the office
-  // invents for itself - is drawn like a page so it can be found like one.
+  // An access the office invented belongs to the page it was added on, and the
+  // ones added before pages were recorded - signing in above all - live in
+  // Workspace, the page that is not a screen.
   const claimed = new Set(list.flatMap((p) => p.controls || []));
-  const loose = accessCatalogue().map(([k]) => k).filter((k) => !claimed.has(k) && k !== 'login');
+  const perPage = new Map();
+  const loose = [];
+  for (const d of ((S.d && S.d.settings && S.d.settings.accessCustom) || [])) {
+    const key = d && d.key;
+    if (!key || claimed.has(key) || key === 'login') continue;
+    const page = list.some((p) => p.key === d.page) ? d.page : '';
+    if (page) {
+      if (!perPage.has(page)) perPage.set(page, []);
+      perPage.get(page).push(key);
+    } else {
+      loose.push(key);
+    }
+  }
   const hasLogin = accessCatalogue().some(([k]) => k === 'login');
   const extra = [...(hasLogin ? ['login'] : []), ...loose];
-  const out = list.map((p) => ({ ...p, controls: (p.controls || []).slice() }));
+  const out = list.map((p) => ({ ...p, controls: [...(p.controls || []), ...(perPage.get(p.key) || [])] }));
   out.push({ ...WORKSPACE_PAGE, controls: extra });
   return out;
 }
@@ -11874,14 +11899,15 @@ function accessCardHtml(canEdit, canPower) {
 
   const pages = accessPages();
   const page = accessPageNow(pages);
-  const points = [page.key, ...(page.controls || [])];
+  const isScreen = page.key !== 'page_workspace';
+  const points = pagePoints(page);
   const held = points.filter((k) => body.includes(k)).length;
 
   // The rail: the page, and how many of its points this person holds. "3 / 6" is
   // a fact somebody can check against the boxes below; "Full" was a word that
   // sounded like a decision and told nobody what was inside it.
   const railRow = (p) => {
-    const pts = [p.key, ...(p.controls || [])];
+    const pts = pagePoints(p);
     const n = pts.filter((k) => body.includes(k)).length;
     const on = p.key === page.key;
     return `<button type="button" class="acc-page${on ? ' is-on' : ''}" data-act="access-page"
@@ -11928,11 +11954,13 @@ function accessCardHtml(canEdit, canPower) {
   const openOn = body.includes(page.key);
   const openOff = locked || roleLocked || (!canPower && page.group === 'Administration');
   // The door first, then what they may do once inside. Closing the door takes its
-  // points with it: a permission nobody can reach is a tick that lies.
-  const pageTick = `<label class="access-tick acc-door${openOn ? ' on' : ''}">
+  // points with it: a permission nobody can reach is a tick that lies. A page
+  // that is not a screen has no door at all - Workspace is where invented
+  // accesses live, and "open the workspace" was a box nothing could open.
+  const pageTick = isScreen ? `<label class="access-tick acc-door${openOn ? ' on' : ''}">
       <input type="checkbox" data-access-page="${esc(page.key)}" ${openOn ? 'checked' : ''} ${openOff ? 'disabled' : ''} />
       <span>Open ${esc(page.label)}</span>
-    </label>`;
+    </label>` : '';
   // The order is the page's own order - the way the work happens - not the
   // catalogue's. An admin reading the Settings points sees "the planning numbers"
   // before "an override", because that is the order of the two jobs.
@@ -11944,15 +11972,19 @@ function accessCardHtml(canEdit, canPower) {
   // floor is the screen forgetting who it is talking about.
   const whose = person ? 'this person' : `everyone in ${esc(ui.dept)}`;
   const subtitle = page.key === 'page_workspace'
-    ? 'Signing in, and any access the office adds for itself.'
+    ? 'Not a screen. Sign in is the door to the whole app; anything else here is an access the office invented for itself.'
     : (drawControls.length
-      ? `Tick what ${whose} may do here. Opening the page is the first point.`
-      : 'There is nothing to do on this page beyond opening it.');
+      ? `Tick what ${whose} may do here.${isScreen ? ' Opening the page is the first point.' : ''}`
+      : (isScreen ? 'There is nothing to do on this page beyond opening it.' : `Nothing is ticked for ${whose} here yet.`));
 
-  const addAccess = page.key === 'page_workspace' ? `<div class="access-add">
-        <input class="role-input" data-access-new maxlength="40" autocomplete="off" placeholder="New access, e.g. Login" ${canEdit ? '' : 'disabled'} />
-        <button class="btn ghost small" data-act="add-access-key" ${canEdit ? '' : 'disabled'}>+ Add access</button>
-      </div>` : '';
+  // Every page can grow a point of its own: the office invents an access, names
+  // it, and it belongs to the page it was added on. Workspace keeps the ones that
+  // belong to no screen - signing in above all.
+  const addAccess = `<div class="access-add">
+        <input class="role-input" data-access-new maxlength="40" autocomplete="off"
+          placeholder="${isScreen ? `New access on ${esc(page.label)}, e.g. Store entry` : 'New access, e.g. Login'}" ${canEdit ? '' : 'disabled'} />
+        <button class="btn ghost small" data-act="add-access-key" ${canEdit ? '' : 'disabled'}>+ Add access on this page</button>
+      </div>`;
 
   const diffLine = S.accessUI && S.accessUI.diff
     ? `<p class="acc-diff" data-access-diff>${esc(S.accessUI.diff)}</p>` : '';
@@ -12032,9 +12064,12 @@ function accessCardHtml(canEdit, canPower) {
         </div>
         <div class="access-ticks acc-points">${pageTick}${ticks.join('')}</div>
         ${addAccess}
-        ${page.key === 'page_workspace' ? `<p class="sub-line" style="margin:2px 0 0">Workspace is not a screen: signing in, and any access the office adds for itself. A new access arrives ticked for everybody - take it away from the people who should not have it.</p>` : ''}
         ${customKeys.has('login') && page.key === 'page_workspace'
-          ? `<p class="sub-line" style="margin:2px 0 0">Login is the door: ticked, this person gets in at the sign-in screen; unticked, they are told Access denied and their sessions close when you save.</p>` : ''}
+          ? `<p class="sub-line" style="margin:2px 0 0">Sign in is the door to the whole app: ticked, this person gets in at the sign-in screen; unticked, they are told Access denied and their sessions close when you save.</p>` : ''}
+        ${page.key === 'page_workspace'
+          ? `<p class="sub-line" style="margin:2px 0 0">A new access arrives ticked for everybody - take it away from the people who should not have it.</p>` : ''}
+        ${isScreen && (page.controls || []).some((k) => customKeys.has(k))
+          ? '<p class="sub-line" style="margin:2px 0 0">The dashed points are access this office invented. Each one is saved against the person; <b>Sign in</b> is the one the app itself enforces at the door.</p>' : ''}
         ${reasonLines}
         <p class="acc-count">${held} of ${points.length} ${points.length === 1 ? 'point' : 'points'} given on this page</p>
       </div>
@@ -23518,12 +23553,17 @@ const ACTIONS = {
     }
     if (custom.length >= 12) return toast('Twelve custom access controls are enough', 'err');
     accessStageBegin(`New access: ${label}`);
-    s0.accessCustom = [...custom, { key, label }];
+    // The page it was added on owns it. Workspace is not a screen, so an access
+    // added there belongs to no page and stays on Workspace.
+    const host = accessPageNow(accessPages());
+    const onPage = host && host.key !== 'page_workspace' ? host.key : '';
+    s0.accessCustom = [...custom, { key, label, ...(onPage ? { page: onPage } : {}) }];
     if (input) input.value = '';
     // Show it ticked for whoever is on screen: adding a control and then having
-    // to hunt for it is how a permission gets half-applied.
+    // to hunt for it is how a permission gets half-applied. Its page comes with
+    // it - a point on a page nobody can open is a point nobody can use.
     const ui = accessUi();
-    stageAccessKeys([...accessTicked(ui), key]);
+    stageAccessKeys([...accessTicked(ui), ...(onPage ? [onPage] : []), key]);
     refreshAccessCard();
     toast(`"${label}" added - tick who may use it, then Save`, 'ok');
   },
