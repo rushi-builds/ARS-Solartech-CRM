@@ -11799,11 +11799,11 @@ function accessCardHtml(canEdit, canPower) {
   const everyone = !ui.sub && ui.dept === ACCESS_ALL_DEPTS;
   const deptList = accessDepts();
   if (!everyone && !deptList.some((d) => d.toLowerCase() === String(ui.dept).toLowerCase())) deptList.push(ui.dept);
-  const deptOptions = deptList.map((d) => ({ value: d, label: d }));
+  // First in the list, where it is found without scrolling: one job for the whole
+  // shop at once, written onto every floor's rule.
+  const deptOptions = [{ value: ACCESS_ALL_DEPTS, label: 'All departments (everyone)' },
+    ...deptList.map((d) => ({ value: d, label: d }))];
   if (canEdit) deptOptions.push({ value: '__custom__', label: '+ Custom department…' });
-  // Last in the list, where "the whole shop at once" belongs: one job for
-  // everybody, written onto every floor's rule.
-  deptOptions.push({ value: ACCESS_ALL_DEPTS, label: 'All departments (everyone)' });
 
   const whoName = person ? (person.name || person.email || 'This person') : '';
   const ownDept = person ? (foldDeptUi(person.dept) || ui.dept) : '';
