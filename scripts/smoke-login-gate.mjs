@@ -208,11 +208,11 @@ console.log('\na wrong password still reads as a wrong password');
 
 console.log('\nthe Access screen says what the Login tick means');
 {
-  ok(/Login is the door/.test(appJs), 'the card explains it in the workspace\'s own words');
+  ok(/Sign in is the door/.test(appJs), 'the card explains it in the workspace\'s own words');
   ok(/arrives ticked for everybody/.test(appJs), 'including what a new control does');
   // The paragraph sits inside the same guard as the control it explains, so a
   // workspace without a Login tick never reads about one.
-  const note = appJs.indexOf('Login is the door');
+  const note = appJs.indexOf('Sign in is the door to the whole app:');
   ok(note > 0 && /customKeys\.has\('login'\)/.test(appJs.slice(note - 400, note)),
     'and the note is only drawn when the control exists');
 }

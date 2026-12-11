@@ -186,7 +186,18 @@ export type DeptGrants = Record<string, Record<string, string[]>>;
  * knows how to enforce (`login`) are enforced at the door. A key is a slug made
  * from the label, so the same label always lands on the same tick.
  */
-export type AccessDef = { key: string; label: string };
+export type AccessDef = {
+  key: string;
+  label: string;
+  /**
+   * The page the office added it to, when it is not one of the screens.
+   *
+   * Without this every invented access fell to Workspace however it was meant:
+   * "Store entry" belongs on the Purchase desk, and an admin who adds it there
+   * expects to find it there tomorrow.
+   */
+  page?: string;
+};
 
 // Presets. Owner is never limited; custom roles follow their department.
 // The work screens plus Settings, which is where a person changes their own

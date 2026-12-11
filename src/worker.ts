@@ -5088,8 +5088,8 @@ function notifyWarnings(raw: any): string[] {
  * the label is what is drawn. Nothing else accepts an arbitrary string, so this
  * is the only door a new permission can come through.
  */
-function sanitizeAccessCustom(raw: any): { key: string; label: string }[] {
-  const out: { key: string; label: string }[] = [];
+function sanitizeAccessCustom(raw: any): { key: string; label: string; page?: string }[] {
+  const out: { key: string; label: string; page?: string }[] = [];
   if (!Array.isArray(raw)) return out;
   for (const item of raw) {
     const label = String(item?.label ?? item?.key ?? '').trim().slice(0, 40);
@@ -5107,7 +5107,11 @@ function sanitizeAccessCustom(raw: any): { key: string; label: string }[] {
     // app's own, and a second meaning for one of them could never be enforced.
     if ((PAGE_ACTIONS as readonly string[]).includes(key)) continue;
     if (out.some((d) => d.key === key)) continue;
-    out.push({ key, label });
+    // The page it was added on, when that page is a real screen. Anything else
+    // means "no page of its own", and the card files it under Workspace.
+    const page = (PAGE_ACTIONS as readonly string[]).includes(String(item?.page || ''))
+      ? String(item.page) : '';
+    out.push(page ? { key, label, page } : { key, label });
     if (out.length >= 12) break;
   }
   return out;
