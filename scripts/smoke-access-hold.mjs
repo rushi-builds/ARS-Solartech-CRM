@@ -280,6 +280,77 @@ console.log('\nan access invented on a page stays on that page');
   ok(!((body.accessDept || {}).Workspace || []).includes('store_entry'), 'it is not filed under Workspace');
 }
 
+console.log('\nan invented access can be taken away again');
+{
+  window.eval("S.accessUI.dept = 'Purchase'; S.accessUI.sub = ''; S.accessUI.page = 'page_purchase'; render();");
+  await wait(100);
+  ok(!!tick('store_entry'), 'the point added a moment ago is on its page');
+  const before = puts.length;
+  const x = card().querySelector('[data-act="del-access-key"][data-key="store_entry"]');
+  ok(!!x, 'and it carries its own remove');
+  click(x);
+  await wait(150);
+  ok(!tick('store_entry'), 'one click takes it off the page');
+  ok(!window.eval("(S.d.settings.accessCustom || []).some((d) => d.key === 'store_entry')"),
+    'out of the invented list too');
+  ok(puts.length === before, 'still nothing written - the removal waits for Save');
+  click(saveBtn());
+  await wait(300);
+  const body = puts[puts.length - 1] || {};
+  ok(!(body.accessCustom || []).some((d) => d.key === 'store_entry'), 'Save drops the definition');
+  const deptList = (body.accessDept || {}).Purchase || [];
+  ok(!deptList.includes('store_entry'), 'and the floor no longer carries the key', JSON.stringify(deptList));
+}
+
+console.log('\nAll departments: one job for everybody, written onto every floor');
+{
+  window.eval("S.accessUI.dept = '__all__'; S.accessUI.sub = ''; S.accessUI.page = 'page_orders'; render();");
+  await wait(120);
+  ok(/All departments/.test(card().querySelector('.access-who').textContent),
+    'the card speaks for the whole shop');
+  ok(/Everyone in the shop gets these/.test(card().textContent), 'and says so under the name');
+  const live = window.eval('accessLiveDepts()');
+  ok(live.length >= 2, 'every floor with people or a rule is in scope', JSON.stringify(live));
+  const before = puts.length;
+  await setTick('hold', true);
+  ok(puts.length === before, 'a tick for everybody is still held until Save');
+  const after = window.eval(`JSON.stringify({
+    design: accessDeptKeys('Design'), management: accessDeptKeys('Management'),
+  })`);
+  const state = JSON.parse(after);
+  ok(state.design.includes('hold') && state.management.includes('hold'),
+    'it lands on every floor', after);
+  ok(state.design.includes('des') && state.design.includes('page_design'),
+    'and the points only Design needed stay exactly where they were', JSON.stringify(state.design));
+  const dupes = window.eval(`JSON.stringify(accessLiveDepts().filter((d) => {
+    const l = accessDeptKeys(d);
+    return l.some((k, i) => l.indexOf(k) !== i);
+  }))`);
+  ok(dupes === '[]', 'no floor ends up with the same point twice', dupes);
+  await setTick('hold', false);
+  const back = JSON.parse(window.eval(`JSON.stringify({ design: accessDeptKeys('Design') })`));
+  ok(!back.design.includes('hold'), 'unticking takes it away from every floor again', JSON.stringify(back.design));
+  await setTick('hold', true);
+  click(saveBtn());
+  await wait(300);
+  const body = puts[puts.length - 1] || {};
+  const depts = body.accessDept || {};
+  ok(live.every((d) => (depts[d] || []).includes('hold')),
+    'Save writes it into all of them in one request', JSON.stringify(Object.keys(depts)));
+}
+
+console.log('\nthe add box sits where it was asked to: top right, with the page card');
+{
+  window.eval("S.accessUI.dept = 'Design'; S.accessUI.sub = ''; S.accessUI.page = 'page_orders'; render();");
+  await wait(100);
+  const top = card().querySelector('.acc-detail-top');
+  const side = card().querySelector('.acc-detail-side');
+  ok(!!side && !!side.querySelector('.access-add'), 'the add box lives in the page card head');
+  ok(side === top.lastElementChild, 'and it is the last thing in that row, so it sits on the right');
+  ok(!card().querySelector('.acc-points .access-add'), 'not down among the ticks where it used to be');
+  ok(!card().querySelector('.access-add')?.classList.contains('wide'), 'no full-width row of its own');
+}
+
 console.log('\nWorkspace is where invented access lives, not a screen');
 {
   window.eval("S.accessUI.page = 'page_workspace'; S.accessUI.sub = 'u2'; render();");
