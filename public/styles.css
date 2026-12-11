@@ -7465,6 +7465,67 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .dash-split { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* ------------------------------------------------------------- the pipeline */
+/* Four columns on a wide screen, one per stage. They scroll sideways on a phone
+ * rather than stacking, because stacking a board destroys the only thing a board
+ * is for - seeing how much sits in each stage next to the others. */
+.pipe-board {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+  padding: 0 16px 16px;
+}
+.pipe-col { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+.pipe-col-head { display: flex; align-items: baseline; gap: 6px; padding: 2px 2px 8px; }
+.pipe-col-name { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); }
+.pipe-col-num { font-size: 13px; font-weight: 700; }
+.pipe-col-val { margin-left: auto; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.pipe-cards { display: flex; flex-direction: column; gap: 8px; }
+.pipe-empty { margin: 0; padding: 10px 4px; font-size: 11px; color: var(--text-3); }
+.pipe-card {
+  display: flex; flex-direction: column; gap: 5px; width: 100%;
+  padding: 9px 10px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.pipe-card:hover { border-color: var(--line-3); background: var(--surface-3); }
+.pipe-card.idle { border-left: 3px solid #f5a524; }
+.pipe-card.undated { border-left: 3px solid #d13b32; }
+.pipe-top { display: flex; align-items: center; gap: 6px; }
+.pipe-name { font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pipe-dot { width: 7px; height: 7px; border-radius: 50%; margin-left: auto; flex: none; }
+.pipe-mid { display: flex; align-items: baseline; gap: 6px; }
+.pipe-mid b { font-size: 14px; }
+.pipe-mid small { font-size: 10px; color: var(--text-3); }
+.pipe-next { font-size: 10.5px; line-height: 1.35; color: var(--text-3); }
+.pipe-foot { display: flex; justify-content: space-between; font-size: 10px; color: var(--text-3); }
+.pipe-flags { gap: 6px; flex-wrap: wrap; }
+.pipe-flag { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: var(--surface-3); border: 1px solid var(--line-2); }
+.pipe-flag.warn { color: #b45309; border-color: #f5a524; }
+.pipe-flag.bad { color: #b91c1c; border-color: #d13b32; }
+
+/* ------------------------------------------------------------- the forecast */
+.forecast { padding-bottom: 4px; }
+.fc-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 4px 16px 10px; }
+.fc-fig { display: flex; flex-direction: column; }
+.fc-fig b { font-size: 19px; letter-spacing: -.01em; }
+.fc-fig span { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); font-weight: 700; }
+.fc-fig.strong b { font-size: 24px; }
+.fc-op { font-size: 18px; color: var(--text-3); }
+.fc-odds { display: flex; flex-wrap: wrap; gap: 14px; padding: 8px 16px 14px; border-top: 1px solid var(--line); font-size: 11px; color: var(--text-3); }
+.fc-odds span { display: inline-flex; align-items: baseline; gap: 5px; }
+.fc-odds b { color: var(--text); font-size: 13px; }
+.fc-odds span.thin { opacity: .7; }
+.fc-odds i { font-style: normal; font-size: 9px; text-transform: uppercase; letter-spacing: .05em; }
+
+@media (max-width: 1100px) {
+  .pipe-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .pipe-board { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; }
+  .pipe-col { flex: 0 0 78%; scroll-snap-align: start; }
+  .fc-row { gap: 10px; }
+  .fc-fig b { font-size: 16px; }
+  .fc-fig.strong b { font-size: 19px; }
+}
+
 @media (max-width: 760px) {
   .dash-controls { flex-direction: column; align-items: stretch; }
   .dash-periods, .dash-measures { overflow-x: auto; flex-wrap: nowrap; padding-bottom: 2px; }

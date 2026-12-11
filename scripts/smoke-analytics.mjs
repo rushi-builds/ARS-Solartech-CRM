@@ -378,6 +378,61 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/function dashTeam\(D\)/.test(app), 'the team strip is a section of the dashboard');
   ok(/function dashFunnel\(fn\)/.test(app), 'the funnel is drawn on the dashboard');
   ok(/function dashMonth\(D\)/.test(app), 'and a bar opens its month, because a bar that does nothing looks unfinished');
+
+  // The pipeline is the part of a CRM that is actually worked. It has to be on
+  // the board, not behind a tab, and a card has to say what to do next.
+  ok(/function dashPipeline\(D\)/.test(app), 'the pipeline board is drawn on the dashboard');
+  ok(/function dashForecast\(D\)/.test(app), 'and so is what the period will close at');
+  ok(/nextActionFor/.test(worker), 'every card carries its next action from the server');
+  ok(/stageOdds/.test(worker), 'the forecast is weighted by rates, not by a constant');
+  ok(/stageDwell/.test(worker), 'and the board knows how long a stage usually takes here');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\nthe pipeline: who to work, and what it is worth');
+{
+  const leads = [
+    { id: 'a', no: 'LD-1', prospect: 'Kaveri Agro', stage: 'quoted', kwp: 90,
+      follow_up_on: '2026-12-01', created_at: '2026-12-01', owner_name: 'Neha' },
+    { id: 'b', no: 'LD-2', prospect: 'Godrej', stage: 'measured', kwp: 150,
+      follow_up_on: null, last_touch_at: '2026-11-20' },
+    { id: 'c', no: 'LD-3', prospect: 'Already won', stage: 'won', kwp: 10 },
+    { id: 'd', no: 'LD-4', prospect: 'Lost one', stage: 'lost', kwp: 10 },
+  ];
+  const cards = A.pipelineCards(leads, '2026-12-11', { valueOf: (l) => (Number(l.kwp) || 0) * 1000 });
+  eq(cards.length, 2, 'only open enquiries are on the board');
+  eq(cards[0].prospect, 'Godrej', 'the enquiry with no date is worked first');
+  eq(cards[0].chase, 'undated', 'and it is flagged as undated');
+  eq(cards[0].daysIdle, 21, 'idle is measured from the last touch, not from creation');
+  ok(cards[0].idle, '21 days of silence is idle');
+  eq(cards[1].daysIdle, 10, 'the quoted one is idle from its own last touch');
+  ok(/No follow-up date/.test(A.nextActionFor(cards[0], null)), 'a card with no date says so, in words');
+  ok(/Ring today/.test(A.nextActionFor(cards[1], null)), 'a passed date is the first thing said');
+  ok(/nothing since/.test(A.nextActionFor({ ...cards[1], chase: 'ahead', overdue: 0 }, null)),
+    'a quote that went quiet gets the quote line');
+
+  // Odds: a shop with no wins yet must not forecast zero.
+  const odds = A.stageOdds(
+    [{ key: 'new', reached: 10 }, { key: 'contacted', reached: 8 }, { key: 'quoted', reached: 4 }, { key: 'won', reached: 0 }], 0);
+  ok(odds.every((o) => o.rate > 0), 'no closed deals does not price the pipeline at nothing');
+  ok(odds[0].rate < odds[2].rate, 'and a later stage is still worth more than an earlier one');
+  ok(odds.filter((o) => o.key !== 'won').every((o) => o.assumed), 'thin evidence is labelled as assumed, not history');
+  const good = A.stageOdds([{ key: 'quoted', reached: 40 }], 20);
+  eq(Math.round(good[0].rate * 100), 50, 'with real history the rate is the shop\'s own');
+  ok(!good[0].assumed, 'and it is presented as history');
+
+  // Dwell: an average needs enough moves behind it.
+  const threes = [
+    { lead_id: 'a', at: '2026-01-01 10:00', kind: 'created', stage: 'new' },
+    { lead_id: 'a', at: '2026-01-05 10:00', kind: 'stage', stage: 'contacted' },
+    { lead_id: 'b', at: '2026-01-01 10:00', kind: 'created', stage: 'new' },
+    { lead_id: 'b', at: '2026-01-04 10:00', kind: 'stage', stage: 'contacted' },
+    { lead_id: 'c', at: '2026-01-01 10:00', kind: 'created', stage: 'new' },
+    { lead_id: 'c', at: '2026-01-06 10:00', kind: 'stage', stage: 'contacted' },
+  ];
+  eq(A.stageDwell(threes)['new'], 4, 'the usual time in a stage is the average of its moves');
+  eq(A.stageDwell(threes)['contacted'], undefined, 'a stage with no moves has no average');
+  eq(A.stageDwell(threes.slice(0, 2))['new'], null, 'and one sample is not an average');
 }
 
 console.log(`\n${fails.length ? fails.length + ' failed' : 'all checks passed'}`);
