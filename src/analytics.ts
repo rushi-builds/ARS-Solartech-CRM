@@ -155,7 +155,11 @@ export function periodOf(key: PeriodKey, today: string, custom?: { from?: string
     case 'fy':
       return make(startOfFy(to0), to0, 'FY to date');
     case '12m':
-      return make(addDaysTo(to0, -364), to0, '12 months');
+      // Twelve whole months, starting on the first of the month eleven back.
+      // Counting 364 days from today lands mid-month, which cuts a month in half
+      // at one end and draws a bar for a month it only half counted. A month is
+      // the unit the shop books in, so the window is made of months.
+      return make(startOfMonth(addMonthsTo(to0, -11)), to0, '12 months');
     case 'all':
       return make('', to0, 'All');
     case 'custom': {

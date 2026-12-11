@@ -8786,485 +8786,346 @@ function ownerColour(line) {
   return c ? c.ink : 'var(--text-3)';
 }
 
-/**
- * The year of bars.
- *
- * One bar per month, the current measure, and the target as a hairline when the
- * shop set one. Hovering is not available on a phone, so every bar carries its
- * number underneath - a chart you have to touch to read is a chart that is not
- * read in a meeting.
- */
-function chartMonths(buckets, targetLine, measure) {
-  const list = buckets || [];
-  if (!list.length) return '';
-  const peak = Math.max(1, ...list.map((b) => measureOf(b, measure)), ...(targetLine || [0]));
-  const W = 100;
-  const H = 46;
-  const gap = list.length > 20 ? 1.2 : 2;
-  const barW = Math.max(1.2, (W - gap * (list.length - 1)) / list.length);
-  const bars = list.map((b, i) => {
-    const v = measureOf(b, measure);
-    const h = b.future ? 0 : (peak > 0 ? (v / peak) * H : 0);
-    const x = i * (barW + gap);
-    const y = H - h;
-    const fill = b.future ? 'var(--line)' : (v > 0 ? 'var(--accent)' : 'var(--line-2)');
-    return `<g class="chart-bar${b.future ? ' future' : ''}" data-act="dash-month" data-month="${esc(b.month)}">
-      <rect x="${x.toFixed(2)}" y="0" width="${barW.toFixed(2)}" height="${H}" fill="transparent" />
-      <rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${barW.toFixed(2)}" height="${Math.max(h, v > 0 ? 0.6 : 0.35).toFixed(2)}"
-        rx="0.8" fill="${fill}" />
-    </g>`;
-  }).join('');
-  // The target: a hairline across the months it applies to, not a second series.
-  const targets = (targetLine || []).some((t) => Number(t) > 0)
-    ? (targetLine || []).map((t, i) => {
-      if (!Number(t)) return '';
-      const y = H - (Number(t) / peak) * H;
-      const x = i * (barW + gap);
-      return `<line x1="${x.toFixed(2)}" y1="${y.toFixed(2)}" x2="${(x + barW).toFixed(2)}" y2="${y.toFixed(2)}"
-        stroke="var(--ok)" stroke-width="0.5" stroke-dasharray="1.4 1.2" opacity=".8" />`;
-    }).join('')
-    : '';
-  const labels = list.map((b, i) => {
-    const x = i * (barW + gap) + barW / 2;
-    return `<text x="${x.toFixed(2)}" y="${H + 6}" text-anchor="middle" class="chart-x">${esc(b.label)}</text>`;
-  }).join('');
-  const grid = [0, 0.5, 1].map((t) => `<line x1="0" y1="${(H * t).toFixed(2)}" x2="${W}" y2="${(H * t).toFixed(2)}"
-    stroke="var(--line-3)" stroke-width="0.3" />`).join('');
-  return `<div class="chart-wrap">
-    <div class="chart-scale"><span>${esc(measureText(peak, measure))}</span><span>0</span></div>
-    <svg class="chart-svg" viewBox="0 0 ${W} ${H + 8}" preserveAspectRatio="none" role="img"
-      aria-label="Last twelve months, by ${esc(measure)}">
-      ${grid}${bars}${targets}${labels}
-    </svg>
-  </div>`;
-}
-
-/**
- * A donut, and it is a donut rather than a pie for one reason: the hole is where
- * the total goes, so the ring answers "what share" and the middle answers "of
- * how much" without a second figure anywhere.
- */
-function donut(parts, total, centre, unit) {
-  const list = (parts || []).filter((p) => Number(p.value) > 0);
-  const sum = list.reduce((s, p) => s + Number(p.value), 0);
-  if (!list.length || sum <= 0) {
-    return `<div class="donut empty-donut"><span>Nothing to show</span></div>`;
-  }
-  const R = 32;
-  const r = 21;
-  const C = 2 * Math.PI * ((R + r) / 2);
-  let at = 0;
-  const arcs = list.map((p) => {
-    const frac = Number(p.value) / sum;
-    // A full ring cannot be drawn as one arc - the start and end points are the
-    // same and the browser draws nothing. A single source is drawn as a circle.
-    const dash = `${(frac * C).toFixed(2)} ${(C - frac * C).toFixed(2)}`;
-    const offset = (-at * C).toFixed(2);
-    at += frac;
-    return `<circle cx="50" cy="50" r="${(R + r) / 2}" fill="none" stroke="${p.ink}"
-      stroke-width="${R - r}" stroke-dasharray="${dash}" stroke-dashoffset="${offset}"
-      transform="rotate(-90 50 50)" />`;
-  }).join('');
-  return `<div class="donut">
-    <svg viewBox="0 0 100 100" role="img" aria-label="${esc(centre)}">
-      <circle cx="50" cy="50" r="${(R + r) / 2}" fill="none" stroke="var(--line)" stroke-width="${R - r}" />
-      ${list.length === 1 ? `<circle cx="50" cy="50" r="${(R + r) / 2}" fill="none" stroke="${list[0].ink}" stroke-width="${R - r}" />` : arcs}
-    </svg>
-    <div class="donut-mid"><b>${esc(centre)}</b><small>${esc(unit || '')}</small></div>
-  </div>`;
-}
-
-/** The period chips, the measure switch, and a custom range behind them. */
 function dashControls(D) {
   const d = D.data || {};
   const periods = [
     { key: 'month', label: 'This month' },
     { key: 'last', label: 'Last month' },
     { key: 'quarter', label: 'Quarter' },
-    { key: 'fy', label: 'FY to date' },
+    { key: 'fy', label: 'FY' },
     { key: '12m', label: '12 months' },
     { key: 'all', label: 'All' },
   ];
-  const measures = (d.measures || [
-    { key: 'value', short: 'Value' }, { key: 'tons', short: 'Tons' },
-    { key: 'kwp', short: 'kWp' }, { key: 'orders', short: 'Orders' },
-  ]);
-  return `<div class="dash-controls">
-    <div class="dash-periods">
-      ${periods.map((p) => `<button class="chip${S.dash.period === p.key ? ' on' : ''}"
+  return `<div class="sc-periods">
+    <div class="sc-chips">
+      ${periods.map((p) => `<button class="sc-chip${S.dash.period === p.key ? ' on' : ''}"
         data-act="dash-period" data-period="${p.key}">${esc(p.label)}</button>`).join('')}
-      <button class="chip${S.dash.period === 'custom' ? ' on' : ''}" data-act="dash-period" data-period="custom">Range</button>
+      <button class="sc-chip${S.dash.period === 'custom' ? ' on' : ''}" data-act="dash-period" data-period="custom">Range</button>
     </div>
-    ${S.dash.period === 'custom' ? `<div class="dash-range">
-      <label class="hint">From <input class="input" type="date" id="dashFrom" value="${esc(S.dash.from || '')}" /></label>
-      <label class="hint">To <input class="input" type="date" id="dashTo" value="${esc(S.dash.to || '')}" /></label>
-      <button class="btn small" data-act="dash-apply">Apply</button>
+    ${S.dash.period === 'custom' ? `<div class="sc-range">
+      <label>From <input type="date" id="dashFrom" value="${esc(S.dash.from || '')}" /></label>
+      <label>To <input type="date" id="dashTo" value="${esc(S.dash.to || '')}" /></label>
+      <button class="sc-btn" data-act="dash-apply">Apply</button>
     </div>` : ''}
-    <div class="dash-measures">
-      ${measures.map((m) => `<button class="seg${S.dash.measure === m.key ? ' on' : ''}"
-        data-act="dash-measure" data-measure="${m.key}">${esc(m.short || m.label)}</button>`).join('')}
-    </div>
+    <span class="sc-when">${esc((d.period || {}).label || (d.period || {}).range || '')}</span>
   </div>`;
 }
 
-/** A KPI with the same window before it underneath, because that is the question. */
-function dashTile(label, value, delta, note, tone) {
+/**
+ * One number, its label, and what it is compared with.
+ *
+ * The comparison is not decoration: "45 orders" says nothing until it says
+ * "against 38 last month". The arrow is the fastest thing on the page to read,
+ * so it goes first and the sentence backs it up.
+ */
+function dashFigure(label, value, delta, note, tone) {
   const dir = delta && delta.pct !== null ? (delta.pct > 0 ? 'up' : (delta.pct < 0 ? 'down' : 'flat')) : 'none';
-  const arrow = dir === 'up' ? '▲' : (dir === 'down' ? '▼' : '·');
-  const change = delta && delta.pct !== null
-    ? `<span class="kpi-delta ${dir}">${arrow} ${Math.abs(delta.pct)}%</span>`
-    : `<span class="kpi-delta none">${esc(note || 'no earlier work')}</span>`;
-  return `<div class="kpi ${tone || ''}">
-    <p class="kpi-label">${esc(label)}</p>
-    <b class="kpi-value">${esc(value)}</b>
-    ${change}
+  const arrow = dir === 'up' ? '▲' : (dir === 'down' ? '▼' : '');
+  const change = dir === 'none'
+    ? esc(note || 'no earlier period')
+    : `${arrow} ${Math.abs(delta.pct)}% against the period before`;
+  return `<div class="sc-figure${tone ? ' ' + tone : ''}">
+    <span class="sc-figure-label">${esc(label)}</span>
+    <b class="sc-figure-value">${esc(value)}</b>
+    <span class="sc-figure-note ${dir}">${change}</span>
   </div>`;
 }
 
 /**
- * The month, as a calendar the shop can read.
+ * The year, as bars.
  *
- * This is the piece that was asked for by name, and it is the one part of the
- * dashboard that answers "what happened on the 5th" rather than "how was the
- * month". A day with work carries a bar whose height is that day against the
- * busiest day of the month, so a quiet Tuesday looks quiet without needing a
- * legend.
+ * One series, one accent, a hairline for the target. `preserveAspectRatio` is
+ * left at its default so the bars keep their shape - the previous version
+ * stretched them to the card's width, which made every bar look wrong at a
+ * glance without making anything more readable.
  */
-function dashCalendar(D) {
+function dashYear(D) {
   const d = D.data;
-  if (!d || !d.calendar) return '';
-  const weeks = d.calendar;
-  const flat = weeks.flat().filter(Boolean);
-  const peak = Math.max(1, ...flat.map((c) => c.value));
-  // `today` comes from the server: a laptop set to another timezone must not
-  // highlight tomorrow.
-  const today = d.today || '';
-  const month = today.slice(0, 7);
-  const monthName = new Date(month + '-01T00:00:00Z').toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-  return `<div class="card dash-cal">
-    <div class="drawer-sec-head">
-      <div class="lead"><span class="head-ico grey">${icon('calendar')}</span>
-        <div><p class="h-eyebrow">The month</p><h3>${esc(monthName)}</h3></div></div>
-      <small class="hint">${flat.filter((c) => c.count).length} day${flat.filter((c) => c.count).length === 1 ? '' : 's'} with work</small>
-    </div>
-    <div class="cal-dow">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((x) => `<span>${x}</span>`).join('')}</div>
-    <div class="cal-grid">
-      ${weeks.map((w) => w.map((c) => {
-        if (!c) return '<div class="cal-cell blank"></div>';
-        // A dot, not a bar: at this size the bar was a smudge and the number
-        // under the date was unreadable. Size carries the amount, and the day
-        // panel carries the detail, which is where it belongs.
-        const size = c.value > 0 ? 4 + Math.round((c.value / peak) * 8) : 0;
-        const isToday = c.date === today;
-        const open = S.dash.day === c.date;
-        return `<button class="cal-cell${c.count ? ' has' : ''}${isToday ? ' today' : ''}${open ? ' on' : ''}"
-          data-act="dash-day" data-day="${esc(c.date)}" title="${esc(c.date)}${c.count ? ' · ' + esc(inrShort(c.value)) : ''}">
-          <span class="cal-num">${Number(c.date.slice(8, 10))}</span>
-          ${c.count ? `<i class="cal-dot" style="width:${size}px;height:${size}px"></i>` : ''}
-        </button>`;
-      }).join('')).join('')}
-    </div>
-    ${S.dash.day ? dashDay(D) : ''}
-  </div>`;
-}
-
-/**
- * One month, opened from its bar.
- *
- * The same table as a day, cut a size larger. It exists because the first thing
- * anybody does with a bar chart is click the tallest bar, and a bar that does
- * nothing is a chart that looks unfinished.
- */
-function dashMonth(D) {
-  const d = D.data;
-  const month = S.dash.month;
-  if (!d || !month) return '';
-  const rows = (d.deals || []).filter((x) => String(x.date || '').slice(0, 7) === month);
-  const pretty = new Date(month + '-01T00:00:00Z').toLocaleString('en-GB', {
-    month: 'long', year: 'numeric', timeZone: 'UTC',
-  });
-  return `<div class="cal-day">
-    <div class="cal-day-head">
-      <div><p class="h-eyebrow">That month</p><h4>${esc(pretty)}</h4></div>
-      <div class="inline">
-        <b>${rows.length}</b> <small class="hint">order${rows.length === 1 ? '' : 's'} ·
-          ${esc(inrShort(rows.reduce((s, r) => s + (Number(r.value) || 0), 0)))}</small>
-        <button class="btn ghost small" data-act="dash-month" data-month="">Close</button>
+  const measure = d.measure || 'value';
+  const list = d.buckets || [];
+  if (!list.length) return '';
+  const target = d.targetLine || [];
+  const peak = Math.max(1, ...list.map((b) => measureOf(b, measure)), ...target);
+  const W = 640;
+  const H = 210;
+  const pad = 26;
+  const gap = 6;
+  const barW = Math.max(6, (W - pad * 2 - gap * (list.length - 1)) / list.length);
+  const scale = (v) => (v / peak) * (H - pad);
+  const bars = list.map((b, i) => {
+    const v = measureOf(b, measure);
+    const h = Math.max(b.future ? 0 : (v > 0 ? 2 : 1), scale(v));
+    const x = pad + i * (barW + gap);
+    const y = H - h;
+    const on = S.dash.month === b.month;
+    return `<g class="sc-bar${on ? ' on' : ''}${b.future ? ' future' : ''}"
+      data-act="dash-month" data-month="${esc(b.month)}" role="button" tabindex="0">
+      <rect x="${(x - gap / 2).toFixed(1)}" y="0" width="${(barW + gap).toFixed(1)}" height="${H}" fill="transparent" />
+      <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(h, 1).toFixed(1)}"
+        rx="3" />
+      <text x="${(x + barW / 2).toFixed(1)}" y="${H - 6}" class="sc-bar-x">${esc(b.label)}</text>
+      ${on ? `<text x="${(x + barW / 2).toFixed(1)}" y="${(y - 7).toFixed(1)}" class="sc-bar-v">${esc(measureText(v, measure))}</text>` : ''}
+    </g>`;
+  }).join('');
+  const lines = target.map((t, i) => {
+    if (!Number(t)) return '';
+    const y = H - scale(Number(t));
+    const x = pad + i * (barW + gap);
+    return `<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + barW).toFixed(1)}" y2="${y.toFixed(1)}"
+      stroke="var(--ok)" stroke-width="1.5" stroke-dasharray="4 3" opacity=".85" />`;
+  }).join('');
+  const grid = [0, 0.5, 1].map((t) => {
+    const y = H - t * (H - pad);
+    return `<line x1="${pad}" y1="${y.toFixed(1)}" x2="${W - pad}" y2="${y.toFixed(1)}" class="sc-grid-line" />`;
+  }).join('');
+  return `<div class="sc-card sc-year">
+    <div class="sc-card-head">
+      <div><h2>The year</h2><p>${esc(measureLabel(measure))} booked, month by month${target.some((t) => t > 0) ? ' · the dashed line is the target' : ''}</p></div>
+      <div class="sc-measures">
+        ${(d.measures || []).map((m) => `<button class="sc-chip${measure === m.key ? ' on' : ''}"
+          data-act="dash-measure" data-measure="${esc(m.key)}">${esc(m.short || m.label)}</button>`).join('')}
       </div>
     </div>
-    ${rows.length ? `<div class="table-wrap"><table>
-      <thead><tr><th>Order</th><th>Customer</th><th class="num">kWp</th><th class="num">MT</th>
-        <th class="num">Value</th><th>Who</th><th></th></tr></thead>
+    <svg class="sc-year-svg" viewBox="0 0 ${W} ${H}" role="img"
+      aria-label="Booked ${esc(measureLabel(measure))} for each of the last twelve months">
+      ${grid}${bars}${lines}
+    </svg>
+    ${S.dash.month ? dashMonthPane(D) : ''}
+  </div>`;
+}
+
+/** The measure's own name, so a heading never says "value". */
+function measureLabel(measure) {
+  const found = (S.dash.data && S.dash.data.measures || []).find((m) => m.key === measure);
+  return found ? String(found.label || found.short || measure) : 'Value';
+}
+
+/** One month, opened from its bar: the orders that made it. */
+function dashMonthPane(D) {
+  const d = D.data;
+  const month = S.dash.month;
+  const rows = (d.deals || []).filter((x) => String(x.date || '').slice(0, 7) === month);
+  const pretty = new Date(month + '-01T00:00:00Z').toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const sum = rows.reduce((s, r) => s + (Number(r.value) || 0), 0);
+  return `<div class="sc-month">
+    <div class="sc-month-head">
+      <div><h3>${esc(pretty)}</h3>
+        <p>${rows.length} order${rows.length === 1 ? '' : 's'} · ${esc(inrShort(sum))}</p></div>
+      <button class="sc-btn ghost" data-act="dash-month" data-month="">Close</button>
+    </div>
+    ${rows.length ? `<table class="sc-table">
+      <thead><tr><th>Order</th><th>Date</th><th>Customer</th><th class="num">kWp</th><th class="num">MT</th><th class="num">Value</th><th>Who</th></tr></thead>
       <tbody>${rows.map((r) => `<tr>
-        <td><span class="cust">${esc(r.no || r.id)}</span></td>
+        <td><button class="sc-link" data-act="open-order" data-id="${esc(r.id)}">${esc(r.no || r.id)}</button></td>
+        <td>${esc(fmt(r.date))}</td>
         <td>${esc(r.customer || '-')}</td>
         <td class="num">${r.kwp ? n1(r.kwp) : '-'}</td>
         <td class="num">${r.mt ? n1(r.mt) : '-'}</td>
-        <td class="num">${inrShort(r.value)}</td>
+        <td class="num">${esc(inrShort(r.value))}</td>
         <td>${esc(r.owner_name || '-')}</td>
-        <td class="num"><button class="btn ghost small" data-act="open-order" data-id="${esc(r.id)}">Open</button></td>
       </tr>`).join('')}</tbody>
-    </table></div>`
-      : `<div class="empty"><span>Nothing was booked in that month.</span></div>`}
-  </div>`;
-}
-
-/** One day, opened: every order and every enquiry that moved on it. */
-function dashDay(D) {
-  const d = D.data;
-  const day = S.dash.day;
-  if (!d || !day) return '';
-  const rows = (d.deals || []).filter((x) => String(x.date || '').slice(0, 10) === day);
-  const pretty = new Date(day + 'T00:00:00Z').toLocaleDateString('en-GB', {
-    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
-  });
-  return `<div class="cal-day">
-    <div class="cal-day-head">
-      <div><p class="h-eyebrow">That day</p><h4>${esc(pretty)}</h4></div>
-      <div class="inline">
-        <b>${rows.length}</b> <small class="hint">order${rows.length === 1 ? '' : 's'} ·
-          ${esc(inrShort(rows.reduce((s, r) => s + (Number(r.value) || 0), 0)))}</small>
-        <button class="btn ghost small" data-act="dash-day" data-day="">Close</button>
-      </div>
-    </div>
-    ${rows.length ? `<div class="table-wrap"><table>
-      <thead><tr><th>Order</th><th>Customer</th><th class="num">kWp</th><th class="num">MT</th>
-        <th class="num">Value</th><th>Who</th><th></th></tr></thead>
-      <tbody>${rows.map((r) => `<tr>
-        <td><span class="cust">${esc(r.no || r.id)}</span></td>
-        <td>${esc(r.customer || '-')}${r.project ? `<small class="sub-line">${esc(r.project)}</small>` : ''}</td>
-        <td class="num">${r.kwp ? n1(r.kwp) : '-'}</td>
-        <td class="num">${r.mt ? n1(r.mt) : '-'}</td>
-        <td class="num">${inrShort(r.value)}${r.source && r.source !== 'order' ? `<small class="sub-line">${esc(r.source === 'quote' ? 'from the quote' : 'estimate')}</small>` : ''}</td>
-        <td>${esc(r.owner_name || '-')}</td>
-        <td class="num"><button class="btn ghost small" data-act="open-order" data-id="${esc(r.id)}">Open</button></td>
-      </tr>`).join('')}</tbody>
-    </table></div>`
-      : `<div class="empty"><span>Nothing was booked that day.</span></div>`}
-  </div>`;
-}
-
-/** The owners, as bars, in their own colours. */
-function dashOwners(D) {
-  const d = D.data;
-  if (!d) return '';
-  const measure = d.measure || 'value';
-  const rows = d.owners || [];
-  const peak = Math.max(1, ...rows.map((r) => measureOf(r, measure)));
-  const total = measureOf({ value: d.total.value, tons: d.total.tons, kwp: d.total.kwp, count: d.total.count }, measure);
-  return `<div class="card dash-owners">
-    <div class="drawer-sec-head">
-      <div class="lead"><span class="head-ico grey">${icon('users')}</span>
-        <div><p class="h-eyebrow">Who brought it</p><h3>${rows.length} line${rows.length === 1 ? '' : 's'} · ${esc(measureText(total, measure))}</h3></div></div>
-      <small class="hint">${esc((d.period || {}).range || '')}</small>
-    </div>
-    ${rows.length ? `<div class="own-rows">${rows.map((r) => `
-      <button class="own-row" data-act="dash-member" data-sub="${esc(r.sub || '')}">
-        <span class="own-dot" style="background:${ownerColour(r)}"></span>
-        <span class="own-name">${esc(r.name)}</span>
-        <span class="own-bar"><i style="width:${Math.round((measureOf(r, measure) / peak) * 100)}%;background:${ownerColour(r)}"></i></span>
-        <span class="own-num">${esc(measureText(measureOf(r, measure), measure))}</span>
-        <span class="own-pct">${Math.round((r.share || 0) * 100)}%</span>
-      </button>`).join('')}</div>`
-      : `<div class="empty"><span>No order in this period.</span>
-          <small class="hint">The bars fill as soon as the order book has a priced order dated inside ${esc((d.period || {}).range || 'the period')}.</small></div>`}
+    </table>` : `<p class="sc-empty">Nothing was booked in ${esc(pretty)}.</p>`}
   </div>`;
 }
 
 /**
- * One person's file.
+ * The people, one row each.
  *
- * Opened from the team strip or from an owner bar, and it answers the four
- * questions a manager actually asks about somebody: what did they bring, is the
- * trend going the right way, where do their deals die, and what is still open.
- *
- * The funnel is per person on purpose. A leaderboard sorted by money hides the
- * rep who generates twice the enquiries and converts half of them - which is a
- * coaching conversation, not a ranking problem.
+ * A row, not a card: five cards in a row was a wall of equal boxes where nobody
+ * could see whose bar was longer. A row lines the numbers up in a column, so the
+ * eye compares them without being told to.
  */
+function dashPeople(D) {
+  const d = D.data;
+  const measure = d.measure || 'value';
+  const people = d.teams || [];
+  if (!people.length) {
+    return `<div class="sc-card">
+      <div class="sc-card-head"><div><h2>Who is on it</h2><p>Nobody is in the Sales department yet.</p></div></div>
+      <p class="sc-empty">Set a person's department to Sales and they appear here.</p>
+    </div>`;
+  }
+  const total = Math.max(1, measureOf({ value: d.total.value, tons: d.total.tons, kwp: d.total.kwp, count: d.total.count }, measure));
+  const peak = Math.max(1, ...people.map((p) => measureOf(p, measure)));
+  return `<div class="sc-card">
+    <div class="sc-card-head">
+      <div><h2>Who is on it</h2><p>${esc(measureLabel(measure))}, this period</p></div>
+      <span class="sc-card-total">${esc(measureText(total, measure))}</span>
+    </div>
+    <div class="sc-people">
+      ${people.map((p) => {
+        const line = (d.owners || []).find((o) => o.sub === p.sub);
+        const ink = line ? ownerColour(line) : 'var(--text-3)';
+        const mine = measureOf({ value: p.value, tons: p.tons, kwp: p.kwp, count: p.count }, measure);
+        return `<button class="sc-person" data-act="dash-member" data-sub="${esc(p.sub)}">
+          <i class="sc-person-dot" style="background:${ink}"></i>
+          <b class="sc-person-name">${esc(p.name || 'Unnamed')}</b>
+          <span class="sc-person-bar"><i style="width:${Math.round((mine / peak) * 100)}%;background:${ink}"></i></span>
+          <span class="sc-person-num">${esc(measureText(mine, measure))}</span>
+          <span class="sc-person-sub">${p.count} order${p.count === 1 ? '' : 's'}</span>
+        </button>`;
+      }).join('')}
+    </div>
+  </div>`;
+}
+
+/** The last few orders. Five, because a sixth is not read. */
+function dashRecent(D) {
+  const d = D.data;
+  const rows = (d.deals || []).slice(0, 5);
+  return `<div class="sc-card">
+    <div class="sc-card-head">
+      <div><h2>Recent orders</h2><p>Newest first</p></div>
+      <button class="sc-link" data-act="dash-tab" data-tab="desk">All enquiries</button>
+    </div>
+    ${rows.length ? `<div class="sc-recent">
+      ${rows.map((r) => `<button class="sc-recent-row" data-act="open-order" data-id="${esc(r.id)}">
+        <span class="sc-recent-date">${esc(fmt(r.date))}</span>
+        <span class="sc-recent-name">${esc(r.customer || '-')}</span>
+        <span class="sc-recent-amt">${esc(inrShort(r.value))}</span>
+      </button>`).join('')}
+    </div>` : `<p class="sc-empty">Nothing booked in this period yet.</p>`}
+  </div>`;
+}
+
+/** A person, opened: their numbers, their trend, their orders and enquiries. */
 function dashMember(D) {
   const d = D.data;
   const sub = S.dash.member;
   if (!d || !sub) return '';
   const rows = (d.deals || []).filter((x) => String(x.owner_sub || '') === sub);
   const line = (d.owners || []).find((o) => o.sub === sub);
-  // The enquiry side of a person's file is looked up by account, which is the
-  // only key that identifies a person. An owner line exists only when they have
-  // booked something, and a rep with eleven enquiries and no order yet is exactly
-  // the person a manager wants to open.
   const file = (d.members || []).find((m) => m.sub === sub) || null;
   const ink = line ? ownerColour(line) : 'var(--accent)';
   const name = (line && line.name) || (file && file.name)
     || ((d.teams || []).find((t) => t.sub === sub) || {}).name || 'This member';
-  const total = rows.reduce((s2, r) => s2 + (Number(r.value) || 0), 0);
-  const tons = rows.reduce((s2, r) => s2 + (Number(r.mt) || 0), 0);
-  const kwp = rows.reduce((s2, r) => s2 + (Number(r.kwp) || 0), 0);
+  const total = rows.reduce((s, r) => s + (Number(r.value) || 0), 0);
+  const tons = rows.reduce((s, r) => s + (Number(r.mt) || 0), 0);
+  const kwp = rows.reduce((s, r) => s + (Number(r.kwp) || 0), 0);
   const avg = rows.length ? Math.round(total / rows.length) : 0;
-
-  // Their six months, from the same rows the chart above uses.
-  const months = [];
   const byMonth = new Map();
   for (const r of rows) {
     const m = String(r.date || '').slice(0, 7);
-    if (!m) continue;
-    byMonth.set(m, (byMonth.get(m) || 0) + (Number(r.value) || 0));
+    if (m) byMonth.set(m, (byMonth.get(m) || 0) + (Number(r.value) || 0));
   }
-  const keys = [...byMonth.keys()].sort();
   const peak = Math.max(1, ...byMonth.values());
-  for (const m of keys) {
-    months.push(`<i title="${esc(m)} · ${esc(inrShort(byMonth.get(m)))}"
-      style="height:${Math.max(6, Math.round((byMonth.get(m) / peak) * 100))}%"></i>`);
-  }
-
-  const funnel = file && (file.open + file.won + file.lost) > 0 ? [
-    { label: 'Open', n: file.open, cls: '' },
-    { label: 'Won', n: file.won, cls: 'good' },
-    { label: 'Lost', n: file.lost, cls: 'bad' },
-  ] : [];
-
-  return `<div class="card dash-member" style="--member:${ink}">
-    <div class="drawer-sec-head">
-      <div class="lead"><span class="head-ico" style="background:${ink};color:#0b0d11">${icon('user')}</span>
-        <div><p class="h-eyebrow">Member</p><h3>${esc(name)}</h3></div></div>
-      <div class="inline">
-        <small class="hint">${esc((d.period || {}).range || '')}</small>
-        <button class="btn ghost small" data-act="dash-member" data-sub="">Close</button>
+  const trend = [...byMonth.keys()].sort().map((m) => `<i title="${esc(m)} · ${esc(inrShort(byMonth.get(m)))}"
+    style="height:${Math.max(8, Math.round((byMonth.get(m) / peak) * 100))}%;background:${ink}"></i>`).join('');
+  const hasWork = file && (file.open + file.won + file.lost) > 0;
+  return `<div class="sc-sheet" style="--member:${ink}">
+    <div class="sc-sheet-head">
+      <div>
+        <p class="sc-eyebrow">Member</p>
+        <h2>${esc(name)}</h2>
+        <p class="sc-sheet-when">${esc((d.period || {}).range || (d.period || {}).label || '')}</p>
       </div>
+      <button class="sc-btn ghost" data-act="dash-member" data-sub="">Close</button>
     </div>
-    ${file && !rows.length ? `<div class="member-figs">
-      <div><span>Enquiries open</span><b>${file.open}</b></div>
-      <div><span>Won</span><b>${file.won}</b></div>
-      <div><span>Lost</span><b>${file.lost}</b></div>
-      <div><span>Open value</span><b>${esc(inrShort(file.openValue))}</b></div>
-      ${file.winRate !== null ? `<div><span>Win rate</span><b>${file.winRate}%<i class="member-thin"> of ${file.decided}</i></b></div>` : ''}
-    </div>` : `<div class="member-figs">
+
+    <div class="sc-sheet-figs">
       <div><span>Booked</span><b>${esc(inrShort(total))}</b></div>
       <div><span>Orders</span><b>${rows.length}</b></div>
-      <div><span>Average order</span><b>${esc(inrShort(avg))}</b></div>
+      <div><span>Average</span><b>${esc(inrShort(avg))}</b></div>
       <div><span>Tonnage</span><b>${n1(tons)} MT</b></div>
       <div><span>Capacity</span><b>${n1(kwp)} kWp</b></div>
-      ${file && file.winRate !== null ? `<div><span>Win rate</span><b>${file.winRate}%<i class="member-thin"> of ${file.decided}</i></b></div>` : ''}
-    </div>`}
-    ${months.length > 1 ? `<div class="member-trend">${months.join('')}</div>` : ''}
-    ${funnel.length ? `<div class="member-funnel">
-      ${funnel.map((f) => `<span class="${f.cls}"><b>${f.n}</b> ${esc(f.label.toLowerCase())}</span>`).join('')}
-      ${file.open ? `<span class="muted"><b>${esc(inrShort(file.openValue))}</b> open</span>` : ''}
-      ${file.lost ? `<span class="muted"><b>${esc(inrShort(file.lostValue))}</b> lost</span>` : ''}
+    </div>
+
+    ${hasWork ? `<div class="sc-sheet-strip">
+      <span><b>${file.open}</b> open</span>
+      <span class="good"><b>${file.won}</b> won</span>
+      <span class="bad"><b>${file.lost}</b> lost</span>
+      ${file.openValue ? `<span><b>${esc(inrShort(file.openValue))}</b> in the pipeline</span>` : ''}
+      ${file.winRate !== null ? `<span><b>${file.winRate}%</b> of ${file.decided} decided</span>` : ''}
     </div>` : ''}
-    ${rows.length ? `<div class="table-wrap"><table>
-      <thead><tr><th>Order</th><th>Date</th><th>Customer</th><th class="num">kWp</th>
-        <th class="num">MT</th><th class="num">Value</th><th>Stage</th><th></th></tr></thead>
+
+    ${trend ? `<div class="sc-sheet-trend">${trend}</div>` : ''}
+
+    ${rows.length ? `<table class="sc-table">
+      <thead><tr><th>Order</th><th>Date</th><th>Customer</th><th class="num">kWp</th><th class="num">MT</th><th class="num">Value</th></tr></thead>
       <tbody>${rows.map((r) => `<tr>
-        <td><span class="cust">${esc(r.no || r.id)}</span></td>
+        <td><button class="sc-link" data-act="open-order" data-id="${esc(r.id)}">${esc(r.no || r.id)}</button></td>
         <td>${esc(fmt(r.date))}</td>
         <td>${esc(r.customer || '-')}</td>
         <td class="num">${r.kwp ? n1(r.kwp) : '-'}</td>
         <td class="num">${r.mt ? n1(r.mt) : '-'}</td>
-        <td class="num">${inrShort(r.value)}</td>
-        <td>${esc(r.stage || r.status || '-')}</td>
-        <td class="num"><button class="btn ghost small" data-act="open-order" data-id="${esc(r.id)}">Open</button></td>
+        <td class="num">${esc(inrShort(r.value))}</td>
       </tr>`).join('')}</tbody>
-    </table></div>`
-      : (file && file.leads.length ? `<div class="table-wrap"><table>
-          <thead><tr><th>Enquiry</th><th>Prospect</th><th>Stage</th><th class="num">Value</th><th>Next</th><th></th></tr></thead>
-          <tbody>${file.leads.map((l) => `<tr>
-            <td><span class="cust">${esc(l.no || l.id)}</span></td>
-            <td>${esc(l.prospect || '-')}</td>
-            <td>${esc(l.stage)}</td>
-            <td class="num">${esc(inrShort(l.value))}</td>
-            <td>${esc(l.follow_up_on || '-')}</td>
-            <td class="num"><button class="btn ghost small" data-act="dash-lead" data-id="${esc(l.id)}">Open</button></td>
-          </tr>`).join('')}</tbody>
-        </table></div>`
-        : `<div class="empty"><span>No order and no enquiry yet in this period.</span></div>`)}
+    </table>` : (file && file.leads.length ? `<table class="sc-table">
+      <thead><tr><th>Enquiry</th><th>Prospect</th><th>Stage</th><th class="num">Value</th><th>Next</th></tr></thead>
+      <tbody>${file.leads.map((l) => `<tr>
+        <td><button class="sc-link" data-act="dash-lead" data-id="${esc(l.id)}">${esc(l.no || l.id)}</button></td>
+        <td>${esc(l.prospect || '-')}</td>
+        <td>${esc(l.stage)}</td>
+        <td class="num">${esc(inrShort(l.value))}</td>
+        <td>${esc(l.follow_up_on || '-')}</td>
+      </tr>`).join('')}</tbody>
+    </table>` : `<p class="sc-empty">Nothing yet this period.</p>`)}
   </div>`;
 }
 
-/** Why deals are lost, and which channel actually pays. */
-function dashQuality(D) {
+/** The dashboard: five blocks, in the order the questions are asked. */
+function dashBoard() {
+  const D = S.dash;
   const d = D.data;
-  if (!d) return '';
-  const losses = d.losses || [];
-  const sources = d.sourceQuality || [];
-  if (!losses.length && !sources.length) return '';
-  return `<div class="grid cols-2 dash-sec">
-    <div class="card">
-      <div class="drawer-sec-head"><div class="lead"><span class="head-ico grey">${icon('warn')}</span>
-        <div><p class="h-eyebrow">Losses</p><h3>Why enquiries were lost</h3></div></div>
-        <small class="hint">${losses.reduce((s2, l) => s2 + l.count, 0)} lost</small></div>
-      <div class="quality-rows">
-        ${losses.length ? losses.map((l) => `<div class="quality-row">
-          <span class="q-name">${esc(l.label)}</span>
-          <span class="q-bar"><i style="width:${Math.round((l.count / losses[0].count) * 100)}%"></i></span>
-          <span class="q-num">${l.count}</span>
-          <span class="q-val">${esc(inrShort(l.value))}</span>
-        </div>`).join('') : '<p class="pipe-empty">Nothing has been lost.</p>'}
-      </div>
-    </div>
-    <div class="card">
-      <div class="drawer-sec-head"><div class="lead"><span class="head-ico grey">${icon('tag')}</span>
-        <div><p class="h-eyebrow">Channels</p><h3>Which source pays</h3></div></div>
-        <small class="hint">won, of everything that arrived</small></div>
-      <div class="quality-rows">
-        ${sources.length ? sources.slice(0, 6).map((q) => `<div class="quality-row">
-          <span class="q-name">${esc(q.label)}</span>
-          <span class="q-bar"><i style="width:${q.rate === null ? 0 : q.rate}%"></i></span>
-          <span class="q-num">${q.won}/${q.leads}</span>
-          <span class="q-val">${esc(inrShort(q.value))}</span>
-        </div>`).join('') : '<p class="pipe-empty">No enquiries with a source yet.</p>'}
-      </div>
-    </div>
-  </div>`;
-}
+  if (!d) {
+    return `<div class="sc-card">${D.error
+      ? `<div class="sc-fail"><p>The dashboard could not be read.</p>
+           <p class="muted">${esc(D.error)}</p>
+           <button class="sc-btn" data-act="dash-reload">Try again</button></div>`
+      : `<div class="sc-skeleton"><i></i><i></i><i></i></div>`}</div>`;
+  }
+  const t = d.total || { value: 0, tons: 0, kwp: 0, count: 0 };
+  const dlt = d.delta || {};
+  const fn = d.funnel || null;
+  return `<div class="sc-page">
+    ${dashControls(D)}
 
-/** The two rings: who, and from where. */
-function dashRings(D) {
-  const d = D.data;
-  if (!d) return '';
-  const measure = d.measure || 'value';
-  const owners = (d.owners || []).filter((o) => measureOf(o, measure) > 0);
-  const ownerParts = owners.map((o) => ({
-    ink: ownerColour(o), name: o.name, value: measureOf(o, measure),
-  }));
-  const sources = d.sources || [];
-  const sourceInk = ['#4f9cf9', '#2dd4bf', '#a78bfa', '#fb923c', '#f472b6', '#8fd14f', '#94a3b8'];
-  const sourceParts = sources.map((s, i) => ({
-    ink: sourceInk[i % sourceInk.length], name: s.label, value: s.count,
-  }));
-  return `<div class="grid cols-2" style="margin-top:14px">
-    <div class="card">
-      <div class="drawer-sec-head"><div class="lead"><span class="head-ico grey">${icon('chart')}</span>
-        <div><p class="h-eyebrow">Share</p><h3>Of the period's ${esc(measure)}</h3></div></div></div>
-      ${donut(ownerParts, 0, measureText(measureOf({ value: d.total.value, tons: d.total.tons, kwp: d.total.kwp, count: d.total.count }, measure), measure), '')}
-      <div class="donut-legend">${owners.map((o) => `<span><i style="background:${ownerColour(o)}"></i>${esc(o.name)}</span>`).join('')}</div>
+    <div class="sc-figures">
+      ${dashFigure('Booked', inrShort(t.value), dlt.value, '', 'featured')}
+      ${dashFigure('Open pipeline', fn ? inrShort(fn.openValue) : '-', null,
+        fn ? `${fn.openCount} enquir${fn.openCount === 1 ? 'y' : 'ies'}` : '', '')}
+      ${dashFigure('Win rate', fn && fn.winRate !== null ? fn.winRate + '%' : '-', null,
+        fn ? `${fn.decided} decided` : 'nothing decided yet', '')}
+      ${dashFigure('Orders', String(t.count), dlt.count, '', '')}
     </div>
-    <div class="card">
-      <div class="drawer-sec-head"><div class="lead"><span class="head-ico grey">${icon('tag')}</span>
-        <div><p class="h-eyebrow">Source</p><h3>Where enquiries came from</h3></div></div></div>
-      ${donut(sourceParts, 0, String(sources.reduce((s, x) => s + x.count, 0)), 'won')}
-      <div class="donut-legend">${sources.map((s, i) => `<span><i style="background:${sourceInk[i % sourceInk.length]}"></i>${esc(s.label)} · ${Math.round(s.share * 100)}%</span>`).join('') || '<span class="hint">No won enquiry in this period.</span>'}</div>
-    </div>
+
+    ${dashYear(D)}
+    ${S.dash.member ? dashMember(D) : ''}
+    ${dashPeople(D)}
+    ${dashRecent(D)}
   </div>`;
 }
 
 /**
- * The funnel, drawn as steps that shrink.
+ * The pipeline, on its own page.
  *
- * A CRM's most useful picture is not the month's revenue, it is where the deals
- * stopped. Each row is a stage, its width is how many leads ever reached that
- * far, and the number on the right is the rate from the step above - the one
- * figure that says whether contact, or the site visit, or the quote is what the
- * shop is losing on.
+ * A board needs width and the dashboard needs air, so they are two places. The
+ * forecast sits on top because it is the number the pipeline exists to produce.
  */
+function dashPipelinePage() {
+  const D = S.dash;
+  const d = D.data;
+  if (!d) return `<div class="sc-card"><div class="sc-skeleton"><i></i><i></i><i></i></div></div>`;
+  const p = d.pipeline || null;
+  const fn = d.funnel || null;
+  return `<div class="sc-page">
+    ${dashControls(D)}
+    ${dashForecast(D)}
+    ${dashFunnel(fn)}
+    ${dashPipeline(D)}
+    ${dashQuality(D)}
+  </div>`;
+}
+
 function dashFunnel(fn) {
   if (!fn || !(fn.steps || []).length) return '';
   const steps = fn.steps;
   const top = Math.max(1, ...steps.map((f) => f.reached));
-  return `<div class="card dash-funnel">
-    <div class="drawer-sec-head">
-      <div class="lead"><span class="head-ico grey">${icon('funnel')}</span>
-        <div><p class="h-eyebrow">Pipeline</p><h3>Where enquiries stop</h3></div></div>
-      <small class="hint">${fn.openCount} open · ${esc(inrShort(fn.openValue))}</small>
+  return `<div class="sc-card">
+    <div class="sc-card-head">
+      <div class="sc-card-lead"><span class="sc-head-ico">${icon('funnel')}</span>
+        <div><p class="sc-eyebrow">Pipeline</p><h3>Where enquiries stop</h3></div></div>
+      <small class="sc-hint">${fn.openCount} open · ${esc(inrShort(fn.openValue))}</small>
     </div>
     <div class="funnel-rows">
       ${steps.map((f, i) => `<button class="funnel-row" data-act="dash-funnel-tab" data-tab="open">
@@ -9295,6 +9156,7 @@ function dashFunnel(fn) {
  * a drawer with the stage buttons in it. Opening the card is the same click on
  * every device.
  */
+
 function dashPipeline(D) {
   const d = D.data;
   const p = d && d.pipeline;
@@ -9322,10 +9184,10 @@ function dashPipeline(D) {
       </span>
     </button>`;
   };
-  return `<div class="dash-sec pipe-wrap">
-    <div class="drawer-sec-head">
-      <div class="lead"><span class="head-ico grey">${icon('funnel')}</span>
-        <div><p class="h-eyebrow">The work</p><h3>Pipeline</h3></div></div>
+  return `<div class="sc-card sc-pipe">
+    <div class="sc-card-head">
+      <div class="sc-card-lead"><span class="sc-head-ico">${icon('funnel')}</span>
+        <div><p class="sc-eyebrow">The work</p><h3>Pipeline</h3></div></div>
       <div class="inline pipe-flags">
         ${p.undated ? `<span class="pipe-flag warn">${p.undated} with no date</span>` : ''}
         ${p.late ? `<span class="pipe-flag bad">${p.late} late</span>` : ''}
@@ -9348,6 +9210,7 @@ function dashPipeline(D) {
 }
 
 /** What the pipeline is worth if the shop's own conversion rates hold. */
+
 function dashForecast(D) {
   const d = D.data;
   const p = d && d.pipeline;
@@ -9355,11 +9218,11 @@ function dashForecast(D) {
   const booked = (d.total || {}).value || 0;
   const total = booked + p.weighted;
   const thin = (p.odds || []).filter((o) => o.assumed && o.key !== 'won').length;
-  return `<div class="card dash-sec forecast">
-    <div class="drawer-sec-head">
-      <div class="lead"><span class="head-ico grey">${icon('chart')}</span>
-        <div><p class="h-eyebrow">Likely</p><h3>What this period will close at</h3></div></div>
-      <small class="hint">${thin ? 'Weighted by this shop\'s own rates where there is enough history' : 'Weighted by this shop\'s own conversion rates'}</small>
+  return `<div class="sc-card">
+    <div class="sc-card-head">
+      <div class="sc-card-lead"><span class="sc-head-ico">${icon('chart')}</span>
+        <div><p class="sc-eyebrow">Likely</p><h3>What this period will close at</h3></div></div>
+      <small class="sc-hint">${thin ? 'Weighted by this shop\'s own rates where there is enough history' : 'Weighted by this shop\'s own conversion rates'}</small>
     </div>
     <div class="fc-row">
       <div class="fc-fig"><b>${esc(inrShort(booked))}</b><span>booked</span></div>
@@ -9377,107 +9240,46 @@ function dashForecast(D) {
 }
 
 /** The whole board tab. */
-function dashBoard() {
-  const D = S.dash;
-  const d = D.data;
-  if (!d) {
-    return `<div class="card">${D.error
-      ? `<div class="empty"><span class="empty-ico">${icon('warn')}</span><div>The dashboard could not be read.</div>
-           <small class="hint">${esc(D.error)}</small>
-           <button class="btn small ghost" data-act="dash-reload" style="margin-top:10px">Try again</button></div>`
-      : `<div class="empty"><span>Loading the numbers…</span></div>`}</div>`;
-  }
-  const measure = d.measure || 'value';
-  const t = d.total || { value: 0, tons: 0, kwp: 0, count: 0 };
-  const dlt = d.delta || {};
-  const fn = d.funnel || null;
-  return `${dashControls(D)}
-    <div class="grid cols-4" style="margin-top:12px">
-      ${dashTile('Booked value', inrShort(t.value), dlt.value, 'no earlier work', 'accent')}
-      ${dashTile('Open pipeline', fn ? inrShort(fn.openValue) : '-', null, fn ? `${fn.openCount} enquiries` : '', 'blue')}
-      ${dashTile('Win rate', fn && fn.winRate !== null ? fn.winRate + '%' : '-', null,
-        fn ? `${fn.decided} decided` : 'nothing decided', fn && fn.winRate !== null && fn.winRate >= 50 ? 'green' : 'amber')}
-      ${dashTile('Orders', String(t.count), dlt.count, 'no earlier work')}
-    </div>
-    <div class="dash-split" style="margin-top:14px">
-    <div class="card">
-      <div class="drawer-sec-head">
-        <div class="lead"><span class="head-ico grey">${icon('chart')}</span>
-          <div><p class="h-eyebrow">The year</p><h3>Month by month · ${esc(measure)}</h3></div></div>
-        <small class="hint">Average order ${esc(inrShort(d.average || 0))}${(d.targetLine || []).some((x) => x > 0) ? ' · dashed is the target' : ''}</small>
-      </div>
-      ${chartMonths(d.buckets, d.targetLine, measure)}
-      ${dashMonth(D)}
-      ${dashForecast(D)}
-      ${(d.unattributed || []).length ? `<div class="note" style="margin:10px 16px 0">
-        <strong>${d.unattributed.length} name${d.unattributed.length === 1 ? '' : 's'} nobody can be matched to:</strong>
-        ${d.unattributed.map((n) => `<span class="pill">${esc(n)}</span>`).join(' ')}
-        <small class="hint">Those orders are counted, and shown as Not attributed. Fix them on the order: set the sales owner to a person on the team.</small></div>` : ''}
-    </div>
-    ${dashFunnel(fn)}
-    </div>
-    ${dashPipeline(D)}
-    ${dashCalendar(D)}
-    ${S.dash.member ? dashMember(D) : ''}
-    <div class="grid cols-2" style="margin-top:14px">
-      ${dashOwners(D)}
-      <div class="card">
-        <div class="drawer-sec-head"><div class="lead"><span class="head-ico grey">${icon('box')}</span>
-          <div><p class="h-eyebrow">Recent</p><h3>Last booked orders</h3></div></div></div>
-        ${(d.deals || []).length ? `<div class="recent-list">${(d.deals || []).slice(0, 8).map((r) => `
-          <button class="recent-row" data-act="open-order" data-id="${esc(r.id)}">
-            <span class="recent-when">${esc(fmt(r.date))}</span>
-            <span class="recent-who">${esc(r.customer || '-')}</span>
-            <span class="recent-amt">${esc(inrShort(r.value))}</span>
-          </button>`).join('')}</div>`
-          : `<div class="empty"><span>Nothing booked in this period.</span></div>`}
-      </div>
-    </div>
-    ${dashRings(D)}
-    ${dashQuality(D)}
-    ${dashTeam(D)}`;
-}
 
-/** The team tab: a total, then a card each, in the colours the charts use. */
-function dashTeam(D) {
+function dashQuality(D) {
   const d = D.data;
   if (!d) return '';
-  const measure = d.measure || 'value';
-  const people = d.teams || [];
-  const owners = d.owners || [];
-  const total = measureOf({ value: d.total.value, tons: d.total.tons, kwp: d.total.kwp, count: d.total.count }, measure);
-  const card = (p) => {
-    const line = owners.find((o) => o.sub === p.sub);
-    const ink = line ? ownerColour(line) : 'var(--text-3)';
-    const mine = (d.deals || []).filter((x) => String(x.owner_sub || '') === p.sub);
-    return `<button class="team-card" data-act="dash-member" data-sub="${esc(p.sub)}" style="--member:${ink}">
-      <span class="team-top">
-        <span class="team-name">${esc(p.name || 'Unnamed')}</span>
-        <span class="team-count">${mine.length} order${mine.length === 1 ? '' : 's'}</span>
-      </span>
-      <b class="team-val">${esc(line ? measureText(measureOf(line, measure), measure) : 'No order yet')}</b>
-      <span class="team-share"><i style="width:${total > 0 && line ? Math.round((measureOf(line, measure) / total) * 100) : 0}%;background:${ink}"></i></span>
-      <span class="team-foot">${esc(inrShort(mine.reduce((s, r) => s + (Number(r.value) || 0), 0)))} ·
-        ${n1(mine.reduce((s, r) => s + (Number(r.mt) || 0), 0))} MT</span>
-    </button>`;
-  };
-  return `<div class="dash-sec">
-    <div class="team-total">
-      <div><p class="h-eyebrow">The whole team</p><b>${esc(measureText(total, measure))}</b>
-        <small>${esc((d.period || {}).range || '')}</small></div>
-      <div class="team-total-side">
-        <span><b>${(d.total || {}).count || 0}</b><small>orders</small></span>
-        <span><b>${n1((d.total || {}).tons || 0)}</b><small>MT</small></span>
-        <span><b>${esc(inrShort((d.total || {}).value || 0))}</b><small>value</small></span>
+  const losses = d.losses || [];
+  const sources = d.sourceQuality || [];
+  if (!losses.length && !sources.length) return '';
+  return `<div class="sc-split">
+    <div class="card">
+      <div class="sc-card-head"><div class="sc-card-lead"><span class="sc-head-ico">${icon('warn')}</span>
+        <div><p class="sc-eyebrow">Losses</p><h3>Why enquiries were lost</h3></div></div>
+        <small class="sc-hint">${losses.reduce((s2, l) => s2 + l.count, 0)} lost</small></div>
+      <div class="quality-rows">
+        ${losses.length ? losses.map((l) => `<div class="quality-row">
+          <span class="q-name">${esc(l.label)}</span>
+          <span class="q-bar"><i style="width:${Math.round((l.count / losses[0].count) * 100)}%"></i></span>
+          <span class="q-num">${l.count}</span>
+          <span class="q-val">${esc(inrShort(l.value))}</span>
+        </div>`).join('') : '<p class="pipe-empty">Nothing has been lost.</p>'}
       </div>
     </div>
-    <div class="team-grid">
-      ${people.length ? people.map(card).join('') : `<div class="card"><div class="empty"><span>Nobody is in the Sales department yet.</span>
-        <small class="hint">Set a person's department to Sales in the team settings and they appear here.</small></div></div>`}
-    </div>`;
+    <div class="card">
+      <div class="sc-card-head"><div class="sc-card-lead"><span class="sc-head-ico">${icon('tag')}</span>
+        <div><p class="sc-eyebrow">Channels</p><h3>Which source pays</h3></div></div>
+        <small class="sc-hint">won, of everything that arrived</small></div>
+      <div class="quality-rows">
+        ${sources.length ? sources.slice(0, 6).map((q) => `<div class="quality-row">
+          <span class="q-name">${esc(q.label)}</span>
+          <span class="q-bar"><i style="width:${q.rate === null ? 0 : q.rate}%"></i></span>
+          <span class="q-num">${q.won}/${q.leads}</span>
+          <span class="q-val">${esc(inrShort(q.value))}</span>
+        </div>`).join('') : '<p class="pipe-empty">No enquiries with a source yet.</p>'}
+      </div>
+    </div>
+  </div>`;
 }
 
-/** The sales page: three tabs, and whichever one is open. */
+/** The two rings: who, and from where. */
+
+
 function viewSalesDash() {
   const D = S.dash;
   if (!D.data && !D.loading && !D.error) loadDash();
@@ -9485,16 +9287,26 @@ function viewSalesDash() {
   // we do": a manager reads the team strip while looking at the month, and
   // sending them to another tab to answer the next question loses the first one.
   // The strip sits at the bottom of the dashboard and opens a person in a sheet.
+  // Three places, each answering one question, because the last build put all
+  // three answers on one page and the page became a wall:
+  //
+  //   Dashboard - how is the month going
+  //   Pipeline  - what am I doing about it
+  //   Enquiries - the list of everybody
+  //
+  // The team is not a tab: "who sold what" is read while looking at the month,
+  // so the strip lives on the dashboard and a person opens as a sheet.
   const tabs = [
     { key: 'board', label: 'Dashboard' },
+    { key: 'pipeline', label: 'Pipeline' },
     { key: 'desk', label: 'Enquiries' },
   ];
-  const tab = D.tab === 'desk' ? 'desk' : 'board';
+  const tab = tabs.some((t) => t.key === D.tab) ? D.tab : 'board';
   return `<div class="dash-tabs">
     ${tabs.map((t) => `<button class="dash-tab${tab === t.key ? ' on' : ''}"
       data-act="dash-tab" data-tab="${t.key}">${esc(t.label)}</button>`).join('')}
   </div>
-  ${tab === 'desk' ? viewSales() : dashBoard()}`;
+  ${tab === 'desk' ? viewSales() : (tab === 'pipeline' ? dashPipelinePage() : dashBoard())}`;
 }
 
 /** The tab, turned into rows. Kept apart from the markup so the smoke can test it. */
