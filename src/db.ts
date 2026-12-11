@@ -245,6 +245,24 @@ export function departmentsOf(u: { dept?: string | null; depts?: string | null }
 }
 
 /**
+ * Is this person on the sales team?
+ *
+ * One rule, in one place, because it is asked in three: who the board scores,
+ * who the order form may credit, and who the team route lists. It was once the
+ * access tick alone, which put the owner and the design desk on the sales
+ * scoreboard with zero orders beside their names - a chart of people who are not
+ * selling. The department is the shop's own answer to "who sells", and it is
+ * already stored, so it is read rather than typed a second time.
+ *
+ * Accessibility is a different question and stays where it is: `page_sales`
+ * decides who may open the page, this decides who the page is about.
+ */
+export function onSalesTeam(u: { active?: boolean | number; dept?: string | null; depts?: string | null } | null): boolean {
+  if (!u || !u.active) return false;
+  return departmentsOf(u).includes('Sales');
+}
+
+/**
  * A department list, cleaned for storage.
  *
  * Keeps the order the shop typed - the first is the primary - folds every name

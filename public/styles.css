@@ -7425,6 +7425,46 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   background: var(--surface-3); border: 1px solid var(--line-2); font-size: 11px; font-weight: 600;
 }
 
+/* The dashboard is a page, not a tab bar of pages: the chart and the funnel
+ * share a row, and the team strip closes the page. Below 980px the pair stacks,
+ * because a funnel squeezed to 40% of the width is a list of grey bars. */
+.dash-split { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 14px; }
+.dash-split > .card { margin-top: 0; }
+.dash-sec { margin-top: 14px; }
+
+.dash-funnel .funnel-rows { padding: 6px 16px 10px; display: flex; flex-direction: column; gap: 4px; }
+.funnel-row {
+  display: grid; grid-template-columns: 82px minmax(0, 1fr) 34px 44px;
+  align-items: center; gap: 10px; width: 100%;
+  padding: 5px 6px; border: 0; border-radius: 8px; background: none;
+  color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.funnel-row:hover { background: var(--panel-2); }
+.funnel-name { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.funnel-track { height: 20px; border-radius: 5px; background: var(--line); overflow: hidden; display: block; }
+.funnel-track i { display: block; height: 100%; border-radius: 5px; background: linear-gradient(90deg, #4f9cf9, #2dd4bf); }
+.funnel-row:nth-child(1) .funnel-track i { background: linear-gradient(90deg, #6b7280, #94a3b8); }
+.funnel-row:nth-child(5) .funnel-track i { background: linear-gradient(90deg, #0f9d69, #3ad39c); }
+.funnel-num { font-size: 13px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.funnel-rate { font-size: 11px; font-weight: 700; color: var(--text-3); text-align: right; font-variant-numeric: tabular-nums; }
+.funnel-foot {
+  display: flex; flex-wrap: wrap; gap: 18px; padding: 10px 16px 14px;
+  border-top: 1px solid var(--line); font-size: 11px; color: var(--text-3);
+}
+.funnel-foot b { color: var(--text); font-size: 13px; }
+
+/* The calendar is a glance, not a report: a dot per day, sized by the money,
+ * and the day itself opens underneath when somebody asks for it. */
+.cal-cell { min-height: 34px; align-items: center; justify-content: center; gap: 3px; padding: 4px; }
+.cal-num { font-size: 11px; font-weight: 600; line-height: 1; }
+.cal-dot { display: block; border-radius: 50%; background: #4f9cf9; }
+.cal-cell.has .cal-num { color: var(--text); font-weight: 700; }
+.cal-cell.on { border-color: #4f9cf9; background: color-mix(in srgb, #4f9cf9 14%, transparent); }
+
+@media (max-width: 980px) {
+  .dash-split { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (max-width: 760px) {
   .dash-controls { flex-direction: column; align-items: stretch; }
   .dash-periods, .dash-measures { overflow-x: auto; flex-wrap: nowrap; padding-bottom: 2px; }

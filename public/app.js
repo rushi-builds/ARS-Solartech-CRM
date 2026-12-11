@@ -880,6 +880,7 @@ const ICONS = {
   upload: '<path d="M12 16V4"/><path d="M7.5 9.5L12 5l4.5 4.5"/><path d="M4 20h16"/>',
   docUp: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 17v-4.5"/><path d="M9.8 14.7L12 12.5l2.2 2.2"/>',
   building: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2"/><path d="M10 21v-3h4v3"/>',
+  funnel: '<path d="M3 4h18l-7 8v6l-4 2v-8z"/>',
   tag: '<path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9z"/><circle cx="8" cy="8" r="1.4"/>',
   paperclip: '<path d="M20.5 11.6l-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/>',
   at: '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>',
@@ -1051,7 +1052,7 @@ const S = {
    */
   dash: {
     tab: 'board', period: 'month', measure: 'value', from: '', to: '',
-    data: null, loading: false, error: '', day: '', member: '',
+    data: null, loading: false, error: '', day: '', month: '', member: '',
   },
   /** One lead open, with its history and whatever is half-typed into it. */
   lead: { id: null, row: null, touches: [], loading: false, error: '', form: null },
@@ -8944,24 +8945,67 @@ function dashCalendar(D) {
     <div class="drawer-sec-head">
       <div class="lead"><span class="head-ico grey">${icon('calendar')}</span>
         <div><p class="h-eyebrow">The month</p><h3>${esc(monthName)}</h3></div></div>
-      <small class="hint">A bar under a date is that day's bookings. Click a date for its record.</small>
+      <small class="hint">${flat.filter((c) => c.count).length} day${flat.filter((c) => c.count).length === 1 ? '' : 's'} with work</small>
     </div>
-    <div class="cal-dow">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((x) => `<span>${x}</span>`).join('')}</div>
+    <div class="cal-dow">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((x) => `<span>${x}</span>`).join('')}</div>
     <div class="cal-grid">
       ${weeks.map((w) => w.map((c) => {
         if (!c) return '<div class="cal-cell blank"></div>';
-        const h = c.value > 0 ? Math.max(8, Math.round((c.value / peak) * 100)) : 0;
+        // A dot, not a bar: at this size the bar was a smudge and the number
+        // under the date was unreadable. Size carries the amount, and the day
+        // panel carries the detail, which is where it belongs.
+        const size = c.value > 0 ? 4 + Math.round((c.value / peak) * 8) : 0;
         const isToday = c.date === today;
         const open = S.dash.day === c.date;
         return `<button class="cal-cell${c.count ? ' has' : ''}${isToday ? ' today' : ''}${open ? ' on' : ''}"
-          data-act="dash-day" data-day="${esc(c.date)}">
+          data-act="dash-day" data-day="${esc(c.date)}" title="${esc(c.date)}${c.count ? ' · ' + esc(inrShort(c.value)) : ''}">
           <span class="cal-num">${Number(c.date.slice(8, 10))}</span>
-          ${c.count ? `<span class="cal-amt">${esc(inrShort(c.value))}</span>` : ''}
-          <i class="cal-bar" style="height:${h}%"></i>
+          ${c.count ? `<i class="cal-dot" style="width:${size}px;height:${size}px"></i>` : ''}
         </button>`;
       }).join('')).join('')}
     </div>
     ${S.dash.day ? dashDay(D) : ''}
+  </div>`;
+}
+
+/**
+ * One month, opened from its bar.
+ *
+ * The same table as a day, cut a size larger. It exists because the first thing
+ * anybody does with a bar chart is click the tallest bar, and a bar that does
+ * nothing is a chart that looks unfinished.
+ */
+function dashMonth(D) {
+  const d = D.data;
+  const month = S.dash.month;
+  if (!d || !month) return '';
+  const rows = (d.deals || []).filter((x) => String(x.date || '').slice(0, 7) === month);
+  const pretty = new Date(month + '-01T00:00:00Z').toLocaleString('en-GB', {
+    month: 'long', year: 'numeric', timeZone: 'UTC',
+  });
+  return `<div class="cal-day">
+    <div class="cal-day-head">
+      <div><p class="h-eyebrow">That month</p><h4>${esc(pretty)}</h4></div>
+      <div class="inline">
+        <b>${rows.length}</b> <small class="hint">order${rows.length === 1 ? '' : 's'} ·
+          ${esc(inrShort(rows.reduce((s, r) => s + (Number(r.value) || 0), 0)))}</small>
+        <button class="btn ghost small" data-act="dash-month" data-month="">Close</button>
+      </div>
+    </div>
+    ${rows.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Order</th><th>Customer</th><th class="num">kWp</th><th class="num">MT</th>
+        <th class="num">Value</th><th>Who</th><th></th></tr></thead>
+      <tbody>${rows.map((r) => `<tr>
+        <td><span class="cust">${esc(r.no || r.id)}</span></td>
+        <td>${esc(r.customer || '-')}</td>
+        <td class="num">${r.kwp ? n1(r.kwp) : '-'}</td>
+        <td class="num">${r.mt ? n1(r.mt) : '-'}</td>
+        <td class="num">${inrShort(r.value)}</td>
+        <td>${esc(r.owner_name || '-')}</td>
+        <td class="num"><button class="btn ghost small" data-act="open-order" data-id="${esc(r.id)}">Open</button></td>
+      </tr>`).join('')}</tbody>
+    </table></div>`
+      : `<div class="empty"><span>Nothing was booked in that month.</span></div>`}
   </div>`;
 }
 
@@ -9102,6 +9146,41 @@ function dashRings(D) {
   </div>`;
 }
 
+/**
+ * The funnel, drawn as steps that shrink.
+ *
+ * A CRM's most useful picture is not the month's revenue, it is where the deals
+ * stopped. Each row is a stage, its width is how many leads ever reached that
+ * far, and the number on the right is the rate from the step above - the one
+ * figure that says whether contact, or the site visit, or the quote is what the
+ * shop is losing on.
+ */
+function dashFunnel(fn) {
+  if (!fn || !(fn.steps || []).length) return '';
+  const steps = fn.steps;
+  const top = Math.max(1, ...steps.map((f) => f.reached));
+  return `<div class="card dash-funnel">
+    <div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('funnel')}</span>
+        <div><p class="h-eyebrow">Pipeline</p><h3>Where enquiries stop</h3></div></div>
+      <small class="hint">${fn.openCount} open · ${esc(inrShort(fn.openValue))}</small>
+    </div>
+    <div class="funnel-rows">
+      ${steps.map((f, i) => `<button class="funnel-row" data-act="dash-funnel-tab" data-tab="open">
+        <span class="funnel-name">${esc(f.label)}</span>
+        <span class="funnel-track"><i style="width:${Math.max(6, Math.round((f.reached / top) * 100))}%"></i></span>
+        <span class="funnel-num">${f.reached}</span>
+        <span class="funnel-rate">${i === 0 ? '' : (f.rate === null ? '-' : f.rate + '%')}</span>
+      </button>`).join('')}
+    </div>
+    <div class="funnel-foot">
+      <span><b>${fn.decided}</b> decided</span>
+      <span><b>${fn.winRate === null ? '-' : fn.winRate + '%'}</b> win rate</span>
+      <span><b>${fn.lost}</b> lost · ${esc(inrShort(fn.lostAmount))}</span>
+    </div>
+  </div>`;
+}
+
 /** The whole board tab. */
 function dashBoard() {
   const D = S.dash;
@@ -9116,24 +9195,30 @@ function dashBoard() {
   const measure = d.measure || 'value';
   const t = d.total || { value: 0, tons: 0, kwp: 0, count: 0 };
   const dlt = d.delta || {};
+  const fn = d.funnel || null;
   return `${dashControls(D)}
     <div class="grid cols-4" style="margin-top:12px">
       ${dashTile('Booked value', inrShort(t.value), dlt.value, 'no earlier work', 'accent')}
+      ${dashTile('Open pipeline', fn ? inrShort(fn.openValue) : '-', null, fn ? `${fn.openCount} enquiries` : '', 'blue')}
+      ${dashTile('Win rate', fn && fn.winRate !== null ? fn.winRate + '%' : '-', null,
+        fn ? `${fn.decided} decided` : 'nothing decided', fn && fn.winRate !== null && fn.winRate >= 50 ? 'green' : 'amber')}
       ${dashTile('Orders', String(t.count), dlt.count, 'no earlier work')}
-      ${dashTile('Tonnage', n1(t.tons) + ' MT', dlt.tons, 'no earlier work')}
-      ${dashTile('Capacity', n1(t.kwp) + ' kWp', dlt.kwp, 'no earlier work', 'green')}
     </div>
-    <div class="card" style="margin-top:14px">
+    <div class="dash-split" style="margin-top:14px">
+    <div class="card">
       <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('chart')}</span>
           <div><p class="h-eyebrow">The year</p><h3>Month by month · ${esc(measure)}</h3></div></div>
-        <small class="hint">Average order ${esc(inrShort(d.average || 0))}${(d.targetLine || []).some((x) => x > 0) ? ' · dashed line is the target' : ''}</small>
+        <small class="hint">Average order ${esc(inrShort(d.average || 0))}${(d.targetLine || []).some((x) => x > 0) ? ' · dashed is the target' : ''}</small>
       </div>
       ${chartMonths(d.buckets, d.targetLine, measure)}
+      ${dashMonth(D)}
       ${(d.unattributed || []).length ? `<div class="note" style="margin:10px 16px 0">
         <strong>${d.unattributed.length} name${d.unattributed.length === 1 ? '' : 's'} nobody can be matched to:</strong>
         ${d.unattributed.map((n) => `<span class="pill">${esc(n)}</span>`).join(' ')}
         <small class="hint">Those orders are counted, and shown as Not attributed. Fix them on the order: set the sales owner to a person on the team.</small></div>` : ''}
+    </div>
+    ${dashFunnel(fn)}
     </div>
     ${dashCalendar(D)}
     ${S.dash.member ? dashMember(D) : ''}
@@ -9151,14 +9236,14 @@ function dashBoard() {
           : `<div class="empty"><span>Nothing booked in this period.</span></div>`}
       </div>
     </div>
-    ${dashRings(D)}`;
+    ${dashRings(D)}
+    ${dashTeam(D)}`;
 }
 
 /** The team tab: a total, then a card each, in the colours the charts use. */
-function dashTeam() {
-  const D = S.dash;
+function dashTeam(D) {
   const d = D.data;
-  if (!d) return dashBoard();
+  if (!d) return '';
   const measure = d.measure || 'value';
   const people = d.teams || [];
   const owners = d.owners || [];
@@ -9178,8 +9263,8 @@ function dashTeam() {
         ${n1(mine.reduce((s, r) => s + (Number(r.mt) || 0), 0))} MT</span>
     </button>`;
   };
-  return `${dashControls(D)}
-    <div class="team-total" style="margin-top:12px">
+  return `<div class="dash-sec">
+    <div class="team-total">
       <div><p class="h-eyebrow">The whole team</p><b>${esc(measureText(total, measure))}</b>
         <small>${esc((d.period || {}).range || '')}</small></div>
       <div class="team-total-side">
@@ -9188,27 +9273,30 @@ function dashTeam() {
         <span><b>${esc(inrShort((d.total || {}).value || 0))}</b><small>value</small></span>
       </div>
     </div>
-    <div class="team-grid" style="margin-top:12px">
-      ${people.length ? people.map(card).join('') : `<div class="card"><div class="empty"><span>Nobody holds the sales desk yet.</span>
-        <small class="hint">Give somebody the Sales &amp; CRM tick in Access control and they appear here.</small></div></div>`}
-    </div>
-    ${dashMember(D)}`;
+    <div class="team-grid">
+      ${people.length ? people.map(card).join('') : `<div class="card"><div class="empty"><span>Nobody is in the Sales department yet.</span>
+        <small class="hint">Set a person's department to Sales in the team settings and they appear here.</small></div></div>`}
+    </div>`;
 }
 
 /** The sales page: three tabs, and whichever one is open. */
 function viewSalesDash() {
   const D = S.dash;
   if (!D.data && !D.loading && !D.error) loadDash();
+  // Two tabs, not three. "Who sold what" is not a separate place from "how did
+  // we do": a manager reads the team strip while looking at the month, and
+  // sending them to another tab to answer the next question loses the first one.
+  // The strip sits at the bottom of the dashboard and opens a person in a sheet.
   const tabs = [
     { key: 'board', label: 'Dashboard' },
-    { key: 'team', label: 'Team' },
     { key: 'desk', label: 'Enquiries' },
   ];
+  const tab = D.tab === 'desk' ? 'desk' : 'board';
   return `<div class="dash-tabs">
-    ${tabs.map((t) => `<button class="dash-tab${D.tab === t.key ? ' on' : ''}"
+    ${tabs.map((t) => `<button class="dash-tab${tab === t.key ? ' on' : ''}"
       data-act="dash-tab" data-tab="${t.key}">${esc(t.label)}</button>`).join('')}
   </div>
-  ${D.tab === 'team' ? dashTeam() : (D.tab === 'desk' ? viewSales() : dashBoard())}`;
+  ${tab === 'desk' ? viewSales() : dashBoard()}`;
 }
 
 /** The tab, turned into rows. Kept apart from the markup so the smoke can test it. */
@@ -21771,11 +21859,19 @@ const ACTIONS = {
     S.dash = { ...S.dash, tab: el.dataset.tab || 'board' };
     render();
   },
+  // A funnel step is a question about the enquiries, so it opens them - on the
+  // Enquiries tab, filtered to what is still in play, rather than a dashboard
+  // that filters itself into a shape nobody can read.
+  'dash-funnel-tab': (el) => {
+    S.dash = { ...S.dash, tab: 'desk' };
+    S.sales = { ...S.sales, filter: el.dataset.tab || 'open' };
+    render();
+  },
   'dash-period': (el) => {
     // A chip is a period; "Range" opens the two dates and does not reload until
     // they are given, so typing a date does not fire a request per keystroke.
     const period = el.dataset.period || 'month';
-    S.dash = { ...S.dash, period, day: '' };
+    S.dash = { ...S.dash, period, day: '', month: '' };
     if (period !== 'custom') loadDash(true);
     else render();
   },
@@ -21784,13 +21880,21 @@ const ACTIONS = {
       const box = document.getElementById(id);
       return box && box.value ? box.value : '';
     };
-    S.dash = { ...S.dash, period: 'custom', from: pick('dashFrom'), to: pick('dashTo'), day: '' };
+    S.dash = { ...S.dash, period: 'custom', from: pick('dashFrom'), to: pick('dashTo'), day: '', month: '' };
     loadDash(true);
   },
   'dash-measure': (el) => {
     // Changing the measure must not re-read the book: the server sends every
     // shape for every measure, and the switch is a redraw, not a request.
     S.dash = { ...S.dash, measure: el.dataset.measure || 'value' };
+    render();
+  },
+  // A bar is a month: clicking it opens that month's orders in the day panel's
+  // place, because "what was October" is the same question as "what was the
+  // 5th", asked at a different size.
+  'dash-month': (el) => {
+    const month = el.dataset.month || '';
+    S.dash = { ...S.dash, month: S.dash.month === month ? '' : month, day: '' };
     render();
   },
   'dash-day': (el) => {

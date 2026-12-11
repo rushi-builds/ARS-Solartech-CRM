@@ -110,6 +110,7 @@ import {
   capabilities,
   cleanDeptList,
   departmentsOf,
+  onSalesTeam,
   sharesDept,
   canSeeActivity,
   createAccessRequest,
@@ -305,7 +306,7 @@ import {
 import {
   addMonthsTo, attributor, byOwner, bySource, calendarWeeks, colourFor, dealValue, deltaOf,
   MEASURES, measureTotal, monthBuckets, monthsBetween, OWNER_COLOURS, ownerInk,
-  periodOf, previousPeriod, totalsOf, windowRows, type DealRow, type Measure,
+  inWindow, periodOf, previousPeriod, totalsOf, windowRows, type DealRow, type Measure,
   type Period,
 } from './analytics';
 
@@ -2103,11 +2104,7 @@ async function snapshot(c: any) {
     // anywhere, so the picker and the charts cannot disagree with who actually
     // holds the desk. Cheap: one pass over the users already in memory.
     salesTeam: (users || [])
-      .filter((u: any) => u && u.active && capabilities(
-        u, settings.access, settings.accessPeople,
-        (settings.accessCustom || []).map((d: any) => d.key),
-        settings.accessDept, settings.accessGrants,
-      ).page_sales === true)
+      .filter((u: any) => onSalesTeam(u))
       .map((u: any) => ({ sub: u.sub, name: u.name, dept: u.dept, job_title: u.job_title })),
     // Orders the book cannot attribute to an account: the dashboard offers a fix
     // rather than binning them under "(nobody)" forever.
@@ -4020,10 +4017,34 @@ app.get('/api/sales/board', async (c) => {
     getSettings(c.env.DB),
     listSalesTargets(c.env.DB),
   ]);
-  const ratePerKwp = shopRatePerKwp(settings);
+  // The rate the shop sells at. Settings first; when nobody has set it, the order
+  // book is the better answer than zero - an enquiry with 150 kWp and no typed
+  // value is worth something, and showing the whole pipeline as Rs 0 because a
+  // setting was left blank is the kind of number people stop believing.
+  const settingsRate = shopRatePerKwp(settings);
+  const bookedRate = ((orderRows || []) as any[])
+    .filter((o) => Number(o.kwp) > 0 && Number(o.rate) > 0)
+    .reduce((acc, o) => ({ kwp: acc.kwp + Number(o.kwp), value: acc.value + Number(o.kwp) * Number(o.rate) }), { kwp: 0, value: 0 });
+  const ratePerKwp = settingsRate > 0
+    ? settingsRate
+    : (bookedRate.kwp > 0 ? Math.round(bookedRate.value / bookedRate.kwp) : 0);
 
+  // Who is on the sales team: the accounts that stand in the Sales department.
+  //
+  // This used to be every active account, which put the owner and the design
+  // desk on the sales scoreboard with zero orders against their names - a chart
+  // of people who are not selling. The department is the shop's own answer, and
+  // it is already stored (`dept` + `depts`, folded through `departmentsOf`), so
+  // the team is derived rather than typed a second time.
+  //
+  // Accounts are still built from everybody, because an order may credit a
+  // person who has since moved desks and their name must still resolve; only
+  // the team strip and the team route use `salesAccounts`.
   const accounts = ((userRows || []) as any[])
     .filter((u) => u && u.active)
+    .map((u) => ({ sub: String(u.sub), name: u.name, email: u.email }));
+  const salesAccounts = ((userRows || []) as any[])
+    .filter((u) => onSalesTeam(u))
     .map((u) => ({ sub: String(u.sub), name: u.name, email: u.email }));
   const who = attributor(accounts);
 
@@ -4133,6 +4154,48 @@ app.get('/api/sales/board', async (c) => {
   const leadsIn = (leadRows || []).filter((l: any) =>
     inWindow(String(l.closed_at || l.created_at || '').slice(0, 10), period.from, period.to));
 
+  /**
+   * The funnel, with what it costs to drop out.
+   *
+   * Counts alone flatter a pipeline: "11 contacted" says nothing about whether
+   * contact is where the deals die. Each step carries the step before it and the
+   * rate between them, so the screen can print 24 -> 11 and the 46% beside it,
+   * which is the only number that tells anybody where to spend a morning.
+   *
+   * A lead sits at exactly one stage, so this is a snapshot, not a cohort: it
+   * answers "where is the work standing right now", and the win rate beside it
+   * is computed over decided leads only, never over the whole list.
+   */
+  const stageOrder = ['new', 'contacted', 'measured', 'quoted', 'won', 'lost'];
+  const stageCount = new Map<string, { count: number; amount: number }>();
+  for (const k of stageOrder) stageCount.set(k, { count: 0, amount: 0 });
+  for (const l of (leadRows || []) as any[]) {
+    const stage = stageOrder.includes(String(l.stage)) ? String(l.stage) : 'new';
+    const row = stageCount.get(stage)!;
+    row.count += 1;
+    row.amount += leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+  }
+  const funnelSteps = ['new', 'contacted', 'measured', 'quoted', 'won'].map((k, i, all) => {
+    const here = stageCount.get(k)!;
+    // Won is reached by every lead that is won; every other step is "this far or
+    // further", which is what a funnel means. Lost leads never reach it.
+    const atOrBeyond = all.slice(i).reduce((sum, x) => sum + (stageCount.get(x) || { count: 0 }).count, 0);
+    const prevKey = all[i - 1];
+    const prevAtOrBeyond = prevKey
+      ? all.slice(i - 1).reduce((sum, x) => sum + (stageCount.get(x) || { count: 0 }).count, 0)
+      : atOrBeyond;
+    return {
+      key: k,
+      label: leadStageLabel(k),
+      count: here.count,
+      amount: Math.round(here.amount),
+      reached: atOrBeyond,
+      rate: i === 0 ? null : (prevAtOrBeyond > 0 ? Math.round((atOrBeyond / prevAtOrBeyond) * 100) : null),
+    };
+  });
+  const decided = (stageCount.get('won')!.count) + (stageCount.get('lost')!.count);
+  const winRate = decided > 0 ? Math.round((stageCount.get('won')!.count / decided) * 100) : null;
+
   return c.json({
     ok: true,
     today,
@@ -4149,6 +4212,19 @@ app.get('/api/sales/board', async (c) => {
       count: deltaOf(total.count, beforeTotal.count),
     },
     average: total.count ? Math.round(total.value / total.count) : 0,
+    funnel: {
+      steps: funnelSteps,
+      lost: stageCount.get('lost')!.count,
+      lostAmount: Math.round(stageCount.get('lost')!.amount),
+      decided,
+      winRate,
+      // The pipeline the shop is holding right now, and what it is worth if the
+      // stage rates hold. Cash already booked is not in here.
+      openValue: funnelSteps
+        .filter((f) => f.key !== 'won')
+        .reduce((sum, f) => sum + f.amount, 0),
+      openCount: funnelSteps.filter((f) => f.key !== 'won').reduce((sum, f) => sum + f.count, 0),
+    },
     buckets,
     targetLine: buckets.map((b) => shopTargets.get(b.month) || 0),
     owners,
@@ -4169,7 +4245,21 @@ app.get('/api/sales/board', async (c) => {
         owner_name: o.sales_owner, owner_sub: o.owner_sub,
       })),
     ),
-    teams: accounts.map((a) => ({ sub: a.sub, name: a.name, colour: ownerInk({ colour: owners.findIndex((o) => o.sub === a.sub) }) })),
+    // One row per person in Sales, whether or not they booked anything this
+    // period: a zero is information (nobody has called that person's list), and
+    // hiding it makes the team look smaller than it is.
+    teams: salesAccounts.map((a) => {
+      const line = owners.find((o) => o.sub === a.sub);
+      return {
+        sub: a.sub,
+        name: a.name,
+        colour: ownerInk({ colour: owners.findIndex((o) => o.sub === a.sub) }),
+        value: line ? line.value : 0,
+        tons: line ? line.tons : 0,
+        kwp: line ? line.kwp : 0,
+        count: line ? line.count : 0,
+      };
+    }),
   });
 });
 
@@ -4183,13 +4273,14 @@ app.get('/api/sales/board', async (c) => {
 app.get('/api/sales/team', async (c) => {
   const denied = salesDenied(c);
   if (denied) return denied;
-  const [userRows, settings, deals] = await Promise.all([
-    listUsers(c.env.DB), getSettings(c.env.DB), listOrderRows(c.env.DB),
+  const [userRows, deals] = await Promise.all([
+    listUsers(c.env.DB), listOrderRows(c.env.DB),
   ]);
+  // The same rule as the board: the sales team is the Sales department, not
+  // everybody who can open the page. An admin who can read every desk is not a
+  // salesperson, and the picker must not offer them as one.
   const people = ((userRows || []) as any[])
-    .filter((u) => u && u.active)
-    .filter((u) => capabilities(u, settings.access, settings.accessPeople,
-      (settings.accessCustom || []).map((d: any) => d.key), settings.accessDept, settings.accessGrants).page_sales);
+    .filter((u) => onSalesTeam(u));
   const who = attributor(people.map((u) => ({ sub: String(u.sub), name: u.name, email: u.email })));
   const dealsBy = new Map<string, number>();
   const subs = await c.env.DB
