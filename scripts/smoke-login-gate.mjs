@@ -322,18 +322,17 @@ console.log('\nthe line under the sign-in button says who to ask');
   const d = dom.window.document;
   const hint = d.getElementById('loginHint');
   const text = hint ? hint.textContent.replace(/\s+/g, ' ').trim() : '';
-  ok(!hint.hidden && /^Accounts are managed by your administration\. Contact them for any account-related issues\.$/.test(text),
-    'it says who manages an account, and who to ask', text);
+  ok(!hint.hidden && /^Accounts are managed by your administration\.$/.test(text),
+    'it says who manages an account, in the words the design card uses', text);
   ok(!!hint.querySelector('strong') && hint.querySelector('strong').textContent === 'administration',
     'with the one word worth scanning for in bold');
   ok(!!hint.querySelector('svg.gate-note-ico'), 'and a shield beside it, not a bare paragraph');
-  // The shield is drawn, not typed: a gradient rim, the avatar knocked out of a
-  // disc, and a gear in a gap cut in the rim. A flat one-path glyph was the thing
-  // that looked like a different product on the same screen.
+  // The shield carries a person and a gear, drawn as one set of lines: three
+  // shapes, no bitmapped icon, and nothing to load.
   const svg = hint.querySelector('svg.gate-note-ico');
-  ok(!!svg.querySelector('linearGradient') && svg.querySelectorAll('mask').length === 2,
-    'with a gradient rim, an avatar and a gear cut into it',
-    svg.querySelectorAll('mask').length + ' masks');
+  ok(svg.querySelectorAll('path, circle').length === 3 && !svg.querySelector('image'),
+    'with a body, a head and the gear drawn beside them',
+    svg.querySelectorAll('path, circle').length + ' shapes');
 
   ok(!/otherwise|ask an admin/i.test(text), 'and nothing second-guessing it in the same breath');
 }

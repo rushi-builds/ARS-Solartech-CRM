@@ -5859,27 +5859,166 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .gate-eye.is-on .when-off { display: none; }
 .gate-eye.is-on .when-on { display: block; }
 
-/* The line under the sign-in button: who manages an account. It used to be a
-   grey filled box carrying one long sentence that said "administrator" and then
-   "admin" again - the shape of a sentence nobody finishes. It is a hairline, the
-   shield, and one sentence with the one word worth scanning for in bold.
-   The phone card below sets the same two selectors later, so the warm card it
-   draws there is untouched: only a laptop sees the hairline. */
-.gate-form .note {
-  display: flex; flex-wrap: nowrap; align-items: center; gap: 10px;
-  margin-top: 16px; padding: 13px 0 0; border: 1px solid transparent; border-top-color: var(--line);
-  border-radius: 0; background: none; color: var(--text-2);
-  font-size: 12px; line-height: 1.55;
+/* ── the sign-in card ─────────────────────────────────────────────
+   Drawn to the supplied reference: a navy room, one white card with the solar
+   photograph on the left and a paper panel on the right, the sunset in the
+   photograph matching the warm ribbon that curls over the panel. The values are
+   the reference's own, kept in a single block so the whole screen can be read in
+   one place, and placed before the phone styles so a phone overrides them. */
+.gate {
+  padding: 28px;
+  background:
+    radial-gradient(ellipse at 13% 10%, #263e60 0, transparent 34%),
+    linear-gradient(125deg, #081a38, #102b50 55%, #071a36);
 }
-/* The shield is a column of its own and the sentence takes what is left. Without
-   this the sentence asked for its full width on one line, the row wrapped, and
-   the mark ended up above the words it belongs to - which is not the shape in
-   the reference at any window size. */
+.gate-card {
+  width: min(1500px, 96vw); min-height: 760px;
+  display: grid; grid-template-columns: 1.02fr .98fr;
+  background: #fff; border: 2px solid rgba(255, 255, 255, .75); border-radius: 42px;
+  box-shadow: 0 28px 90px rgba(2, 13, 34, .65); overflow: hidden;
+}
+.gate-brand {
+  position: relative; min-height: 760px; display: flex; flex-direction: column;
+  align-items: center; justify-content: flex-start; gap: 0;
+  padding: 96px 48px 30px; text-align: center; border: 0;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(4, 24, 52, .08)),
+    #0b2b55 url(gate-hero.jpg) center center / cover no-repeat;
+}
+.gate-brand::after { display: none; }
+.gate-brand-top { display: flex; flex-direction: column; align-items: center; gap: 0; }
+.gate-logo { width: min(400px, 82%); aspect-ratio: auto; filter: drop-shadow(0 4px 10px rgba(255, 255, 255, .33)); }
+.gate-tagline {
+  display: flex; align-items: center; justify-content: center; gap: 18px; margin: 34px 0 0;
+  font-size: clamp(17px, 1.6vw, 23px); font-weight: 750; font-style: italic; letter-spacing: -.5px;
+  color: #092d60; white-space: nowrap; text-shadow: 0 2px 10px rgba(255, 255, 255, .9), 0 0 2px rgba(255, 255, 255, .9);
+}
+.gate-tagline::before, .gate-tagline::after {
+  content: ""; display: block; width: 48px; height: 3px; border-radius: 3px;
+  background: linear-gradient(90deg, #ff9a00, #e51d2a);
+}
+.gate-feet {
+  position: absolute; left: 44px; right: 44px; bottom: 28px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.gate-foot {
+  margin: 0; color: #fff; font-size: 13px; letter-spacing: 2px; text-transform: uppercase;
+  text-shadow: 0 2px 6px rgba(0, 19, 45, .85);
+}
+.gate-build {
+  border: 1px solid rgba(255, 255, 255, .55); border-radius: 28px; padding: 10px 20px;
+  letter-spacing: .6px; background: rgba(9, 38, 75, .42); white-space: nowrap;
+}
+
+/* The panel is paper now, so the tokens inside it are the paper ones: the
+   two-step key, the quiet buttons and the grey lines all sit on white without
+   each one needing a colour of its own. */
+.gate-panel {
+  --text: #071e43; --text-2: #3d4f6d; --text-3: #6b7c97;
+  --line: #e3e9f3; --line-2: #d1d9e8; --line-3: rgba(9, 37, 77, .08);
+  --surface: #fff; --surface-2: #f3f6fb; --surface-3: #eaeff7; --field: #fff;
+  --hover: rgba(9, 37, 77, .05); --accent: #0757b8; --accent-soft: #e2edff;
+  position: relative; min-height: 760px; display: block; overflow: hidden;
+  padding: 95px clamp(38px, 5vw, 82px) 65px;
+  background: linear-gradient(145deg, #fff 0%, #fbfcff 72%, #f6f8ff 100%);
+}
+/* Two ribbons, warm at the top and violet at the foot, echoing the sky they
+   sit beside. They are decoration, so they never take a click. */
+.gate-panel::before {
+  content: ""; position: absolute; right: -90px; top: -95px; width: 480px; height: 210px;
+  border-top: 2px solid #ffb16b; border-radius: 50%; transform: rotate(-12deg); opacity: .6;
+  box-shadow: 0 14px 0 -12px #ffb16b, 0 28px 0 -24px #ffb16b, 0 42px 0 -36px #ffb16b;
+  pointer-events: none;
+}
+.gate-panel::after {
+  content: ""; position: absolute; right: -40px; bottom: -85px; width: 470px; height: 160px;
+  border-top: 2px solid #b8a0ff; border-radius: 50%; transform: rotate(-9deg); opacity: .9;
+  box-shadow: 0 -14px 0 -12px #c9baff, 0 -28px 0 -24px #d8ceff, 0 -42px 0 -36px #b8a0ff;
+  pointer-events: none;
+}
+.gate-form {
+  position: relative; z-index: 1; display: block;
+  width: 100%; max-width: 640px; margin: 0 auto;
+}
+.gate-form .h-eyebrow {
+  display: flex; align-items: center; gap: 16px; margin: 0;
+  font-size: 15px; font-weight: 750; letter-spacing: 4px; color: #263c60;
+}
+.gate-form .h-eyebrow::after {
+  content: ""; width: 62px; height: 3px; border-radius: 4px;
+  background: linear-gradient(90deg, #ed1c2b, #ffb000);
+}
+.gate-form h1 {
+  font-family: inherit; font-weight: 800; font-size: clamp(48px, 5vw, 64px);
+  line-height: 1.08; letter-spacing: -2px; color: #071e43; margin: 16px 0 8px;
+}
+.gate-sub { margin: 0 0 38px; color: #536584; font-size: 20px; }
+
+/* One field: the label with its icon on the first line, the input under it, and
+   the eye at the end of the input. The wrapper stays display:contents, so the
+   icon and the input are children of the label and can be placed by this grid. */
+.field {
+  position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr);
+  column-gap: 12px; row-gap: 10px; align-items: center; margin: 0 0 26px;
+}
+.field > span:first-child { grid-area: 1 / 2; font-size: 18px; font-weight: 750; color: #0b2348; }
+.gate-ico { grid-area: 1 / 1; display: block; position: static; transform: none; width: 24px; height: 24px; color: #0b2348; }
+/* Anything else a field carries - a strength meter, a hint - takes the full
+   width under the input rather than being auto-placed in a narrow cell. */
+.field > *:not(span):not(input) { grid-column: 1 / -1; }
+.field input {
+  grid-area: 2 / 1 / 3 / 3; width: 100%; height: 60px; border: 1.5px solid #d1d9e8;
+  border-radius: 17px; padding: 0 22px; font: inherit; font-size: 19px; color: #10264a;
+  background: rgba(255, 255, 255, .66); outline: none;
+  transition: border-color .2s, box-shadow .2s;
+}
+.field input:focus { border-color: #4b8de0; box-shadow: 0 0 0 4px #d9eaff; }
+.field input::placeholder { color: #71809a; }
+.gate-eye {
+  display: grid; place-items: center; position: absolute; right: 16px; bottom: 17px;
+  width: 26px; height: 26px; padding: 0; border: 0; border-radius: 0;
+  background: none; color: #66758d; cursor: pointer;
+}
+.gate-eye svg { width: 22px; height: 22px; }
+
+.gate-form .btn.primary.large {
+  width: 100%; height: 64px; margin: 34px 0 0; border: 0; border-radius: 32px;
+  color: #fff; font-size: 23px; font-weight: 800; cursor: pointer;
+  background: linear-gradient(100deg, #ff9e00 0%, #ff6d00 55%, #ffb000 100%);
+  box-shadow: 0 13px 25px rgba(255, 138, 0, .22), inset 0 1px 0 rgba(255, 255, 255, .54);
+  transition: transform .15s, filter .15s;
+}
+.gate-form .btn.primary.large:hover:not(:disabled) { filter: brightness(1.04); transform: translateY(-1px); }
+.gate-arrow { display: inline-block; margin-left: 16px; font-size: 27px; font-weight: 400; line-height: 1; }
+.gate-form .link-btn {
+  display: block; width: 100%; margin: 32px 0 38px; padding: 0;
+  color: #0758ee; font-size: 18px; font-weight: 750; text-align: center;
+}
+.gate-form .note {
+  display: flex; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 16px;
+  min-height: 62px; margin: 0; padding: 14px 18px; border: 0; border-radius: 20px;
+  background: linear-gradient(100deg, #e8f3ff, #e7eaff); color: #123c7a;
+  font-size: 16px; text-align: center;
+}
 .gate-form .note > span { flex: 1 1 0%; min-width: 0; }
-.gate-form .note strong { color: var(--text); font-weight: 650; }
-.gate-form .note .gate-note-ico {
-  display: block; width: 34px; height: 34px; flex: 0 0 34px; margin: 0; opacity: 1;
-  filter: drop-shadow(0 0 4px rgba(124, 90, 255, 0.24));
+.gate-form .note strong { color: #123c7a; font-weight: 750; }
+.gate-note-ico { display: block; width: 32px; height: 32px; flex: 0 0 32px; margin: 0; color: #0870df; filter: none; }
+
+/* Between a laptop and a phone the card stands on one column: the photograph on
+   top, the form under it, the way the reference does at this step. Phones keep
+   their own card below, so this stops at 641px. */
+@media (max-width: 900px) {
+  .gate { padding: 14px; }
+  .gate-card { grid-template-columns: minmax(0, 1fr); min-height: 0; border-radius: 28px; max-width: 620px; }
+  .gate-brand { min-height: 330px; padding: 44px 24px 74px; }
+  .gate-logo { width: min(300px, 70%); }
+  .gate-tagline { font-size: 15px; margin-top: 22px; white-space: normal; }
+  .gate-feet { left: 20px; right: 20px; bottom: 18px; gap: 8px; }
+  .gate-foot { font-size: 10px; letter-spacing: 1px; }
+  .gate-build { padding: 7px 12px; }
+  .gate-panel { min-height: 0; padding: 44px 28px 52px; }
+  .gate-form h1 { font-size: 40px; }
+  .gate-sub { font-size: 16px; margin-bottom: 28px; }
 }
 
 /* ── the sign-in card on a phone: the ARS sunrise card ─────────────
@@ -5900,8 +6039,12 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
     padding: 26px 16px 24px;
     background: none; border: 0; border-radius: 0; box-shadow: none; overflow: visible;
   }
-  .gate-brand { width: min(300px, 82%); margin: 0 0 22px; padding: 0; background: none; border: 0; }
-  .gate-brand::after, .gate-points, .gate-foot { display: none; }
+  .gate-brand { width: min(300px, 82%); min-height: 0; margin: 0 0 22px; padding: 0; background: none; border: 0; }
+  /* The phone card is its own sheet: no photograph half, no tagline, no build
+     pill, no ribbons over the paper - just the logo over the sunrise and one
+     frosted card under it. */
+  .gate-brand::after, .gate-points, .gate-feet, .gate-tagline,
+  .gate-panel::before, .gate-panel::after { display: none; }
   .gate-brand-top { gap: 0; }
   .gate-logo { width: 100%; margin: 0 auto; }
   .gate-panel {
