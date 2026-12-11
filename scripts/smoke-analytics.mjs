@@ -392,6 +392,16 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/function dashFunnel\(fn\)/.test(app), 'the funnel is drawn on the pipeline page');
   ok(/function dashMonth\(D\)/.test(app), 'the month is drawn as a calendar');
   ok(!/function dashYear\(D\)/.test(app), 'and the year-long bar chart is gone: nobody opens a dashboard to ask about March');
+  // The period is one choice, so it is one control. Seven chips across the top
+  // spent the width of the page listing ways to look at the month.
+  ok(/function dashControls\(D\)/.test(app) && /class="sc-select" data-act="dash-period-pick"/.test(app),
+    'the period is a dropdown, not a row of chips');
+  ok(!/class="sc-chip\$\{[^}]*dash-period/.test(app), 'and the chips are gone from the dashboard');
+  ok(/document\.addEventListener\('change'/.test(app), 'which is wired to change, because a select does not click');
+  ok(/data-act="dash-apply"/.test(app) && /id="dashFrom"/.test(app),
+    'and custom dates still have their own two fields');
+  ok(/\.sc-picker \{[^}]*border-radius/.test(readFileSync('public/styles.css', 'utf8')),
+    'the picker is a control, drawn on the page rather than floating');
 
   // The pipeline is the part of a CRM that is actually worked. It has to be on
   // the board, not behind a tab, and a card has to say what to do next.
