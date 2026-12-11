@@ -5866,12 +5866,16 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
    The phone card below sets the same two selectors later, so the warm card it
    draws there is untouched: only a laptop sees the hairline. */
 .gate-form .note {
-  display: flex; align-items: center; gap: 12px;
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 12px;
   margin-top: 18px; padding: 16px 0 0; border: 1px solid transparent; border-top-color: var(--line);
   border-radius: 0; background: none; color: var(--text-2);
   font-size: 14px; line-height: 1.5;
 }
-.gate-form .note > span { min-width: 0; }
+/* The shield is a column of its own and the sentence takes what is left. Without
+   this the sentence asked for its full width on one line, the row wrapped, and
+   the mark ended up above the words it belongs to - which is not the shape in
+   the reference at any window size. */
+.gate-form .note > span { flex: 1 1 0%; min-width: 0; }
 .gate-form .note strong { color: var(--text); font-weight: 650; }
 .gate-form .note .gate-note-ico {
   display: block; width: 46px; height: 46px; flex: 0 0 46px; margin: 0; opacity: 1;
@@ -5962,7 +5966,7 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   .gate-otp-line { font-size: 13px; }
   .gate-rule { display: block; width: 55px; height: 1px; margin: 18px auto 14px; background: rgba(0, 0, 0, 0.07); }
   .gate-form .note {
-    display: flex; align-items: center; justify-content: center; gap: 12px;
+    display: flex; flex-wrap: nowrap; align-items: center; gap: 12px;
     min-height: 86px; margin: 0; padding: 12px; border: 0; border-radius: 22px;
     background: rgba(255, 226, 191, 0.54);
     color: #171717; font-size: 12px; line-height: 1.55; text-align: center;
