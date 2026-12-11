@@ -4308,14 +4308,53 @@ app.get('/api/sales/board', async (c) => {
   }
   const memberFiles = [...byPerson.entries()].map(([sub, box]) => {
     const decided = box.won + box.lost;
+    // Their own orders, not only the enquiries they carry: a person's file is
+    // read after the month closes, and the month closed on orders. An order
+    // whose enquiry never existed (put in by the office) still belongs to them.
+    const mine = (deals as any[])
+      .filter((x) => String(x.owner_sub || '') === sub)
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    const ordersValue = mine.reduce((n, x) => n + (Number(x.value) || 0), 0);
     return {
       sub,
       name: who.nameFor(sub, null),
       ...box,
+      orders: mine.length,
+      ordersValue,
+      recent: mine.slice(0, 6).map((x) => ({
+        id: String(x.id), no: String(x.no || ''), customer: String(x.customer || ''),
+        date: String(x.date || '').slice(0, 10), value: Number(x.value) || 0,
+      })),
       winRate: decided > 0 ? Math.round((box.won / decided) * 100) : null,
       decided,
     };
   });
+
+  /**
+   * Each person's last twelve months, for their own file.
+   *
+   * This is the one chart on the sales screen, and it is inside a person rather
+   * than on the overview: "how has Ravi gone since January" is a question you
+   * ask about a person, and a shop-wide bar chart on the front page was a large
+   * thing answering a question nobody opened the page to ask.
+   */
+  const membersChart: Record<string, Array<{ month: string; value: number; count: number }>> = {};
+  for (const m of memberFiles) {
+    const months = new Map<string, { value: number; count: number }>();
+    for (let i = 11; i >= 0; i--) {
+      const key = String(addMonthsTo(today.slice(0, 7) + '-01', -i)).slice(0, 7);
+      months.set(key, { value: 0, count: 0 });
+    }
+    for (const deal of deals as any[]) {
+      if (String(deal.owner_sub || '') !== m.sub) continue;
+      const key = String(deal.date || '').slice(0, 7);
+      const box = months.get(key);
+      if (!box) continue;
+      box.value += Number(deal.value) || 0;
+      box.count += 1;
+    }
+    membersChart[m.sub] = [...months.entries()].map(([month, box]) => ({ month, ...box }));
+  }
 
   /**
    * Why the shop loses, and which source actually pays.
@@ -4368,6 +4407,7 @@ app.get('/api/sales/board', async (c) => {
     },
     average: total.count ? Math.round(total.value / total.count) : 0,
     members: memberFiles,
+    membersChart,
     losses: [...lossBy.entries()].map(([key, v]) => ({ key, ...v }))
       .sort((a, b) => b.count - a.count),
     sourceQuality: [...sourceRows.entries()].map(([key, v]) => ({

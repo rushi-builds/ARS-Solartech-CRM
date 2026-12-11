@@ -7324,18 +7324,39 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
    keeps one colour across the bars, the ring, the table dot and their card.
    -------------------------------------------------------------------------- */
 
+/* The tab bar is a segmented control, not a row of loose words: three options
+   that are the whole page, set on one track so the eye reads them as one
+   control and knows the selected one is a position, not a filter. "All
+   enquiries" sits outside the track because it leaves the tabs. */
+.dash-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .dash-tabs {
-  display: flex; gap: 4px; padding: 4px;
-  background: var(--surface); border: 1px solid var(--line);
-  border-radius: 12px; width: fit-content; max-width: 100%; overflow-x: auto;
+  display: inline-flex; gap: 2px; padding: 3px;
+  background: var(--surface-2); border: 1px solid var(--line);
+  border-radius: 11px; max-width: 100%; overflow-x: auto;
 }
 .dash-tab {
   appearance: none; border: 0; background: transparent; cursor: pointer;
-  color: var(--text-2); font: inherit; font-weight: 600; font-size: 13px;
-  padding: 8px 16px; border-radius: 9px; white-space: nowrap;
+  color: var(--text-3); font: inherit; font-weight: 600; font-size: 13px;
+  padding: 8px 18px; border-radius: 8px; white-space: nowrap;
+  transition: color .12s ease, background .12s ease;
 }
-.dash-tab:hover { background: var(--hover); color: var(--text); }
-.dash-tab.on { background: var(--accent-soft); color: var(--accent-text); }
+.dash-tab:hover { color: var(--text); }
+.dash-tab.on {
+  background: var(--surface); color: var(--text);
+  box-shadow: 0 1px 2px rgba(23, 20, 14, .08), 0 0 0 1px var(--line);
+}
+.dash-all {
+  appearance: none; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600;
+  display: inline-flex; align-items: center; gap: 7px; padding: 9px 14px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+  color: var(--text-2);
+}
+.dash-all:hover { border-color: var(--line-2); color: var(--text); }
+.dash-all svg { width: 14px; height: 14px; }
+.dash-all b {
+  font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent-text);
+}
 
 .dash-controls {
   display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
@@ -7881,59 +7902,150 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .sc-goal-pct.done { color: var(--ok); border-color: var(--ok-line); background: var(--ok-soft); }
 .sc-goal-hint { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-3); }
 
-/* ---- calendar ---- */
-.sc-cal-card { display: flex; flex-direction: column; }
-.sc-cal { padding: 2px 0 4px; }
-.sc-cal-dow, .sc-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
-.sc-cal-dow { margin-bottom: 6px; }
+/* ---- the month, and the day beside it ----
+   The calendar is deliberately small: 32px squares, one month, no scrolling.
+   Its job is "which day", answered in a glance. The day's own list is the part
+   that gets read, so it takes twice the width and holds the rows. */
+.sc-month {
+  display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 16px;
+  align-items: stretch;
+}
+.sc-cal-card { display: flex; flex-direction: column; padding-bottom: 14px; }
+.sc-cal { padding: 0 16px; }
+.sc-cal-dow, .sc-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.sc-cal-dow { margin-bottom: 5px; }
 .sc-cal-dow span {
-  font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
-  color: var(--text-3); text-align: center;
+  font-size: 11px; font-weight: 700; color: var(--text-3); text-align: center;
 }
 .sc-cal-day {
   appearance: none; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600;
-  aspect-ratio: 1; border-radius: 9px; border: 1px solid var(--line);
-  background: var(--surface); color: var(--text-2); display: grid; place-items: center;
-  font-variant-numeric: tabular-nums; transition: background .12s ease, color .12s ease;
+  width: 100%; aspect-ratio: 1; border-radius: 8px; border: 1px solid transparent;
+  background: var(--surface-2); color: var(--text-3); display: grid; place-items: center;
+  font-variant-numeric: tabular-nums; transition: background .12s ease, box-shadow .12s ease;
 }
-.sc-cal-day:hover:not(:disabled) { border-color: var(--line-2); background: var(--surface-2); }
-.sc-cal-day.empty { color: var(--text-3); border-color: transparent; }
-.sc-cal-day.has { color: var(--text); border-color: var(--accent-line); }
-.sc-cal-day.l1 { background: var(--accent-soft); }
+.sc-cal-day.empty { background: transparent; }
+.sc-cal-day:hover { box-shadow: inset 0 0 0 1px var(--line-2); }
+.sc-cal-day.has { color: var(--text); background: var(--accent-soft); }
 .sc-cal-day.l2 { background: var(--accent-3); }
 .sc-cal-day.l3 { background: var(--accent-2); }
-.sc-cal-day.l4 { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-.sc-cal-day.today { box-shadow: inset 0 0 0 2px var(--accent); }
+.sc-cal-day.l4 { background: var(--accent); color: var(--accent-ink); }
+.sc-cal-day.empty.has { background: var(--accent-soft); }
+.sc-cal-day.today { box-shadow: inset 0 0 0 2px var(--accent); color: var(--text); }
 .sc-cal-day.on { box-shadow: inset 0 0 0 2px var(--text); }
 .sc-cal-blank { aspect-ratio: 1; }
-
-.sc-cal-legend { display: flex; gap: 14px; padding-top: 4px; }
+.sc-cal-legend { display: flex; gap: 14px; padding: 12px 16px 0; }
 .sc-cal-legend span { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-3); }
-.sc-cal-legend i { width: 10px; height: 10px; border-radius: 3px; border: 1px solid var(--line); }
-.sc-cal-legend .d0 { background: var(--surface); }
-.sc-cal-legend .d2 { background: var(--accent-3); border-color: var(--accent-line); }
-.sc-cal-legend .d4 { background: var(--accent); border-color: var(--accent); }
+.sc-cal-legend i { width: 10px; height: 10px; border-radius: 3px; }
+.sc-cal-legend .d0 { background: var(--surface-2); }
+.sc-cal-legend .d2 { background: var(--accent-3); }
+.sc-cal-legend .d4 { background: var(--accent); }
 
-.sc-cal-list { padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
-.sc-cal-list-head { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--text-2); }
-.sc-cal-row {
-  appearance: none; cursor: pointer; font: inherit; text-align: left; width: 100%;
-  display: grid; grid-template-columns: 8px 1fr auto; gap: 10px; align-items: center;
-  padding: 7px 8px; border: 0; border-radius: 8px; background: none; color: var(--text);
+/* ---- one day, on the right ---- */
+.sc-day { display: flex; flex-direction: column; }
+.sc-today-tag {
+  font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--accent-text); background: var(--accent-soft); border-radius: 5px;
+  padding: 2px 6px; margin-left: 6px; vertical-align: 2px;
 }
-.sc-cal-row:hover { background: var(--surface-2); }
-.sc-cal-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: block; }
-.sc-cal-row span { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sc-cal-row b { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.sc-cal-empty { margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--text-3); }
+.sc-day-list { padding: 0 10px 8px; }
+.sc-day-label {
+  margin: 8px 12px 4px; font-size: 11px; font-weight: 700; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--text-3);
+}
+.sc-day-row {
+  appearance: none; cursor: pointer; font: inherit; text-align: left; width: 100%;
+  display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto; gap: 10px; align-items: center;
+  padding: 9px 12px; border: 0; border-radius: 9px; background: none; color: var(--text);
+}
+.sc-day-row:hover { background: var(--surface-2); }
+.sc-day-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.sc-day-dot.chase { background: var(--bad); }
+.sc-day-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-day-meta { font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.sc-day-row b { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sc-day-foot { margin: 0; padding: 8px 22px 14px; font-size: 11px; color: var(--text-3); }
+
+/* ---- a person's file: their kundali ---- */
+.sc-file { padding-bottom: 6px; }
+.sc-file-head { display: flex; align-items: center; gap: 14px; padding: 20px 22px 16px; }
+.sc-file-avatar {
+  width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center;
+  color: var(--surface); font-size: 15px; font-weight: 700; letter-spacing: .02em; flex: none;
+}
+.sc-file-who { flex: 1 1 auto; min-width: 0; }
+.sc-file-who h2 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -.02em; }
+.sc-file-who p { margin: 3px 0 0; font-size: 12px; color: var(--text-3); }
+.sc-file-kpis {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px;
+  background: var(--line); border-block: 1px solid var(--line);
+}
+.sc-file-kpis > div { background: var(--surface); padding: 14px 22px; display: flex; flex-direction: column; gap: 2px; }
+.sc-file-kpis span { font-size: 11px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: .05em; }
+.sc-file-kpis b { font-size: 22px; font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.sc-file-kpis em { font-style: normal; font-size: 11px; color: var(--text-3); }
+.sc-file-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; padding: 18px 22px 14px; }
+.sc-file-col { min-width: 0; }
+.sc-file-label {
+  margin: 0 0 10px; font-size: 11px; font-weight: 700; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--text-3);
+}
+.sc-file-label-gap { margin-top: 20px; }
+.sc-file-stage {
+  display: grid; grid-template-columns: 72px minmax(0, 1fr) 24px 62px; gap: 10px;
+  align-items: center; padding: 5px 0; font-size: 12px; color: var(--text-2);
+}
+.sc-file-stage.none { opacity: .5; }
+.sc-file-track { height: 6px; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
+.sc-file-track i { display: block; height: 100%; border-radius: 4px; background: var(--member, var(--accent)); }
+.sc-file-stage b { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.sc-file-stage em { font-style: normal; font-size: 11px; color: var(--text-3); text-align: right; }
+.sc-file-open { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 6px; }
+.sc-file-closed {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px;
+  align-items: center; padding: 6px 0; font-size: 12px;
+}
+.sc-file-closed b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.sc-file-pill {
+  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+  padding: 3px 8px; border-radius: 5px;
+}
+.sc-file-pill.won { color: var(--ok); background: var(--ok-soft); }
+.sc-file-pill.lost { color: var(--bad); background: var(--bad-soft); }
+.sc-day-dot.won { background: var(--ok); }
+.sc-file-year { padding: 0 22px 16px; }
+.sc-file-year-head, .sc-file-year-foot {
+  display: flex; align-items: baseline; justify-content: space-between;
+  font-size: 11px; color: var(--text-3);
+}
+.sc-file-year-head { margin-bottom: 8px; }
+.sc-file-year-head span { font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.sc-file-year-head b { font-size: 13px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.sc-file-year-foot { margin-top: 6px; }
+.sc-file-months { display: flex; align-items: flex-end; gap: 5px; height: 68px; }
+.sc-file-months i {
+  flex: 1 1 0; min-width: 6px; border-radius: 3px 3px 0 0; opacity: .9;
+  transition: opacity .12s ease;
+}
+.sc-file-months i:hover { opacity: 1; }
+.sc-file-orders { display: flex; flex-direction: column; }
+
+@media (max-width: 1100px) {
+  .sc-month { grid-template-columns: minmax(0, 1fr); }
+  .sc-file-cols { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .sc-split { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 700px) {
+  .sc-file-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 @media (max-width: 1100px) {
   .sc-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .sc-split { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 700px) {
   .sc-tiles { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .sc-tile { min-height: 0; padding: 16px; }
   .sc-tile-value { font-size: 27px; }
   .sc-cal-day { font-size: 11px; }
+  .sc-day-row { grid-template-columns: 8px minmax(0, 1fr) auto; }
+  .sc-day-meta { display: none; }
 }
