@@ -290,7 +290,7 @@ import {
   buildStatement, buildQuoteDoc, renderDoc, renderStatement, saveEdits,
 } from './docs';
 import { base64Of, bytesOf, driveConfigured, driveRead, driveUpload } from './gdrive';
-import { forceHttpsUrl, httpsTarget, isHttpsRequest } from './https';
+import { forceHttpsUrl, frameAncestorsFor, httpsTarget, isHttpsRequest } from './https';
 import { inr } from './money';
 import { payPlan, payTerm, payWhole, payPctLabel } from './pay';
 import { quoteState, quoteNext, quoteDaysLeft, poCheck, quoteToOrderFields, quoteTotals, quoteExpiry } from './quote';
@@ -431,7 +431,12 @@ app.use('*', async (c, next) => {
   await next();
   const h = new Headers(c.res.headers);
   if (!h.has('X-Content-Type-Options')) h.set('X-Content-Type-Options', 'nosniff');
-  if (!h.has('X-Frame-Options')) h.set('X-Frame-Options', 'SAMEORIGIN');
+  // X-Frame-Options cannot express "this other host may frame me" - it has no
+  // allowlist - so on a preview request it is left off entirely and the CSP's
+  // frame-ancestors decides. Everywhere else the old same-origin rule stands.
+  if (!h.has('X-Frame-Options') && !frameAncestorsFor(c.req.raw).includes('e2b.app')) {
+    h.set('X-Frame-Options', 'SAMEORIGIN');
+  }
   if (!h.has('Referrer-Policy')) h.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   if (!h.has('Permissions-Policy')) h.set('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
   if (!h.has('Content-Security-Policy')) {
@@ -453,7 +458,7 @@ app.use('*', async (c, next) => {
         // makes a browser show a mixed-content warning on an otherwise correct
         // setup.
         "upgrade-insecure-requests",
-        "frame-ancestors 'self'",
+        frameAncestorsFor(c.req.raw),
         "base-uri 'self'",
         "form-action 'self'",
       ].join('; '),

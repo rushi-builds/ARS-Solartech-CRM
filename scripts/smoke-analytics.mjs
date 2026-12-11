@@ -413,12 +413,40 @@ console.log('\nthe wiring: schema, save path, routes');
   const css = readFileSync('public/styles.css', 'utf8');
   ok(/docs\/sales-design-system\.md/.test(readFileSync('docs/sales-design-system.md', 'utf8')) === false,
     'the rules file describes itself rather than pointing at itself');
-  ok(/\.sc-page\s*\{/.test(css) && /\.sc-figure\s*\{/.test(css), 'the sales screen has its own stylesheet block');
+  ok(/\.sc-page\s*\{/.test(css) && /\.sc-tile\s*\{/.test(css), 'the sales screen has its own stylesheet block');
   ok(/font-size: 31px/.test(css), 'a figure is 31px, the reference size');
+  // The four tiles are coloured by role, and the colour is a token pair that
+  // the theme swaps - a tile that is gold in the morning and grey in the dark
+  // is worse than no colour at all.
+  ok(['gold', 'blue', 'violet', 'green'].every((t) => new RegExp('\\.sc-tile\\.' + t + ' \\{').test(css)),
+    'each of the four tiles has its own tone, declared as a class');
+  ok(/--t-blue:[^;]+;[\s\S]*--t-violet:[^;]+;/.test(css) && /html\[data-theme="light"\][\s\S]*--t-blue:/.test(css),
+    'and the tones are theme tokens, so they survive the light and dark switch');
+  ok(/\.sc-tile::before[^{]*\{[^}]*background: var\(--tone/.test(css),
+    'a tile announces its colour on its top edge, not only in its icon');
   ok(/\.sc-card-head h2 \{[^}]*font-size: 15px/.test(css), 'a card title is 15px');
   ok(!/\.sc-[a-z-]+[^{]*\{[^}]*font-size: (8|9|10)px/.test(css),
     'and nothing on this screen is set below 11px - small grey text is what made it unreadable');
   ok(!/preserveAspectRatio="none"/.test(app), 'the chart keeps its shape instead of stretching to the card');
+  // The calendar is a real month, not a list of the busy days: every square
+  // opens, and an empty one says so rather than sitting inert.
+  ok(/function dashCalendar\(D\)/.test(app), 'the month is drawn as a calendar');
+  ok(/data-act="dash-day"/.test(app) && !/data-act="dash-day"[^>]*disabled/.test(app),
+    'and every day of it can be pressed, including the empty ones');
+  ok(/'dash-day': \(el\) =>/.test(app) && /day: /.test(app), 'a day press is handled and remembered');
+  ok(/\.sc-cal-day\.l4 \{[^}]*var\(--accent\)/.test(css), 'a busy day is filled, so the month reads as a shape');
+  // The dashboard has to agree with itself: the chart switches to kWp on a
+  // chip, so the tile above it must switch too, or the page shows two answers.
+  ok(/const booked = measureOf\(t, measure\)/.test(app) && /measureText\(booked, measure\)/.test(app),
+    'the booked tile follows the measure the chart is showing');
+  ok(/measure === 'orders' \? 'Orders booked'/.test(app),
+    'and it is named the same way the board names that measure');
+  // A bar needs something to be a bar of. The pipeline is future work, not a
+  // slice of this month's target, so it gets a number and no bar.
+  ok(/of: 0, money: true, note: 'not part of the target'/.test(app),
+    'the pipeline is not drawn as a fraction of a target it is not part of');
+
+
   // One accent, and the semantic three. A raw hex in a block means the tokens
   // were bypassed, which is how the last build ended up with six blues.
   const salesCss = css.slice(css.indexOf('Sales & CRM - the screen'));
