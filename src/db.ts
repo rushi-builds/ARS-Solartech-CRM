@@ -3605,6 +3605,9 @@ const LEAD_COLS = [
   'kwp', 'value', 'quote_id', 'order_id',
   'follow_up_on', 'last_touch_at', 'lost_reason', 'lost_note', 'notes',
   'response_days', 'closed_at',
+  // Where it arrived from, the sender's own id for it, and when it last came in.
+  // Written by the intake route; a lead typed by hand leaves them null.
+  'channel', 'external_id', 'last_inbound_at',
 ];
 
 /** Lead numbers are sequential and read as LD-001. */
@@ -3743,6 +3746,9 @@ export async function saveLead(
     lost_note: stage === 'lost' ? text(input.lost_note, 1000) : null,
     notes: text(input.notes, 4000),
     response_days: num(input.response_days),
+    channel: text(input.channel, 24),
+    external_id: text(input.external_id, 160),
+    last_inbound_at: text(input.last_inbound_at, 30),
     closed_at: stage === 'won' || stage === 'lost' ? date(input.closed_at) || (existing && existing.closed_at) || at.slice(0, 10) : null,
   };
 
@@ -3757,6 +3763,116 @@ export async function saveLead(
     ).bind(id, no, ...LEAD_COLS.map((k) => cols[k]), at, by).run();
   }
   return { id, no, created: !existing };
+}
+
+// ------------------------------------------------------------------ connections
+
+export type ConnectionRow = {
+  key: string;
+  enabled: number;
+  label: string | null;
+  secret: string | null;
+  config: string | null;
+  last_at: string | null;
+  last_note: string | null;
+  last_ok: number | null;
+  created_at: string;
+  created_by: string | null;
+  updated_at: string | null;
+  updated_by: string | null;
+};
+
+export async function listConnections(db: D1Database): Promise<ConnectionRow[]> {
+  const res = await db.prepare('SELECT * FROM sales_connections').all<ConnectionRow>();
+  return (res.results || []) as ConnectionRow[];
+}
+
+export async function getConnection(db: D1Database, key: string): Promise<ConnectionRow | null> {
+  const row = await db.prepare('SELECT * FROM sales_connections WHERE key = ?').bind(key).first<ConnectionRow>();
+  return row || null;
+}
+
+/**
+ * Save a channel. A key that is not in the registry is refused by the route, not
+ * here - this only writes what it is handed.
+ *
+ * An empty `secret` from the form means "keep the one you have", because the
+ * screen never sends the secret back to the browser: the field is blank on
+ * purpose and blanking a working hook by saving the page would be a real bug.
+ */
+export async function saveConnection(
+  db: D1Database,
+  key: string,
+  patch: { enabled?: boolean; label?: string | null; secret?: string | null; config?: string | null },
+  by: string,
+): Promise<void> {
+  const now = nowISO();
+  const before = await getConnection(db, key);
+  const enabled = patch.enabled === undefined ? (before ? before.enabled : 0) : (patch.enabled ? 1 : 0);
+  const secret = patch.secret === undefined ? (before ? before.secret : null) : patch.secret;
+  const label = patch.label === undefined ? (before ? before.label : null) : patch.label;
+  const config = patch.config === undefined ? (before ? before.config : null) : patch.config;
+  if (before) {
+    await db.prepare(
+      'UPDATE sales_connections SET enabled = ?, label = ?, secret = ?, config = ?, updated_at = ?, updated_by = ? WHERE key = ?',
+    ).bind(enabled, label, secret, config, now, by, key).run();
+  } else {
+    await db.prepare(
+      `INSERT INTO sales_connections (key, enabled, label, secret, config, created_at, created_by, updated_at, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(key, enabled, label, secret, config, now, by, now, by).run();
+  }
+}
+
+/** Record what the last arrival did, so the card can say "last lead: 6 min ago". */
+export async function markConnection(
+  db: D1Database, key: string, ok: boolean, note: string,
+): Promise<void> {
+  await db.prepare(
+    'UPDATE sales_connections SET last_at = ?, last_ok = ?, last_note = ? WHERE key = ?',
+  ).bind(nowISO(), ok ? 1 : 0, String(note || '').slice(0, 300), key).run();
+}
+
+export type IntakeRow = {
+  id: string; channel: string; at: string; external_id: string | null;
+  lead_id: string | null; outcome: string; note: string | null; payload: string | null;
+};
+
+/**
+ * What arrived, and what became of it.
+ *
+ * The payload is stored because the interesting row is the one that failed: a
+ * channel that "stopped working" is nearly always a sender that changed the name
+ * of a field, and the only way to see that is the body it actually sent.
+ */
+export async function recordIntake(
+  db: D1Database,
+  row: { channel: string; externalId?: string | null; leadId?: string | null; outcome: string; note?: string | null; payload?: unknown },
+): Promise<string> {
+  const id = `SI-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  let payload: string | null = null;
+  try {
+    payload = row.payload === undefined ? null : JSON.stringify(row.payload).slice(0, 4000);
+  } catch {
+    payload = null;
+  }
+  await db.prepare(
+    `INSERT INTO sales_intake (id, channel, at, external_id, lead_id, outcome, note, payload)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(
+    id, row.channel, nowISO(), row.externalId || null, row.leadId || null,
+    row.outcome, row.note ? String(row.note).slice(0, 300) : null, payload,
+  ).run();
+  return id;
+}
+
+/** The last few arrivals, newest first: the "what has it brought" strip. */
+export async function listIntake(db: D1Database, limit = 40): Promise<IntakeRow[]> {
+  const res = await db
+    .prepare('SELECT id, channel, at, external_id, lead_id, outcome, note, payload FROM sales_intake ORDER BY at DESC LIMIT ?')
+    .bind(Math.max(1, Math.min(200, limit)))
+    .all<IntakeRow>();
+  return (res.results || []) as IntakeRow[];
 }
 
 export async function deleteLead(db: D1Database, id: string): Promise<boolean> {

@@ -68,7 +68,10 @@ console.log('\nthe period a chip asks for');
   eq(A.periodOf('fy', '2026-02-10').from, '2025-04-01', 'and in February it is still last April');
   eq(A.periodOf('quarter', '2026-12-10').from, '2026-10-01', 'the quarter is Oct-Dec');
   eq(A.periodOf('quarter', '2026-05-02').from, '2026-04-01', 'and Apr-Jun in May');
-  eq(A.periodOf('12m', TODAY).from, '2025-12-11', 'twelve months is 365 days back');
+  // Twelve whole months, not 365 days: a window that starts on the 11th cuts
+  // the month at each end in half and draws a bar for a month it half counted.
+  eq(A.periodOf('12m', TODAY).from, '2026-01-01', 'twelve months starts on the first of the month');
+  eq(A.periodOf('12m', '2026-12-31').from, '2026-01-01', 'and is the same window at month end');
   eq(A.periodOf('all', TODAY).from, '', '"all" has no start');
   // A backwards custom range is a typo, not a window that contains nothing.
   const c = A.periodOf('custom', TODAY, { from: '2026-12-31', to: '2026-12-01' });
@@ -328,7 +331,9 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/ALTER TABLE orders ADD COLUMN owner_sub TEXT/.test(schema), 'the order carries the account, not just the name');
   ok(/ALTER TABLE leads ADD COLUMN from_sub TEXT/.test(schema), 'a lead remembers who referred it');
   ok(/idx_orders_owner/.test(schema), 'and the dashboard\'s grouping column is indexed');
-  ok(/SCHEMA_VERSION = 40/.test(schema), 'the shape is versioned for it');
+  // The dashboard's own version was 40; connections moved it on. What matters
+  // here is that the shape is versioned at all, not which number it reached.
+  ok(/SCHEMA_VERSION = (4[1-9]|[5-9]\d)/.test(schema), 'the shape is versioned for it');
   ok(/backfillOrderOwners/.test(schema), 'old orders are given an owner, once');
   // The rule that makes the backfill safe: only a name that resolves to one
   // account is written. A second match must leave the order alone.
@@ -372,12 +377,17 @@ console.log('\nthe wiring: schema, save path, routes');
   // Two tabs. "Who sold what" is read while looking at the month, so it belongs
   // on the dashboard; a third tab loses the month the moment you open it.
   const app = readFileSync('public/app.js', 'utf8');
-  ok(/\{ key: 'board', label: 'Dashboard' \},\s*\{ key: 'desk', label: 'Enquiries' \}/.test(app),
-    'the sales page has two tabs: the dashboard and the enquiries');
-  ok(!/key: 'team', label: 'Team'/.test(app), 'and no separate Team tab to lose the month in');
-  ok(/function dashTeam\(D\)/.test(app), 'the team strip is a section of the dashboard');
-  ok(/function dashFunnel\(fn\)/.test(app), 'the funnel is drawn on the dashboard');
-  ok(/function dashMonth\(D\)/.test(app), 'and a bar opens its month, because a bar that does nothing looks unfinished');
+  ok(/key: 'board', label: 'Dashboard'/.test(app), 'the sales page opens on the dashboard');
+  ok(/key: 'pipeline', label: 'Pipeline'/.test(app), 'the pipeline has its own tab, because a board needs width');
+  ok(/key: 'desk', label: 'Enquiries'/.test(app), 'and the enquiry list has the third');
+  ok(/key: 'members', label: 'Members'/.test(app), 'Members is the fourth, which is the tab the shop asked for');
+  ok(/function dashMembersPage\(D\)/.test(app), 'and it is a page of its own, not the dashboard again');
+  ok(/function dashMember\(D\)/.test(app), 'with a person opened into their file');
+  ok(!/key: 'team', label: 'Team'/.test(app), 'and there is no Team tab to lose the month in');
+  ok(/function dashPeople\(D\)/.test(app), 'the team is also a strip on the dashboard, one row each');
+  ok(/\bsc-person-dot\b/.test(readFileSync('public/app.js', 'utf8')), 'a row is a dot, a name, a bar and a number');
+  ok(/function dashFunnel\(fn\)/.test(app), 'the funnel is drawn on the pipeline page');
+  ok(/function dashMonthPane\(D\)/.test(app), 'and a bar opens its month, because a bar that does nothing looks unfinished');
 
   // The pipeline is the part of a CRM that is actually worked. It has to be on
   // the board, not behind a tab, and a card has to say what to do next.
@@ -386,6 +396,35 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/nextActionFor/.test(worker), 'every card carries its next action from the server');
   ok(/stageOdds/.test(worker), 'the forecast is weighted by rates, not by a constant');
   ok(/stageDwell/.test(worker), 'and the board knows how long a stage usually takes here');
+
+  // One person's file, and the two lists that explain the month.
+  ok(/function dashQuality\(D\)/.test(app), 'the dashboard says why deals were lost and which channel pays');
+  ok(/const file = \(d\.members \|\| \[\]\)\.find/.test(app), 'a member sheet is keyed on the account, not the name');
+  ok(/sc-sheet-strip/.test(app), 'and a rep with enquiries and no order still gets a sheet worth opening');
+  ok(/members: memberFiles/.test(worker), 'the board answers with each person\'s own funnel');
+  ok(/sourceQuality:/.test(worker), 'and with what each channel actually converted');
+  ok(/losses:/.test(worker), 'and with what the losses were worth, by reason');
+  // A person with enquiries but no order must still be clickable on the board.
+  ok(/const ownerSeen = new Set/.test(worker), 'a rep with enquiries but no order still has a line to click');
+
+  // The design rules are a file, and the screen is checked against them rather
+  // than against a memory of what it looked like. The rules that are mechanical
+  // are checked here; the rest are looked at.
+  const css = readFileSync('public/styles.css', 'utf8');
+  ok(/docs\/sales-design-system\.md/.test(readFileSync('docs/sales-design-system.md', 'utf8')) === false,
+    'the rules file describes itself rather than pointing at itself');
+  ok(/\.sc-page\s*\{/.test(css) && /\.sc-figure\s*\{/.test(css), 'the sales screen has its own stylesheet block');
+  ok(/font-size: 31px/.test(css), 'a figure is 31px, the reference size');
+  ok(/\.sc-card-head h2 \{[^}]*font-size: 15px/.test(css), 'a card title is 15px');
+  ok(!/\.sc-[a-z-]+[^{]*\{[^}]*font-size: (8|9|10)px/.test(css),
+    'and nothing on this screen is set below 11px - small grey text is what made it unreadable');
+  ok(!/preserveAspectRatio="none"/.test(app), 'the chart keeps its shape instead of stretching to the card');
+  // One accent, and the semantic three. A raw hex in a block means the tokens
+  // were bypassed, which is how the last build ended up with six blues.
+  const salesCss = css.slice(css.indexOf('Sales & CRM - the screen'));
+  ok(salesCss.length > 4000, 'and the screen block is one block, so it can be read against the rules');
+  ok(!/#[0-9a-f]{3,6}\b/i.test(salesCss.replace(/--s-[a-z]+:[^;]+;/g, '')),
+    'and the screen uses the tokens, not its own hex colours');
 }
 
 // ---------------------------------------------------------------------------

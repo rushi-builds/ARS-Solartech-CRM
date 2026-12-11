@@ -137,6 +137,7 @@
     "smoke:analytics": "node scripts/smoke-analytics.mjs",
     "smoke:access-hold": "node scripts/smoke-access-hold.mjs",
     "smoke:access-saved": "node scripts/smoke-access-saved.mjs",
+    "smoke:connections": "node scripts/smoke-connections.mjs",
     "smoke:today-board": "node scripts/smoke-today-board.mjs"
   },
   "dependencies": {

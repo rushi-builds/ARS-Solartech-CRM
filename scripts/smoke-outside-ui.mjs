@@ -197,7 +197,7 @@ ok(ctx.empty.includes('challan'), 'in the shop own word for it');
 console.log('\nschema and the snapshot');
 ok(/CREATE TABLE IF NOT EXISTS outside_jobs/.test(schema), 'the table is in the schema');
 ok(/CREATE TABLE IF NOT EXISTS outside_jobs/.test(sql), 'and mirrored into schema.sql');
-ok(/SCHEMA_VERSION = 40/.test(schema), 'the schema version moved to 40');
+ok(/SCHEMA_VERSION = (4[0-9]|[5-9]\d)/.test(schema), 'the schema version moved for it');
 ok(/'outside_jobs'/.test(schema), 'a changed job wakes the open tabs');
 ok(/CREATE UNIQUE INDEX IF NOT EXISTS idx_outside_once/.test(schema),
   'one vendor process per challan is unique, so a bill cannot be paid twice');

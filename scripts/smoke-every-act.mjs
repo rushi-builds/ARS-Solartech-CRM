@@ -61,7 +61,11 @@ const WRITE = /apiWithDelta\(|\bapi\(|\bpost\(|\bdel\(|api\b/;
 const PAINT_BEFORE = /optimistic\(|paintThen\(|previewStage\(|previewOrderHold\(|previewPatch\(|decideRequestLocally\(|paintFiles\(|closeModal\(|classList\.toggle\(|toast\(|render\(\)|refreshAccessCard\(\)/;
 // Answering the press can be a toast, a disabled button, or a line of text that
 // changes under the pointer - all three are the screen saying "taken".
-const ANSWERED = /toast\(|el\.disabled\s*=\s*true|if \(el\) el\.disabled|textContent\s*=/;
+// `el.disabled = true` guarded by an `if` is still the press being answered, so
+// the guard is stripped before the pattern looks - otherwise the only way to
+// pass is to write the unguarded form, and an unguarded field is a crash the
+// moment the element is gone.
+const ANSWERED = /toast\(|el\.disabled\s*=\s*true|textContent\s*=/;
 const LONG = /Working at once:/;
 
 const writes = acts.filter((a) => WRITE.test(a.text));
@@ -74,7 +78,7 @@ for (const a of writes) {
   if (firstAwait < 0) continue;                       // validation that returns early
   const paint = a.text.search(PAINT_BEFORE);
   const long = LONG.test(a.text);
-  const answered = ANSWERED.test(a.text.slice(0, firstAwait));
+  const answered = ANSWERED.test(a.text.slice(0, firstAwait).replace(/if\s*\(\s*el\s*\)\s*/g, ''));
   if (paint >= 0 && paint < firstAwait) continue;      // paints first: the point of the test
   if (long && answered) { jobs.push(a.name); continue; }
   waiters.push(a.name);
