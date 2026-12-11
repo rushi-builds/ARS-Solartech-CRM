@@ -245,6 +245,24 @@ export function departmentsOf(u: { dept?: string | null; depts?: string | null }
 }
 
 /**
+ * Is this person on the sales team?
+ *
+ * One rule, in one place, because it is asked in three: who the board scores,
+ * who the order form may credit, and who the team route lists. It was once the
+ * access tick alone, which put the owner and the design desk on the sales
+ * scoreboard with zero orders beside their names - a chart of people who are not
+ * selling. The department is the shop's own answer to "who sells", and it is
+ * already stored, so it is read rather than typed a second time.
+ *
+ * Accessibility is a different question and stays where it is: `page_sales`
+ * decides who may open the page, this decides who the page is about.
+ */
+export function onSalesTeam(u: { active?: boolean | number; dept?: string | null; depts?: string | null } | null): boolean {
+  if (!u || !u.active) return false;
+  return departmentsOf(u).includes('Sales');
+}
+
+/**
  * A department list, cleaned for storage.
  *
  * Keeps the order the shop typed - the first is the primary - folds every name
@@ -1178,6 +1196,12 @@ export type OrderRow = {
   due_date: string | null;
   priority: string | null;
   sales_owner: string | null;
+  /**
+   * The account that brought the order. Nullable because the book predates it.
+   * Every per-person figure reads this and only falls back to `sales_owner` where
+   * the screen can say it is guessing; see `backfillOrderOwners` in schema.ts.
+   */
+  owner_sub?: string | null;
   o_des: number | null;
   o_pro: number | null;
   o_prd: number | null;
@@ -1561,7 +1585,7 @@ export async function saveOrder(db: D1Database, id: string, body: Record<string,
     return String(v);
   };
   const cols = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'tables', 'rate', 'gst',
-    'pay_advance', 'pay_before_dispatch', 'pay_after_delivery', 'po_date', 'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks', 'ref', 'status', 'design_ready'];
+    'pay_advance', 'pay_before_dispatch', 'pay_after_delivery', 'po_date', 'conf_date', 'due_date', 'priority', 'sales_owner', 'owner_sub', 'o_des', 'o_pro', 'o_prd', 'remarks', 'ref', 'status', 'design_ready'];
   if (isNew) {
     const vals = cols.map((c) => (f(c) === undefined ? null : f(c)));
     await db
@@ -3575,6 +3599,9 @@ export type LeadRow = {
 const LEAD_COLS = [
   'prospect', 'customer_id', 'project', 'site', 'stage', 'source',
   'owner_sub', 'owner_name', 'phone', 'email', 'contact',
+  // Who referred it, when that is not the owner. The chain from "whose enquiry"
+  // to "whose order" runs through this column.
+  'from_sub',
   'kwp', 'value', 'quote_id', 'order_id',
   'follow_up_on', 'last_touch_at', 'lost_reason', 'lost_note', 'notes',
   'response_days', 'closed_at',
@@ -3699,6 +3726,7 @@ export async function saveLead(
     source: text(input.source, 40),
     owner_sub: text(input.owner_sub, 80),
     owner_name: text(input.owner_name, 120),
+    from_sub: text(input.from_sub, 80),
     phone: text(input.phone, 40),
     email: text(input.email, 160),
     contact: text(input.contact, 120),
