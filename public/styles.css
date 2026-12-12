@@ -7814,7 +7814,10 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .sc-measures { display: flex; gap: 5px; flex-wrap: wrap; }
 .sc-measures .sc-chip { padding: 6px 11px; font-size: 11px; }
 
-.sc-month { border-top: 1px solid var(--s-line); padding: 16px 22px 6px; }
+/* The old month strip, kept for its heading rules only. Its padding indented
+   the whole calendar row 22px inside a page whose other cards start at the
+   edge, which is why the calendar looked pushed in on the screenshot. */
+.sc-month { border-top: 0; padding: 0; }
 .sc-month-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
 .sc-month-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
 .sc-month-head p { margin: 4px 0 0; font-size: 12px; color: var(--s-muted); }
@@ -8285,7 +8288,7 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
    told from its neighbour without reading the legend twice. Nothing new is
    invented: the greens, blues and reds are the ones the app already uses for
    ok, info and bad. */
-.sc-two { display: grid; grid-template-columns: minmax(0, 1.62fr) minmax(0, 1fr); gap: 14px; align-items: stretch; }
+.sc-two { display: grid; grid-template-columns: minmax(0, 1.62fr) minmax(0, 1fr); gap: 18px; align-items: stretch; }
 .sc-two-even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 @media (max-width: 1080px) { .sc-two, .sc-two-even { grid-template-columns: minmax(0, 1fr); } }
 
@@ -8403,7 +8406,7 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .sc-star.quiet .star-body { align-items: flex-start; }
 
 /* ---- the calendar, at the size the reference asks for ---- */
-.sc-month { grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 14px; }
+.sc-month { grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 18px; align-items: stretch; }
 .sc-cal-day { height: 34px; font-size: 12.5px; border-radius: 9px; background: var(--surface-2); }
 .sc-cal-day.empty { background: transparent; color: var(--text-3); }
 .sc-cal-day.has { background: var(--surface-3); }
@@ -8486,7 +8489,11 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .sc-tl-body b { font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sc-tl-body em { font-style: normal; font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sc-tl-val { font-size: 11.5px; font-weight: 650; color: var(--text-2); white-space: nowrap; }
-.sc-day-quiet { display: flex; align-items: center; gap: 10px; padding: 16px 0; color: var(--text-3); }
+.sc-day-quiet {
+  display: flex; align-items: center; gap: 10px; padding: 18px 16px; color: var(--text-3);
+  background: var(--surface-2); border: 1px dashed var(--line-2); border-radius: 11px;
+  margin: 4px 0 6px;
+}
 .sc-day-quiet svg { width: 18px; height: 18px; flex: none; }
 .sc-day-quiet p { margin: 0; font-size: 11.5px; line-height: 1.5; }
 .sc-day-foot { display: flex; align-items: center; gap: 10px; padding: 9px 16px 12px; border-top: 1px solid var(--line); }
@@ -8535,3 +8542,21 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
    row of four squeezed into 700px, which is what the screenshot showed. */
 @media (max-width: 900px) { .sc-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; } }
 @media (max-width: 520px) { .sc-tiles { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---- one plus, one size ----
+   The empty-state button in "Most on it" inherited an unconstrained svg and
+   drew a 90px cross down the card. Every icon inside a card's body is 14px, and
+   the button is a button. */
+.sc-star .sc-btn,
+.sc-star .sc-btn svg { width: auto; }
+.sc-star .sc-btn svg { width: 14px; height: 14px; flex: none; }
+.sc-star.quiet .sc-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 12px; font-size: 12px; font-weight: 600;
+}
+.sc-day-quiet svg, .sc-empty svg { width: 16px; height: 16px; flex: none; }
+
+/* The tiles and the two-up rows keep one gutter, so a card never starts a few
+   pixels inside the one above it. */
+.sc-page > .sc-two + .sc-month,
+.sc-page > .sc-month + .sc-two { margin-top: 0; }
