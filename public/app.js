@@ -910,6 +910,10 @@ const ICONS = {
   user: '<circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/>',
   // The chevron on every picker, so a closed control reads as a list.
   chevron: '<path d="M6 9.5l6 6 6-6"/>',
+  // The calendar's month arrows. There was no left/right pair, and a lone
+  // chevron pointing down is not a "previous".
+  back: '<path d="M14.5 6l-6 6 6 6"/>',
+  next: '<path d="M9.5 6l6 6-6 6"/>',
   // Show / hide what is being typed in a password field.
   eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.7"/>',
   // The two social links a profile card can carry. Instagram is a camera,
@@ -1058,7 +1062,7 @@ const S = {
    */
   dash: {
     tab: 'board', period: 'month', measure: 'value', from: '', to: '',
-    data: null, loading: false, error: '', day: '', month: '', member: '',
+    data: null, loading: false, error: '', day: '', month: '', member: '', chartBar: '', calMonth: '',
   },
   /** One lead open, with its history and whatever is half-typed into it. */
   lead: { id: null, row: null, touches: [], loading: false, error: '', form: null },
@@ -9101,9 +9105,13 @@ function dashBoard() {
   // opens a CRM in the morning to ask.
   return `<div class="sc-page">
     ${dashTiles(D)}
+    <div class="sc-two">
+      ${dashTrend(D)}
+      ${dashRing(D)}
+    </div>
     ${dashMonth(D)}
-    <div class="sc-split sc-split-even">
-      ${dashTargets(D)}
+    <div class="sc-two sc-two-even">
+      ${dashStar(D)}
       ${dashPeople(D)}
     </div>
     ${S.dash.member ? dashMember(D) : ''}
@@ -9146,22 +9154,22 @@ function dashTiles(D) {
       delta: bookedDelta,
     })}
     ${dashTile({
-      key: 'pipeline', icon: 'layers', tone: 'blue', label: 'Open pipeline',
-      value: fn ? inrShort(fn.openValue) : '-',
-      note: fn ? deal(fn.openCount) : 'nothing open',
-      foot: 'not yet won or lost',
+      key: 'pipeline', icon: 'layers', tone: 'blue', label: 'Enquiries in play',
+      value: String(fn ? fn.openCount : 0),
+      note: fn ? `${inrShort(fn.openValue)} open pipeline` : 'nothing open',
+      foot: fn && fn.decided ? `${fn.decided} decided so far` : 'nothing closed yet',
     })}
     ${dashTile({
       key: 'win', icon: 'target', tone: 'violet', label: 'Win rate',
       value: fn && fn.winRate !== null ? fn.winRate + '%' : '-',
-      note: fn ? `${fn.decided} decided` : 'nothing decided yet',
-      foot: fn && fn.decided ? `${fn.decided} closed` : 'no result to rate yet',
+      note: fn ? `${fn.decided} enquiries decided` : 'nothing decided yet',
+      foot: fn && fn.lost ? `${fn.lost} lost · ${inrShort(fn.lostAmount)}` : 'nothing lost yet',
     })}
     ${dashTile({
-      key: 'orders', icon: 'check', tone: 'green', label: 'Orders',
+      key: 'orders', icon: 'check', tone: 'green', label: 'Orders won',
       value: String(t.count),
       note: `${n1(t.tons)} MT · ${n1(t.kwp)} kWp`,
-      foot: 'delivered to date',
+      foot: `avg ${inrShort(d.average || 0)} an order`,
     })}
   </div>`;
 }
@@ -9178,6 +9186,217 @@ function dashTile(o) {
     <p class="sc-tile-note">${o.note}</p>
     <div class="sc-tile-foot">
       <span class="sc-tile-delta ${dir}">${esc(o.foot)}</span>
+    </div>
+  </div>`;
+}
+
+/**
+ * The periods the chart offers, in the order a person thinks in.
+ *
+ * A select rather than a row of chips: the row was tried and it was the widest
+ * thing on the page. The grain follows the pick - a month is days, a year is
+ * months - so one control answers "how is it going" at every size.
+ */
+const PERIOD_CHOICES = [
+  { key: 'month', label: 'This month' },
+  { key: 'last', label: 'Last month' },
+  { key: 'quarter', label: 'This quarter' },
+  { key: 'fy', label: 'This financial year' },
+  { key: '12m', label: 'Last 12 months' },
+  { key: 'all', label: 'Everything' },
+];
+
+/**
+ * The trend: what came in, what was booked, what was said no to - side by side.
+ *
+ * Three bars per column, because the question is a comparison and a single bar
+ * cannot make one. The grain follows the period control: "this month" is days,
+ * "this year" is months. Hovering a column names the day and its numbers in the
+ * tooltip; the tallest bar sets the scale, and a line across the top is the
+ * target, because a bar chart with no line cannot tell you if the month was good.
+ */
+function dashTrend(D) {
+  const d = D.data;
+  const t = d.trend || { grain: 'month', bars: [] };
+  const bars = t.bars || [];
+  const grain = t.grain === 'day' ? 'day' : 'month';
+  if (!bars.length) {
+    return `<div class="sc-card"><div class="sc-card-head"><div><h2>Trend</h2><p>Nothing to plot yet.</p></div></div>
+      <p class="sc-empty">Add an enquiry and the bars appear.</p></div>`;
+  }
+  // The ceiling is the tallest of everything drawn, so a bar never overflows the
+  // card and the target line never sits above the plot by accident.
+  const peak = Math.max(1, ...bars.map((b) => Math.max(Number(b.won) || 0, Number(b.open) || 0)));
+  const targets = (d.targetLine || []).map((x) => Number(x) || 0);
+  const line = grain === 'month' ? (targets.length === bars.length ? targets : []) : [];
+  const ceiling = Math.max(peak, ...line, 1);
+  // Only the ends and the middle are labelled: a day number on every column of
+  // a month is a wall of digits, and the tooltip carries the rest.
+  const dense = bars.length > 16;
+  const chosen = S.dash.chartBar || '';
+  return `<div class="sc-card sc-trend">
+    <div class="sc-card-head">
+      <div class="sc-card-lead"><span class="sc-head-ico">${icon('chart')}</span>
+        <div><p class="sc-eyebrow">${esc((d.period || {}).label || 'This period')}</p>
+          <h2>Enquiries, orders and losses</h2></div></div>
+      <select class="tr-pick" data-act="dash-period-pick" aria-label="Which period">
+        ${PERIOD_CHOICES.map((x) => `<option value="${esc(x.key)}"${(d.period || {}).key === x.key ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}
+      </select>
+      <div class="tr-legend">
+        <span><i class="won"></i>Booked</span>
+        <span><i class="open"></i>Came in</span>
+        ${line.length ? '<span><i class="target"></i>Target</span>' : ''}
+      </div>
+    </div>
+    <div class="tr-plot">
+      <div class="tr-axis">
+        <span>${esc(axisMoney(ceiling))}</span>
+        <span>${esc(axisMoney(ceiling / 2))}</span>
+        <span>0</span>
+      </div>
+      <div class="tr-bars" style="--n:${bars.length}">
+        <i class="tr-grid g1"></i><i class="tr-grid g2"></i><i class="tr-grid g0"></i>
+        ${line.length ? `<div class="tr-line">${line.map((v) => `<b style="height:${Math.round((v / ceiling) * 100)}%"></b>`).join('')}</div>` : ''}
+        ${bars.map((b) => {
+          const w = Math.round(((Number(b.won) || 0) / ceiling) * 100);
+          const o = Math.round(((Number(b.open) || 0) / ceiling) * 100);
+          const tip = grain === 'day'
+            ? `${repDate(b.key)} · ${inrShort(Number(b.won) || 0)} booked · ${inrShort(Number(b.open) || 0)} enquired`
+            : `${fmtMonth(b.key)} · ${inrShort(Number(b.won) || 0)} booked · ${inrShort(Number(b.open) || 0)} enquired`;
+          return `<button class="tr-col${dense ? ' dense' : ''}${chosen === b.key ? ' on' : ''}" data-act="dash-trend-bar"
+            data-key="${esc(b.key)}" title="${esc(tip)}" aria-label="${esc(tip)}">
+            <span class="tr-pair">
+              <i class="tr-ghost" style="height:${Math.max(w, o)}%"></i>
+              <i class="tr-bar won" style="height:${Math.max(w, 0)}%"></i>
+              <i class="tr-bar open" style="height:${Math.max(o, 0)}%"></i>
+            </span>
+            <em>${esc(String(b.label))}</em>
+          </button>`;
+        }).join('')}
+      </div>
+    </div>
+    <div class="tr-foot">
+      <span class="tr-total"><b>${esc(inrShort(bars.reduce((n, b) => n + (Number(b.won) || 0), 0)))}</b> booked in ${esc(grain === 'day' ? 'this month' : 'these months')}</span>
+      <span class="tr-total"><b>${bars.reduce((n, b) => n + (Number(b.orders) || 0), 0)}</b> orders</span>
+      <span class="tr-hint">${grain === 'day' ? 'One column per day' : 'One column per month'}</span>
+    </div>
+  </div>`;
+}
+
+/**
+ * The ring: where every enquiry stands, and how much of the number is covered.
+ *
+ * Won, in play and lost are a partition - each enquiry is in exactly one - so
+ * the ring is the whole board and not a decoration. The centre carries what the
+ * eye looks for first, and the target beside it is a figure rather than a slice,
+ * because "covered 76%" is a fraction and a slice would make the target look
+ * like a fourth stage.
+ */
+function dashRing(D) {
+  const d = D.data;
+  const r = d.targetRing || null;
+  if (!r) return '';
+  // The ring is the month's money: what is booked, what the pipeline is worth
+  // at the shop's own odds, and what is still to find. A donut of three stages
+  // was the other candidate and it answered "how many enquiries", which the
+  // team strip underneath already answers.
+  const segs = (r.segments || []).filter((x) => Number(x.share) > 0);
+  const inks = ['var(--ok)', 'var(--t-blue)', 'var(--surface-3)'];
+  const R = 46;
+  const C = 2 * Math.PI * R;
+  let at = 0;
+  const arcs = segs.length
+    ? segs.map((seg) => {
+      const len = Math.max(0, seg.share * C - 2.5);
+      const dash = `${len} ${C - len}`;
+      const offset = -at;
+      at += seg.share * C;
+      const ink = seg.key === 'gap' ? 'var(--accent-3)' : (inks[seg.colour] || 'var(--accent)');
+      return `<circle class="rg-arc ${esc(seg.key)}" cx="60" cy="60" r="${R}" stroke="${ink}"
+        stroke-dasharray="${dash}" stroke-dashoffset="${offset}" />`;
+    }).join('')
+    : `<circle class="rg-arc" cx="60" cy="60" r="${R}" stroke="var(--surface-3)" stroke-dasharray="${C} 0" />`;
+  const covered = r.covered;
+  const big = covered === null ? esc(inrShort(r.booked || 0)) : `${covered}%`;
+  const small = covered === null ? 'booked' : 'of target';
+  return `<div class="sc-card sc-ring">
+    <div class="sc-card-head">
+      <div class="sc-card-lead"><span class="sc-head-ico">${icon('target')}</span>
+        <div><p class="sc-eyebrow">${esc(fmtMonth(r.month))}</p><h2>Target and cover</h2></div></div>
+      <span class="rg-chip${covered !== null && covered >= 100 ? ' done' : ''}">${r.target > 0
+        ? (covered !== null && covered >= 100 ? 'target met' : esc(inrShort(r.target)) + ' set')
+        : 'no target'}</span>
+    </div>
+    <div class="rg-body">
+      <div class="rg-dial">
+        <svg viewBox="0 0 120 120" role="img" aria-label="${covered === null ? 'No target set' : `${covered}% of the month's target`}">
+          <circle class="rg-track" cx="60" cy="60" r="${R}" />
+          ${arcs}
+        </svg>
+        <div class="rg-mid">
+          <b>${big}</b>
+          <span>${esc(small)}</span>
+        </div>
+      </div>
+      <div class="rg-side">
+        ${r.target > 0 ? `
+          <div class="rg-money"><b>${esc(inrShort(r.booked))}</b><span>booked</span></div>
+          <div class="rg-cover"><i style="width:${Math.min(100, covered || 0)}%"></i></div>
+          <p class="rg-left">${r.left > 0 ? `${esc(inrShort(r.left))} still to go` : 'Target met for this month'}</p>`
+        : '<p class="rg-none">No target set for this month. An admin sets it in Settings &rarr; Planning and this ring fills up.</p>'}
+        <div class="rg-legend">
+          ${(r.segments || []).map((seg, i) => `<span class="${esc(seg.key)}">
+            <i style="background:${seg.key === 'gap' ? 'var(--accent-3)' : (inks[i] || 'var(--accent)')}"></i>
+            ${esc(seg.label)}<b>${esc(inrShort(seg.value))}</b></span>`).join('')}
+        </div>
+        <div class="rg-stages">
+          ${(r.slices || []).filter((sl) => Number(sl.count) > 0).map((sl) => `<span class="${esc(sl.key)}"><b>${sl.count}</b>${esc(sl.label)}</span>`).join('')}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+/**
+ * One person, named: who moved the most on the day the page opened.
+ *
+ * The team strip says who exists. This says who did something, which is the
+ * question a manager asks across the desk in the morning, and it is the only
+ * place on the page that congratulates anybody.
+ */
+function dashStar(D) {
+  const d = D.data;
+  const star = d.dayStar;
+  const tl = d.dayTimeline || { day: '', items: [] };
+  const today = (d.today || '').slice(0, 10);
+  const when = tl.day === today ? 'today' : repDate(tl.day || today);
+  if (!star) {
+    return `<div class="sc-card sc-star quiet">
+      <div class="sc-card-head"><div class="sc-card-lead"><span class="sc-head-ico">${icon('flame')}</span>
+        <div><p class="sc-eyebrow">${esc(when)}</p><h2>Nothing booked yet</h2></div></div></div>
+      <div class="star-body">
+        <p class="star-quiet">The first order of the day lands here with the person who brought it.</p>
+        <button class="sc-btn" data-act="lead-new">${icon('plus')} Add an enquiry</button>
+      </div>
+    </div>`;
+  }
+  return `<div class="sc-card sc-star">
+    <div class="sc-card-head">
+      <div class="sc-card-lead"><span class="sc-head-ico">${icon('flame')}</span>
+        <div><p class="sc-eyebrow">${esc(when)}</p><h2>Most on it</h2></div></div>
+      <span class="star-badge">${star.count} order${star.count === 1 ? '' : 's'}</span>
+    </div>
+    <div class="star-body">
+      <button class="star-person" data-act="dash-member" data-sub="${esc(star.sub)}">
+        <span class="star-ava">${esc(initials(star.name, ''))}</span>
+        <span class="star-who"><b>${esc(star.name || 'Unnamed')}</b><em>${esc(inrShort(star.value))} booked</em></span>
+        <span class="star-go">${icon('trend')}</span>
+      </button>
+      <div class="star-day">
+        ${(tl.items || []).slice(0, 4).map((it) => `<span class="star-item ${esc(it.what || it.kind)}">
+          <i></i>${esc(it.title)}${it.value ? `<b>${esc(inrShort(it.value))}</b>` : ''}
+        </span>`).join('') || '<span class="star-item"><i></i>No activity logged yet today.</span>'}
+      </div>
     </div>
   </div>`;
 }
@@ -9215,13 +9434,18 @@ function dashMonth(D) {
   return `<div class="sc-month">
     <div class="sc-card sc-cal-card">
       <div class="sc-cal-head">
+        <button class="sc-cal-nav" data-act="dash-cal-step" data-step="-1" aria-label="Previous month">${icon('back')}</button>
         <select class="sc-cal-sel" data-act="dash-cal-month" aria-label="Which month">
           ${months.filter((m) => m.slice(0, 4) === year).map((m) => `<option value="${esc(m)}"${m === month ? ' selected' : ''}>${esc(fmtMonth(m))}</option>`).join('')}
         </select>
         <select class="sc-cal-sel sc-cal-sel-year" data-act="dash-cal-year" aria-label="Which year">
           ${years.map((y) => `<option value="${esc(y)}"${y === year ? ' selected' : ''}>${esc(y)}</option>`).join('')}
         </select>
-        <span class="sc-cal-count">${busy} day${busy === 1 ? '' : 's'} booked</span>
+        <button class="sc-cal-nav" data-act="dash-cal-step" data-step="1" aria-label="Next month">${icon('next')}</button>
+        <div class="sc-cal-right">
+          <span class="sc-cal-count">${busy} day${busy === 1 ? '' : 's'} booked</span>
+          <button class="sc-cal-today" data-act="dash-cal-today">Today</button>
+        </div>
       </div>
       <div class="sc-cal">
         <div class="sc-cal-dow">${dow.map((x) => `<span>${x}</span>`).join('')}</div>
@@ -9237,13 +9461,19 @@ function dashMonth(D) {
               chosen === cell.date ? 'on' : '',
             ].filter(Boolean).join(' ');
             const tip = n ? `${cell.date} · ${inrShort(n)} · ${cell.count}` : `${cell.date} · nothing booked`;
+            // A dot under the number says what the day was: an order booked, an
+            // enquiry that arrived, something closed. The fill behind the number
+            // is how much it was worth, so the two read together.
+            const mark = cell.mark ? `<i class="sc-cal-mark ${esc(cell.mark)}"></i>` : '';
             return `<button class="${cls}" data-act="dash-day" data-day="${esc(cell.date)}"
-              title="${esc(tip)}" aria-label="${esc(tip)}">${Number(cell.date.slice(8, 10))}</button>`;
+              title="${esc(tip)}" aria-label="${esc(tip)}">${Number(cell.date.slice(8, 10))}${mark}</button>`;
           }).join('')).join('')}
         </div>
       </div>
       <div class="sc-cal-legend">
-        <span><i class="d0"></i>nothing</span>
+        <span><i class="mark-won"></i>order booked</span>
+        <span><i class="mark-lead"></i>enquiry in</span>
+        <span><i class="mark-close"></i>closed</span>
         <span><i class="d2"></i>some</span>
         <span><i class="d4"></i>most</span>
       </div>
@@ -9264,23 +9494,32 @@ function dashDay(d, date, month) {
     || (month && d.calendars && d.calendars[month]) || d.calendar || [];
   const cell = grid.flat().find((x) => x && x.date === date);
   const rows = (cell && cell.rows) || [];
-  const pretty = date
-    ? new Date(date + 'T00:00:00Z').toLocaleString('en-GB',
-      { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })
-    : 'Pick a day';
+  const events = ((d.dayEvents || {})[date] || []).slice(0, 14);
   const leads = (d.pipeline ? (d.pipeline.cards || []) : [])
     .filter((x) => String(x.follow_up_on || '').slice(0, 10) === date);
   const booked = rows.reduce((n, r) => n + (Number(r.value) || 0), 0);
   const isToday = date === (d.today || '').slice(0, 10);
+  const items = events.length + leads.length;
+  // The date is the card's title, in the shape the reference uses: one line,
+  // then a count of what is on it. "What happened" is a timeline, not a table -
+  // the time sits on the left and the event on the right, in the order it
+  // happened, because that is the order somebody reads a day in.
+  const pretty = date
+    ? new Date(date + 'T00:00:00Z').toLocaleString('en-GB',
+      { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+    : 'Pick a day';
+  const kindInk = { order: 'won', won: 'won', lost: 'lost', lead: 'lead', touch: 'touch' };
   const body = [
-    rows.length ? `<div class="sc-day-list">
-      <p class="sc-day-label">Booked${booked ? ` · ${esc(inrShort(booked))}` : ''}</p>
-      ${rows.map((r) => `<button class="sc-day-row" data-act="open-order" data-id="${esc(r.id)}">
-        <i class="sc-day-dot"></i>
-        <span class="sc-day-name">${esc(r.customer || r.no || '-')}</span>
-        <span class="sc-day-meta">${r.kwp ? n1(r.kwp) + ' kWp' : ''}</span>
-        <b>${esc(inrShort(r.value))}</b>
-      </button>`).join('')}
+    events.length ? `<div class="sc-tl">
+      ${events.map((it) => `<div class="sc-tl-row ${esc(it.what || it.kind)}">
+        <span class="sc-tl-time">${esc(it.time || '')}</span>
+        <span class="sc-tl-dot ${esc(kindInk[it.what || it.kind] || 'lead')}"></span>
+        <span class="sc-tl-body">
+          <b>${esc(it.title)}</b>
+          ${it.detail ? `<em>${esc(it.detail)}</em>` : ''}
+        </span>
+        ${it.value ? `<span class="sc-tl-val">${esc(inrShort(it.value))}</span>` : ''}
+      </div>`).join('')}
     </div>` : '',
     leads.length ? `<div class="sc-day-list">
       <p class="sc-day-label">To chase</p>
@@ -9294,15 +9533,23 @@ function dashDay(d, date, month) {
   ].filter(Boolean).join('');
   return `<div class="sc-card sc-day">
     <div class="sc-day-head">
-      <h2>${esc(pretty)}${isToday ? ' <span class="sc-today-tag">today</span>' : ''}</h2>
-      <p>${rows.length + leads.length
-        ? `${rows.length} order${rows.length === 1 ? '' : 's'} · ${leads.length} to chase`
-        : 'nothing booked, nothing due'}</p>
+      <div class="sc-day-title">
+        <h2>${esc(pretty)}${isToday ? ' <span class="sc-today-tag">today</span>' : ''}</h2>
+        <p>${items
+          ? `${items} ${items === 1 ? 'item' : 'items'}${booked ? ` · ${esc(inrShort(booked))} booked` : ''}`
+          : 'nothing booked, nothing due'}</p>
+      </div>
+      <span class="sc-day-badge">${items} ${items === 1 ? 'item' : 'items'}</span>
     </div>
-    ${body || `<p class="sc-day-quiet">A quiet day.</p>`}
+    <div class="sc-day-body">
+      ${body || `<div class="sc-day-quiet"><span>${icon('clock')}</span><p>A quiet day. Nothing booked, no call logged, nothing due.</p></div>`}
+    </div>
+    <div class="sc-day-foot">
+      <span class="sc-day-foot-time">All times in India time</span>
+      ${cap('lead') ? `<button class="sc-day-add" data-act="lead-new">${icon('plus')} Add for this day</button>` : ''}
+    </div>
   </div>`;
 }
-
 
 /**
  * Targets, and how far the month has got.
@@ -22709,6 +22956,42 @@ const ACTIONS = {
       day: S.dash.day === day ? '' : day,
       calMonth: day ? day.slice(0, 7) : S.dash.calMonth,
     };
+    render();
+  },
+  // A bar of the trend chart is a day or a month: clicking it opens that day in
+  // the panel beside the calendar, which is the same question at a fine grain.
+  'dash-trend-bar': (el) => {
+    const key = el.dataset.key || '';
+    if (!key) return;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(key)) {
+      S.dash = { ...S.dash, day: key, calMonth: key.slice(0, 7), chartBar: key };
+    } else if (/^\d{4}-\d{2}$/.test(key)) {
+      S.dash = { ...S.dash, chartBar: key, calMonth: key };
+    }
+    render();
+  },
+  'dash-cal-step': (el) => {
+    // One month either way, from whichever month is open. The grid for it is
+    // already on the page, so this is a redraw and not a request.
+    const step = Number(el.dataset.step) || 0;
+    const months = Object.keys((S.dash.data && S.dash.data.calendars) || {}).sort();
+    const today = String((S.dash.data && S.dash.data.today) || '').slice(0, 7);
+    const here = S.dash.calMonth || today;
+    const i = months.indexOf(here);
+    const next = months[Math.max(0, Math.min(months.length - 1, (i < 0 ? months.length - 1 : i) + step))] || here;
+    if (next === here) return;
+    S.dash = {
+      ...S.dash,
+      calMonth: next,
+      day: next === today ? String((S.dash.data && S.dash.data.today) || '').slice(0, 10)
+        : (lastBookedDay((S.dash.data && S.dash.data.calendars) || {}, next) || `${next}-01`),
+    };
+    render();
+  },
+  'dash-cal-today': () => {
+    const today = String((S.dash.data && S.dash.data.today) || '').slice(0, 10);
+    if (!today) return;
+    S.dash = { ...S.dash, calMonth: today.slice(0, 7), day: today };
     render();
   },
   'dash-cal-month': (el) => {

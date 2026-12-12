@@ -420,9 +420,10 @@ console.log('\nthe wiring: schema, save path, routes');
     'the month and the year are chosen on the calendar itself');
   ok(/calendars:/.test(worker), 'and the board sends a year of month grids, so stepping back does not reload');
   ok(/lastBookedDay/.test(app), 'a month opens on a day that has something on it');
-  ok(/\.sc-month \{[^}]*268px/.test(readFileSync('public/styles.css', 'utf8')), 'the month is compact');
-  ok(/\.sc-cal-day \{[^}]*height: 26px/.test(readFileSync('public/styles.css', 'utf8')),
-    'and a day is a short square, so the card stays low');
+  ok(/\.sc-month \{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1\.12fr\)/.test(readFileSync('public/styles.css', 'utf8')),
+    'the month and the day share the row, the day a little wider');
+  ok(/\.sc-cal-day \{[^}]*height: 34px/.test(readFileSync('public/styles.css', 'utf8')),
+    'and a day is a comfortable square, the size the reference asks for');
 
   // The Design question, on the import card. It was on the form only, so a
   // sheet of orders arrived with nobody's name on Design and every drawing sat
@@ -493,9 +494,44 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/\.sc-cal-day\.l4 \{[^}]*var\(--accent\)/.test(css), 'a busy day is filled, so the month reads as a shape');
   // The day sits beside the month, not under it: the calendar answers "which
   // day" in a glance, and what happened on it is the part that gets read.
-  ok(/\.sc-month \{[^}]*grid-template-columns: minmax\(0, 268px\) minmax\(0, 1fr\)/.test(readFileSync('public/styles.css', 'utf8')),
-    'a small month on the left and the day beside it');
+  ok(/\.sc-month \{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1\.12fr\)/.test(readFileSync('public/styles.css', 'utf8')),
+    'the month on the left and the day beside it');
   ok(/function dashDay\(d, date, month\)/.test(app) && /sc-day-row/.test(app), 'and the day lists what happened, row by row');
+
+  // ---- the overview, as its own page: a chart, a ring, a calendar, a person
+  // A trend chart with more than one bar per column: one colour per series, so
+  // "booked" and "arrived" can be compared inside a single day.
+  ok(/function dashTrend\(D\)/.test(app), 'the overview draws a trend chart');
+  ok(/class="tr-bar won"/.test(app) && /class="tr-bar open"/.test(app),
+    'with a bar for what was booked and a bar for what came in, side by side');
+  ok(/data-act="dash-trend-bar"/.test(app), 'and every column is a day or a month that opens');
+  ok(/\.tr-bar\.won \{[^}]*var\(--ok\)/.test(readFileSync('public/styles.css', 'utf8'))
+    && /\.tr-bar\.open \{[^}]*var\(--t-blue\)/.test(readFileSync('public/styles.css', 'utf8')),
+    'each series its own colour, so the three bars read apart');
+  ok(/data-act="dash-period-pick"/.test(app) && /PERIOD_CHOICES/.test(app),
+    'and the grain is chosen from a picker, not a row of chips');
+  ok(/grain, bars:/.test(worker) && /segments: \(\(\) =>/.test(worker) && /const dayEvents:/.test(worker),
+    'the board sends the trend, the ring and the day events in one call');
+
+  // The ring: the month's money against its target, with the value in the
+  // middle - the shape the reference shows.
+  ok(/function dashRing\(D\)/.test(app), 'and a ring for the target');
+  ok(/class="rg-arc/.test(app) && /class="rg-mid"/.test(app),
+    'drawn as arcs with the covered percentage in the middle');
+  ok(/\.rg-arc\.booked \{[^}]*var\(--ok\)/.test(readFileSync('public/styles.css', 'utf8')),
+    'the booked arc is green, the pipeline blue and the gap the warm tint, so the ring is not one colour');
+  ok(/segments:/.test(worker) && /covered/.test(worker),
+    'the arcs are measured against the target, so a full ring is a met target');
+
+  // The day beside the calendar is a timeline, with its own footer line.
+  ok(/class="sc-tl-row/.test(app) && /class="sc-tl-time"/.test(app),
+    'the day is a timeline with a time against each event');
+  ok(/class="sc-day-foot"/.test(readFileSync('public/app.js', 'utf8')),
+    'and the day card closes with its own line, like the reference');
+
+  // A person, named, for the day the page opened.
+  ok(/function dashStar\(D\)/.test(app) && /dayStar/.test(worker),
+    'one person is named for the day, so the page congratulates somebody');
   ok(/const chosen = S\.dash\.day \|\| today;/.test(app), 'which opens on today, so the page is never a blank panel');
   // A person's file is a kundali, not a row of names: their numbers, what they
   // are carrying, what they have closed, and their last twelve months.

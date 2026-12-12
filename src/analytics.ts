@@ -519,6 +519,15 @@ export type DayBucket = {
   count: number;
   /** The orders themselves, newest id first, so a day opens to its own record. */
   rows: DealRow[];
+  /**
+   * What the day was, for the dot under the number: an order booked, enquiries
+   * that arrived, or a decision closed. Filled by the board, which is the only
+   * caller that has the enquiries as well as the deals.
+   */
+  mark?: 'won' | 'lead' | 'close' | '';
+  /** Enquiries that arrived that day, and the ones closed on it. */
+  leads?: number;
+  closed?: number;
 };
 
 /**
