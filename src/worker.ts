@@ -4401,9 +4401,203 @@ app.get('/api/sales/board', async (c) => {
     }
   }
 
-  const weighted = cards.reduce(
+
+  /**
+   * The three numbers a dashboard is read for, and the ring they are drawn on.
+   *
+   * Won, open and lost are a partition of every enquiry - each one sits in
+   * exactly one of them - so the ring adds up to the whole board and no slice is
+   * a leftover. The target is not a slice: it is a line the ring is measured
+   * against, because "how much of the number is covered" is a fraction, and a
+   * fraction drawn as a pie slice turns the target into a category.
+   */
+  const wonLeads = stageCount.get('won') || { count: 0, amount: 0 };
+  const lostLeads = stageCount.get('lost') || { count: 0, amount: 0 };
+  const openLeads = ['new', 'contacted', 'measured', 'quoted']
+    .reduce((acc, k) => {
+      const row = stageCount.get(k) || { count: 0, amount: 0 };
+      return { count: acc.count + row.count, amount: acc.amount + row.amount };
+    }, { count: 0, amount: 0 });
+  // What the open pipeline is worth if the shop's own stage rates hold. Needed
+  // by the ring, which is drawn before the pipeline object at the bottom.
+  const weightedPipeline = cards.reduce(
     (sum, c) => sum + c.value * ((oddsOf.get(c.stage) || { rate: 0.5 }).rate), 0,
   );
+  const monthTarget = shopTargets.get(String(today).slice(0, 7)) || 0;
+  const monthBucket = buckets.find((b) => String(b.month) === String(today).slice(0, 7));
+  const monthBooked = monthBucket ? Number(monthBucket.value) || 0 : 0;
+  const targetRing = {
+    target: monthTarget,
+    booked: monthBooked,
+    covered: monthTarget > 0 ? Math.min(999, Math.round((monthBooked / monthTarget) * 100)) : null,
+    // What is still open, valued at the shop's own stage rates: the honest
+    // answer to "will this month land", rather than a wish.
+    left: monthTarget > 0 ? Math.max(0, monthTarget - monthBooked) : 0,
+    month: String(today).slice(0, 7),
+    // What the ring is made of: cash already booked, cash the open pipeline is
+    // worth at the shop's own stage rates, and the gap that is left. Three
+    // segments, so a glance says "how much of the number is real" rather than
+    // "how many enquiries exist" - the counts are the legend underneath.
+    // Measured against the target, not against each other: the ring is the
+    // month's number, so a full circle means the target is covered. Booking
+    // more than the target caps the booked arc at a whole ring and the chip
+    // says "over", which is the only reading that keeps the arc and the % in
+    // agreement.
+    segments: (() => {
+      const booked = Math.max(0, monthBooked);
+      const likely = Math.max(0, Math.round(weightedPipeline));
+      const target = monthTarget;
+      if (target <= 0) {
+        return [
+          { key: 'booked', label: 'Booked', value: booked, share: 0, colour: 0 },
+          { key: 'likely', label: 'Pipeline, weighted', value: likely, share: 0, colour: 1 },
+        ];
+      }
+      const bookedIn = Math.min(booked, target);
+      const likelyIn = Math.min(likely, target - bookedIn);
+      const gap = Math.max(0, target - bookedIn - likelyIn);
+      return [
+        { key: 'booked', label: 'Booked', value: booked, share: bookedIn / target, colour: 0 },
+        { key: 'likely', label: 'Pipeline, weighted', value: likely, share: likelyIn / target, colour: 1 },
+        { key: 'gap', label: 'Still to find', value: gap, share: gap / target, colour: 2 },
+      ];
+    })(),
+    slices: [
+      { key: 'won', label: 'Won', count: wonLeads.count, value: Math.round(wonLeads.amount), colour: 0 },
+      { key: 'open', label: 'In play', count: openLeads.count, value: Math.round(openLeads.amount), colour: 1 },
+      { key: 'lost', label: 'Lost', count: lostLeads.count, value: Math.round(lostLeads.amount), colour: 2 },
+    ],
+  };
+
+  /**
+   * The same chart at three sizes: a day, a month, a year.
+   *
+   * The period control decides the grain, because that is what the person
+   * asked for by choosing it - "this month" wants days, "this year" wants
+   * months. Bars beyond the window are still sent for the wider view so that
+   * switching grain is a redraw and not a request.
+   */
+  const trend = (() => {
+    const grain = period.key === 'day' ? 'day'
+      : (period.key === 'week' || period.key === 'month' || period.key === 'custom') ? 'day'
+        : 'month';
+    const out: Array<{ key: string; label: string; won: number; open: number; lost: number; orders: number }> = [];
+    if (grain === 'day') {
+      // The month the period ends in, so "today" is the right-hand bar.
+      const anchor = String(period.to || today).slice(0, 7);
+      const days = new Date(Date.UTC(Number(anchor.slice(0, 4)), Number(anchor.slice(5, 7)), 0)).getUTCDate();
+      for (let d = 1; d <= days; d += 1) {
+        const date = `${anchor}-${String(d).padStart(2, '0')}`;
+        out.push({ key: date, label: String(d), won: 0, open: 0, lost: 0, orders: 0 });
+      }
+      const at = new Map(out.map((b, i) => [b.key, i]));
+      for (const deal of deals as any[]) {
+        const i = at.get(String(deal.date || '').slice(0, 10));
+        if (i === undefined) continue;
+        out[i].won += Number(deal.value) || 0;
+        out[i].orders += 1;
+      }
+      // Enquiries that arrived on a day, whether or not they are closed: the
+      // second bar is "what came in", which is what a sales day is judged on.
+      for (const l of (leadRows || []) as any[]) {
+        const i = at.get(String(l.created_at || '').slice(0, 10));
+        if (i === undefined) continue;
+        out[i].open += leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+      }
+    } else {
+      for (const b of buckets) {
+        out.push({ key: b.month, label: b.label, won: Number(b.value) || 0, open: 0, lost: 0, orders: Number(b.count) || 0 });
+      }
+      const at = new Map(out.map((b, i) => [b.key, i]));
+      for (const l of (leadRows || []) as any[]) {
+        const i = at.get(String(l.created_at || '').slice(0, 7));
+        if (i === undefined) continue;
+        out[i].open += leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+      }
+    }
+    return { grain, bars: out.map((b) => ({ ...b, won: Math.round(b.won), open: Math.round(b.open) })) };
+  })();
+
+  /**
+   * What happened on each day of the last year, as a list in time order.
+   *
+   * The calendar says which day was busy; this says what made it busy, for any
+   * day somebody can click - not only today. Built here because the times are
+   * the shop's own and the client has no clock the server trusts.
+   */
+  const dayEvents: Record<string, Array<{ time: string; what: string; title: string; detail: string; id: string | null; value: number }>> = {};
+  const pushDay = (date: string, item: any) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    (dayEvents[date] = dayEvents[date] || []).push(item);
+  };
+  for (const deal of deals as any[]) {
+    const date = String(deal.date || '').slice(0, 10);
+    pushDay(date, {
+      time: '', what: 'order',
+      title: `Order booked${deal.customer ? ` - ${deal.customer}` : ''}`,
+      detail: [deal.kwp ? `${Math.round(Number(deal.kwp))} kWp` : '', deal.project || ''].filter(Boolean).join(' · '),
+      id: String(deal.id), value: Number(deal.value) || 0,
+    });
+  }
+  for (const l of (leadRows || []) as any[]) {
+    const worth = Math.round(leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount);
+    const landed = String(l.created_at || '').slice(0, 10);
+    if (landed) {
+      pushDay(landed, {
+        time: String(l.created_at || '').slice(11, 16), what: 'lead',
+        title: `Enquiry${l.prospect ? ` - ${l.prospect}` : ''}`,
+        detail: `${leadSourceLabel(String(l.source || ''))} · ${leadStageLabel(String(l.stage || 'new'))}`,
+        id: l.id ? String(l.id) : null, value: worth,
+      });
+    }
+    const closed = String(l.closed_at || '').slice(0, 10);
+    if (closed && (l.stage === 'won' || l.stage === 'lost')) {
+      pushDay(closed, {
+        time: String(l.closed_at || '').slice(11, 16), what: l.stage === 'won' ? 'won' : 'lost',
+        title: `${l.stage === 'won' ? 'Won' : 'Lost'}${l.prospect ? ` - ${l.prospect}` : ''}`,
+        detail: l.stage === 'lost' ? lostReasonLabel(String(l.lost_reason || 'other')) : 'closed as won',
+        id: l.id ? String(l.id) : null, value: worth,
+      });
+    }
+  }
+  // Touches are the calls and the visits, and they are what a day actually
+  // looked like: a day of ten calls and no orders is a good day, not an empty one.
+  const leadById = new Map((leadRows || []).map((l: any) => [String(l.id), l]));
+  for (const t of touchRows as any[]) {
+    const date = String(t.at || '').slice(0, 10);
+    if (!date) continue;
+    const lead: any = leadById.get(String(t.lead_id)) || {};
+    pushDay(date, {
+      time: String(t.at || '').slice(11, 16), what: 'touch',
+      title: `${touchKindLabel(String(t.kind || ''))}${lead.prospect ? ` - ${lead.prospect}` : ''}`,
+      detail: t.stage ? leadStageLabel(String(t.stage)) : '',
+      id: t.lead_id ? String(t.lead_id) : null, value: 0,
+    });
+  }
+  for (const date of Object.keys(dayEvents)) {
+    dayEvents[date].sort((a, b) => String(b.time || '').localeCompare(String(a.time || '')));
+    dayEvents[date] = dayEvents[date].slice(0, 30);
+  }
+  const todayItems = dayEvents[String(today).slice(0, 10)] || [];
+
+  // Who did the most on the day - one person, named, because a team strip says
+  // "who exists" and this says "who moved it today".
+  const dayStar = (() => {
+    const day = String(today).slice(0, 10);
+    const score = new Map<string, { count: number; value: number }>();
+    for (const deal of deals as any[]) {
+      if (String(deal.date || '').slice(0, 10) !== day) continue;
+      const sub = String(deal.owner_sub || '');
+      if (!sub) continue;
+      const box = score.get(sub) || { count: 0, value: 0 };
+      box.count += 1;
+      box.value += Number(deal.value) || 0;
+      score.set(sub, box);
+    }
+    const top = [...score.entries()].sort((a, b) => b[1].value - a[1].value)[0];
+    if (!top) return null;
+    return { sub: top[0], name: who.nameFor(top[0], null) || '', count: top[1].count, value: Math.round(top[1].value) };
+  })();
 
   return c.json({
     ok: true,
@@ -4431,7 +4625,7 @@ app.get('/api/sales/board', async (c) => {
     pipeline: {
       columns,
       cards,
-      weighted: Math.round(weighted),
+      weighted: Math.round(weightedPipeline),
       idle: cards.filter((c) => c.idle).length,
       undated: cards.filter((c) => c.chase === 'undated').length,
       late: cards.filter((c) => c.chase === 'chase').length,
@@ -4452,6 +4646,11 @@ app.get('/api/sales/board', async (c) => {
       openCount: funnelSteps.filter((f) => f.key !== 'won').reduce((sum, f) => sum + f.count, 0),
     },
     buckets,
+    trend,
+    targetRing,
+    dayTimeline: { day: String(today).slice(0, 10), items: todayItems },
+    dayEvents,
+    dayStar,
     targetLine: buckets.map((b) => shopTargets.get(b.month) || 0),
     owners,
     colours: OWNER_COLOURS,
@@ -4468,9 +4667,30 @@ app.get('/api/sales/board', async (c) => {
     calendars: (() => {
       const out: Record<string, any> = {};
       const anchor = `${today.slice(0, 7)}-01`;
+      // Which day an enquiry arrived, and which day it was decided: the dot on
+      // the calendar is only worth drawing if it says something the fill behind
+      // the number does not, and "three enquiries came in" does.
+      const leadDays = new Map<string, number>();
+      for (const l of (leadRows || []) as any[]) {
+        const day = String(l.created_at || '').slice(0, 10);
+        if (day) leadDays.set(day, (leadDays.get(day) || 0) + 1);
+      }
+      const closeDays = new Map<string, number>();
+      for (const l of (leadRows || []) as any[]) {
+        if (l.stage !== 'won' && l.stage !== 'lost') continue;
+        const day = String(l.closed_at || '').slice(0, 10);
+        if (day) closeDays.set(day, (closeDays.get(day) || 0) + 1);
+      }
       for (let i = 0; i < 12; i += 1) {
         const month = String(addMonthsTo(anchor, -i)).slice(0, 7);
-        out[month] = calendarWeeks(month, windowRows(deals, `${month}-01`, `${month}-31`));
+        const grid = calendarWeeks(month, windowRows(deals, `${month}-01`, `${month}-31`));
+        out[month] = grid.map((week) => week.map((cell) => {
+          if (!cell) return cell;
+          const leads = leadDays.get(cell.date) || 0;
+          const closed = closeDays.get(cell.date) || 0;
+          const mark = Number(cell.count) > 0 ? 'won' : (leads > 0 ? 'lead' : (closed > 0 ? 'close' : ''));
+          return { ...cell, leads, closed, mark };
+        }));
       }
       return out;
     })(),
@@ -4500,6 +4720,19 @@ app.get('/api/sales/board', async (c) => {
     }),
   });
 });
+
+/** A touch, in words: the drawer's buttons post `call` and friends. */
+function touchKindLabel(kind: string): string {
+  const k = String(kind || '').toLowerCase();
+  if (k === 'call') return 'Call';
+  if (k === 'whatsapp') return 'WhatsApp';
+  if (k === 'visit') return 'Visit';
+  if (k === 'meeting') return 'Meeting';
+  if (k === 'mail' || k === 'email') return 'Mail';
+  if (k === 'quote' || k === 'quotation') return 'Quotation';
+  if (k === 'note') return 'Note';
+  return 'Touch';
+}
 
 /**
  * Who may be picked as an order's owner: everybody who holds the sales desk.
