@@ -5853,6 +5853,8 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .gate {
   padding: 30px;
   background:
+    radial-gradient(ellipse 60% 45% at 78% 4%, rgba(255, 168, 92, .13) 0, transparent 62%),
+    radial-gradient(ellipse 55% 40% at 6% 96%, rgba(120, 168, 255, .12) 0, transparent 64%),
     radial-gradient(ellipse at 13% 10%, #263e60 0, transparent 34%),
     linear-gradient(125deg, #081a38, #102b50 55%, #071a36);
 }
@@ -5873,7 +5875,7 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .gate-brand-top { display: flex; flex-direction: column; align-items: center; gap: 0; }
 .gate-logo { width: min(250px, 76%); aspect-ratio: auto; filter: drop-shadow(0 4px 10px rgba(255, 255, 255, .33)); }
 .gate-tagline {
-  display: flex; align-items: center; justify-content: center; gap: 10px; margin: 18px 0 0;
+  display: flex; align-items: center; justify-content: center; gap: 12px; margin: 18px 0 0;
   font-size: 13px; font-weight: 750; font-style: italic; letter-spacing: -.2px;
   color: #092d60; white-space: nowrap;
   text-shadow: 0 2px 10px rgba(255, 255, 255, .9), 0 0 2px rgba(255, 255, 255, .9);
@@ -5910,15 +5912,15 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 /* Two ribbons, warm at the top and violet at the foot, echoing the sky they
    sit beside. They are decoration, so they never take a click. */
 .gate-panel::before {
-  content: ""; position: absolute; right: -70px; top: -80px; width: 320px; height: 150px;
-  border-top: 1.5px solid #ffb16b; border-radius: 50%; transform: rotate(-12deg); opacity: .55;
-  box-shadow: 0 10px 0 -9px #ffb16b, 0 20px 0 -18px #ffb16b, 0 30px 0 -27px #ffb16b;
+  content: ""; position: absolute; right: -70px; top: -72px; width: 230px; height: 104px;
+  border-top: 1.5px solid #ffb16b; border-radius: 50%; transform: rotate(-12deg); opacity: .5;
+  box-shadow: 0 8px 0 -7px #ffb16b, 0 16px 0 -15px #ffb16b, 0 24px 0 -23px #ffb16b;
   pointer-events: none;
 }
 .gate-panel::after {
-  content: ""; position: absolute; right: -30px; bottom: -60px; width: 310px; height: 115px;
-  border-top: 1.5px solid #b8a0ff; border-radius: 50%; transform: rotate(-9deg); opacity: .85;
-  box-shadow: 0 -10px 0 -9px #c9baff, 0 -20px 0 -18px #d8ceff, 0 -30px 0 -27px #b8a0ff;
+  content: ""; position: absolute; right: -60px; bottom: -46px; width: 230px; height: 104px;
+  border-top: 1.5px solid #b8a0ff; border-radius: 50%; transform: rotate(-9deg); opacity: .55;
+  box-shadow: 0 -8px 0 -7px #c9baff, 0 -16px 0 -15px #d8ceff, 0 -24px 0 -23px #b8a0ff;
   pointer-events: none;
 }
 .gate-form {
@@ -5975,7 +5977,7 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .gate-form .btn.primary.large:hover:not(:disabled) { filter: brightness(1.04); transform: translateY(-1px); }
 .gate-arrow { display: inline-block; margin-left: 8px; font-size: 17px; font-weight: 400; line-height: 1; }
 .gate-form .link-btn {
-  display: block; width: 100%; margin: 14px 0 16px; padding: 0;
+  display: block; width: 100%; margin: 12px 0 14px; padding: 0;
   color: #0758ee; font-size: 13px; font-weight: 750; text-align: center;
 }
 .gate-form .note {
@@ -5984,7 +5986,7 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   background: linear-gradient(100deg, #e8f3ff, #e7eaff); color: #123c7a;
   font-size: 11.5px; text-align: center;
 }
-.gate-form .note > span { flex: 1 1 0%; min-width: 0; }
+.gate-form .note > span { flex: 0 1 auto; min-width: 0; }
 .gate-form .note strong { color: #123c7a; font-weight: 750; }
 .gate-note-ico { display: block; width: 18px; height: 18px; flex: 0 0 18px; margin: 0; color: #0870df; filter: none; }
 
