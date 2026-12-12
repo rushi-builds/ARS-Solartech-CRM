@@ -8995,6 +8995,14 @@ function dashMember(D) {
   </div>`;
 }
 
+/** The last day of a month that has something booked, so a new month opens on
+ *  its own news rather than on a blank first page. */
+function lastBookedDay(calendars, month) {
+  const days = (calendars[month] || []).flat().filter(Boolean).filter((x) => Number(x.count) > 0);
+  if (!days.length) return '';
+  return days[days.length - 1].date;
+}
+
 /** Two letters for the avatar, taken from the name rather than invented. */
 function initialsOf(name) {
   const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
@@ -9092,7 +9100,6 @@ function dashBoard() {
   // the page and it answered a question ("how did last March go") that nobody
   // opens a CRM in the morning to ask.
   return `<div class="sc-page">
-    ${dashControls(D)}
     ${dashTiles(D)}
     ${dashMonth(D)}
     <div class="sc-split sc-split-even">
@@ -9185,24 +9192,36 @@ function dashTile(o) {
  */
 function dashMonth(D) {
   const d = D.data;
-  const weeks = d.calendar || [];
-  const days = weeks.flat().filter(Boolean);
   const today = (d.today || '').slice(0, 10);
+  // The month being looked at, chosen inside the card. The server sends a year
+  // of grids, so stepping back a month is a redraw and not a request.
+  const month = S.dash.calMonth || today.slice(0, 7);
+  const weeks = (d.calendars && d.calendars[month]) || (month === today.slice(0, 7) ? d.calendar : null) || [];
+  const days = weeks.flat().filter(Boolean);
   const chosen = S.dash.day || today;
   if (!days.length) {
-    return `<div class="sc-card">
-      <div class="sc-card-head"><div><h2>This month</h2><p>No month to show yet.</p></div></div>
+    return `<div class="sc-card sc-cal-card">
+      <div class="sc-card-head"><div><h2>${esc(fmtMonth(month))}</h2><p>No month to show.</p></div></div>
     </div>`;
   }
-  const month = days[0].date.slice(0, 7);
-  const pretty = new Date(month + '-01T00:00:00Z')
-    .toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   const peak = Math.max(1, ...days.map((x) => Number(x.value) || 0));
+  const busy = days.filter((x) => Number(x.count) > 0).length;
   const dow = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+  // A year of month names to step through, newest first, and the years that the
+  // year-of-grids actually covers.
+  const months = Object.keys(d.calendars || { [today.slice(0, 7)]: [] }).sort().reverse();
+  const years = [...new Set(months.map((m) => m.slice(0, 4)))];
+  const year = month.slice(0, 4);
   return `<div class="sc-month">
     <div class="sc-card sc-cal-card">
-      <div class="sc-card-head">
-        <div><h2>${esc(pretty)}</h2><p>${days.filter((x) => Number(x.count) > 0).length} days with something booked</p></div>
+      <div class="sc-cal-head">
+        <select class="sc-cal-sel" data-act="dash-cal-month" aria-label="Which month">
+          ${months.filter((m) => m.slice(0, 4) === year).map((m) => `<option value="${esc(m)}"${m === month ? ' selected' : ''}>${esc(fmtMonth(m))}</option>`).join('')}
+        </select>
+        <select class="sc-cal-sel sc-cal-sel-year" data-act="dash-cal-year" aria-label="Which year">
+          ${years.map((y) => `<option value="${esc(y)}"${y === year ? ' selected' : ''}>${esc(y)}</option>`).join('')}
+        </select>
+        <span class="sc-cal-count">${busy} day${busy === 1 ? '' : 's'} booked</span>
       </div>
       <div class="sc-cal">
         <div class="sc-cal-dow">${dow.map((x) => `<span>${x}</span>`).join('')}</div>
@@ -9229,7 +9248,7 @@ function dashMonth(D) {
         <span><i class="d4"></i>most</span>
       </div>
     </div>
-    ${dashDay(d, chosen)}
+    ${dashDay(d, chosen, month)}
   </div>`;
 }
 
@@ -9240,14 +9259,15 @@ function dashMonth(D) {
  * and that is a glance. What happened on the day is the part that gets read,
  * so it gets the width and the rows.
  */
-function dashDay(d, date) {
-  const cell = (d.calendar || []).flat().find((x) => x && x.date === date);
+function dashDay(d, date, month) {
+  const grid = (d.calendars && d.calendars[String(date || '').slice(0, 7)])
+    || (month && d.calendars && d.calendars[month]) || d.calendar || [];
+  const cell = grid.flat().find((x) => x && x.date === date);
   const rows = (cell && cell.rows) || [];
   const pretty = date
     ? new Date(date + 'T00:00:00Z').toLocaleString('en-GB',
       { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })
     : 'Pick a day';
-  const deals = (d.deals || []).filter((x) => String(x.date || '').slice(0, 10) === date);
   const leads = (d.pipeline ? (d.pipeline.cards || []) : [])
     .filter((x) => String(x.follow_up_on || '').slice(0, 10) === date);
   const booked = rows.reduce((n, r) => n + (Number(r.value) || 0), 0);
@@ -9273,14 +9293,13 @@ function dashDay(d, date) {
     </div>` : '',
   ].filter(Boolean).join('');
   return `<div class="sc-card sc-day">
-    <div class="sc-card-head">
-      <div><h2>${esc(pretty)}${isToday ? ' <span class="sc-today-tag">today</span>' : ''}</h2>
-        <p>${rows.length + leads.length
-          ? `${rows.length} order${rows.length === 1 ? '' : 's'} · ${leads.length} to chase`
-          : 'Nothing booked and nothing to chase'}</p></div>
+    <div class="sc-day-head">
+      <h2>${esc(pretty)}${isToday ? ' <span class="sc-today-tag">today</span>' : ''}</h2>
+      <p>${rows.length + leads.length
+        ? `${rows.length} order${rows.length === 1 ? '' : 's'} · ${leads.length} to chase`
+        : 'nothing booked, nothing due'}</p>
     </div>
-    ${body || `<p class="sc-empty">A quiet day. Nothing was booked and no enquiry was due.</p>`}
-    ${deals.length > 1 ? `<p class="sc-day-foot">${deals.length} bookings in the ledger for this date.</p>` : ''}
+    ${body || `<p class="sc-day-quiet">A quiet day.</p>`}
   </div>`;
 }
 
@@ -22559,7 +22578,49 @@ const ACTIONS = {
   },
   'dash-day': (el) => {
     const day = el.dataset.day || '';
-    S.dash = { ...S.dash, day: S.dash.day === day ? '' : day };
+    // A day press also moves the month being looked at, so the grid and the
+    // panel can never be showing two different months.
+    S.dash = {
+      ...S.dash,
+      day: S.dash.day === day ? '' : day,
+      calMonth: day ? day.slice(0, 7) : S.dash.calMonth,
+    };
+    render();
+  },
+  'dash-cal-month': (el) => {
+    const month = el.value || '';
+    if (!month) return;
+    // The panel follows the month. Landing on a month with no chosen day and
+    // leaving the old day's rows beside it is the panel and the grid showing two
+    // different months, which is worse than an empty panel.
+    const today = String((S.dash.data && S.dash.data.today) || '').slice(0, 10);
+    S.dash = {
+      ...S.dash,
+      calMonth: month,
+      day: month === today.slice(0, 7)
+        ? today
+        : (lastBookedDay((S.dash.data && S.dash.data.calendars) || {}, month) || `${month}-01`),
+    };
+    render();
+  },
+  'dash-cal-year': (el) => {
+    const year = el.value || '';
+    const now = String((S.dash.data && S.dash.data.today) || '').slice(0, 7);
+    if (!year) return;
+    // Keeping the month when the year changes is what makes the two selects
+    // feel like one control: step a year back, still looking at December.
+    const months = Object.keys((S.dash.data && S.dash.data.calendars) || {});
+    const sameMonth = months.find((m) => m.slice(0, 4) === year && m.slice(5) === now.slice(5));
+    const fallback = months.filter((m) => m.slice(0, 4) === year).sort().reverse()[0];
+    const month = sameMonth || fallback || now;
+    const today = String((S.dash.data && S.dash.data.today) || '').slice(0, 10);
+    S.dash = {
+      ...S.dash,
+      calMonth: month,
+      day: month === today.slice(0, 7)
+        ? today
+        : (lastBookedDay((S.dash.data && S.dash.data.calendars) || {}, month) || `${month}-01`),
+    };
     render();
   },
   'dash-member': (el) => {

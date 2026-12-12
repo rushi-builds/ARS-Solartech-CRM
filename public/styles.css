@@ -8075,24 +8075,43 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .sc-goal-hint { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-3); }
 
 /* ---- the month, and the day beside it ----
-   The calendar is deliberately small: 32px squares, one month, no scrolling.
-   Its job is "which day", answered in a glance. The day's own list is the part
-   that gets read, so it takes twice the width and holds the rows. */
+   Both are short on purpose. The calendar answers "which day" in a glance and
+   the panel beside it answers "what happened"; neither is the page, so neither
+   gets to be as tall as one. Month and year are chosen inside the card, which
+   is why there is no period control above the page any more. */
 .sc-month {
-  display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 16px;
-  align-items: stretch;
+  display: grid; grid-template-columns: minmax(0, 268px) minmax(0, 1fr); gap: 14px;
+  align-items: start;
 }
-.sc-cal-card { display: flex; flex-direction: column; padding-bottom: 14px; }
-.sc-cal { padding: 0 16px; }
-.sc-cal-dow, .sc-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
-.sc-cal-dow { margin-bottom: 5px; }
-.sc-cal-dow span {
-  font-size: 11px; font-weight: 700; color: var(--text-3); text-align: center;
+.sc-cal-card { display: flex; flex-direction: column; }
+.sc-cal-head {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 12px 14px 10px;
 }
+.sc-cal-sel {
+  appearance: none; -webkit-appearance: none; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--text);
+  background: transparent; border: 1px solid transparent; border-radius: 7px;
+  padding: 3px 18px 3px 6px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-3) 50%),
+    linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
+  background-position: calc(100% - 9px) 53%, calc(100% - 4px) 53%;
+  background-size: 5px 5px, 5px 5px; background-repeat: no-repeat;
+}
+.sc-cal-sel:hover { border-color: var(--line); background-color: var(--surface-2); }
+.sc-cal-sel:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sc-cal-sel-year { font-weight: 500; color: var(--text-2); }
+.sc-cal-count {
+  margin-left: auto; font-size: 11px; color: var(--text-3); white-space: nowrap;
+}
+.sc-cal { padding: 0 12px; }
+.sc-cal-dow, .sc-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.sc-cal-dow { margin-bottom: 3px; }
+.sc-cal-dow span { font-size: 11px; font-weight: 600; color: var(--text-3); text-align: center; }
 .sc-cal-day {
-  appearance: none; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600;
-  width: 100%; aspect-ratio: 1; border-radius: 8px; border: 1px solid transparent;
-  background: var(--surface-2); color: var(--text-3); display: grid; place-items: center;
+  appearance: none; cursor: pointer; font: inherit; font-size: 11.5px; font-weight: 600;
+  width: 100%; height: 26px; border-radius: 6px; border: 1px solid transparent;
+  background: transparent; color: var(--text-3); display: grid; place-items: center;
   font-variant-numeric: tabular-nums; transition: background .12s ease, box-shadow .12s ease;
 }
 .sc-cal-day.empty { background: transparent; }
@@ -8101,41 +8120,46 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .sc-cal-day.l2 { background: var(--accent-3); }
 .sc-cal-day.l3 { background: var(--accent-2); }
 .sc-cal-day.l4 { background: var(--accent); color: var(--accent-ink); }
-.sc-cal-day.empty.has { background: var(--accent-soft); }
-.sc-cal-day.today { box-shadow: inset 0 0 0 2px var(--accent); color: var(--text); }
-.sc-cal-day.on { box-shadow: inset 0 0 0 2px var(--text); }
-.sc-cal-blank { aspect-ratio: 1; }
-.sc-cal-legend { display: flex; gap: 14px; padding: 12px 16px 0; }
-.sc-cal-legend span { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-3); }
-.sc-cal-legend i { width: 10px; height: 10px; border-radius: 3px; }
+.sc-cal-day.today { box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--text); }
+.sc-cal-day.on { box-shadow: inset 0 0 0 1.5px var(--text); }
+.sc-cal-blank { height: 26px; }
+.sc-cal-legend { display: flex; gap: 12px; padding: 8px 14px 12px; }
+.sc-cal-legend span { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-3); }
+.sc-cal-legend i { width: 9px; height: 9px; border-radius: 2px; }
 .sc-cal-legend .d0 { background: var(--surface-2); }
 .sc-cal-legend .d2 { background: var(--accent-3); }
 .sc-cal-legend .d4 { background: var(--accent); }
 
-/* ---- one day, on the right ---- */
-.sc-day { display: flex; flex-direction: column; }
+/* ---- one day, on the right, and no taller than the month ---- */
+.sc-day { display: flex; flex-direction: column; min-height: 0; }
+.sc-day-head { padding: 13px 16px 10px; }
+.sc-day-head h2 {
+  margin: 0; font-size: 14px; font-weight: 600; letter-spacing: -.01em;
+}
+.sc-day-head p { margin: 2px 0 0; font-size: 11.5px; color: var(--text-3); }
 .sc-today-tag {
   font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
-  color: var(--accent-text); background: var(--accent-soft); border-radius: 5px;
-  padding: 2px 6px; margin-left: 6px; vertical-align: 2px;
+  color: var(--accent-text); background: var(--accent-soft); border-radius: 4px;
+  padding: 1px 5px; margin-left: 6px; vertical-align: 2px;
 }
-.sc-day-list { padding: 0 10px 8px; }
+.sc-day-list { padding: 0 6px 4px; }
 .sc-day-label {
-  margin: 8px 12px 4px; font-size: 11px; font-weight: 700; letter-spacing: .06em;
+  margin: 6px 10px 2px; font-size: 11px; font-weight: 700; letter-spacing: .06em;
   text-transform: uppercase; color: var(--text-3);
 }
 .sc-day-row {
   appearance: none; cursor: pointer; font: inherit; text-align: left; width: 100%;
-  display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto; gap: 10px; align-items: center;
-  padding: 9px 12px; border: 0; border-radius: 9px; background: none; color: var(--text);
+  display: grid; grid-template-columns: 7px minmax(0, 1fr) auto auto; gap: 9px; align-items: center;
+  padding: 6px 10px; border: 0; border-radius: 7px; background: none; color: var(--text);
 }
 .sc-day-row:hover { background: var(--surface-2); }
-.sc-day-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.sc-day-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .sc-day-dot.chase { background: var(--bad); }
-.sc-day-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-day-dot.won { background: var(--ok); }
+.sc-day-name { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sc-day-meta { font-size: 11px; color: var(--text-3); white-space: nowrap; }
-.sc-day-row b { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.sc-day-foot { margin: 0; padding: 8px 22px 14px; font-size: 11px; color: var(--text-3); }
+.sc-day-row b { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sc-day-quiet { margin: 0; padding: 2px 16px 14px; font-size: 12px; color: var(--text-3); }
 
 /* ---- a person's file: their kundali ---- */
 .sc-file { padding-bottom: 6px; }

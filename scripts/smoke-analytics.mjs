@@ -414,6 +414,15 @@ console.log('\nthe wiring: schema, save path, routes');
     'and custom dates still have their own two fields');
   ok(/\.sc-picker \{[^}]*border-radius/.test(readFileSync('public/styles.css', 'utf8')),
     'the picker is a control, drawn on the page rather than floating');
+  // The month and the year are chosen inside the calendar, so the row above the
+  // page is gone: the control belongs to the thing it changes.
+  ok(/data-act="dash-cal-month"/.test(app) && /data-act="dash-cal-year"/.test(app),
+    'the month and the year are chosen on the calendar itself');
+  ok(/calendars:/.test(worker), 'and the board sends a year of month grids, so stepping back does not reload');
+  ok(/lastBookedDay/.test(app), 'a month opens on a day that has something on it');
+  ok(/\.sc-month \{[^}]*268px/.test(readFileSync('public/styles.css', 'utf8')), 'the month is compact');
+  ok(/\.sc-cal-day \{[^}]*height: 26px/.test(readFileSync('public/styles.css', 'utf8')),
+    'and a day is a short square, so the card stays low');
 
   // The pipeline is the part of a CRM that is actually worked. It has to be on
   // the board, not behind a tab, and a card has to say what to do next.
@@ -463,9 +472,9 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/\.sc-cal-day\.l4 \{[^}]*var\(--accent\)/.test(css), 'a busy day is filled, so the month reads as a shape');
   // The day sits beside the month, not under it: the calendar answers "which
   // day" in a glance, and what happened on it is the part that gets read.
-  ok(/\.sc-month \{[^}]*grid-template-columns: minmax\(0, 300px\) minmax\(0, 1fr\)/.test(css),
+  ok(/\.sc-month \{[^}]*grid-template-columns: minmax\(0, 268px\) minmax\(0, 1fr\)/.test(readFileSync('public/styles.css', 'utf8')),
     'a small month on the left and the day beside it');
-  ok(/function dashDay\(d, date\)/.test(app) && /sc-day-row/.test(app), 'and the day lists what happened, row by row');
+  ok(/function dashDay\(d, date, month\)/.test(app) && /sc-day-row/.test(app), 'and the day lists what happened, row by row');
   ok(/const chosen = S\.dash\.day \|\| today;/.test(app), 'which opens on today, so the page is never a blank panel');
   // A person's file is a kundali, not a row of names: their numbers, what they
   // are carrying, what they have closed, and their last twelve months.

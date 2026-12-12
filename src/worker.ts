@@ -4447,6 +4447,18 @@ app.get('/api/sales/board', async (c) => {
     ),
     calendar: calendarWeeks(today.slice(0, 7), windowRows(deals, `${today.slice(0, 7)}-01`,
       `${today.slice(0, 7)}-31`)),
+    // A year of months, so the calendar can be stepped back through without a
+    // request per month. Twelve grids of at most 31 cells is smaller than one
+    // extra round trip, and it keeps the month picker instant.
+    calendars: (() => {
+      const out: Record<string, any> = {};
+      const anchor = `${today.slice(0, 7)}-01`;
+      for (let i = 0; i < 12; i += 1) {
+        const month = String(addMonthsTo(anchor, -i)).slice(0, 7);
+        out[month] = calendarWeeks(month, windowRows(deals, `${month}-01`, `${month}-31`));
+      }
+      return out;
+    })(),
     deals: inPeriod
       .slice()
       .sort((a, b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id)))
