@@ -105,7 +105,10 @@ console.log('the phone layouts that already existed are still there');
   // on one line then simply dropped to the next line - the mark sat above the
   // words it belongs to.
   ok(/\.gate-form \.note \{[^}]*flex-wrap: nowrap/.test(css), 'and the shield stays beside the sentence, never above it');
-  ok(/\.gate-form \.note > span \{[^}]*flex: 1 1 0%/.test(css), 'with the words taking the room the shield leaves');
+  // The sentence takes its own width rather than every pixel the shield leaves:
+  // a stretched span puts the mark a shield-width left of the words it belongs
+  // to, so the pair looks pushed off centre inside the pill.
+  ok(/\.gate-form \.note > span \{[^}]*flex: 0 1 auto/.test(css), 'and the two of them centre as one group');
 }
 
 console.log('a notch and a home bar do not sit on top of anything');
