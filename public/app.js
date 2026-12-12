@@ -882,6 +882,11 @@ const ICONS = {
   building: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2"/><path d="M10 21v-3h4v3"/>',
   funnel: '<path d="M3 4h18l-7 8v6l-4 2v-8z"/>',
   list: '<path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3.5 6h.01"/><path d="M3.5 12h.01"/><path d="M3.5 18h.01"/>',
+  // The three the dashboard tiles ask for. They were named but never drawn, so
+  // three of the four tiles rendered an empty box beside their label.
+  layers: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17l9 5 9-5"/>',
+  target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/>',
+  trend: '<path d="M3 17l5.5-5.5 3.5 3.5L21 6"/><path d="M15.5 6H21v5.5"/>',
   tag: '<path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9z"/><circle cx="8" cy="8" r="1.4"/>',
   paperclip: '<path d="M20.5 11.6l-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/>',
   at: '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>',
@@ -9540,18 +9545,24 @@ function viewSalesDash() {
   // Enquiries is not a fourth tab: it is the whole list, and it lives behind
   // "Enquiries" in the page head. Four tabs over one desk is a toolbar, and a
   // toolbar is what happens when the page has no idea what its main thing is.
-  const tab = tabs.some((t) => t.key === D.tab) ? D.tab : 'board';
+  // 'desk' is a state, not a tab: it is the enquiry list opened from the head,
+  // so it is a valid place to be without being one of the three buttons.
+  const tab = tabs.some((t) => t.key === D.tab) || D.tab === 'desk' ? D.tab : 'board';
   return `<div class="dash-bar">
     <div class="dash-tabs">
       ${tabs.map((t) => `<button class="dash-tab${tab === t.key ? ' on' : ''}"
         data-act="dash-tab" data-tab="${t.key}">${esc(t.label)}</button>`).join('')}
     </div>
-    <button class="dash-all" data-act="sales-open">
-      ${icon('list')}<span>All enquiries</span><b>${(D.data && D.data.funnel && D.data.funnel.openCount) || ''}</b>
-    </button>
+    <div class="dash-bar-tools">
+      <button class="dash-all" data-act="sales-open">
+        ${icon('list')}<span>All enquiries</span><b>${(D.data && D.data.funnel && D.data.funnel.openCount) || ''}</b>
+      </button>
+      ${cap('lead') ? `<button class="dash-new" data-act="lead-new">${icon('plus')}<span>Enquiry</span></button>` : ''}
+    </div>
   </div>
-  ${tab === 'pipeline' ? dashPipelinePage()
-    : (tab === 'members' ? dashMembersPage(D) : dashBoard())}`;
+  ${tab === 'desk' ? viewSales()
+    : (tab === 'pipeline' ? dashPipelinePage()
+      : (tab === 'members' ? dashMembersPage(D) : dashBoard()))}`;
 }
 
 /** The tab, turned into rows. Kept apart from the markup so the smoke can test it. */
@@ -22482,10 +22493,14 @@ const ACTIONS = {
     S.sales = { ...S.sales, filter: el.dataset.tab || 'today' };
     render();
   },
+  // The list is its own dataset, loaded on demand: opening it is a request, not
+  // only a repaint, or the page shows an empty table that reads as a CRM with no
+  // customers in it.
   'sales-open': () => {
-    S.dash = { ...S.dash, tab: 'desk' };
+    S.dash = { ...S.dash, tab: 'desk', member: '' };
     S.sales = { ...S.sales, filter: 'open' };
     render();
+    loadSales();
   },
   'dash-tab': (el) => {
     S.dash = { ...S.dash, tab: el.dataset.tab || 'board', member: '' };
