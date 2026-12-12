@@ -5872,29 +5872,31 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
     linear-gradient(125deg, #081a38, #102b50 55%, #071a36);
 }
 .gate-card {
-  width: min(1500px, 96vw); min-height: 760px;
+  width: min(1500px, 96vw); min-height: min(760px, calc(100dvh - 48px));
   display: grid; grid-template-columns: 1.02fr .98fr;
   background: #fff; border: 2px solid rgba(255, 255, 255, .75); border-radius: 42px;
   box-shadow: 0 28px 90px rgba(2, 13, 34, .65); overflow: hidden;
 }
 .gate-brand {
-  position: relative; min-height: 760px; display: flex; flex-direction: column;
+  position: relative; min-height: min(760px, calc(100dvh - 48px));
+  display: flex; flex-direction: column;
   align-items: center; justify-content: flex-start; gap: 0;
-  padding: 96px 48px 30px; text-align: center; border: 0;
+  padding: clamp(48px, 8vh, 92px) 36px 30px; text-align: center; border: 0;
   background:
     linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(4, 24, 52, .08)),
     #0b2b55 url(gate-hero.jpg) center center / cover no-repeat;
 }
 .gate-brand::after { display: none; }
 .gate-brand-top { display: flex; flex-direction: column; align-items: center; gap: 0; }
-.gate-logo { width: min(400px, 82%); aspect-ratio: auto; filter: drop-shadow(0 4px 10px rgba(255, 255, 255, .33)); }
+.gate-logo { width: min(340px, 78%); aspect-ratio: auto; filter: drop-shadow(0 4px 10px rgba(255, 255, 255, .33)); }
 .gate-tagline {
-  display: flex; align-items: center; justify-content: center; gap: 18px; margin: 34px 0 0;
-  font-size: clamp(17px, 1.6vw, 23px); font-weight: 750; font-style: italic; letter-spacing: -.5px;
+  display: flex; align-items: center; justify-content: center; gap: 14px;
+  margin: clamp(18px, 2.6vh, 30px) 0 0;
+  font-size: clamp(13px, 1.2vw, 19px); font-weight: 750; font-style: italic; letter-spacing: -.4px;
   color: #092d60; white-space: nowrap; text-shadow: 0 2px 10px rgba(255, 255, 255, .9), 0 0 2px rgba(255, 255, 255, .9);
 }
 .gate-tagline::before, .gate-tagline::after {
-  content: ""; display: block; width: 48px; height: 3px; border-radius: 3px;
+  content: ""; display: block; width: 38px; height: 2.5px; border-radius: 3px;
   background: linear-gradient(90deg, #ff9a00, #e51d2a);
 }
 .gate-feet {
@@ -5918,8 +5920,9 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   --line: #e3e9f3; --line-2: #d1d9e8; --line-3: rgba(9, 37, 77, .08);
   --surface: #fff; --surface-2: #f3f6fb; --surface-3: #eaeff7; --field: #fff;
   --hover: rgba(9, 37, 77, .05); --accent: #0757b8; --accent-soft: #e2edff;
-  position: relative; min-height: 760px; display: block; overflow: hidden;
-  padding: 95px clamp(38px, 5vw, 82px) 65px;
+  position: relative; min-height: min(760px, calc(100dvh - 48px));
+  display: block; overflow: hidden;
+  padding: clamp(44px, 8vh, 78px) clamp(38px, 5vw, 82px) clamp(30px, 5vh, 52px);
   background: linear-gradient(145deg, #fff 0%, #fbfcff 72%, #f6f8ff 100%);
 }
 /* Two ribbons, warm at the top and violet at the foot, echoing the sky they
@@ -5949,60 +5952,60 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   background: linear-gradient(90deg, #ed1c2b, #ffb000);
 }
 .gate-form h1 {
-  font-family: inherit; font-weight: 800; font-size: clamp(48px, 5vw, 64px);
-  line-height: 1.08; letter-spacing: -2px; color: #071e43; margin: 16px 0 8px;
+  font-family: inherit; font-weight: 800; font-size: clamp(38px, 4vw, 56px);
+  line-height: 1.08; letter-spacing: -1.8px; color: #071e43; margin: 12px 0 6px;
 }
-.gate-sub { margin: 0 0 38px; color: #536584; font-size: 20px; }
+.gate-sub { margin: 0 0 28px; color: #536584; font-size: 17px; }
 
 /* One field: the label with its icon on the first line, the input under it, and
    the eye at the end of the input. The wrapper stays display:contents, so the
    icon and the input are children of the label and can be placed by this grid. */
 .field {
-  position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr);
-  column-gap: 12px; row-gap: 10px; align-items: center; margin: 0 0 26px;
+  position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr);
+  column-gap: 10px; row-gap: 8px; align-items: center; margin: 0 0 20px;
 }
-.field > span:first-child { grid-area: 1 / 2; font-size: 18px; font-weight: 750; color: #0b2348; }
-.gate-ico { grid-area: 1 / 1; display: block; position: static; transform: none; width: 24px; height: 24px; color: #0b2348; }
+.field > span:first-child { grid-area: 1 / 2; font-size: 16px; font-weight: 750; color: #0b2348; }
+.gate-ico { grid-area: 1 / 1; display: block; position: static; transform: none; width: 20px; height: 20px; color: #0b2348; }
 /* Anything else a field carries - a strength meter, a hint - takes the full
    width under the input rather than being auto-placed in a narrow cell. */
 .field > *:not(span):not(input) { grid-column: 1 / -1; }
 .field input {
-  grid-area: 2 / 1 / 3 / 3; width: 100%; height: 60px; border: 1.5px solid #d1d9e8;
-  border-radius: 17px; padding: 0 22px; font: inherit; font-size: 19px; color: #10264a;
+  grid-area: 2 / 1 / 3 / 3; width: 100%; height: 56px; border: 1.5px solid #d1d9e8;
+  border-radius: 15px; padding: 0 20px; font: inherit; font-size: 17px; color: #10264a;
   background: rgba(255, 255, 255, .66); outline: none;
   transition: border-color .2s, box-shadow .2s;
 }
 .field input:focus { border-color: #4b8de0; box-shadow: 0 0 0 4px #d9eaff; }
 .field input::placeholder { color: #71809a; }
 .gate-eye {
-  display: grid; place-items: center; position: absolute; right: 16px; bottom: 17px;
-  width: 26px; height: 26px; padding: 0; border: 0; border-radius: 0;
+  display: grid; place-items: center; position: absolute; right: 14px; bottom: 15px;
+  width: 24px; height: 24px; padding: 0; border: 0; border-radius: 0;
   background: none; color: #66758d; cursor: pointer;
 }
-.gate-eye svg { width: 22px; height: 22px; }
+.gate-eye svg { width: 20px; height: 20px; }
 
 .gate-form .btn.primary.large {
-  width: 100%; height: 64px; margin: 34px 0 0; border: 0; border-radius: 32px;
-  color: #fff; font-size: 23px; font-weight: 800; cursor: pointer;
+  width: 100%; height: 58px; margin: 26px 0 0; border: 0; border-radius: 29px;
+  color: #fff; font-size: 21px; font-weight: 800; cursor: pointer;
   background: linear-gradient(100deg, #ff9e00 0%, #ff6d00 55%, #ffb000 100%);
   box-shadow: 0 13px 25px rgba(255, 138, 0, .22), inset 0 1px 0 rgba(255, 255, 255, .54);
   transition: transform .15s, filter .15s;
 }
 .gate-form .btn.primary.large:hover:not(:disabled) { filter: brightness(1.04); transform: translateY(-1px); }
-.gate-arrow { display: inline-block; margin-left: 16px; font-size: 27px; font-weight: 400; line-height: 1; }
+.gate-arrow { display: inline-block; margin-left: 12px; font-size: 24px; font-weight: 400; line-height: 1; }
 .gate-form .link-btn {
-  display: block; width: 100%; margin: 32px 0 38px; padding: 0;
-  color: #0758ee; font-size: 18px; font-weight: 750; text-align: center;
+  display: block; width: 100%; margin: 22px 0 24px; padding: 0;
+  color: #0758ee; font-size: 17px; font-weight: 750; text-align: center;
 }
 .gate-form .note {
-  display: flex; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 16px;
-  min-height: 62px; margin: 0; padding: 14px 18px; border: 0; border-radius: 20px;
+  display: flex; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 12px;
+  min-height: 52px; margin: 0; padding: 11px 16px; border: 0; border-radius: 17px;
   background: linear-gradient(100deg, #e8f3ff, #e7eaff); color: #123c7a;
-  font-size: 16px; text-align: center;
+  font-size: 14px; text-align: center;
 }
 .gate-form .note > span { flex: 1 1 0%; min-width: 0; }
 .gate-form .note strong { color: #123c7a; font-weight: 750; }
-.gate-note-ico { display: block; width: 32px; height: 32px; flex: 0 0 32px; margin: 0; color: #0870df; filter: none; }
+.gate-note-ico { display: block; width: 24px; height: 24px; flex: 0 0 24px; margin: 0; color: #0870df; filter: none; }
 
 /* Between a laptop and a phone the card stands on one column: the photograph on
    top, the form under it, the way the reference does at this step. Phones keep
