@@ -529,6 +529,24 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/class="sc-day-foot"/.test(readFileSync('public/app.js', 'utf8')),
     'and the day card closes with its own line, like the reference');
 
+  // The month's number is set on the screen that is held to it, by the people
+  // who work it. It used to say an admin sets it in Settings, which sent a rep
+  // to a page they cannot open to do their own job.
+  ok(/data-act="dash-target"/.test(app), 'the ring carries its own Set target button');
+  ok(/\[data-target-amount\]/.test(app) && /\[data-target-month\]/.test(app),
+    'and it opens a sheet with the month and the amount, not a trip to Settings');
+  ok(/\/api\/sales\/target/.test(app), 'saving it posts the target the desk reads');
+  ok(!/An admin sets it in Settings/.test(app), 'and nothing tells a rep to ask an admin for their own number');
+  ok(/caps\.lead \|\| caps\.page_sales/.test(worker),
+    'the desk that works the page may set the shop target; a person\'s own stays with management');
+
+  // The tab bar and the page under it were 12px apart with the tabs sitting on
+  // the first card. They are two things, so they get room.
+  ok(/\.dash-body \{[^}]*margin-top: 26px/.test(readFileSync('public/styles.css', 'utf8')),
+    'the tabs and the cards under them have room between them');
+  ok(/\.sc-tiles \{[^}]*gap: 16px/.test(readFileSync('public/styles.css', 'utf8')),
+    'and the tiles are not touching each other');
+
   // A person, named, for the day the page opened.
   ok(/function dashStar\(D\)/.test(app) && /dayStar/.test(worker),
     'one person is named for the day, so the page congratulates somebody');

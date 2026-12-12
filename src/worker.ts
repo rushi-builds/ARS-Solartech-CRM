@@ -5318,18 +5318,23 @@ app.post('/api/sales/target', async (c) => {
   const denied = salesDenied(c);
   if (denied) return denied;
   const me: User = c.get('user');
-  // A target is a commitment the shop is held to, so it is not something every
-  // rep writes for themselves.
+  // The monthly number is the sales desk's own business, and it is the desk that
+  // is held to it - so the shop's target is set from the sales screen by
+  // anybody who works that screen. A person's own target is a management
+  // decision, and stays with the roles that write other people's work.
   const caps: Record<string, boolean> = c.get('caps') || {};
   const who = String((c.get('user') as User).role || '');
-  const maySet = caps.ovr || who === 'owner' || who === 'admin' || who === 'manager';
+  const senior = caps.ovr || who === 'owner' || who === 'admin' || who === 'manager';
+  const body0 = await jsonBody(c).catch(() => ({} as any));
+  const forPerson = String((body0 && body0.sub) || '').trim();
+  const maySet = senior || (!forPerson && (caps.lead || caps.page_sales));
   if (!maySet) {
     return c.json({
       error: 'forbidden',
-      message: 'Setting a target is a manager\'s job. Ask for the Override control if you need it.',
+      message: 'Somebody else\'s target is a manager\'s call. The shop\'s own number is set on the sales screen.',
     }, 403);
   }
-  const body = await jsonBody(c).catch(() => ({} as any));
+  const body = body0;
   const month = String((body && body.month) || '').slice(0, 7);
   if (!/^\d{4}-\d{2}$/.test(month)) {
     return c.json({ error: 'bad_request', message: 'Which month? Give it as 2026-12.' }, 400);
