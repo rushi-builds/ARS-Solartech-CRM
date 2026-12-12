@@ -5881,7 +5881,7 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .gate-brand {
   position: relative; display: flex; flex-direction: column;
   align-items: center; justify-content: flex-start; gap: 0;
-  padding: 34px 28px 24px; text-align: center; border: 0;
+  padding: 26px 28px 22px; text-align: center; border: 0;
   background:
     linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(4, 24, 52, .08)),
     #0b2b55 url(gate-hero.jpg) center center / cover no-repeat;
@@ -5890,7 +5890,7 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .gate-brand-top { display: flex; flex-direction: column; align-items: center; gap: 0; }
 .gate-logo { width: min(250px, 76%); aspect-ratio: auto; filter: drop-shadow(0 4px 10px rgba(255, 255, 255, .33)); }
 .gate-tagline {
-  display: flex; align-items: center; justify-content: center; gap: 12px; margin: 18px 0 0;
+  display: flex; align-items: center; justify-content: center; gap: 12px; margin: -16px 0 0;
   font-size: 13px; font-weight: 750; font-style: italic; letter-spacing: -.2px;
   color: #092d60; white-space: nowrap;
   text-shadow: 0 2px 10px rgba(255, 255, 255, .9), 0 0 2px rgba(255, 255, 255, .9);
@@ -5992,18 +5992,17 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .gate-form .btn.primary.large:hover:not(:disabled) { filter: brightness(1.04); transform: translateY(-1px); }
 .gate-arrow { display: inline-block; margin-left: 8px; font-size: 17px; font-weight: 400; line-height: 1; }
 .gate-form .link-btn {
-  display: block; width: 100%; margin: 12px 0 14px; padding: 0;
+  display: block; width: 100%; margin: 12px 0 18px; padding: 0;
   color: #0758ee; font-size: 13px; font-weight: 750; text-align: center;
 }
 .gate-form .note {
-  display: flex; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 8px;
-  min-height: 38px; margin: 0; padding: 8px 12px; border: 0; border-radius: 12px;
-  background: linear-gradient(100deg, #e8f3ff, #e7eaff); color: #123c7a;
-  font-size: 11.5px; text-align: center;
+  display: flex; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 5px;
+  margin: 0; padding: 0; border: 0; background: none;
+  color: #7c8aa2; font-size: 10.5px; line-height: 1.4; text-align: center;
 }
 .gate-form .note > span { flex: 0 1 auto; min-width: 0; }
-.gate-form .note strong { color: #123c7a; font-weight: 750; }
-.gate-note-ico { display: block; width: 18px; height: 18px; flex: 0 0 18px; margin: 0; color: #0870df; filter: none; }
+.gate-form .note strong { color: #4d5f7e; font-weight: 750; }
+.gate-note-ico { display: block; width: 12px; height: 12px; flex: 0 0 12px; margin: 0; color: #93a2b8; filter: none; }
 
 /* Between a laptop and a phone the card stands on one column: the photograph on
    top, the form under it. Phones keep their own card below. */
