@@ -398,6 +398,18 @@ console.log('\nthe wiring: schema, save path, routes');
     'the period is a dropdown, not a row of chips');
   ok(!/class="sc-chip\$\{[^}]*dash-period/.test(app), 'and the chips are gone from the dashboard');
   ok(/document\.addEventListener\('change'/.test(app), 'which is wired to change, because a select does not click');
+  // The enquiry list is where the work happens, so it has to be reachable from
+  // the page that replaced its tab - and reachable means loaded, not a repaint
+  // that shows an empty table.
+  ok(/tab === 'desk' \? viewSales\(\)/.test(app), 'the list the head button opens is actually the list');
+  ok(/D\.tab === 'desk' \? D\.tab : 'board'/.test(app), 'opening it is a valid place to be, not an unknown tab');
+  ok(/'sales-open': \(\) => \{[\s\S]{0,200}loadSales\(\)/.test(app), 'and opening it loads the enquiries rather than an empty table');
+  ok(/data-act="lead-new"/.test(app) && /dash-new/.test(app), 'a new enquiry is one click from the overview');
+  // Every icon the tiles name exists. Three were named and never drawn.
+  const icons = (app.slice(app.indexOf('const ICONS = {'), app.indexOf('const icon =')));
+  for (const name of ['layers', 'target', 'trend', 'check']) {
+    ok(new RegExp('\\n  ' + name + ':').test(icons), 'the ' + name + ' icon is drawn, not an empty box');
+  }
   ok(/data-act="dash-apply"/.test(app) && /id="dashFrom"/.test(app),
     'and custom dates still have their own two fields');
   ok(/\.sc-picker \{[^}]*border-radius/.test(readFileSync('public/styles.css', 'utf8')),
