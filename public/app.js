@@ -9317,15 +9317,23 @@ function dashRing(D) {
     }).join('')
     : `<circle class="rg-arc" cx="60" cy="60" r="${R}" stroke="var(--surface-3)" stroke-dasharray="${C} 0" />`;
   const covered = r.covered;
+  // The number is the sales team's own. It used to say an admin sets it in
+  // Settings, which sent a rep to a screen they cannot open to do their job.
+  const role = String(((S.d || {}).me || {}).role || '');
+  // Anybody who can open this page works the number, so anybody who can open it
+  // may set it. A person's own target is still a manager's call, which is why
+  // the sheet only writes the shop's.
+  const setsTarget = cap('page_sales') || cap('ovr') || cap('lead') || role === 'owner' || role === 'admin';
   const big = covered === null ? esc(inrShort(r.booked || 0)) : `${covered}%`;
   const small = covered === null ? 'booked' : 'of target';
   return `<div class="sc-card sc-ring">
     <div class="sc-card-head">
       <div class="sc-card-lead"><span class="sc-head-ico">${icon('target')}</span>
         <div><p class="sc-eyebrow">${esc(fmtMonth(r.month))}</p><h2>Target and cover</h2></div></div>
-      <span class="rg-chip${covered !== null && covered >= 100 ? ' done' : ''}">${r.target > 0
-        ? (covered !== null && covered >= 100 ? 'target met' : esc(inrShort(r.target)) + ' set')
-        : 'no target'}</span>
+      ${setsTarget ? `<button class="rg-set" data-act="dash-target">${icon('target')}<span>${r.target > 0 ? 'Change' : 'Set target'}</span></button>`
+        : `<span class="rg-chip${covered !== null && covered >= 100 ? ' done' : ''}">${r.target > 0
+          ? (covered !== null && covered >= 100 ? 'target met' : esc(inrShort(r.target)) + ' set')
+          : 'no target'}</span>`}
     </div>
     <div class="rg-body">
       <div class="rg-dial">
@@ -9343,7 +9351,7 @@ function dashRing(D) {
           <div class="rg-money"><b>${esc(inrShort(r.booked))}</b><span>booked</span></div>
           <div class="rg-cover"><i style="width:${Math.min(100, covered || 0)}%"></i></div>
           <p class="rg-left">${r.left > 0 ? `${esc(inrShort(r.left))} still to go` : 'Target met for this month'}</p>`
-        : '<p class="rg-none">No target set for this month. An admin sets it in Settings &rarr; Planning and this ring fills up.</p>'}
+        : `<p class="rg-none">No target for ${esc(fmtMonth(r.month))} yet. Set it here and this ring fills from what you have already booked.</p>`}
         <div class="rg-legend">
           ${(r.segments || []).map((seg, i) => `<span class="${esc(seg.key)}">
             <i style="background:${seg.key === 'gap' ? 'var(--accent-3)' : (inks[i] || 'var(--accent)')}"></i>
@@ -9826,9 +9834,11 @@ function viewSalesDash() {
       ${cap('lead') ? `<button class="dash-new" data-act="lead-new">${icon('plus')}<span>Enquiry</span></button>` : ''}
     </div>
   </div>
-  ${tab === 'desk' ? viewSales()
-    : (tab === 'pipeline' ? dashPipelinePage()
-      : (tab === 'members' ? dashMembersPage(D) : dashBoard()))}`;
+  <div class="dash-body">
+    ${tab === 'desk' ? viewSales()
+      : (tab === 'pipeline' ? dashPipelinePage()
+        : (tab === 'members' ? dashMembersPage(D) : dashBoard()))}
+  </div>`;
 }
 
 /** The tab, turned into rows. Kept apart from the markup so the smoke can test it. */
@@ -23034,6 +23044,45 @@ const ACTIONS = {
     const sub = el.dataset.sub || '';
     S.dash = { ...S.dash, member: S.dash.member === sub ? '' : sub };
     render();
+  },
+  // The month's number, set from the ring that draws it. The board already
+  // knows every month on the chart, so the sheet offers the ones it is showing
+  // rather than a calendar picker nobody asked for.
+  'dash-target': () => {
+    const d = (S.dash.data || {});
+    const ring = d.targetRing || {};
+    const months = ((d.calendars && Object.keys(d.calendars)) || []).sort().reverse();
+    const chosen = ring.month || String(d.today || '').slice(0, 7);
+    modal({
+      title: ring.target > 0 ? 'Change the target' : 'Set a target',
+      sub: 'What this month is supposed to be worth. The ring fills from what has already been booked.',
+      body: `<div class="pod-form">
+        <label class="field"><span>Month</span>
+          <select data-target-month>
+            ${(months.length ? months : [chosen]).map((m) => `<option value="${esc(m)}"${m === chosen ? ' selected' : ''}>${esc(fmtMonth(m))}</option>`).join('')}
+          </select></label>
+        <label class="field"><span>Amount (₹)</span>
+          <input data-target-amount type="number" min="0" step="10000"
+            value="${Number(ring.target) || ''}" placeholder="e.g. 3200000" /></label>
+      </div>
+      <p class="hint">Booked so far this month: <b>${esc(inrShort(ring.booked || 0))}</b>.
+        The ring shows this number as the covered share, and the weight of the open pipeline beside it.</p>`,
+      submit: 'Save the target',
+      submitClass: 'primary',
+      onSubmit: async () => {
+        const amount = Number((document.querySelector('[data-target-amount]') || {}).value || 0);
+        const month = (document.querySelector('[data-target-month]') || {}).value || chosen;
+        if (!/^\d{4}-\d{2}$/.test(month)) { toast('Which month?', 'err', 'Sales'); return; }
+        // The sheet closes on the press, not on the answer: a save that is slow
+        // must not leave somebody pressing a button that looks dead.
+        closeModal();
+        toast(amount ? 'Saving the target...' : 'Clearing the target...', 'ok', 'Sales');
+        await apiWithDelta('/api/sales/target', 'POST', { sub: '', month, amount });
+        toast(amount ? 'Target saved' : 'Target cleared', 'ok', 'Sales');
+        await loadDash(true);
+        render();
+      },
+    });
   },
   'dash-reload': () => loadDash(true),
   'lead-new': () => {

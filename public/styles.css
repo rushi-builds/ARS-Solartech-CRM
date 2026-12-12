@@ -8515,3 +8515,23 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .rg-stages span.won b { color: var(--ok-ink); }
 .rg-stages span.open b { color: var(--info-ink); }
 .rg-stages span.lost b { color: var(--bad-ink); }
+
+/* ---- the tab bar and the page under it are two things, and they were 12px
+   apart with the tabs sitting straight on the first card. ---- */
+.dash-body { margin-top: 26px; }
+.dash-bar + .dash-body > .sc-page > .sc-tiles { margin-top: 0; }
+
+/* ---- the ring carries the target's own button ---- */
+.rg-set {
+  margin-left: auto; appearance: none; cursor: pointer; font: inherit;
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px;
+  font-size: 11px; font-weight: 600; border-radius: 8px;
+  border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--accent-text);
+}
+.rg-set svg { width: 12px; height: 12px; }
+.rg-set:hover { background: var(--accent-3); }
+
+/* Four tiles on a wide screen, two on a tablet, one on a phone - and never a
+   row of four squeezed into 700px, which is what the screenshot showed. */
+@media (max-width: 900px) { .sc-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; } }
+@media (max-width: 520px) { .sc-tiles { grid-template-columns: minmax(0, 1fr); } }
