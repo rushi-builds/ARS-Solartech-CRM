@@ -424,6 +424,27 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/\.sc-cal-day \{[^}]*height: 26px/.test(readFileSync('public/styles.css', 'utf8')),
     'and a day is a short square, so the card stays low');
 
+  // The Design question, on the import card. It was on the form only, so a
+  // sheet of orders arrived with nobody's name on Design and every drawing sat
+  // in the pool - the ghost the shop kept reporting.
+  ok(/function importDesignCard\(\)/.test(app), 'the import asks whether the design is already done');
+  ok(/name="imp_design_ready" value="yes"/.test(app), 'with Yes as a real answer, not a note');
+  ok(/function stampDesign\(rows, answer, people\)/.test(app),
+    'and the answer is written on every row before the batch is posted');
+  ok(/importDesignCard\(\) \+ previewHtml/.test(app), 'the card sits with the review, where the orders are checked');
+  ok(/\.imp-design \{[^}]*border-radius/.test(readFileSync('public/styles.css', 'utf8')),
+    'the card is drawn, not a bare select in a row of fields');
+
+  // The server side of that answer: an imported "no" has to be real Design work,
+  // and the people whose department it is have to hear about it.
+  ok(/waiting\.push\(\{ id, customer \}\)[\s\S]{0,400}tellDesignFloor/.test(worker)
+    || /tellDesignFloor\(c, waiting, u\)/.test(worker),
+    'the Design floor is told once for the whole batch');
+  ok(/const inDept = String\(p\.dept \|\| ''\) === 'Design'/.test(worker),
+    'and a designer in the Design department is told even without a per-person capability');
+  ok(/SELECT actual_date FROM order_stages WHERE order_id = \? AND stage = 'des'[\s\S]{0,200}assignStage\(db, id, 'des'/.test(worker),
+    'an order that opens always has its Design row, so the step is work and not a ghost');
+
   // The pipeline is the part of a CRM that is actually worked. It has to be on
   // the board, not behind a tab, and a card has to say what to do next.
   ok(/function dashPipeline\(D\)/.test(app), 'the pipeline board is drawn on the dashboard');

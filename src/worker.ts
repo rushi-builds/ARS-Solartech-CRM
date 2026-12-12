@@ -2304,6 +2304,15 @@ async function openSalesHandover(db: D1Database, id: string, u: User) {
   // The hand-over is planned for the confirmation date, exactly as the drawer
   // shows it; measured from today it would read as late on a fresh order.
   await setStage(db, id, 'sal', todayISO(), order?.conf_date || null, u.sub, u.name || u.email || null);
+  // A row in order_stages is per stage, so this one does not create the Design
+  // row. It is written here anyway: every caller wants the drawing to be real
+  // work the moment the order is - the form relies on it for "not done yet",
+  // and the import had no Design row at all until this line.
+  const design = await db
+    .prepare("SELECT actual_date FROM order_stages WHERE order_id = ? AND stage = 'des'")
+    .bind(id)
+    .first<{ actual_date: string | null }>();
+  if (!design) await assignStage(db, id, 'des', [], u.sub);
 }
 
 /**
@@ -2344,7 +2353,13 @@ async function tellDesignFloor(c: any, items: { id: string; customer?: string | 
     if (!p.active || p.sub === by.sub || mailSilent(settings, p)) continue;
     const caps = capabilities(p, settings.access, settings.accessPeople, custom,
       settings.accessDept, settings.accessGrants);
-    if (!caps.des) continue;
+    // Who is told: anybody who may touch Design, and anybody whose department
+    // it is. Choosing the department is how the shop says "these people are the
+    // design floor" - waiting for an admin to also tick Design on each of them
+    // meant drawings arrived and nobody in the department heard about it.
+    const inDept = String(p.dept || '') === 'Design'
+      || ((p as any).depts || []).includes('Design');
+    if (!caps.des && !inDept) continue;
     await notifyUser(c, p, many ? 'New drawings to take' : 'New drawing to take', what, items[0].id).catch(() => {});
   }
 }
@@ -7292,7 +7307,18 @@ app.post('/api/import', async (c) => {
           });
         }
       } else {
-        waiting.push({ id, customer });
+        // "No" means the drawing is work. The row has to exist for it to be work
+        // on: without it the order appeared in the book with no Design step at
+        // all, so it never reached the Design desk and nobody was told. The form
+        // has always done this through openSalesHandover; the import did not.
+        const desMeta = STAGE_META.find((m) => m.key === 'des') || { key: 'des', label: 'Design & BOM', dept: 'Design' };
+        const auto = await assignForStage(c.env.DB, id, desMeta, await getSettings(c.env.DB), await listUsers(c.env.DB), u)
+          .catch(() => null);
+        if (auto) {
+          await tellDesignTeam(c, id, customer, [{ sub: auto.sub, name: auto.name || auto.email || null }], u).catch(() => {});
+        } else {
+          waiting.push({ id, customer });
+        }
       }
       created++;
     } catch (err) {

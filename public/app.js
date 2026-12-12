@@ -18078,7 +18078,113 @@ function fmtCell(v) {
   return String(v);
 }
 
+/**
+ * The Design question, on the import card.
+ *
+ * The new-order form asks it already; the import did not, so a sheet of orders
+ * arrived with nobody's name on Design and every drawing sat in the pool. The
+ * answer is the same one, in the same words:
+ *
+ *   Yes -> who made it (their names go on Design, and the order opens finished)
+ *   No  -> nobody is named, the order opens as work, and the Design floor is
+ *          mailed the list - which is also what puts it in their own tab.
+ */
+function importDesignCard() {
+  // The board may not have loaded when the review is drawn; a missing list is
+  // an empty one, never a thrown error that costs the whole import.
+  const team = (((S.d || {}).deptPeople) || []).filter((p) => p.dept === 'Design' && p.sub);
+  return `<div class="imp-design" id="ordImpDesign">
+    <div class="imp-design-head">
+      <span class="imp-design-ico">${icon('pen')}</span>
+      <div>
+        <b>Design already done?</b>
+        <small>This decides whether the drawings land finished or as work.</small>
+      </div>
+    </div>
+    <div class="imp-design-row">
+      <label class="imp-design-opt">
+        <input type="radio" name="imp_design_ready" value="no" checked />
+        <span>No<em>A designer has to make it</em></span>
+      </label>
+      <label class="imp-design-opt">
+        <input type="radio" name="imp_design_ready" value="yes" />
+        <span>Yes<em>The drawing is ready</em></span>
+      </label>
+    </div>
+    <div class="imp-design-who" id="ordImpDesignWho" hidden>
+      ${team.length ? `<p class="imp-design-label">Who made it?</p>
+        <div class="chip-picks">${team.map((p) => `
+          <button type="button" class="chip-pick" data-act="imp-designer" data-sub="${esc(p.sub)}"
+            aria-pressed="false"><span class="avatar xs">${esc(initials(p.name, p.email))}</span>${esc(p.name || p.email)}</button>`).join('')}</div>
+        <p class="sub-line">Their names go on Design as the people who did it, and the order asks the TL for approval the moment it is saved.</p>`
+      : '<p class="imp-bad">Nobody is in the Design department yet, so no designer can be named. The orders will open in the pool.</p>'}
+    </div>
+    <p class="imp-design-note" id="ordImpDesignNote">Nobody will be named on Design. The orders open as work for the Design floor and they are mailed the list.</p>
+  </div>`;
+}
+
+/**
+ * The Design card listens once, on the document.
+ *
+ * The card is rebuilt on every import - a second file, a second review - and a
+ * listener bound to the markup dies with it. One delegated pair of handlers
+ * outlives every paint, and the radio needs `change` rather than the app's
+ * click delegate because a `<select>` and a radio both fire `change` first.
+ */
+let importDesignWired = false;
+function wireImportDesign() {
+  if (importDesignWired) return;
+  importDesignWired = true;
+  const sync = () => {
+    const card = document.getElementById('ordImpDesign');
+    if (!card) return;
+    const yes = (card.querySelector('input[name="imp_design_ready"]:checked') || {}).value === 'yes';
+    const who = document.getElementById('ordImpDesignWho');
+    const note = document.getElementById('ordImpDesignNote');
+    if (who) who.hidden = !yes;
+    if (note) {
+      note.textContent = yes
+        ? 'Their names go on Design, and each order opens finished and asks the TL for approval.'
+        : 'Nobody will be named on Design. The orders open as work for the Design floor and they are mailed the list.';
+    }
+  };
+  document.addEventListener('change', (ev) => {
+    const el = ev.target;
+    if (el && el.name === 'imp_design_ready') sync();
+  });
+  document.addEventListener('click', (ev) => {
+    const btn = ev.target && ev.target.closest && ev.target.closest('[data-act="imp-designer"]');
+    if (!btn) return;
+    ev.preventDefault();
+    const on = btn.classList.toggle('on');
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }, true);
+}
+
+/**
+ * Puts the card's answer on the rows, before they are posted.
+ *
+ * The server reads `design_ready` and `designers` per order - the same two
+ * fields the sheet may carry. A sheet that names its own designers keeps them;
+ * the card only fills what the file left blank, so importing a file that is
+ * already right never overrules it.
+ */
+function stampDesign(rows, answer, people) {
+  const ready = answer && answer.ready === 'yes' ? 'yes' : answer && answer.ready === 'no' ? 'no' : '';
+  if (!ready) return rows;
+  const subs = ready === 'yes' ? (answer.subs || []) : [];
+  const names = subs
+    .map((sub) => ((people || []).find((p) => p.sub === sub) || {}).name || '')
+    .filter(Boolean);
+  for (const row of rows) {
+    if (!row.design_ready) row.design_ready = ready;
+    if (ready === 'yes' && !row.designers && names.length) row.designers = names.join(', ');
+  }
+  return rows;
+}
+
 function importModal() {
+  wireImportDesign();
   let ready = null;
   const fields = [
     ['customer', 'Customer'], ['project', 'Project'], ['kwp', 'kWp'], ['mt', 'MT'],
@@ -18177,6 +18283,13 @@ function importModal() {
         }
       }
       for (const row of rows) if (!hasValue(row.priority)) row.priority = 'Medium';
+      // The Design answer, once, on every row: the server reads it per order,
+      // the same way it reads the sheet's own design columns.
+      const design = designAnswers();
+      if (design.ready === 'yes' && !design.subs.length) {
+        throw new Error('Design is marked done but nobody is ticked. Pick who made the drawing, or answer No.');
+      }
+      stampDesign(rows, design, (S.d || {}).deptPeople || []);
       const nameless = rows.filter((r) => !String(r.customer || '').trim()).length;
       if (nameless) throw new Error(`${nameless} row(s) have no customer name. Fill the customer field or drop a file that names one.`);
       if (rows.length > 500) throw new Error('Import up to 500 rows at a time');
@@ -18335,6 +18448,17 @@ function importModal() {
     }
   };
 
+  /** What the Design card answers, read at the moment the orders are saved. */
+  const designAnswers = () => {
+    const card = document.getElementById('ordImpDesign');
+    if (!card) return { ready: '', subs: [] };
+    const yes = (card.querySelector('input[name="imp_design_ready"]:checked') || {}).value === 'yes';
+    const subs = yes
+      ? [...card.querySelectorAll('[data-act="imp-designer"].on')].map((b) => b.dataset.sub).filter(Boolean)
+      : [];
+    return { ready: yes ? 'yes' : 'no', subs };
+  };
+
   const showReview = () => {
     // A dialog closed while the countdown ran must not keep a timer alive.
     if (!ready || !done || !done.isConnected) { clearNext(); return; }
@@ -18424,7 +18548,7 @@ function importModal() {
               total: score.total,
               checks: score.checks,
             },
-            html: reviewHeadHtml(score, asks.length) + askFieldsHtml(doc.guess, asks, 'table') + previewHtml({
+            html: reviewHeadHtml(score, asks.length) + askFieldsHtml(doc.guess, asks, 'table') + importDesignCard() + previewHtml({
               parsed,
               rows: [doc.order],
               mapped: Object.fromEntries(rawFilled.map((key) => [key, true])),
@@ -18477,7 +18601,7 @@ function importModal() {
           total: score.total,
           checks: score.checks,
         },
-        html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + previewHtml({
+        html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + importDesignCard() + previewHtml({
           parsed,
           rows,
           mapped: header.idx,

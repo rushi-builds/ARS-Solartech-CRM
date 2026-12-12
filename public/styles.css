@@ -8245,3 +8245,35 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .sc-day-row { grid-template-columns: 8px minmax(0, 1fr) auto; }
   .sc-day-meta { display: none; }
 }
+
+/* ══ the Design answer, on the import card ══════════════════════════════════
+   The new-order form has asked this question for months; the import did not,
+   so a sheet of orders arrived with nobody's name on Design. Same question,
+   same words, drawn as two cards you pick between rather than a select in a
+   row of fields - it decides what happens to every order in the batch. */
+.imp-design {
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2);
+  padding: 14px; margin: 14px 0;
+}
+.imp-design-head { display: flex; align-items: flex-start; gap: 10px; }
+.imp-design-ico {
+  width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent-text); flex: none;
+}
+.imp-design-ico svg { width: 15px; height: 15px; }
+.imp-design-head b { display: block; font-size: 13px; font-weight: 600; color: var(--text); }
+.imp-design-head small { display: block; font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
+.imp-design-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.imp-design-opt {
+  display: flex; align-items: flex-start; gap: 8px; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  background: var(--surface);
+}
+.imp-design-opt:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.imp-design-opt input { margin: 2px 0 0; accent-color: var(--accent); }
+.imp-design-opt span { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.imp-design-opt em { display: block; font-style: normal; font-weight: 400; font-size: 11.5px; color: var(--text-3); margin-top: 1px; }
+.imp-design-who { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.imp-design-label { margin: 0 0 7px; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); }
+.imp-design-note { margin: 10px 0 0; font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
+@media (max-width: 620px) { .imp-design-row { grid-template-columns: 1fr; } }

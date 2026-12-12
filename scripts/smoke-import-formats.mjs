@@ -412,6 +412,40 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   const panel = window.document.querySelector('#ordImpScan');
   ok(!!panel && panel.hidden, 'and the scan panel has gone, leaving the rows');
 
+  // The Design question, on the import card. Without it every order from a sheet
+  // opened with nobody on Design, and the drawings sat in the pool.
+  const designCard = window.document.querySelector('#ordImpDesign');
+  ok(!!designCard, 'the review asks whether the design is already done');
+  const designRadios = [...window.document.querySelectorAll('input[name="imp_design_ready"]')];
+  ok(designRadios.map((r) => r.value).join(',') === 'no,yes', 'with No and Yes as the two answers');
+  ok(designRadios[0].checked, 'and No is assumed, because a sheet of new orders has no drawings yet');
+  const designWho = window.document.querySelector('#ordImpDesignWho');
+  ok(!!designWho && designWho.hidden, 'so nobody is asked who made the drawing yet');
+  const yesRadio = window.document.querySelector('input[name="imp_design_ready"][value="yes"]');
+  yesRadio.checked = true;
+  yesRadio.dispatchEvent(new window.Event('change', { bubbles: true }));
+  ok(!designWho.hidden, 'Yes opens the designers, because somebody has to be named');
+  // The chips are the Design department: when there is nobody in it the card
+  // says so rather than offering an empty row, and No stays the answer.
+  const designChips = [...window.document.querySelectorAll('[data-act="imp-designer"]')];
+  const designTeam = window.eval(`(((S.d || {}).deptPeople) || []).filter((p) => p.dept === 'Design')`);
+  ok(designChips.length === designTeam.length,
+    'the designers offered are the Design department, not a typed list', String(designChips.length));
+  if (designChips.length) {
+    designChips[0].dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    ok(designChips[0].classList.contains('on') && designChips[0].getAttribute('aria-pressed') === 'true',
+      'a chip presses on, so the answer is visible');
+    designChips[0].dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    ok(!designChips[0].classList.contains('on'), 'and off again, if it was the wrong person');
+  } else {
+    ok(/nobody is in the design department/i.test(designWho.textContent),
+      'with nobody in Design the card says so instead of offering an empty row');
+  }
+  const noRadio = window.document.querySelector('input[name="imp_design_ready"][value="no"]');
+  noRadio.checked = true;
+  noRadio.dispatchEvent(new window.Event('change', { bubbles: true }));
+  ok(designWho.hidden, 'No puts the designers away again');
+
   // Skip is honest: it hides the question, not the value, and can be undone.
   const skipAll = window.document.querySelector('[data-imp-skipall]');
   ok(!!skipAll && /Skip all missing/.test(skipAll.textContent), 'step two offers Skip all missing');
@@ -435,6 +469,8 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   ok(body.rows.length === 1 && body.rows[0].kwp === 500, 'carrying the kWp read from the document', String(body.rows[0].kwp));
   ok(body.rows[0].customer === 'Bramhashakti Solar EPC & Power Solutions', 'and the customer it read');
   ok(body.rows[0].priority === 'Medium', 'and the defaults the book expects');
+  ok(body.rows[0].design_ready === 'no',
+    'and the answer on the card is written on the order, so Design is real work and not a ghost');
 
   // Step three is a receipt, not a refreshed dialog: success, the order details,
   // and the two things a clerk wants next.
