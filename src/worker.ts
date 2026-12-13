@@ -135,6 +135,7 @@ import {
   disableTotp,
   listDeptAdmins,
   dashboard,
+  lastActivityByOrder,
   decideAccessRequest,
   deleteDispatch,
   deleteOrder,
@@ -2072,7 +2073,10 @@ async function snapshot(c: any) {
   };
   const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, heads, today);
-  const dash = dashboard(enriched, 16, settings);
+  // The audit trail, read once for the whole book: the attention list needs to
+  // say how long each late order has sat untouched, and asking per order would
+  // be twelve queries to draw one card.
+  const dash = dashboard(enriched, 16, settings, await lastActivityByOrder(db));
   const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
   // Admins see every request; everyone else only sees their own.
   const accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
