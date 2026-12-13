@@ -125,7 +125,16 @@ async function waitUp() {
 }
 
 const JSONH = { 'content-type': 'application/json' };
-const overnight = (d) => new Date(Date.now() + d * 86400000).toISOString().slice(0, 10);
+/**
+ * A date in the shop's own calendar, not the server's.
+ *
+ * Everything the app calls "today" is Asia/Kolkata now: at 00:30 IST the Worker
+ * is still on yesterday in UTC, and a fixture built from `new Date()` would be
+ * one day out for five and a half hours every night - seeding a due date that
+ * the running app reads as tomorrow.
+ */
+const shopDay = (n = 0) => new Date(Date.now() + 5.5 * 3600000 + n * 86400000).toISOString().slice(0, 10);
+const overnight = shopDay;
 
 try {
   await waitUp();
@@ -286,7 +295,7 @@ try {
   check(delivered.filter((m) => /^Overdue/.test(m.subject)).length === 0,
     'no reminder inside the stage window');
 
-  const yesterday = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  const yesterday = (n) => shopDay(-n);
   await dbCmd(`UPDATE mail_log SET sent_at = '${hoursAgo(6)}', day = '${yesterday(1)}' WHERE kind LIKE 'urgent:%'`);
   const again = await api('/api/alerts/run', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
   check(again.json?.urgentMail === 2, `a reminder goes out once the window has passed (sent ${again.json?.urgentMail})`);

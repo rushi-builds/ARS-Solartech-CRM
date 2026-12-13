@@ -2070,6 +2070,12 @@ async function snapshot(c: any) {
     }
     return o;
   };
+  // The shop's own day, not the server's: at 00:27 in Pune the Worker is still
+  // on yesterday in UTC, and a dashboard that says 13 December on the 14th is
+  // wrong in a way every other date on the screen inherits. One notion of
+  // "today" for the whole app - `todayISO` - and it is the calendar in the
+  // office. The configured zone still decides *when* the briefing is sent; it
+  // does not get a second opinion about which day it is.
   const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, heads, today);
   const dash = dashboard(enriched, 16, settings);
@@ -8213,7 +8219,13 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
   }
   const roster = await deptRoster(db);
   const zone = settings.notify.tz || 'Asia/Kolkata';
-  const { date: today, hour } = zonedNow(zone);
+  // The hour is the configured zone's - that is what "09:00" means - but the
+  // day is the shop's, the same day every other screen and every claim in the
+  // app is filed under. Taking both from `zonedNow` gave a workspace on a
+  // different zone two calendars, and the alert sweep then refused to mail
+  // because "today's briefing" had been claimed under tomorrow's date.
+  const { hour } = zonedNow(zone);
+  const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
 
   // Which weekday is it where the work is happening, not where the server is -
@@ -8633,7 +8645,8 @@ type EventSweepResult = {
 async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean } = {}): Promise<EventSweepResult> {
   const settings = await getSettings(db);
   const zone = settings.notify.tz || 'Asia/Kolkata';
-  const { date: today, hour } = zonedNow(zone);
+  const { hour } = zonedNow(zone);
+  const today = todayISO();
   const out: EventSweepResult = {
     today, security: 0, sales: 0, turn: 0, sent: 0, failed: 0, capped: 0, seeded: [], skipped: '',
   };
@@ -9223,7 +9236,7 @@ app.post('/api/mail/broadcast', async (c) => {
   if (!targets.length) {
     return c.json({ error: 'nobody', message: dept ? `Nobody in ${dept} has an address that takes mail.` : 'Nobody has an address that takes mail.' }, 400);
   }
-  const { date: today } = zonedNow(settings.notify.tz || 'Asia/Kolkata');
+  const today = todayISO();
   const id = shortHash(`${me.sub}|${dept}|${subject}|${message}|${today}`);
   const out = { sent: 0, failed: 0, skipped: 0, people: targets.length, today };
   for (const u of targets) {
@@ -9513,14 +9526,18 @@ app.get('/api/delta', async (c) => {
   // The row the guard already read. Without it a poll reads it twice; with it,
   // a poll with nothing to report reads exactly one row in total.
   const revRow = c.get('revRow') as RevisionRow | undefined;
+  const today = todayISO();
+  const clientDay = c.req.query('day');
   const cursor = {
     rev: String(c.req.query('rev') || ''),
-    seq: Number(c.req.query('seq')),
+    // Date-derived order status and dashboard totals must all be recomputed at
+    // midnight, even if no database row changed while the tab was open.
+    seq: clientDay && clientDay !== today ? 0 : Number(c.req.query('seq')),
   };
   const delta = await buildDelta(
     db,
     cursor,
-    todayISO(),
+    today,
     () => snapshot(c),
     revRow ? { rev: revRow.n ?? 0, seq: revRow.events_seq ?? 0 } : undefined,
   );
@@ -9616,8 +9633,7 @@ app.post('/api/mail/test', async (c) => {
   const [settings, orders, stages, dispatches, users] = await Promise.all([
     getSettings(db), listOrderRows(db), listStageRows(db), listDispatchRows(db), listUsers(db),
   ]);
-  const zone = settings.notify.tz || 'Asia/Kolkata';
-  const { date: today } = zonedNow(zone);
+  const today = todayISO();
   const roster = await deptRoster(db);
   const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
   const payload = buildDigest(me, enriched, settings, users, today, { origin: mailOrigin(c.env, c) });
@@ -9653,7 +9669,10 @@ app.get('/api/mail/today', async (c) => {
     return c.json({ error: 'forbidden', message: 'Only an admin can read the mail log' }, 403);
   }
   const settings = await getSettings(c.env.DB);
-  const { date: day } = zonedNow(settings.notify.tz || 'Asia/Kolkata');
+  // The shop's day, the same one the sweep filed its rows under - not the
+  // server's. Reading a different calendar here is how the card said "pending"
+  // about a mail that had already gone out.
+  const day = todayISO();
   const rows = await c.env.DB
     .prepare('SELECT sub, kind, to_addr, status, error, sent_at FROM mail_log WHERE day = ? ORDER BY sent_at DESC')
     .bind(day)
@@ -9743,7 +9762,7 @@ app.get('/api/digest/preview', async (c) => {
     listUsers(c.env.DB),
   ]);
   const roster = await deptRoster(c.env.DB);
-  const { date: today } = zonedNow(settings.notify.tz || 'Asia/Kolkata');
+  const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
   const who = wantSub ? users.find((u) => u.sub === wantSub) : users.find((u) => u.sub === me.sub) || me;
   if (!who) return c.json({ error: 'not_found' }, 404);
