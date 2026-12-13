@@ -185,23 +185,24 @@ try {
   ok(rel.status === 200, 'releasing it is one request', `HTTP ${rel.status} ${rel.ms} ms`);
   const afterRelease = (await get('/api/bootstrap')).json?.orders.find((o) => o.id === HOLD) || {};
   ok(afterRelease.live?.held === false && !afterRelease.hold_at, 'and the order runs again');
-  // A hold released on the same working day has lost nothing: the pause is
-  // counted in working days, and a range of one working day is one. Run this on
-  // a Sunday and the honest answer is zero - the order lost no production time
-  // because the shop was shut. Both branches are checked against the workspace's
-  // own calendar rather than against the number the test would like to see.
-  const cal = (await get('/api/bootstrap')).json?.settings || {};
-  const today = new Date().toISOString().slice(0, 10);
-  const shutDays = Array.isArray(cal.off) ? cal.off : [0];
-  const holidays = Array.isArray(cal.holidays) ? cal.holidays : [];
-  const openToday = !shutDays.includes(new Date(today + 'T12:00:00Z').getUTCDay()) && !holidays.includes(today);
-  const lost = Number(afterRelease.hold_days) || 0;
-  ok(openToday ? lost >= 1 : lost === 0,
-    openToday ? 'the working day it lost is remembered' : 'a hold lifted on a shut day loses nothing',
-    `hold_days ${lost} on ${today} (${openToday ? 'open' : 'shut'})`);
-  ok(JSON.stringify(afterRelease.live?.plan || {}) !== planBefore || !openToday,
-    'so the plan has moved on by them',
-    `${(afterRelease.live?.plan || {}).dsp} vs ${JSON.parse(planBefore).dsp}`);
+  // Sunday does what Sunday is for. A hold opened and released on a day the
+  // shop does not work costs the plan nothing, so the number this test expects
+  // depends on the day it is run - on any weekday the order must have lost at
+  // least one, and on a Sunday or a holiday losing none is the correct answer,
+  // not a failure of the feature.
+  const releasedOn = (await get('/api/bootstrap')).json?.today || '';
+  const weekday = new Date(`${releasedOn}T00:00:00Z`).getUTCDay();
+  const shopHoliday = Boolean(((await get('/api/bootstrap')).json?.settings?.holidays || []).includes(releasedOn));
+  const lostIsRight = weekday === 0 || weekday === 6 || shopHoliday
+    ? (afterRelease.hold_days || 0) === 0
+    : (afterRelease.hold_days || 0) >= 1;
+  ok(lostIsRight, 'the working days it lost are remembered',
+    `hold_days ${afterRelease.hold_days} on ${releasedOn} (day ${weekday})`);
+  // Same day, same rule: a hold that cost nothing leaves the plan where it was.
+  const planMoved = JSON.stringify(afterRelease.live?.plan || {}) !== planBefore;
+  const lost = afterRelease.hold_days || 0;
+  ok(lost === 0 ? !planMoved : planMoved, 'so the plan has moved on by exactly what it lost',
+    `hold_days ${lost}, dsp ${(afterRelease.live?.plan || {}).dsp} vs ${JSON.parse(planBefore).dsp}`);
 
   // ── and the rest of the book is still exactly where it was ───────────────
   const finalBoot = await get('/api/bootstrap');

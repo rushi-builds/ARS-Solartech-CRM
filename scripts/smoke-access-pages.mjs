@@ -216,13 +216,15 @@ console.log('\nthe points are the work, one line each');
   // whose reach is wider than its name says the reach under it.
   await openPage('page_settings');
   const setLabels = allBoxes().map((b) => b.parentElement.querySelector('span').childNodes[0].textContent.trim());
-  ok(setLabels.join(' | ') === 'Open Settings | Change the planning numbers | Override a step',
+  // Connections is the last tab of Settings and its own tick: the same screen
+  // holds two different things to trust somebody with.
+  ok(setLabels.join(' | ') === 'Open Settings | Change the planning numbers | Connections | Override a step',
     'Settings says what may be changed, one act at a time', setLabels.join(' · '));
   const detail = card().querySelector('[data-access-tick="settings"]')?.parentElement.querySelector('.access-detail')?.textContent || '';
   ok(/chase timings/.test(detail) && /who owns a step/.test(detail),
     'and the widest point spells out how far it reaches', detail);
   const boxes = tickBoxes().map((b) => b.dataset.accessTick).sort().join(',');
-  ok(boxes === 'ovr,settings', 'nothing else on Settings is invented', boxes);
+  ok(boxes === 'conn,ovr,settings', 'nothing else on Settings is invented', boxes);
 }
 
 console.log('\na point ticked is the point, and Save says which');

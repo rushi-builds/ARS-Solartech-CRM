@@ -291,7 +291,7 @@ import {
   buildStatement, buildQuoteDoc, renderDoc, renderStatement, saveEdits,
 } from './docs';
 import { base64Of, bytesOf, driveConfigured, driveRead, driveUpload } from './gdrive';
-import { forceHttpsUrl, httpsTarget, isHttpsRequest } from './https';
+import { forceHttpsUrl, frameAncestorsFor, httpsTarget, isHttpsRequest } from './https';
 import { inr } from './money';
 import { payPlan, payTerm, payWhole, payPctLabel } from './pay';
 import { quoteState, quoteNext, quoteDaysLeft, poCheck, quoteToOrderFields, quoteTotals, quoteExpiry } from './quote';
@@ -432,7 +432,12 @@ app.use('*', async (c, next) => {
   await next();
   const h = new Headers(c.res.headers);
   if (!h.has('X-Content-Type-Options')) h.set('X-Content-Type-Options', 'nosniff');
-  if (!h.has('X-Frame-Options')) h.set('X-Frame-Options', 'SAMEORIGIN');
+  // X-Frame-Options cannot express "this other host may frame me" - it has no
+  // allowlist - so on a preview request it is left off entirely and the CSP's
+  // frame-ancestors decides. Everywhere else the old same-origin rule stands.
+  if (!h.has('X-Frame-Options') && !frameAncestorsFor(c.req.raw).includes('e2b.app')) {
+    h.set('X-Frame-Options', 'SAMEORIGIN');
+  }
   if (!h.has('Referrer-Policy')) h.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   if (!h.has('Permissions-Policy')) h.set('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
   if (!h.has('Content-Security-Policy')) {
@@ -454,7 +459,7 @@ app.use('*', async (c, next) => {
         // makes a browser show a mixed-content warning on an otherwise correct
         // setup.
         "upgrade-insecure-requests",
-        "frame-ancestors 'self'",
+        frameAncestorsFor(c.req.raw),
         "base-uri 'self'",
         "form-action 'self'",
       ].join('; '),
@@ -2300,6 +2305,15 @@ async function openSalesHandover(db: D1Database, id: string, u: User) {
   // The hand-over is planned for the confirmation date, exactly as the drawer
   // shows it; measured from today it would read as late on a fresh order.
   await setStage(db, id, 'sal', todayISO(), order?.conf_date || null, u.sub, u.name || u.email || null);
+  // A row in order_stages is per stage, so this one does not create the Design
+  // row. It is written here anyway: every caller wants the drawing to be real
+  // work the moment the order is - the form relies on it for "not done yet",
+  // and the import had no Design row at all until this line.
+  const design = await db
+    .prepare("SELECT actual_date FROM order_stages WHERE order_id = ? AND stage = 'des'")
+    .bind(id)
+    .first<{ actual_date: string | null }>();
+  if (!design) await assignStage(db, id, 'des', [], u.sub);
 }
 
 /**
@@ -2340,7 +2354,13 @@ async function tellDesignFloor(c: any, items: { id: string; customer?: string | 
     if (!p.active || p.sub === by.sub || mailSilent(settings, p)) continue;
     const caps = capabilities(p, settings.access, settings.accessPeople, custom,
       settings.accessDept, settings.accessGrants);
-    if (!caps.des) continue;
+    // Who is told: anybody who may touch Design, and anybody whose department
+    // it is. Choosing the department is how the shop says "these people are the
+    // design floor" - waiting for an admin to also tick Design on each of them
+    // meant drawings arrived and nobody in the department heard about it.
+    const inDept = String(p.dept || '') === 'Design'
+      || ((p as any).depts || []).includes('Design');
+    if (!caps.des && !inDept) continue;
     await notifyUser(c, p, many ? 'New drawings to take' : 'New drawing to take', what, items[0].id).catch(() => {});
   }
 }
@@ -3926,9 +3946,32 @@ app.get('/api/leads', async (c) => {
   // the number the customer actually saw rather than at a guess.
   const quotes = await listQuotes(c.env.DB);
   const quotedById = new Map(quotes.map((q: any) => [String(q.id), Number(q.total) || 0]));
+  //  The owner's name, not the owner's sub.
+  //
+  // `owner_name` is written by whoever raised the enquiry: a person's name when a
+  // human filled the form, and the person's sub when an import or an API call did.
+  // The desk row, the call list and the pipeline card are all read at a glance,
+  // and a UUID in the "owner" column is not a name anybody can act on. Every row
+  // goes through the accounts table here, once, so those three screens agree.
+  const people = ((await c.env.DB
+    .prepare('SELECT sub, name, email FROM users WHERE active = 1')
+    .all<any>()).results || []).map((u) => ({ sub: String(u.sub), name: u.name, email: u.email }));
+  const named = (sub: unknown, raw: unknown): string | null => {
+    const text = raw ? String(raw).trim() : '';
+    const isId = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(text);
+    const bySub = sub ? people.find((p) => p.sub === String(sub)) : null;
+    if (bySub && bySub.name) return String(bySub.name);
+    if (text && !isId) return text;
+    // An archived person still has a name in the sub, and keeping it is the
+    // difference between "Ravi booked this" and "nobody booked this".
+    const byEmail = text.includes('@') ? people.find((p) => String(p.email || '') === text) : null;
+    return byEmail && byEmail.name ? String(byEmail.name) : (isId ? null : (text || null));
+  };
   const enriched = rows.map((r) => ({
     ...r,
     quoted_amount: r.quote_id ? (quotedById.get(String(r.quote_id)) || 0) : 0,
+    owner_name: named(r.owner_sub, r.owner_name),
+    owner_label: named(r.owner_sub, r.owner_name) || 'Unassigned',
   }));
   const leads = enriched.map((r) => leadView(r, today, ratePerKwp));
   const months = monthsWithTargets(await listSalesTargets(c.env.DB));
@@ -4257,7 +4300,18 @@ app.get('/api/sales/board', async (c) => {
   const cardValue = (l: any) => leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
   const cards = pipelineCards(leadsForBoard, today, {
     valueOf: cardValue,
-    names: (l: any) => l.owner_name || null,
+    // The board is read, not queried: a card whose owner line says a UUID is a
+    // card nobody can act on. `owner_name` on a lead can be a name, a stale name
+    // or - after an import - the person's sub, so every card goes through the
+    // attributor, which knows the subs in this snapshot.
+    names: (l: any) => {
+      const sub = l.owner_sub ? String(l.owner_sub) : '';
+      const raw = l.owner_name ? String(l.owner_name) : '';
+      const known = who.nameFor(sub, raw || null);
+      if (known) return known;
+      // A value that looks like an id is never a name.
+      return /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(raw) ? null : (raw || null);
+    },
     stageLabel: leadStageLabel,
   });
   const odds = stageOdds(funnelSteps, stageCount.get('won')!.count);
@@ -4304,14 +4358,53 @@ app.get('/api/sales/board', async (c) => {
   }
   const memberFiles = [...byPerson.entries()].map(([sub, box]) => {
     const decided = box.won + box.lost;
+    // Their own orders, not only the enquiries they carry: a person's file is
+    // read after the month closes, and the month closed on orders. An order
+    // whose enquiry never existed (put in by the office) still belongs to them.
+    const mine = (deals as any[])
+      .filter((x) => String(x.owner_sub || '') === sub)
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    const ordersValue = mine.reduce((n, x) => n + (Number(x.value) || 0), 0);
     return {
       sub,
       name: who.nameFor(sub, null),
       ...box,
+      orders: mine.length,
+      ordersValue,
+      recent: mine.slice(0, 6).map((x) => ({
+        id: String(x.id), no: String(x.no || ''), customer: String(x.customer || ''),
+        date: String(x.date || '').slice(0, 10), value: Number(x.value) || 0,
+      })),
       winRate: decided > 0 ? Math.round((box.won / decided) * 100) : null,
       decided,
     };
   });
+
+  /**
+   * Each person's last twelve months, for their own file.
+   *
+   * This is the one chart on the sales screen, and it is inside a person rather
+   * than on the overview: "how has Ravi gone since January" is a question you
+   * ask about a person, and a shop-wide bar chart on the front page was a large
+   * thing answering a question nobody opened the page to ask.
+   */
+  const membersChart: Record<string, Array<{ month: string; value: number; count: number }>> = {};
+  for (const m of memberFiles) {
+    const months = new Map<string, { value: number; count: number }>();
+    for (let i = 11; i >= 0; i--) {
+      const key = String(addMonthsTo(today.slice(0, 7) + '-01', -i)).slice(0, 7);
+      months.set(key, { value: 0, count: 0 });
+    }
+    for (const deal of deals as any[]) {
+      if (String(deal.owner_sub || '') !== m.sub) continue;
+      const key = String(deal.date || '').slice(0, 7);
+      const box = months.get(key);
+      if (!box) continue;
+      box.value += Number(deal.value) || 0;
+      box.count += 1;
+    }
+    membersChart[m.sub] = [...months.entries()].map(([month, box]) => ({ month, ...box }));
+  }
 
   /**
    * Why the shop loses, and which source actually pays.
@@ -4343,9 +4436,203 @@ app.get('/api/sales/board', async (c) => {
     }
   }
 
-  const weighted = cards.reduce(
+
+  /**
+   * The three numbers a dashboard is read for, and the ring they are drawn on.
+   *
+   * Won, open and lost are a partition of every enquiry - each one sits in
+   * exactly one of them - so the ring adds up to the whole board and no slice is
+   * a leftover. The target is not a slice: it is a line the ring is measured
+   * against, because "how much of the number is covered" is a fraction, and a
+   * fraction drawn as a pie slice turns the target into a category.
+   */
+  const wonLeads = stageCount.get('won') || { count: 0, amount: 0 };
+  const lostLeads = stageCount.get('lost') || { count: 0, amount: 0 };
+  const openLeads = ['new', 'contacted', 'measured', 'quoted']
+    .reduce((acc, k) => {
+      const row = stageCount.get(k) || { count: 0, amount: 0 };
+      return { count: acc.count + row.count, amount: acc.amount + row.amount };
+    }, { count: 0, amount: 0 });
+  // What the open pipeline is worth if the shop's own stage rates hold. Needed
+  // by the ring, which is drawn before the pipeline object at the bottom.
+  const weightedPipeline = cards.reduce(
     (sum, c) => sum + c.value * ((oddsOf.get(c.stage) || { rate: 0.5 }).rate), 0,
   );
+  const monthTarget = shopTargets.get(String(today).slice(0, 7)) || 0;
+  const monthBucket = buckets.find((b) => String(b.month) === String(today).slice(0, 7));
+  const monthBooked = monthBucket ? Number(monthBucket.value) || 0 : 0;
+  const targetRing = {
+    target: monthTarget,
+    booked: monthBooked,
+    covered: monthTarget > 0 ? Math.min(999, Math.round((monthBooked / monthTarget) * 100)) : null,
+    // What is still open, valued at the shop's own stage rates: the honest
+    // answer to "will this month land", rather than a wish.
+    left: monthTarget > 0 ? Math.max(0, monthTarget - monthBooked) : 0,
+    month: String(today).slice(0, 7),
+    // What the ring is made of: cash already booked, cash the open pipeline is
+    // worth at the shop's own stage rates, and the gap that is left. Three
+    // segments, so a glance says "how much of the number is real" rather than
+    // "how many enquiries exist" - the counts are the legend underneath.
+    // Measured against the target, not against each other: the ring is the
+    // month's number, so a full circle means the target is covered. Booking
+    // more than the target caps the booked arc at a whole ring and the chip
+    // says "over", which is the only reading that keeps the arc and the % in
+    // agreement.
+    segments: (() => {
+      const booked = Math.max(0, monthBooked);
+      const likely = Math.max(0, Math.round(weightedPipeline));
+      const target = monthTarget;
+      if (target <= 0) {
+        return [
+          { key: 'booked', label: 'Booked', value: booked, share: 0, colour: 0 },
+          { key: 'likely', label: 'Pipeline, weighted', value: likely, share: 0, colour: 1 },
+        ];
+      }
+      const bookedIn = Math.min(booked, target);
+      const likelyIn = Math.min(likely, target - bookedIn);
+      const gap = Math.max(0, target - bookedIn - likelyIn);
+      return [
+        { key: 'booked', label: 'Booked', value: booked, share: bookedIn / target, colour: 0 },
+        { key: 'likely', label: 'Pipeline, weighted', value: likely, share: likelyIn / target, colour: 1 },
+        { key: 'gap', label: 'Still to find', value: gap, share: gap / target, colour: 2 },
+      ];
+    })(),
+    slices: [
+      { key: 'won', label: 'Won', count: wonLeads.count, value: Math.round(wonLeads.amount), colour: 0 },
+      { key: 'open', label: 'In play', count: openLeads.count, value: Math.round(openLeads.amount), colour: 1 },
+      { key: 'lost', label: 'Lost', count: lostLeads.count, value: Math.round(lostLeads.amount), colour: 2 },
+    ],
+  };
+
+  /**
+   * The same chart at three sizes: a day, a month, a year.
+   *
+   * The period control decides the grain, because that is what the person
+   * asked for by choosing it - "this month" wants days, "this year" wants
+   * months. Bars beyond the window are still sent for the wider view so that
+   * switching grain is a redraw and not a request.
+   */
+  const trend = (() => {
+    const grain = period.key === 'day' ? 'day'
+      : (period.key === 'week' || period.key === 'month' || period.key === 'custom') ? 'day'
+        : 'month';
+    const out: Array<{ key: string; label: string; won: number; open: number; lost: number; orders: number }> = [];
+    if (grain === 'day') {
+      // The month the period ends in, so "today" is the right-hand bar.
+      const anchor = String(period.to || today).slice(0, 7);
+      const days = new Date(Date.UTC(Number(anchor.slice(0, 4)), Number(anchor.slice(5, 7)), 0)).getUTCDate();
+      for (let d = 1; d <= days; d += 1) {
+        const date = `${anchor}-${String(d).padStart(2, '0')}`;
+        out.push({ key: date, label: String(d), won: 0, open: 0, lost: 0, orders: 0 });
+      }
+      const at = new Map(out.map((b, i) => [b.key, i]));
+      for (const deal of deals as any[]) {
+        const i = at.get(String(deal.date || '').slice(0, 10));
+        if (i === undefined) continue;
+        out[i].won += Number(deal.value) || 0;
+        out[i].orders += 1;
+      }
+      // Enquiries that arrived on a day, whether or not they are closed: the
+      // second bar is "what came in", which is what a sales day is judged on.
+      for (const l of (leadRows || []) as any[]) {
+        const i = at.get(String(l.created_at || '').slice(0, 10));
+        if (i === undefined) continue;
+        out[i].open += leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+      }
+    } else {
+      for (const b of buckets) {
+        out.push({ key: b.month, label: b.label, won: Number(b.value) || 0, open: 0, lost: 0, orders: Number(b.count) || 0 });
+      }
+      const at = new Map(out.map((b, i) => [b.key, i]));
+      for (const l of (leadRows || []) as any[]) {
+        const i = at.get(String(l.created_at || '').slice(0, 7));
+        if (i === undefined) continue;
+        out[i].open += leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+      }
+    }
+    return { grain, bars: out.map((b) => ({ ...b, won: Math.round(b.won), open: Math.round(b.open) })) };
+  })();
+
+  /**
+   * What happened on each day of the last year, as a list in time order.
+   *
+   * The calendar says which day was busy; this says what made it busy, for any
+   * day somebody can click - not only today. Built here because the times are
+   * the shop's own and the client has no clock the server trusts.
+   */
+  const dayEvents: Record<string, Array<{ time: string; what: string; title: string; detail: string; id: string | null; value: number }>> = {};
+  const pushDay = (date: string, item: any) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    (dayEvents[date] = dayEvents[date] || []).push(item);
+  };
+  for (const deal of deals as any[]) {
+    const date = String(deal.date || '').slice(0, 10);
+    pushDay(date, {
+      time: '', what: 'order',
+      title: `Order booked${deal.customer ? ` - ${deal.customer}` : ''}`,
+      detail: [deal.kwp ? `${Math.round(Number(deal.kwp))} kWp` : '', deal.project || ''].filter(Boolean).join(' · '),
+      id: String(deal.id), value: Number(deal.value) || 0,
+    });
+  }
+  for (const l of (leadRows || []) as any[]) {
+    const worth = Math.round(leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount);
+    const landed = String(l.created_at || '').slice(0, 10);
+    if (landed) {
+      pushDay(landed, {
+        time: String(l.created_at || '').slice(11, 16), what: 'lead',
+        title: `Enquiry${l.prospect ? ` - ${l.prospect}` : ''}`,
+        detail: `${leadSourceLabel(String(l.source || ''))} · ${leadStageLabel(String(l.stage || 'new'))}`,
+        id: l.id ? String(l.id) : null, value: worth,
+      });
+    }
+    const closed = String(l.closed_at || '').slice(0, 10);
+    if (closed && (l.stage === 'won' || l.stage === 'lost')) {
+      pushDay(closed, {
+        time: String(l.closed_at || '').slice(11, 16), what: l.stage === 'won' ? 'won' : 'lost',
+        title: `${l.stage === 'won' ? 'Won' : 'Lost'}${l.prospect ? ` - ${l.prospect}` : ''}`,
+        detail: l.stage === 'lost' ? lostReasonLabel(String(l.lost_reason || 'other')) : 'closed as won',
+        id: l.id ? String(l.id) : null, value: worth,
+      });
+    }
+  }
+  // Touches are the calls and the visits, and they are what a day actually
+  // looked like: a day of ten calls and no orders is a good day, not an empty one.
+  const leadById = new Map((leadRows || []).map((l: any) => [String(l.id), l]));
+  for (const t of touchRows as any[]) {
+    const date = String(t.at || '').slice(0, 10);
+    if (!date) continue;
+    const lead: any = leadById.get(String(t.lead_id)) || {};
+    pushDay(date, {
+      time: String(t.at || '').slice(11, 16), what: 'touch',
+      title: `${touchKindLabel(String(t.kind || ''))}${lead.prospect ? ` - ${lead.prospect}` : ''}`,
+      detail: t.stage ? leadStageLabel(String(t.stage)) : '',
+      id: t.lead_id ? String(t.lead_id) : null, value: 0,
+    });
+  }
+  for (const date of Object.keys(dayEvents)) {
+    dayEvents[date].sort((a, b) => String(b.time || '').localeCompare(String(a.time || '')));
+    dayEvents[date] = dayEvents[date].slice(0, 30);
+  }
+  const todayItems = dayEvents[String(today).slice(0, 10)] || [];
+
+  // Who did the most on the day - one person, named, because a team strip says
+  // "who exists" and this says "who moved it today".
+  const dayStar = (() => {
+    const day = String(today).slice(0, 10);
+    const score = new Map<string, { count: number; value: number }>();
+    for (const deal of deals as any[]) {
+      if (String(deal.date || '').slice(0, 10) !== day) continue;
+      const sub = String(deal.owner_sub || '');
+      if (!sub) continue;
+      const box = score.get(sub) || { count: 0, value: 0 };
+      box.count += 1;
+      box.value += Number(deal.value) || 0;
+      score.set(sub, box);
+    }
+    const top = [...score.entries()].sort((a, b) => b[1].value - a[1].value)[0];
+    if (!top) return null;
+    return { sub: top[0], name: who.nameFor(top[0], null) || '', count: top[1].count, value: Math.round(top[1].value) };
+  })();
 
   return c.json({
     ok: true,
@@ -4364,6 +4651,7 @@ app.get('/api/sales/board', async (c) => {
     },
     average: total.count ? Math.round(total.value / total.count) : 0,
     members: memberFiles,
+    membersChart,
     losses: [...lossBy.entries()].map(([key, v]) => ({ key, ...v }))
       .sort((a, b) => b.count - a.count),
     sourceQuality: [...sourceRows.entries()].map(([key, v]) => ({
@@ -4372,7 +4660,7 @@ app.get('/api/sales/board', async (c) => {
     pipeline: {
       columns,
       cards,
-      weighted: Math.round(weighted),
+      weighted: Math.round(weightedPipeline),
       idle: cards.filter((c) => c.idle).length,
       undated: cards.filter((c) => c.chase === 'undated').length,
       late: cards.filter((c) => c.chase === 'chase').length,
@@ -4393,6 +4681,11 @@ app.get('/api/sales/board', async (c) => {
       openCount: funnelSteps.filter((f) => f.key !== 'won').reduce((sum, f) => sum + f.count, 0),
     },
     buckets,
+    trend,
+    targetRing,
+    dayTimeline: { day: String(today).slice(0, 10), items: todayItems },
+    dayEvents,
+    dayStar,
     targetLine: buckets.map((b) => shopTargets.get(b.month) || 0),
     owners,
     colours: OWNER_COLOURS,
@@ -4403,6 +4696,39 @@ app.get('/api/sales/board', async (c) => {
     ),
     calendar: calendarWeeks(today.slice(0, 7), windowRows(deals, `${today.slice(0, 7)}-01`,
       `${today.slice(0, 7)}-31`)),
+    // A year of months, so the calendar can be stepped back through without a
+    // request per month. Twelve grids of at most 31 cells is smaller than one
+    // extra round trip, and it keeps the month picker instant.
+    calendars: (() => {
+      const out: Record<string, any> = {};
+      const anchor = `${today.slice(0, 7)}-01`;
+      // Which day an enquiry arrived, and which day it was decided: the dot on
+      // the calendar is only worth drawing if it says something the fill behind
+      // the number does not, and "three enquiries came in" does.
+      const leadDays = new Map<string, number>();
+      for (const l of (leadRows || []) as any[]) {
+        const day = String(l.created_at || '').slice(0, 10);
+        if (day) leadDays.set(day, (leadDays.get(day) || 0) + 1);
+      }
+      const closeDays = new Map<string, number>();
+      for (const l of (leadRows || []) as any[]) {
+        if (l.stage !== 'won' && l.stage !== 'lost') continue;
+        const day = String(l.closed_at || '').slice(0, 10);
+        if (day) closeDays.set(day, (closeDays.get(day) || 0) + 1);
+      }
+      for (let i = 0; i < 12; i += 1) {
+        const month = String(addMonthsTo(anchor, -i)).slice(0, 7);
+        const grid = calendarWeeks(month, windowRows(deals, `${month}-01`, `${month}-31`));
+        out[month] = grid.map((week) => week.map((cell) => {
+          if (!cell) return cell;
+          const leads = leadDays.get(cell.date) || 0;
+          const closed = closeDays.get(cell.date) || 0;
+          const mark = Number(cell.count) > 0 ? 'won' : (leads > 0 ? 'lead' : (closed > 0 ? 'close' : ''));
+          return { ...cell, leads, closed, mark };
+        }));
+      }
+      return out;
+    })(),
     deals: inPeriod
       .slice()
       .sort((a, b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id)))
@@ -4415,20 +4741,61 @@ app.get('/api/sales/board', async (c) => {
     // One row per person in Sales, whether or not they booked anything this
     // period: a zero is information (nobody has called that person's list), and
     // hiding it makes the team look smaller than it is.
-    teams: salesAccounts.map((a) => {
-      const line = owners.find((o) => o.sub === a.sub);
-      return {
-        sub: a.sub,
-        name: a.name,
-        colour: ownerInk({ colour: owners.findIndex((o) => o.sub === a.sub) }),
-        value: line ? line.value : 0,
-        tons: line ? line.tons : 0,
-        kwp: line ? line.kwp : 0,
-        count: line ? line.count : 0,
+    //
+    // A second way onto the strip: somebody who is carrying work or has booked
+    // it this period belongs on it whatever their department says. The owner of
+    // the shop sits in Admin, and the strip - being a department list - left him
+    // off the desk while his own file stayed readable, so the page showed two
+    // names where the team list showed three, and a person with four records
+    // could not be opened from the morning screen at all. The order is the
+    // month's own: whoever did the most, first.
+    teams: (() => {
+      const rows: any[] = [];
+      const seen = new Set<string>();
+      const worth = (sub: string) => {
+        const line = owners.find((o) => o.sub === sub);
+        return line ? Number(line.value) || 0 : 0;
       };
-    }),
+      for (const a of salesAccounts) {
+        seen.add(a.sub);
+        rows.push({ sub: a.sub, name: a.name, byDept: true });
+      }
+      for (const m of memberFiles) {
+        if (seen.has(m.sub)) continue;
+        if (!m.open && !m.won) continue;
+        seen.add(m.sub);
+        rows.push({ sub: m.sub, name: (m as any).name || 'Unnamed', byDept: false });
+      }
+      rows.sort((a, b) => worth(b.sub) - worth(a.sub) || String(a.name).localeCompare(String(b.name)));
+      return rows.map((a, i) => {
+        const line = owners.find((o) => o.sub === a.sub);
+        return {
+          sub: a.sub,
+          name: a.name,
+          byDept: a.byDept,
+          colour: ownerInk({ colour: i }),
+          value: line ? line.value : 0,
+          tons: line ? line.tons : 0,
+          kwp: line ? line.kwp : 0,
+          count: line ? line.count : 0,
+        };
+      });
+    })(),
   });
 });
+
+/** A touch, in words: the drawer's buttons post `call` and friends. */
+function touchKindLabel(kind: string): string {
+  const k = String(kind || '').toLowerCase();
+  if (k === 'call') return 'Call';
+  if (k === 'whatsapp') return 'WhatsApp';
+  if (k === 'visit') return 'Visit';
+  if (k === 'meeting') return 'Meeting';
+  if (k === 'mail' || k === 'email') return 'Mail';
+  if (k === 'quote' || k === 'quotation') return 'Quotation';
+  if (k === 'note') return 'Note';
+  return 'Touch';
+}
 
 /**
  * Who may be picked as an order's owner: everybody who holds the sales desk.
@@ -4488,7 +4855,7 @@ app.get('/api/sales/connections', async (c) => {
     ok: true,
     channels: CHANNELS.map((ch) => connectionView(ch, byKey.get(ch.key), origin)),
     recent,
-    canEdit: !!(c.get('caps') || {}).settings,
+    canEdit: !!(c.get('caps') || {}).conn,
   });
 });
 
@@ -4502,9 +4869,16 @@ app.get('/api/sales/connections', async (c) => {
 app.post('/api/sales/connections/:key', async (c) => {
   const denied = salesDenied(c);
   if (denied) return denied;
+  // `conn`, not `settings`: the Connections tab is its own point in Access
+  // control, because a webhook key is a different thing to trust somebody with
+  // than a planning number. See `ACCESS_INCLUDES` in plan.ts for why the two are
+  // not one tick.
   const caps: Record<string, boolean> = c.get('caps') || {};
-  if (!caps.settings) {
-    return c.json({ error: 'forbidden', message: 'Connections need the Settings tick. An admin can give it in Access control.' }, 403);
+  if (!caps.conn) {
+    return c.json({
+      error: 'forbidden',
+      message: 'Connections need their own tick. An admin can give it in Access control, under Settings.',
+    }, 403);
   }
   const key = c.req.param('key');
   const ch = channelOf(key);
@@ -5007,18 +5381,23 @@ app.post('/api/sales/target', async (c) => {
   const denied = salesDenied(c);
   if (denied) return denied;
   const me: User = c.get('user');
-  // A target is a commitment the shop is held to, so it is not something every
-  // rep writes for themselves.
+  // The monthly number is the sales desk's own business, and it is the desk that
+  // is held to it - so the shop's target is set from the sales screen by
+  // anybody who works that screen. A person's own target is a management
+  // decision, and stays with the roles that write other people's work.
   const caps: Record<string, boolean> = c.get('caps') || {};
   const who = String((c.get('user') as User).role || '');
-  const maySet = caps.ovr || who === 'owner' || who === 'admin' || who === 'manager';
+  const senior = caps.ovr || who === 'owner' || who === 'admin' || who === 'manager';
+  const body0 = await jsonBody(c).catch(() => ({} as any));
+  const forPerson = String((body0 && body0.sub) || '').trim();
+  const maySet = senior || (!forPerson && (caps.lead || caps.page_sales));
   if (!maySet) {
     return c.json({
       error: 'forbidden',
-      message: 'Setting a target is a manager\'s job. Ask for the Override control if you need it.',
+      message: 'Somebody else\'s target is a manager\'s call. The shop\'s own number is set on the sales screen.',
     }, 403);
   }
-  const body = await jsonBody(c).catch(() => ({} as any));
+  const body = body0;
   const month = String((body && body.month) || '').slice(0, 7);
   if (!/^\d{4}-\d{2}$/.test(month)) {
     return c.json({ error: 'bad_request', message: 'Which month? Give it as 2026-12.' }, 400);
@@ -7229,7 +7608,18 @@ app.post('/api/import', async (c) => {
           });
         }
       } else {
-        waiting.push({ id, customer });
+        // "No" means the drawing is work. The row has to exist for it to be work
+        // on: without it the order appeared in the book with no Design step at
+        // all, so it never reached the Design desk and nobody was told. The form
+        // has always done this through openSalesHandover; the import did not.
+        const desMeta = STAGE_META.find((m) => m.key === 'des') || { key: 'des', label: 'Design & BOM', dept: 'Design' };
+        const auto = await assignForStage(c.env.DB, id, desMeta, await getSettings(c.env.DB), await listUsers(c.env.DB), u)
+          .catch(() => null);
+        if (auto) {
+          await tellDesignTeam(c, id, customer, [{ sub: auto.sub, name: auto.name || auto.email || null }], u).catch(() => {});
+        } else {
+          waiting.push({ id, customer });
+        }
       }
       created++;
     } catch (err) {

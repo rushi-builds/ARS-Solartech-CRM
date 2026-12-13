@@ -377,17 +377,74 @@ console.log('\nthe wiring: schema, save path, routes');
   // Two tabs. "Who sold what" is read while looking at the month, so it belongs
   // on the dashboard; a third tab loses the month the moment you open it.
   const app = readFileSync('public/app.js', 'utf8');
-  ok(/key: 'board', label: 'Dashboard'/.test(app), 'the sales page opens on the dashboard');
+  // Three tabs, and no more. The desk has three jobs; the enquiry list is the
+  // whole book and opens from the head, so it is not a fourth tab that makes the
+  // page look like a toolbar.
+  ok(/key: 'board', label: 'Overview'/.test(app), 'the sales page opens on the overview');
   ok(/key: 'pipeline', label: 'Pipeline'/.test(app), 'the pipeline has its own tab, because a board needs width');
-  ok(/key: 'desk', label: 'Enquiries'/.test(app), 'and the enquiry list has the third');
-  ok(/key: 'members', label: 'Members'/.test(app), 'Members is the fourth, which is the tab the shop asked for');
+  ok(/key: 'members', label: 'Members'/.test(app), 'and Members is the third, which is the tab the shop asked for');
+  ok(!/key: 'desk', label: 'Enquiries'/.test(app), 'with no fourth tab for a list that the head button already opens');
   ok(/function dashMembersPage\(D\)/.test(app), 'and it is a page of its own, not the dashboard again');
   ok(/function dashMember\(D\)/.test(app), 'with a person opened into their file');
   ok(!/key: 'team', label: 'Team'/.test(app), 'and there is no Team tab to lose the month in');
   ok(/function dashPeople\(D\)/.test(app), 'the team is also a strip on the dashboard, one row each');
   ok(/\bsc-person-dot\b/.test(readFileSync('public/app.js', 'utf8')), 'a row is a dot, a name, a bar and a number');
   ok(/function dashFunnel\(fn\)/.test(app), 'the funnel is drawn on the pipeline page');
-  ok(/function dashMonthPane\(D\)/.test(app), 'and a bar opens its month, because a bar that does nothing looks unfinished');
+  ok(/function dashMonth\(D\)/.test(app), 'the month is drawn as a calendar');
+  ok(!/function dashYear\(D\)/.test(app), 'and the year-long bar chart is gone: nobody opens a dashboard to ask about March');
+  // The period is one choice, so it is one control. Seven chips across the top
+  // spent the width of the page listing ways to look at the month.
+  ok(/function dashControls\(D\)/.test(app) && /class="sc-select" data-act="dash-period-pick"/.test(app),
+    'the period is a dropdown, not a row of chips');
+  ok(!/class="sc-chip\$\{[^}]*dash-period/.test(app), 'and the chips are gone from the dashboard');
+  ok(/document\.addEventListener\('change'/.test(app), 'which is wired to change, because a select does not click');
+  // The enquiry list is where the work happens, so it has to be reachable from
+  // the page that replaced its tab - and reachable means loaded, not a repaint
+  // that shows an empty table.
+  ok(/tab === 'desk' \? viewSales\(\)/.test(app), 'the list the head button opens is actually the list');
+  ok(/D\.tab === 'desk' \? D\.tab : 'board'/.test(app), 'opening it is a valid place to be, not an unknown tab');
+  ok(/'sales-open': \(\) => \{[\s\S]{0,200}loadSales\(\)/.test(app), 'and opening it loads the enquiries rather than an empty table');
+  ok(/data-act="lead-new"/.test(app) && /dash-new/.test(app), 'a new enquiry is one click from the overview');
+  // Every icon the tiles name exists. Three were named and never drawn.
+  const icons = (app.slice(app.indexOf('const ICONS = {'), app.indexOf('const icon =')));
+  for (const name of ['layers', 'target', 'trend', 'check']) {
+    ok(new RegExp('\\n  ' + name + ':').test(icons), 'the ' + name + ' icon is drawn, not an empty box');
+  }
+  ok(/data-act="dash-apply"/.test(app) && /id="dashFrom"/.test(app),
+    'and custom dates still have their own two fields');
+  ok(/\.sc-picker \{[^}]*border-radius/.test(readFileSync('public/styles.css', 'utf8')),
+    'the picker is a control, drawn on the page rather than floating');
+  // The month and the year are chosen inside the calendar, so the row above the
+  // page is gone: the control belongs to the thing it changes.
+  ok(/data-act="dash-cal-month"/.test(app) && /data-act="dash-cal-year"/.test(app),
+    'the month and the year are chosen on the calendar itself');
+  ok(/calendars:/.test(worker), 'and the board sends a year of month grids, so stepping back does not reload');
+  ok(/lastBookedDay/.test(app), 'a month opens on a day that has something on it');
+  ok(/\.sc-month \{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)/.test(readFileSync('public/styles.css', 'utf8')),
+    'the month and the day share the row, on the page\'s one split');
+  ok(/\.sc-cal-day \{[^}]*height: 34px/.test(readFileSync('public/styles.css', 'utf8')),
+    'and a day is a comfortable square, the size the reference asks for');
+
+  // The Design question, on the import card. It was on the form only, so a
+  // sheet of orders arrived with nobody's name on Design and every drawing sat
+  // in the pool - the ghost the shop kept reporting.
+  ok(/function importDesignCard\(\)/.test(app), 'the import asks whether the design is already done');
+  ok(/name="imp_design_ready" value="yes"/.test(app), 'with Yes as a real answer, not a note');
+  ok(/function stampDesign\(rows, answer, people\)/.test(app),
+    'and the answer is written on every row before the batch is posted');
+  ok(/importDesignCard\(\) \+ previewHtml/.test(app), 'the card sits with the review, where the orders are checked');
+  ok(/\.imp-design \{[^}]*border-radius/.test(readFileSync('public/styles.css', 'utf8')),
+    'the card is drawn, not a bare select in a row of fields');
+
+  // The server side of that answer: an imported "no" has to be real Design work,
+  // and the people whose department it is have to hear about it.
+  ok(/waiting\.push\(\{ id, customer \}\)[\s\S]{0,400}tellDesignFloor/.test(worker)
+    || /tellDesignFloor\(c, waiting, u\)/.test(worker),
+    'the Design floor is told once for the whole batch');
+  ok(/const inDept = String\(p\.dept \|\| ''\) === 'Design'/.test(worker),
+    'and a designer in the Design department is told even without a per-person capability');
+  ok(/SELECT actual_date FROM order_stages WHERE order_id = \? AND stage = 'des'[\s\S]{0,200}assignStage\(db, id, 'des'/.test(worker),
+    'an order that opens always has its Design row, so the step is work and not a ghost');
 
   // The pipeline is the part of a CRM that is actually worked. It has to be on
   // the board, not behind a tab, and a card has to say what to do next.
@@ -400,7 +457,7 @@ console.log('\nthe wiring: schema, save path, routes');
   // One person's file, and the two lists that explain the month.
   ok(/function dashQuality\(D\)/.test(app), 'the dashboard says why deals were lost and which channel pays');
   ok(/const file = \(d\.members \|\| \[\]\)\.find/.test(app), 'a member sheet is keyed on the account, not the name');
-  ok(/sc-sheet-strip/.test(app), 'and a rep with enquiries and no order still gets a sheet worth opening');
+  ok(/sc-file-stage/.test(app), 'and a rep with enquiries and no order still gets a file worth opening');
   ok(/members: memberFiles/.test(worker), 'the board answers with each person\'s own funnel');
   ok(/sourceQuality:/.test(worker), 'and with what each channel actually converted');
   ok(/losses:/.test(worker), 'and with what the losses were worth, by reason');
@@ -413,12 +470,156 @@ console.log('\nthe wiring: schema, save path, routes');
   const css = readFileSync('public/styles.css', 'utf8');
   ok(/docs\/sales-design-system\.md/.test(readFileSync('docs/sales-design-system.md', 'utf8')) === false,
     'the rules file describes itself rather than pointing at itself');
-  ok(/\.sc-page\s*\{/.test(css) && /\.sc-figure\s*\{/.test(css), 'the sales screen has its own stylesheet block');
+  ok(/\.sc-page\s*\{/.test(css) && /\.sc-tile\s*\{/.test(css), 'the sales screen has its own stylesheet block');
   ok(/font-size: 31px/.test(css), 'a figure is 31px, the reference size');
+  // The four tiles are coloured by role, and the colour is a token pair that
+  // the theme swaps - a tile that is gold in the morning and grey in the dark
+  // is worse than no colour at all.
+  ok(['gold', 'blue', 'violet', 'green'].every((t) => new RegExp('\\.sc-tile\\.' + t + ' \\{').test(css)),
+    'each of the four tiles has its own tone, declared as a class');
+  ok(/--t-blue:[^;]+;[\s\S]*--t-violet:[^;]+;/.test(css) && /html\[data-theme="light"\][\s\S]*--t-blue:/.test(css),
+    'and the tones are theme tokens, so they survive the light and dark switch');
+  ok(/\.sc-tile::before[^{]*\{[^}]*background: var\(--tone/.test(css),
+    'a tile announces its colour on its top edge, not only in its icon');
   ok(/\.sc-card-head h2 \{[^}]*font-size: 15px/.test(css), 'a card title is 15px');
   ok(!/\.sc-[a-z-]+[^{]*\{[^}]*font-size: (8|9|10)px/.test(css),
     'and nothing on this screen is set below 11px - small grey text is what made it unreadable');
   ok(!/preserveAspectRatio="none"/.test(app), 'the chart keeps its shape instead of stretching to the card');
+  // The calendar is a real month, not a list of the busy days: every square
+  // opens, and an empty one says so rather than sitting inert.
+  ok(/function dashMonth\(D\)/.test(app), 'and it is drawn as a month of squares');
+  ok(/data-act="dash-day"/.test(app) && !/data-act="dash-day"[^>]*disabled/.test(app),
+    'and every day of it can be pressed, including the empty ones');
+  ok(/'dash-day': \(el\) =>/.test(app) && /day: /.test(app), 'a day press is handled and remembered');
+  ok(/\.sc-cal-day\.l4 \{[^}]*var\(--accent\)/.test(css), 'a busy day is filled, so the month reads as a shape');
+  // The day sits beside the month, not under it: the calendar answers "which
+  // day" in a glance, and what happened on it is the part that gets read.
+  ok(/\.sc-month \{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)/.test(readFileSync('public/styles.css', 'utf8')),
+    'the month on the left and the day beside it');
+  ok(/function dashDay\(d, date, month\)/.test(app) && /sc-day-row/.test(app), 'and the day lists what happened, row by row');
+
+  // ---- the overview, as its own page: a chart, a ring, a calendar, a person
+  // A trend chart with more than one bar per column: one colour per series, so
+  // "booked" and "arrived" can be compared inside a single day.
+  ok(/function dashTrend\(D\)/.test(app), 'the overview draws a trend chart');
+  ok(/class="tr-bar won"/.test(app) && /class="tr-bar open"/.test(app),
+    'with a bar for what was booked and a bar for what came in, side by side');
+  ok(/data-act="dash-trend-bar"/.test(app), 'and every column is a day or a month that opens');
+  ok(/\.tr-bar\.won \{[^}]*var\(--ok\)/.test(readFileSync('public/styles.css', 'utf8'))
+    && /\.tr-bar\.open \{[^}]*var\(--t-blue\)/.test(readFileSync('public/styles.css', 'utf8')),
+    'each series its own colour, so the three bars read apart');
+  ok(/data-act="dash-period-pick"/.test(app) && /PERIOD_CHOICES/.test(app),
+    'and the grain is chosen from a picker, not a row of chips');
+  ok(/grain, bars:/.test(worker) && /segments: \(\(\) =>/.test(worker) && /const dayEvents:/.test(worker),
+    'the board sends the trend, the ring and the day events in one call');
+
+  // The ring: the month's money against its target, with the value in the
+  // middle - the shape the reference shows.
+  ok(/function dashRing\(D\)/.test(app), 'and a ring for the target');
+  ok(/class="rg-arc/.test(app) && /class="rg-mid"/.test(app),
+    'drawn as arcs with the covered percentage in the middle');
+  ok(/\.rg-arc\.booked \{[^}]*var\(--ok\)/.test(readFileSync('public/styles.css', 'utf8')),
+    'the booked arc is green, the pipeline blue and the gap the warm tint, so the ring is not one colour');
+  ok(/segments:/.test(worker) && /covered/.test(worker),
+    'the arcs are measured against the target, so a full ring is a met target');
+
+  // The day beside the calendar is a timeline, with its own footer line.
+  ok(/class="sc-tl-row/.test(app) && /class="sc-tl-time"/.test(app),
+    'the day is a timeline with a time against each event');
+  ok(/class="sc-day-foot"/.test(readFileSync('public/app.js', 'utf8')),
+    'and the day card closes with its own line, like the reference');
+
+  // The month's number is set on the screen that is held to it, by the people
+  // who work it. It used to say an admin sets it in Settings, which sent a rep
+  // to a page they cannot open to do their own job.
+  ok(/data-act="dash-target"/.test(app), 'the ring carries its own Set target button');
+  ok(/\[data-target-amount\]/.test(app) && /\[data-target-month\]/.test(app),
+    'and it opens a sheet with the month and the amount, not a trip to Settings');
+  ok(/\/api\/sales\/target/.test(app), 'saving it posts the target the desk reads');
+  ok(!/An admin sets it in Settings/.test(app), 'and nothing tells a rep to ask an admin for their own number');
+  ok(/caps\.lead \|\| caps\.page_sales/.test(worker),
+    'the desk that works the page may set the shop target; a person\'s own stays with management');
+
+  // The tab bar and the page under it were 12px apart with the tabs sitting on
+  // the first card. They are two things, so they get room.
+  ok(/\.dash-body \{[^}]*margin-top: 26px/.test(readFileSync('public/styles.css', 'utf8')),
+    'the tabs and the cards under them have room between them');
+  ok(/\.sc-tiles \{[^}]*gap: 18px/.test(readFileSync('public/styles.css', 'utf8')),
+    'and the tiles are not touching each other');
+
+  // A page of pairs only looks like a page if the seams line up. Every row was
+  // breaking at a different percentage (62, 47, 50), so no two card edges met
+  // down the page. One split, one gutter, row and column alike.
+  ok(/\.sc-two \{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)/.test(readFileSync('public/styles.css', 'utf8')),
+    'every pair on the page breaks on the same line, so the card edges are vertical');
+  ok(/\.sc-page \{[^}]*gap: 18px/.test(readFileSync('public/styles.css', 'utf8')),
+    'and the rows are as far apart as the columns');
+
+  // The strip under the day is the desk, not a department list. The owner of the
+  // shop sits in Admin, so a strip built only from "dept = Sales" left him off
+  // the page while his own file was still readable: two names on the morning
+  // screen, three on the team list, and a person with four records that could
+  // not be opened from where the day is read.
+  ok(/byDept: true/.test(worker) && /byDept: false/.test(worker),
+    'the strip carries the people who worked the period, not only the department');
+  ok(/if \(!m\.open && !m\.won\) continue;/.test(worker),
+    'and only one who actually has something on, so an idle admin is not a salesperson');
+
+  // ---- Today: the tab the desk opens first ----
+  //
+  // A dashboard answers "how is the month going". Nobody opens a CRM in the
+  // morning to learn that; they open it to learn who to ring. The call list
+  // existed inside "All enquiries", behind the head button, and the morning
+  // screen never pointed at it.
+  ok(/\{ key: 'today', label: 'Today' \}/.test(app), 'Today is a tab, not a hidden filter');
+  ok(/function dashToday\(D\)/.test(app) && /function salesCalls\(rows, today\)/.test(app),
+    'the page knows which calls are due');
+  ok(/dash-today|'today' \? dashToday/.test(app), 'and the tab draws them');
+  ok(/late, due, undated/.test(app.replace(/\s+/g, ' ')),
+    'late, due today and no date, because those are three different phone calls');
+  ok(/const atRisk = late\.reduce/.test(app), 'what is at risk is counted in money, not rows');
+  ok(/unassigned: open\.filter/.test(app), 'and an enquiry with nobody on it is called out');
+
+  // ---- A card nobody can act on ----
+  //
+  // The board, the call list and the desk row all showed the owner as a UUID:
+  // `owner_name` is written by whoever raised the enquiry, and an import writes
+  // the sub there. Every one of those screens is read at a glance.
+  ok(/const named = \(sub: unknown, raw: unknown\)/.test(worker),
+    'the owner of an enquiry is resolved to a name before it is shown');
+  ok(/isId = \/\^\[0-9a-f\]\{8\}-\[0-9a-f\]\{4\}-/.test(worker),
+    'and an id is never printed where a name belongs');
+  ok(/owner_label/.test(app), 'the desk rows read the resolved name');
+
+  // ---- Dates as a person says them ----
+  ok(/export function spokenDay/.test(readFileSync('src/sales.ts', 'utf8')),
+    'a date is written the way a person says it, not as 2026-12-21');
+  ok(/Chase on \$\{Number\(d\[3\]\)\} \$\{month\}/.test(readFileSync('src/analytics.ts', 'utf8')),
+    'and the pipeline card says the same thing');
+
+  // A person, named, for the day the page opened.
+  ok(/function dashStar\(D\)/.test(app) && /dayStar/.test(worker),
+    'one person is named for the day, so the page congratulates somebody');
+  ok(/const chosen = S\.dash\.day \|\| today;/.test(app), 'which opens on today, so the page is never a blank panel');
+  // A person's file is a kundali, not a row of names: their numbers, what they
+  // are carrying, what they have closed, and their last twelve months.
+  ok(/function dashMember\(D\)/.test(app) && /sc-file-kpis/.test(app), 'a member opens into their own numbers');
+  ok(/sc-file-stage/.test(app) && /What they are carrying/.test(app), 'with the stage their book is sitting in');
+  ok(/sc-file-pill/.test(app) && /What they booked/.test(app), 'and what they actually booked, order by order');
+  ok(/membersChart/.test(worker), 'the board sends each person their own last twelve months');
+  ok(/\.sc-file-months/.test(css), 'which is drawn small inside their card');
+  // The dashboard has to agree with itself: the chart switches to kWp on a
+  // chip, so the tile above it must switch too, or the page shows two answers.
+  ok(/const booked = measureOf\(t, measure\)/.test(app) && /measureText\(booked, measure\)/.test(app),
+    'the booked tile follows the measure the chart is showing');
+  ok(/measure === 'orders' \? 'Orders booked'/.test(app),
+    'and it is named the same way the board names that measure');
+  // A bar needs something to be a bar of. The pipeline is future work, not a
+  // slice of this month's target, so it gets a number and no bar.
+  ok(/of: 0, money: true, note: 'not part of the target'/.test(app),
+    'the pipeline is not drawn as a fraction of a target it is not part of');
+
+
   // One accent, and the semantic three. A raw hex in a block means the tokens
   // were bypassed, which is how the last build ended up with six blues.
   const salesCss = css.slice(css.indexOf('Sales & CRM - the screen'));

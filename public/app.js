@@ -881,6 +881,12 @@ const ICONS = {
   docUp: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 17v-4.5"/><path d="M9.8 14.7L12 12.5l2.2 2.2"/>',
   building: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2"/><path d="M10 21v-3h4v3"/>',
   funnel: '<path d="M3 4h18l-7 8v6l-4 2v-8z"/>',
+  list: '<path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3.5 6h.01"/><path d="M3.5 12h.01"/><path d="M3.5 18h.01"/>',
+  // The three the dashboard tiles ask for. They were named but never drawn, so
+  // three of the four tiles rendered an empty box beside their label.
+  layers: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17l9 5 9-5"/>',
+  target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/>',
+  trend: '<path d="M3 17l5.5-5.5 3.5 3.5L21 6"/><path d="M15.5 6H21v5.5"/>',
   tag: '<path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9z"/><circle cx="8" cy="8" r="1.4"/>',
   paperclip: '<path d="M20.5 11.6l-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/>',
   at: '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>',
@@ -904,6 +910,10 @@ const ICONS = {
   user: '<circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/>',
   // The chevron on every picker, so a closed control reads as a list.
   chevron: '<path d="M6 9.5l6 6 6-6"/>',
+  // The calendar's month arrows. There was no left/right pair, and a lone
+  // chevron pointing down is not a "previous".
+  back: '<path d="M14.5 6l-6 6 6 6"/>',
+  next: '<path d="M9.5 6l6 6-6 6"/>',
   // Show / hide what is being typed in a password field.
   eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.7"/>',
   // The two social links a profile card can carry. Instagram is a camera,
@@ -1052,7 +1062,7 @@ const S = {
    */
   dash: {
     tab: 'board', period: 'month', measure: 'value', from: '', to: '',
-    data: null, loading: false, error: '', day: '', month: '', member: '',
+    data: null, loading: false, error: '', day: '', month: '', member: '', chartBar: '', calMonth: '',
   },
   /** One lead open, with its history and whatever is half-typed into it. */
   lead: { id: null, row: null, touches: [], loading: false, error: '', form: null },
@@ -8788,6 +8798,8 @@ function measureOf(row, measure) {
   if (measure === 'value') return Number(row.value) || 0;
   if (measure === 'tons') return Number(row.tons) || 0;
   if (measure === 'kwp') return Number(row.kwp) || 0;
+  // The board calls the counting measure "orders"; anything else falls through
+  // to it, because a row always has a count and never has an unknown unit.
   return Number(row.count) || 0;
 }
 
@@ -8801,111 +8813,41 @@ function ownerColour(line) {
 
 function dashControls(D) {
   const d = D.data || {};
+  // One control instead of seven chips. The period is a single choice out of a
+  // short list, and a row of seven buttons spends the width of the page saying
+  // so; a select says the same thing in one line and keeps the row quiet.
   const periods = [
     { key: 'month', label: 'This month' },
     { key: 'last', label: 'Last month' },
-    { key: 'quarter', label: 'Quarter' },
-    { key: 'fy', label: 'FY' },
-    { key: '12m', label: '12 months' },
-    { key: 'all', label: 'All' },
+    { key: 'quarter', label: 'This quarter' },
+    { key: 'fy', label: 'This financial year' },
+    { key: '12m', label: 'Last 12 months' },
+    { key: 'all', label: 'Everything' },
   ];
+  const now = (d.period || {}).label || (d.period || {}).range || '';
+  const custom = S.dash.period === 'custom';
+  const chosen = custom
+    ? (S.dash.from && S.dash.to ? `${fmt(S.dash.from)} - ${fmt(S.dash.to)}` : 'Pick the two dates')
+    : ((periods.find((p) => p.key === S.dash.period) || periods[0]).label);
   return `<div class="sc-periods">
-    <div class="sc-chips">
-      ${periods.map((p) => `<button class="sc-chip${S.dash.period === p.key ? ' on' : ''}"
-        data-act="dash-period" data-period="${p.key}">${esc(p.label)}</button>`).join('')}
-      <button class="sc-chip${S.dash.period === 'custom' ? ' on' : ''}" data-act="dash-period" data-period="custom">Range</button>
+    <div class="sc-picker">
+      <span class="sc-picker-label">Showing</span>
+      ${custom ? `<span class="sc-picker-value">${esc(chosen)}</span>`
+        : `<select class="sc-select" data-act="dash-period-pick" aria-label="Which period">
+            ${periods.map((p) => `<option value="${p.key}"${S.dash.period === p.key ? ' selected' : ''}>${esc(p.label)}</option>`).join('')}
+            <option value="custom"${custom ? ' selected' : ''}>Custom dates</option>
+          </select>`}
+      ${custom ? `<span class="sc-range">
+        <label>From <input type="date" id="dashFrom" value="${esc(S.dash.from || '')}" /></label>
+        <label>To <input type="date" id="dashTo" value="${esc(S.dash.to || '')}" /></label>
+        <button class="sc-btn" data-act="dash-apply">Apply</button>
+        <button class="sc-btn ghost" data-act="dash-period-pick" data-period="month">Cancel</button>
+      </span>` : `<button class="sc-btn ghost sc-any" data-act="dash-period" data-period="custom">Custom dates</button>`}
     </div>
-    ${S.dash.period === 'custom' ? `<div class="sc-range">
-      <label>From <input type="date" id="dashFrom" value="${esc(S.dash.from || '')}" /></label>
-      <label>To <input type="date" id="dashTo" value="${esc(S.dash.to || '')}" /></label>
-      <button class="sc-btn" data-act="dash-apply">Apply</button>
-    </div>` : ''}
-    <span class="sc-when">${esc((d.period || {}).label || (d.period || {}).range || '')}</span>
+    ${now && !custom ? `<span class="sc-when">${esc(now)}</span>` : ''}
   </div>`;
 }
 
-/**
- * One number, its label, and what it is compared with.
- *
- * The comparison is not decoration: "45 orders" says nothing until it says
- * "against 38 last month". The arrow is the fastest thing on the page to read,
- * so it goes first and the sentence backs it up.
- */
-function dashFigure(label, value, delta, note, tone) {
-  const dir = delta && delta.pct !== null ? (delta.pct > 0 ? 'up' : (delta.pct < 0 ? 'down' : 'flat')) : 'none';
-  const arrow = dir === 'up' ? '▲' : (dir === 'down' ? '▼' : '');
-  const change = dir === 'none'
-    ? esc(note || 'no earlier period')
-    : `${arrow} ${Math.abs(delta.pct)}% against the period before`;
-  return `<div class="sc-figure${tone ? ' ' + tone : ''}">
-    <span class="sc-figure-label">${esc(label)}</span>
-    <b class="sc-figure-value">${esc(value)}</b>
-    <span class="sc-figure-note ${dir}">${change}</span>
-  </div>`;
-}
-
-/**
- * The year, as bars.
- *
- * One series, one accent, a hairline for the target. `preserveAspectRatio` is
- * left at its default so the bars keep their shape - the previous version
- * stretched them to the card's width, which made every bar look wrong at a
- * glance without making anything more readable.
- */
-function dashYear(D) {
-  const d = D.data;
-  const measure = d.measure || 'value';
-  const list = d.buckets || [];
-  if (!list.length) return '';
-  const target = d.targetLine || [];
-  const peak = Math.max(1, ...list.map((b) => measureOf(b, measure)), ...target);
-  const W = 640;
-  const H = 210;
-  const pad = 26;
-  const gap = 6;
-  const barW = Math.max(6, (W - pad * 2 - gap * (list.length - 1)) / list.length);
-  const scale = (v) => (v / peak) * (H - pad);
-  const bars = list.map((b, i) => {
-    const v = measureOf(b, measure);
-    const h = Math.max(b.future ? 0 : (v > 0 ? 2 : 1), scale(v));
-    const x = pad + i * (barW + gap);
-    const y = H - h;
-    const on = S.dash.month === b.month;
-    return `<g class="sc-bar${on ? ' on' : ''}${b.future ? ' future' : ''}"
-      data-act="dash-month" data-month="${esc(b.month)}" role="button" tabindex="0">
-      <rect x="${(x - gap / 2).toFixed(1)}" y="0" width="${(barW + gap).toFixed(1)}" height="${H}" fill="transparent" />
-      <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(h, 1).toFixed(1)}"
-        rx="3" />
-      <text x="${(x + barW / 2).toFixed(1)}" y="${H - 6}" class="sc-bar-x">${esc(b.label)}</text>
-      ${on ? `<text x="${(x + barW / 2).toFixed(1)}" y="${(y - 7).toFixed(1)}" class="sc-bar-v">${esc(measureText(v, measure))}</text>` : ''}
-    </g>`;
-  }).join('');
-  const lines = target.map((t, i) => {
-    if (!Number(t)) return '';
-    const y = H - scale(Number(t));
-    const x = pad + i * (barW + gap);
-    return `<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + barW).toFixed(1)}" y2="${y.toFixed(1)}"
-      stroke="var(--ok)" stroke-width="1.5" stroke-dasharray="4 3" opacity=".85" />`;
-  }).join('');
-  const grid = [0, 0.5, 1].map((t) => {
-    const y = H - t * (H - pad);
-    return `<line x1="${pad}" y1="${y.toFixed(1)}" x2="${W - pad}" y2="${y.toFixed(1)}" class="sc-grid-line" />`;
-  }).join('');
-  return `<div class="sc-card sc-year">
-    <div class="sc-card-head">
-      <div><h2>The year</h2><p>${esc(measureLabel(measure))} booked, month by month${target.some((t) => t > 0) ? ' · the dashed line is the target' : ''}</p></div>
-      <div class="sc-measures">
-        ${(d.measures || []).map((m) => `<button class="sc-chip${measure === m.key ? ' on' : ''}"
-          data-act="dash-measure" data-measure="${esc(m.key)}">${esc(m.short || m.label)}</button>`).join('')}
-      </div>
-    </div>
-    <svg class="sc-year-svg" viewBox="0 0 ${W} ${H}" role="img"
-      aria-label="Booked ${esc(measureLabel(measure))} for each of the last twelve months">
-      ${grid}${bars}${lines}
-    </svg>
-    ${S.dash.month ? dashMonthPane(D) : ''}
-  </div>`;
-}
 
 /** The measure's own name, so a heading never says "value". */
 function measureLabel(measure) {
@@ -8913,33 +8855,6 @@ function measureLabel(measure) {
   return found ? String(found.label || found.short || measure) : 'Value';
 }
 
-/** One month, opened from its bar: the orders that made it. */
-function dashMonthPane(D) {
-  const d = D.data;
-  const month = S.dash.month;
-  const rows = (d.deals || []).filter((x) => String(x.date || '').slice(0, 7) === month);
-  const pretty = new Date(month + '-01T00:00:00Z').toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-  const sum = rows.reduce((s, r) => s + (Number(r.value) || 0), 0);
-  return `<div class="sc-month">
-    <div class="sc-month-head">
-      <div><h3>${esc(pretty)}</h3>
-        <p>${rows.length} order${rows.length === 1 ? '' : 's'} · ${esc(inrShort(sum))}</p></div>
-      <button class="sc-btn ghost" data-act="dash-month" data-month="">Close</button>
-    </div>
-    ${rows.length ? `<table class="sc-table">
-      <thead><tr><th>Order</th><th>Date</th><th>Customer</th><th class="num">kWp</th><th class="num">MT</th><th class="num">Value</th><th>Who</th></tr></thead>
-      <tbody>${rows.map((r) => `<tr>
-        <td><button class="sc-link" data-act="open-order" data-id="${esc(r.id)}">${esc(r.no || r.id)}</button></td>
-        <td>${esc(fmt(r.date))}</td>
-        <td>${esc(r.customer || '-')}</td>
-        <td class="num">${r.kwp ? n1(r.kwp) : '-'}</td>
-        <td class="num">${r.mt ? n1(r.mt) : '-'}</td>
-        <td class="num">${esc(inrShort(r.value))}</td>
-        <td>${esc(r.owner_name || '-')}</td>
-      </tr>`).join('')}</tbody>
-    </table>` : `<p class="sc-empty">Nothing was booked in ${esc(pretty)}.</p>`}
-  </div>`;
-}
 
 /**
  * The people, one row each.
@@ -8975,105 +8890,128 @@ function dashPeople(D) {
           <b class="sc-person-name">${esc(p.name || 'Unnamed')}</b>
           <span class="sc-person-bar"><i style="width:${Math.round((mine / peak) * 100)}%;background:${ink}"></i></span>
           <span class="sc-person-num">${esc(measureText(mine, measure))}</span>
-          <span class="sc-person-sub">${p.count} order${p.count === 1 ? '' : 's'}</span>
+          <span class="sc-person-sub">${p.count} order${p.count === 1 ? '' : 's'}${p.byDept === false ? ' \u00b7 from another floor' : ''}</span>
         </button>`;
       }).join('')}
     </div>
   </div>`;
 }
 
-/** The last few orders. Five, because a sixth is not read. */
-function dashRecent(D) {
-  const d = D.data;
-  const rows = (d.deals || []).slice(0, 5);
-  return `<div class="sc-card">
-    <div class="sc-card-head">
-      <div><h2>Recent orders</h2><p>Newest first</p></div>
-      <button class="sc-link" data-act="dash-tab" data-tab="desk">All enquiries</button>
-    </div>
-    ${rows.length ? `<div class="sc-recent">
-      ${rows.map((r) => `<button class="sc-recent-row" data-act="open-order" data-id="${esc(r.id)}">
-        <span class="sc-recent-date">${esc(fmt(r.date))}</span>
-        <span class="sc-recent-name">${esc(r.customer || '-')}</span>
-        <span class="sc-recent-amt">${esc(inrShort(r.value))}</span>
-      </button>`).join('')}
-    </div>` : `<p class="sc-empty">Nothing booked in this period yet.</p>`}
-  </div>`;
-}
 
 /** A person, opened: their numbers, their trend, their orders and enquiries. */
 function dashMember(D) {
   const d = D.data;
   const sub = S.dash.member;
   if (!d || !sub) return '';
-  const rows = (d.deals || []).filter((x) => String(x.owner_sub || '') === sub);
-  const line = (d.owners || []).find((o) => o.sub === sub);
+  const chart = d.membersChart || {};
   const file = (d.members || []).find((m) => m.sub === sub) || null;
-  const ink = line ? ownerColour(line) : 'var(--accent)';
-  const name = (line && line.name) || (file && file.name)
-    || ((d.teams || []).find((t) => t.sub === sub) || {}).name || 'This member';
-  const total = rows.reduce((s, r) => s + (Number(r.value) || 0), 0);
-  const tons = rows.reduce((s, r) => s + (Number(r.mt) || 0), 0);
-  const kwp = rows.reduce((s, r) => s + (Number(r.kwp) || 0), 0);
-  const avg = rows.length ? Math.round(total / rows.length) : 0;
-  const byMonth = new Map();
-  for (const r of rows) {
-    const m = String(r.date || '').slice(0, 7);
-    if (m) byMonth.set(m, (byMonth.get(m) || 0) + (Number(r.value) || 0));
-  }
-  const peak = Math.max(1, ...byMonth.values());
-  const trend = [...byMonth.keys()].sort().map((m) => `<i title="${esc(m)} · ${esc(inrShort(byMonth.get(m)))}"
-    style="height:${Math.max(8, Math.round((byMonth.get(m) / peak) * 100))}%;background:${ink}"></i>`).join('');
-  const hasWork = file && (file.open + file.won + file.lost) > 0;
-  return `<div class="sc-sheet" style="--member:${ink}">
-    <div class="sc-sheet-head">
-      <div>
-        <p class="sc-eyebrow">Member</p>
+  const line = (d.owners || []).find((o) => o.sub === sub);
+  const team = (d.teams || []).find((t) => t.sub === sub) || {};
+  const ink = (line && line.colour) || team.colour || 'var(--accent)';
+  const name = (file && file.name) || (line && line.name) || team.name || 'This member';
+  const leads = (file && file.leads) || [];
+  const orders = (file && file.recent) || [];
+  const open = leads.filter((l) => !l.closed_at && l.stage !== 'won' && l.stage !== 'lost');
+  const won = leads.filter((l) => l.stage === 'won');
+  const lost = leads.filter((l) => l.stage === 'lost');
+  const openValue = open.reduce((n, l) => n + (Number(l.value) || 0), 0);
+  const wonValue = won.reduce((n, l) => n + (Number(l.value) || 0), 0);
+  const orderValue = Number((file && file.ordersValue) || 0);
+  const decided = won.length + lost.length;
+  const winRate = decided ? Math.round((won.length / decided) * 100) : null;
+  const months = chart[sub] || [];
+  const monthPeak = Math.max(1, ...months.map((m) => Number(m.value) || 0));
+  // The kundali: the month they actually had, then the two halves of their
+  // work - the book still open, and what closed. A "Members" page that is a row
+  // of names is a directory; this is the file somebody reads before a review.
+  const stageRows = [
+    { key: 'new', label: 'New' },
+    { key: 'contacted', label: 'Contacted' },
+    { key: 'measured', label: 'Measured' },
+    { key: 'quoted', label: 'Quoted' },
+  ].map((r) => {
+    const here = open.filter((l) => l.stage === r.key);
+    return { ...r, count: here.length, value: here.reduce((n, l) => n + (Number(l.value) || 0), 0) };
+  });
+  const stagePeak = Math.max(1, ...stageRows.map((r) => r.count));
+  return `<div class="sc-card sc-file" style="--member:${ink}">
+    <div class="sc-file-head">
+      <span class="sc-file-avatar" style="background:${ink}">${esc(initialsOf(name))}</span>
+      <div class="sc-file-who">
         <h2>${esc(name)}</h2>
-        <p class="sc-sheet-when">${esc((d.period || {}).range || (d.period || {}).label || '')}</p>
+        <p>${esc(team.dept || 'Sales')} · ${Number((file && file.orders) || 0)} orders · ${open.length} open · ${winRate === null ? 'nothing decided' : winRate + '% won'}</p>
       </div>
       <button class="sc-btn ghost" data-act="dash-member" data-sub="">Close</button>
     </div>
 
-    <div class="sc-sheet-figs">
-      <div><span>Booked</span><b>${esc(inrShort(total))}</b></div>
-      <div><span>Orders</span><b>${rows.length}</b></div>
-      <div><span>Average</span><b>${esc(inrShort(avg))}</b></div>
-      <div><span>Tonnage</span><b>${n1(tons)} MT</b></div>
-      <div><span>Capacity</span><b>${n1(kwp)} kWp</b></div>
+    <div class="sc-file-kpis">
+      <div><span>Booked</span><b>${esc(inrShort(orderValue))}</b><em>${Number((file && file.orders) || 0)} orders</em></div>
+      <div><span>Open</span><b>${esc(inrShort(openValue))}</b><em>${open.length} enquiries</em></div>
+      <div><span>Won</span><b>${won.length}</b><em>${esc(inrShort(wonValue))}</em></div>
+      <div><span>Win rate</span><b>${winRate === null ? '-' : winRate + '%'}</b><em>${decided} decided</em></div>
     </div>
 
-    ${hasWork ? `<div class="sc-sheet-strip">
-      <span><b>${file.open}</b> open</span>
-      <span class="good"><b>${file.won}</b> won</span>
-      <span class="bad"><b>${file.lost}</b> lost</span>
-      ${file.openValue ? `<span><b>${esc(inrShort(file.openValue))}</b> in the pipeline</span>` : ''}
-      ${file.winRate !== null ? `<span><b>${file.winRate}%</b> of ${file.decided} decided</span>` : ''}
+    ${months.length ? `<div class="sc-file-year">
+      <div class="sc-file-year-head"><span>Twelve months</span><b>${esc(inrShort(months.reduce((n, m) => n + (Number(m.value) || 0), 0)))}</b></div>
+      <div class="sc-file-months">
+        ${months.map((m) => `<i title="${esc(m.month)} · ${esc(inrShort(m.value))}${m.count ? ` · ${m.count}` : ''}"
+          style="height:${m.value ? Math.max(12, Math.round((m.value / monthPeak) * 100)) : 4}%;background:${ink}"></i>`).join('')}
+      </div>
+      <div class="sc-file-year-foot"><span>${esc((months[0] || {}).month || '')}</span><span>${esc((months[months.length - 1] || {}).month || '')}</span></div>
     </div>` : ''}
 
-    ${trend ? `<div class="sc-sheet-trend">${trend}</div>` : ''}
-
-    ${rows.length ? `<table class="sc-table">
-      <thead><tr><th>Order</th><th>Date</th><th>Customer</th><th class="num">kWp</th><th class="num">MT</th><th class="num">Value</th></tr></thead>
-      <tbody>${rows.map((r) => `<tr>
-        <td><button class="sc-link" data-act="open-order" data-id="${esc(r.id)}">${esc(r.no || r.id)}</button></td>
-        <td>${esc(fmt(r.date))}</td>
-        <td>${esc(r.customer || '-')}</td>
-        <td class="num">${r.kwp ? n1(r.kwp) : '-'}</td>
-        <td class="num">${r.mt ? n1(r.mt) : '-'}</td>
-        <td class="num">${esc(inrShort(r.value))}</td>
-      </tr>`).join('')}</tbody>
-    </table>` : (file && file.leads.length ? `<table class="sc-table">
-      <thead><tr><th>Enquiry</th><th>Prospect</th><th>Stage</th><th class="num">Value</th><th>Next</th></tr></thead>
-      <tbody>${file.leads.map((l) => `<tr>
-        <td><button class="sc-link" data-act="dash-lead" data-id="${esc(l.id)}">${esc(l.no || l.id)}</button></td>
-        <td>${esc(l.prospect || '-')}</td>
-        <td>${esc(l.stage)}</td>
-        <td class="num">${esc(inrShort(l.value))}</td>
-        <td>${esc(l.follow_up_on || '-')}</td>
-      </tr>`).join('')}</tbody>
-    </table>` : `<p class="sc-empty">Nothing yet this period.</p>`)}
+    <div class="sc-file-cols">
+      <div class="sc-file-col">
+        <p class="sc-file-label">What they are carrying</p>
+        ${open.length ? stageRows.map((r) => `<div class="sc-file-stage${r.count ? '' : ' none'}">
+          <span>${esc(r.label)}</span>
+          <span class="sc-file-track"><i style="width:${Math.round((r.count / stagePeak) * 100)}%"></i></span>
+          <b>${r.count}</b>
+          <em>${r.value ? esc(inrShort(r.value)) : '-'}</em>
+        </div>`).join('') : '<p class="sc-empty">Nothing open on their book.</p>'}
+        ${open.length ? `<div class="sc-file-open">
+          ${open.slice(0, 5).map((l) => `<button class="sc-day-row" data-act="dash-lead" data-id="${esc(l.id)}">
+            <i class="sc-day-dot"></i>
+            <span class="sc-day-name">${esc(l.prospect || l.no || '-')}</span>
+            <span class="sc-day-meta">${esc(l.follow_up_on || 'no date')}</span>
+            <b>${esc(inrShort(l.value))}</b>
+          </button>`).join('')}
+        </div>` : ''}
+        ${lost.length ? `<p class="sc-file-label sc-file-label-gap">Lost</p>
+          <div class="sc-file-closed">
+            ${lost.slice(0, 3).map((l) => `<span class="sc-file-pill lost">Lost</span>
+              <span class="sc-day-name">${esc(l.prospect || l.no || '-')}</span>
+              <b>${esc(inrShort(l.value))}</b>`).join('')}
+          </div>` : ''}
+      </div>
+      <div class="sc-file-col">
+        <p class="sc-file-label">What they booked</p>
+        ${orders.length ? `<div class="sc-file-orders">
+          ${orders.map((o) => `<button class="sc-day-row" data-act="open-order" data-id="${esc(o.id)}">
+            <i class="sc-day-dot won"></i>
+            <span class="sc-day-name">${esc(o.customer || o.no || '-')}</span>
+            <span class="sc-day-meta">${esc(fmt(o.date))}</span>
+            <b>${esc(inrShort(o.value))}</b>
+          </button>`).join('')}
+        </div>` : '<p class="sc-empty">No order yet. The first one is the hard one.</p>'}
+      </div>
+    </div>
   </div>`;
+}
+
+/** The last day of a month that has something booked, so a new month opens on
+ *  its own news rather than on a blank first page. */
+function lastBookedDay(calendars, month) {
+  const days = (calendars[month] || []).flat().filter(Boolean).filter((x) => Number(x.count) > 0);
+  if (!days.length) return '';
+  return days[days.length - 1].date;
+}
+
+/** Two letters for the avatar, taken from the name rather than invented. */
+function initialsOf(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '-';
+  return (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
 }
 
 /**
@@ -9140,6 +9078,16 @@ function dashMembersPage(D) {
 }
 
 /** The dashboard: five blocks, in the order the questions are asked. */
+/**
+ * The dashboard: four coloured figures, the year, the targets, the calendar and
+ * the people - in the order the questions are asked.
+ *
+ * The layout is the one a CRM screen should have: a row of four equal tiles at
+ * the top, each with its own colour and its own one-line note so the eye can
+ * find "the one that is wrong" without reading all four; then the chart and the
+ * targets side by side; then the calendar and the people. Each card is one
+ * subject and none of them is a paragraph.
+ */
 function dashBoard() {
   const D = S.dash;
   const d = D.data;
@@ -9150,26 +9098,526 @@ function dashBoard() {
            <button class="sc-btn" data-act="dash-reload">Try again</button></div>`
       : `<div class="sc-skeleton"><i></i><i></i><i></i></div>`}</div>`;
   }
+  // One screen, read top to bottom: the four numbers somebody is judged on,
+  // then the month's own days with that day's bookings beside them, then the
+  // people. The monthly chart is gone on purpose - it was the largest thing on
+  // the page and it answered a question ("how did last March go") that nobody
+  // opens a CRM in the morning to ask.
+  return `<div class="sc-page">
+    ${dashTiles(D)}
+    <div class="sc-two">
+      ${dashTrend(D)}
+      ${dashRing(D)}
+    </div>
+    ${dashMonth(D)}
+    <div class="sc-two sc-two-even">
+      ${dashStar(D)}
+      ${dashPeople(D)}
+    </div>
+    ${S.dash.member ? dashMember(D) : ''}
+  </div>`;
+}
+
+/**
+ * Four figures, each its own colour.
+ *
+ * A colour per tile rather than one accent for all four, because on a dashboard
+ * the colour is the fastest index: "the amber one" is how somebody tells another
+ * person which number they mean. The icon is a second index, and it is drawn in
+ * the tile's own tint rather than a picture of its own.
+ */
+function dashTiles(D) {
+  const d = D.data;
   const t = d.total || { value: 0, tons: 0, kwp: 0, count: 0 };
   const dlt = d.delta || {};
   const fn = d.funnel || null;
-  return `<div class="sc-page">
-    ${dashControls(D)}
-
-    <div class="sc-figures">
-      ${dashFigure('Booked', inrShort(t.value), dlt.value, '', 'featured')}
-      ${dashFigure('Open pipeline', fn ? inrShort(fn.openValue) : '-', null,
-        fn ? `${fn.openCount} enquir${fn.openCount === 1 ? 'y' : 'ies'}` : '', '')}
-      ${dashFigure('Win rate', fn && fn.winRate !== null ? fn.winRate + '%' : '-', null,
-        fn ? `${fn.decided} decided` : 'nothing decided yet', '')}
-      ${dashFigure('Orders', String(t.count), dlt.count, '', '')}
-    </div>
-
-    ${dashYear(D)}
-    ${S.dash.member ? dashMember(D) : ''}
-    ${dashPeople(D)}
-    ${dashRecent(D)}
+  const measure = d.measure || 'value';
+  const deal = (n) => `${n} ${n === 1 ? 'enquiry' : 'enquiries'}`;
+  // The first tile follows the measure chips, because it is the same number as
+  // the chart underneath it: switching the chart to kWp and leaving "Booked"
+  // in rupees above it is a page that disagrees with itself. The other three
+  // keep their own unit, and their note names it.
+  const booked = measureOf(t, measure);
+  const bookedLabel = measure === 'value' ? 'Booked'
+    : (measure === 'orders' ? 'Orders booked' : `${measureLabel(measure)} booked`);
+  const bookedNote = measure === 'value'
+    ? `${t.count} order${t.count === 1 ? '' : 's'} in ${esc((d.period || {}).label || 'this period')}`
+    : `${t.count} order${t.count === 1 ? '' : 's'} · ${inrShort(t.value)}`;
+  const bookedDelta = dlt[measure] || (measure === 'value' ? dlt.value : null);
+  return `<div class="sc-tiles">
+    ${dashTile({
+      key: 'booked', icon: 'trend', tone: 'gold', label: bookedLabel,
+      value: measureText(booked, measure),
+      note: bookedNote,
+      foot: bookedDelta && bookedDelta.pct !== null
+        ? `${bookedDelta.pct > 0 ? '+' : ''}${bookedDelta.pct}% against before` : 'no earlier period',
+      delta: bookedDelta,
+    })}
+    ${dashTile({
+      key: 'pipeline', icon: 'layers', tone: 'blue', label: 'Enquiries in play',
+      value: String(fn ? fn.openCount : 0),
+      note: fn ? `${inrShort(fn.openValue)} open pipeline` : 'nothing open',
+      foot: fn && fn.decided ? `${fn.decided} decided so far` : 'nothing closed yet',
+    })}
+    ${dashTile({
+      key: 'win', icon: 'target', tone: 'violet', label: 'Win rate',
+      value: fn && fn.winRate !== null ? fn.winRate + '%' : '-',
+      note: fn ? `${fn.decided} enquiries decided` : 'nothing decided yet',
+      foot: fn && fn.lost ? `${fn.lost} lost · ${inrShort(fn.lostAmount)}` : 'nothing lost yet',
+    })}
+    ${dashTile({
+      key: 'orders', icon: 'check', tone: 'green', label: 'Orders won',
+      value: String(t.count),
+      note: `${n1(t.tons)} MT · ${n1(t.kwp)} kWp`,
+      foot: `avg ${inrShort(d.average || 0)} an order`,
+    })}
   </div>`;
+}
+
+/** One tile. The tone names a colour role; the stylesheet holds the values. */
+function dashTile(o) {
+  const dir = o.delta && o.delta.pct !== null ? (o.delta.pct > 0 ? 'up' : (o.delta.pct < 0 ? 'down' : 'flat')) : 'none';
+  return `<div class="sc-tile ${esc(o.tone)}" data-tile="${esc(o.key)}">
+    <div class="sc-tile-top">
+      <span class="sc-tile-label">${esc(o.label)}</span>
+      <span class="sc-tile-ico">${icon(o.icon)}</span>
+    </div>
+    <b class="sc-tile-value">${esc(o.value)}</b>
+    <p class="sc-tile-note">${o.note}</p>
+    <div class="sc-tile-foot">
+      <span class="sc-tile-delta ${dir}">${esc(o.foot)}</span>
+    </div>
+  </div>`;
+}
+
+/**
+ * The periods the chart offers, in the order a person thinks in.
+ *
+ * A select rather than a row of chips: the row was tried and it was the widest
+ * thing on the page. The grain follows the pick - a month is days, a year is
+ * months - so one control answers "how is it going" at every size.
+ */
+const PERIOD_CHOICES = [
+  { key: 'month', label: 'This month' },
+  { key: 'last', label: 'Last month' },
+  { key: 'quarter', label: 'This quarter' },
+  { key: 'fy', label: 'This financial year' },
+  { key: '12m', label: 'Last 12 months' },
+  { key: 'all', label: 'Everything' },
+];
+
+/**
+ * The trend: what came in, what was booked, what was said no to - side by side.
+ *
+ * Three bars per column, because the question is a comparison and a single bar
+ * cannot make one. The grain follows the period control: "this month" is days,
+ * "this year" is months. Hovering a column names the day and its numbers in the
+ * tooltip; the tallest bar sets the scale, and a line across the top is the
+ * target, because a bar chart with no line cannot tell you if the month was good.
+ */
+function dashTrend(D) {
+  const d = D.data;
+  const t = d.trend || { grain: 'month', bars: [] };
+  const bars = t.bars || [];
+  const grain = t.grain === 'day' ? 'day' : 'month';
+  if (!bars.length) {
+    return `<div class="sc-card"><div class="sc-card-head"><div><h2>Trend</h2><p>Nothing to plot yet.</p></div></div>
+      <p class="sc-empty">Add an enquiry and the bars appear.</p></div>`;
+  }
+  // The ceiling is the tallest of everything drawn, so a bar never overflows the
+  // card and the target line never sits above the plot by accident.
+  const peak = Math.max(1, ...bars.map((b) => Math.max(Number(b.won) || 0, Number(b.open) || 0)));
+  const targets = (d.targetLine || []).map((x) => Number(x) || 0);
+  const line = grain === 'month' ? (targets.length === bars.length ? targets : []) : [];
+  const ceiling = Math.max(peak, ...line, 1);
+  // Only the ends and the middle are labelled: a day number on every column of
+  // a month is a wall of digits, and the tooltip carries the rest.
+  const dense = bars.length > 16;
+  const chosen = S.dash.chartBar || '';
+  return `<div class="sc-card sc-trend">
+    <div class="sc-card-head">
+      <div class="sc-card-lead"><span class="sc-head-ico">${icon('chart')}</span>
+        <div><p class="sc-eyebrow">${esc((d.period || {}).label || 'This period')}</p>
+          <h2>Enquiries, orders and losses</h2></div></div>
+      <select class="tr-pick" data-act="dash-period-pick" aria-label="Which period">
+        ${PERIOD_CHOICES.map((x) => `<option value="${esc(x.key)}"${(d.period || {}).key === x.key ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}
+      </select>
+      <div class="tr-legend">
+        <span><i class="won"></i>Booked</span>
+        <span><i class="open"></i>Came in</span>
+        ${line.length ? '<span><i class="target"></i>Target</span>' : ''}
+      </div>
+    </div>
+    <div class="tr-plot">
+      <div class="tr-axis">
+        <span>${esc(axisMoney(ceiling))}</span>
+        <span>${esc(axisMoney(ceiling / 2))}</span>
+        <span>0</span>
+      </div>
+      <div class="tr-bars" style="--n:${bars.length}">
+        <i class="tr-grid g1"></i><i class="tr-grid g2"></i><i class="tr-grid g0"></i>
+        ${line.length ? `<div class="tr-line">${line.map((v) => `<b style="height:${Math.round((v / ceiling) * 100)}%"></b>`).join('')}</div>` : ''}
+        ${bars.map((b) => {
+          const w = Math.round(((Number(b.won) || 0) / ceiling) * 100);
+          const o = Math.round(((Number(b.open) || 0) / ceiling) * 100);
+          const tip = grain === 'day'
+            ? `${repDate(b.key)} · ${inrShort(Number(b.won) || 0)} booked · ${inrShort(Number(b.open) || 0)} enquired`
+            : `${fmtMonth(b.key)} · ${inrShort(Number(b.won) || 0)} booked · ${inrShort(Number(b.open) || 0)} enquired`;
+          return `<button class="tr-col${dense ? ' dense' : ''}${chosen === b.key ? ' on' : ''}" data-act="dash-trend-bar"
+            data-key="${esc(b.key)}" title="${esc(tip)}" aria-label="${esc(tip)}">
+            <span class="tr-pair">
+              <i class="tr-ghost" style="height:${Math.max(w, o)}%"></i>
+              <i class="tr-bar won" style="height:${Math.max(w, 0)}%"></i>
+              <i class="tr-bar open" style="height:${Math.max(o, 0)}%"></i>
+            </span>
+            <em>${esc(String(b.label))}</em>
+          </button>`;
+        }).join('')}
+      </div>
+    </div>
+    <div class="tr-foot">
+      <span class="tr-total"><b>${esc(inrShort(bars.reduce((n, b) => n + (Number(b.won) || 0), 0)))}</b> booked in ${esc(grain === 'day' ? 'this month' : 'these months')}</span>
+      <span class="tr-total"><b>${bars.reduce((n, b) => n + (Number(b.orders) || 0), 0)}</b> orders</span>
+      <span class="tr-hint">${grain === 'day' ? 'One column per day' : 'One column per month'}</span>
+    </div>
+  </div>`;
+}
+
+/**
+ * The ring: where every enquiry stands, and how much of the number is covered.
+ *
+ * Won, in play and lost are a partition - each enquiry is in exactly one - so
+ * the ring is the whole board and not a decoration. The centre carries what the
+ * eye looks for first, and the target beside it is a figure rather than a slice,
+ * because "covered 76%" is a fraction and a slice would make the target look
+ * like a fourth stage.
+ */
+function dashRing(D) {
+  const d = D.data;
+  const r = d.targetRing || null;
+  if (!r) return '';
+  // The ring is the month's money: what is booked, what the pipeline is worth
+  // at the shop's own odds, and what is still to find. A donut of three stages
+  // was the other candidate and it answered "how many enquiries", which the
+  // team strip underneath already answers.
+  const segs = (r.segments || []).filter((x) => Number(x.share) > 0);
+  const inks = ['var(--ok)', 'var(--t-blue)', 'var(--surface-3)'];
+  const R = 46;
+  const C = 2 * Math.PI * R;
+  let at = 0;
+  const arcs = segs.length
+    ? segs.map((seg) => {
+      const len = Math.max(0, seg.share * C - 2.5);
+      const dash = `${len} ${C - len}`;
+      const offset = -at;
+      at += seg.share * C;
+      const ink = seg.key === 'gap' ? 'var(--accent-3)' : (inks[seg.colour] || 'var(--accent)');
+      return `<circle class="rg-arc ${esc(seg.key)}" cx="60" cy="60" r="${R}" stroke="${ink}"
+        stroke-dasharray="${dash}" stroke-dashoffset="${offset}" />`;
+    }).join('')
+    : `<circle class="rg-arc" cx="60" cy="60" r="${R}" stroke="var(--surface-3)" stroke-dasharray="${C} 0" />`;
+  const covered = r.covered;
+  // The number is the sales team's own. It used to say an admin sets it in
+  // Settings, which sent a rep to a screen they cannot open to do their job.
+  const role = String(((S.d || {}).me || {}).role || '');
+  // Anybody who can open this page works the number, so anybody who can open it
+  // may set it. A person's own target is still a manager's call, which is why
+  // the sheet only writes the shop's.
+  const setsTarget = cap('page_sales') || cap('ovr') || cap('lead') || role === 'owner' || role === 'admin';
+  const big = covered === null ? esc(inrShort(r.booked || 0)) : `${covered}%`;
+  const small = covered === null ? 'booked' : 'of target';
+  return `<div class="sc-card sc-ring">
+    <div class="sc-card-head">
+      <div class="sc-card-lead"><span class="sc-head-ico">${icon('target')}</span>
+        <div><p class="sc-eyebrow">${esc(fmtMonth(r.month))}</p><h2>Target and cover</h2></div></div>
+      ${setsTarget ? `<button class="rg-set" data-act="dash-target">${icon('target')}<span>${r.target > 0 ? 'Change' : 'Set target'}</span></button>`
+        : `<span class="rg-chip${covered !== null && covered >= 100 ? ' done' : ''}">${r.target > 0
+          ? (covered !== null && covered >= 100 ? 'target met' : esc(inrShort(r.target)) + ' set')
+          : 'no target'}</span>`}
+    </div>
+    <div class="rg-body">
+      <div class="rg-dial">
+        <svg viewBox="0 0 120 120" role="img" aria-label="${covered === null ? 'No target set' : `${covered}% of the month's target`}">
+          <circle class="rg-track" cx="60" cy="60" r="${R}" />
+          ${arcs}
+        </svg>
+        <div class="rg-mid">
+          <b>${big}</b>
+          <span>${esc(small)}</span>
+        </div>
+      </div>
+      <div class="rg-side">
+        ${r.target > 0 ? `
+          <div class="rg-money"><b>${esc(inrShort(r.booked))}</b><span>booked</span></div>
+          <div class="rg-cover"><i style="width:${Math.min(100, covered || 0)}%"></i></div>
+          <p class="rg-left">${r.left > 0 ? `${esc(inrShort(r.left))} still to go` : 'Target met for this month'}</p>`
+        : `<p class="rg-none">No target for ${esc(fmtMonth(r.month))} yet. Set it here and this ring fills from what you have already booked.</p>`}
+        <div class="rg-legend">
+          ${(r.segments || []).map((seg, i) => `<span class="${esc(seg.key)}">
+            <i style="background:${seg.key === 'gap' ? 'var(--accent-3)' : (inks[i] || 'var(--accent)')}"></i>
+            ${esc(seg.label)}<b>${esc(inrShort(seg.value))}</b></span>`).join('')}
+        </div>
+        <div class="rg-stages">
+          ${(r.slices || []).filter((sl) => Number(sl.count) > 0).map((sl) => `<span class="${esc(sl.key)}"><b>${sl.count}</b>${esc(sl.label)}</span>`).join('')}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+/**
+ * One person, named: who moved the most on the day the page opened.
+ *
+ * The team strip says who exists. This says who did something, which is the
+ * question a manager asks across the desk in the morning, and it is the only
+ * place on the page that congratulates anybody.
+ */
+function dashStar(D) {
+  const d = D.data;
+  const star = d.dayStar;
+  const tl = d.dayTimeline || { day: '', items: [] };
+  const today = (d.today || '').slice(0, 10);
+  const when = tl.day === today ? 'today' : repDate(tl.day || today);
+  if (!star) {
+    return `<div class="sc-card sc-star quiet">
+      <div class="sc-card-head"><div class="sc-card-lead"><span class="sc-head-ico">${icon('flame')}</span>
+        <div><p class="sc-eyebrow">${esc(when)}</p><h2>Nothing booked yet</h2></div></div></div>
+      <div class="star-body">
+        <p class="star-quiet">The first order of the day lands here with the person who brought it.</p>
+        <button class="sc-btn" data-act="lead-new">${icon('plus')} Add an enquiry</button>
+      </div>
+    </div>`;
+  }
+  return `<div class="sc-card sc-star">
+    <div class="sc-card-head">
+      <div class="sc-card-lead"><span class="sc-head-ico">${icon('flame')}</span>
+        <div><p class="sc-eyebrow">${esc(when)}</p><h2>Most on it</h2></div></div>
+      <span class="star-badge">${star.count} order${star.count === 1 ? '' : 's'}</span>
+    </div>
+    <div class="star-body">
+      <button class="star-person" data-act="dash-member" data-sub="${esc(star.sub)}">
+        <span class="star-ava">${esc(initials(star.name, ''))}</span>
+        <span class="star-who"><b>${esc(star.name || 'Unnamed')}</b><em>${esc(inrShort(star.value))} booked</em></span>
+        <span class="star-go">${icon('trend')}</span>
+      </button>
+      <div class="star-day">
+        ${(tl.items || []).slice(0, 4).map((it) => `<span class="star-item ${esc(it.what || it.kind)}">
+          <i></i>${esc(it.title)}${it.value ? `<b>${esc(inrShort(it.value))}</b>` : ''}
+        </span>`).join('') || '<span class="star-item"><i></i>No activity logged yet today.</span>'}
+      </div>
+    </div>
+  </div>`;
+}
+
+/**
+ * The month, small, with the days that have work on them marked.
+ *
+ * A calendar on a dashboard is not a diary - it is the answer to "which days
+ * were busy", so the only thing it encodes is how much was booked on a day. A
+ * day with work is filled; the busiest is filled darkest. Clicking one opens that
+ * day's orders, because a mark that cannot be opened is a decoration.
+ */
+function dashMonth(D) {
+  const d = D.data;
+  const today = (d.today || '').slice(0, 10);
+  // The month being looked at, chosen inside the card. The server sends a year
+  // of grids, so stepping back a month is a redraw and not a request.
+  const month = S.dash.calMonth || today.slice(0, 7);
+  const weeks = (d.calendars && d.calendars[month]) || (month === today.slice(0, 7) ? d.calendar : null) || [];
+  const days = weeks.flat().filter(Boolean);
+  const chosen = S.dash.day || today;
+  if (!days.length) {
+    return `<div class="sc-card sc-cal-card">
+      <div class="sc-card-head"><div><h2>${esc(fmtMonth(month))}</h2><p>No month to show.</p></div></div>
+    </div>`;
+  }
+  const peak = Math.max(1, ...days.map((x) => Number(x.value) || 0));
+  const busy = days.filter((x) => Number(x.count) > 0).length;
+  const dow = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+  // A year of month names to step through, newest first, and the years that the
+  // year-of-grids actually covers.
+  const months = Object.keys(d.calendars || { [today.slice(0, 7)]: [] }).sort().reverse();
+  const years = [...new Set(months.map((m) => m.slice(0, 4)))];
+  const year = month.slice(0, 4);
+  return `<div class="sc-month">
+    <div class="sc-card sc-cal-card">
+      <div class="sc-cal-head">
+        <button class="sc-cal-nav" data-act="dash-cal-step" data-step="-1" aria-label="Previous month">${icon('back')}</button>
+        <select class="sc-cal-sel" data-act="dash-cal-month" aria-label="Which month">
+          ${months.filter((m) => m.slice(0, 4) === year).map((m) => `<option value="${esc(m)}"${m === month ? ' selected' : ''}>${esc(fmtMonth(m))}</option>`).join('')}
+        </select>
+        <select class="sc-cal-sel sc-cal-sel-year" data-act="dash-cal-year" aria-label="Which year">
+          ${years.map((y) => `<option value="${esc(y)}"${y === year ? ' selected' : ''}>${esc(y)}</option>`).join('')}
+        </select>
+        <button class="sc-cal-nav" data-act="dash-cal-step" data-step="1" aria-label="Next month">${icon('next')}</button>
+        <div class="sc-cal-right">
+          <span class="sc-cal-count">${busy} day${busy === 1 ? '' : 's'} booked</span>
+          <button class="sc-cal-today" data-act="dash-cal-today">Today</button>
+        </div>
+      </div>
+      <div class="sc-cal">
+        <div class="sc-cal-dow">${dow.map((x) => `<span>${x}</span>`).join('')}</div>
+        <div class="sc-cal-grid">
+          ${weeks.flatMap((w) => w.map((cell) => {
+            if (!cell) return '<span class="sc-cal-blank"></span>';
+            const n = Number(cell.value) || 0;
+            const level = n ? Math.max(1, Math.round((n / peak) * 4)) : 0;
+            const cls = [
+              'sc-cal-day',
+              level ? 'has l' + level : 'empty',
+              cell.date === today ? 'today' : '',
+              chosen === cell.date ? 'on' : '',
+            ].filter(Boolean).join(' ');
+            const tip = n ? `${cell.date} · ${inrShort(n)} · ${cell.count}` : `${cell.date} · nothing booked`;
+            // A dot under the number says what the day was: an order booked, an
+            // enquiry that arrived, something closed. The fill behind the number
+            // is how much it was worth, so the two read together.
+            const mark = cell.mark ? `<i class="sc-cal-mark ${esc(cell.mark)}"></i>` : '';
+            return `<button class="${cls}" data-act="dash-day" data-day="${esc(cell.date)}"
+              title="${esc(tip)}" aria-label="${esc(tip)}">${Number(cell.date.slice(8, 10))}${mark}</button>`;
+          }).join('')).join('')}
+        </div>
+      </div>
+      <div class="sc-cal-legend">
+        <span><i class="mark-won"></i>order booked</span>
+        <span><i class="mark-lead"></i>enquiry in</span>
+        <span><i class="mark-close"></i>closed</span>
+        <span><i class="d2"></i>some</span>
+        <span><i class="d4"></i>most</span>
+      </div>
+    </div>
+    ${dashDay(d, chosen, month)}
+  </div>`;
+}
+
+/**
+ * What happened on one day, beside the calendar rather than under it.
+ *
+ * The calendar is small on purpose: the question it answers is "which day",
+ * and that is a glance. What happened on the day is the part that gets read,
+ * so it gets the width and the rows.
+ */
+function dashDay(d, date, month) {
+  const grid = (d.calendars && d.calendars[String(date || '').slice(0, 7)])
+    || (month && d.calendars && d.calendars[month]) || d.calendar || [];
+  const cell = grid.flat().find((x) => x && x.date === date);
+  const rows = (cell && cell.rows) || [];
+  const events = ((d.dayEvents || {})[date] || []).slice(0, 14);
+  const leads = (d.pipeline ? (d.pipeline.cards || []) : [])
+    .filter((x) => String(x.follow_up_on || '').slice(0, 10) === date);
+  const booked = rows.reduce((n, r) => n + (Number(r.value) || 0), 0);
+  const isToday = date === (d.today || '').slice(0, 10);
+  const items = events.length + leads.length;
+  // The date is the card's title, in the shape the reference uses: one line,
+  // then a count of what is on it. "What happened" is a timeline, not a table -
+  // the time sits on the left and the event on the right, in the order it
+  // happened, because that is the order somebody reads a day in.
+  const pretty = date
+    ? new Date(date + 'T00:00:00Z').toLocaleString('en-GB',
+      { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+    : 'Pick a day';
+  const kindInk = { order: 'won', won: 'won', lost: 'lost', lead: 'lead', touch: 'touch' };
+  const body = [
+    events.length ? `<div class="sc-tl">
+      ${events.map((it) => `<div class="sc-tl-row ${esc(it.what || it.kind)}">
+        <span class="sc-tl-time">${esc(it.time || '')}</span>
+        <span class="sc-tl-dot ${esc(kindInk[it.what || it.kind] || 'lead')}"></span>
+        <span class="sc-tl-body">
+          <b>${esc(it.title)}</b>
+          ${it.detail ? `<em>${esc(it.detail)}</em>` : ''}
+        </span>
+        ${it.value ? `<span class="sc-tl-val">${esc(inrShort(it.value))}</span>` : ''}
+      </div>`).join('')}
+    </div>` : '',
+    leads.length ? `<div class="sc-day-list">
+      <p class="sc-day-label">To chase</p>
+      ${leads.map((l) => `<button class="sc-day-row" data-act="dash-lead" data-id="${esc(l.id)}">
+        <i class="sc-day-dot chase"></i>
+        <span class="sc-day-name">${esc(l.prospect || l.no || '-')}</span>
+        <span class="sc-day-meta">${esc(l.owner_name || '')}</span>
+        <b>${esc(inrShort(l.value))}</b>
+      </button>`).join('')}
+    </div>` : '',
+  ].filter(Boolean).join('');
+  return `<div class="sc-card sc-day">
+    <div class="sc-day-head">
+      <div class="sc-day-title">
+        <h2>${esc(pretty)}${isToday ? ' <span class="sc-today-tag">today</span>' : ''}</h2>
+        <p>${items
+          ? `${items} ${items === 1 ? 'item' : 'items'}${booked ? ` · ${esc(inrShort(booked))} booked` : ''}`
+          : 'nothing booked, nothing due'}</p>
+      </div>
+      <span class="sc-day-badge">${items} ${items === 1 ? 'item' : 'items'}</span>
+    </div>
+    <div class="sc-day-body">
+      ${body || `<div class="sc-day-quiet"><span>${icon('clock')}</span><p>A quiet day. Nothing booked, no call logged, nothing due.</p></div>`}
+    </div>
+    <div class="sc-day-foot">
+      <span class="sc-day-foot-time">All times in India time</span>
+      ${cap('lead') ? `<button class="sc-day-add" data-act="lead-new">${icon('plus')} Add for this day</button>` : ''}
+    </div>
+  </div>`;
+}
+
+/**
+ * Targets, and how far the month has got.
+ *
+ * A bar, not a dial: the question is "how much of the number is done", and a bar
+ * answers a fraction better than an arc does - it has a length you can compare
+ * with the one under it. The figure is printed to the right so the bar does not
+ * have to be read precisely.
+ */
+function dashTargets(D) {
+  const d = D.data;
+  const line = d.targetLine || [];
+  const buckets = d.buckets || [];
+  const monthKey = (d.today || '').slice(0, 7);
+  const thisMonth = buckets.find((b) => String(b.month) === monthKey);
+  const target = (() => {
+    const idx = buckets.findIndex((b) => String(b.month) === monthKey);
+    return idx >= 0 ? Number(line[idx]) || 0 : 0;
+  })();
+  const booked = thisMonth ? Number(thisMonth.value) || 0 : 0;
+  const pct = target > 0 ? Math.min(999, Math.round((booked / target) * 100)) : 0;
+  const t = d.total || { kwp: 0, tons: 0 };
+  // Only a row with something to be measured against gets a bar. The pipeline
+  // is not a slice of the month's target - it is work for later - so it is
+  // shown as its own number rather than drawn as 300% of a bar that means
+  // something else.
+  const openValue = Number((d.funnel || {}).openValue) || 0;
+  const rows = [
+    { label: 'Booked this month', value: booked, of: target, money: true },
+    { label: 'Open pipeline', value: openValue, of: 0, money: true, note: 'not part of the target' },
+    { label: 'Capacity booked', value: t.kwp || 0, of: 0, money: false, unit: 'kWp', note: 'on the floor' },
+  ];
+  return `<div class="sc-card sc-goals">
+    <div class="sc-card-head">
+      <div><h2>Targets</h2><p>${target > 0 ? `${esc(inrShort(target))} set for ${esc(fmtMonth(monthKey))}` : 'No target set for this month'}</p></div>
+      ${target > 0 ? `<span class="sc-goal-pct${pct >= 100 ? ' done' : ''}">${pct}%</span>` : ''}
+    </div>
+    <div class="sc-goals-body">
+      ${rows.map((r) => {
+        const have = r.of > 0 ? Math.min(100, Math.round((r.value / r.of) * 100)) : 0;
+        const say = r.money ? inrShort(r.value) : `${n1(r.value)} ${r.unit}`;
+        const of = r.of > 0 ? (r.money ? ` of ${esc(inrShort(r.of))}` : ` of ${n1(r.of)}`) : '';
+        return `<div class="sc-goal">
+          <div class="sc-goal-line">
+            <span>${esc(r.label)}${r.note ? `<em>${esc(r.note)}</em>` : ''}</span>
+            <b>${esc(say)}<small>${of}</small></b>
+          </div>
+          ${r.of > 0 ? `<span class="sc-goal-bar"><i style="width:${Math.max(have > 0 ? 2 : 0, have)}%"></i></span>` : ''}
+        </div>`;
+      }).join('')}
+    </div>
+    ${target > 0 ? '' : `<p class="sc-goal-hint">An admin can set this month's number in Settings -> Planning, and it appears here with the line on the chart.</p>`}
+  </div>`;
+}
+
+/** "December 2026" from "2026-12", and "" from anything else. */
+function fmtMonth(key) {
+  if (!/^\d{4}-\d{2}$/.test(String(key || ''))) return '';
+  return new Date(key + '-01T00:00:00Z')
+    .toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 }
 
 /**
@@ -9359,35 +9807,158 @@ function dashQuality(D) {
 function viewSalesDash() {
   const D = S.dash;
   if (!D.data && !D.loading && !D.error) loadDash();
-  // Four places, each answering one question, because the last build put all of
-  // them on one page and the page became a wall:
-  //
-  //   Dashboard - how is the month going
-  //   Pipeline  - what am I doing about it
-  //   Enquiries - the list of everybody
-  //   Members   - who is on the desk, and their file
-  //
-  // Members is the shop's own ask. The dashboard still carries the strip,
-  // because "who sold what" is read while looking at the month - but the tab is
-  // where a person is opened, and it is the same list built by the same code, so
-  // the two can never disagree.
+  // Three places, because the desk has three jobs: look at the month, work the
+  // board, and read a person. The enquiry list is the whole book and it opens
+  // from the page head - a tab for it only ever meant "everybody", which is
+  // what the head button already says.
   const tabs = [
-    { key: 'board', label: 'Dashboard' },
+    { key: 'board', label: 'Overview' },
+    { key: 'today', label: 'Today' },
     { key: 'pipeline', label: 'Pipeline' },
-    { key: 'desk', label: 'Enquiries' },
-    // The shop asked for this one by name: the people on the desk, and their
-    // file behind a click. It is not the Team page in Settings - that is the
-    // whole shop; this is the six people who sell.
     { key: 'members', label: 'Members' },
   ];
-  const tab = tabs.some((t) => t.key === D.tab) ? D.tab : 'board';
-  return `<div class="dash-tabs">
-    ${tabs.map((t) => `<button class="dash-tab${tab === t.key ? ' on' : ''}"
-      data-act="dash-tab" data-tab="${t.key}">${esc(t.label)}</button>`).join('')}
+  // Enquiries is not a fourth tab: it is the whole list, and it lives behind
+  // "Enquiries" in the page head. Four tabs over one desk is a toolbar, and a
+  // toolbar is what happens when the page has no idea what its main thing is.
+  // 'desk' is a state, not a tab: it is the enquiry list opened from the head,
+  // so it is a valid place to be without being one of the three buttons.
+  const tab = tabs.some((t) => t.key === D.tab) || D.tab === 'desk' ? D.tab : 'board';
+  return `<div class="dash-bar">
+    <div class="dash-tabs">
+      ${tabs.map((t) => `<button class="dash-tab${tab === t.key ? ' on' : ''}"
+        data-act="dash-tab" data-tab="${t.key}">${esc(t.label)}</button>`).join('')}
+    </div>
+    <div class="dash-bar-tools">
+      <button class="dash-all" data-act="sales-open">
+        ${icon('list')}<span>All enquiries</span><b>${(D.data && D.data.funnel && D.data.funnel.openCount) || ''}</b>
+      </button>
+      ${cap('lead') ? `<button class="dash-new" data-act="lead-new">${icon('plus')}<span>Enquiry</span></button>` : ''}
+    </div>
   </div>
-  ${tab === 'desk' ? viewSales()
-    : (tab === 'pipeline' ? dashPipelinePage()
-      : (tab === 'members' ? dashMembersPage(D) : dashBoard()))}`;
+  <div class="dash-body">
+    ${tab === 'desk' ? viewSales()
+      : (tab === 'today' ? dashToday(D)
+        : (tab === 'pipeline' ? dashPipelinePage()
+          : (tab === 'members' ? dashMembersPage(D) : dashBoard())))}
+  </div>`;
+}
+
+/* ---------------------------------------------------------------------------
+   Today: the calls this desk makes before lunch
+   ---------------------------------------------------------------------------
+
+   The Pipeline tab answers "how is the month going". Nobody opens a CRM in the
+   morning to find that out - they open it to learn who to ring. That list
+   existed, but it was one filter tab inside "All enquiries", reachable only after
+   finding the head button, and the morning screen never pointed at it.
+
+   Built here from the rows the desk already loaded, in the order the desk works:
+
+     1. the calls that should already have happened (latest first - the six-day
+        overdue lead is a worse problem than the one from yesterday),
+     2. the calls due today,
+     3. the leads nobody has put a date on at all, oldest neglect first.
+
+   It is a list, not a chart, because a chart has never rung anybody.
+--------------------------------------------------------------------------- */
+function salesCalls(rows, today) {
+  const open = (rows || []).filter((l) => l.open);
+  const late = open.filter((l) => l.chase === 'chase')
+    .sort((a, b) => (b.overdue || 0) - (a.overdue || 0));
+  const due = open.filter((l) => l.chase === 'today');
+  const undated = open.filter((l) => l.chase === 'undated')
+    .sort((a, b) => String(a.last_touch_at || a.created_at || '').localeCompare(String(b.last_touch_at || b.created_at || '')));
+  // The money on the list, and what the shop would lose by not making the calls.
+  const value = late.concat(due).reduce((n, l) => n + (Number(l.value_calc) || 0), 0);
+  const atRisk = late.reduce((n, l) => n + (Number(l.value_calc) || 0), 0);
+  // How the calls should be split between the people who make them. A list on a
+  // shared screen is nobody's list: the row that says "unassigned" is the one
+  // that never gets rung.
+  const byPerson = new Map();
+  for (const l of late.concat(due)) {
+    const who = String(l.owner_label || l.owner_name || 'Unassigned');
+    const box = byPerson.get(who) || { name: who, n: 0, value: 0 };
+    box.n += 1;
+    box.value += Number(l.value_calc) || 0;
+    byPerson.set(who, box);
+  }
+  return {
+    today,
+    late,
+    due,
+    undated,
+    value,
+    atRisk,
+    people: [...byPerson.values()].sort((a, b) => b.value - a.value || b.n - a.n),
+    // A lead with no owner is the shop's, not a person's, and it comes first in
+    // the corner: it is the only kind that nobody is already thinking about.
+    unassigned: open.filter((l) => !l.owner_label && !l.owner_name).length,
+  };
+}
+
+/** One call, as a row somebody can act on from the list. */
+function callRow(l, tone) {
+  return `<button class="call-row ${tone}" data-act="lead-open" data-id="${esc(l.id)}">
+    <span class="call-when">${tone === 'late'
+      ? `<b>${Number(l.overdue) || 0}d</b><small>late</small>`
+      : (tone === 'today' ? '<b>Now</b><small>today</small>' : '<b>?</b><small>no date</small>')}</span>
+    <span class="call-who">
+      <b>${esc(l.prospect || '(no name)')}</b>
+      <small>${esc(l.no)}${l.site ? ' \u00b7 ' + esc(l.site) : ''} \u00b7 ${esc(l.stage_label || l.stage || '')}</small>
+    </span>
+    <span class="call-worth">${esc(inrShort(l.value_calc))}</span>
+    <span class="call-owner">${esc(l.owner_label || l.owner_name || 'Unassigned')}</span>
+    <span class="call-go">${icon('phone')}</span>
+  </button>`;
+}
+
+function dashToday(D) {
+  if (!D.fresh) loadSales();
+  const rows = (S.sales && S.sales.rows) || [];
+  const today = (D.data && D.data.today) || new Date().toISOString().slice(0, 10);
+  const work = salesCalls(rows, today);
+  const nothing = !work.late.length && !work.due.length;
+  const head = `<div class="call-head">
+    <div class="call-figs">
+      <span class="call-fig bad"><b>${work.late.length}</b><small>late</small></span>
+      <span class="call-fig warn"><b>${work.due.length}</b><small>due today</small></span>
+      <span class="call-fig"><b>${work.undated.length}</b><small>no date</small></span>
+      <span class="call-fig"><b>${esc(inrShort(work.value))}</b><small>on the list</small></span>
+    </div>
+    ${work.unassigned ? `<p class="call-note">${work.unassigned} open ${work.unassigned === 1 ? 'enquiry has' : 'enquiries have'} nobody's name on ${work.unassigned === 1 ? 'it' : 'them'}. Those are the ones that go quiet.</p>` : ''}
+  </div>`;
+
+  const list = (items, tone, title, note) => (items.length ? `<div class="call-block">
+      <div class="call-block-head"><h3>${esc(title)}</h3><span>${items.length}</span><small>${esc(note)}</small></div>
+      <div class="call-list">${items.map((l) => callRow(l, tone)).join('')}</div>
+    </div>` : '');
+
+  return `<div class="sc-page">
+    ${dashControls(D)}
+    <div class="sc-card sc-calls">
+      <div class="sc-card-head">
+        <div class="sc-card-lead"><span class="sc-head-ico">${icon('phone')}</span>
+          <div><p class="sc-eyebrow">${esc(fmt(today))}</p><h3>Today's calls</h3></div></div>
+        <div class="call-tools">
+          <button class="sc-btn ghost" data-act="dash-tab" data-tab="pipeline">See the board</button>
+          <button class="sc-btn" data-act="dash-tab" data-tab="desk">Every enquiry</button>
+        </div>
+      </div>
+      ${head}
+      ${nothing && !work.undated.length
+        ? `<p class="sc-empty">${icon('check')} Nothing is due and nothing is late. The list is clear - record an enquiry and it will show up here.</p>`
+        : `${list(work.late, 'late', 'Late', 'the calls that should already have happened')}
+           ${list(work.due, 'today', 'Due today', 'the ones a customer is expecting')}
+           ${list(work.undated, 'undated', 'No date', 'nobody will ring these until somebody puts a date on them')}`}
+      ${work.people.length ? `<div class="call-split">
+        <p class="sc-file-label">Who carries the calls</p>
+        <div class="call-people">
+          ${work.people.map((p) => `<span class="call-person">
+            <b>${esc(p.name)}</b><span>${p.n}</span><small>${esc(inrShort(p.value))}</small></span>`).join('')}
+        </div>
+      </div>` : ''}
+    </div>
+  </div>`;
 }
 
 /** The tab, turned into rows. Kept apart from the markup so the smoke can test it. */
@@ -11107,6 +11678,10 @@ const ACCESS_BASE = [
   // amounts of trust.
   ['lead', 'Record an enquiry'], ['lfup', 'Set a follow-up'], ['lwon', 'Close a deal won or lost'],
   ['settings', 'Settings'], ['approve', 'Final approval'], ['delete', 'Delete'],
+  // Settings is two ticks because it is two jobs: the shop's numbers, and the
+  // channels that let the outside world write into the desk. `ovr` follows
+  // `settings` in the same tab, so it is listed once, above, where it was.
+  ['conn', 'Connections'],
 ];
 const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
 
@@ -11144,6 +11719,11 @@ function canPage(view) {
   // while the deploy lands: a key that is absent means "no opinion, show it".
   // An explicit false - the server's own answer - is what hides a page.
   if (!(key in caps)) return true;
+  // Settings is one screen holding two ticks, so the door opens for either of
+  // them and the tab bar inside decides which rooms are there. Holding
+  // Connections without the planning numbers must open Settings on Connections,
+  // not a tab whose only content refuses to save.
+  if (key === 'page_settings' && (caps.conn || caps.settings)) return true;
   if (!caps[key]) return false;
   // The Design desk is one floor's desk, so the tick is not the whole answer: a
   // Sales editor holding it would open a screen where every button refuses them.
@@ -11679,7 +12259,7 @@ const ACCESS_PAGE_FALLBACK = [
   { key: 'page_capacity', label: 'Capacity plan', group: 'Work', controls: [] },
   { key: 'page_analytics', label: 'Analytics', group: 'Work', controls: [] },
   { key: 'page_users', label: 'Users & roles', group: 'Administration', controls: ['users'] },
-  { key: 'page_settings', label: 'Settings', group: 'Administration', controls: ['settings', 'ovr'] },
+  { key: 'page_settings', label: 'Settings', group: 'Administration', controls: ['settings', 'conn', 'ovr'] },
   { key: 'page_activity', label: 'Activity', group: 'Administration', controls: [] },
   { key: 'page_sessions', label: 'Sessions & devices', group: 'Administration', controls: [] },
 ];
@@ -11890,6 +12470,7 @@ function accessCardHtml(canEdit, canPower) {
   // it. Only the keys whose reach is wider than their name carry one.
   const POINT_DETAIL = {
     settings: 'Also the holidays, chase timings, the notices and who owns a step.',
+    conn: 'The six channels, their keys, and what each one last brought. A key lets whoever holds it write enquiries into the desk.',
   };
   const tickBox = (key, label, detail) => {
     // An owner's Users box shows the matrix, which is the one thing that decides
@@ -14058,7 +14639,7 @@ function assignPane(s, canEdit) {
  */
 function connectionsPane() {
   const C = S.conn || {};
-  const canEdit = C.canEdit !== false && cap('settings');
+  const canEdit = C.canEdit !== false && cap('conn');
   if (C.error) {
     return `<div class="card conn-card"><div class="conn-empty">
       <p>The connections could not be read.</p>
@@ -14190,11 +14771,18 @@ function viewSettings() {
   const channels = (S.d.meta && S.d.meta.channels) || {};
   const outbox = S.d.notifications || [];
 
+  // Planning, Mail and Team are the `settings` tick. Connections is `conn`, and
+  // it is the last tab. The two are separate so an admin can hand out the
+  // channels without handing out the shop's planning numbers.
+  // Planning, Mail and Team are the `settings` tick; Connections is `conn`, and it
+  // is the last tab. The two are separate so an admin can hand out the channels
+  // without handing out the shop's own planning numbers.
+  //
+  // Both sets are always drawn, and closed rather than hidden: the fields show
+  // greyed with a lock, which is the difference between "you cannot change this"
+  // and "this does not exist". Only Connections - which is nothing but a form of
+  // keys - is absent entirely for somebody who was never given it.
   const TABS = [
-    // Sales & CRM's own settings live here rather than in a page of their own:
-    // "where do the leads come from" is a settings question, and the person
-    // asking it is already in Settings.
-    { id: 'connections', label: 'Connections', icon: 'link' },
     { id: 'planning', label: 'Planning', icon: 'chart' },
     { id: 'mail', label: 'Mail', icon: 'send' },
     { id: 'team', label: 'Team', icon: 'users' },
@@ -14203,8 +14791,18 @@ function viewSettings() {
   if (canAccess) TABS.push({ id: 'access', label: 'Access', icon: 'lock' });
   if (backOffice) TABS.push({ id: 'documents', label: 'Documents', icon: 'file' });
   if (canAccess) TABS.push({ id: 'data', label: 'Data', icon: 'gear' });
+  // Last, and only for the people ticked for it. Connections is its own point in
+  // Access control: it hands out webhook keys, which is a different thing to
+  // trust somebody with than the planning numbers.
+  if (cap('conn')) TABS.push({ id: 'connections', label: 'Connections', icon: 'link' });
 
-  const tab = TABS.some((t) => t.id === S.settingsTab) ? S.settingsTab : 'planning';
+  // Opens on the first tab this account actually has: somebody ticked only for
+  // Connections would otherwise land on an empty Planning panel.
+  // Opens where the work is, not where the tab bar starts. Activity is a log, so
+  // an account holding only `conn` would otherwise land there; the first tab the
+  // person can actually change is the one they came for.
+  const firstEdit = ['planning', 'connections'].find((id) => TABS.some((t) => t.id === id));
+  const tab = TABS.some((t) => t.id === S.settingsTab) ? S.settingsTab : (firstEdit || TABS[0].id);
   const panel = (id, html) => `<div class="set-panel" data-set-panel="${id}"${tab === id ? '' : ' hidden'}>${html}</div>`;
 
   return `
@@ -14217,7 +14815,7 @@ function viewSettings() {
       ${icon(t.icon)}<span>${esc(t.label)}</span></button>`).join('')}
   </div>
 
-  ${panel('connections', connectionsPane())}
+  ${cap('conn') ? panel('connections', connectionsPane()) : ''}
   ${panel('planning', planningPane(s, canEdit, canPlumb))}
   ${panel('mail', `${myMailPane()}${mailAdminPane(s, nfy, canEdit, canPlumb, tzNow, channels, outbox)}`)}
   ${panel('team', `${teamPane(canEdit)}${canEdit || canAccess ? assignPane(s, canEdit) : ''}`)}
@@ -17857,7 +18455,113 @@ function fmtCell(v) {
   return String(v);
 }
 
+/**
+ * The Design question, on the import card.
+ *
+ * The new-order form asks it already; the import did not, so a sheet of orders
+ * arrived with nobody's name on Design and every drawing sat in the pool. The
+ * answer is the same one, in the same words:
+ *
+ *   Yes -> who made it (their names go on Design, and the order opens finished)
+ *   No  -> nobody is named, the order opens as work, and the Design floor is
+ *          mailed the list - which is also what puts it in their own tab.
+ */
+function importDesignCard() {
+  // The board may not have loaded when the review is drawn; a missing list is
+  // an empty one, never a thrown error that costs the whole import.
+  const team = (((S.d || {}).deptPeople) || []).filter((p) => p.dept === 'Design' && p.sub);
+  return `<div class="imp-design" id="ordImpDesign">
+    <div class="imp-design-head">
+      <span class="imp-design-ico">${icon('pen')}</span>
+      <div>
+        <b>Design already done?</b>
+        <small>This decides whether the drawings land finished or as work.</small>
+      </div>
+    </div>
+    <div class="imp-design-row">
+      <label class="imp-design-opt">
+        <input type="radio" name="imp_design_ready" value="no" checked />
+        <span>No<em>A designer has to make it</em></span>
+      </label>
+      <label class="imp-design-opt">
+        <input type="radio" name="imp_design_ready" value="yes" />
+        <span>Yes<em>The drawing is ready</em></span>
+      </label>
+    </div>
+    <div class="imp-design-who" id="ordImpDesignWho" hidden>
+      ${team.length ? `<p class="imp-design-label">Who made it?</p>
+        <div class="chip-picks">${team.map((p) => `
+          <button type="button" class="chip-pick" data-act="imp-designer" data-sub="${esc(p.sub)}"
+            aria-pressed="false"><span class="avatar xs">${esc(initials(p.name, p.email))}</span>${esc(p.name || p.email)}</button>`).join('')}</div>
+        <p class="sub-line">Their names go on Design as the people who did it, and the order asks the TL for approval the moment it is saved.</p>`
+      : '<p class="imp-bad">Nobody is in the Design department yet, so no designer can be named. The orders will open in the pool.</p>'}
+    </div>
+    <p class="imp-design-note" id="ordImpDesignNote">Nobody will be named on Design. The orders open as work for the Design floor and they are mailed the list.</p>
+  </div>`;
+}
+
+/**
+ * The Design card listens once, on the document.
+ *
+ * The card is rebuilt on every import - a second file, a second review - and a
+ * listener bound to the markup dies with it. One delegated pair of handlers
+ * outlives every paint, and the radio needs `change` rather than the app's
+ * click delegate because a `<select>` and a radio both fire `change` first.
+ */
+let importDesignWired = false;
+function wireImportDesign() {
+  if (importDesignWired) return;
+  importDesignWired = true;
+  const sync = () => {
+    const card = document.getElementById('ordImpDesign');
+    if (!card) return;
+    const yes = (card.querySelector('input[name="imp_design_ready"]:checked') || {}).value === 'yes';
+    const who = document.getElementById('ordImpDesignWho');
+    const note = document.getElementById('ordImpDesignNote');
+    if (who) who.hidden = !yes;
+    if (note) {
+      note.textContent = yes
+        ? 'Their names go on Design, and each order opens finished and asks the TL for approval.'
+        : 'Nobody will be named on Design. The orders open as work for the Design floor and they are mailed the list.';
+    }
+  };
+  document.addEventListener('change', (ev) => {
+    const el = ev.target;
+    if (el && el.name === 'imp_design_ready') sync();
+  });
+  document.addEventListener('click', (ev) => {
+    const btn = ev.target && ev.target.closest && ev.target.closest('[data-act="imp-designer"]');
+    if (!btn) return;
+    ev.preventDefault();
+    const on = btn.classList.toggle('on');
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }, true);
+}
+
+/**
+ * Puts the card's answer on the rows, before they are posted.
+ *
+ * The server reads `design_ready` and `designers` per order - the same two
+ * fields the sheet may carry. A sheet that names its own designers keeps them;
+ * the card only fills what the file left blank, so importing a file that is
+ * already right never overrules it.
+ */
+function stampDesign(rows, answer, people) {
+  const ready = answer && answer.ready === 'yes' ? 'yes' : answer && answer.ready === 'no' ? 'no' : '';
+  if (!ready) return rows;
+  const subs = ready === 'yes' ? (answer.subs || []) : [];
+  const names = subs
+    .map((sub) => ((people || []).find((p) => p.sub === sub) || {}).name || '')
+    .filter(Boolean);
+  for (const row of rows) {
+    if (!row.design_ready) row.design_ready = ready;
+    if (ready === 'yes' && !row.designers && names.length) row.designers = names.join(', ');
+  }
+  return rows;
+}
+
 function importModal() {
+  wireImportDesign();
   let ready = null;
   const fields = [
     ['customer', 'Customer'], ['project', 'Project'], ['kwp', 'kWp'], ['mt', 'MT'],
@@ -17956,6 +18660,13 @@ function importModal() {
         }
       }
       for (const row of rows) if (!hasValue(row.priority)) row.priority = 'Medium';
+      // The Design answer, once, on every row: the server reads it per order,
+      // the same way it reads the sheet's own design columns.
+      const design = designAnswers();
+      if (design.ready === 'yes' && !design.subs.length) {
+        throw new Error('Design is marked done but nobody is ticked. Pick who made the drawing, or answer No.');
+      }
+      stampDesign(rows, design, (S.d || {}).deptPeople || []);
       const nameless = rows.filter((r) => !String(r.customer || '').trim()).length;
       if (nameless) throw new Error(`${nameless} row(s) have no customer name. Fill the customer field or drop a file that names one.`);
       if (rows.length > 500) throw new Error('Import up to 500 rows at a time');
@@ -18114,6 +18825,17 @@ function importModal() {
     }
   };
 
+  /** What the Design card answers, read at the moment the orders are saved. */
+  const designAnswers = () => {
+    const card = document.getElementById('ordImpDesign');
+    if (!card) return { ready: '', subs: [] };
+    const yes = (card.querySelector('input[name="imp_design_ready"]:checked') || {}).value === 'yes';
+    const subs = yes
+      ? [...card.querySelectorAll('[data-act="imp-designer"].on')].map((b) => b.dataset.sub).filter(Boolean)
+      : [];
+    return { ready: yes ? 'yes' : 'no', subs };
+  };
+
   const showReview = () => {
     // A dialog closed while the countdown ran must not keep a timer alive.
     if (!ready || !done || !done.isConnected) { clearNext(); return; }
@@ -18203,7 +18925,7 @@ function importModal() {
               total: score.total,
               checks: score.checks,
             },
-            html: reviewHeadHtml(score, asks.length) + askFieldsHtml(doc.guess, asks, 'table') + previewHtml({
+            html: reviewHeadHtml(score, asks.length) + askFieldsHtml(doc.guess, asks, 'table') + importDesignCard() + previewHtml({
               parsed,
               rows: [doc.order],
               mapped: Object.fromEntries(rawFilled.map((key) => [key, true])),
@@ -18256,7 +18978,7 @@ function importModal() {
           total: score.total,
           checks: score.checks,
         },
-        html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + previewHtml({
+        html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + importDesignCard() + previewHtml({
           parsed,
           rows,
           mapped: header.idx,
@@ -22291,8 +23013,17 @@ const ACTIONS = {
     S.sales = { ...S.sales, filter: el.dataset.tab || 'today' };
     render();
   },
+  // The list is its own dataset, loaded on demand: opening it is a request, not
+  // only a repaint, or the page shows an empty table that reads as a CRM with no
+  // customers in it.
+  'sales-open': () => {
+    S.dash = { ...S.dash, tab: 'desk', member: '' };
+    S.sales = { ...S.sales, filter: 'open' };
+    render();
+    loadSales();
+  },
   'dash-tab': (el) => {
-    S.dash = { ...S.dash, tab: el.dataset.tab || 'board' };
+    S.dash = { ...S.dash, tab: el.dataset.tab || 'board', member: '' };
     render();
   },
   // A funnel step is a question about the enquiries, so it opens them - on the
@@ -22302,6 +23033,16 @@ const ACTIONS = {
     S.dash = { ...S.dash, tab: 'desk' };
     S.sales = { ...S.sales, filter: el.dataset.tab || 'open' };
     render();
+  },
+  'dash-period-pick': (el) => {
+    // A <select> fires change, not click. Custom dates need the two boxes, so
+    // picking it opens them and waits; every other choice reloads at once.
+    const period = el.dataset.period
+      || (el.target && el.target.value)
+      || (el.currentTarget && el.currentTarget.value) || 'month';
+    S.dash = { ...S.dash, period, day: '', month: '', member: '' };
+    if (period === 'custom') render();
+    else loadDash(true);
   },
   'dash-period': (el) => {
     // A chip is a period; "Range" opens the two dates and does not reload until
@@ -22338,13 +23079,130 @@ const ACTIONS = {
   },
   'dash-day': (el) => {
     const day = el.dataset.day || '';
-    S.dash = { ...S.dash, day: S.dash.day === day ? '' : day };
+    // A day press also moves the month being looked at, so the grid and the
+    // panel can never be showing two different months.
+    S.dash = {
+      ...S.dash,
+      day: S.dash.day === day ? '' : day,
+      calMonth: day ? day.slice(0, 7) : S.dash.calMonth,
+    };
+    render();
+  },
+  // A bar of the trend chart is a day or a month: clicking it opens that day in
+  // the panel beside the calendar, which is the same question at a fine grain.
+  'dash-trend-bar': (el) => {
+    const key = el.dataset.key || '';
+    if (!key) return;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(key)) {
+      S.dash = { ...S.dash, day: key, calMonth: key.slice(0, 7), chartBar: key };
+    } else if (/^\d{4}-\d{2}$/.test(key)) {
+      S.dash = { ...S.dash, chartBar: key, calMonth: key };
+    }
+    render();
+  },
+  'dash-cal-step': (el) => {
+    // One month either way, from whichever month is open. The grid for it is
+    // already on the page, so this is a redraw and not a request.
+    const step = Number(el.dataset.step) || 0;
+    const months = Object.keys((S.dash.data && S.dash.data.calendars) || {}).sort();
+    const today = String((S.dash.data && S.dash.data.today) || '').slice(0, 7);
+    const here = S.dash.calMonth || today;
+    const i = months.indexOf(here);
+    const next = months[Math.max(0, Math.min(months.length - 1, (i < 0 ? months.length - 1 : i) + step))] || here;
+    if (next === here) return;
+    S.dash = {
+      ...S.dash,
+      calMonth: next,
+      day: next === today ? String((S.dash.data && S.dash.data.today) || '').slice(0, 10)
+        : (lastBookedDay((S.dash.data && S.dash.data.calendars) || {}, next) || `${next}-01`),
+    };
+    render();
+  },
+  'dash-cal-today': () => {
+    const today = String((S.dash.data && S.dash.data.today) || '').slice(0, 10);
+    if (!today) return;
+    S.dash = { ...S.dash, calMonth: today.slice(0, 7), day: today };
+    render();
+  },
+  'dash-cal-month': (el) => {
+    const month = el.value || '';
+    if (!month) return;
+    // The panel follows the month. Landing on a month with no chosen day and
+    // leaving the old day's rows beside it is the panel and the grid showing two
+    // different months, which is worse than an empty panel.
+    const today = String((S.dash.data && S.dash.data.today) || '').slice(0, 10);
+    S.dash = {
+      ...S.dash,
+      calMonth: month,
+      day: month === today.slice(0, 7)
+        ? today
+        : (lastBookedDay((S.dash.data && S.dash.data.calendars) || {}, month) || `${month}-01`),
+    };
+    render();
+  },
+  'dash-cal-year': (el) => {
+    const year = el.value || '';
+    const now = String((S.dash.data && S.dash.data.today) || '').slice(0, 7);
+    if (!year) return;
+    // Keeping the month when the year changes is what makes the two selects
+    // feel like one control: step a year back, still looking at December.
+    const months = Object.keys((S.dash.data && S.dash.data.calendars) || {});
+    const sameMonth = months.find((m) => m.slice(0, 4) === year && m.slice(5) === now.slice(5));
+    const fallback = months.filter((m) => m.slice(0, 4) === year).sort().reverse()[0];
+    const month = sameMonth || fallback || now;
+    const today = String((S.dash.data && S.dash.data.today) || '').slice(0, 10);
+    S.dash = {
+      ...S.dash,
+      calMonth: month,
+      day: month === today.slice(0, 7)
+        ? today
+        : (lastBookedDay((S.dash.data && S.dash.data.calendars) || {}, month) || `${month}-01`),
+    };
     render();
   },
   'dash-member': (el) => {
     const sub = el.dataset.sub || '';
     S.dash = { ...S.dash, member: S.dash.member === sub ? '' : sub };
     render();
+  },
+  // The month's number, set from the ring that draws it. The board already
+  // knows every month on the chart, so the sheet offers the ones it is showing
+  // rather than a calendar picker nobody asked for.
+  'dash-target': () => {
+    const d = (S.dash.data || {});
+    const ring = d.targetRing || {};
+    const months = ((d.calendars && Object.keys(d.calendars)) || []).sort().reverse();
+    const chosen = ring.month || String(d.today || '').slice(0, 7);
+    modal({
+      title: ring.target > 0 ? 'Change the target' : 'Set a target',
+      sub: 'What this month is supposed to be worth. The ring fills from what has already been booked.',
+      body: `<div class="pod-form">
+        <label class="field"><span>Month</span>
+          <select data-target-month>
+            ${(months.length ? months : [chosen]).map((m) => `<option value="${esc(m)}"${m === chosen ? ' selected' : ''}>${esc(fmtMonth(m))}</option>`).join('')}
+          </select></label>
+        <label class="field"><span>Amount (₹)</span>
+          <input data-target-amount type="number" min="0" step="10000"
+            value="${Number(ring.target) || ''}" placeholder="e.g. 3200000" /></label>
+      </div>
+      <p class="hint">Booked so far this month: <b>${esc(inrShort(ring.booked || 0))}</b>.
+        The ring shows this number as the covered share, and the weight of the open pipeline beside it.</p>`,
+      submit: 'Save the target',
+      submitClass: 'primary',
+      onSubmit: async () => {
+        const amount = Number((document.querySelector('[data-target-amount]') || {}).value || 0);
+        const month = (document.querySelector('[data-target-month]') || {}).value || chosen;
+        if (!/^\d{4}-\d{2}$/.test(month)) { toast('Which month?', 'err', 'Sales'); return; }
+        // The sheet closes on the press, not on the answer: a save that is slow
+        // must not leave somebody pressing a button that looks dead.
+        closeModal();
+        toast(amount ? 'Saving the target...' : 'Clearing the target...', 'ok', 'Sales');
+        await apiWithDelta('/api/sales/target', 'POST', { sub: '', month, amount });
+        toast(amount ? 'Target saved' : 'Target cleared', 'ok', 'Sales');
+        await loadDash(true);
+        render();
+      },
+    });
   },
   'dash-reload': () => loadDash(true),
   'lead-new': () => {
@@ -24231,6 +25089,15 @@ document.addEventListener('click', async (ev) => {
   ev.stopPropagation();
   if (!['notif', 'account', 'theme'].includes(el.dataset.act)) closePanels();
   await fn(el);
+});
+
+/* A <select> is the one control that answers with change rather than click, so
+ * the period picker is wired here and not through the click delegate. */
+document.addEventListener('change', async (ev) => {
+  const el = ev.target.closest('select[data-act]');
+  if (!el) return;
+  const fn = ACTIONS[el.dataset.act];
+  if (fn) await fn(el);
 });
 
 /* Focusing a stage date field is the signal that somebody is working on it. */
