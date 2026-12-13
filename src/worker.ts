@@ -4706,18 +4706,46 @@ app.get('/api/sales/board', async (c) => {
     // One row per person in Sales, whether or not they booked anything this
     // period: a zero is information (nobody has called that person's list), and
     // hiding it makes the team look smaller than it is.
-    teams: salesAccounts.map((a) => {
-      const line = owners.find((o) => o.sub === a.sub);
-      return {
-        sub: a.sub,
-        name: a.name,
-        colour: ownerInk({ colour: owners.findIndex((o) => o.sub === a.sub) }),
-        value: line ? line.value : 0,
-        tons: line ? line.tons : 0,
-        kwp: line ? line.kwp : 0,
-        count: line ? line.count : 0,
+    //
+    // A second way onto the strip: somebody who is carrying work or has booked
+    // it this period belongs on it whatever their department says. The owner of
+    // the shop sits in Admin, and the strip - being a department list - left him
+    // off the desk while his own file stayed readable, so the page showed two
+    // names where the team list showed three, and a person with four records
+    // could not be opened from the morning screen at all. The order is the
+    // month's own: whoever did the most, first.
+    teams: (() => {
+      const rows: any[] = [];
+      const seen = new Set<string>();
+      const worth = (sub: string) => {
+        const line = owners.find((o) => o.sub === sub);
+        return line ? Number(line.value) || 0 : 0;
       };
-    }),
+      for (const a of salesAccounts) {
+        seen.add(a.sub);
+        rows.push({ sub: a.sub, name: a.name, byDept: true });
+      }
+      for (const m of memberFiles) {
+        if (seen.has(m.sub)) continue;
+        if (!m.open && !m.won) continue;
+        seen.add(m.sub);
+        rows.push({ sub: m.sub, name: (m as any).name || 'Unnamed', byDept: false });
+      }
+      rows.sort((a, b) => worth(b.sub) - worth(a.sub) || String(a.name).localeCompare(String(b.name)));
+      return rows.map((a, i) => {
+        const line = owners.find((o) => o.sub === a.sub);
+        return {
+          sub: a.sub,
+          name: a.name,
+          byDept: a.byDept,
+          colour: ownerInk({ colour: i }),
+          value: line ? line.value : 0,
+          tons: line ? line.tons : 0,
+          kwp: line ? line.kwp : 0,
+          count: line ? line.count : 0,
+        };
+      });
+    })(),
   });
 });
 
