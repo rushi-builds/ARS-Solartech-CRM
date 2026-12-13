@@ -2851,7 +2851,31 @@ export function analytics(orders: EnrichedOrder[], s: Settings, months = 6) {
   };
 }
 
-export function dashboard(orders: EnrichedOrder[], weeks = 16, settings: Settings) {
+/**
+ * When each order last had a human do anything to it.
+ *
+ * Read from the audit trail, which is already written on every act - a stage
+ * done, a note added, an assignment changed. That makes "nothing has happened
+ * for six days" a fact the shop already has, rather than a number somebody has
+ * to remember to update. One grouped query, not one per order.
+ */
+export async function lastActivityByOrder(db: D1Database): Promise<Map<string, string>> {
+  const { results } = await db
+    .prepare(
+      `SELECT entity_id, MAX(at) AS at FROM events
+       WHERE entity = 'order' AND entity_id IS NOT NULL AND at IS NOT NULL
+       GROUP BY entity_id`,
+    )
+    .all<{ entity_id: string; at: string }>();
+  const out = new Map<string, string>();
+  for (const r of results || []) {
+    if (r.entity_id && r.at) out.set(String(r.entity_id), String(r.at));
+  }
+  return out;
+}
+
+export function dashboard(orders: EnrichedOrder[], weeks = 16, settings: Settings, lastTouched: Map<string, string> = new Map()) {
+  const today = todayISO();
   const active = orders.filter((o) => o.live.rag !== 'CLOSED' && o.status === 'open');
   const closed = orders.filter((o) => o.live.rag === 'CLOSED' || o.status === 'closed');
   const count = (rag: string) => active.filter((o) => o.live.rag === rag).length;
@@ -2870,21 +2894,74 @@ export function dashboard(orders: EnrichedOrder[], weeks = 16, settings: Setting
     };
   });
 
+  // A row of this list is a question somebody asks out loud: "kis order ka, kis
+  // step par, kaun baitha hai, aur kitne din se kuch nahi hua". Every one of
+  // those four is already in the snapshot - the plan says which step is the
+  // current one, `asg` says whose name is on it, and the audit trail says when
+  // anybody last touched the order. Naming the step is the whole point: knowing
+  // "Sahyadri is late" sends somebody hunting, knowing "Sahyadri is late at
+  // Production completion, and it is Ravi's, and it has been quiet four days" is
+  // a phone call.
+  const QUIET_DAYS = 3;
+  const stepOf = (o: EnrichedOrder) => {
+    const open = STAGE_META.filter((m) => m.key !== 'sal' && !(o.a as any)[m.key]);
+    const step = open[0] || null;
+    if (!step) return { key: '', label: o.live.stage, no: 0, dept: o.live.dept };
+    return { key: step.key, label: step.label, no: step.no, dept: step.dept };
+  };
   const attention = active
     .filter((o) => o.live.rag === 'RED' || o.live.daysOverdue > 0)
     .sort((a, b) => b.live.daysOverdue - a.live.daysOverdue)
-    .slice(0, 10)
-    .map((o) => ({
-      id: o.id,
-      customer: o.customer,
-      stage: o.live.stage,
-      withWhom: o.live.dept + (o.live.head ? ' - ' + o.live.head : ''),
-      daysOverdue: o.live.daysOverdue,
-      dueDate: o.due_date,
-      forecast: o.live.forecastDispatch,
-      rag: o.live.rag,
-      ragLabel: o.live.ragLabel,
-    }));
+    .map((o) => {
+      const step = stepOf(o);
+      const onStep = o.asg?.[step.key] || null;
+      const plan = o.live.plan as any;
+      const planned = step.key && plan ? plan[step.key] : null;
+      const quiet = lastTouched.get(String(o.id)) || '';
+      // dayDiff(a, b) is a minus b, so the later date goes first: today minus the
+      // day of the last activity is how long it has been quiet.
+      const quietDays = quiet ? Math.max(0, dayDiff(today, quiet.slice(0, 10))) : null;
+      return {
+        id: o.id,
+        customer: o.customer,
+        stage: o.live.stage,
+        step: step.label,
+        stepKey: step.key,
+        stepNo: step.no,
+        stepDept: step.dept,
+        // Whose name is on the step that is holding the order up. Empty when the
+        // step is unassigned, which is itself the finding.
+        onStep: onStep && onStep.sub ? String(onStep.sub) : '',
+        onStepName: onStep && onStep.name ? String(onStep.name) : '',
+        // Nobody holding it is a different problem from somebody holding it too
+        // long, and the list says which one it is.
+        unassigned: !(onStep && onStep.sub),
+        planned,
+        quietDays,
+        quietFrom: quiet ? quiet.slice(0, 10) : '',
+        withWhom: o.live.dept + (o.live.head ? ' - ' + o.live.head : ''),
+        daysOverdue: o.live.daysOverdue,
+        dueDate: o.due_date,
+        forecast: o.live.forecastDispatch,
+        plannedDispatch: o.live.plannedDispatch,
+        bufferDays: o.live.bufferDays,
+        sopFlag: o.live.sopFlag,
+        mt: o.mt,
+        rag: o.live.rag,
+        ragLabel: o.live.ragLabel,
+        // One flag the screen can sort and colour by without re-deriving it:
+        // an overdue step is worse than a forecast that slipped, and both are
+        // worse than a step that is merely quiet.
+        tone: o.live.daysOverdue > 0 ? 'late' : (o.live.rag === 'RED' ? 'red' : 'quiet'),
+        quietOlder: quietDays !== null && quietDays >= QUIET_DAYS,
+      };
+    })
+    // The desk works the worst first, and "worst" is the order that is late by
+    // the most days. A tie on days breaks by how long it has sat untouched,
+    // because two orders four days late are not equally stuck.
+    .sort((a, b) => b.daysOverdue - a.daysOverdue
+      || (b.quietDays || 0) - (a.quietDays || 0));
+  const attentionTop = attention.slice(0, 12);
 
   return {
     kpis: {
@@ -2899,7 +2976,17 @@ export function dashboard(orders: EnrichedOrder[], weeks = 16, settings: Setting
       overdue: active.filter((o) => o.live.daysOverdue > 0).length,
     },
     byStage,
-    attention,
+    attention: attentionTop,
+    // What the list adds up to, so the card's head is a number and not a guess.
+    attentionSummary: {
+      count: attention.length,
+      late: attention.filter((a) => a.tone === 'late').length,
+      slipping: attention.filter((a) => a.tone === 'red').length,
+      quiet: attention.filter((a) => a.quietOlder).length,
+      unassigned: attention.filter((a) => a.unassigned).length,
+      mt: Math.round(attention.reduce((n, a) => n + (Number(a.mt) || 0), 0) * 10) / 10,
+      worstDays: attention.length ? attention[0].daysOverdue : 0,
+    },
     capacity: capacityPlan(active.map((o) => ({ o, a: o.a, mt: o.mt || 0 })), settings, weeks),
   };
 }

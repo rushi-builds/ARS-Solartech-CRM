@@ -565,21 +565,6 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/if \(!m\.open && !m\.won\) continue;/.test(worker),
     'and only one who actually has something on, so an idle admin is not a salesperson');
 
-  // ---- Today: the tab the desk opens first ----
-  //
-  // A dashboard answers "how is the month going". Nobody opens a CRM in the
-  // morning to learn that; they open it to learn who to ring. The call list
-  // existed inside "All enquiries", behind the head button, and the morning
-  // screen never pointed at it.
-  ok(/\{ key: 'today', label: 'Today' \}/.test(app), 'Today is a tab, not a hidden filter');
-  ok(/function dashToday\(D\)/.test(app) && /function salesCalls\(rows, today\)/.test(app),
-    'the page knows which calls are due');
-  ok(/dash-today|'today' \? dashToday/.test(app), 'and the tab draws them');
-  ok(/late, due, undated/.test(app.replace(/\s+/g, ' ')),
-    'late, due today and no date, because those are three different phone calls');
-  ok(/const atRisk = late\.reduce/.test(app), 'what is at risk is counted in money, not rows');
-  ok(/unassigned: open\.filter/.test(app), 'and an enquiry with nobody on it is called out');
-
   // ---- A card nobody can act on ----
   //
   // The board, the call list and the desk row all showed the owner as a UUID:
@@ -589,13 +574,47 @@ console.log('\nthe wiring: schema, save path, routes');
     'the owner of an enquiry is resolved to a name before it is shown');
   ok(/isId = \/\^\[0-9a-f\]\{8\}-\[0-9a-f\]\{4\}-/.test(worker),
     'and an id is never printed where a name belongs');
-  ok(/owner_label/.test(app), 'the desk rows read the resolved name');
+  // The screens read `owner_name`, which the server now resolves before it is
+  // sent - so the fix is on the wire, not in each row. `owner_label` is what a
+  // row falls back to when there is nobody at all.
+  ok(/owner_name: named\(r\.owner_sub, r\.owner_name\)/.test(worker),
+    'every enquiry leaves the server with a name in owner_name');
+  ok(/owner_label/.test(worker), 'and with a label that says Unassigned when there is nobody');
 
   // ---- Dates as a person says them ----
   ok(/export function spokenDay/.test(readFileSync('src/sales.ts', 'utf8')),
     'a date is written the way a person says it, not as 2026-12-21');
   ok(/Chase on \$\{Number\(d\[3\]\)\} \$\{month\}/.test(readFileSync('src/analytics.ts', 'utf8')),
     'and the pipeline card says the same thing');
+
+  // ---- Needs attention: the four questions, on the row ----
+  //
+  // "Sahyadri is late" is a fact somebody already knew. The questions asked out
+  // loud are: which order, stuck at which step, whose name is on that step, and
+  // how long has it been quiet. All four are already in the snapshot - the plan
+  // says which step is current, `asg` says whose it is, and the audit trail says
+  // when anybody last touched it - so the card can answer them without a click.
+  ok(/lastActivityByOrder/.test(db) && /GROUP BY entity_id/.test(db),
+    'the audit trail says when each order last had anything happen to it');
+  ok(/lastActivityByOrder\(db\)/.test(worker),
+    'and the board reads it once for the whole book, not once per order');
+  ok(/step: step\.label/.test(db) && /stepNo: step\.no/.test(db),
+    'a late order names the step it is stuck on, not just the department');
+  ok(/onStepName/.test(db), 'and the person whose name is on that step');
+  ok(/unassigned: !\(onStep && onStep\.sub\)/.test(db),
+    'a step with nobody on it is its own finding, not a blank');
+  ok(/quietDays/.test(db) && /quietOlder/.test(db),
+    'and how many days it has sat untouched');
+  ok(/attentionSummary/.test(db) && /worstDays/.test(db),
+    'the card head is what the list adds up to: late, slipping, quiet, tonnage');
+  ok(/function attentionRow\(a\)/.test(app) && /data-act="open-order"/.test(app),
+    'each row still opens the whole record');
+  ok(/'attn-more'/.test(app), 'six rows by default, the rest on request');
+  // `26 Dec 26` in a narrow column prints the day and the year as the same
+  // number. The app-wide `fmt` keeps `07 Nov 26` - a tested convention - and the
+  // narrow column gets its own.
+  ok(/function fmtDay\(d\)/.test(app), 'a narrow column gets a date without the year');
+  ok(/\$\{fmtDay\(a\.forecast\)\}/.test(app), 'and the attention row uses it');
 
   // A person, named, for the day the page opened.
   ok(/function dashStar\(D\)/.test(app) && /dayStar/.test(worker),

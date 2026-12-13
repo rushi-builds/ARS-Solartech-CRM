@@ -8635,3 +8635,97 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .call-owner, .call-go { display: none; }
   .call-block-head small { display: none; }
 }
+
+/* ---- Needs attention: the four questions, answered on the row ----
+   An order that is late is only half the finding. The other half is which step
+   it is stuck on, whose name is on that step, and how long it has sat there.
+   Those three used to be one click away, which meant the card was a list of
+   names rather than a list of problems. */
+.attn .card-head { align-items: flex-start; }
+.attn .hint { text-align: right; max-width: 46%; line-height: 1.35; }
+
+.attn-legend,
+.attn-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.25fr) minmax(0, 0.9fr) 68px 74px minmax(0, 0.8fr) 16px;
+  align-items: center;
+  gap: 12px;
+}
+.attn-legend {
+  padding: 0 16px 6px 18px;
+  font-size: 11px; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--text-3);
+}
+.attn-legend span:nth-child(4),
+.attn-legend span:nth-child(5) { text-align: right; }
+.attn-legend span:nth-child(6) { text-align: right; }
+
+.attn-row {
+  position: relative;
+  width: 100%; text-align: left; font: inherit; cursor: pointer;
+  padding: 10px 16px 10px 18px;
+  border: 0; border-top: 1px solid var(--line-2);
+  background: transparent; color: inherit;
+  transition: background .12s;
+}
+.attn-row:hover { background: var(--surface-2); }
+.attn-row .rail {
+  position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 2px;
+  background: var(--line);
+}
+.attn-row.bad .rail { background: var(--bad-ink); }
+.attn-row.warn .rail { background: var(--warn-ink); }
+
+.attn-order { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.attn-order b { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attn-order small { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+.attn-step { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.attn-step b { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attn-step small { font-size: 11px; color: var(--text-3); }
+
+.attn-who {
+  font-size: 12px; color: var(--text-2); font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* Nobody on the step is the finding, not a blank: it is the row that goes quiet
+   because no one has been asked to do it. */
+.attn-who.none { color: var(--bad-ink); font-weight: 600; }
+
+.attn-late { text-align: right; font-variant-numeric: tabular-nums; }
+.attn-late b { font-size: 14px; font-weight: 650; color: var(--bad-ink); }
+
+.attn-quiet {
+  text-align: right; font-size: 11px; color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.attn-quiet.old { color: var(--warn-ink); font-weight: 600; }
+.attn-quiet.unknown { font-style: italic; }
+
+.attn-date { text-align: right; font-size: 11px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.attn-date.blown { color: var(--bad-ink); font-weight: 600; }
+.attn-date.none { color: var(--text-3); }
+
+.attn-go { display: flex; justify-content: flex-end; color: var(--text-3); }
+.attn-go svg { width: 14px; height: 14px; transform: rotate(-90deg); }
+.attn-row:hover .attn-go { color: var(--accent); }
+
+/* The reason, when there is more to say than the columns carry: a SOP flag, a
+   blown promise, a step nobody owns. */
+.attn-why {
+  grid-column: 2 / -1;
+  display: flex; flex-wrap: wrap; gap: 6px;
+  margin-top: 2px;
+}
+.attn-why i {
+  font-style: normal; font-size: 11px; line-height: 1.5;
+  padding: 1px 7px; border-radius: 999px;
+  color: var(--warn-ink); background: var(--warn-soft); border: 1px solid var(--warn-line);
+}
+.attn-more { padding: 10px 16px 4px; border-top: 1px solid var(--line-2); }
+
+@media (max-width: 1080px) {
+  .attn-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 56px 16px; row-gap: 4px; }
+  .attn-legend { display: none; }
+  .attn-who, .attn-quiet, .attn-date { display: none; }
+}
