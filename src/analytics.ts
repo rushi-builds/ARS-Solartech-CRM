@@ -909,7 +909,14 @@ export function nextActionFor(card: PipelineCard, stageDays: number | null): str
   if (stageDays !== null && card.daysIdle !== null && stageDays > 0 && card.daysIdle > stageDays * 2) {
     return `${card.daysIdle} days in this stage, against a ${stageDays}-day average. Nobody is pushing it.`;
   }
-  if (card.follow_up_on) return `Chase on ${card.follow_up_on}.`;
+  // Spoken, not printed: `2026-12-21` makes the reader parse a machine format
+  // before they can decide what to do, and this line is the one line on the card
+  // that tells them what to do.
+  if (card.follow_up_on) {
+    const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(card.follow_up_on));
+    const month = d ? ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(d[2]) - 1] : '';
+    return d ? `Chase on ${Number(d[3])} ${month}.` : `Chase on ${card.follow_up_on}.`;
+  }
   return 'Being worked.';
 }
 

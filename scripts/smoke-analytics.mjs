@@ -565,6 +565,38 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/if \(!m\.open && !m\.won\) continue;/.test(worker),
     'and only one who actually has something on, so an idle admin is not a salesperson');
 
+  // ---- Today: the tab the desk opens first ----
+  //
+  // A dashboard answers "how is the month going". Nobody opens a CRM in the
+  // morning to learn that; they open it to learn who to ring. The call list
+  // existed inside "All enquiries", behind the head button, and the morning
+  // screen never pointed at it.
+  ok(/\{ key: 'today', label: 'Today' \}/.test(app), 'Today is a tab, not a hidden filter');
+  ok(/function dashToday\(D\)/.test(app) && /function salesCalls\(rows, today\)/.test(app),
+    'the page knows which calls are due');
+  ok(/dash-today|'today' \? dashToday/.test(app), 'and the tab draws them');
+  ok(/late, due, undated/.test(app.replace(/\s+/g, ' ')),
+    'late, due today and no date, because those are three different phone calls');
+  ok(/const atRisk = late\.reduce/.test(app), 'what is at risk is counted in money, not rows');
+  ok(/unassigned: open\.filter/.test(app), 'and an enquiry with nobody on it is called out');
+
+  // ---- A card nobody can act on ----
+  //
+  // The board, the call list and the desk row all showed the owner as a UUID:
+  // `owner_name` is written by whoever raised the enquiry, and an import writes
+  // the sub there. Every one of those screens is read at a glance.
+  ok(/const named = \(sub: unknown, raw: unknown\)/.test(worker),
+    'the owner of an enquiry is resolved to a name before it is shown');
+  ok(/isId = \/\^\[0-9a-f\]\{8\}-\[0-9a-f\]\{4\}-/.test(worker),
+    'and an id is never printed where a name belongs');
+  ok(/owner_label/.test(app), 'the desk rows read the resolved name');
+
+  // ---- Dates as a person says them ----
+  ok(/export function spokenDay/.test(readFileSync('src/sales.ts', 'utf8')),
+    'a date is written the way a person says it, not as 2026-12-21');
+  ok(/Chase on \$\{Number\(d\[3\]\)\} \$\{month\}/.test(readFileSync('src/analytics.ts', 'utf8')),
+    'and the pipeline card says the same thing');
+
   // A person, named, for the day the page opened.
   ok(/function dashStar\(D\)/.test(app) && /dayStar/.test(worker),
     'one person is named for the day, so the page congratulates somebody');
