@@ -24,6 +24,24 @@ function fmt(d) {
   if (p.length !== 3) return esc(d);
   return `${p[2]} ${MON[+p[1] - 1]} ${p[0].slice(2)}`;
 }
+
+/**
+ * The same date, shorter: `26 Dec`.
+ *
+ * The app writes `07 Nov 26` everywhere, and that is right in a table where a
+ * column has room for the year. In a narrow column it falls over on the 20th to
+ * the 31st of a month: `26 Dec 26` prints the same number twice and the reader
+ * cannot tell the day from the year. A delivery date is read against today, so
+ * the year is the part that can be dropped - and it is kept when it is not this
+ * year, because then it is the part that matters.
+ */
+function fmtDay(d) {
+  if (!d) return '-';
+  const p = String(d).slice(0, 10).split('-');
+  if (p.length !== 3) return esc(d);
+  const year = p[0] === String(new Date().getFullYear()) ? '' : ` ${p[0]}`;
+  return `${p[2]} ${MON[+p[1] - 1]}${year}`;
+}
 function daysBetween(a, b) {
   if (!a || !b) return null;
   return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
@@ -3403,6 +3421,77 @@ function todayBoard() {
   </div>`;
 }
 
+/**
+ * The head of the attention card: what the list adds up to.
+ *
+ * Four numbers, because they are four different sentences: how many orders are
+ * late, how many have only slipped their forecast, how many have sat untouched,
+ * and how much tonnage is standing behind all of it. A card whose head is "3 SOP
+ * flags" is a card about paperwork; this one is about deliveries.
+ */
+function attentionBlock(a) {
+  const sum = (S.d.dashboard && S.d.dashboard.attentionSummary) || null;
+  if (!sum || !sum.count) return '';
+  const bits = [];
+  if (sum.late) bits.push(`${sum.late} late`);
+  if (sum.slipping) bits.push(`${sum.slipping} slipping`);
+  if (sum.quiet) bits.push(`${sum.quiet} quiet ${'3'}+ days`);
+  if (sum.unassigned) bits.push(`${sum.unassigned} with nobody on it`);
+  return `${bits.join(' \u00b7 ')} \u00b7 ${n1(sum.mt)} MT standing`;
+}
+
+/**
+ * One late order, as the four questions somebody asks out loud.
+ *
+ * "Kis order ka, kis step par, kaun baitha hai, aur kitne din se kuch nahi hua."
+ * The old row answered two of those and left the reader to open the order to
+ * find the rest. Each line is still a click into the full record - the drawer is
+ * where the history lives - but the list is now readable without it.
+ */
+function attentionRow(a) {
+  const tone = a.tone === 'late' ? 'bad' : (a.tone === 'red' ? 'warn' : 'quiet');
+  const quiet = a.quietDays === null || a.quietDays === undefined
+    ? '<span class="attn-quiet unknown">never touched</span>'
+    : (a.quietOlder
+      ? `<span class="attn-quiet old" title="Last activity ${fmtDay(a.quietFrom)}">${a.quietDays}d quiet</span>`
+      : `<span class="attn-quiet">${a.quietDays === 0 ? 'today' : a.quietDays + 'd'}</span>`);
+  const with_ = a.unassigned
+    ? '<span class="attn-who none">nobody</span>'
+    : `<span class="attn-who">${esc(a.onStepName || 'unassigned')}</span>`;
+  // The delivery line only says something when it says something: an order that
+  // is late but still forecasts inside its promise is a different worry from one
+  // that has already blown the date.
+  const delivery = a.forecast
+    ? (a.dueDate && String(a.forecast) > String(a.dueDate)
+      ? `<span class="attn-date blown" title="Promised ${fmtDay(a.dueDate)}">${fmtDay(a.forecast)}</span>`
+      : `<span class="attn-date" title="Promised ${fmtDay(a.dueDate)}">${fmtDay(a.forecast)}</span>`)
+    : '<span class="attn-date none">no forecast</span>';
+  const why = [];
+  if (a.unassigned) why.push('no name on this step');
+  if (a.sopFlag) why.push(a.sopFlag);
+  if (a.bufferDays !== null && a.bufferDays !== undefined && a.bufferDays < 0) {
+    why.push(`${Math.abs(a.bufferDays)}d past its promise`);
+  }
+  return `<button class="risk-row attn-row ${tone}" data-act="open-order" data-id="${esc(a.id)}"
+      title="${esc(a.id)}${why.length ? ' \u00b7 ' + esc(why.join(' \u00b7 ')) : ''}">
+    <span class="rail"></span>
+    <span class="attn-order">
+      <b>${esc(a.customer || a.id)}</b>
+      <small>${esc(a.id)}${a.mt ? ' \u00b7 ' + n1(a.mt) + ' MT' : ''}</small>
+    </span>
+    <span class="attn-step">
+      <b>${a.stepNo ? a.stepNo + '. ' : ''}${esc(a.step || a.stage)}</b>
+      <small>${esc(a.stepDept || a.withWhom || '')}</small>
+    </span>
+    ${with_}
+    <span class="attn-late">${a.daysOverdue > 0 ? `<b>+${a.daysOverdue}d</b>` : ragBadge(a.rag)}</span>
+    ${quiet}
+    ${delivery}
+    <span class="attn-go">${icon('chevron')}</span>
+    ${why.length ? `<span class="attn-why">${why.map((w) => `<i>${esc(w)}</i>`).join('')}</span>` : ''}
+  </button>`;
+}
+
 function viewDashboard() {
   const d = S.d;
   // Counted here, from the rows, so the tile and the table tell one story.
@@ -3465,29 +3554,27 @@ function viewDashboard() {
       </div>
   </div>
 
-  <div class="card" style="margin-top:14px">
+  <div class="card attn" style="margin-top:14px">
       <div class="card-head">
         <div class="lead">
           <span class="head-ico grey">${icon('clock')}</span>
           <div><p class="h-eyebrow">Attention</p><h3>Needs attention</h3></div>
         </div>
-        <span class="hint">${k.sopAlerts} SOP flag${k.sopAlerts === 1 ? '' : 's'}</span>
+        <span class="hint">${attentionBlock()}</span>
       </div>
       ${attention.length ? `
+      <div class="attn-legend">
+        <span>Order</span><span>Held at</span><span>With</span><span>Overdue</span><span>Quiet</span><span>Delivery</span>
+      </div>
       <div class="risk-list">
-        ${attention.map((a) => `
-          <div class="risk-row ${a.daysOverdue > 0 || a.rag === 'RED' ? 'bad' : 'warn'}" data-act="open-order" data-id="${esc(a.id)}" title="${esc(a.id)} · ${esc(a.stage)}">
-            <span class="rail"></span>
-            <span class="risk-main">
-              <span class="risk-name">${esc(a.customer || a.id)}</span>
-              <span class="risk-meta">${esc(a.stage)}${a.withWhom ? ' · ' + esc(a.withWhom) : ''}</span>
-            </span>
-            <span class="risk-end">
-              ${a.daysOverdue > 0 ? `<b class="risk-days">+${a.daysOverdue}d</b>` : ragBadge(a.rag)}
-              <small>${fmt(a.forecast)}</small>
-            </span>
-          </div>`).join('')}
-      </div>` : `<div class="empty">Nothing is overdue. Every stage is inside its planned date.</div>`}
+        ${attention.slice(0, S.attnAll ? 99 : 6).map((a) => attentionRow(a)).join('')}
+      </div>
+      ${attention.length > 6 ? `<div class="attn-more">
+        <button class="btn ghost small" data-act="attn-more">
+          ${S.attnAll ? 'Show the first six' : `Show all ${attention.length}`}
+        </button>
+      </div>` : ''}`
+      : `<div class="empty">Nothing is overdue. Every stage is inside its planned date.</div>`}
   </div>
 
   <div class="card tight" style="margin-top:14px">
@@ -9836,7 +9923,6 @@ function viewSalesDash() {
   // what the head button already says.
   const tabs = [
     { key: 'board', label: 'Overview' },
-    { key: 'today', label: 'Today' },
     { key: 'pipeline', label: 'Pipeline' },
     { key: 'members', label: 'Members' },
   ];
@@ -9860,127 +9946,9 @@ function viewSalesDash() {
   </div>
   <div class="dash-body">
     ${tab === 'desk' ? viewSales()
-      : (tab === 'today' ? dashToday(D)
-        : (tab === 'pipeline' ? dashPipelinePage()
-          : (tab === 'members' ? dashMembersPage(D) : dashBoard())))}
-  </div>`;
-}
-
-/* ---------------------------------------------------------------------------
-   Today: the calls this desk makes before lunch
-   ---------------------------------------------------------------------------
-
-   The Pipeline tab answers "how is the month going". Nobody opens a CRM in the
-   morning to find that out - they open it to learn who to ring. That list
-   existed, but it was one filter tab inside "All enquiries", reachable only after
-   finding the head button, and the morning screen never pointed at it.
-
-   Built here from the rows the desk already loaded, in the order the desk works:
-
-     1. the calls that should already have happened (latest first - the six-day
-        overdue lead is a worse problem than the one from yesterday),
-     2. the calls due today,
-     3. the leads nobody has put a date on at all, oldest neglect first.
-
-   It is a list, not a chart, because a chart has never rung anybody.
---------------------------------------------------------------------------- */
-function salesCalls(rows, today) {
-  const open = (rows || []).filter((l) => l.open);
-  const late = open.filter((l) => l.chase === 'chase')
-    .sort((a, b) => (b.overdue || 0) - (a.overdue || 0));
-  const due = open.filter((l) => l.chase === 'today');
-  const undated = open.filter((l) => l.chase === 'undated')
-    .sort((a, b) => String(a.last_touch_at || a.created_at || '').localeCompare(String(b.last_touch_at || b.created_at || '')));
-  // The money on the list, and what the shop would lose by not making the calls.
-  const value = late.concat(due).reduce((n, l) => n + (Number(l.value_calc) || 0), 0);
-  const atRisk = late.reduce((n, l) => n + (Number(l.value_calc) || 0), 0);
-  // How the calls should be split between the people who make them. A list on a
-  // shared screen is nobody's list: the row that says "unassigned" is the one
-  // that never gets rung.
-  const byPerson = new Map();
-  for (const l of late.concat(due)) {
-    const who = String(l.owner_label || l.owner_name || 'Unassigned');
-    const box = byPerson.get(who) || { name: who, n: 0, value: 0 };
-    box.n += 1;
-    box.value += Number(l.value_calc) || 0;
-    byPerson.set(who, box);
-  }
-  return {
-    today,
-    late,
-    due,
-    undated,
-    value,
-    atRisk,
-    people: [...byPerson.values()].sort((a, b) => b.value - a.value || b.n - a.n),
-    // A lead with no owner is the shop's, not a person's, and it comes first in
-    // the corner: it is the only kind that nobody is already thinking about.
-    unassigned: open.filter((l) => !l.owner_label && !l.owner_name).length,
-  };
-}
-
-/** One call, as a row somebody can act on from the list. */
-function callRow(l, tone) {
-  return `<button class="call-row ${tone}" data-act="lead-open" data-id="${esc(l.id)}">
-    <span class="call-when">${tone === 'late'
-      ? `<b>${Number(l.overdue) || 0}d</b><small>late</small>`
-      : (tone === 'today' ? '<b>Now</b><small>today</small>' : '<b>?</b><small>no date</small>')}</span>
-    <span class="call-who">
-      <b>${esc(l.prospect || '(no name)')}</b>
-      <small>${esc(l.no)}${l.site ? ' \u00b7 ' + esc(l.site) : ''} \u00b7 ${esc(l.stage_label || l.stage || '')}</small>
-    </span>
-    <span class="call-worth">${esc(inrShort(l.value_calc))}</span>
-    <span class="call-owner">${esc(l.owner_label || l.owner_name || 'Unassigned')}</span>
-    <span class="call-go">${icon('phone')}</span>
-  </button>`;
-}
-
-function dashToday(D) {
-  if (!D.fresh) loadSales();
-  const rows = (S.sales && S.sales.rows) || [];
-  const today = (D.data && D.data.today) || todayLocal();
-  const work = salesCalls(rows, today);
-  const nothing = !work.late.length && !work.due.length;
-  const head = `<div class="call-head">
-    <div class="call-figs">
-      <span class="call-fig bad"><b>${work.late.length}</b><small>late</small></span>
-      <span class="call-fig warn"><b>${work.due.length}</b><small>due today</small></span>
-      <span class="call-fig"><b>${work.undated.length}</b><small>no date</small></span>
-      <span class="call-fig"><b>${esc(inrShort(work.value))}</b><small>on the list</small></span>
-    </div>
-    ${work.unassigned ? `<p class="call-note">${work.unassigned} open ${work.unassigned === 1 ? 'enquiry has' : 'enquiries have'} nobody's name on ${work.unassigned === 1 ? 'it' : 'them'}. Those are the ones that go quiet.</p>` : ''}
-  </div>`;
-
-  const list = (items, tone, title, note) => (items.length ? `<div class="call-block">
-      <div class="call-block-head"><h3>${esc(title)}</h3><span>${items.length}</span><small>${esc(note)}</small></div>
-      <div class="call-list">${items.map((l) => callRow(l, tone)).join('')}</div>
-    </div>` : '');
-
-  return `<div class="sc-page">
-    ${dashControls(D)}
-    <div class="sc-card sc-calls">
-      <div class="sc-card-head">
-        <div class="sc-card-lead"><span class="sc-head-ico">${icon('phone')}</span>
-          <div><p class="sc-eyebrow">${esc(fmt(today))}</p><h3>Today's calls</h3></div></div>
-        <div class="call-tools">
-          <button class="sc-btn ghost" data-act="dash-tab" data-tab="pipeline">See the board</button>
-          <button class="sc-btn" data-act="dash-tab" data-tab="desk">Every enquiry</button>
-        </div>
-      </div>
-      ${head}
-      ${nothing && !work.undated.length
-        ? `<p class="sc-empty">${icon('check')} Nothing is due and nothing is late. The list is clear - record an enquiry and it will show up here.</p>`
-        : `${list(work.late, 'late', 'Late', 'the calls that should already have happened')}
-           ${list(work.due, 'today', 'Due today', 'the ones a customer is expecting')}
-           ${list(work.undated, 'undated', 'No date', 'nobody will ring these until somebody puts a date on them')}`}
-      ${work.people.length ? `<div class="call-split">
-        <p class="sc-file-label">Who carries the calls</p>
-        <div class="call-people">
-          ${work.people.map((p) => `<span class="call-person">
-            <b>${esc(p.name)}</b><span>${p.n}</span><small>${esc(inrShort(p.value))}</small></span>`).join('')}
-        </div>
-      </div>` : ''}
-    </div>
+      : tab === 'pipeline' ? dashPipelinePage()
+        : tab === 'members' ? dashMembersPage(D)
+          : dashBoard()}
   </div>`;
 }
 
@@ -10011,7 +9979,10 @@ function salesRowHtml(l, today) {
     <div class="sales-who">
       <div class="sales-name">${esc(l.prospect)}${l.stage === 'won' ? ' <span class="pill ok">won</span>'
         : (l.stage === 'lost' ? ' <span class="pill">lost</span>' : '')}</div>
-      <small class="sub-line">${esc(l.no)}${l.site ? ' · ' + esc(l.site) : ''}${l.project ? ' · ' + esc(l.project) : ''}</small>
+      <small class="sub-line">
+        ${l.channel ? `<span class="src-chip" title="Arrived by itself from ${esc(l.channel_label)}">${esc(l.channel_label)}</span>` : ''}
+        ${esc(l.no)}${l.site ? ' · ' + esc(l.site) : ''}${l.project ? ' · ' + esc(l.project) : ''}
+      </small>
     </div>
     <div class="sales-stage">
       <span class="sales-chip">${esc(l.stage_label || l.stage)}</span>
@@ -14662,6 +14633,13 @@ function assignPane(s, canEdit) {
  */
 function connectionsPane() {
   const C = S.conn || {};
+  // The people a feed can be handed to. A machine that delivers every day must
+  // deliver to somebody: an ownerless lead appears on every desk and is rung by
+  // none. The list is the shop's own people, not only Sales - an office manager
+  // may well be the one who rings the IndiaMART queue.
+  const OWNERS = (C.owners || []).length
+    ? C.owners
+    : (S.d.users || []).filter((u) => u.active).map((u) => ({ sub: u.sub, name: u.name, email: u.email, dept: u.dept }));
   const canEdit = C.canEdit !== false && cap('conn');
   if (C.error) {
     return `<div class="card conn-card"><div class="conn-empty">
@@ -14716,6 +14694,15 @@ function connectionsPane() {
           placeholder="${ch.hasSecret ? 'Leave blank to keep the one you have' : 'Generate or paste the sender\'s key'}"
           ${canEdit ? '' : 'disabled'} />
       </label>` : ''}
+
+      <label class="conn-owner">
+        <span>Own what arrives</span>
+        <select data-conn-owner="${esc(ch.key)}" ${canEdit ? '' : 'disabled'}>
+          <option value="">Nobody: everybody sees it, nobody owns it</option>
+          ${OWNERS.map((p) => `<option value="${esc(p.sub)}"${ch.ownerSub === p.sub ? ' selected' : ''}>${esc(p.name || p.email)}${p.dept ? ' \u00b7 ' + esc(p.dept) : ''}</option>`).join('')}
+        </select>
+        <small>${ch.ownerSub ? 'Every enquiry from this feed lands on them.' : 'An enquiry with no owner is the one nobody rings.'}</small>
+      </label>
 
       <div class="conn-foot">
         <span class="conn-last${ch.lastOk === false ? ' bad' : ''}">
@@ -15087,6 +15074,11 @@ document.addEventListener('change', (ev) => {
     render();
     return;
   }
+  // A feed's owner is a <select>, and a select fires change, not click. Doing it
+  // in the click delegate is the shape of bug that leaves a dropdown looking
+  // saved and saving nothing.
+  const feedOwner = ev.target && ev.target.closest ? ev.target.closest('[data-conn-owner]') : null;
+  if (feedOwner) { ACTIONS['conn-owner'](feedOwner); return; }
   const status = ev.target && ev.target.closest ? ev.target.closest('[data-rep-status]') : null;
   if (status) {
     S.repStatus = status.value || '';
@@ -22734,6 +22726,10 @@ const ACTIONS = {
     } catch (e) { toast(e.message, 'err'); }
   },
   'open-order': (el) => openDrawer(el.dataset.id),
+  // The attention card opens six rows by default: a dashboard is read standing
+  // up, and twelve rows push the shortcuts off the screen. Anyone who wants the
+  // rest asks for it.
+  'attn-more': () => { S.attnAll = !S.attnAll; render(); },
   'close-drawer': () => closeDrawer(),
   'new-order': () => orderModal(null),
   'edit-order': (el) => {
@@ -24193,6 +24189,37 @@ const ACTIONS = {
       // gets the address selected, which is one keystroke from copied.
       if (input) { input.focus(); input.select(); }
       toast('Select and copy the address');
+    }
+  },
+  // Handing a feed to a person is its own act, saved on the pick, because it is
+  // one decision and it is not a form: the dropdown is the form.
+  'conn-owner': async (el) => {
+    const key = el.dataset.connOwner;
+    const ownerSub = el.value;
+    // The card repaints on the pick, not on the answer. A dropdown that goes
+    // back where it was for 300ms reads as "that did not work", and the claim is
+    // the shop's own decision - only the server saying no makes it wrong.
+    const before = S.conn && S.conn.channels ? S.conn.channels.slice() : null;
+    const chosen = ((S.conn || {}).owners || (S.d.users || []))
+      .find((p) => p.sub === ownerSub) || null;
+    if (S.conn && S.conn.channels) {
+      S.conn = {
+        ...S.conn,
+        channels: S.conn.channels.map((x) => (x.key === key
+          ? { ...x, ownerSub, ownerName: ownerSub && chosen ? (chosen.name || chosen.email || '') : '' }
+          : x)),
+      };
+      render();
+      toast(ownerSub ? 'Those enquiries now land on that person' : 'Those enquiries are now everybody\'s');
+    }
+    try {
+      const res = await api(`/api/sales/connections/${encodeURIComponent(key)}`, 'POST', { owner_sub: ownerSub });
+      S.conn = { ...(S.conn || {}), channels: res.channels, canEdit: true };
+      render();
+    } catch (e) {
+      if (before) S.conn = { ...S.conn, channels: before };
+      render();
+      toast(e.message || 'That did not save');
     }
   },
   'conn-toggle': async (el) => {

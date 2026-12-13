@@ -135,6 +135,7 @@ import {
   disableTotp,
   listDeptAdmins,
   dashboard,
+  lastActivityByOrder,
   decideAccessRequest,
   deleteDispatch,
   deleteOrder,
@@ -2078,7 +2079,10 @@ async function snapshot(c: any) {
   // does not get a second opinion about which day it is.
   const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, heads, today);
-  const dash = dashboard(enriched, 16, settings);
+  // The audit trail, read once for the whole book: the attention list needs to
+  // say how long each late order has sat untouched, and asking per order would
+  // be twelve queries to draw one card.
+  const dash = dashboard(enriched, 16, settings, await lastActivityByOrder(db));
   const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
   // Admins see every request; everyone else only sees their own.
   const accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
@@ -3919,6 +3923,26 @@ function shopRatePerKwp(settings: any): number {
 }
 
 /** A lead, with its arithmetic already done by `sales.ts`. */
+/**
+ * Where an enquiry arrived from, said the way the desk says it.
+ *
+ * A lead has two facts about its origin: `source`, which is the shop's own
+ * category ("digital", "referral") and is chosen by whoever recorded it, and
+ * `channel`, which is the machine that delivered it ("indiamart", "whatsapp").
+ * The second is the one a rep wants, because "IndiaMART" tells them what kind of
+ * conversation to expect and "digital" does not. The row carries both, labelled,
+ * and the label falls back to the source when a lead was typed by hand.
+ */
+function channelLabel(channel: string, source: string): string {
+  const ch = String(channel || '').trim();
+  if (ch) {
+    const hit = CHANNELS.find((c) => c.key === ch);
+    if (hit) return hit.label;
+    return ch.charAt(0).toUpperCase() + ch.slice(1);
+  }
+  return source ? leadSourceLabel(source) : '';
+}
+
 function leadView(row: any, today: string, ratePerKwp: number) {
   const money = leadValue({
     kwp: row.kwp, value: row.value, quoted: row.quoted_amount,
@@ -3933,6 +3957,10 @@ function leadView(row: any, today: string, ratePerKwp: number) {
     value_calc: money.amount,
     value_source: money.source,
     source_label: leadSourceLabel(row.source || ''),
+    // The machine it arrived from, and whether that arrival is what created it.
+    channel: row.channel || '',
+    channel_label: channelLabel(row.channel || '', row.source || ''),
+    inbound_at: row.last_inbound_at || null,
     lost_label: lostReasonLabel(row.lost_reason || ''),
     progress: leadProgress(row.stage),
   };
@@ -4832,6 +4860,10 @@ function connectionView(ch: (typeof CHANNELS)[number], row: any, origin: string)
     label: ch.label,
     note: ch.note,
     source: ch.source,
+    // Who the feed hands its enquiries to. The sub is what the picker needs,
+    // the name is what the card says when the person has since left.
+    ownerSub: String(config.owner_sub || ''),
+    ownerName: String(config.owner_name || ''),
     setup: ch.setup,
     needsSecret: ch.needsSecret,
     fields: (ch.fields || []).map((f) => ({
@@ -4917,6 +4949,24 @@ app.post('/api/sales/connections/:key', async (c) => {
     } else {
       config[f.key] = val;
     }
+  }
+
+  // Somebody has to own what arrives.
+  //
+  // A feed that delivers twenty enquiries a day into `owner_sub = null` delivers
+  // them to nobody: they appear on the desk, every rep reads the list, and each
+  // one assumes another rep is ringing. The connection therefore carries a
+  // default owner, and the webhook stamps it on every lead it creates. The
+  // panel offers this as "own what arrives" rather than a hidden behaviour,
+  // because a shop that wants a shared pile should be able to choose one.
+  if (body.owner_sub !== undefined) {
+    config.owner_sub = str(body.owner_sub, 80);
+    // The name as it was at the moment it was set, so a lead created after the
+    // person left still says who it belonged to.
+    const who = config.owner_sub
+      ? await c.env.DB.prepare('SELECT name, email FROM users WHERE sub = ?').bind(config.owner_sub).first<any>()
+      : null;
+    config.owner_name = who ? (who.name || who.email || '') : '';
   }
 
   // A switch that is on and has never had a key gets one generated, so the shop
@@ -5023,8 +5073,11 @@ app.all('/api/intake/:key', async (c) => {
   // website enquiry does not belong to a rep until somebody claims it, and
   // inventing an owner would make the scoreboard lie.
   let defaultOwner = '';
+  let defaultOwnerName = '';
   try {
-    defaultOwner = str((JSON.parse(String(row.config || '{}')) || {}).owner_sub, 80);
+    const cfg = JSON.parse(String(row.config || '{}')) || {};
+    defaultOwner = str(cfg.owner_sub, 80);
+    defaultOwnerName = str(cfg.owner_name, 120);
   } catch { defaultOwner = ''; }
 
   const all = await listLeads(c.env.DB);
@@ -5068,6 +5121,9 @@ app.all('/api/intake/:key', async (c) => {
     notes: arrival.notes,
     last_inbound_at: nowIso,
     owner_sub: defaultOwner || null,
+    // The name is written with the sub, so a desk row says "Neha" and not a
+    // uuid, and so the row still reads correctly after that account is archived.
+    owner_name: defaultOwner ? (defaultOwnerName || defaultOwner) : null,
   };
   const saved = await saveLead(c.env.DB, input, defaultOwner || 'intake');
   if (!saved) {
