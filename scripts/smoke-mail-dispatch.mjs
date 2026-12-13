@@ -82,8 +82,10 @@ ok(/if \(!opts\.bypassLimit && kind === 'alert' && settings\.notify\.mailLimit >
 ok(/reserved/.test(worker), 'and always leaves a slot for the briefing');
 ok(/if \(!settings\.notify\.email\) return fail\('email channel is off'\)/.test(worker),
   'the master switch stops every send');
-ok(/if \(!opts\.force && !days\[weekday\]\)/.test(worker),
-  'a day switched off skips the briefing');
+// The weekday grid and a declared holiday are one decision now, owned by
+// `digestOffReason` so the Settings copy and the send cannot disagree.
+ok(/if \(!opts\.force && dayOff\)/.test(worker) && /digestOffReason\(settings, today\)/.test(worker),
+  'a day switched off - Sunday, or a declared holiday - skips the briefing');
 
 console.log('\nevery attempt is recorded');
 ok(/CREATE TABLE IF NOT EXISTS dispatch_logs/.test(readFileSync('src/schema.ts', 'utf8')),
