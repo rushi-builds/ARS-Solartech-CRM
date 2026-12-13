@@ -555,6 +555,16 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/\.sc-page \{[^}]*gap: 18px/.test(readFileSync('public/styles.css', 'utf8')),
     'and the rows are as far apart as the columns');
 
+  // The strip under the day is the desk, not a department list. The owner of the
+  // shop sits in Admin, so a strip built only from "dept = Sales" left him off
+  // the page while his own file was still readable: two names on the morning
+  // screen, three on the team list, and a person with four records that could
+  // not be opened from where the day is read.
+  ok(/byDept: true/.test(worker) && /byDept: false/.test(worker),
+    'the strip carries the people who worked the period, not only the department');
+  ok(/if \(!m\.open && !m\.won\) continue;/.test(worker),
+    'and only one who actually has something on, so an idle admin is not a salesperson');
+
   // A person, named, for the day the page opened.
   ok(/function dashStar\(D\)/.test(app) && /dayStar/.test(worker),
     'one person is named for the day, so the page congratulates somebody');

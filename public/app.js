@@ -8890,7 +8890,7 @@ function dashPeople(D) {
           <b class="sc-person-name">${esc(p.name || 'Unnamed')}</b>
           <span class="sc-person-bar"><i style="width:${Math.round((mine / peak) * 100)}%;background:${ink}"></i></span>
           <span class="sc-person-num">${esc(measureText(mine, measure))}</span>
-          <span class="sc-person-sub">${p.count} order${p.count === 1 ? '' : 's'}</span>
+          <span class="sc-person-sub">${p.count} order${p.count === 1 ? '' : 's'}${p.byDept === false ? ' \u00b7 from another floor' : ''}</span>
         </button>`;
       }).join('')}
     </div>
