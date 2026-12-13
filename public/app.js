@@ -9813,6 +9813,7 @@ function viewSalesDash() {
   // what the head button already says.
   const tabs = [
     { key: 'board', label: 'Overview' },
+    { key: 'today', label: 'Today' },
     { key: 'pipeline', label: 'Pipeline' },
     { key: 'members', label: 'Members' },
   ];
@@ -9836,8 +9837,127 @@ function viewSalesDash() {
   </div>
   <div class="dash-body">
     ${tab === 'desk' ? viewSales()
-      : (tab === 'pipeline' ? dashPipelinePage()
-        : (tab === 'members' ? dashMembersPage(D) : dashBoard()))}
+      : (tab === 'today' ? dashToday(D)
+        : (tab === 'pipeline' ? dashPipelinePage()
+          : (tab === 'members' ? dashMembersPage(D) : dashBoard())))}
+  </div>`;
+}
+
+/* ---------------------------------------------------------------------------
+   Today: the calls this desk makes before lunch
+   ---------------------------------------------------------------------------
+
+   The Pipeline tab answers "how is the month going". Nobody opens a CRM in the
+   morning to find that out - they open it to learn who to ring. That list
+   existed, but it was one filter tab inside "All enquiries", reachable only after
+   finding the head button, and the morning screen never pointed at it.
+
+   Built here from the rows the desk already loaded, in the order the desk works:
+
+     1. the calls that should already have happened (latest first - the six-day
+        overdue lead is a worse problem than the one from yesterday),
+     2. the calls due today,
+     3. the leads nobody has put a date on at all, oldest neglect first.
+
+   It is a list, not a chart, because a chart has never rung anybody.
+--------------------------------------------------------------------------- */
+function salesCalls(rows, today) {
+  const open = (rows || []).filter((l) => l.open);
+  const late = open.filter((l) => l.chase === 'chase')
+    .sort((a, b) => (b.overdue || 0) - (a.overdue || 0));
+  const due = open.filter((l) => l.chase === 'today');
+  const undated = open.filter((l) => l.chase === 'undated')
+    .sort((a, b) => String(a.last_touch_at || a.created_at || '').localeCompare(String(b.last_touch_at || b.created_at || '')));
+  // The money on the list, and what the shop would lose by not making the calls.
+  const value = late.concat(due).reduce((n, l) => n + (Number(l.value_calc) || 0), 0);
+  const atRisk = late.reduce((n, l) => n + (Number(l.value_calc) || 0), 0);
+  // How the calls should be split between the people who make them. A list on a
+  // shared screen is nobody's list: the row that says "unassigned" is the one
+  // that never gets rung.
+  const byPerson = new Map();
+  for (const l of late.concat(due)) {
+    const who = String(l.owner_label || l.owner_name || 'Unassigned');
+    const box = byPerson.get(who) || { name: who, n: 0, value: 0 };
+    box.n += 1;
+    box.value += Number(l.value_calc) || 0;
+    byPerson.set(who, box);
+  }
+  return {
+    today,
+    late,
+    due,
+    undated,
+    value,
+    atRisk,
+    people: [...byPerson.values()].sort((a, b) => b.value - a.value || b.n - a.n),
+    // A lead with no owner is the shop's, not a person's, and it comes first in
+    // the corner: it is the only kind that nobody is already thinking about.
+    unassigned: open.filter((l) => !l.owner_label && !l.owner_name).length,
+  };
+}
+
+/** One call, as a row somebody can act on from the list. */
+function callRow(l, tone) {
+  return `<button class="call-row ${tone}" data-act="lead-open" data-id="${esc(l.id)}">
+    <span class="call-when">${tone === 'late'
+      ? `<b>${Number(l.overdue) || 0}d</b><small>late</small>`
+      : (tone === 'today' ? '<b>Now</b><small>today</small>' : '<b>?</b><small>no date</small>')}</span>
+    <span class="call-who">
+      <b>${esc(l.prospect || '(no name)')}</b>
+      <small>${esc(l.no)}${l.site ? ' \u00b7 ' + esc(l.site) : ''} \u00b7 ${esc(l.stage_label || l.stage || '')}</small>
+    </span>
+    <span class="call-worth">${esc(inrShort(l.value_calc))}</span>
+    <span class="call-owner">${esc(l.owner_label || l.owner_name || 'Unassigned')}</span>
+    <span class="call-go">${icon('phone')}</span>
+  </button>`;
+}
+
+function dashToday(D) {
+  if (!D.fresh) loadSales();
+  const rows = (S.sales && S.sales.rows) || [];
+  const today = (D.data && D.data.today) || new Date().toISOString().slice(0, 10);
+  const work = salesCalls(rows, today);
+  const nothing = !work.late.length && !work.due.length;
+  const head = `<div class="call-head">
+    <div class="call-figs">
+      <span class="call-fig bad"><b>${work.late.length}</b><small>late</small></span>
+      <span class="call-fig warn"><b>${work.due.length}</b><small>due today</small></span>
+      <span class="call-fig"><b>${work.undated.length}</b><small>no date</small></span>
+      <span class="call-fig"><b>${esc(inrShort(work.value))}</b><small>on the list</small></span>
+    </div>
+    ${work.unassigned ? `<p class="call-note">${work.unassigned} open ${work.unassigned === 1 ? 'enquiry has' : 'enquiries have'} nobody's name on ${work.unassigned === 1 ? 'it' : 'them'}. Those are the ones that go quiet.</p>` : ''}
+  </div>`;
+
+  const list = (items, tone, title, note) => (items.length ? `<div class="call-block">
+      <div class="call-block-head"><h3>${esc(title)}</h3><span>${items.length}</span><small>${esc(note)}</small></div>
+      <div class="call-list">${items.map((l) => callRow(l, tone)).join('')}</div>
+    </div>` : '');
+
+  return `<div class="sc-page">
+    ${dashControls(D)}
+    <div class="sc-card sc-calls">
+      <div class="sc-card-head">
+        <div class="sc-card-lead"><span class="sc-head-ico">${icon('phone')}</span>
+          <div><p class="sc-eyebrow">${esc(fmt(today))}</p><h3>Today's calls</h3></div></div>
+        <div class="call-tools">
+          <button class="sc-btn ghost" data-act="dash-tab" data-tab="pipeline">See the board</button>
+          <button class="sc-btn" data-act="dash-tab" data-tab="desk">Every enquiry</button>
+        </div>
+      </div>
+      ${head}
+      ${nothing && !work.undated.length
+        ? `<p class="sc-empty">${icon('check')} Nothing is due and nothing is late. The list is clear - record an enquiry and it will show up here.</p>`
+        : `${list(work.late, 'late', 'Late', 'the calls that should already have happened')}
+           ${list(work.due, 'today', 'Due today', 'the ones a customer is expecting')}
+           ${list(work.undated, 'undated', 'No date', 'nobody will ring these until somebody puts a date on them')}`}
+      ${work.people.length ? `<div class="call-split">
+        <p class="sc-file-label">Who carries the calls</p>
+        <div class="call-people">
+          ${work.people.map((p) => `<span class="call-person">
+            <b>${esc(p.name)}</b><span>${p.n}</span><small>${esc(inrShort(p.value))}</small></span>`).join('')}
+        </div>
+      </div>` : ''}
+    </div>
   </div>`;
 }
 

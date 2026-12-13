@@ -629,6 +629,17 @@ export function leadProblems(lead: Partial<LeadRow> & { customer?: string | null
  * stage where it was. Deliberately a sentence, not a status code: the person
  * reading it is a salesperson at 9am deciding who to ring.
  */
+const SPOKEN_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** `2026-12-21` said aloud: `21 Dec`. The year only when it is not this one. */
+export function spokenDay(iso: string, today = ''): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+  if (!m) return String(iso || '');
+  const month = SPOKEN_MONTHS[Number(m[2]) - 1] || '';
+  const sameYear = String(today || '').slice(0, 4) === m[1];
+  return `${Number(m[3])} ${month}${sameYear ? '' : ` ${m[1]}`}`;
+}
+
 export function leadNext(lead: LeadRow, today: string): string {
   if (lead.stage === 'won') {
     return field(lead, 'orderId', 'order_id')
@@ -648,7 +659,11 @@ export function leadNext(lead: LeadRow, today: string): string {
   if (chase === 'today') return 'Follow up today.';
   const due = leadDueOn(lead);
   const inDays = daysBetween(today, due);
-  return `Follow up in ${inDays} day${inDays === 1 ? '' : 's'} (${due}).`;
+  // The date is written the way a person says it. "2026-12-21" on a card makes
+  // the reader convert a machine format before they can decide anything, and the
+  // card is read at a glance on a phone.
+  const when = /^\d{4}-\d{2}-\d{2}$/.test(due) ? spokenDay(due, today) : due;
+  return `Follow up in ${inDays} day${inDays === 1 ? '' : 's'}, ${when}.`;
 }
 
 /**

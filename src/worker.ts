@@ -3945,9 +3945,32 @@ app.get('/api/leads', async (c) => {
   // the number the customer actually saw rather than at a guess.
   const quotes = await listQuotes(c.env.DB);
   const quotedById = new Map(quotes.map((q: any) => [String(q.id), Number(q.total) || 0]));
+  //  The owner's name, not the owner's sub.
+  //
+  // `owner_name` is written by whoever raised the enquiry: a person's name when a
+  // human filled the form, and the person's sub when an import or an API call did.
+  // The desk row, the call list and the pipeline card are all read at a glance,
+  // and a UUID in the "owner" column is not a name anybody can act on. Every row
+  // goes through the accounts table here, once, so those three screens agree.
+  const people = ((await c.env.DB
+    .prepare('SELECT sub, name, email FROM users WHERE active = 1')
+    .all<any>()).results || []).map((u) => ({ sub: String(u.sub), name: u.name, email: u.email }));
+  const named = (sub: unknown, raw: unknown): string | null => {
+    const text = raw ? String(raw).trim() : '';
+    const isId = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(text);
+    const bySub = sub ? people.find((p) => p.sub === String(sub)) : null;
+    if (bySub && bySub.name) return String(bySub.name);
+    if (text && !isId) return text;
+    // An archived person still has a name in the sub, and keeping it is the
+    // difference between "Ravi booked this" and "nobody booked this".
+    const byEmail = text.includes('@') ? people.find((p) => String(p.email || '') === text) : null;
+    return byEmail && byEmail.name ? String(byEmail.name) : (isId ? null : (text || null));
+  };
   const enriched = rows.map((r) => ({
     ...r,
     quoted_amount: r.quote_id ? (quotedById.get(String(r.quote_id)) || 0) : 0,
+    owner_name: named(r.owner_sub, r.owner_name),
+    owner_label: named(r.owner_sub, r.owner_name) || 'Unassigned',
   }));
   const leads = enriched.map((r) => leadView(r, today, ratePerKwp));
   const months = monthsWithTargets(await listSalesTargets(c.env.DB));
@@ -4276,7 +4299,18 @@ app.get('/api/sales/board', async (c) => {
   const cardValue = (l: any) => leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
   const cards = pipelineCards(leadsForBoard, today, {
     valueOf: cardValue,
-    names: (l: any) => l.owner_name || null,
+    // The board is read, not queried: a card whose owner line says a UUID is a
+    // card nobody can act on. `owner_name` on a lead can be a name, a stale name
+    // or - after an import - the person's sub, so every card goes through the
+    // attributor, which knows the subs in this snapshot.
+    names: (l: any) => {
+      const sub = l.owner_sub ? String(l.owner_sub) : '';
+      const raw = l.owner_name ? String(l.owner_name) : '';
+      const known = who.nameFor(sub, raw || null);
+      if (known) return known;
+      // A value that looks like an id is never a name.
+      return /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(raw) ? null : (raw || null);
+    },
     stageLabel: leadStageLabel,
   });
   const odds = stageOdds(funnelSteps, stageCount.get('won')!.count);
