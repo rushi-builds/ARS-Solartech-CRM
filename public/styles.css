@@ -7710,7 +7710,7 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   max-width: 1360px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 18px;
   color: var(--s-text);
 }
 
@@ -8011,7 +8011,7 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
    something, and quiet cards everywhere else.
    ══════════════════════════════════════════════════════════════════════════ */
 .sc-tiles {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px;
 }
 .sc-tile {
   position: relative; background: var(--surface); border: 1px solid var(--line);
@@ -8288,7 +8288,10 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
    told from its neighbour without reading the legend twice. Nothing new is
    invented: the greens, blues and reds are the ones the app already uses for
    ok, info and bad. */
-.sc-two { display: grid; grid-template-columns: minmax(0, 1.62fr) minmax(0, 1fr); gap: 18px; align-items: stretch; }
+/* One split for every pair on the page. Rows used to break at 62%, 47% and
+   50%, so no two card edges lined up down the page and every corner looked
+   slightly off. All pairs are halves, on one 18px gutter. */
+.sc-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: stretch; }
 .sc-two-even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 @media (max-width: 1080px) { .sc-two, .sc-two-even { grid-template-columns: minmax(0, 1fr); } }
 
@@ -8406,7 +8409,7 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .sc-star.quiet .star-body { align-items: flex-start; }
 
 /* ---- the calendar, at the size the reference asks for ---- */
-.sc-month { grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 18px; align-items: stretch; }
+.sc-month { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: stretch; }
 .sc-cal-day { height: 34px; font-size: 12.5px; border-radius: 9px; background: var(--surface-2); }
 .sc-cal-day.empty { background: transparent; color: var(--text-3); }
 .sc-cal-day.has { background: var(--surface-3); }

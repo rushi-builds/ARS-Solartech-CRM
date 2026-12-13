@@ -185,9 +185,24 @@ try {
   ok(rel.status === 200, 'releasing it is one request', `HTTP ${rel.status} ${rel.ms} ms`);
   const afterRelease = (await get('/api/bootstrap')).json?.orders.find((o) => o.id === HOLD) || {};
   ok(afterRelease.live?.held === false && !afterRelease.hold_at, 'and the order runs again');
-  ok((afterRelease.hold_days || 0) >= 1, 'the working days it lost are remembered', `hold_days ${afterRelease.hold_days}`);
-  ok(JSON.stringify(afterRelease.live?.plan || {}) !== planBefore, 'so the plan has moved on by them',
-    `${(afterRelease.live?.plan || {}).dsp} vs ${JSON.parse(planBefore).dsp}`);
+  // Sunday does what Sunday is for. A hold opened and released on a day the
+  // shop does not work costs the plan nothing, so the number this test expects
+  // depends on the day it is run - on any weekday the order must have lost at
+  // least one, and on a Sunday or a holiday losing none is the correct answer,
+  // not a failure of the feature.
+  const releasedOn = (await get('/api/bootstrap')).json?.today || '';
+  const weekday = new Date(`${releasedOn}T00:00:00Z`).getUTCDay();
+  const shopHoliday = Boolean(((await get('/api/bootstrap')).json?.settings?.holidays || []).includes(releasedOn));
+  const lostIsRight = weekday === 0 || weekday === 6 || shopHoliday
+    ? (afterRelease.hold_days || 0) === 0
+    : (afterRelease.hold_days || 0) >= 1;
+  ok(lostIsRight, 'the working days it lost are remembered',
+    `hold_days ${afterRelease.hold_days} on ${releasedOn} (day ${weekday})`);
+  // Same day, same rule: a hold that cost nothing leaves the plan where it was.
+  const planMoved = JSON.stringify(afterRelease.live?.plan || {}) !== planBefore;
+  const lost = afterRelease.hold_days || 0;
+  ok(lost === 0 ? !planMoved : planMoved, 'so the plan has moved on by exactly what it lost',
+    `hold_days ${lost}, dsp ${(afterRelease.live?.plan || {}).dsp} vs ${JSON.parse(planBefore).dsp}`);
 
   // ── and the rest of the book is still exactly where it was ───────────────
   const finalBoot = await get('/api/bootstrap');

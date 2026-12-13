@@ -420,8 +420,8 @@ console.log('\nthe wiring: schema, save path, routes');
     'the month and the year are chosen on the calendar itself');
   ok(/calendars:/.test(worker), 'and the board sends a year of month grids, so stepping back does not reload');
   ok(/lastBookedDay/.test(app), 'a month opens on a day that has something on it');
-  ok(/\.sc-month \{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1\.12fr\)/.test(readFileSync('public/styles.css', 'utf8')),
-    'the month and the day share the row, the day a little wider');
+  ok(/\.sc-month \{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)/.test(readFileSync('public/styles.css', 'utf8')),
+    'the month and the day share the row, on the page\'s one split');
   ok(/\.sc-cal-day \{[^}]*height: 34px/.test(readFileSync('public/styles.css', 'utf8')),
     'and a day is a comfortable square, the size the reference asks for');
 
@@ -494,7 +494,7 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/\.sc-cal-day\.l4 \{[^}]*var\(--accent\)/.test(css), 'a busy day is filled, so the month reads as a shape');
   // The day sits beside the month, not under it: the calendar answers "which
   // day" in a glance, and what happened on it is the part that gets read.
-  ok(/\.sc-month \{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1\.12fr\)/.test(readFileSync('public/styles.css', 'utf8')),
+  ok(/\.sc-month \{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)/.test(readFileSync('public/styles.css', 'utf8')),
     'the month on the left and the day beside it');
   ok(/function dashDay\(d, date, month\)/.test(app) && /sc-day-row/.test(app), 'and the day lists what happened, row by row');
 
@@ -544,8 +544,16 @@ console.log('\nthe wiring: schema, save path, routes');
   // the first card. They are two things, so they get room.
   ok(/\.dash-body \{[^}]*margin-top: 26px/.test(readFileSync('public/styles.css', 'utf8')),
     'the tabs and the cards under them have room between them');
-  ok(/\.sc-tiles \{[^}]*gap: 16px/.test(readFileSync('public/styles.css', 'utf8')),
+  ok(/\.sc-tiles \{[^}]*gap: 18px/.test(readFileSync('public/styles.css', 'utf8')),
     'and the tiles are not touching each other');
+
+  // A page of pairs only looks like a page if the seams line up. Every row was
+  // breaking at a different percentage (62, 47, 50), so no two card edges met
+  // down the page. One split, one gutter, row and column alike.
+  ok(/\.sc-two \{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)/.test(readFileSync('public/styles.css', 'utf8')),
+    'every pair on the page breaks on the same line, so the card edges are vertical');
+  ok(/\.sc-page \{[^}]*gap: 18px/.test(readFileSync('public/styles.css', 'utf8')),
+    'and the rows are as far apart as the columns');
 
   // A person, named, for the day the page opened.
   ok(/function dashStar\(D\)/.test(app) && /dayStar/.test(worker),
