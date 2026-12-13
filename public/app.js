@@ -9956,7 +9956,10 @@ function salesRowHtml(l, today) {
     <div class="sales-who">
       <div class="sales-name">${esc(l.prospect)}${l.stage === 'won' ? ' <span class="pill ok">won</span>'
         : (l.stage === 'lost' ? ' <span class="pill">lost</span>' : '')}</div>
-      <small class="sub-line">${esc(l.no)}${l.site ? ' · ' + esc(l.site) : ''}${l.project ? ' · ' + esc(l.project) : ''}</small>
+      <small class="sub-line">
+        ${l.channel ? `<span class="src-chip" title="Arrived by itself from ${esc(l.channel_label)}">${esc(l.channel_label)}</span>` : ''}
+        ${esc(l.no)}${l.site ? ' · ' + esc(l.site) : ''}${l.project ? ' · ' + esc(l.project) : ''}
+      </small>
     </div>
     <div class="sales-stage">
       <span class="sales-chip">${esc(l.stage_label || l.stage)}</span>
@@ -14607,6 +14610,13 @@ function assignPane(s, canEdit) {
  */
 function connectionsPane() {
   const C = S.conn || {};
+  // The people a feed can be handed to. A machine that delivers every day must
+  // deliver to somebody: an ownerless lead appears on every desk and is rung by
+  // none. The list is the shop's own people, not only Sales - an office manager
+  // may well be the one who rings the IndiaMART queue.
+  const OWNERS = (C.owners || []).length
+    ? C.owners
+    : (S.d.users || []).filter((u) => u.active).map((u) => ({ sub: u.sub, name: u.name, email: u.email, dept: u.dept }));
   const canEdit = C.canEdit !== false && cap('conn');
   if (C.error) {
     return `<div class="card conn-card"><div class="conn-empty">
@@ -14661,6 +14671,15 @@ function connectionsPane() {
           placeholder="${ch.hasSecret ? 'Leave blank to keep the one you have' : 'Generate or paste the sender\'s key'}"
           ${canEdit ? '' : 'disabled'} />
       </label>` : ''}
+
+      <label class="conn-owner">
+        <span>Own what arrives</span>
+        <select data-conn-owner="${esc(ch.key)}" ${canEdit ? '' : 'disabled'}>
+          <option value="">Nobody: everybody sees it, nobody owns it</option>
+          ${OWNERS.map((p) => `<option value="${esc(p.sub)}"${ch.ownerSub === p.sub ? ' selected' : ''}>${esc(p.name || p.email)}${p.dept ? ' \u00b7 ' + esc(p.dept) : ''}</option>`).join('')}
+        </select>
+        <small>${ch.ownerSub ? 'Every enquiry from this feed lands on them.' : 'An enquiry with no owner is the one nobody rings.'}</small>
+      </label>
 
       <div class="conn-foot">
         <span class="conn-last${ch.lastOk === false ? ' bad' : ''}">
@@ -15032,6 +15051,11 @@ document.addEventListener('change', (ev) => {
     render();
     return;
   }
+  // A feed's owner is a <select>, and a select fires change, not click. Doing it
+  // in the click delegate is the shape of bug that leaves a dropdown looking
+  // saved and saving nothing.
+  const feedOwner = ev.target && ev.target.closest ? ev.target.closest('[data-conn-owner]') : null;
+  if (feedOwner) { ACTIONS['conn-owner'](feedOwner); return; }
   const status = ev.target && ev.target.closest ? ev.target.closest('[data-rep-status]') : null;
   if (status) {
     S.repStatus = status.value || '';
@@ -24142,6 +24166,37 @@ const ACTIONS = {
       // gets the address selected, which is one keystroke from copied.
       if (input) { input.focus(); input.select(); }
       toast('Select and copy the address');
+    }
+  },
+  // Handing a feed to a person is its own act, saved on the pick, because it is
+  // one decision and it is not a form: the dropdown is the form.
+  'conn-owner': async (el) => {
+    const key = el.dataset.connOwner;
+    const ownerSub = el.value;
+    // The card repaints on the pick, not on the answer. A dropdown that goes
+    // back where it was for 300ms reads as "that did not work", and the claim is
+    // the shop's own decision - only the server saying no makes it wrong.
+    const before = S.conn && S.conn.channels ? S.conn.channels.slice() : null;
+    const chosen = ((S.conn || {}).owners || (S.d.users || []))
+      .find((p) => p.sub === ownerSub) || null;
+    if (S.conn && S.conn.channels) {
+      S.conn = {
+        ...S.conn,
+        channels: S.conn.channels.map((x) => (x.key === key
+          ? { ...x, ownerSub, ownerName: ownerSub && chosen ? (chosen.name || chosen.email || '') : '' }
+          : x)),
+      };
+      render();
+      toast(ownerSub ? 'Those enquiries now land on that person' : 'Those enquiries are now everybody\'s');
+    }
+    try {
+      const res = await api(`/api/sales/connections/${encodeURIComponent(key)}`, 'POST', { owner_sub: ownerSub });
+      S.conn = { ...(S.conn || {}), channels: res.channels, canEdit: true };
+      render();
+    } catch (e) {
+      if (before) S.conn = { ...S.conn, channels: before };
+      render();
+      toast(e.message || 'That did not save');
     }
   },
   'conn-toggle': async (el) => {
