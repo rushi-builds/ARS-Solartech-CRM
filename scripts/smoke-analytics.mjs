@@ -616,6 +616,29 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/function fmtDay\(d\)/.test(app), 'a narrow column gets a date without the year');
   ok(/\$\{fmtDay\(a\.forecast\)\}/.test(app), 'and the attention row uses it');
 
+  // ---- A feed that delivers to nobody ----
+  //
+  // The connections were already there: IndiaMART, website, WhatsApp, phone,
+  // and a webhook that turns a delivery into an enquiry. What was missing is the
+  // step after it. A lead created with `owner_sub = null` appears on every desk
+  // and is rung by none - and nothing on the row said which machine it came from,
+  // so "IndiaMART at 9am" and "a rep typed it after a walk-in" read the same.
+  const intake = readFileSync('src/intake.ts', 'utf8');
+  ok(/owner_sub/.test(worker) && /owner_name: defaultOwner/.test(worker),
+    'a feed stamps its owner on what it delivers, so the enquiry is somebody\'s');
+  ok(/data-conn-owner/.test(app), 'and the connection card says who that is');
+  ok(/'conn-owner'/.test(app), 'with the choice saved on the pick, not on a Save button');
+  // A <select> fires change, never click. Wiring it in the click delegate is the
+  // bug that leaves a dropdown looking saved and saving nothing.
+  ok(app.includes('const feedOwner = ev.target') && app.includes('[data-conn-owner]'),
+    'and the dropdown is read in the change delegate, where a select actually fires');
+  ok(/channel_label/.test(worker), 'an enquiry carries the machine it arrived from, in words');
+  ok(/function channelLabel\(channel: string, source: string\)/.test(worker),
+    'falling back to the shop\'s own source for one typed by hand');
+  ok(/class="src-chip"/.test(app), 'and the desk row shows it, so a queue and a walk-in look different');
+  ok(/CONNECTOR|CHANNELS/.test(intake) || /export const CHANNELS/.test(intake),
+    'the vendor list stays in one file, not scattered through the routes');
+
   // A person, named, for the day the page opened.
   ok(/function dashStar\(D\)/.test(app) && /dayStar/.test(worker),
     'one person is named for the day, so the page congratulates somebody');

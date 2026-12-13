@@ -8732,3 +8732,24 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .attn-legend { display: none; }
   .attn-who, .attn-quiet, .attn-date { display: none; }
 }
+
+/* ---- Where an enquiry came from ----
+   A lead that arrived from IndiaMART at 9am is a different job from one a rep
+   typed after a walk-in: one is a queue to work, the other is a relationship
+   already begun. The chip is the only mark of that on the row, so it sits before
+   the number, small and quiet - it is context, not a status. */
+.src-chip {
+  display: inline-block; margin-right: 6px; padding: 0 6px;
+  border-radius: 4px; font-size: 11px; font-weight: 600; line-height: 16px;
+  color: var(--text-2); background: var(--surface-2); border: 1px solid var(--line-2);
+  vertical-align: 1px;
+}
+
+/* The connection's owner picker: a decision, so it is a field and not a link. */
+.conn-owner { display: flex; flex-direction: column; gap: 4px; padding: 10px 0 4px; }
+.conn-owner > span { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); }
+.conn-owner select {
+  font: inherit; font-size: 12px; padding: 7px 9px; border-radius: 8px;
+  border: 1px solid var(--line-2); background: var(--surface); color: var(--text); max-width: 420px;
+}
+.conn-owner small { font-size: 11px; color: var(--text-3); }
