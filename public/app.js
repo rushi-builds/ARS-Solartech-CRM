@@ -359,17 +359,14 @@ async function syncFetchDelta(signal) {
   const q = new URLSearchParams();
   if (SYNC.token) q.set('rev', SYNC.token);
   if (SYNC.seq !== null) q.set('seq', String(SYNC.seq));
+  if (S.d.today) q.set('day', S.d.today);
   const data = await api('/api/delta?' + q.toString(), 'GET', undefined,
     { timeout: TIMEOUT_SYNC_MS, signal });
   if (data.note === 'full') {
     if (!data.snapshot || !data.snapshot.me) return null;
-    S.d = data.snapshot;
-    saveCache();
-    SYNC.token = String(data.revision);
-    SYNC.seq = Number(data.seq);
-    SYNC.lastSync = Date.now();
-    SYNC.lastError = null;
-    return null;
+    // Let the normal apply/repaint path handle it, so a midnight refresh is
+    // visible and never replaces the snapshot while somebody is typing.
+    return data;
   }
   const empty = !data.expanded || Object.keys(data.expanded).length === 0;
   if (empty && !(data.deleted || []).length) {
@@ -1485,6 +1482,19 @@ function mergeMeta(next) {
  * pure delete arrives with no `orders` key at all.
  */
 function applyDelta(payload) {
+  if (payload.note === 'full' && payload.snapshot && payload.snapshot.me) {
+    const dayChanged = S.d && S.d.today !== payload.snapshot.today;
+    S.d = payload.snapshot;
+    S.fresh = true;
+    SYNC.token = String(payload.revision);
+    SYNC.seq = Number(payload.seq);
+    if (dayChanged && S.sales) {
+      S.sales.today = S.d.today;
+      S.sales.fresh = false;
+      S.sales.failed = false;
+    }
+    return true;
+  }
   const snap = S.d;
   if (!snap) return false;
   // Did the book itself move? The dashboard, the workload and the pipeline are
@@ -4006,12 +4016,25 @@ function dispPapers(x) {
     `<span class="disp-paper"><i>${esc(label)}</i>${esc(String(v).trim())}</span>`).join('')}</span>`;
 }
 
+/**
+ * The browser's own calendar day.
+ *
+ * Every fallback below used to be `new Date().toISOString()`, which is UTC: on a
+ * phone in Pune at 00:30 that is still yesterday, so a screen that had not yet
+ * received the snapshot printed the wrong date. The tab is in the shop, so the
+ * tab's clock is the right answer.
+ */
+function todayLocal() {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
 function lateProduction(o) {
   const plan = (o.live && o.live.plan) || {};
   const due = plan.pf;
   if (!due) return null;
   if ((o.a && o.a.pf) || (o.live && o.live.rag === 'CLOSED')) return null;
-  const days = daysBetween(due, S.d.today || new Date().toISOString().slice(0, 10));
+  const days = daysBetween(due, S.d.today || todayLocal());
   if (!Number.isFinite(days) || days <= 0) return null;
   return { due, days };
 }
@@ -4123,7 +4146,7 @@ function fileState(f) {
   // whether anyone had even opened it.
   const waited = String(f.created_at || '').slice(0, 10);
   const due = waited ? addWorkingDays(waited, 2) : '';
-  const late = due ? String(due) < String((S.d && S.d.today) || new Date().toISOString().slice(0, 10)) : false;
+  const late = due ? String(due) < String((S.d && S.d.today) || todayLocal()) : false;
   const watcher = f.checker ? `${f.checker} has to look at it` : 'an Admin has to look at it';
   return {
     tone: late ? 'red' : 'amber',
@@ -8713,7 +8736,7 @@ function inrShort(n) {
 
 /** The dates a shop actually types, as buttons: today, tomorrow, next week. */
 function quickDateButtons(id) {
-  const today = (S.sales && S.sales.today) || new Date().toISOString().slice(0, 10);
+  const today = (S.sales && S.sales.today) || todayLocal();
   const add = (iso, d) => {
     const t = Date.parse(iso + 'T00:00:00Z');
     return new Date(t + d * 86400000).toISOString().slice(0, 10);
@@ -8755,7 +8778,7 @@ function viewSales() {
       : `<div class="empty"><span>Loading enquiries…</span></div>`}</div>`;
   }
 
-  const today = D.today || new Date().toISOString().slice(0, 10);
+  const today = D.today || todayLocal();
   const rows = (D.rows || []).filter((l) => {
     if (D.owner && String(l.owner_name || '') !== D.owner) return false;
     const q = String(D.q || '').trim().toLowerCase();
@@ -10233,7 +10256,7 @@ function leadSelect(name, label, value, opts) {
 
 /** The new-enquiry sheet. A card, not a page: it is four fields and a date. */
 function leadNewHtml() {
-  const today = (S.sales && S.sales.today) || new Date().toISOString().slice(0, 10);
+  const today = (S.sales && S.sales.today) || todayLocal();
   const sources = S.sales.sources || [];
   return `<div class="card lead-drawer">
     <div class="card-head">
@@ -10380,7 +10403,7 @@ function readLeadForm() {
 function viewQuotes() {
   const Q = S.quotes;
   if (!Q.fresh && !Q.loading && !Q.failed) loadQuotes();
-  const today = (S.d && S.d.today) || new Date().toISOString().slice(0, 10);
+  const today = (S.d && S.d.today) || todayLocal();
   // An open sheet is the editor; the list is what is behind it.
   if (S.qedit.id) return quoteEditorHtml();
   if (!Q.fresh && !Q.loading) {
@@ -13142,7 +13165,7 @@ function sopCard(draft) {
   const base = desDays + parallel + qcDays + dspDays;
   const sampleMt = 5;
   const prodDays = capVal > 0 ? Math.max(1, Math.ceil(sampleMt / capVal)) : 0;
-  const today = String((S.d && S.d.today) || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const today = String((S.d && S.d.today) || todayLocal()).slice(0, 10);
   const leave = addWorkingDays(today, Math.max(1, base + prodDays));
   // The plant capacity is a planning number like the rest: drawn for everybody,
   // movable only by the account that may save this tab.
@@ -14923,7 +14946,7 @@ function viewActivity() {
     if (A.rows === null) return `<div class="empty">Loading activity…</div>`;
   }
   const rows = A.rows || [];
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayLocal();
   return `<div class="card flush">
     <div class="card-head">
       <div class="lead">
@@ -23219,7 +23242,7 @@ const ACTIONS = {
     const box = document.getElementById('leadNext');
     if (!box) return;
     const days = Number(el.dataset.days) || 0;
-    const today = (S.sales && S.sales.today) || new Date().toISOString().slice(0, 10);
+    const today = (S.sales && S.sales.today) || todayLocal();
     const t = Date.parse(today + 'T00:00:00Z');
     box.value = new Date(t + days * 86400000).toISOString().slice(0, 10);
     box.focus();

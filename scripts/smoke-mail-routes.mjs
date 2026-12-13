@@ -130,8 +130,12 @@ try {
 
   const boot = await api('/api/bootstrap', {}, owner);
   const settings = boot.json.settings;
+  // The clock the briefing is scheduled against is the configured zone (UTC
+  // here), but the weekday a saved line belongs to is the shop's day - the same
+  // one the app files "today" under. Between 00:00 and 05:30 IST those are two
+  // different weekdays, and the fixture used to pick the server's.
   const nowHHMM = new Date().toISOString().slice(11, 16);
-  const today = new Date().getUTCDay();
+  const today = new Date(Date.now() + 5.5 * 3600000).getUTCDay();
   const otherDay = (today + 3) % 7;
   settings.notify = {
     ...settings.notify,
