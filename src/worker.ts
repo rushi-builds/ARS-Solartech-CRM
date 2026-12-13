@@ -86,6 +86,7 @@ import {
   validDate,
   zonedNow,
   digestIsDue,
+  digestOffReason,
   adminReportIsDue,
   noticeFor,
   noticeSignature,
@@ -8215,14 +8216,13 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
   const { date: today, hour } = zonedNow(zone);
   const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
 
-  // Which weekday is it where the work is happening, not where the server is.
-  // 0 = Sunday, matching Date.getDay() and the digestDays array.
+  // Which weekday is it where the work is happening, not where the server is -
+  // and is the shop even open. `digestOffReason` owns both answers so the
+  // Settings copy and the send cannot disagree.
   const weekday = new Date(today + 'T12:00:00Z').getUTCDay();
-  const days = Array.isArray(settings.notify.digestDays) && settings.notify.digestDays.length === 7
-    ? settings.notify.digestDays
-    : DEFAULT_SETTINGS.notify.digestDays;
-  if (!opts.force && !days[weekday]) {
-    return { skipped: `briefing is off on ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][weekday]}`, sent: 0, failed: 0, people: 0, day: today, hour };
+  const dayOff = digestOffReason(settings, today);
+  if (!opts.force && dayOff) {
+    return { skipped: dayOff, sent: 0, failed: 0, people: 0, day: today, hour };
   }
 
   // Everyone who could get mail, minus the ones switched off. A muted person is
@@ -8665,7 +8665,7 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
       .prepare(
         `SELECT id, at, actor_sub, actor_name, entity, entity_id, action, detail
            FROM events
-          WHERE id > ? AND entity IN ('user', 'session', 'access', 'settings')
+          WHERE id > ? AND entity IN ('user', 'session', 'access', 'settings', 'system')
           ORDER BY id LIMIT 200`,
       )
       .bind(cur.value)
@@ -8699,21 +8699,30 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
             ? await mailCountByPrefix(db, r.sub, today, 'evt:sec:')
             : 0;
           if (fact.severity === 'high' && highToday < 4) {
+            const isSystem = fact.type === 'system_error';
             const payload = buildEventMail(user, settings, {
               kind: 'security',
-              label: 'Security',
+              // A broken server and a changed password are both the admin's mail,
+              // but they are not both "Security": the label is what the person
+              // scans before opening, and "System alert" is the one that says
+              // the software is unwell rather than somebody misbehaving.
+              label: isSystem ? 'System alert' : 'Security',
               // Never reworded by the assistant: a warning is read fastest in the
               // words the person who wrote the rule chose.
-              subject: `${fact.label} - ${fact.about}`,
-              title: fact.label,
+              subject: `${isSystem ? 'Caution' : fact.label} - ${fact.about}`,
+              title: isSystem ? `Caution: ${fact.label.toLowerCase()}` : fact.label,
               // The audit line first: it is the one that names the account, the
               // role, or what was changed. `about` says who did it.
               items: [{ head: fact.detail, sub: fact.about }],
-              note: 'This goes to the owner and the admin only. Nothing in ARS was changed by this mail.',
+              note: fact.type === 'system_error'
+                ? 'Nothing in your data was touched. This is the server, not the work - it goes to the admin only, and it repeats every two hours until it stops.'
+                : 'This goes to the admin only. Nothing in ARS was changed by this mail.',
               foot: 'Activity has the full trail.',
             });
             if (!payload) continue;
-            const status = await sendEventMail(env, settings, user, payload, securityMailKey(r.sub, today, fact), 'security', today);
+            const status = await sendEventMail(env, settings, user, payload,
+              securityMailKey(r.sub, today, fact, fact.type === 'system_error' ? bucketKey(String(fact.at), 120) : ''),
+              'security', today);
             if (status === 'sent') { out.security++; out.sent++; } 
             else if (status === 'failed') { out.failed++; break; }
           } else {
@@ -12451,13 +12460,27 @@ app.notFound((c) => {
 // in the log, with a short reference that also goes to the browser: a D1 error
 // message can name a table, a query and sometimes a row, and none of that
 // belongs on a screen in the office, let alone one a customer is looking at.
-app.onError((err, c) => {
+app.onError(async (err, c) => {
   if (err instanceof HTTPException) {
     const res = err.getResponse();
     return c.newResponse(res.body, res);
   }
   const ref = crypto.randomUUID().slice(0, 8);
   console.error('UNCAUGHT', ref, c.req.method, c.req.path, (err as any)?.stack || err);
+  // One audit row per failed request, filed under `system`. The sweep reads it
+  // and mails the admin - this is the only path by which a database error, a
+  // bad binding or a code fault reaches a human without somebody opening the
+  // dashboard. The path is stored as the entity id because that is the
+  // signature: the same endpoint failing twelve times is one fact that repeats,
+  // not twelve.
+  try {
+    const line = String((err as any)?.message || err || 'error').replace(/\s+/g, ' ').slice(0, 240);
+    await logEvent(c.env.DB, { sub: null, name: null }, 'system', c.req.path.slice(0, 120), 'error',
+      `${c.req.method} ${c.req.path.slice(0, 120)} - ${line} [${ref}]`);
+  } catch {
+    // The database is the likeliest thing to be down here. Losing the notice is
+    // acceptable; losing the 500 response is not.
+  }
   return c.json({
     error: 'internal',
     message: `Something went wrong on our side and nothing was saved by that request. Try again; if it keeps happening, quote ${ref}.`,

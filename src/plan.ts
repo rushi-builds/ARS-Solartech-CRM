@@ -1230,6 +1230,25 @@ export function digestIsDue(
 }
 
 /**
+ * Why today gets no briefing, in one word an operator can check.
+ *
+ * Two reasons, and they are different questions. The weekday grid is the shop's
+ * standing week - Sunday off, Saturday half - and a declared holiday is the day
+ * the shop is shut even though the grid says open. A briefing on either is a
+ * mail that arrives while nobody is in, which is how the one that matters on a
+ * working Tuesday gets skimmed.
+ */
+export function digestOffReason(settings: Settings, today: string): string {
+  const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
+  const days = Array.isArray(settings.notify.digestDays) && settings.notify.digestDays.length === 7
+    ? settings.notify.digestDays
+    : DEFAULT_SETTINGS.notify.digestDays;
+  if (!days[weekday]) return `briefing is off on ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][weekday]}`;
+  if ((settings.holidays || []).includes(today)) return 'briefing is off on a declared holiday';
+  return '';
+}
+
+/**
  * The admin report's own minute, or the briefing's if it was left blank.
  *
  * Same window, same reasons: the report is one mail a day and a missed tick must

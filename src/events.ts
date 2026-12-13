@@ -55,7 +55,8 @@ export type SecurityFactType =
   | 'sessions_revoked'
   | 'access_requested'
   | 'access_decided'
-  | 'access_changed';
+  | 'access_changed'
+  | 'system_error';
 
 type AuditRow = {
   id: number;
@@ -80,6 +81,7 @@ const SECURITY_LABEL: Record<SecurityFactType, string> = {
   access_requested: 'Access requested',
   access_decided: 'Access request decided',
   access_changed: 'Access control changed',
+  system_error: 'Something broke on the server',
 };
 
 /**
@@ -104,6 +106,10 @@ const SECURITY_SEVERITY: Record<SecurityFactType, 'high' | 'normal'> = {
   access_requested: 'normal',
   access_decided: 'normal',
   access_changed: 'high',
+  // The server itself failing is never history: it is happening right now, and
+  // the person who can restart a binding, roll a deploy back or free a database
+  // is reading the mail within the hour.
+  system_error: 'high',
 };
 
 /**
@@ -134,6 +140,11 @@ export function securityFactOf(row: AuditRow): SecurityFact | null {
   } else if (entity === 'session') {
     if (action === 'signin_fail') type = 'signin_failures';
     else if (action === 'revoke' || action === 'revoke_others') type = 'sessions_revoked';
+  } else if (entity === 'system') {
+    // Written by the last-resort error handler, one row per request that died
+    // with a 500. The path is the signature, so an endpoint that keeps failing
+    // is one fact that repeats rather than a hundred facts.
+    if (action === 'error') type = 'system_error';
   } else if (entity === 'access') {
     if (action === 'request') type = 'access_requested';
     else if (action === 'approved' || action === 'denied') type = 'access_decided';
@@ -297,8 +308,14 @@ export function systemRecipients(
   const mute = new Set((opts.muted || []).map(String));
   const live = (users || []).filter((u) => u.active !== false && u.email && String(u.email).includes('@'));
   const role = (u: { role: string }) => String(u.role || '').toLowerCase();
-  const admins = live.filter((u) => role(u) === 'admin');
-  const pool = admins.length ? admins : live.filter((u) => role(u) === 'owner');
+  // The admin runs the machine; the owner runs the company. System and security
+  // notices are about the machine, so they go to the admin and to nobody else -
+  // no owner fallback, because an owner who receives every database hiccup stops
+  // reading the sender, and the next warning that mattered goes with it. A
+  // workspace with no admin account gets no system mail at all; the Settings
+  // card says so, and that is a smaller failure than teaching the owner to
+  // filter us.
+  const pool = live.filter((u) => role(u) === 'admin');
   return pool
     .filter((u) => !isSelfAction(opts.actorSub, u.sub))
     .filter((u) => opts.severity === 'high' || !mute.has(String(u.sub)))

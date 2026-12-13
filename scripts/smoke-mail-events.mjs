@@ -109,13 +109,16 @@ console.log('\nthe admin hears about it - and the owner does not');
   const mutedHigh = securityRecipients(people, ['u2'], 'high', null).map((r) => r.sub);
   ok(mutedHigh.includes('u2'), 'but never out of a warning that matters', mutedHigh.join(','));
 
-  // No admin account at all: the owner is the only person who runs anything, and
-  // silence would be worse than the wrong desk.
+  // No admin account at all: nobody gets system mail. The owner used to be the
+  // fallback, and that is exactly the envelope he asked us to stop sending - an
+  // owner who receives every database hiccup learns to filter the sender, and
+  // then misses the one that mattered. A workspace with no admin is a workspace
+  // with nobody running the machine, and it is told so in Settings.
   const onlyOwner = [{ sub: 'u1', email: 'owner@x.com', role: 'owner', active: true },
     { sub: 'u4', email: 'design@x.com', role: 'editor', active: true }];
   const fallback = securityRecipients(onlyOwner, [], 'high', null).map((r) => r.sub);
-  ok(fallback.length === 1 && fallback[0] === 'u1',
-    'with no admin at all the owner is the fallback', fallback.join(','));
+  ok(fallback.length === 0,
+    'with no admin at all nobody is mailed, not even the owner', fallback.join(','));
 
   // ...but the moment an admin exists, the owner is out of it for good.
   const withAdmin = [...onlyOwner, { sub: 'u2', email: 'admin@x.com', role: 'admin', active: true }];
@@ -188,6 +191,33 @@ console.log('\nthe app line follows the same rule');
   ok(noticeFor(settings, 3, '2026-11-25', []) === '', 'and the app never writes on a Wednesday');
 }
 
+console.log('\na server that breaks tells the admin, and only the admin');
+{
+  // The row the last-resort error handler writes: entity `system`, the path as
+  // the entity id, the message in the detail.
+  const fact = securityFactOf({
+    id: 91, at: '2026-12-02T05:10:00Z', actor_sub: null, actor_name: null,
+    entity: 'system', entity_id: '/api/orders', action: 'error',
+    detail: 'GET /api/orders - D1_ERROR: no such table [a1b2c3d4]',
+  });
+  ok(!!fact, 'a failed request is a fact');
+  ok(fact.type === 'system_error', 'filed as a system error');
+  ok(fact.severity === 'high', 'and urgent enough to be mailed at once');
+  ok(fact.about === '/api/orders', 'the path is the signature', fact.about);
+  ok(/D1_ERROR/.test(fact.detail), 'the message rides along for the admin to read');
+  ok(securityFactOf({ id: 1, at: '', entity: 'order', action: 'update' }) === null,
+    'and ordinary work still mails nobody');
+
+  // One warning per two hours per signature: a crash loop is one fact repeating,
+  // not four hundred envelopes.
+  const at = (h, m) => `2026-12-02T${String(h).padStart(2, '0')}:${m}:00Z`;
+  const k1 = securityMailKey('u2', '2026-12-02', fact, bucketKey(at(4, 10), 120));
+  const k2 = securityMailKey('u2', '2026-12-02', fact, bucketKey(at(5, 50), 120));
+  const k3 = securityMailKey('u2', '2026-12-02', fact, bucketKey(at(6, 10), 120));
+  ok(k1 === k2, 'the same fault inside one two-hour window is one mail');
+  ok(k1 !== k3, 'but the next window it is told again', `${k1} vs ${k3}`);
+}
+
 console.log('\nthe mail itself');
 {
   const settings = { notify: { fromName: 'ARS Solartech', digestAt: '09:00', tz: 'Asia/Kolkata' } };
@@ -197,13 +227,13 @@ console.log('\nthe mail itself');
     subject: 'New account created - ravi@x.com',
     title: 'New account created',
     items: [{ head: 'ravi@x.com · by Owner', sub: 'Created with role Editor' }],
-    note: 'This goes to the owner and the admin only.',
+    note: 'This goes to the admin only.',
     foot: 'Activity has the full trail.',
   });
   ok(!!mail && mail.to === 'admin@x.com', 'an event mail is addressed to the person it is for');
   ok(/New account created/.test(mail.html) && /ravi@x\.com/.test(mail.html), 'and carries the fact');
   ok(/Rita, this is in the CRM/.test(mail.text), 'and greets them by name in the text part');
-  ok(/This goes to the owner and the admin only/.test(mail.text), 'and says who it is for and why');
+  ok(/This goes to the admin only/.test(mail.text), 'and says who it is for and why');
   ok(mail.summary.mine === 1, 'the summary counts the fact');
 
   const nasty = buildEventMail(user, settings, {

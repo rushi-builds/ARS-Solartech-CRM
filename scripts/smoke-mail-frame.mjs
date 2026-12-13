@@ -73,7 +73,14 @@ for (const [name, payload] of mails) {
   ok(html.startsWith('<!doctype html><html><head><meta charset="utf-8">'), `${name}: the same page opens`);
   ok(/background:#eff1f4/.test(html), `${name}: on the same grey page`);
   ok(/border-radius:12px;overflow:hidden/.test(html), `${name}: in the same card`);
-  ok(html.includes('/brand-mark.png'), `${name}: with the mark at the top`);
+  // The header had the logo as a remote <img> and every inbox that blocks
+  // pictures - Gmail's default for a new sender - showed a torn-page icon.
+  // The lockup is drawn now: nothing to load, so nothing to break.
+  ok(!/<img/i.test(html), `${name}: with no picture to block or break`);
+  ok(/font-size:22px;line-height:22px;font-weight:800;letter-spacing:-\.7px;color:#e0231f">ARS</.test(html),
+    `${name}: the wordmark in the brand red`);
+  ok(/letter-spacing:\.2em;text-transform:uppercase;color:#7b8493/.test(html),
+    `${name}: and SOLAR TECH under it`);
   ok(/·&nbsp; /.test(html), `${name}: one line saying what the mail is`);
   ok(/automatically generated email, please do not reply to it/.test(html), `${name}: and the same closing line`);
   ok(/padding:14px 26px;border-top:1px solid #eef1f4/.test(html), `${name}: in the same footer band`);

@@ -192,20 +192,23 @@ function mailDay(at?: string, iso = false): string {
  * The top of every mail: the firm's own mark, one line saying what this is, and
  * the day on the right.
  *
- * The mark is the site's own image, so a mail and the app cannot drift apart.
- * Where there is no address to load it from (a preview before the workspace is
- * known, a test harness), the firm name is printed instead - a broken image is
- * worse than a word.
+ * The mark is drawn in the mail, not fetched by it. It used to be an `<img>` at
+ * `<origin>/brand-mark.png`, and every inbox that blocks pictures - which is the
+ * default in Gmail for a sender a person has not written to yet, and the default
+ * for a corporate mail server looking at an outside domain - showed the same
+ * thing: a torn-page icon where the logo belongs. The header has to survive that
+ * silently, so the lockup is text and CSS: the wordmark in the brand red, the
+ * second line under it, and the firm name again on the right. Nothing to load,
+ * nothing to block, and the same on every client and in a plain-text preview.
  */
 export function mailHeader(o: { firm: string; origin?: string; label: string; when?: string; isoDay?: boolean }): string {
   const firm = esc(o.firm || 'ARS Solartech');
   const origin = String(o.origin || '').replace(/\/+$/, '');
-  // The mark is the site's own image, so a mail and the app cannot drift apart.
-  // Where there is no address to load it from, the firm's name is printed
-  // instead - a broken image is worse than a word.
-  const mark = origin
-    ? `<img src="${esc(origin)}/brand-mark.png" alt="${firm}" height="44" style="height:44px;width:auto;display:block;border:0;outline:none">`
-    : `<span style="font-size:14px;letter-spacing:.12em;text-transform:uppercase;color:#111827;font-weight:800">${firm}</span>`;
+  void origin;
+  const mark = `<span style="display:inline-block;line-height:1;text-align:left">`
+    + `<span style="display:block;font-size:22px;line-height:22px;font-weight:800;letter-spacing:-.7px;color:#e0231f">ARS</span>`
+    + `<span style="display:block;margin-top:2px;font-size:7px;line-height:9px;letter-spacing:.2em;text-transform:uppercase;color:#7b8493;font-weight:700">Solar Tech</span>`
+    + `</span>`;
   // The faint band the drawing puts behind the mark, so the header reads as a
   // header and not as the first paragraph of the letter.
   return `<tr><td style="padding:16px 26px;border-bottom:1px solid #eef1f4;background:#fbfbfd">
