@@ -1174,7 +1174,20 @@ export const parse = (s: string): Date => {
   return ok ? new Date(ok + 'T00:00:00Z') : new Date(NaN);
 };
 
-export const todayISO = (now: Date = new Date()): string => iso(now);
+/**
+ * The shop's own date - not the server's.
+ *
+ * The Worker runs in UTC, and for five and a half hours every evening in Pune
+ * that is *yesterday*. The dashboard said 13 December at 00:27 on the 14th
+ * because every "today" in the app was `new Date().toISOString()`: correct on
+ * the server's clock, a day behind on the one the shop reads out loud. Between
+ * midnight and 05:30 IST that put yesterday's date, yesterday's overdue list and
+ * yesterday's mail day on the screen.
+ *
+ * The app uses Asia/Kolkata as the shop calendar. Callers that explicitly need
+ * another calendar can supply a timezone.
+ */
+export const todayISO = (now: Date = new Date(), tz = 'Asia/Kolkata'): string => zonedNow(tz, now).date;
 
 /**
  * The wall-clock date and hour in a given IANA timezone.

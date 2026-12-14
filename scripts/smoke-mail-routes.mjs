@@ -96,6 +96,14 @@ try {
     await new Promise((r) => setTimeout(r, 500));
   }
 
+  // Image proxies fetch without a login cookie. Verify the actual public asset,
+  // not just the path written into the HTML (the SPA also returns 200 for 404s).
+  const logo = await fetch(BASE + '/mail-logo.png');
+  const bytes = Buffer.from(await logo.arrayBuffer());
+  ok(logo.status === 200 && /^image\/png/i.test(logo.headers.get('content-type') || '') &&
+    bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+    'the logo is a real publicly accessible PNG without a login');
+
   const setup = await api('/api/auth/setup', {
     method: 'POST', body: JSON.stringify({ name: 'Owner', email: 'owner@ars.test', password: 'OwnerPass123!' }),
   });
@@ -130,8 +138,12 @@ try {
 
   const boot = await api('/api/bootstrap', {}, owner);
   const settings = boot.json.settings;
+  // The clock the briefing is scheduled against is the configured zone (UTC
+  // here), but the weekday a saved line belongs to is the shop's day - the same
+  // one the app files "today" under. Between 00:00 and 05:30 IST those are two
+  // different weekdays, and the fixture used to pick the server's.
   const nowHHMM = new Date().toISOString().slice(11, 16);
-  const today = new Date().getUTCDay();
+  const today = new Date(Date.now() + 5.5 * 3600000).getUTCDay();
   const otherDay = (today + 3) % 7;
   settings.notify = {
     ...settings.notify,
@@ -211,6 +223,7 @@ try {
   ok(!!one, 'a briefing went out', `${first.length} mails`);
   ok(one && one.from === 'ARS Solartech <briefing@arssolartech.co.in>', 'from the briefing address', one && one.from);
   ok(one && one.replyTo === 'replies@arssolartech.co.in', 'with the reply-to set for that stream', one && one.replyTo);
+  ok(one && one.html.includes('<img src="https://cloud.arssolartech.co.in/mail-logo.png"'), 'the provider receives the real logo image');
 
   console.log('\nthe admin report goes to the admin, and not the owner');
   // The admin runs the workspace; the owner runs the company. A report about

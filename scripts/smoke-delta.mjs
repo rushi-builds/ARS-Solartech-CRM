@@ -158,6 +158,15 @@ try {
   ok(Object.keys(quiet.body.changes || {}).length === 0, 'and the delta is empty');
   ok(quiet.bytes < 400, 'and it is tiny', `${quiet.bytes} B`);
 
+  // A tab left open across midnight has the same revision, but all of its
+  // date-derived numbers need a fresh snapshot even with no writes.
+  const sameDay = await measure(`/api/delta?seq=${seq0}&rev=${encodeURIComponent(first.snap.revision)}&day=${first.snap.today}`);
+  ok(sameDay.body.note === 'delta', 'same calendar day keeps the cheap delta');
+  const previousDay = new Date(Date.parse(first.snap.today + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+  const nextDay = await measure(`/api/delta?seq=${seq0}&rev=${encodeURIComponent(first.snap.revision)}&day=${previousDay}`);
+  ok(nextDay.body.note === 'full' && nextDay.body.snapshot?.today === first.snap.today,
+    'a tab from yesterday receives a fresh snapshot without a database write');
+
   /* ── 3. one order edited ── */
   const target = client.orders[0].id;
   const res1 = await fetch(BASE + '/api/orders/' + encodeURIComponent(target), {

@@ -1,22 +1,7 @@
 /**
- * Management, and the floors it hands out.
- *
- * A person sits in exactly one department. When that department is Management -
- * the one that manages - the floors they look after are given to them in Access
- * control, one at a time, each with its own ticks: "Saurabh: Production, these;
- * Dispatch, those." Nothing else changes hands: the account is still one account,
- * and the team list, the assignment rules and the hand-over alerts still read the
- * same department list they always did.
- *
- * Three things have to be true for that to be worth anything, and this pins all
- * three:
- *   1. the rule - a granted floor answers with its own ticks, for that one person,
- *      and leaves everybody else on that floor alone;
- *   2. the screen - the person is drawn once, under Management, with their floors
- *      as chips, and the Access card edits each floor's ticks against that chip;
- *   3. the Worker - granting a floor puts it on the account (so assignment and
- *      alerts follow), takes it off again when the grant goes, and refuses the
- *      whole matrix to anybody without the Users power.
+ * Management people can cover several departments with one personal access list.
+ * Legacy per-department grants remain readable until the admin edits that list;
+ * assignment, alerts and other people's department rules remain independent.
  */
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -151,7 +136,7 @@ console.log('\nthe team list: one card, under Management, with the other floors 
     (/<h3>([^<]+)</.exec(out) || [])[1]);
 }
 
-console.log('\nthe Access card: one chip per department, and the ticks belong to the chip');
+console.log('\nthe Access card: one list shared by every department');
 {
   const window = await page(`
     S.d = S.d || {};
@@ -161,6 +146,7 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
         depts: '["Management","Production","Dispatch"]', active: 1 },
     ];
     S.d.meta = { depts: ['Management', 'Production', 'Dispatch', 'Design'] };
+    S.d.accessPersonCaps = { u9: ['ps', 'pf', 'page_dashboard', 'page_production'] };
     S.d.capabilities = { users: true, settings: true };
     S.d.settings = {
       access: { editor: ['order', 'ps', 'pf'], owner: ['order'] },
@@ -179,8 +165,8 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
   ok(pills.every((c) => !!c.querySelector('.pill-dot')),
     'and every pill carries the little circle that decides the card');
   ok(!!d.querySelector('[data-grant-pick]'), 'and there is a way to give him another one');
-  ok(/Saurabh gets these\./.test(d.querySelector('.access-scope').textContent),
-    'the line under the chips names the person and nothing else',
+  ok(/one access list for all departments/.test(d.querySelector('.access-scope').textContent),
+    'the line explains the shared access list',
     d.querySelector('.access-scope').textContent);
 
   // Picking a granted floor switches the ticks to that floor's grant.
@@ -190,15 +176,15 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
   const onPill = [...p2.querySelectorAll('.dept-pill')]
     .find((c) => /Production/.test(c.querySelector('.pill-name').textContent));
   ok(onPill && onPill.classList.contains('is-on'), 'the slipped-to floor is the one that is open');
-  ok(/Saurabh gets these in Production\./.test(p2.querySelector('.access-scope').textContent),
-    'and the line says which floor', p2.querySelector('.access-scope').textContent);
+  ok(/one access list for all departments/.test(p2.querySelector('.access-scope').textContent),
+    'and the same list is shown on each chip', p2.querySelector('.access-scope').textContent);
   const ticked = (doc) => [...doc.querySelectorAll('[data-access-tick]')].filter((b) => b.checked)
     .map((b) => b.dataset.accessTick).sort().join(',');
   // Production's own ticks live on the Production floor's tab now, so the panel
   // has to be on that page before it can show them.
   const prodPage = (window.eval("S.accessUI.page = 'page_production'"), window.eval('accessCardHtml(true, true)'));
   const p3 = new JSDOM(`<body>${prodPage}</body>`).window.document;
-  ok(ticked(p3) === 'pf,ps', 'the boxes show what was ticked for him there, not the floor\'s rule', ticked(p3));
+  ok(ticked(p3) === 'pf,ps', 'the boxes show the server effective access on every chip', ticked(p3));
   ok(!!p2.querySelector('[data-act="access-grant-off"]'), 'and the floor can be taken back');
   ok(/\.dept-pill/.test(css) && /\.pill-dot\.is-on::after/.test(css),
     'the circle fills when it is picked, and animates there');
@@ -213,6 +199,7 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
         depts: '["Management","Production"]', active: 1 },
     ];
     S.d.meta = { depts: ['Management', 'Production'] };
+    S.d.accessPersonCaps = { u9: ['ps', 'page_production'] };
     S.d.capabilities = { users: true, settings: true };
     S.d.settings = { access: { editor: ['order', 'ps'], owner: ['order'] }, accessPeople: {},
       accessDept: { Production: ['ps'] }, accessGrants: { u9: {} }, accessCustom: [], company: {}, notify: {} };
@@ -222,8 +209,8 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
   const fresh = new JSDOM(`<body>${empty.eval('accessCardHtml(true, true)')}</body>`).window.document;
   const freshTicked = [...fresh.querySelectorAll('[data-access-tick]')].filter((b) => b.checked)
     .map((b) => b.dataset.accessTick).sort().join(',');
-  ok(freshTicked === 'ps', 'a floor just added starts from that floor\'s rule, on screen', freshTicked);
-  empty.eval(`S.d.settings.accessGrants = { u9: { Production: [] } };`);
+  ok(freshTicked === 'ps', 'the shared list starts from the server effective access', freshTicked);
+  empty.eval(`S.d.settings.accessPeople = { u9: [] };`);
   const none = new JSDOM(`<body>${empty.eval('accessCardHtml(true, true)')}</body>`).window.document;
   ok([...none.querySelectorAll('[data-access-tick]')].filter((b) => b.checked).length === 0,
     'and a saved empty list really is nothing, not "fall back to the rule"',
@@ -244,6 +231,7 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
           depts: '["Design"]', active: 1 },
       ];
       S.d.meta = { depts: ['Management', 'Production', 'Dispatch', 'Design', 'Store'] };
+      S.d.accessPersonCaps = { u9: ['ps', 'dsp', 'page_dashboard'] };
       S.d.capabilities = { users: true, settings: true };
       S.d.settings = { access: { editor: ['order'], owner: ['order'] }, accessPeople: {},
         accessDept: {}, accessGrants: { u9: { Production: ['ps'], Dispatch: ['dsp'] } },
@@ -361,6 +349,7 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
             depts: '["Management"]', active: 1 },
         ];
         S.d.meta = { depts: ['Management', 'Sales', 'Purchase'] };
+        S.d.accessPersonCaps = { u9: ['page_dashboard'] };
         S.d.capabilities = { users: true, settings: true };
         S.d.settings = { access: { editor: ['order'], owner: ['order'] }, accessPeople: {},
           accessDept: {}, accessGrants: {}, profileDepts: {}, accessCustom: [], company: {}, notify: {} };
@@ -394,8 +383,82 @@ console.log('\nthe Access card: one chip per department, and the ticks belong to
   // The own-department view is the person's own list, as before.
   window.eval(`S.accessUI.scope = '';`);
   const ownAgain = new JSDOM(`<body>${window.eval('accessCardHtml(true, true)')}</body>`).window.document;
-  ok(ownAgain.querySelector('.access-scope').textContent === 'Saurabh gets these.',
-    'and with no floor open the ticks are his own');
+  ok(/one access list for all departments/.test(ownAgain.querySelector('.access-scope').textContent),
+    'the person always has one shared list');
+}
+
+console.log('\na Management person has one list on every floor');
+{
+  const window = await page(`
+    S.d = S.d || {};
+    S.d.me = { sub: 'admin', name: 'Admin', role: 'admin', accessControl: true };
+    S.d.users = [
+      { sub: 'u9', name: 'Saurabh', role: 'editor', dept: 'Management',
+        depts: '["Management","Production","Sales","Dispatch"]', active: 1 },
+      { sub: 'u5', name: 'Priya', role: 'editor', dept: 'Production', active: 1 }
+    ];
+    S.d.meta = { depts: ['Management', 'Production', 'Sales', 'Dispatch'] };
+    S.d.capabilities = { users: true, settings: true };
+    S.d.settings = { access: { editor: [] }, accessPeople: {},
+      accessDept: { Production: ['ps'] },
+      accessGrants: { u9: { Production: ['ps'], Sales: ['lead'], Dispatch: ['dsp'] } },
+      accessCustom: [], company: {}, notify: {} };
+    S.d.accessPersonCaps = { u9: ['ps', 'lead', 'dsp', 'page_dashboard'] };
+    S.accessUI = { dept: 'Management', sub: 'u9', scope: '', page: 'page_dashboard' };
+  `);
+  const snapshot = (dept, scope = '') => {
+    window.eval(`S.accessUI.dept = ${JSON.stringify(dept)}; S.accessUI.scope = ${JSON.stringify(scope)};`);
+    return new JSDOM(`<body>${window.eval('accessCardHtml(true, true)')}</body>`).window.document;
+  };
+  window.eval("accessStageBegin('another change'); S.d.settings.accessDept.Production = [];");
+  let stale = snapshot('Management');
+  ok(stale.querySelector('[data-access-page="page_dashboard"]').disabled &&
+    /save or discard/i.test(stale.body.textContent), 'old server baseline cannot overwrite other unsaved permission changes', `${stale.querySelector('[data-access-page="page_dashboard"]')?.disabled} / ${stale.querySelector('.access-why')?.textContent}`);
+  window.eval('accessDiscardStaged(true)');
+  const mgmt = snapshot('Management');
+  ok(mgmt.querySelector('[data-access-page="page_dashboard"]').checked, 'existing effective dashboard permission is ticked in Management');
+  for (const dept of ['Production', 'Sales', 'Dispatch']) {
+    const doc = snapshot(dept);
+    const box = doc.querySelector('[data-access-page="page_dashboard"]');
+    ok(box.checked && box.disabled, `${dept} shows the same tick, read-only`);
+    ok(/edit under Management/i.test(doc.querySelector('.access-scope').textContent), `${dept} explains where to edit`);
+  }
+  snapshot('Management', 'Production');
+  window.eval("applyPageTick('page_dashboard', false)");
+  ok(!window.eval("S.d.settings.accessPeople.u9.includes('page_dashboard')"), 'unticking on a Management chip changes the shared list');
+  for (const key of ['ps', 'lead', 'dsp']) {
+    ok(window.eval(`S.d.settings.accessPeople.u9.includes(${JSON.stringify(key)})`), `unrelated legacy ${key} permission is preserved`);
+  }
+  for (const dept of ['Management', 'Production', 'Sales', 'Dispatch']) {
+    const box = snapshot(dept).querySelector('[data-access-page="page_dashboard"]');
+    ok(!box.checked, `untick is reflected in ${dept} before saving`);
+  }
+  window.eval("S.accessUI.dept='Management'; applyPageTick('page_dashboard', true)");
+  window.eval("S.d.settings.accessDept.Management = [...S.d.settings.accessPeople.u9];");
+  window.eval("window.__keepRender = render; render = () => {};");
+  await window.eval("ACTIONS['save-access']()");
+  window.eval("render = window.__keepRender;");
+  const saved = window.__net.puts.at(-1);
+  ok(saved?.accessPeople?.u9?.includes('page_dashboard'), 'save keeps the personal list even when it matches the Management rule');
+  ok(JSON.stringify(saved?.accessDept?.Production) === JSON.stringify(['ps']), 'another person’s department rule is unchanged');
+  for (const dept of ['Management', 'Production', 'Sales', 'Dispatch']) {
+    ok(snapshot(dept).querySelector('[data-access-page="page_dashboard"]').checked, `saved tick is visible in ${dept}`);
+  }
+  window.eval(`
+    S.d.users.push({ sub: 'u8', name: 'Other primary', role: 'editor', dept: 'Production',
+      depts: '["Production","Management","Dispatch"]', active: 1 });
+    S.d.settings.accessPeople.u8 = ['page_dashboard'];
+    S.accessUI.dept = 'Production'; S.accessUI.sub = 'u8'; S.accessUI.scope = '';
+  `);
+  const otherPrimary = new JSDOM(`<body>${window.eval('accessCardHtml(true, true)')}</body>`).window.document;
+  ok(otherPrimary.querySelector('[data-access-page="page_dashboard"]').checked &&
+     otherPrimary.querySelector('[data-access-page="page_dashboard"]').disabled,
+    'Management as a second department also uses the one Management list');
+  window.eval("S.accessUI.dept = 'Management';");
+  const secondMgmt = new JSDOM(`<body>${window.eval('accessCardHtml(true, true)')}</body>`).window.document;
+  ok(!secondMgmt.querySelector('[data-access-page="page_dashboard"]').disabled,
+    'that person’s list is edited under Management, not their primary floor');
+  window.close();
 }
 
 console.log('\nall of it: one person, one new department, saved');
@@ -500,6 +563,42 @@ console.log('\nall of it: one person, one new department, saved');
     'and an editor cannot take the list away either', String(viewerCard.status));
   ok(JSON.stringify(((await boot(sc)).settings.profileDepts || {})[saurabhUser.sub]) === JSON.stringify(['Production']),
     'the stored list survived that try');
+
+  console.log('\nthe server keeps the same personal permissions across three departments');
+  const managerRes = await fetch(`${BASE}/api/users`, { method: 'POST', headers: { ...H, cookie: oc },
+    body: JSON.stringify({ name: 'Manager', email: 'manager-multi@ars.test', password: 'EditorPass123!',
+      role: 'manager', dept: 'Management', depts: ['Management', 'Sales'] }) });
+  const manager = (await managerRes.json()).user;
+  const managerBaseline = (await boot(ac)).accessPersonCaps[manager.sub] || [];
+  ok(!managerBaseline.includes('users'), 'role presets do not silently grant access-matrix authority');
+  const mc = await login('manager-multi@ars.test');
+  ok(!(await boot(mc)).me.accessControl, 'that manager cannot edit the access matrix');
+  const shared = await mk('Multi', 'multi@ars.test', 'Management');
+  const sharedSub = shared.sub;
+  const allFloors = ['Production', 'Sales', 'Dispatch'];
+  const legacy = { ...((await readSettings()).accessGrants || {}),
+    [sharedSub]: { Production: ['ps'], Sales: ['lead'], Dispatch: ['dsp'] } };
+  const madeFloors = await putSettings({ accessGrants: legacy });
+  ok(madeFloors.status === 200, 'three departments are added by the admin');
+  const mb = await boot(ac);
+  const mbCaps = (mb.accessPersonCaps || {})[sharedSub] || [];
+  ok(['ps', 'lead', 'dsp'].every((key) => mbCaps.includes(key)),
+    'the editor receives the server’s existing effective permissions');
+  const multiCookie = await login('multi@ars.test');
+  ok(!(await boot(multiCookie)).accessPersonCaps, 'other accounts cannot read the editor’s permission map');
+  const chosen = [...new Set([...mbCaps, 'page_dashboard'])];
+  const savedShared = await putSettings({ accessPeople: { [sharedSub]: chosen }, accessGrants: legacy });
+  ok(savedShared.status === 200, 'one personal list saves for the account');
+  const multiAfter = await boot(multiCookie);
+  ok(multiAfter.capabilities.page_dashboard === true && allFloors.every((d) => deptList(
+    (multiAfter.users || []).find((u) => u.sub === sharedSub)?.depts).includes(d)),
+    'the account has the dashboard and keeps all three departments');
+  ok(['ps', 'lead', 'dsp'].every((key) => multiAfter.capabilities[key]), 'previous work remains available');
+  const beforeOther = (await boot(pc)).capabilities.ps;
+  const untick = chosen.filter((k) => k !== 'page_dashboard');
+  await putSettings({ accessPeople: { [sharedSub]: untick }, accessGrants: legacy });
+  ok((await boot(multiCookie)).capabilities.page_dashboard === false, 'unticking the single list actually closes the dashboard');
+  ok((await boot(pc)).capabilities.ps === beforeOther, 'another Production person is unaffected');
 
   const emptied = await putSettings({ accessGrants: {} });
   ok(emptied.status === 200, 'taking the department back is accepted', String(emptied.status));

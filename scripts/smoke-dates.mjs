@@ -135,6 +135,18 @@ eq(words.planChip, true, 'the planned chip shows the planned day');
 eq(words.late, true, 'a step past its day says how late it is');
 eq(words.today, '12 Nov 26', 'and today is written the same way');
 
+/* ── which day it is ─────────────────────────────────────────── */
+// Reported from a phone: "13 dec dikha raha he balki abhi 12:27 baje 14 tarikh
+// shuru hui". 00:27 IST on the 14th is 18:57 UTC on the 13th, and every "today"
+// in the app was the server's UTC date. The shop's date is the one on the clock
+// in the office.
+eq(plan.todayISO(new Date('2026-12-13T18:57:00Z')), '2026-12-14', '00:27 IST is the 14th');
+eq(plan.todayISO(new Date('2026-12-13T18:29:00Z')), '2026-12-13', '23:59 IST is still the 13th');
+eq(plan.todayISO(new Date('2026-12-13T12:00:00Z')), '2026-12-13', 'midday is the same day in both zones');
+eq(plan.todayISO(new Date('2026-12-31T19:00:00Z')), '2027-01-01', 'and it rolls the year over in January');
+eq(plan.todayISO(new Date('2026-12-13T18:57:00Z'), 'UTC'), '2026-12-13',
+  'a workspace that really is on UTC keeps its own day');
+
 if (problems.length) {
   console.error('FAIL - date maths:');
   problems.forEach((p) => console.error('  • ' + p));

@@ -92,7 +92,9 @@ try {
     body: JSON.stringify({ name: 'Suresh', role: 'editor', dept: 'Production', email: 'suresh@arssolartech.com', password: 'Passw0rd!aa' }) }, cookie).then((r) => r.json)).user;
   ok(!!ravi?.sub && !!suresh?.sub, 'two department accounts exist');
 
-  const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  // Build fixtures in the same calendar as the shop.
+  const shopDay = (n = 0) => new Date(Date.now() + 5.5 * 3600000 + n * 86400000).toISOString().slice(0, 10);
+  const day = shopDay;
   await api('/api/orders', { method: 'POST', headers: JSONH,
     body: JSON.stringify({ customer: 'Sunrise Solar', mt: 8, due_date: day(30), conf_date: day(-30) }) }, cookie);
   await api('/api/orders', { method: 'POST', headers: JSONH,

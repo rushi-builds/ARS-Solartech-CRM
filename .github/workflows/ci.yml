@@ -108,6 +108,8 @@ jobs:
       # boxes rather than a second model.
       - name: Smoke-test the access pages
         run: npm run smoke:access-pages
+      - name: One access list for multi-department Management members
+        run: npm run smoke:grants
       # The chase card asks one question with five answers, and Auto is a ladder
       # the Worker owns. This imports that function and proves the page says the
       # same thing, so the two cannot drift apart.

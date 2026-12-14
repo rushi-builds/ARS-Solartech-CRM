@@ -189,26 +189,18 @@ function mailDay(at?: string, iso = false): string {
 }
 
 /**
- * The top of every mail: the firm's own mark, one line saying what this is, and
- * the day on the right.
- *
- * The mark is drawn in the mail, not fetched by it. It used to be an `<img>` at
- * `<origin>/brand-mark.png`, and every inbox that blocks pictures - which is the
- * default in Gmail for a sender a person has not written to yet, and the default
- * for a corporate mail server looking at an outside domain - showed the same
- * thing: a torn-page icon where the logo belongs. The header has to survive that
- * silently, so the lockup is text and CSS: the wordmark in the brand red, the
- * second line under it, and the firm name again on the right. Nothing to load,
- * nothing to block, and the same on every client and in a plain-text preview.
+ * The same original ARS Solartech logo heads every HTML mail. A public HTTPS
+ * image works with inbox image proxies; alt text and the plain-text message
+ * remain readable when the recipient chooses not to load remote images.
  */
 export function mailHeader(o: { firm: string; origin?: string; label: string; when?: string; isoDay?: boolean }): string {
   const firm = esc(o.firm || 'ARS Solartech');
-  const origin = String(o.origin || '').replace(/\/+$/, '');
-  void origin;
-  const mark = `<span style="display:inline-block;line-height:1;text-align:left">`
-    + `<span style="display:block;font-size:22px;line-height:22px;font-weight:800;letter-spacing:-.7px;color:#e0231f">ARS</span>`
-    + `<span style="display:block;margin-top:2px;font-size:7px;line-height:9px;letter-spacing:.2em;text-transform:uppercase;color:#7b8493;font-weight:700">Solar Tech</span>`
-    + `</span>`;
+  let logoOrigin = 'https://cloud.arssolartech.co.in';
+  try {
+    const url = new URL(String(o.origin || ''));
+    if (url.protocol === 'https:') logoOrigin = url.origin;
+  } catch { /* Cron or a malformed origin: use the public production asset. */ }
+  const mark = `<img src="${esc(logoOrigin)}/mail-logo.png" alt="ARS Solartech" width="120" height="73" style="display:block;width:120px;height:73px;border:0;outline:none;text-decoration:none">`;
   // The faint band the drawing puts behind the mark, so the header reads as a
   // header and not as the first paragraph of the letter.
   return `<tr><td style="padding:16px 26px;border-bottom:1px solid #eef1f4;background:#fbfbfd">

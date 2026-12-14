@@ -152,6 +152,28 @@ async function main() {
     window.close();
   }
 
+  /* An open dashboard must repaint after the shop calendar rolls over. */
+  {
+    console.log('midnight refresh repaints the actual dashboard');
+    const { window, q } = buildPage();
+    await wait(100);
+    let requested = '';
+    window.fetch = async (path) => {
+      requested = String(path);
+      return { ok: true, status: 200, json: async () => ({
+        note: 'full', revision: '10', seq: 4,
+        snapshot: { ...bootstrap, today: '2026-11-24' },
+      }) };
+    };
+    window.eval('SYNC.busyUntil = 0');
+    await window.eval('syncPull()');
+    ok(requested.includes('day=2026-11-23'), 'the sync request carries the displayed day', requested);
+    ok(window.eval('S.d.today') === '2026-11-24', 'the new snapshot replaces the old day');
+    ok(q('#todayPill') && /24/.test(q('#todayPill').textContent),
+      'the visible date repaints without a reload', q('#todayPill')?.textContent);
+    window.close();
+  }
+
   /* ── 2. a fetch that never settles must not wedge the loop ── */
   {
     console.log('\na hung delta fetch is abandoned, not waited on');
@@ -196,7 +218,7 @@ async function main() {
     console.log('\na screen that has not synced in a while keeps trying');
     const { window, state } = buildPage();
     await wait(120);
-    window.eval('SYNC.lastSync = Date.now() - 10 * 60 * 1000;');
+    window.eval('SYNC.lastSync = Date.now() - 10 * 60 * 1000; SYNC.busyUntil = 0;');
     const before = state.deltaCalls;
     window.eval('syncTick()');
     await wait(80);
