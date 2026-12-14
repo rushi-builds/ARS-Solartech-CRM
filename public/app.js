@@ -89,6 +89,12 @@ function n1(v) {
   if (!Number.isFinite(x)) return '-';
   return String(Math.round(x * 10) / 10);
 }
+// An individual order can be entered in kilograms, so rounding it to one
+// decimal tonne would hide or misstate the quantity on the order and its papers.
+function orderMt(v) {
+  const x = Number(v);
+  return Number.isFinite(x) ? String(x) : '-';
+}
 /** Millimetre-accurate: a cut length is written 1.600, not 1.6. */
 function n3(v) {
   const x = Number(v);
@@ -4077,7 +4083,7 @@ function orderRow(o) {
       ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</td>
     <td data-label="Customer"><span class="cust">${esc(o.customer || '-')}</span>
       <small class="sub-line">${esc(o.project || '')}${o.sales_owner ? (o.project ? ' · ' : '') + 'taken by ' + esc(o.sales_owner) : ''}</small></td>
-    <td class="num" data-label="MT">${n1(o.mt)}<small class="unit">MT</small>${orderRate(o) === null ? '' : `<small class="sub-line" style="text-align:right">${inr(orderValue(o).basic)}</small>`}</td>
+    <td class="num" data-label="MT">${orderMt(o.mt)}<small class="unit">MT</small>${orderRate(o) === null ? '' : `<small class="sub-line" style="text-align:right">${inr(orderValue(o).basic)}</small>`}</td>
     <td data-label="Confirmed">${fmt(o.conf_date)}</td>
     <td data-label="Due">${fmt(o.due_date)}</td>
     <td data-label="With whom"><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.dept)}${o.live.head ? ' · ' + esc(o.live.head) : ''}</small></td>
@@ -5214,14 +5220,14 @@ function openDrawer(id, silent) {
         <span class="hint">${esc(o.live.stage || '')}</span>
       </div>
       <div class="kv">
-        <div><div class="k">Quantity</div><div class="v">${n1(o.mt)} MT</div></div>
+        <div><div class="k">Quantity</div><div class="v">${orderMt(o.mt)} MT</div></div>
         <div><div class="k">Capacity</div><div class="v">${n1(o.kwp)} kWp</div></div>
         <div><div class="k">Structure</div><div class="v">${esc(o.structure_type || '-')}</div></div>
         <div><div class="k">PO date</div><div class="v">${fmt(o.po_date)}</div></div>
         <div><div class="k">Confirmed</div><div class="v">${fmt(o.conf_date)}</div></div>
         <div><div class="k">Customer due</div><div class="v">${fmt(o.due_date)}</div></div>
         <div><div class="k">Forecast dispatch</div><div class="v">${fmt(o.live.forecastDispatch)}</div></div>
-        <div><div class="k">Dispatched</div><div class="v">${n1(o.live.dispatchedMt)} / ${n1(o.mt)} MT</div></div>
+        <div><div class="k">Dispatched</div><div class="v">${n1(o.live.dispatchedMt)} / ${orderMt(o.mt)} MT</div></div>
         <div><div class="k">Priority</div><div class="v">${esc(o.priority || '-')}</div></div>
         ${(() => {
           const v = orderValue(o);
@@ -7157,7 +7163,7 @@ function viewDesign() {
         </div>
         <div class="dsg-meta">
           <span>${esc(n1(o.kwp))} kWp</span><span class="dot">·</span>
-          <span>${esc(n1(o.mt))} MT</span><span class="dot">·</span>
+          <span>${esc(orderMt(o.mt))} MT</span><span class="dot">·</span>
           <span class="dsg-date">${icon('calendar')}${esc(plan ? fmt(plan) : '-')}</span>
           ${due.text ? `<span class="dsg-when ${esc(due.tone)}">${esc(due.text)}</span>` : ''}
           ${isApproval ? byLine : ''}
@@ -7487,7 +7493,7 @@ function viewDesk(view) {
         </div>
         <div class="dsg-meta">
           <span>${esc(n1(o.kwp))} kWp</span><span class="dot">·</span>
-          <span>${esc(n1(o.mt))} MT</span><span class="dot">·</span>
+          <span>${esc(orderMt(o.mt))} MT</span><span class="dot">·</span>
           <span class="dsg-date">${icon('calendar')}${esc(plan ? fmt(plan) : '-')}</span>
           ${due.text ? `<span class="dsg-when ${esc(due.tone)}">${esc(due.text)}</span>` : ''}
           ${o.files ? `<button type="button" class="dsg-files" data-act="look" data-id="${esc(o.id)}"
@@ -15276,7 +15282,7 @@ function paletteItems(query) {
   const orderItem = (o) => ({
     kind: 'Order',
     label: `${o.id} · ${o.customer || 'No customer'}`,
-    hint: `${o.live.stage} · ${n1(o.mt)} MT · ${o.live.rag}`,
+    hint: `${o.live.stage} · ${orderMt(o.mt)} MT · ${o.live.rag}`,
     run: () => { location.hash = '#/orders'; openDrawer(o.id); },
   });
   const custItem = (c) => ({
@@ -15654,6 +15660,49 @@ function salesOwnerField(id, value) {
   </label>`;
 }
 
+// Order quantities are stored and planned in metric tonnes. The unit picker is
+// an input convenience, not a second quantity: prices remain rupees per MT.
+function orderQtyMt(raw, unit) {
+  const text = String(raw ?? '').trim().replace(/,/g, '');
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) return null;
+  const n = Number(text);
+  if (!Number.isFinite(n) || (unit !== 'MT' && unit !== 'kg')) return null;
+  return unit === 'kg' ? n / 1000 : n;
+}
+
+function orderQtyField(name, unitName, value, unit = 'MT', attrs = '') {
+  return `<div class="order-qty" data-order-qty>
+    <label class="field"><span>Quantity${name === 'mt' ? ' *' : ''}</span><input name="${esc(name)}" type="number" step="any" min="0" inputmode="decimal" value="${esc(value ?? '')}" ${attrs} data-order-qty-value /></label>
+    <label class="field"><span>Unit</span><select name="${esc(unitName)}" data-order-qty-unit aria-label="Quantity unit">
+      ${unit === '' ? '<option value="" selected>Choose unit</option>' : ''}
+      <option value="MT" ${unit === 'MT' ? 'selected' : ''}>MT (tonne)</option>
+      <option value="kg" ${unit === 'kg' ? 'selected' : ''}>kg</option>
+    </select></label>
+    <small data-order-qty-hint>1 MT = 1,000 kg · rate is per MT</small>
+  </div>`;
+}
+
+function paintOrderQty(root) {
+  if (!root) return;
+  const input = root.querySelector('[data-order-qty-value]');
+  const unit = root.querySelector('[data-order-qty-unit]');
+  const hint = root.querySelector('[data-order-qty-hint]');
+  if (!input || !unit || !hint) return;
+  const mt = orderQtyMt(input.value, unit.value);
+  hint.textContent = mt !== null && unit.value === 'kg'
+    ? `${mt} MT · rate is per MT`
+    : '1 MT = 1,000 kg · rate is per MT';
+}
+
+document.addEventListener('input', (ev) => {
+  const root = ev.target.closest && ev.target.closest('[data-order-qty]');
+  if (root) paintOrderQty(root);
+});
+document.addEventListener('change', (ev) => {
+  const root = ev.target.closest && ev.target.closest('[data-order-qty]');
+  if (root) paintOrderQty(root);
+});
+
 function selectField(label, name, value, options) {
   return `<label class="field"><span>${esc(label)}</span>
     <select name="${name}">${options.map(([v, l]) => opt(v, l, value)).join('')}</select></label>`;
@@ -15668,7 +15717,7 @@ function orderModal(existing) {
     ${field('OC / PO number', 'ref', o.ref, 'text', 'placeholder="OC/26-27/231"')}
     ${field('Structure type', 'structure_type', o.structure_type)}
     ${field('kWp', 'kwp', o.kwp, 'number', 'step="0.01" min="0"')}
-    ${field('Quantity (MT) *', 'mt', o.mt, 'number', 'step="0.001" min="0"')}
+    ${orderQtyField('mt', 'mt_unit', o.mt)}
     ${field('How many tables', 'tables', o.tables || 1, 'number', 'step="1" min="1" placeholder="1"')}
     ${designReadyField(o.design_ready)}
     ${designersField(o)}
@@ -15693,7 +15742,10 @@ function orderModal(existing) {
     wide: true,
     async onSubmit(data, form) {
       if (!data.customer || !data.customer.trim()) throw new Error('Customer is required');
-      if (!data.mt || Number(data.mt) <= 0) throw new Error('Quantity (MT) must be greater than zero');
+      const quantityMt = orderQtyMt(data.mt, data.mt_unit);
+      if (quantityMt === null || quantityMt <= 0) throw new Error('Quantity must be a number greater than zero; select MT or kg');
+      data.mt = quantityMt;
+      delete data.mt_unit;
       // Blank is "not priced yet" and is allowed. A number that is not a price
       // is refused here rather than stored and printed on an invoice later.
       if (data.rate !== '' && data.rate !== undefined && !(Number(data.rate) >= 0)) {
@@ -15737,7 +15789,7 @@ function orderModal(existing) {
 function dispatchModal(orderId) {
   const open = S.d.orders.filter((o) => o.live.rag !== 'CLOSED' || o.status === 'open');
   const body = `<div class="form-grid">
-    ${selectField('Order *', 'order_id', orderId || '', open.map((o) => [o.id, `${o.id} - ${o.customer || ''} (${n1(o.mt)} MT)`]))}
+    ${selectField('Order *', 'order_id', orderId || '', open.map((o) => [o.id, `${o.id} - ${o.customer || ''} (${orderMt(o.mt)} MT)`]))}
     ${field('Batch / lot', 'batch', '')}
     ${field('Quantity MT *', 'qty', '', 'number', 'step="0.001" min="0"')}
     ${field('Planned date', 'pdate', S.d.today, 'date')}
@@ -17632,9 +17684,10 @@ function mapHeaderRow(row, aliases) {
   const cells = row.map((c) => norm(c));
   const idx = {};
   for (const [field, list] of Object.entries(aliases)) {
-    let at = cells.findIndex((c) => c && list.includes(c));
+    const allowed = (c) => !(field === 'mt' && /^(unit|uom|qtyunit|quantityunit|weightunit)$/.test(c));
+    let at = cells.findIndex((c) => c && allowed(c) && list.includes(c));
     if (at < 0) {
-      at = cells.findIndex((c) => c.length >= 4 && list.some((a) => a.length >= 4 && c.includes(a)));
+      at = cells.findIndex((c) => allowed(c) && c.length >= 4 && list.some((a) => a.length >= 4 && c.includes(a)));
     }
     if (at >= 0) idx[field] = at;
   }
@@ -17674,6 +17727,32 @@ function designReadyValue(raw) {
   return '';
 }
 
+function parsedWeightUnit(raw) {
+  const s = String(raw || '').trim().toLowerCase().replace(/[.\s_-]+/g, '');
+  if (/^(kg|kgs|kilogram|kilograms)$/.test(s)) return 'kg';
+  if (/^(mt|mton|metricton|metrictons|metrictonne|metrictonnes|ton|tons|tonne|tonnes|t)$/.test(s)) return 'MT';
+  return '';
+}
+
+// Keep the number and its source unit until review; `mt` is already normalized
+// for the rest of the importer. Unknown/conflicting units must be chosen, not guessed.
+function importWeight(raw, column, unitCell) {
+  const text = String(raw || '').trim();
+  if (!text) return { input: '', unit: 'MT', mt: null };
+  const match = /^\s*([+-]?(?:[\d,]+(?:\.\d*)?|\.\d+))\s*([A-Za-z .-]*)\s*$/.exec(text);
+  if (!match) return { input: text, unit: '', mt: null };
+  const header = String(column || '').toLowerCase();
+  const headerUnit = /(?:\bkg\b|\bkgs\b|kilograms?|(?:qty|quantity|weight)\s*\(?\s*kgs?\s*\)?)/.test(header) ? 'kg'
+    : /(?:\bmt\b|tonnes?|tons?)/.test(header) ? 'MT' : '';
+  const suffix = String(match[2] || '').trim();
+  const unitText = String(unitCell || '').trim();
+  const listed = [headerUnit, suffix ? parsedWeightUnit(suffix) : '', unitText ? parsedWeightUnit(unitText) : ''].filter(Boolean);
+  const bad = (suffix && !parsedWeightUnit(suffix)) || (unitText && !parsedWeightUnit(unitText)) || new Set(listed).size > 1;
+  const unit = bad ? '' : (listed[0] || 'MT');
+  const input = match[1].replace(/,/g, '');
+  return { input, unit, mt: orderQtyMt(input, unit) };
+}
+
 function ordersFromGrid(grid) {
   const found = findHeaderRow(grid, COLUMN_ALIASES, 2);
   if (found.at >= 0 && !headerLooksLikeOrders(found.idx)) {
@@ -17702,12 +17781,15 @@ function ordersFromGrid(grid) {
       return Number.isFinite(n) ? n : null;
     };
     const rawStructure = get(row, 'structure_type');
+    const weight = importWeight(get(row, 'mt'), grid[found.at][idx.mt], get(row, 'quantity_unit'));
     rows.push({
       customer,
       project: get(row, 'project'),
       structure_type: structureType(rawStructure) || rawStructure,
       kwp: num('kwp'),
-      mt: num('mt'),
+      mt: weight.mt,
+      _quantityInput: weight.input,
+      _quantityUnit: weight.unit,
       po_date: parseDate(get(row, 'po_date')),
       conf_date: parseDate(get(row, 'conf_date')),
       due_date: parseDate(get(row, 'due_date')),
@@ -18323,7 +18405,7 @@ function askFieldsHtml(suggest, which, mode) {
     if (param.type === 'capacity') {
       body = `<div class="imp-miss-two">
         <label><span>kWp</span>${askInputHtml('kwp', 'number', suggest && suggest.kwp, 'e.g. 500')}</label>
-        <label><span>MT</span>${askInputHtml('mt', 'number', suggest && suggest.mt, 'e.g. 12.5')}</label>
+        ${orderQtyField('ask_mt', 'ask_mt_unit', suggest && suggest.mt)}
       </div>`;
     } else if (param.type === 'plan') {
       // The boxes show what Settings is set to, greyed, so the person can see the
@@ -18430,7 +18512,7 @@ function blankOrder(fill) {
  * ever asked for.
  */
 
-const QTY_UNITS = 'kwp|kw|mwp|mt|m ?ton|ton|kg|nos?|no\\.';
+const QTY_UNITS = 'kwp|kw|mwp|mt|m ?ton(?:ne)?s?|ton(?:ne)?s?|kgs?|nos?|no\\.';
 const qtyPattern = new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?)\\s*(${QTY_UNITS})\\b`, 'i');
 
 function numberFrom(text) {
@@ -18450,7 +18532,7 @@ function itemLines(clean) {
     if (!hit) continue;
     const qty = numberFrom(hit[1]);
     if (qty === null) continue;
-    const unit = hit[2].toLowerCase().replace(/[. ]/g, '');
+    const unit = hit[2].toLowerCase().replace(/[. ]/g, '').replace(/^kgs$/, 'kg');
     if (unit.startsWith('no')) continue;             // a count, not a size
     let desc = '';
     for (const cell of row) {
@@ -18523,8 +18605,8 @@ function extractDocumentOrder(grid, fileName) {
   let mt = null;
   for (const line of lines) {
     if (/^(kwp|kw|mwp)$/.test(line.unit)) kwp = Math.round(((kwp || 0) + line.qty) * 100) / 100;
-    else if (line.unit === 'kg') mt = Math.round(((mt || 0) + line.qty / 1000) * 1000) / 1000;
-    else mt = Math.round(((mt || 0) + line.qty) * 1000) / 1000;
+    else if (line.unit === 'kg') mt = (mt || 0) + line.qty / 1000;
+    else mt = (mt || 0) + line.qty;
   }
   const descriptions = [...new Set(lines.map((l) => l.desc).filter(Boolean))];
   const project = descriptions.length
@@ -18552,8 +18634,27 @@ function extractDocumentOrder(grid, fileName) {
     rate: rate === null ? undefined : rate,
     taxable: guess.taxable,
   });
+  const weightLines = lines.filter((line) => !/^(kwp|kw|mwp)$/.test(line.unit));
+  if (weightLines.length === 1) {
+    order._quantityInput = weightLines[0].qty;
+    order._quantityUnit = weightLines[0].unit === 'kg' ? 'kg' : 'MT';
+  }
+  if (weightLines.length > 1) { order._quantityInput = mt; order._quantityUnit = 'MT'; }
+  if (rate !== null) order._rateFromTaxable = true;
   const filled = IMPORT_PARAMS.filter((param) => paramValue(order, param)).map((param) => param.key);
   return { order, guess, lines, filled, ref: guess.ref };
+}
+
+// Each source row gets its own control, so mixed-unit sheets are safe to review.
+function importQuantitiesHtml(rows) {
+  const entries = rows.map((row, i) => ({ row, i })).filter(({ row }) => row._quantityInput !== undefined && String(row._quantityInput).trim() !== '');
+  if (!entries.length) return '';
+  return `<section class="imp-quantities"><p class="imp-panel-cap">Review order quantities</p>
+    <p class="sub-line">Check the number and unit for each order. Changing the unit interprets the number in that unit. 1 MT = 1,000 kg; rates stay per MT.</p>
+    ${entries.map(({ row, i }) => `<div class="imp-quantity-row" data-import-quantity="${i}">
+      <b>${esc(row.customer || row.project || `Order ${i + 1}`)}</b>
+      ${orderQtyField(`imp_qty_${i}`, `imp_qty_unit_${i}`, row._quantityInput, row._quantityUnit)}
+    </div>`).join('')}</section>`;
 }
 
 function detectedListHtml(row) {
@@ -18773,9 +18874,18 @@ function importModal() {
       // Only the rows still on screen count: Skip removes a question, not a value.
       const answers = {};
       for (const input of $$('[name^="ask_"]', form)) {
+        if (input.name === 'ask_mt_unit' || input.name === 'ask_mt') continue;
         const row = input.closest('.imp-miss-row');
         if (row && (row.hidden || row.classList.contains('skipped'))) continue;
         Object.assign(answers, askValues({ [input.name]: input.value }, [input.name.slice(4)]));
+      }
+      const manualQty = form.querySelector('[name="ask_mt"]');
+      const manualRow = manualQty && manualQty.closest('.imp-miss-row');
+      if (manualQty && !(manualRow && (manualRow.hidden || manualRow.classList.contains('skipped'))) && manualQty.value.trim()) {
+        const unit = form.querySelector('[name="ask_mt_unit"]');
+        const mt = orderQtyMt(manualQty.value, unit && unit.value);
+        if (mt === null || mt <= 0) throw new Error('Enter a quantity greater than zero and select MT or kg');
+        answers.mt = mt;
       }
       let rows = ready && ready.rows && ready.rows.length ? ready.rows.map((r) => ({ ...r })) : [];
       if (!rows.length && text) {
@@ -18784,6 +18894,23 @@ function importModal() {
         } catch (err) {
           rows = [];
         }
+      }
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const control = form.querySelector(`[data-import-quantity="${i}"]`);
+        if (control) {
+          const input = control.querySelector('[data-order-qty-value]');
+          const unit = control.querySelector('[data-order-qty-unit]');
+          const mt = orderQtyMt(input.value, unit.value);
+          if (mt === null || mt <= 0) throw new Error(`Check quantity and unit for ${row.customer || `order ${i + 1}`}`);
+          row.mt = mt;
+          if (row._rateFromTaxable) row.rate = null;
+        } else if (row._quantityInput !== undefined && String(row._quantityInput).trim() && row.mt === null) {
+          throw new Error(`Check quantity and unit for ${row.customer || `order ${i + 1}`}`);
+        }
+        delete row._quantityInput;
+        delete row._quantityUnit;
+        delete row._rateFromTaxable;
       }
       if (!rows.length) {
         if (!answers.customer) throw new Error('Type the customer name, drop a file with an order table, or paste rows');
@@ -18984,7 +19111,7 @@ function importModal() {
     // A dialog closed while the countdown ran must not keep a timer alive.
     if (!ready || !done || !done.isConnected) { clearNext(); return; }
     clearNext();
-    if (done && ready.html) done.innerHTML = ready.html;
+    if (done && ready.html) { done.innerHTML = ready.html; done.querySelectorAll('[data-order-qty]').forEach(paintOrderQty); }
     if (done) done.hidden = false;
     if (scan) scan.hidden = true;
     scanNote('ready');
@@ -19051,7 +19178,7 @@ function importModal() {
         // the quantities that carry a unit - and only the gaps are asked about.
         const doc = extractDocumentOrder(parsed.grid, file.name);
         if (doc.filled.includes('customer') || doc.filled.length >= 3) {
-          const unitName = (unit) => (/^(kwp|kw|mwp)$/.test(unit) ? 'kWp' : 'MT');
+          const unitName = (unit) => (/^(kwp|kw|mwp)$/.test(unit) ? 'kWp' : unit === 'kg' ? 'kg' : 'MT');
           const lines = doc.lines.length
             ? `${doc.lines.length} line item${doc.lines.length === 1 ? '' : 's'}: ${doc.lines.map((l) => `${l.qty} ${unitName(l.unit)}`).join(', ')}`
             : '';
@@ -19069,7 +19196,7 @@ function importModal() {
               total: score.total,
               checks: score.checks,
             },
-            html: reviewHeadHtml(score, asks.length) + askFieldsHtml(doc.guess, asks, 'table') + importDesignCard() + previewHtml({
+            html: reviewHeadHtml(score, asks.length) + askFieldsHtml(doc.guess, asks, 'table') + importDesignCard() + importQuantitiesHtml([doc.order]) + previewHtml({
               parsed,
               rows: [doc.order],
               mapped: Object.fromEntries(rawFilled.map((key) => [key, true])),
@@ -19078,7 +19205,7 @@ function importModal() {
               table: false,
               chips: false,
               note: [
-                `From ${file.name}`,
+                `From ${file.name}. Preview shows original detected values; use Review order quantities above for the saved amount.`,
                 lines,
                 doc.ref ? `OC ${doc.ref}` : '',
                 doc.order.taxable ? `Taxable ${inr(doc.order.taxable)}` : '',
@@ -19109,7 +19236,7 @@ function importModal() {
       // and the questions describe the rows that will actually be saved.
       for (const row of rows) {
         for (const key of ORDER_FILL_KEYS) {
-          if (!hasValue(row[key]) && hasValue(guess[key])) row[key] = guess[key];
+          if (!hasValue(row[key]) && hasValue(guess[key]) && !(key === 'mt' && row._quantityInput)) row[key] = guess[key];
         }
       }
       const missing = askWhich(rows);
@@ -19122,7 +19249,7 @@ function importModal() {
           total: score.total,
           checks: score.checks,
         },
-        html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + importDesignCard() + previewHtml({
+        html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + importDesignCard() + importQuantitiesHtml(rows) + previewHtml({
           parsed,
           rows,
           mapped: header.idx,
@@ -19130,7 +19257,7 @@ function importModal() {
           detected: rows.length === 1,
           table: rows.length > 1,
           chips: false,
-          note: `From ${file.name}`,
+          note: `From ${file.name}. Preview shows original detected values; use Review order quantities above for the saved amount.`,
           problems,
         }),
       };
@@ -19280,7 +19407,8 @@ const COLUMN_ALIASES = {
   project: ['project', 'projectname', 'site', 'sitename'],
   structure_type: ['structuretype', 'structure'],
   kwp: ['kwp', 'capacity', 'capacitykwp'],
-  mt: ['mt', 'materialmt', 'qty', 'quantity', 'tonnage'],
+  mt: ['mt', 'materialmt', 'qty', 'quantity', 'tonnage', 'qtykg', 'quantitykg', 'weightkg', 'weight', 'kg', 'kgs', 'tonnes', 'tons'],
+  quantity_unit: ['unit', 'uom', 'qtyunit', 'quantityunit', 'weightunit'],
   po_date: ['podate', 'po', 'purchaseorderdate'],
   conf_date: ['confirmationdate', 'confdate', 'confirmed', 'erpconfirmationdate', 'confirmation'],
   due_date: ['duedate', 'deliverydate', 'requireddate', 'delivery'],
@@ -19688,7 +19816,7 @@ function repOrdersSec(no) {
   const body = rows.map((o) => [
     `<b class="mono">${esc(o.id)}</b>`,
     `<b>${esc(o.customer || '-')}</b>${o.project ? `<small>${esc(o.project)}</small>` : ''}`,
-    n1(o.mt),
+    orderMt(o.mt),
     o.kwp ? n1(o.kwp) : '-',
     esc(fmt(o.due_date)),
     esc((o.live && o.live.stage) || '-'),
@@ -20115,7 +20243,7 @@ function viewReportCustomer(id, opts = {}) {
       ${pair('Project', esc(o.project || '-'), 'order.project')}
       ${pair('Structure', esc(o.structure_type || '-'), 'order.structure')}
       ${pair('Capacity', o.kwp ? `${n1(o.kwp)} kWp` : '-', 'order.capacity')}
-      ${pair('Quantity', docNum('mt', `${n1(o.mt)} MT`))}
+      ${pair('Quantity', docNum('mt', `${orderMt(o.mt)} MT`))}
       ${pair('Rate', val.rate === null ? 'not recorded' : `${inr(val.rate)} / MT`)}
       ${pair('Order value', val.basic === null ? '-' : inr(val.basic))}
       ${pair('PO date', esc(fmt(o.po_date)), 'order.poDate')}
@@ -20136,7 +20264,7 @@ function viewReportCustomer(id, opts = {}) {
         { h: 'Vehicle', w: 20 }, { h: 'Papers', w: 26 }],
       rows,
       [`<b>${disp.length} load${disp.length === 1 ? '' : 's'}</b>`, n1(sent), '',
-        '', `${n1(Math.max(0, (Number(o.mt) || 0) - sent))} MT to come`],
+        '', `${orderMt(Math.max(0, (Number(o.mt) || 0) - sent))} MT to come`],
       'Nothing has been dispatched yet.',
     )
     : `<p class="rep-note">Nothing has been dispatched yet. The first load will be listed here, with its
@@ -20214,7 +20342,7 @@ function viewReportOrder(id) {
     ${pair('Project', esc(o.project || '-'), 'order.project')}
     ${pair('Structure', esc(o.structure_type || '-'), 'order.structure')}
     ${pair('Capacity', o.kwp ? `${n1(o.kwp)} kWp` : '-', 'order.capacity')}
-    ${pair('Quantity', `${n1(o.mt)} MT`)}
+    ${pair('Quantity', `${orderMt(o.mt)} MT`)}
     ${pair('Priority', esc(o.priority || '-'), 'order.priority')}
     ${pair('PO date', esc(fmt(o.po_date)), 'order.poDate')}
     ${pair('Confirmed', esc(fmt(o.conf_date)), 'order.confDate')}
@@ -20260,7 +20388,7 @@ function viewReportOrder(id) {
     [{ h: 'Batch', w: 12 }, { h: 'Qty', w: 8, num: true }, { h: 'Planned', w: 12 }, { h: 'Actual', w: 12 },
       { h: 'Vehicle', w: 16 }, { h: 'Transporter', w: 16 }, { h: 'Papers', w: 24 }],
     dispRows,
-    [`<b>${mine.length} load${mine.length === 1 ? '' : 's'}</b>`, n1(sent), '', '', '', '', `${n1(Math.max(0, (Number(o.mt) || 0) - sent))} MT to go`],
+    [`<b>${mine.length} load${mine.length === 1 ? '' : 's'}</b>`, n1(sent), '', '', '', '', `${orderMt(Math.max(0, (Number(o.mt) || 0) - sent))} MT to go`],
     'Nothing dispatched on this order yet.');
 
   const qcBody = repInspectionBody(o, pair);
@@ -20289,7 +20417,7 @@ function viewReportOrder(id) {
         against this rate, so the figures move together when the order is re-priced.</p>`;
 
   const sections = [
-    repSec('Particulars', `${n1(o.mt)} MT · ${o.kwp ? n1(o.kwp) + ' kWp' : 'capacity not recorded'}`, particulars),
+    repSec('Particulars', `${orderMt(o.mt)} MT · ${o.kwp ? n1(o.kwp) + ' kWp' : 'capacity not recorded'}`, particulars),
     repSec('Value', val.rate === null ? 'not priced' : `${inr(val.rate)} per MT`, valueBody),
     repSec('Production stages', 'planned against actual', stageTable),
     repSec('Dispatches', `${mine.length} load${mine.length === 1 ? '' : 's'} · ${n1(sent)} MT sent`, dispTable),
@@ -20454,7 +20582,7 @@ function repPickRows() {
       <span class="rr-id">${esc(o.id)}</span>
       <span class="rr-main">
         <b>${esc(o.customer || '-')}</b>
-        <small>${esc(o.project || 'order file')} · ${n1(o.mt)} MT</small>
+        <small>${esc(o.project || 'order file')} · ${orderMt(o.mt)} MT</small>
       </span>
       ${repSteps(o)}
       <span class="rr-status ${repStageTone(o)}">${esc((o.live && o.live.stage) || 'not started')}</span>
@@ -20781,7 +20909,7 @@ function viewReportOrderDocs(id) {
           ${repOrderSwitch(o.id)}
           <span class="rr-status ${repStageTone(o)}">${esc((o.live && o.live.stage) || 'not started')}</span>
         </div>
-        <p class="ro-meta">${n1(o.mt)} MT booked · due ${esc(fmt(o.due_date))}${sent ? ` · ${n1(sent)} MT gone` : ''}</p>
+        <p class="ro-meta">${orderMt(o.mt)} MT booked · due ${esc(fmt(o.due_date))}${sent ? ` · ${n1(sent)} MT gone` : ''}</p>
         ${repSteps(o, true)}
 
         <p class="rep-eyebrow">Select document to generate</p>

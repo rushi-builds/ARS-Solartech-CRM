@@ -477,7 +477,7 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/name="imp_design_ready" value="yes"/.test(app), 'with Yes as a real answer, not a note');
   ok(/function stampDesign\(rows, answer, people\)/.test(app),
     'and the answer is written on every row before the batch is posted');
-  ok(/importDesignCard\(\) \+ previewHtml/.test(app), 'the card sits with the review, where the orders are checked');
+  ok(/importDesignCard\(\) \+ importQuantitiesHtml\([^)]*\) \+ previewHtml/.test(app), 'the card sits with the review, where the orders are checked');
   ok(/\.imp-design \{[^}]*border-radius/.test(readFileSync('public/styles.css', 'utf8')),
     'the card is drawn, not a bare select in a row of fields');
 
