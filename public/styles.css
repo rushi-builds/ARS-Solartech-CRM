@@ -8816,3 +8816,14 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   border: 1px solid var(--line-2); background: var(--surface); color: var(--text); max-width: 420px;
 }
 .conn-owner small { font-size: 11px; color: var(--text-3); }
+
+/* Quantity is entered in either unit; planning and rates remain in MT. */
+.order-qty { display: grid; grid-template-columns: minmax(0, 1fr) 145px; gap: 6px 8px; min-width: 0; align-content: start; }
+.order-qty .field { min-width: 0; }
+.order-qty small { grid-column: 1 / -1; color: var(--text-3); font-size: 11px; }
+.imp-quantities { margin-top: 12px; }
+.imp-quantity-row { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(220px, 1.5fr); align-items: start; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.imp-quantity-row > b { font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 600px) { .imp-quantity-row { grid-template-columns: 1fr; gap: 6px; } }
+
+@media (max-width: 420px) { .order-qty { grid-template-columns: minmax(0, 1fr) 120px; } }
