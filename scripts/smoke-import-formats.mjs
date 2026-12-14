@@ -407,7 +407,7 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   ok(/500 kWp/.test(done.innerHTML), 'and the kWp it states');
   ok(/line item/.test(done.innerHTML), 'the line items it added up are mentioned', (done.innerHTML.match(/\d+ line items?[^.]*/) || [''])[0]);
   const asks = [...window.document.querySelectorAll('[name^="ask_"]')].map((a) => a.name).sort();
-  ok(asks.join(',') === 'ask_due_date,ask_kwp,ask_mt,ask_o_des,ask_o_prd,ask_o_pro,ask_priority,ask_remarks,ask_sales_owner',
+  ok(asks.join(',') === 'ask_due_date,ask_kwp,ask_mt,ask_mt_unit,ask_o_des,ask_o_prd,ask_o_pro,ask_priority,ask_remarks,ask_sales_owner',
     'only the parameters the OC never named are asked for', asks.join(','));
   const panel = window.document.querySelector('#ordImpScan');
   ok(!!panel && panel.hidden, 'and the scan panel has gone, leaving the rows');
@@ -485,6 +485,42 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   ok(success.hidden && !window.document.querySelector('#ordImpBox').hidden, 'Import another order returns to the upload box');
 }
 
+console.log('\nquantity units are preserved and reviewed for each order');
+{
+  const kgRows = orders([['Customer', 'Project', 'Quantity (KG)'], ['Acme', 'Site', '1250.5']]).rows;
+  ok(kgRows[0].mt === 1.2505 && kgRows[0]._quantityUnit === 'kg', 'KG header is normalized exactly once');
+  const mixed = orders([['Customer', 'Project', 'Quantity', 'Unit'], ['A', 'Site', '1500', 'kg'], ['B', 'Site', '2.5', 'tonne'], ['C', 'Site', '30', 'litres']]).rows;
+  ok(mixed[0].mt === 1.5 && mixed[1].mt === 2.5 && mixed[2].mt === null && mixed[2]._quantityUnit === '', 'mixed and unknown units are distinguished');
+  const doc = window.extractDocumentOrder([['Customer', 'Acme'], ['Steel structure', '0.5 kg']], 'oc.pdf');
+  ok(doc.order.mt === 0.0005 && doc.order._quantityUnit === 'kg', 'document fractional kg is not rounded away');
+
+  const csv = 'Customer,Project,Quantity,Unit\nA,Site,1500,kg\nB,Site,2.5,tonne\n';
+  window.importModal();
+  const input = window.document.querySelector('#ordImpFile');
+  const bytes = new TextEncoder().encode(csv);
+  Object.defineProperty(input, 'files', { value: [{ name: 'mixed.csv', size: bytes.length, arrayBuffer: async () => bytes.buffer }], configurable: true });
+  input.dispatchEvent(new window.Event('change'));
+  await new Promise((r) => setTimeout(r, 2400));
+  await toReview();
+  const controls = [...window.document.querySelectorAll('[data-import-quantity]')];
+  ok(controls.length === 2 && controls[0].querySelector('select').value === 'kg' && controls[1].querySelector('select').value === 'MT', 'review has a unit picker for each row');
+  controls[1].querySelector('input').value = '500';
+  controls[1].querySelector('select').value = 'kg';
+  controls[1].querySelector('select').dispatchEvent(new window.Event('change', { bubbles: true }));
+  ok(/0.5 MT/.test(controls[1].textContent), 'conversion preview updates');
+  const posted = [];
+  window.fetch = async (url, init) => {
+    posted.push({ url: String(url), body: init && init.body });
+    return { ok: true, status: 200, json: async () => ({ ok: true, created: 2, skipped: [], snapshot: null }) };
+  };
+  window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await new Promise((r) => setTimeout(r, 400));
+  const call = posted.find((p) => p.url === '/api/import');
+  const body = call && JSON.parse(call.body);
+  ok(body && body.rows[0].mt === 1.5 && body.rows[1].mt === 0.5, 'the saved payload contains canonical MT once');
+  ok(body && !('_quantityUnit' in body.rows[0]), 'review metadata is not sent');
+}
+
 console.log('\nthe reading panel shows what it is doing');
 {
   const box = window.importBoxHtml('scan1');
@@ -514,7 +550,7 @@ console.log('\na table with a size is imported without being asked anything');
   const done = window.document.querySelector('#ordImpDone');
   ok(/2 orders ready/.test(done.innerHTML), 'the table is read as usual');
   const asks = [...window.document.querySelectorAll('[name^="ask_"]')].map((a) => a.name).sort();
-  ok(asks.join(',') === 'ask_conf_date,ask_due_date,ask_kwp,ask_mt,ask_o_des,ask_o_prd,ask_o_pro,ask_remarks,ask_sales_owner',
+  ok(asks.join(',') === 'ask_conf_date,ask_due_date,ask_kwp,ask_mt,ask_mt_unit,ask_o_des,ask_o_prd,ask_o_pro,ask_remarks,ask_sales_owner',
     'the columns the sheet never named are asked for, and the ones it did are not', asks.join(','));
 
   const posted = [];
@@ -522,11 +558,13 @@ console.log('\na table with a size is imported without being asked anything');
     posted.push({ url: String(url), body: init && init.body });
     return { ok: true, status: 200, json: async () => ({ ok: true, created: 2, skipped: [], snapshot: null }) };
   };
+  window.document.querySelector('[name=ask_mt]').value = '250.5';
+  window.document.querySelector('[name=ask_mt_unit]').value = 'kg';
   window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await new Promise((r) => setTimeout(r, 400));
   const body = JSON.parse(posted.find((p) => p.url.includes('/api/import')).body);
   ok(body.rows.length === 2, 'both rows are imported', String(body.rows.length));
-  ok(body.rows.every((r) => r.mt === null), 'with MT empty, because the sheet has no MT and none was invented');
+  ok(body.rows.every((r) => r.mt === 0.2505), 'missing quantity is converted from kg for both rows');
 }
 
 console.log('\nthe value on the file is the value of the order, and owners are suggested');
@@ -605,7 +643,7 @@ console.log('\na table that is really missing something asks only for that');
   // it only wears that colour once the eleven points have finished.
   await toReview();
   const names = [...window.document.querySelectorAll('[name^="ask_"]')].map((i) => i.name).sort();
-  ok(names.join(',') === 'ask_conf_date,ask_due_date,ask_kwp,ask_mt,ask_o_des,ask_o_prd,ask_o_pro,ask_po_date,ask_project,ask_remarks,ask_sales_owner,ask_structure_type',
+  ok(names.join(',') === 'ask_conf_date,ask_due_date,ask_kwp,ask_mt,ask_mt_unit,ask_o_des,ask_o_prd,ask_o_pro,ask_po_date,ask_project,ask_remarks,ask_sales_owner,ask_structure_type',
     'every parameter the thin sheet left out is asked for, once', names.join(','));
   ok(/Missing parameters/.test(window.document.querySelector('#ordImpDone').innerHTML), 'and the panel says so');
 

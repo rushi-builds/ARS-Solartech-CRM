@@ -106,6 +106,24 @@ async function main() {
   ok(!/onSubmit: async \(body\)/.test(appJs),
     'no dialog reads its fields off the first submit argument', 'the first argument is the FormData object');
 
+  console.log('\nnew order quantity in kg');
+  calls.length = 0;
+  window.orderModal();
+  const qty = d.querySelector('[name="mt"]');
+  const unit = d.querySelector('[name="mt_unit"]');
+  ok(unit && unit.value === 'MT', 'MT remains the default');
+  d.querySelector('[name="customer"]').value = 'New Solar';
+  qty.value = '1250.5'; unit.value = 'kg';
+  unit.dispatchEvent(new window.Event('change', { bubbles: true }));
+  ok(/1.2505 MT/.test(d.querySelector('[data-order-qty-hint]').textContent), 'conversion is visible');
+  await save(window);
+  const newOrderCall = lastCall('/api/orders');
+  ok(newOrderCall && newOrderCall.body.mt === 1.2505 && !('mt_unit' in newOrderCall.body), 'kg is saved in MT only');
+  window.eval('closeModal()');
+  window.orderModal({ id: 'o1', customer: 'Existing', mt: 12, design_ready: 'no' });
+  ok(d.querySelector('[name="mt_unit"]').value === 'MT' && d.querySelector('[name="mt"]').value === '12', 'existing orders remain in MT');
+  window.eval('closeModal()');
+
   /* ── 1. paste the BOM sheet ── */
   console.log('\npaste the sheet');
   calls.length = 0;
