@@ -141,6 +141,16 @@ jobs:
             exit 1
           fi
 
+      - name: The email logo is publicly reachable
+        if: steps.token.outputs.have == 'yes'
+        env:
+          HOST: https://cloud.arssolartech.co.in
+        run: |
+          set -eu
+          curl -fsS "$HOST/mail-logo.png" -o /tmp/mail-logo.png
+          cmp public/mail-logo.png /tmp/mail-logo.png
+          echo "The public email logo matches this build."
+
       - name: What was deployed
         if: steps.token.outputs.have == 'yes'
         env:
