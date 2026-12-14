@@ -1539,6 +1539,7 @@ function applyDelta(payload) {
   }
   // Sent when the matrix, or this account's own row, just moved.
   if (ex.capabilities) snap.capabilities = ex.capabilities;
+  if (ex.accessPersonCaps) snap.accessPersonCaps = ex.accessPersonCaps;
   if (Array.isArray(ex.users)) {
     const map = new Map((snap.users || []).map((u) => [u.sub, u]));
     for (const u of ex.users) map.set(u.sub, u);
@@ -1875,7 +1876,8 @@ function previewPatch(order, patch) {
 // v3: the snapshot now carries `analytics`. A v2 cache painted first and was
 // then only repaired by deltas, which never add that key - so the analytics tab
 // fell back to its own request every reload until a full snapshot arrived.
-const CACHE_KEY = 'ars-snapshot-v3';
+// v4 adds the server-verified Management access baseline.
+const CACHE_KEY = 'ars-snapshot-v4';
 // How old a cached snapshot may be and still be painted first. The delta repairs
 // it, so the age only matters as a sanity bound: a week-old cache in a tab left
 // open over a holiday is better replaced than reconciled.
@@ -11921,6 +11923,12 @@ function accessPeopleInDept(dept) {
  */
 const ACCESS_ALL_DEPTS = '__all__';
 
+/** One person, one permission list across all their Management departments. */
+function accessUnified(person) {
+  return !!person && deptListOf(person).length > 1
+    && deptListOf(person).some((d) => foldDeptUi(d).toLowerCase() === 'management');
+}
+
 /** The floors that exist in practice: people on them, or a rule already written. */
 function accessLiveDepts() {
   const rules = (S.d && S.d.settings && S.d.settings.accessDept) || {};
@@ -12008,6 +12016,17 @@ function accessStaged() {
   return (S.accessUI && S.accessUI.staged) || null;
 }
 
+/** A cached server baseline cannot describe other unsaved matrix changes. */
+function accessBaselineReady(sub) {
+  if (!Array.isArray((S.d.accessPersonCaps || {})[sub])) return false;
+  const st = accessStaged();
+  if (!st) return true;
+  const current = S.d.settings || {};
+  return ['access', 'accessDept', 'accessGrants', 'accessCustom'].every((k) =>
+    JSON.stringify(current[k] ?? null) === JSON.stringify(st.before[k] ?? null))
+    && !st.users[sub];
+}
+
 /** The first click opens the working copy; every click after it adds a line. */
 function accessStageBegin(note) {
   const ui = accessUi();
@@ -12064,7 +12083,8 @@ function stageAccessKeys(keys) {
   for (const k of keys) if (cat.has(k) && !out.includes(k)) out.push(k);
   const s = (S.d.settings = S.d.settings || {});
   accessStageBegin();
-  if (ui.sub && ui.scope) {
+  const person = (S.d.users || []).find((p) => String(p.sub) === String(ui.sub));
+  if (ui.sub && ui.scope && !accessUnified(person)) {
     const grants = { ...(s.accessGrants || {}) };
     grants[ui.sub] = { ...(grants[ui.sub] || {}), [ui.scope]: out };
     s.accessGrants = grants;
@@ -12117,6 +12137,13 @@ function accessEffective(ui) {
     const key = Object.keys(rules).find((d) => foldDeptUi(d).toLowerCase() === String(ui.dept).toLowerCase());
     if (key && Array.isArray(rules[key])) return rules[key].filter((k) => cat.includes(k));
     return accessRolePreview(ui.dept).filter((k) => cat.includes(k));
+  }
+  const personForUnified = (S.d.users || []).find((p) => String(p.sub) === String(ui.sub));
+  if (accessUnified(personForUnified)) {
+    const own = (s.accessPeople || {})[ui.sub];
+    if (Array.isArray(own)) return own.filter((k) => cat.includes(k));
+    const effective = (S.d.accessPersonCaps || {})[ui.sub];
+    return Array.isArray(effective) ? effective.filter((k) => cat.includes(k)) : [];
   }
   // A department this person was given in Access control: what was ticked for
   // them there *is* the floor's rule, so the panel shows it instead of the
@@ -12361,7 +12388,10 @@ function accessCardHtml(canEdit, canPower) {
   const ruleKey = Object.keys(deptRules).find((d) => foldDeptUi(d).toLowerCase() === String(ui.dept).toLowerCase());
   const deptRule = ruleKey ? deptRules[ruleKey] : null;
   const ownerSel = !!(person && person.role === 'owner');
-  const locked = !canEdit || (isMe && !ui.scope);
+  const unified = accessUnified(person);
+  const otherDept = unified && foldDeptUi(ui.dept).toLowerCase() !== 'management';
+  const baselineMissing = unified && !ownList && !accessBaselineReady(person.sub);
+  const locked = !canEdit || (isMe && (!ui.scope || unified)) || otherDept || baselineMissing;
   const roleLocked = !canPower && (!!person && (person.role === 'admin' || person.role === 'manager'));
   const customKeys = new Set(((s.accessCustom) || []).map((d) => d.key));
 
@@ -12387,14 +12417,14 @@ function accessCardHtml(canEdit, canPower) {
   const shownOn = (d) => shownNow.some((x) => foldDeptUi(x).toLowerCase() === foldDeptUi(d).toLowerCase());
   const pill = (label, value, on, dept, removable) => `<span class="dept-pill${on ? ' is-on' : ''}">
       ${dept ? `<button type="button" class="pill-dot${shownOn(dept) ? ' is-on' : ''}"
-        data-act="access-card-dept" data-dept="${esc(dept)}" ${canEdit ? '' : 'disabled'}
+        data-act="access-card-dept" data-dept="${esc(dept)}" ${canEdit && !otherDept ? '' : 'disabled'}
         aria-pressed="${shownOn(dept) ? 'true' : 'false'}"
         aria-label="Show ${esc(dept)} on this person's card"
         title="${shownOn(dept) ? 'On the profile card' : 'Add to the profile card'}"></button>` : ''}
       <button type="button" class="pill-name" data-act="access-scope" data-dept="${esc(value)}"
         ${canEdit ? '' : 'disabled'} aria-pressed="${on ? 'true' : 'false'}">${esc(label)}</button>
       ${removable ? `<button type="button" class="pill-x" data-act="access-grant-off" data-dept="${esc(dept)}"
-        ${canEdit ? '' : 'disabled'} aria-label="Take ${esc(dept)} away from this person"
+        ${canEdit && !otherDept ? '' : 'disabled'} aria-label="Take ${esc(dept)} away from this person"
         title="Take ${esc(dept)} away">&times;</button>` : ''}
     </span>`;
   const grantRow = person ? `<div class="grant-row">
@@ -12403,12 +12433,14 @@ function accessCardHtml(canEdit, canPower) {
         ${pill(ownDept || 'No department', '', !scope, ownDept, false)}
         ${grantedDepts.map((d) => pill(d, d, foldDeptUi(scope).toLowerCase() === foldDeptUi(d).toLowerCase(), d, true)).join('')}
       </span>
-      ${canEdit ? accessPickHtml('data-grant-pick', 'access-grant-add', '',
+      ${canEdit && !otherDept ? accessPickHtml('data-grant-pick', 'access-grant-add', '',
         [{ value: '', label: '+ Department' }, ...deptMenu],
         { title: 'Give this person another department' }) : ''}
     </div>` : '';
 
-  const scopeLine = person
+  const scopeLine = person && unified
+    ? `<p class="sub-line access-scope">${esc(whoName)} has one access list for all departments. ${otherDept ? 'View only here; edit under Management.' : 'Changes apply to every department.'}</p>`
+    : person
     ? (scope
       ? `<p class="sub-line access-scope">${esc(whoName)} gets these in ${esc(scope)}.</p>`
       : `<p class="sub-line access-scope">${esc(whoName)} gets these.</p>`)
@@ -12421,7 +12453,7 @@ function accessCardHtml(canEdit, canPower) {
   const who = person
     ? `<span class="access-who"><span class="team-ava">${esc(initials(person.name, person.email))}</span>
         <span><b>${esc(person.name || person.email || 'Unnamed')}</b>${isMe ? ' <span class="badge blue">you</span>' : ''}
-        <small class="sub-line">${esc(roleLabel(person.role))}${person.role === 'owner' ? ' · full access by role' : (ownList ? ' · own list' : (deptRule ? ' · follows the department' : ' · follows the role'))}</small></span></span>`
+        <small class="sub-line">${esc(roleLabel(person.role))}${person.role === 'owner' ? ' · full access by role' : (unified ? ' · one list for all departments' : (ownList ? ' · own list' : (deptRule ? ' · follows the department' : ' · follows the role')))}</small></span></span>`
     : `<span class="access-who"><span class="team-ava">${esc(initials(everyone ? 'All' : ui.dept, ''))}</span>
         <span><b>${everyone ? 'All departments' : `All of ${esc(ui.dept)}`}</b>
         <small class="sub-line">${everyone
@@ -12534,7 +12566,11 @@ function accessCardHtml(canEdit, canPower) {
   // Why a box will not move. A disabled tick with no sentence is the screen
   // saying no without saying why, and the next click is a guess.
   const reasons = [];
-  if (locked) {
+  if (otherDept) {
+    reasons.push('This person has one access list. Open Management to change it.');
+  } else if (baselineMissing) {
+    reasons.push('Save or discard other access changes first, or refresh to load the current list.');
+  } else if (locked) {
     reasons.push(canEdit
       ? 'You can see this, not change it: give the change to another account with the Users tick.'
       : 'You can see this, not change it: giving access is the Administration account\u2019s job.');
@@ -12577,7 +12613,7 @@ function accessCardHtml(canEdit, canPower) {
           { title: 'Members', disabled: !canEdit })}
       </div>
       ${!person && !everyone && deptRule && canEdit ? `<button class="link-btn access-default" data-act="reset-dept-access" data-dept="${esc(ui.dept)}" aria-label="Let ${esc(ui.dept)} follow their roles">Follow roles instead</button>` : ''}
-      ${person && ownList && !isMe && canEdit ? `<button class="link-btn access-default" data-act="reset-person-access" data-sub="${esc(person.sub)}" data-role="${esc(accessDefaultLabel(person.role))}" aria-label="Use ${esc(accessDefaultLabel(person.role))} role default">Default-${esc(accessDefaultLabel(person.role))}</button>` : ''}
+      ${person && ownList && !isMe && canEdit && !unified ? `<button class="link-btn access-default" data-act="reset-person-access" data-sub="${esc(person.sub)}" data-role="${esc(accessDefaultLabel(person.role))}" aria-label="Use ${esc(accessDefaultLabel(person.role))} role default">Default-${esc(accessDefaultLabel(person.role))}</button>` : ''}
     </div>
     <div class="access-person">${who}</div>
     ${grantRow}
@@ -24395,7 +24431,7 @@ const ACTIONS = {
       const base = ruleKey && Array.isArray(s0.accessDept[ruleKey])
         ? s0.accessDept[ruleKey] : ((s0.access || {})[person.role || 'editor'] || []);
       const keys = (accessPeople[sub] || []).filter((k) => cat.has(k));
-      if (keys.length === base.length && keys.every((k) => base.includes(k))) delete accessPeople[sub];
+      if (!accessUnified(person) && keys.length === base.length && keys.every((k) => base.includes(k))) delete accessPeople[sub];
       else accessPeople[sub] = keys;
     }
     const body = {
@@ -24553,12 +24589,27 @@ const ACTIONS = {
       refreshAccessCard();
       return;
     }
+    // The first extra department turns a Management person's existing effective
+    // access into one explicit list before the new floor is added. Never guess
+    // at an old grant: wait for the server's answer if it is not loaded.
+    const management = dept.toLowerCase() === 'management'
+      || deptListOf(person).some((d) => foldDeptUi(d).toLowerCase() === 'management');
+    const own = (s0.accessPeople || {})[sub];
+    const baseline = (S.d.accessPersonCaps || {})[sub];
+    if (management && !Array.isArray(own) && !accessBaselineReady(sub)) {
+      toast('Save or discard other access changes first, or refresh and try again', 'err');
+      return;
+    }
     accessStageBegin(`${dept} added to ${name}`);
+    if (management && !Array.isArray(own)) {
+      const cat = new Set(accessKeys());
+      s0.accessPeople = { ...(s0.accessPeople || {}), [sub]: baseline.filter((k) => cat.has(k)) };
+    }
     accessStageUserBefore(sub);
     accessGrantLocal(sub, dept, []);
     S.accessUI.scope = dept;
     refreshAccessCard();
-    toast(`${dept} added to ${name} - tick what they need, then Save access`, 'ok');
+    toast(management ? `${dept} added to ${name} - the same access applies to every department` : `${dept} added to ${name} - tick what they need, then Save access`, 'ok');
   },
   // Take a department away from this person: the grant and the department both
   // go, so they stop being counted on that floor for assignment and alerts too.
