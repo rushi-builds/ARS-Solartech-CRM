@@ -21,6 +21,7 @@ async function load(entry, exported) {
 }
 
 const buildWelcomeMail = await load('src/mail.ts', 'buildWelcomeMail');
+const buildDigest = await load('src/mail.ts', 'buildDigest');
 const buildUrgentMail = await load('src/mail.ts', 'buildUrgentMail');
 const buildEventMail = await load('src/mail.ts', 'buildEventMail');
 const buildAdminReport = await load('src/mail.ts', 'buildAdminReport');
@@ -46,6 +47,7 @@ const settings = () => ({
 const origin = 'https://cloud.arssolartech.co.in';
 
 const mails = [];
+mails.push(['briefing', buildDigest(user, [], settings(), [user], '2026-12-02', { first: true, origin })]);
 mails.push(['welcome', buildWelcomeMail({
   email: 'ravi@ars.test', name: 'Ravi Patil', role: 'editor', dept: 'Sales', origin,
   password: 'Sunrise-2026', day: '2026-12-02', sentBy: 'ARS Solartech CRM',
@@ -73,18 +75,21 @@ for (const [name, payload] of mails) {
   ok(html.startsWith('<!doctype html><html><head><meta charset="utf-8">'), `${name}: the same page opens`);
   ok(/background:#eff1f4/.test(html), `${name}: on the same grey page`);
   ok(/border-radius:12px;overflow:hidden/.test(html), `${name}: in the same card`);
-  // The header had the logo as a remote <img> and every inbox that blocks
-  // pictures - Gmail's default for a new sender - showed a torn-page icon.
-  // The lockup is drawn now: nothing to load, so nothing to break.
-  ok(!/<img/i.test(html), `${name}: with no picture to block or break`);
-  ok(/font-size:22px;line-height:22px;font-weight:800;letter-spacing:-\.7px;color:#e0231f">ARS</.test(html),
-    `${name}: the wordmark in the brand red`);
-  ok(/letter-spacing:\.2em;text-transform:uppercase;color:#7b8493/.test(html),
-    `${name}: and SOLAR TECH under it`);
+  ok(/<img src="https:\/\/cloud\.arssolartech\.co\.in\/mail-logo\.png" alt="ARS Solartech" width="120" height="73"/.test(html),
+    `${name}: the original logo is a public HTTPS image with meaningful alt text`);
+  ok(!/font-size:22px;line-height:22px;font-weight:800;letter-spacing:-\.7px;color:#e0231f">ARS</.test(html),
+    `${name}: no text-only substitute`);
   ok(/·&nbsp; /.test(html), `${name}: one line saying what the mail is`);
-  ok(/automatically generated email, please do not reply to it/.test(html), `${name}: and the same closing line`);
-  ok(/padding:14px 26px;border-top:1px solid #eef1f4/.test(html), `${name}: in the same footer band`);
+  if (name !== 'briefing') {
+    ok(/automatically generated email, please do not reply to it/.test(html), `${name}: and the same closing line`);
+    ok(/padding:14px 26px;border-top:1px solid #eef1f4/.test(html), `${name}: in the same footer band`);
+  }
 }
+
+// Cron can run without a request; its logo still needs an absolute HTTPS URL.
+const noOrigin = buildWelcomeMail({ email: user.email, name: user.name, password: 'test' }).html;
+ok(/src="https:\/\/cloud\.arssolartech\.co\.in\/mail-logo\.png"/.test(noOrigin),
+  'a mail without an origin still has a public logo');
 
 console.log('\nthe key is the drawing\'s key, not a gold slab');
 for (const [name, payload] of mails) {
