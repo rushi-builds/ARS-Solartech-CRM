@@ -410,6 +410,26 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/fn\.decided \? `from \$\{fn\.decided\} closed enquir/.test(app),
     'the win rate says how many closed enquiries it was counted from');
 
+  // The new-enquiry sheet: two rows of four, and the alignment is the layout's
+  // job rather than the window's. It used to be one `auto-fit` grid, so the row
+  // breaks fell wherever the viewport was wide and the second row sat lower than
+  // the first - the boxes looked like they were drifting.
+  ok(/function leadRow\(fields\)/.test(app), 'the sheet is laid out in rows');
+  const sheetCss = readFileSync('public/styles.css', 'utf8');
+  ok(/\.lead-row \{[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/.test(sheetCss),
+    'four columns, named once, not auto-fit');
+  ok(!/\.lead-edit \{\s*display: grid; gap: 12px; padding: 14px 16px 18px;/.test(sheetCss),
+    'and the old auto-fit block that let the rows drift is gone');
+  ok(/grid-template-rows: auto auto minmax\(15px, auto\)/.test(sheetCss),
+    'every field reserves its hint line, so a field without one does not step up');
+
+  // The phone box: +91 belongs to the field, not to the number.
+  ok(/function leadPhoneField\(/.test(app), 'the phone is its own field, with the code on it');
+  ok(/class="phone-code" aria-hidden="true">\+91</.test(app), 'and the code is drawn as +91');
+  ok(/data-lead-field="\$\{esc\(name\)\}" type="tel" inputmode="numeric"/.test(app),
+    'with a numeric keypad on a phone');
+  ok(/\^91\(\?=\\d\{10\}\$\)/.test(app), 'and a pasted +91 is stripped before it is saved');
+
   ok(/function dashMember\(D\)/.test(app), 'with a person opened into their file');
   ok(!/key: 'team', label: 'Team'/.test(app), 'and there is no Team tab to lose the month in');
   ok(/function dashPeople\(D\)/.test(app), 'the team is also a strip on the dashboard, one row each');

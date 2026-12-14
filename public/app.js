@@ -10292,6 +10292,44 @@ function leadField(name, label, value, type, hint) {
     ${hint ? `<small class="hint">${esc(hint)}</small>` : ''}</label>`;
 }
 
+/**
+ * One row of the sheet, four fields across.
+ *
+ * The form used to be one `auto-fit` grid of eight boxes, so the row breaks fell
+ * wherever the window happened to be wide and the second row sat a few pixels
+ * lower than the first - the fields looked like they were drifting. Four named
+ * columns and a row per line means the alignment is the layout's job, not the
+ * viewport's. `.lead-row` carries the columns (see styles.css), and a field with
+ * a hint keeps its box the same height as its neighbours because the hint is
+ * drawn under every box whether it has one or not.
+ */
+function leadRow(fields) {
+  return `<div class="lead-row">${fields.join('')}</div>`;
+}
+
+/**
+ * The phone box, with the country code written on it.
+ *
+ * The digits are stored as they were typed - `phoneKey()` on the server folds
+ * `+91`, a leading `0` and the bare ten digits onto one number for matching, so
+ * what goes in the record does not have to be what the rep sees. `+91` is a
+ * prefix on the field rather than text inside it, so nobody has to delete it
+ * before typing ten digits, and a number pasted with the code already on it is
+ * stripped of the duplicate before it is saved.
+ */
+function leadPhoneField(name, label, value) {
+  const digits = String(value === null || value === undefined ? '' : value).replace(/[^\d]/g, '');
+  const local = digits.replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '').slice(0, 10);
+  return `<label class="field"><span>${esc(label)}</span>
+    <span class="phone-box">
+      <span class="phone-code" aria-hidden="true">+91</span>
+      <input class="input" data-lead-field="${esc(name)}" type="tel" inputmode="numeric"
+        autocomplete="tel-national" maxlength="14" placeholder="98200 11111"
+        value="${esc(local)}" title="Ten digits. +91 is added for you." />
+    </span>
+    <small class="hint">Ten digits, or paste with +91</small></label>`;
+}
+
 function leadSelect(name, label, value, opts) {
   return `<label class="field"><span>${esc(label)}</span>
     <select class="input" data-lead-field="${esc(name)}">
@@ -10310,19 +10348,23 @@ function leadNewHtml() {
       <button class="btn ghost small" data-act="lead-close">Close</button>
     </div>
     <div class="lead-edit">
-      ${leadField('prospect', 'Name', '', 'text', 'Company, or the person who rang')}
-      ${leadField('phone', 'Phone', '', 'tel')}
-      ${leadField('project', 'Project', '', 'text', 'What are they building')}
-      ${leadField('site', 'Site', '', 'text')}
-      ${leadField('kwp', 'Size (kWp)', '', 'number')}
-      ${leadField('value', 'Value (₹)', '', 'number', 'Leave empty and the shop rate is used')}
-      ${leadSelect('source', 'Came from', sources.length ? sources[0].key : '', sources)}
-      ${leadField('contact', 'Contact person', '', 'text')}
-      <label class="field span2"><span>What was said</span>
-        <textarea class="input" id="leadNotesField" rows="2" placeholder="They rang about a 500 kWp shed in Chakan…"></textarea></label>
-      <div class="span2 inline" style="justify-content:flex-end">
+      ${leadRow([
+        leadField('prospect', 'Name', '', 'text', 'Company, or the person who rang'),
+        leadPhoneField('phone', 'Phone', ''),
+        leadField('contact', 'Contact person', '', 'text', 'Who to ask for'),
+        leadField('site', 'Site', '', 'text', 'Where the work is'),
+      ])}
+      ${leadRow([
+        leadField('project', 'Project', '', 'text', 'What are they building'),
+        leadField('kwp', 'Size (kWp)', '', 'number', 'Roof size, in kWp'),
+        leadField('value', 'Value (₹)', '', 'number', 'Leave empty and the shop rate is used'),
+        leadSelect('source', 'Came from', sources.length ? sources[0].key : '', sources),
+      ])}
+      <div class="field-wide"><label class="field"><span>What was said</span>
+        <textarea class="input" id="leadNotesField" rows="2" placeholder="They rang about a 500 kWp shed in Chakan…"></textarea></label></div>
+      <div class="field-wide lead-act">
         <span class="hint">${esc(quickDateLabel(today))}</span>
-        <button class="btn primary small" data-act="lead-create">Record the enquiry</button>
+        <button class="btn primary small" data-act="lead-create">${icon('plus')} Record the enquiry</button>
       </div>
     </div>
   </div>`;
@@ -10432,7 +10474,15 @@ function readLeadForm() {
     const key = el.dataset.leadField;
     const raw = el.value === undefined ? '' : el.value;
     if (key === 'kwp' || key === 'value') out[key] = raw === '' ? null : Number(raw);
-    else out[key] = raw;
+    else if (key === 'phone') {
+      // Ten digits, whatever form they arrived in. A number typed as
+      // `+91 98200 11111` or `098200 11111` is stored as `9820011111` - the
+      // server can match either, but one shape in the column is one shape to
+      // read, export and dial.
+      const ten = String(raw || '').replace(/[^\d]/g, '')
+        .replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
+      out[key] = ten ? ten.slice(-10) : '';
+    } else out[key] = raw;
   });
   const notes = document.getElementById('leadNotesField');
   if (notes) out.notes = notes.value || '';

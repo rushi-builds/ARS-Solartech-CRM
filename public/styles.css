@@ -7299,11 +7299,65 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   color: var(--text-3); font-weight: 700;
 }
 .lead-touch-note { color: var(--text); }
+/* The new-enquiry sheet: two rows of four, then what was said, then the button.
+ *
+ * It used to be one `auto-fit` grid, so the breaks landed wherever the window
+ * was wide and the second row sat lower than the first. Named columns make the
+ * alignment the layout's job: every row is the same four columns, and the two
+ * full-width parts span all of them. */
 .lead-edit {
-  display: grid; gap: 12px; padding: 14px 16px 18px;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  display: grid; gap: 14px 16px; padding: 16px 16px 18px;
+  grid-template-columns: 1fr;
 }
-.lead-edit .span2 { grid-column: 1 / -1; }
+.lead-row {
+  display: grid; gap: 14px 16px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
+}
+.lead-edit .field-wide { grid-column: 1 / -1; }
+/* Every field is a three-part stack - label, box, hint - and a field without a
+ * hint still holds its third line, or the box above it steps up and the row
+ * stops being a row. */
+.lead-row .field { display: grid; grid-template-rows: auto auto minmax(15px, auto); align-content: start; }
+.lead-row .field .hint { align-self: start; }
+.lead-edit .input { width: 100%; }
+.lead-edit .lead-act {
+  display: flex; align-items: center; justify-content: flex-end;
+  gap: 12px; flex-wrap: wrap;
+}
+.lead-edit .lead-act .hint { margin-right: auto; max-width: 52ch; }
+
+/* The phone box: a country code that belongs to the field, not to the number.
+ *
+ * `+91` is drawn inside the box's leading edge, so a rep types ten digits into
+ * a field that already says where they are. It is not part of the value - the
+ * server folds the code onto the digits either way, and reading the form strips
+ * it again, so nothing is saved twice. */
+.phone-box {
+  display: flex; align-items: center;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+  overflow: hidden;
+}
+.phone-box:focus-within { border-color: var(--accent); box-shadow: var(--ring); }
+.phone-box .phone-code {
+  padding: 0 8px 0 12px; font-size: 13px; font-weight: 700; color: var(--text-2);
+  border-right: 1px solid var(--line); line-height: 38px;
+  font-variant-numeric: tabular-nums; letter-spacing: .01em;
+}
+.phone-box .input {
+  border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  font-variant-numeric: tabular-nums; letter-spacing: .02em;
+}
+.phone-box .input:focus { outline: none; box-shadow: none; }
+
+@media (max-width: 1080px) {
+  .lead-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .lead-row { grid-template-columns: 1fr; }
+  .lead-edit .lead-act { justify-content: stretch; }
+  .lead-edit .lead-act .btn { width: 100%; }
+}
 .lead-drawer { margin-bottom: 14px; }
 
 /* Narrow: the row becomes a stack, and the facts stay in the same order so a
