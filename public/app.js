@@ -89,6 +89,12 @@ function n1(v) {
   if (!Number.isFinite(x)) return '-';
   return String(Math.round(x * 10) / 10);
 }
+// An individual order can be entered in kilograms, so rounding it to one
+// decimal tonne would hide or misstate the quantity on the order and its papers.
+function orderMt(v) {
+  const x = Number(v);
+  return Number.isFinite(x) ? String(x) : '-';
+}
 /** Millimetre-accurate: a cut length is written 1.600, not 1.6. */
 function n3(v) {
   const x = Number(v);
@@ -4077,7 +4083,7 @@ function orderRow(o) {
       ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</td>
     <td data-label="Customer"><span class="cust">${esc(o.customer || '-')}</span>
       <small class="sub-line">${esc(o.project || '')}${o.sales_owner ? (o.project ? ' · ' : '') + 'taken by ' + esc(o.sales_owner) : ''}</small></td>
-    <td class="num" data-label="MT">${n1(o.mt)}<small class="unit">MT</small>${orderRate(o) === null ? '' : `<small class="sub-line" style="text-align:right">${inr(orderValue(o).basic)}</small>`}</td>
+    <td class="num" data-label="MT">${orderMt(o.mt)}<small class="unit">MT</small>${orderRate(o) === null ? '' : `<small class="sub-line" style="text-align:right">${inr(orderValue(o).basic)}</small>`}</td>
     <td data-label="Confirmed">${fmt(o.conf_date)}</td>
     <td data-label="Due">${fmt(o.due_date)}</td>
     <td data-label="With whom"><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.dept)}${o.live.head ? ' · ' + esc(o.live.head) : ''}</small></td>
@@ -5214,14 +5220,14 @@ function openDrawer(id, silent) {
         <span class="hint">${esc(o.live.stage || '')}</span>
       </div>
       <div class="kv">
-        <div><div class="k">Quantity</div><div class="v">${n1(o.mt)} MT</div></div>
+        <div><div class="k">Quantity</div><div class="v">${orderMt(o.mt)} MT</div></div>
         <div><div class="k">Capacity</div><div class="v">${n1(o.kwp)} kWp</div></div>
         <div><div class="k">Structure</div><div class="v">${esc(o.structure_type || '-')}</div></div>
         <div><div class="k">PO date</div><div class="v">${fmt(o.po_date)}</div></div>
         <div><div class="k">Confirmed</div><div class="v">${fmt(o.conf_date)}</div></div>
         <div><div class="k">Customer due</div><div class="v">${fmt(o.due_date)}</div></div>
         <div><div class="k">Forecast dispatch</div><div class="v">${fmt(o.live.forecastDispatch)}</div></div>
-        <div><div class="k">Dispatched</div><div class="v">${n1(o.live.dispatchedMt)} / ${n1(o.mt)} MT</div></div>
+        <div><div class="k">Dispatched</div><div class="v">${n1(o.live.dispatchedMt)} / ${orderMt(o.mt)} MT</div></div>
         <div><div class="k">Priority</div><div class="v">${esc(o.priority || '-')}</div></div>
         ${(() => {
           const v = orderValue(o);
@@ -7157,7 +7163,7 @@ function viewDesign() {
         </div>
         <div class="dsg-meta">
           <span>${esc(n1(o.kwp))} kWp</span><span class="dot">·</span>
-          <span>${esc(n1(o.mt))} MT</span><span class="dot">·</span>
+          <span>${esc(orderMt(o.mt))} MT</span><span class="dot">·</span>
           <span class="dsg-date">${icon('calendar')}${esc(plan ? fmt(plan) : '-')}</span>
           ${due.text ? `<span class="dsg-when ${esc(due.tone)}">${esc(due.text)}</span>` : ''}
           ${isApproval ? byLine : ''}
@@ -7487,7 +7493,7 @@ function viewDesk(view) {
         </div>
         <div class="dsg-meta">
           <span>${esc(n1(o.kwp))} kWp</span><span class="dot">·</span>
-          <span>${esc(n1(o.mt))} MT</span><span class="dot">·</span>
+          <span>${esc(orderMt(o.mt))} MT</span><span class="dot">·</span>
           <span class="dsg-date">${icon('calendar')}${esc(plan ? fmt(plan) : '-')}</span>
           ${due.text ? `<span class="dsg-when ${esc(due.tone)}">${esc(due.text)}</span>` : ''}
           ${o.files ? `<button type="button" class="dsg-files" data-act="look" data-id="${esc(o.id)}"
@@ -15226,7 +15232,7 @@ function paletteItems(query) {
   const orderItem = (o) => ({
     kind: 'Order',
     label: `${o.id} · ${o.customer || 'No customer'}`,
-    hint: `${o.live.stage} · ${n1(o.mt)} MT · ${o.live.rag}`,
+    hint: `${o.live.stage} · ${orderMt(o.mt)} MT · ${o.live.rag}`,
     run: () => { location.hash = '#/orders'; openDrawer(o.id); },
   });
   const custItem = (c) => ({
@@ -15733,7 +15739,7 @@ function orderModal(existing) {
 function dispatchModal(orderId) {
   const open = S.d.orders.filter((o) => o.live.rag !== 'CLOSED' || o.status === 'open');
   const body = `<div class="form-grid">
-    ${selectField('Order *', 'order_id', orderId || '', open.map((o) => [o.id, `${o.id} - ${o.customer || ''} (${n1(o.mt)} MT)`]))}
+    ${selectField('Order *', 'order_id', orderId || '', open.map((o) => [o.id, `${o.id} - ${o.customer || ''} (${orderMt(o.mt)} MT)`]))}
     ${field('Batch / lot', 'batch', '')}
     ${field('Quantity MT *', 'qty', '', 'number', 'step="0.001" min="0"')}
     ${field('Planned date', 'pdate', S.d.today, 'date')}
@@ -19760,7 +19766,7 @@ function repOrdersSec(no) {
   const body = rows.map((o) => [
     `<b class="mono">${esc(o.id)}</b>`,
     `<b>${esc(o.customer || '-')}</b>${o.project ? `<small>${esc(o.project)}</small>` : ''}`,
-    n1(o.mt),
+    orderMt(o.mt),
     o.kwp ? n1(o.kwp) : '-',
     esc(fmt(o.due_date)),
     esc((o.live && o.live.stage) || '-'),
@@ -20187,7 +20193,7 @@ function viewReportCustomer(id, opts = {}) {
       ${pair('Project', esc(o.project || '-'), 'order.project')}
       ${pair('Structure', esc(o.structure_type || '-'), 'order.structure')}
       ${pair('Capacity', o.kwp ? `${n1(o.kwp)} kWp` : '-', 'order.capacity')}
-      ${pair('Quantity', docNum('mt', `${n1(o.mt)} MT`))}
+      ${pair('Quantity', docNum('mt', `${orderMt(o.mt)} MT`))}
       ${pair('Rate', val.rate === null ? 'not recorded' : `${inr(val.rate)} / MT`)}
       ${pair('Order value', val.basic === null ? '-' : inr(val.basic))}
       ${pair('PO date', esc(fmt(o.po_date)), 'order.poDate')}
@@ -20208,7 +20214,7 @@ function viewReportCustomer(id, opts = {}) {
         { h: 'Vehicle', w: 20 }, { h: 'Papers', w: 26 }],
       rows,
       [`<b>${disp.length} load${disp.length === 1 ? '' : 's'}</b>`, n1(sent), '',
-        '', `${n1(Math.max(0, (Number(o.mt) || 0) - sent))} MT to come`],
+        '', `${orderMt(Math.max(0, (Number(o.mt) || 0) - sent))} MT to come`],
       'Nothing has been dispatched yet.',
     )
     : `<p class="rep-note">Nothing has been dispatched yet. The first load will be listed here, with its
@@ -20286,7 +20292,7 @@ function viewReportOrder(id) {
     ${pair('Project', esc(o.project || '-'), 'order.project')}
     ${pair('Structure', esc(o.structure_type || '-'), 'order.structure')}
     ${pair('Capacity', o.kwp ? `${n1(o.kwp)} kWp` : '-', 'order.capacity')}
-    ${pair('Quantity', `${n1(o.mt)} MT`)}
+    ${pair('Quantity', `${orderMt(o.mt)} MT`)}
     ${pair('Priority', esc(o.priority || '-'), 'order.priority')}
     ${pair('PO date', esc(fmt(o.po_date)), 'order.poDate')}
     ${pair('Confirmed', esc(fmt(o.conf_date)), 'order.confDate')}
@@ -20332,7 +20338,7 @@ function viewReportOrder(id) {
     [{ h: 'Batch', w: 12 }, { h: 'Qty', w: 8, num: true }, { h: 'Planned', w: 12 }, { h: 'Actual', w: 12 },
       { h: 'Vehicle', w: 16 }, { h: 'Transporter', w: 16 }, { h: 'Papers', w: 24 }],
     dispRows,
-    [`<b>${mine.length} load${mine.length === 1 ? '' : 's'}</b>`, n1(sent), '', '', '', '', `${n1(Math.max(0, (Number(o.mt) || 0) - sent))} MT to go`],
+    [`<b>${mine.length} load${mine.length === 1 ? '' : 's'}</b>`, n1(sent), '', '', '', '', `${orderMt(Math.max(0, (Number(o.mt) || 0) - sent))} MT to go`],
     'Nothing dispatched on this order yet.');
 
   const qcBody = repInspectionBody(o, pair);
@@ -20361,7 +20367,7 @@ function viewReportOrder(id) {
         against this rate, so the figures move together when the order is re-priced.</p>`;
 
   const sections = [
-    repSec('Particulars', `${n1(o.mt)} MT · ${o.kwp ? n1(o.kwp) + ' kWp' : 'capacity not recorded'}`, particulars),
+    repSec('Particulars', `${orderMt(o.mt)} MT · ${o.kwp ? n1(o.kwp) + ' kWp' : 'capacity not recorded'}`, particulars),
     repSec('Value', val.rate === null ? 'not priced' : `${inr(val.rate)} per MT`, valueBody),
     repSec('Production stages', 'planned against actual', stageTable),
     repSec('Dispatches', `${mine.length} load${mine.length === 1 ? '' : 's'} · ${n1(sent)} MT sent`, dispTable),
@@ -20526,7 +20532,7 @@ function repPickRows() {
       <span class="rr-id">${esc(o.id)}</span>
       <span class="rr-main">
         <b>${esc(o.customer || '-')}</b>
-        <small>${esc(o.project || 'order file')} · ${n1(o.mt)} MT</small>
+        <small>${esc(o.project || 'order file')} · ${orderMt(o.mt)} MT</small>
       </span>
       ${repSteps(o)}
       <span class="rr-status ${repStageTone(o)}">${esc((o.live && o.live.stage) || 'not started')}</span>
@@ -20853,7 +20859,7 @@ function viewReportOrderDocs(id) {
           ${repOrderSwitch(o.id)}
           <span class="rr-status ${repStageTone(o)}">${esc((o.live && o.live.stage) || 'not started')}</span>
         </div>
-        <p class="ro-meta">${n1(o.mt)} MT booked · due ${esc(fmt(o.due_date))}${sent ? ` · ${n1(sent)} MT gone` : ''}</p>
+        <p class="ro-meta">${orderMt(o.mt)} MT booked · due ${esc(fmt(o.due_date))}${sent ? ` · ${n1(sent)} MT gone` : ''}</p>
         ${repSteps(o, true)}
 
         <p class="rep-eyebrow">Select document to generate</p>

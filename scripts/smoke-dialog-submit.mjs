@@ -107,6 +107,7 @@ async function main() {
     'no dialog reads its fields off the first submit argument', 'the first argument is the FormData object');
 
   console.log('\nnew order quantity in kg');
+  ok(window.orderMt(1.2505) === '1.2505' && window.orderMt(0.0005) === '0.0005', 'order quantities retain kilogram precision on screen and papers');
   calls.length = 0;
   window.orderModal();
   const qty = d.querySelector('[name="mt"]');
