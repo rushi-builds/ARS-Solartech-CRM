@@ -149,6 +149,7 @@ import {
   isDeptSuperAdmin,
   isRootAdmin,
   canEditAccess,
+  matrixGranted,
   listAccessRequests,
   noUsersYet,
   purgeSessions,
@@ -2017,6 +2018,24 @@ function forClient(o: any) {
   return { ...o, live };
 }
 
+/** Effective permissions for the Access editor only. A person can be added to
+ * Management from another department, so the baseline covers every account.
+ * Older workspaces can have separate per-department grants. Starting from the
+ * server's actual answer prevents changing a checkbox from silently taking away
+ * (or inventing) unrelated permissions when those old grants become one list.
+ */
+function managementAccessLists(users: User[], settings: Settings): Record<string, string[]> {
+  const custom = (settings.accessCustom || []).map((d) => d.key);
+  return Object.fromEntries(users.map((u) => {
+    const caps = capabilities(u, settings.access, settings.accessPeople, custom, settings.accessDept, settings.accessGrants);
+    // `users` also controls who edits this matrix, and role presets alone must
+    // never grant that authority. Preserve the matrix's explicit answer, not
+    // the broader operational capability of an Owner or Manager.
+    caps.users = matrixGranted(u, 'users', settings.accessPeople, settings.accessDept);
+    return [u.sub, Object.keys(caps).filter((key) => caps[key])];
+  }));
+}
+
 async function snapshot(c: any) {
   const env = c.env as Env;
   // Load the caller fresh: a PATCH may have just changed this account's own
@@ -2123,6 +2142,8 @@ async function snapshot(c: any) {
       needs_two_step: ['admin', 'owner'].includes(String(user.role || '')) && !(await twoStepOn(c.env.DB, user.sub)),
     },
     capabilities: caps,
+    ...(canEditAccess(user, settings.accessPeople, settings.accessDept)
+      ? { accessPersonCaps: managementAccessLists(users, settings) } : {}),
     settings,
     // `files` is the count of what is attached to the order - the desk shows it
     // so the TL knows there is a drawing to open before he approves one.
@@ -9523,6 +9544,10 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     if (subs.includes(user.sub)) {
       out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
     }
+  }
+  if ((changes.settings || (Array.isArray(changes.users) && changes.users.length))
+    && canEditAccess(user, settings.accessPeople, settings.accessDept)) {
+    out.accessPersonCaps = managementAccessLists(await users(), settings);
   }
   if (changes.meta) out.meta = await snapshotMeta(c, await users(), settings);
   if (changes.deptPeople) out.deptPeople = rosterWithCaps(await deptRoster(db), await users(), settings);
