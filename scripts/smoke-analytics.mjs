@@ -389,6 +389,27 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/key: 'desk', label: 'Enquiries'/.test(app), 'and Enquiries is a tab of its own, not a button in the corner');
   ok(!/class="dash-all"/.test(app), 'the head no longer carries a second way in');
   ok(/function dashMembersPage\(D\)/.test(app), 'and it is a page of its own, not the dashboard again');
+  // The four tiles at the top of the desk, and the rule behind their captions.
+  // The foot of a tile says what the number means, never what it is worth twice
+  // and never what the rep failed to do - "nobody is going to ring them" was a
+  // reproach dressed as a caption, and untrue: the customer may have been rung
+  // that morning.
+  for (const label of ['Open enquiries', 'Converted', 'Follow-ups due', 'Win rate']) {
+    ok(app.includes(`kpiTile('${label}'`), `the desk has a "${label}" tile`);
+  }
+  ok(/!fn\.inPlay \? 'no open enquiries at present'/.test(app)
+    && /fn\.inPlayAmount \? `\$\{inrShort\(fn\.inPlayAmount\)\} in open value` : 'value not quoted yet'/.test(app),
+    'the open tile says what the value is, or says there is nothing open, or says nobody has priced it');
+  ok(/no enquiries converted yet/.test(app), 'and a quiet month is described, not counted at zero again');
+  ok(/nothing due today/.test(app), 'and the follow-up tile says what is true when nothing is due');
+  ok(!/nobody is going to ring them/.test(app), 'the caption that told the rep off is gone');
+  ok(!/'In play', fn\.inPlay/.test(app), 'and the poker table is not deciding names any more');
+  ok(/\{ key: 'open', label: 'Open'/.test(app) && /label: 'All enquiries'/.test(app),
+    'and the list says Open and All enquiries, the same words as the tiles');
+  ok(!/'No date'/.test(app), 'and nothing is left asking "date of what"');
+  ok(/fn\.decided \? `from \$\{fn\.decided\} closed enquir/.test(app),
+    'the win rate says how many closed enquiries it was counted from');
+
   ok(/function dashMember\(D\)/.test(app), 'with a person opened into their file');
   ok(!/key: 'team', label: 'Team'/.test(app), 'and there is no Team tab to lose the month in');
   ok(/function dashPeople\(D\)/.test(app), 'the team is also a strip on the dashboard, one row each');

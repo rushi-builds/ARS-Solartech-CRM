@@ -8807,11 +8807,13 @@ function viewSales() {
 
   const tabs = [
     { key: 'today', label: 'Today', count: rows.filter((l) => l.chase === 'chase' || l.chase === 'today').length },
-    { key: 'open', label: 'In play', count: rows.filter((l) => l.open).length },
-    { key: 'undated', label: 'No date', count: rows.filter((l) => l.chase === 'undated').length },
+    { key: 'open', label: 'Open', count: rows.filter((l) => l.open).length },
+    // "No date" left the reader asking *date of what*. Every tab here is a state
+    // of the follow-up, so the label says so.
+    { key: 'undated', label: 'Date pending', count: rows.filter((l) => l.chase === 'undated').length },
     { key: 'won', label: 'Won', count: rows.filter((l) => l.stage === 'won').length },
     { key: 'lost', label: 'Lost', count: rows.filter((l) => l.stage === 'lost').length },
-    { key: 'all', label: 'All', count: rows.length },
+    { key: 'all', label: 'All enquiries', count: rows.length },
   ];
   const tab = tabs.find((t) => t.key === D.filter) ? D.filter
     : (tabs.find((t) => t.count > 0) || tabs[0]).key;
@@ -8819,12 +8821,34 @@ function viewSales() {
 
   const fn = D.funnel || { by: {}, inPlay: 0, inPlayAmount: 0, won: 0, wonAmount: 0, lost: 0, winRate: null, decided: 0, undated: 0, overdue: 0, dueToday: 0 };
 
+  // Four facts about the month, and the foot of each says what the number means
+  // rather than what it is worth. Two rules, and they are the same rule twice:
+  //
+  //  - the foot never repeats the figure above it. "0" over "₹0 open value" is
+  //    one fact printed twice, and on a quiet Monday the whole row read as four
+  //    zeroes arguing with each other.
+  //  - the foot never tells the rep off. "Nobody is going to ring them" was a
+  //    reproach dressed as a caption, and an untrue one: a rep may have rung the
+  //    customer this morning and simply not written the next date down. An empty
+  //    foot says what is true of it instead - "all enquiries have a set date".
+  const calls = (fn.overdue || 0) + (fn.dueToday || 0);
   return `
   <div class="grid cols-4">
-    ${kpiTile('In play', fn.inPlay, `${inrShort(fn.inPlayAmount)} being worked`, 'accent')}
-    ${kpiTile('Won', fn.won, `${inrShort(fn.wonAmount)} this board`, 'green')}
-    ${kpiTile('To ring', (fn.overdue || 0) + (fn.dueToday || 0), fn.overdue ? `${fn.overdue} already late` : 'nothing late', fn.overdue ? 'amber' : 'blue')}
-    ${kpiTile('No date', fn.undated, 'nobody is going to ring them', fn.undated ? 'amber' : 'green')}
+    ${kpiTile('Open enquiries', fn.inPlay,
+      !fn.inPlay ? 'no open enquiries at present'
+        // A value of zero on work that exists is not "worth nothing": nobody has
+        // priced it yet. Saying so is the difference between a quiet month and a
+        // pipeline nobody has quoted.
+        : (fn.inPlayAmount ? `${inrShort(fn.inPlayAmount)} in open value` : 'value not quoted yet'),
+      'accent')}
+    ${kpiTile('Converted', fn.won,
+      fn.won ? `${inrShort(fn.wonAmount)} won` : 'no enquiries converted yet', 'green')}
+    ${kpiTile('Follow-ups due', calls,
+      fn.overdue ? `${fn.overdue} overdue, ${fn.dueToday || 0} due today` : (calls ? 'all due today' : 'nothing due today'),
+      fn.overdue ? 'amber' : 'blue')}
+    ${kpiTile('Win rate', fn.winRate === null || fn.winRate === undefined ? '-' : `${fn.winRate}%`,
+      fn.decided ? `from ${fn.decided} closed enquir${fn.decided === 1 ? 'y' : 'ies'}` : 'no enquiry closed yet',
+      fn.winRate === null || fn.winRate === undefined ? 'blue' : (fn.winRate >= 50 ? 'green' : 'amber'))}
   </div>
 
   ${salesTargetBand(D, today)}
