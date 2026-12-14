@@ -327,6 +327,14 @@ export function can(
   } else {
     // The owner is never limited in what it may *do*, whatever the matrix says.
     if (u.role === 'owner') return true;
+    // Where the enquiries come from is the shop's own front door, and the two
+    // people who run the shop hold it: without this the panel existed, the API
+    // accepted a key, and no owner or admin could ever see either - the tab is
+    // drawn `if (cap('conn'))`, so the feature shipped invisible. `conn` is the
+    // one action that rides with the role rather than the matrix, like the owner
+    // bypass above it. Every other role is still answered by the matrix, which
+    // keeps `conn` in Access control a real tick somebody can take away.
+    if (action === 'conn' && (u.role === 'owner' || u.role === 'admin')) return true;
   }
   // Legacy: an account whose department was named "Super Admin" (or ticked
   // dept_admin before roles did this job) still opens the backend Settings, so

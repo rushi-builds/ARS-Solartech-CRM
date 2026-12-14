@@ -1067,7 +1067,11 @@ const S = {
     rows: [], fresh: false, loading: false, failed: false, error: '',
     stages: [], sources: [], lostReasons: [], funnel: null, lost: null,
     reps: [], targets: null, rate: 0, today: '',
-    filter: 'today', owner: '', q: '',
+    // Empty means "nobody has chosen yet": the desk opens on the first tab that
+    // has something in it. A brand-new enquiry has no follow-up date, so it lands
+    // under No date - opening on Today showed an empty table to somebody whose
+    // enquiries were all there, which reads as a CRM with nothing in it.
+    filter: '', owner: '', q: '',
   },
   /**
    * The dashboard above the desk, and the team beside it.
@@ -5015,7 +5019,19 @@ function patchHtml(host, html) {
   if (host.__html === html && host.children.length) return;
   const next = document.createElement('div');
   next.innerHTML = html;
-  if (host.children.length !== next.children.length) {
+  // Both counts are counted the same way, in childNodes.
+  //
+  // The comparison used to be `host.children.length !== next.children.length`
+  // and then it *wrote* every childNode, whitespace included. A template that
+  // starts and ends with a newline therefore left the host holding one more node
+  // than the thing it was compared against, so the fast path never matched: the
+  // first paint wrote the markup, `__html` recorded it, and every later paint of
+  // the same view took the "nothing in common" branch. That branch wrote the
+  // nodes without importing them, which moved them out of the detached template
+  // - so on the next call the template was empty, `children.length` was 0, and
+  // the host was blanked. Opening the Enquiries tab drew an empty page and the
+  // next repaint drew the bar alone.
+  if (host.childNodes.length !== next.childNodes.length) {
     // Nothing in common - a different order, or a different panel entirely.
     host.replaceChildren(...Array.from(next.childNodes).map((n) => document.importNode(n, true)));
     host.__html = html;
@@ -8772,7 +8788,8 @@ function viewSales() {
     { key: 'lost', label: 'Lost', count: rows.filter((l) => l.stage === 'lost').length },
     { key: 'all', label: 'All', count: rows.length },
   ];
-  const tab = tabs.find((t) => t.key === D.filter) ? D.filter : 'today';
+  const tab = tabs.find((t) => t.key === D.filter) ? D.filter
+    : (tabs.find((t) => t.count > 0) || tabs[0]).key;
   const shown = salesFiltered(rows, tab, today);
 
   const fn = D.funnel || { by: {}, inPlay: 0, inPlayAmount: 0, won: 0, wonAmount: 0, lost: 0, winRate: null, decided: 0, undated: 0, overdue: 0, dueToday: 0 };
@@ -9894,20 +9911,25 @@ function dashQuality(D) {
 function viewSalesDash() {
   const D = S.dash;
   if (!D.data && !D.loading && !D.error) loadDash();
-  // Three places, because the desk has three jobs: look at the month, work the
-  // board, and read a person. The enquiry list is the whole book and it opens
-  // from the page head - a tab for it only ever meant "everybody", which is
-  // what the head button already says.
+  // Four places, because the desk has four jobs: look at the month, read every
+  // enquiry in it, work the board, and read a person. The list is the second of
+  // them - it is what the desk opens after the shape of the month - so it is a
+  // tab beside them and not a shortcut in the corner.
+  // Enquiries is a tab, not a button in the head.
+  //
+  // It was reachable only through "All enquiries" in the corner, which is where
+  // a page puts a shortcut to something else - so the one list the desk works
+  // all day read as a side door. It is the second thing anybody opens: the
+  // month's shape, then every enquiry in it.
   const tabs = [
     { key: 'board', label: 'Overview' },
+    { key: 'desk', label: 'Enquiries' },
     { key: 'pipeline', label: 'Pipeline' },
     { key: 'members', label: 'Members' },
   ];
-  // Enquiries is not a fourth tab: it is the whole list, and it lives behind
-  // "Enquiries" in the page head. Four tabs over one desk is a toolbar, and a
-  // toolbar is what happens when the page has no idea what its main thing is.
-  // 'desk' is a state, not a tab: it is the enquiry list opened from the head,
-  // so it is a valid place to be without being one of the three buttons.
+  // 'desk' is also still a place a link can land on - a funnel row opens the
+  // list filtered to its stage - so it is a valid state even though the tab bar
+  // now names it outright.
   const tab = tabs.some((t) => t.key === D.tab) || D.tab === 'desk' ? D.tab : 'board';
   return `<div class="dash-bar">
     <div class="dash-tabs">
@@ -9915,9 +9937,6 @@ function viewSalesDash() {
         data-act="dash-tab" data-tab="${t.key}">${esc(t.label)}</button>`).join('')}
     </div>
     <div class="dash-bar-tools">
-      <button class="dash-all" data-act="sales-open">
-        ${icon('list')}<span>All enquiries</span><b>${(D.data && D.data.funnel && D.data.funnel.openCount) || ''}</b>
-      </button>
       ${cap('lead') ? `<button class="dash-new" data-act="lead-new">${icon('plus')}<span>Enquiry</span></button>` : ''}
     </div>
   </div>
@@ -23021,6 +23040,11 @@ const ACTIONS = {
   'dash-tab': (el) => {
     S.dash = { ...S.dash, tab: el.dataset.tab || 'board', member: '' };
     render();
+    // Enquiries is a request, not only a repaint: the list is its own dataset
+    // and opening the tab without fetching it drew an empty table, which reads
+    // as a CRM with no enquiries in it. Paint first, then fetch - the tab has
+    // already changed by the time the request goes out.
+    if (S.dash.tab === 'desk' && !(S.sales && S.sales.fresh)) loadSales();
   },
   // A funnel step is a question about the enquiries, so it opens them - on the
   // Enquiries tab, filtered to what is still in play, rather than a dashboard

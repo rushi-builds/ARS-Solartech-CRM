@@ -192,6 +192,13 @@ console.log('\nthe screen and the server agree on the six');
   ok(/id: 'connections', label: 'Connections'/.test(app), 'Connections is a tab in Settings');
   ok(/if \(cap\('conn'\)\) TABS\.push\(\{ id: 'connections'/.test(app),
     'and it is the last tab, behind its own tick');
+  // The tab is drawn only for `cap('conn')`, so a tick nobody holds is a tab
+  // nobody can see - which is exactly how this screen shipped invisible. The
+  // two people who run the shop hold it by role; the matrix still answers it
+  // for everybody else.
+  const dbSrc = readFileSync('src/db.ts', 'utf8');
+  ok(/action === 'conn' && \(u\.role === 'owner' \|\| u\.role === 'admin'\)/.test(dbSrc),
+    'the owner and the admin hold Connections without a tick');
   ok(/function connectionsPane\(/.test(app), 'and it has a pane of its own');
 
   // The tab and the door must agree. Holding `conn` alone opens Settings on
@@ -221,6 +228,16 @@ console.log('\nthe screen and the server agree on the six');
     'and it is outside the session, because a website form has no login');
   ok(/!\s*path\.startsWith\('\/api\/intake\/'\) && !sameOrigin/.test(worker),
     'and outside the origin check, because a sender has no Origin to match');
+}
+
+console.log('\nthe enquiry list is a tab, not a corner button');
+{
+  const app = readFileSync('public/app.js', 'utf8');
+  // A screen the desk uses all day has to be named in the tab bar it works in.
+  // It lived only behind "All enquiries" in the page head, and the shop reported
+  // the whole feature as missing.
+  ok(/\{ key: 'desk', label: 'Enquiries' \}/.test(app), 'Enquiries is a tab on Sales & CRM');
+  ok(!/class="dash-all"/.test(app), 'and there is no shortcut button beside it saying the same thing');
 }
 
 console.log(`\n${fails.length ? fails.length + ' failed' : 'all checks passed'}`);
