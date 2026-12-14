@@ -390,3 +390,11 @@ jobs:
       # tamper-proof copy.
       - name: Smoke-test the Drive archive, the proxy and the locked delete
         run: npm run smoke:gdrive
+
+      # patchHtml counted the two sides of a repaint differently: elements on
+      # one, childNodes on the other, so the count never matched and the second
+      # paint of a screen blanked it. Sales & CRM > Enquiries drew its tab bar
+      # and an empty body with the rows sitting in the snapshot. This paints a
+      # real host three times and reads the code's counting rule as well.
+      - name: Smoke-test that a screen painted twice stays on screen
+        run: npm run smoke:paint

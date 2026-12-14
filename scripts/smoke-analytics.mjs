@@ -383,7 +383,11 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/key: 'board', label: 'Overview'/.test(app), 'the sales page opens on the overview');
   ok(/key: 'pipeline', label: 'Pipeline'/.test(app), 'the pipeline has its own tab, because a board needs width');
   ok(/key: 'members', label: 'Members'/.test(app), 'and Members is the third, which is the tab the shop asked for');
-  ok(!/key: 'desk', label: 'Enquiries'/.test(app), 'with no fourth tab for a list that the head button already opens');
+  // The enquiry list is the desk's main screen, so it is a tab. It used to hang
+  // off "All enquiries" in the head, which is where a page puts a shortcut to
+  // something else - and the one list a rep works all day read as a side door.
+  ok(/key: 'desk', label: 'Enquiries'/.test(app), 'and Enquiries is a tab of its own, not a button in the corner');
+  ok(!/class="dash-all"/.test(app), 'the head no longer carries a second way in');
   ok(/function dashMembersPage\(D\)/.test(app), 'and it is a page of its own, not the dashboard again');
   ok(/function dashMember\(D\)/.test(app), 'with a person opened into their file');
   ok(!/key: 'team', label: 'Team'/.test(app), 'and there is no Team tab to lose the month in');
