@@ -10159,7 +10159,11 @@ function leadDrawerHtml() {
   if (L.loading || !L.row) {
     return `<div class="card">
       <div class="drawer-sec-head">
-        <div class="lead"><span class="head-ico grey">${icon('rupee')}</span><div><h3>Lead</h3></div></div>
+        <div class="lead">
+          <button class="btn ghost small lead-back" data-act="lead-close" title="Back to every enquiry">
+            ${icon('back')}<span>Back</span></button>
+          <span class="head-ico grey">${icon('rupee')}</span><div><h3>Lead</h3></div>
+        </div>
         <button class="btn ghost small" data-act="lead-close">Close</button>
       </div>
       <div class="empty">${L.error ? esc(L.error) : 'Reading the lead…'}</div>
@@ -10181,6 +10185,8 @@ function leadDrawerHtml() {
   <div class="card flush lead-drawer">
     <div class="card-head">
       <div class="lead">
+        <button class="btn ghost small lead-back" data-act="lead-close" title="Back to every enquiry">
+          ${icon('back')}<span>Back</span></button>
         <span class="head-ico grey">${icon('rupee')}</span>
         <div>
           <p class="h-eyebrow">${esc(l.no)} · ${esc(l.stage_label)}</p>
@@ -10343,9 +10349,13 @@ function leadNewHtml() {
   const sources = S.sales.sources || [];
   return `<div class="card lead-drawer">
     <div class="card-head">
-      <div class="lead"><span class="head-ico grey">${icon('plus')}</span>
-        <div><p class="h-eyebrow">New</p><h3>A new enquiry</h3></div></div>
-      <button class="btn ghost small" data-act="lead-close">Close</button>
+      <div class="lead">
+        <button class="btn ghost small lead-back" data-act="sales-open" title="Back to every enquiry">
+          ${icon('back')}<span>Back</span></button>
+        <span class="head-ico grey">${icon('plus')}</span>
+        <div><p class="h-eyebrow">New</p><h3>A new enquiry</h3></div>
+      </div>
+      <button class="btn ghost small" data-act="lead-close">Discard</button>
     </div>
     <div class="lead-edit">
       ${leadRow([
@@ -23166,12 +23176,18 @@ const ACTIONS = {
   // customers in it.
   'sales-open': () => {
     S.dash = { ...S.dash, tab: 'desk', member: '' };
+    S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
     S.sales = { ...S.sales, filter: 'open' };
     render();
     loadSales();
   },
   'dash-tab': (el) => {
     S.dash = { ...S.dash, tab: el.dataset.tab || 'board', member: '' };
+    // An open enquiry is a panel over this page, not a page of its own. Choosing
+    // a tab is leaving the panel - without this it stayed on screen and the tab
+    // did nothing anybody could see, which is how a shop gets stuck on a form
+    // with no way back to the list.
+    S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
     render();
     // Enquiries is a request, not only a repaint: the list is its own dataset
     // and opening the tab without fetching it drew an empty table, which reads
@@ -25999,6 +26015,10 @@ function routeFromHash() {
     return;
   }
   S.view = want;
+  // An enquiry panel belongs to the desk. Walking out of it - any other screen in
+  // the sidebar - puts it away, so coming back lands on the list rather than on
+  // a form somebody had forgotten was open.
+  if (S.view !== 'sales') S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
   // Every visit to the log is a fresh question. Cached for a whole session, the
   // page answered last week's.
   if (S.view === 'activity') S.activity.dirty = true;

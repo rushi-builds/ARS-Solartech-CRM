@@ -430,6 +430,20 @@ console.log('\nthe wiring: schema, save path, routes');
     'with a numeric keypad on a phone');
   ok(/\^91\(\?=\\d\{10\}\$\)/.test(app), 'and a pasted +91 is stripped before it is saved');
 
+  // Every way out of the enquiry panel. The sheet had only a "Close" in the far
+  // right corner, and choosing a tab left the panel on screen - so the tab did
+  // nothing anybody could see and the shop reported being stuck on the form with
+  // no way back to the list.
+  ok((app.match(/lead-back/g) || []).length >= 3, 'a Back button sits on the sheet and on an open enquiry');
+  ok(/data-act="sales-open" title="Back to every enquiry"/.test(app),
+    'and on the sheet it goes back to the list, not merely away');
+  ok(/Choosing a tab is leaving\s+\/\/ a tab is leaving the panel/.test(app.replace(/\n/g, '\n'))
+    || (/An open enquiry is a panel over this page/.test(app)
+      && /S\.lead = \{ id: null, row: null, touches: \[\], loading: false, error: '', form: null \};[\s\S]{0,40}render\(\);\n    \/\/ Enquiries is a request/.test(app)),
+    'and a tab press puts the panel away, so the tab visibly does something');
+  ok(/if \(S\.view !== 'sales'\) S\.lead = \{ id: null/.test(app),
+    'and walking off to another screen in the sidebar closes it too');
+
   ok(/function dashMember\(D\)/.test(app), 'with a person opened into their file');
   ok(!/key: 'team', label: 'Team'/.test(app), 'and there is no Team tab to lose the month in');
   ok(/function dashPeople\(D\)/.test(app), 'the team is also a strip on the dashboard, one row each');
@@ -448,7 +462,8 @@ console.log('\nthe wiring: schema, save path, routes');
   // that shows an empty table.
   ok(/tab === 'desk' \? viewSales\(\)/.test(app), 'the list the head button opens is actually the list');
   ok(/D\.tab === 'desk' \? D\.tab : 'board'/.test(app), 'opening it is a valid place to be, not an unknown tab');
-  ok(/'sales-open': \(\) => \{[\s\S]{0,200}loadSales\(\)/.test(app), 'and opening it loads the enquiries rather than an empty table');
+  ok(/'sales-open': \(\) => \{[\s\S]{0,260}loadSales\(\);/.test(app),
+    'and opening it loads the enquiries rather than an empty table');
   ok(/data-act="lead-new"/.test(app) && /dash-new/.test(app), 'a new enquiry is one click from the overview');
   // Every icon the tiles name exists. Three were named and never drawn.
   const icons = (app.slice(app.indexOf('const ICONS = {'), app.indexOf('const icon =')));

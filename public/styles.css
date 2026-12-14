@@ -7358,6 +7358,15 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .lead-edit .lead-act { justify-content: stretch; }
   .lead-edit .lead-act .btn { width: 100%; }
 }
+/* The way back sits first in the head, before the badge and the title, because
+ * that is where a person's eye goes when they want out. It is a real button with
+ * the word on it - the panel used to offer only a small "Close" on the far right,
+ * which is the corner of the screen and the last place anybody looks. */
+.lead-back {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding-left: 8px; padding-right: 11px;
+}
+.lead-back svg { width: 13px; height: 13px; }
 .lead-drawer { margin-bottom: 14px; }
 
 /* Narrow: the row becomes a stack, and the facts stay in the same order so a
