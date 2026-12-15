@@ -1943,6 +1943,7 @@ function bootClear() {
 }
 
 function showGate(mode = 'login') {
+  document.getElementById('enquiry-portal')?.remove();
   const setup = mode === 'setup';
   bootClear();
   $('#gate').hidden = false;
@@ -1984,6 +1985,7 @@ function needsTwoStep() {
 }
 
 function showTwoStepGate() {
+  document.getElementById('enquiry-portal')?.remove();
   bootClear();
   $('#gate').hidden = false;
   $('#shell').hidden = true;
@@ -2638,7 +2640,7 @@ function wireAuthForms() {
    render
    ══════════════════════════════════════════════════════════════ */
 function render() {
-  if (!S.d) return;
+  if (!S.d) { document.getElementById('enquiry-portal')?.remove(); return; }
   // An admin account without a second step gets the setup card and nothing else.
   if (needsTwoStep()) { showTwoStepGate(); return; }
   // A mail's link asked for one order. It is opened here, not in routeFromHash,
@@ -2782,6 +2784,7 @@ function render() {
     patchHtml(viewEl, html);
   }
   viewEl.dataset.view = S.view;
+  syncEnquiryDialog();
   // The kit is a document rather than a screen: the shell hides the nav, the
   // topbar and the page furniture for it, so what prints is the sheet.
   document.body.dataset.view = S.view;
@@ -8789,9 +8792,10 @@ function viewSales() {
       return `<div class="card"><div class="empty">Recording an enquiry needs the Record an enquiry tick.
         An admin can give it in Access control, under Sales & CRM.</div></div>`;
     }
-    return leadNewHtml();
+    // Draw the list behind the sheet. The sheet itself is mounted at body level
+    // so an animated page cannot become the containing block for a fixed overlay.
   }
-  if (S.lead.id) return leadDrawerHtml();
+  if (S.lead.id && S.lead.id !== '__new__') return leadDrawerHtml();
 
   if (!D.fresh) {
     return `<div class="card">${D.failed
@@ -10360,7 +10364,23 @@ function leadSelect(name, label, value, opts) {
     </select></label>`;
 }
 
-/** The new-enquiry sheet, inside the existing Enquiries tab. */
+/** Keep the fixed sheet outside animated page containers and their stacking contexts. */
+function syncEnquiryDialog() {
+  let host = document.getElementById('enquiry-portal');
+  if (!(S.view === 'sales' && S.dash.tab === 'desk' && S.lead.id === '__new__' && cap('lead'))) {
+    if (host) host.remove();
+    return;
+  }
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'enquiry-portal';
+    document.body.appendChild(host);
+  }
+  // Patch instead of replacing on each refresh, preserving typed input and scroll.
+  patchHtml(host, leadNewHtml());
+}
+
+/** The new-enquiry sheet for the Enquiries tab. */
 function leadNewHtml() {
   const sources = S.sales.sources || [];
   const users = ((S.d && S.d.users) || []).filter((u) => u.sub && u.name && u.active !== 0 && u.active !== false);

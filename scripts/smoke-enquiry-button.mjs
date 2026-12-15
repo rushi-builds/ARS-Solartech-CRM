@@ -87,12 +87,25 @@ for (const tab of ['board', 'pipeline', 'members', 'desk']) {
   ok(!!d.querySelector('[data-lead-field="prospect"]'), `click from ${tab} displays the form`);
   ok(window.eval("S.dash.tab") === 'desk', `click from ${tab} selects Enquiries`);
   ok(!!d.querySelector('.enquiry-dialog[role="dialog"]'), 'a visible enquiry dialog opens');
+  ok(d.querySelector('#enquiry-portal')?.parentElement === d.body, 'the fixed overlay is mounted at the viewport, outside animated page containers');
+  const prospect = d.querySelector('[data-lead-field="prospect"]');
+  prospect.value = 'Unfinished enquiry';
+  const dialog = d.querySelector('.enquiry-dialog');
+  dialog.scrollTop = 120;
+  window.eval('render()');
+  ok(d.querySelector('[data-lead-field="prospect"]')?.value === 'Unfinished enquiry', 'repainting preserves typed details');
+  ok(d.querySelector('.enquiry-dialog') === dialog && dialog.scrollTop === 120, 'repainting preserves the dialog and its scroll position');
   ok(['email', 'follow_up_on', 'follow_up_time', 'whatsapp', 'city', 'campaign', 'segment', 'priority', 'monthly_bill', 'owner_sub', 'stage'].every((field) => d.querySelector(`[data-lead-field="${field}"]`)), 'the detailed enquiry fields are available');
   ok(d.querySelector('[data-lead-field="source"]')?.value === '', 'source is not invented');
   d.querySelector('.lead-back')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait();
-  ok(!d.querySelector('[data-lead-field="prospect"]'), 'Back closes the form');
+  ok(!d.querySelector('[data-lead-field="prospect"]') && !d.querySelector('#enquiry-portal'), 'Back removes the form and its overlay');
 }
+window.eval("S.dash = {...S.dash, tab:'board'}; render();");
+d.querySelector('.dash-new').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait();
+window.eval("S.dash = {...S.dash, tab:'pipeline'}; render();");
+ok(!d.querySelector('#enquiry-portal'), 'leaving the Enquiries tab removes the full-screen overlay');
 window.eval("S.dash = {...S.dash, tab:'board'}; render();");
 d.querySelector('.dash-new').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 await wait();
