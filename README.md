@@ -998,13 +998,13 @@ beneath `ARS Software Cloud Data`; it does not move or delete earlier files.
   all imported rows share one reference. If no single reference is known, use
   the original filename and date instead of guessing.
 * Downloaded document and statement PDFs: `Reports/<document kind>`, named
-  `document-kind_order-number_date`. Multi-order statements say
+  `document-kind_OC-number_date` when the linked order has an OC reference. A linked order without a known OC says `OC-unavailable` rather than using a CRM order number. Multi-order statements say
   `multiple-orders`; unlinked documents use their document/customer ID. Merely
   viewing a document does not archive it. Browser-printed dashboard reports and
   CSV exports are not currently sent to Drive. PDF download still succeeds if
   the archive fails, with the failure in Worker logs.
 * Order/customer attachments: `Other Files`, named with original file name,
-  order/customer ID, and IST date. R2, if bound, still takes precedence; when
+  the known order OC number (or `OC-unavailable`), and IST date; customer-only attachments use their customer ID. R2, if bound, still takes precedence; when
   the Drive bridge is unavailable smaller files may be kept in D1 instead.
 
 Bridge version 3 reuses identical uploaded bytes in the same folder. For PDFs
