@@ -4,13 +4,15 @@
 
 // Every permission a role can hold. The matrix in Settings edits these.
 export const ACCESS_ACTIONS = [
-  'order', 'ovr', 'settings', 'users', 'delete', 'approve',
+  'order', 'quote_read', 'quote_write', 'ovr', 'settings', 'users', 'delete', 'approve',
   // Holding a whole order: the site is not ready, the advance has not come. It
   // stops every step at once, so it is a power of its own and not a stage tick -
   // the person who may mark Material done is not automatically the person who
   // may stop the order.
   'hold',
   'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp',
+  // Team leads can assign work without receiving the power to finish the stage.
+  'assign_purchase', 'assign_production', 'assign_qc', 'assign_dispatch',
   // The sales desk's three acts, and they are three because they are three
   // different amounts of trust - see the note below on why they are not one.
   'lead', 'lfup', 'lwon',
@@ -64,7 +66,7 @@ export type AccessAction = (typeof ACCESS_ACTIONS)[number];
  * all", and a page tick must never answer yes to that.
  */
 export const WORK_PAGES = [
-  'page_dashboard', 'page_orders', 'page_design', 'page_dispatch', 'page_reports',
+  'page_dashboard', 'page_orders', 'page_quotations', 'page_design', 'page_dispatch', 'page_reports',
   'page_customers', 'page_capacity', 'page_analytics',
   // The sales desk. Its own tick and not `page_orders`, because the two answer
   // different questions: the order book is the work the plant has agreed to do,
@@ -122,6 +124,7 @@ export const PAGES: PageDef[] = [
     key: 'page_orders', label: 'Orders', group: 'Work',
     controls: ['order', 'sal', 'hold', 'approve', 'delete'],
   },
+  { key: 'page_quotations', label: 'Quotations', group: 'Work', controls: ['quote_read', 'quote_write'] },
   // The enquiry, before there is a customer - a screen of its own and no
   // controls of its own, because the acts on it (record, log a call, close as
   // lost) are the working of a lead rather than a plant permission. Raising the
@@ -135,10 +138,10 @@ export const PAGES: PageDef[] = [
     controls: ['lead', 'lfup', 'lwon'],
   },
   { key: 'page_design', label: 'Design desk', group: 'Work', controls: ['des', 'apr', 'das'] },
-  { key: 'page_purchase', label: 'Purchase desk', group: 'Work', controls: ['mat'] },
-  { key: 'page_production', label: 'Production floor', group: 'Work', controls: ['ps', 'pf'] },
-  { key: 'page_qc', label: 'QC desk', group: 'Work', controls: ['qc'] },
-  { key: 'page_dispatchdesk', label: 'Dispatch desk', group: 'Work', controls: ['dsp'] },
+  { key: 'page_purchase', label: 'Purchase desk', group: 'Work', controls: ['mat', 'assign_purchase'] },
+  { key: 'page_production', label: 'Production floor', group: 'Work', controls: ['ps', 'pf', 'assign_production'] },
+  { key: 'page_qc', label: 'QC desk', group: 'Work', controls: ['qc', 'assign_qc'] },
+  { key: 'page_dispatchdesk', label: 'Dispatch desk', group: 'Work', controls: ['dsp', 'assign_dispatch'] },
   { key: 'page_dispatch', label: 'Dispatch log', group: 'Work', controls: ['disp', 'send'] },
   { key: 'page_reports', label: 'Reports', group: 'Work', controls: [] },
   { key: 'page_customers', label: 'Customers', group: 'Work', controls: [] },
@@ -241,7 +244,7 @@ export const DEFAULT_ACCESS: AccessMap = {
   // upgrade is the one thing a version step must never do quietly. `lwon` is
   // *not* here: closing a deal as lost is the judgement this split exists for,
   // and it becomes a tick somebody makes on purpose.
-  editor: ['order', 'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp',
+  editor: ['order', 'quote_read', 'quote_write', 'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp',
     'lead', 'lfup', ...STAFF_PAGES],
   // A rep is an editor whose day is the sales desk. The tick is a page, so it
   // changes what they can open and nothing about what they can do - a rep still
@@ -250,8 +253,8 @@ export const DEFAULT_ACCESS: AccessMap = {
   // twice here made the default save a list the matrix then stored twice - which
   // read as "access changed" on every subsequent save and locked an owner out of
   // their own Settings. One mention, from the one place every role gets it.
-  'sales rep': ['order', 'sal', 'lead', 'lfup', 'lwon', ...STAFF_PAGES],
-  viewer: [...STAFF_PAGES],
+  'sales rep': ['order', 'quote_read', 'quote_write', 'sal', 'lead', 'lfup', 'lwon', ...STAFF_PAGES],
+  viewer: [...STAFF_PAGES.filter((key) => key !== 'page_quotations')],
 };
 
 /**
@@ -264,7 +267,7 @@ export const DEFAULT_ACCESS: AccessMap = {
  * to gain the tick the role already had, or the upgrade itself would take order
  * entry away from every Sales editor - the opposite of a fix.
  */
-export const ACCESS_VERSION = 12;
+export const ACCESS_VERSION = 13;
 
 /**
  * Bring a stored settings row up to the Access rules in this build.
@@ -283,7 +286,7 @@ export const ACCESS_VERSION = 12;
  * nothing else. Only the role list moves, so an owner an admin has ticked
  * something for keeps it: a personal grant is a decision, not a default.
  */
-export function withAccessVersion<S extends {
+function withLegacyAccessVersion<S extends {
   access?: AccessMap;
   accessVersion?: number;
   accessDept?: Record<string, string[]>;
@@ -527,6 +530,36 @@ export function withAccessVersion<S extends {
     return { ...s, access, accessVersion: ACCESS_VERSION };
   }
   return { ...s, access, accessVersion: ACCESS_VERSION };
+}
+
+
+/** Add the quotation door and writing action wherever their old equivalents existed.
+ * Every explicit list is migrated, including per-person extra-floor grants.
+ * Run after legacy migrations, whose historical early returns must remain intact.
+ */
+export function withAccessVersion<S extends {
+  access?: AccessMap; accessVersion?: number; accessDept?: Record<string, string[]>;
+  accessPeople?: PeopleAccess; accessGrants?: DeptGrants; accessCustom?: AccessDef[];
+}>(s: S): S {
+  if (Number(s.accessVersion || 0) >= ACCESS_VERSION) return s;
+  const migrated = withLegacyAccessVersion(s);
+  const copy = (list: string[]): string[] => {
+    // Earlier migrations seed WORK_PAGES; that set now includes quotations,
+    // so remove their implicit grant before applying the v13 carry-over rule.
+    const out = list.filter((key) => key !== 'page_quotations');
+    // Keep the two old conditions separate: for a multi-department person the
+    // Orders page and Order action can come from different floors. Both are
+    // required by the capability map, so an Orders-only viewer gains no rates.
+    if (out.includes('page_orders')) out.push('page_quotations');
+    if (out.includes('order') && !out.includes('quote_read')) out.push('quote_read');
+    if (out.includes('order') && !out.includes('quote_write')) out.push('quote_write');
+    return out;
+  };
+  const map = (src: Record<string, string[]> | undefined) => Object.fromEntries(
+    Object.entries(src || {}).map(([key, list]) => [key, Array.isArray(list) ? copy(list) : list]));
+  const grants = Object.fromEntries(Object.entries(migrated.accessGrants || {}).map(([sub, floors]) => [sub, map(floors)]));
+  return { ...migrated, access: map(migrated.access), accessDept: map(migrated.accessDept),
+    accessPeople: map(migrated.accessPeople), accessGrants: grants, accessVersion: ACCESS_VERSION };
 }
 
 /**

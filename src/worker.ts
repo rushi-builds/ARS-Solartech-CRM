@@ -1400,6 +1400,19 @@ function guard(c: any, action: Action) {
   return null;
 }
 
+/** A dedicated floor delegation only applies to the floor the actor works on. */
+function floorAssignmentGrant(user: User, stage: StageKey, caps: Record<string, boolean>): boolean {
+  const keys: Record<string, string> = { mat: 'assign_purchase', ps: 'assign_production',
+    pf: 'assign_production', qc: 'assign_qc', dsp: 'assign_dispatch' };
+  const floor = STAGE_META.find((item) => item.key === stage)?.dept;
+  return !!keys[stage] && !!caps[keys[stage]] && !!floor &&
+    departmentsOf(user).some((d) => sameDept(d, floor));
+}
+
+function designDelegationGrant(user: User, caps: Record<string, boolean>): boolean {
+  return !!caps.das && departmentsOf(user).some((dept) => sameDept(dept, 'Design'));
+}
+
 /**
  * A read-only account reads. It does not write into the order book.
  *
@@ -1418,7 +1431,9 @@ function guard(c: any, action: Action) {
  */
 function guardWrite(c: any) {
   const caps: Record<string, boolean> = c.get('caps') || {};
-  if (ACCESS_ACTIONS.some((a) => caps[a])) return null;
+  // A quotation-only or assignment-only grant is not permission to change the
+  // order book's notes and tags.
+  if (ACCESS_ACTIONS.some((a) => !['quote_read', 'quote_write', 'assign_purchase', 'assign_production', 'assign_qc', 'assign_dispatch'].includes(a) && caps[a])) return null;
   return c.json({ error: 'forbidden', message: 'Your account is read-only, so it cannot add notes or tags' }, 403);
 }
 
@@ -2969,7 +2984,7 @@ app.post('/api/orders/:id/stages/:stage/rework', async (c) => {
   // QC cleared. So the ask is open to the step's own people, the team of the step
   // that follows it, and an admin - not only to whoever may tick the step.
   const nextStage = STAGES[STAGES.indexOf(stage) + 1];
-  const isFull = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
+  const isFull = me.role === 'admin' || me.role === 'manager';
   if (!isFull && !caps[stage] && !(nextStage && caps[nextStage])) {
     return c.json({ error: 'forbidden', message: 'You cannot send this step back' }, 403);
   }
@@ -3021,6 +3036,9 @@ app.post('/api/orders/:id/stages/:stage/rework', async (c) => {
 app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
   const stage = c.req.param('stage') as StageKey;
   if (!(STAGES as readonly string[]).includes(stage)) return c.json({ error: 'bad_stage' }, 400);
+  // A floor assignment tick delegates that floor only; it does not grant the
+  // broader cross-floor authority held by existing stage/full-role workflows.
+  let floorDelegationOnly = false;
   // On Design there are two ways in: working the drawing (`des`) and moving it
   // between designers (`das`). A TL who approves drawings does not have to be
   // the person who ticks the design off.
@@ -3028,8 +3046,16 @@ app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
     const caps: Record<string, boolean> = c.get('caps') || {};
     if (!caps.des && !caps.das) return guard(c, 'des');
   } else {
-    const denied = guard(c, stage as Action);
-    if (denied) return denied;
+    const user: User = c.get('user');
+    const caps: Record<string, boolean> = c.get('caps') || {};
+    const tl = floorAssignmentGrant(user, stage, caps);
+    if (!tl) {
+      const denied = guard(c, stage as Action);
+      if (denied) return denied;
+    } else {
+      const full = ['owner', 'admin', 'manager'].includes(user.role);
+      floorDelegationOnly = !(full && caps[stage]);
+    }
   }
   const id = c.req.param('id');
   const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
@@ -3063,11 +3089,27 @@ app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
     wanted = current.map((p) => p.sub);
   }
 
+  const actorCaps: Record<string, boolean> = c.get('caps') || {};
+  const onTeam = current.some((person) => person.sub === me.sub);
+  const selfClaim = current.length === 0 && wanted.length === 1 && wanted[0] === me.sub;
+  if (stage === 'des') {
+    const fullDesign = full && (actorCaps.des || actorCaps.das);
+    if (!fullDesign && !designDelegationGrant(me, actorCaps) && !(actorCaps.des && (onTeam || selfClaim))) {
+      return c.json({ error: 'forbidden', message: 'You cannot assign Design work to somebody else' }, 403);
+    }
+  } else if (!floorAssignmentGrant(me, stage, actorCaps) &&
+      !(actorCaps[stage] && (full || onTeam || selfClaim))) {
+    return c.json({ error: 'forbidden', message: 'You cannot assign this work to somebody else' }, 403);
+  }
   const next: StageAssignee[] = [];
   const stageSettings = await getSettings(c.env.DB);
   for (const sub of [...new Set(wanted)].slice(0, 12)) {
     const target = await getUser(c.env.DB, sub);
     if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
+    const floor = STAGE_META.find((m) => m.key === stage)?.dept;
+    if (floorDelegationOnly && (!floor || !departmentsOf(target).some((d) => sameDept(d, floor)))) {
+      return c.json({ error: 'wrong_dept', message: 'Pick somebody in this stage’s department' }, 400);
+    }
     // Any shared department, or somebody an admin has given this step to in
     // Access control - that is the point of granting Management Design work.
     if (!full && !sharesDept(target, me) && !hasStageAccess(target, stage, stageSettings)) {
@@ -3110,7 +3152,8 @@ app.post('/api/orders/:id/stages/:stage/request', async (c) => {
   const full = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
   // Asking for work is for the department that owns the step and for whoever can
   // place orders: sales asks Design, a designer asks a colleague to take it on.
-  if (!full && !caps.order && !caps[stage as Action]) {
+  if (!(me.role === 'admin' || me.role === 'manager') && !caps.order && !caps[stage as Action] &&
+      !(stage === 'des' && caps.das) && !floorAssignmentGrant(me, stage, caps)) {
     return c.json({ error: 'forbidden', message: 'You cannot ask for this stage' }, 403);
   }
   const id = c.req.param('id');
@@ -3431,7 +3474,7 @@ app.delete('/api/orders/:id/bom', async (c) => {
  * shop's rates, which is the most commercially sensitive number it holds.
  */
 app.get('/api/quotes', async (c) => {
-  const denied = guard(c, 'order');
+  const denied = guard(c, 'page_quotations');
   if (denied) return denied;
   const rows = await listQuotes(c.env.DB);
   const all = await allQuoteLines(c.env.DB);
@@ -3451,7 +3494,7 @@ app.get('/api/quotes', async (c) => {
 });
 
 app.get('/api/quotes/:id', async (c) => {
-  const denied = guard(c, 'order');
+  const denied = guard(c, 'page_quotations');
   if (denied) return denied;
   const found = await getQuote(c.env.DB, c.req.param('id'));
   if (!found) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
@@ -3472,8 +3515,10 @@ app.get('/api/quotes/:id', async (c) => {
 });
 
 app.post('/api/quotes', async (c) => {
-  const denied = guard(c, 'order');
+  const denied = guard(c, 'page_quotations');
   if (denied) return denied;
+  const writeDenied = guard(c, 'quote_write');
+  if (writeDenied) return writeDenied;
   const me: User = c.get('user');
   const body = await jsonBody(c).catch(() => ({} as any));
   // A quotation that became an order is the record of why that order exists, at
@@ -3499,8 +3544,10 @@ app.post('/api/quotes', async (c) => {
 
 /** Mark it sent - which starts the validity clock, because the customer has it now. */
 app.post('/api/quotes/:id/sent', async (c) => {
-  const denied = guard(c, 'order');
+  const denied = guard(c, 'page_quotations');
   if (denied) return denied;
+  const writeDenied = guard(c, 'quote_write');
+  if (writeDenied) return writeDenied;
   const me: User = c.get('user');
   const id = c.req.param('id');
   const body = await jsonBody(c).catch(() => ({} as any));
@@ -3525,8 +3572,10 @@ app.post('/api/quotes/:id/sent', async (c) => {
  * seen the difference.
  */
 app.post('/api/quotes/:id/po', async (c) => {
-  const denied = guard(c, 'order');
+  const denied = guard(c, 'page_quotations');
   if (denied) return denied;
+  const writeDenied = guard(c, 'quote_write');
+  if (writeDenied) return writeDenied;
   const me: User = c.get('user');
   const id = c.req.param('id');
   const found = await getQuote(c.env.DB, id);
@@ -3562,8 +3611,12 @@ app.post('/api/quotes/:id/po', async (c) => {
  * order at the wrong figure. The refusal names the difference.
  */
 app.post('/api/quotes/:id/convert', async (c) => {
-  const denied = guard(c, 'order');
+  const denied = guard(c, 'page_quotations');
   if (denied) return denied;
+  const writeDenied = guard(c, 'quote_write');
+  if (writeDenied) return writeDenied;
+  const orderDenied = guard(c, 'order');
+  if (orderDenied) return orderDenied;
   const me: User = c.get('user');
   const id = c.req.param('id');
   const found = await getQuote(c.env.DB, id);
@@ -3608,8 +3661,10 @@ app.post('/api/quotes/:id/convert', async (c) => {
 });
 
 app.post('/api/quotes/:id/status', async (c) => {
-  const denied = guard(c, 'order');
+  const denied = guard(c, 'page_quotations');
   if (denied) return denied;
+  const writeDenied = guard(c, 'quote_write');
+  if (writeDenied) return writeDenied;
   const me: User = c.get('user');
   const id = c.req.param('id');
   const body = await jsonBody(c).catch(() => ({} as any));
@@ -3635,8 +3690,10 @@ app.post('/api/quotes/:id/status', async (c) => {
 });
 
 app.delete('/api/quotes/:id', async (c) => {
-  const denied = guard(c, 'order');
+  const denied = guard(c, 'page_quotations');
   if (denied) return denied;
+  const writeDenied = guard(c, 'quote_write');
+  if (writeDenied) return writeDenied;
   const me: User = c.get('user');
   const id = c.req.param('id');
   const found = await getQuote(c.env.DB, id);
@@ -6467,14 +6524,25 @@ function restrictPeople(before: Record<string, string[]>, next: Record<string, s
 }
 
 app.put('/api/settings', async (c) => {
-  const denied = guard(c, 'settings');
-  if (denied) return denied;
   const body = await jsonBody(c);
-  const s = sanitizeSettings(body);
+  let s = sanitizeSettings(body);
   const u: User = c.get('user');
+  // The Access matrix is independently grantable. Its holder may save the
+  // matrix without also gaining authority over planning or company settings.
+  const before = await getSettings(c.env.DB);
+  if (!(c.get('caps') as Record<string, boolean>)?.settings) {
+    if (!canEditAccess(u, before.accessPeople, before.accessDept)) return guard(c, 'settings');
+    const matrixKeys = new Set(['access', 'accessDept', 'accessPeople', 'accessGrants', 'profileDepts', 'accessCustom', 'accessVersion']);
+    for (const key of Object.keys(before)) {
+      if (!matrixKeys.has(key) && body[key] !== undefined && !sameJson(body[key], (before as any)[key])) {
+        return c.json({ error: 'forbidden', message: 'You cannot change planning or company settings' }, 403);
+      }
+    }
+    s = { ...before, access: s.access, accessDept: s.accessDept, accessPeople: s.accessPeople,
+      accessGrants: s.accessGrants, profileDepts: s.profileDepts, accessCustom: s.accessCustom };
+  }
   // Without the Users power (a department super admin on a lower role) the
   // access matrix cannot move Users/Settings/Delete/Approval or the top roles.
-  const before = await getSettings(c.env.DB);
   // The mail server, the senders, the letterhead and the firm's own details are
   // the Admin login's plumbing - the same people Access control belongs to. The
   // planning form does not show them to an owner any more, and hiding a tab is
@@ -6556,6 +6624,8 @@ app.put('/api/settings', async (c) => {
     s.accessPeople = before.accessPeople;
     s.accessDept = before.accessDept || {};
     s.accessCustom = before.accessCustom || [];
+    s.accessGrants = before.accessGrants || {};
+    s.profileDepts = before.profileDepts || {};
     // Say so, instead of saving the plan and quietly dropping the matrix - that
     // silent drop is what made the form look like it had worked.
     //
@@ -6572,7 +6642,11 @@ app.put('/api/settings', async (c) => {
     const sentDept = !body || body.accessDept === undefined
       ? null
       : JSON.stringify(before.accessDept || {}) !== JSON.stringify(asked.accessDept || {});
-    if (sentAccess === true || sentPeople === true || sentCustom === true || sentDept === true) {
+    const sentGrants = body && body.accessGrants !== undefined &&
+      JSON.stringify(before.accessGrants || {}) !== JSON.stringify(asked.accessGrants || {});
+    const sentProfiles = body && body.profileDepts !== undefined &&
+      JSON.stringify(before.profileDepts || {}) !== JSON.stringify(asked.profileDepts || {});
+    if (sentAccess === true || sentPeople === true || sentCustom === true || sentDept === true || sentGrants || sentProfiles) {
       return c.json(
         {
           error: 'matrix_locked',
@@ -6626,8 +6700,9 @@ app.put('/api/settings', async (c) => {
     for (const person of people) {
       const mine = granted[person.sub] || {};
       const had = (before.accessGrants && before.accessGrants[person.sub]) || {};
+      let effectiveDepts = departmentsOf(person);
       if (Object.keys(mine).length || Object.keys(had).length) {
-        const was = departmentsOf(person);
+        const was = effectiveDepts;
         // A floor that was granted and is not granted now was taken back here, so
         // it leaves with the grant. Anything else on the account stays.
         const target = was.filter((d) => !Object.keys(had).some((k) => sameDept(k, d))
@@ -6638,11 +6713,11 @@ app.put('/api/settings', async (c) => {
         const same = target.length === was.length
           && target.every((d) => was.some((x) => x.toLowerCase() === d.toLowerCase()));
         if (!same) await updateUser(c.env.DB, person.sub, { dept: person.dept ?? null, depts: target });
+        effectiveDepts = target;
       }
       const askShow = (s.profileDepts && s.profileDepts[person.sub]) || [];
       if (askShow.length) {
-        const depts = departmentsOf(person);
-        const keep = askShow.filter((d) => depts.some((x) => sameDept(x, d)));
+        const keep = askShow.filter((d) => effectiveDepts.some((x) => sameDept(x, d)));
         if (keep.length) shown[person.sub] = keep;
       }
     }
@@ -10575,7 +10650,12 @@ app.post('/api/ai/act', async (c) => {
       case 'assign_stage': {
         const stage = p.stage as StageKey;
         if (!(STAGES as readonly string[]).includes(stage)) throw new Error('Bad stage');
-        if (!caps[stage as Action]) throw new Error(`You cannot assign ${stage}`);
+        const fullRole = ['owner', 'admin', 'manager'].includes(me.role);
+        const floorOnly = floorAssignmentGrant(me, stage, caps) && !(fullRole && caps[stage]);
+        const fullDesign = fullRole && (caps.des || caps.das);
+        if (stage === 'des' ? !(fullDesign || designDelegationGrant(me, caps)) : !(floorOnly || (fullRole && caps[stage]))) {
+          throw new Error(`You cannot assign ${stage}`);
+        }
         const id = str(p.id, 40) || str(p.order_id, 40);
         if (!id) throw new Error('Order id required');
         const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
@@ -10590,6 +10670,8 @@ app.post('/api/ai/act', async (c) => {
           // know an opaque sub to put work on somebody.
           const target = await resolveUserRef(c.env.DB, ref);
           if (!target || !target.active) throw new Error(`No active account matches "${String(ref).slice(0, 40)}"`);
+          const floor = STAGE_META.find((item) => item.key === stage)?.dept;
+          if (floorOnly && (!floor || !departmentsOf(target).some((d) => sameDept(d, floor)))) throw new Error('Pick somebody in this stage’s department');
           if (!full && !sharesDept(target, me) && !hasStageAccess(target, stage, settings)) {
             throw new Error('That person does not work this step - give them access to it first');
           }
@@ -11937,6 +12019,8 @@ app.post('/api/orders/bulk', async (c) => {
       .run();
     changed = Number((res as any)?.meta?.changes ?? 0);
   } else if (action === 'tag') {
+    const denied = guardWrite(c);
+    if (denied) return denied;
     const tag = String(body.value || '').trim().toLowerCase().slice(0, 24);
     if (!tag) return c.json({ error: 'bad_value' }, 400);
     for (const id of ids) {
@@ -11947,6 +12031,8 @@ app.post('/api/orders/bulk', async (c) => {
       changed++;
     }
   } else if (action === 'untag') {
+    const denied = guardWrite(c);
+    if (denied) return denied;
     const tag = String(body.value || '').trim().toLowerCase();
     const res = await c.env.DB
       .prepare(`DELETE FROM order_tags WHERE tag = ? AND order_id IN (${marks})`)
@@ -11959,15 +12045,23 @@ app.post('/api/orders/bulk', async (c) => {
     // become a way round the floor rule the picker obeys.
     const stage = String(body.stage || 'des') as StageKey;
     if (!(STAGES as readonly string[]).includes(stage)) return c.json({ error: 'bad_stage' }, 400);
+    const fullRole = ['owner', 'admin', 'manager'].includes(u.role);
+    const floorOnly = floorAssignmentGrant(u, stage, caps) && !(fullRole && caps[stage]);
     if (stage === 'des') {
-      if (!caps.des && !caps.das) return guard(c, 'des');
-    } else {
-      const denied = guard(c, stage as Action);
-      if (denied) return denied;
+      const fullDesign = fullRole && (caps.des || caps.das);
+      if (!fullDesign && !designDelegationGrant(u, caps)) {
+        return c.json({ error: 'forbidden', message: 'You cannot assign Design work to somebody else' }, 403);
+      }
+    } else if (!floorOnly && !(fullRole && caps[stage])) {
+      return c.json({ error: 'forbidden', message: 'You cannot assign this work to somebody else' }, 403);
     }
     const sub = str(body.sub, 60);
     const target = sub ? await getUser(c.env.DB, sub) : null;
     if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
+    const floor = STAGE_META.find((item) => item.key === stage)?.dept;
+    if (floorOnly && (!floor || !departmentsOf(target).some((d) => sameDept(d, floor)))) {
+      return c.json({ error: 'wrong_dept', message: 'Pick somebody in this stage’s department' }, 400);
+    }
     const bulkSettings = await getSettings(c.env.DB);
     const full = ['owner', 'admin', 'manager'].includes(String(u.role || '').toLowerCase());
     if (!full && !sharesDept(target, u) && !hasStageAccess(target, stage, bulkSettings)) {
@@ -12056,10 +12150,14 @@ function docIdOf(kind: string, paramId: string): string {
 }
 
 app.get('/api/docs/:kind/:id', async (c) => {
+  if (c.req.param('kind') === 'quote') {
+    const quoteDenied = guard(c, 'page_quotations');
+    if (quoteDenied) return quoteDenied;
+  }
   // Priced paper behind the order power. A quotation carries rates before any
   // order exists, so it is at least as sensitive as an invoice.
   const denied = guard(c, 'order');
-  if (denied && !(c.get('caps') as any)?.send) return denied;
+  if (denied && !(c.get('caps') as any)?.send && c.req.param('kind') !== 'quote') return denied;
   const kind = c.req.param('kind');
   if (!DOC_KIND_OK.has(kind)) return c.json({ error: 'bad_kind' }, 400);
   const id = docIdOf(kind, c.req.param('id'));
@@ -12095,11 +12193,17 @@ app.get('/api/docs/:kind/:id', async (c) => {
 });
 
 app.put('/api/docs/:kind/:id/edits', async (c) => {
+  if (c.req.param('kind') === 'quote') {
+    const quoteDenied = guard(c, 'page_quotations');
+    if (quoteDenied) return quoteDenied;
+    const writeDenied = guard(c, 'quote_write');
+    if (writeDenied) return writeDenied;
+  }
   // Writing on the office's own paper is not the same permission as mailing it
   // out: the order power (or the QC power, for an inspection) is what a pencil
   // needs. The whitelist of fields is the real guard.
   const caps0 = (c.get('caps') ?? {}) as Record<string, boolean>;
-  if (!caps0.send && !caps0.order && !caps0.qc) {
+  if (!caps0.send && !caps0.order && !caps0.qc && !(c.req.param('kind') === 'quote' && caps0.quote_write)) {
     return c.json({ error: 'forbidden', message: 'You cannot edit this document' }, 403);
   }
   const kind = c.req.param('kind');
@@ -12128,6 +12232,11 @@ app.put('/api/docs/:kind/:id/edits', async (c) => {
   if (kind === 'order' || kind === 'customer') {
     order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
     if (!order) return c.json({ error: 'not_found' }, 404);
+  } else if (kind === 'quote') {
+    const quote = await getQuote(c.env.DB, id);
+    if (!quote) return c.json({ error: 'not_found' }, 404);
+    if (quote.quote.status === 'converted') return c.json({ error: 'converted', message: 'A converted quotation cannot be changed' }, 409);
+    if (Object.keys(numbers).length) return c.json({ error: 'bad_number', message: 'Change quotation figures on its lines instead' }, 400);
   } else {
     const built = await buildInvoice(c.env.DB, id);
     if (!built) return c.json({ error: 'not_found' }, 404);
@@ -12194,7 +12303,7 @@ app.put('/api/docs/:kind/:id/edits', async (c) => {
   if (asked && Object.keys(asked).length) touched.push(`${Object.keys(asked).length} line(s) edited`);
   else if (asked && !Object.keys(asked).length && !touched.length) touched.push('every typed line cleared');
   if (touched.length) {
-    const word = kind === 'customer' ? 'customer confirmation' : kind === 'order' ? 'order file' : 'invoice';
+    const word = kind === 'customer' ? 'customer confirmation' : kind === 'order' ? 'order file' : kind === 'quote' ? 'quotation' : 'invoice';
     await logEvent(c.env.DB, { sub: u.sub, name: u.name },
       kind === 'invoice' || kind === 'challan' ? 'dispatch' : 'order', id, 'edit',
       `${u.name || 'user'} edited ${word} ${id}: ${touched.join(', ')}`);
@@ -12256,8 +12365,12 @@ app.post('/api/webhooks/whatsapp', async (c) => {
 
 /** The file itself, for a signed-in person who just wants the PDF. */
 app.get('/api/docs/:kind/:id/pdf', async (c) => {
+  if (c.req.param('kind') === 'quote') {
+    const quoteDenied = guard(c, 'page_quotations');
+    if (quoteDenied) return quoteDenied;
+  }
   const caps = c.get('caps') as Record<string, boolean>;
-  if (!caps.order && !caps.send) return c.json({ error: 'forbidden', message: 'You cannot open this document' }, 403);
+  if (!caps.order && !caps.send && c.req.param('kind') !== 'quote') return c.json({ error: 'forbidden', message: 'You cannot open this document' }, 403);
   const kind = c.req.param('kind');
   if (!DOC_KIND_OK.has(kind)) return c.json({ error: 'bad_kind' }, 400);
   const save = new URL(c.req.url).searchParams.has('download');
@@ -12363,6 +12476,10 @@ app.get('/api/statement/:customerId/pdf', async (c) => {
 
 /** A link the customer can open without an account. */
 app.post('/api/docs/:kind/:id/link', async (c) => {
+  if (c.req.param('kind') === 'quote') {
+    const quoteDenied = guard(c, 'page_quotations');
+    if (quoteDenied) return quoteDenied;
+  }
   const denied = guard(c, 'send');
   if (denied) return denied;
   const kind = c.req.param('kind');
@@ -12384,6 +12501,10 @@ app.post('/api/docs/:kind/:id/link', async (c) => {
  * that it was handed over rather than pretending it knows what happened next.
  */
 app.post('/api/docs/:kind/:id/send', async (c) => {
+  if (c.req.param('kind') === 'quote') {
+    const quoteDenied = guard(c, 'page_quotations');
+    if (quoteDenied) return quoteDenied;
+  }
   const denied = guard(c, 'send');
   if (denied) return denied;
   const kind = c.req.param('kind');
@@ -12403,6 +12524,10 @@ app.post('/api/docs/:kind/:id/send', async (c) => {
   const docs: Array<{ kind: string; id: string; built: any }> = [];
   for (const d of asked) {
     if (!DOC_KIND_OK.has(d.kind)) continue;
+    if (d.kind === 'quote') {
+      const quoteDenied = guard(c, 'page_quotations');
+      if (quoteDenied) return quoteDenied;
+    }
     const built = await buildAnyDoc(c.env.DB, d.kind, d.id);
     if (built) docs.push({ ...d, built });
   }

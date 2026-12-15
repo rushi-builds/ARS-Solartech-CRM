@@ -325,22 +325,15 @@ export function can(
     // out of the tools it hands it out with.
     if (String(u.role || '') === 'admin' && (ADMIN_PAGES as readonly string[]).includes(String(action))) return true;
   } else {
-    // The owner is never limited in what it may *do*, whatever the matrix says.
-    if (u.role === 'owner') return true;
-    // Where the enquiries come from is the shop's own front door, and the two
-    // people who run the shop hold it: without this the panel existed, the API
-    // accepted a key, and no owner or admin could ever see either - the tab is
-    // drawn `if (cap('conn'))`, so the feature shipped invisible. `conn` is the
-    // one action that rides with the role rather than the matrix, like the owner
-    // bypass above it. Every other role is still answered by the matrix, which
-    // keeps `conn` in Access control a real tick somebody can take away.
-    if (action === 'conn' && (u.role === 'owner' || u.role === 'admin')) return true;
+    // The administrative recovery account retains its connection settings.
+    // Owner actions, like everybody else's, follow the stored matrix.
+    if (u.role === 'admin' && ['conn', 'settings', 'users'].includes(String(action))) return true;
   }
   // Legacy: an account whose department was named "Super Admin" (or ticked
   // dept_admin before roles did this job) still opens the backend Settings, so
   // nobody loses a page they were using. It does NOT open Access control - that
   // is `users`, and `users` is owners, admins and whoever they tick.
-  if (!page && isDeptSuperAdmin(u) && action === 'settings') return true;
+  if (!page && u.role !== 'owner' && isDeptSuperAdmin(u) && action === 'settings') return true;
   // One person's own list, when an admin has set one, beats their role. This
   // is the whole point of the per-person block in Access control: it decides
   // for that account alone, and the role's list still governs everyone else.
@@ -387,7 +380,7 @@ export function can(
     // department is what decides it. A department with no rule gets nothing: a
     // missing department must never widen access, which is what the old
     // fall-through to `true` did.
-    if (u.role === 'editor' && (action === 'order' || SALES_ACTS.includes(action) || (STAGE_ACTIONS as string[]).includes(action))) {
+    if (u.role === 'editor' && (action === 'order' || action === 'quote_read' || action === 'quote_write' || SALES_ACTS.includes(action) || (STAGE_ACTIONS as string[]).includes(action))) {
       const depts = openDepts;
       if (!depts.length) return false;
       const mapped = depts.map((d) => DEPT_ACTIONS[d]).find(Boolean);
@@ -404,8 +397,9 @@ export function can(
       // lorry load if dispatch is.
       return depts.some((dept) => {
         const own = DEPT_ACTIONS[dept];
-        if (own && own.includes(action)) return true;
-        return sameDept(STAGE_DEPT[action], dept);
+        const deptAction = action === 'quote_write' || action === 'quote_read' ? 'order' : action;
+        if (own && own.includes(deptAction)) return true;
+        return sameDept(STAGE_DEPT[deptAction], dept);
       });
     }
     if (!preset.includes(action)) return false;
@@ -468,6 +462,10 @@ export function capabilities(
   // The screens travel with the powers, so the browser never has to work out a
   // rule for itself: the nav is drawn from these the same way the buttons are.
   for (const a of PAGE_ACTIONS) out[a] = can(u, a, access, people, deptRules);
+  // Before the split a quotation required both Orders-page access and the Order
+  // action. Migrated page/read ticks can come from different departments; the
+  // read tick also makes a newly granted read-only quotation page explicit.
+  out.page_quotations = !!out.page_quotations && !!out.quote_read;
   // Access controls an admin invented behave like the built-in ones: the answer
   // for this account comes from their own list, else their department's, else
   // their role's.
@@ -564,9 +562,34 @@ export async function getSettings(db: D1Database): Promise<Settings> {
     // matrix goes in, not just the roles: an invented control has to be seeded
     // into the department rules and the personal lists in the same breath, or
     // "everybody has it" would depend on where the person is looked at from.
-    return withAccessVersion(merged);
-  } catch {
-    return { ...DEFAULT_SETTINGS };
+    const upgraded = withAccessVersion(merged);
+    if (Number(parsed.accessVersion || 0) < 13) {
+      // Before v13 every Owner action was effectively allowed regardless of
+      // the displayed ticks. Freeze that actual access, while preserving the
+      // pages each Owner could already open. Subsequent edits are authoritative.
+      const owners = (await listUsers(db)).filter((user) => user.role === 'owner');
+      const people = { ...(upgraded.accessPeople || {}) };
+      for (const owner of owners) {
+        const rules = grantsFor(owner, upgraded.accessDept, upgraded.accessGrants);
+        const pages: string[] = PAGE_ACTIONS.filter((page) => can(owner, page, upgraded.access, upgraded.accessPeople, rules));
+        // Owners used to have Order implicitly, even if their saved action list
+        // did not show it. Keep the quote door if they could open Orders.
+        if (pages.includes('page_orders') && !pages.includes('page_quotations')) pages.push('page_quotations');
+        const existing = Array.isArray(people[owner.sub]) ? people[owner.sub] : [];
+        const extras = (upgraded.accessCustom || []).map((entry) => entry.key);
+        const hadAccessControl = canEditAccess(owner, upgraded.accessPeople, upgraded.accessDept);
+        people[owner.sub] = [...new Set([...existing.filter((key) => !key.startsWith('page_')),
+          ...pages, ...ACCESS_ACTIONS.filter((key) => key !== 'users'), ...extras,
+          ...(hadAccessControl ? ['users'] : [])])];
+      }
+      upgraded.accessPeople = people;
+    }
+    return upgraded;
+  } catch (error) {
+    if (error instanceof SyntaxError) return { ...DEFAULT_SETTINGS };
+    // A database failure during an upgrade must not silently become permissive
+    // default access for a real workspace.
+    throw error;
   }
 }
 

@@ -113,7 +113,7 @@ console.log('\na quiet poll: three rows in total, before and after');
   const { db, log, totals } = meteredDb([
     [/FROM revision WHERE id = 1/, { n: 7, schema_version: SCHEMA_VERSION, events_seq: 40 }],
     [/FROM sessions s JOIN users u/, { sub: 'u1', email: 'a@b.c', name: 'A', role: 'editor', active: 1 }],
-    [/FROM settings WHERE id = 1/, { json: '{}' }],
+    [/FROM settings WHERE id = 1/, { json: '{"accessVersion":13}' }],
   ]);
 
   // This is the request order in `src/worker.ts`: the guard reads the revision

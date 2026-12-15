@@ -123,6 +123,49 @@ console.log('\nMe means my name, My dept means my floor');
   ok(rows().length === 8, 'Everyone brings the whole book back');
 }
 
+console.log('\nshared work and extra departments');
+{
+  const savedMe = window.eval('JSON.stringify(S.d.me)');
+  const savedOrders = window.eval('JSON.stringify(S.d.orders)');
+  window.eval(`
+    S.d.me.dept = 'Production'; S.d.me.depts = JSON.stringify(['Production', 'Dispatch']);
+    S.d.orders[0].asg.des = { sub:'other', name:'Other', all:[{sub:'other', name:'Other'}, {sub:'u1', name:'Amol Sonar'}] };
+    S.d.orders[2].asg.des = { sub:'another', name:'Amol Sonar', all:[{sub:'another', name:'Amol Sonar'}] };
+    S.todayScope = 'me'; render();
+  `);
+  await wait(200);
+  const mine = rows();
+  ok(mine.some((r) => /Customer 0/.test(r.textContent)), 'Me finds a person who is not the first assignee');
+  ok(!mine.some((r) => /Customer 2/.test(r.textContent)), 'Me does not confuse different accounts with the same name');
+  await click(switchBtn('dept'));
+  const dept = rows();
+  ok(dept.length === 6, 'My dept covers both Production and Dispatch', String(dept.length));
+  ok(dept.some((r) => /Customer 4/.test(r.textContent)) && dept.some((r) => /Customer 8/.test(r.textContent)), 'both departments are represented');
+  window.eval(`S.d.me = ${savedMe}; S.d.orders = ${savedOrders}; S.todayScope = 'all'; render();`);
+  await wait(200);
+}
+
+console.log('\nproduction start and completion assignments');
+{
+  const saved = window.eval('JSON.stringify({me:S.d.me,orders:S.d.orders,stages:S.d.meta.stages})');
+  window.eval(`
+    S.d.me.dept = 'Production';
+    S.d.meta.stages = [{key:'ps', actual:'Production', dept:'Production'}, {key:'pf', actual:'Production', dept:'Production'}];
+    S.d.orders = [{id:'PROD-1',customer:'Production job',a:{}, asg:{
+      ps:{sub:'u1',name:'Amol Sonar'}, pf:{sub:'u2',name:'Colleague'}},
+      live:{rag:'GREEN',daysLeft:2}}];
+    S.todayScope = 'me'; render();
+  `);
+  await wait(200);
+  ok(rows().some((r) => /Production job/.test(r.textContent)), 'Me includes the production start assignee');
+  ok(rows().some((r) => /Colleague/.test(r.textContent) && /Amol Sonar/.test(r.textContent)), 'the current production team includes start and completion');
+  window.eval("S.d.orders[0].a.ps = '2026-12-01'; render();");
+  await wait(200);
+  ok(rows().length === 0, 'a finished production start no longer counts as active work');
+  window.eval(`{const saved = ${saved}; S.d.me=saved.me; S.d.orders=saved.orders; S.d.meta.stages=saved.stages; S.todayScope='all'; render();}`);
+  await wait(200);
+}
+
 console.log('\nan empty answer says whose work it is, and offers the way back');
 {
   const was = window.eval('S.d.me.name');

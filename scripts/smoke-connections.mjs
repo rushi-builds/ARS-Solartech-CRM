@@ -197,15 +197,15 @@ console.log('\nthe screen and the server agree on the six');
   // two people who run the shop hold it by role; the matrix still answers it
   // for everybody else.
   const dbSrc = readFileSync('src/db.ts', 'utf8');
-  ok(/action === 'conn' && \(u\.role === 'owner' \|\| u\.role === 'admin'\)/.test(dbSrc),
-    'the owner and the admin hold Connections without a tick');
+  ok(dbSrc.includes("u.role === 'admin' && ['conn', 'settings', 'users']"),
+    'the admin retains connection recovery while Owner connections follow the matrix');
   ok(/function connectionsPane\(/.test(app), 'and it has a pane of its own');
 
   // The tab and the door must agree. Holding `conn` alone opens Settings on
   // Connections; it must not open Settings on Planning, whose every field would
   // refuse to save, and it must not leave the screen shut.
-  ok(/key === 'page_settings' && \(caps\.conn \|\| caps\.settings\)/.test(app),
-    'Settings opens for either of its two ticks');
+  ok(app.includes("key === 'page_settings' && (caps.conn || caps.settings || canEditAccess"),
+    'Settings opens for Connections, Planning or Access control');
   // A tab somebody cannot use is drawn closed, not hidden: greyed fields with a
   // lock say "you cannot change this", which is a different sentence from "this
   // does not exist". Only Connections, which is nothing but keys, is absent.

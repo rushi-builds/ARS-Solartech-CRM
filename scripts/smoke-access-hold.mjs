@@ -331,9 +331,14 @@ console.log('\nAll departments: one job for everybody, written onto every floor'
   const back = JSON.parse(window.eval(`JSON.stringify({ design: accessDeptKeys('Design') })`));
   ok(!back.design.includes('hold'), 'unticking takes it away from every floor again', JSON.stringify(back.design));
   await setTick('hold', true);
+  // A newer server/client may have a permission this UI catalogue does not.
+  // Saving a floor must not rewrite unrelated people's private lists.
+  window.eval("S.d.settings.accessPeople.u4 = ['future_permission']; S.d.settings.accessPeople.u9 = [...(S.d.settings.access.manager || [])]");
   click(saveBtn());
   await wait(300);
   const body = puts[puts.length - 1] || {};
+  ok(body.accessPeople?.u4?.includes('future_permission'), 'Save preserves unknown controls on unrelated personal lists');
+  ok(Array.isArray(body.accessPeople?.u9), 'Save does not silently discard an explicit personal list equal to a role');
   const depts = body.accessDept || {};
   ok(live.every((d) => (depts[d] || []).includes('hold')),
     'Save writes it into all of them in one request', JSON.stringify(Object.keys(depts)));
@@ -371,6 +376,11 @@ console.log('\nnothing waits for the network to be believed');
   await setTick('approve', true);
   ok(puts.length === before, 'with every request left hanging, a tick writes nothing');
   ok(/Not saved yet/.test(pending()?.textContent || ''), 'and the bar still says it is waiting');
+  click(saveBtn());
+  await wait(80);
+  const saving = card().querySelector('[data-access-diff]')?.textContent || '';
+  ok(/Saving access/.test(saving) && !/Saved for/.test(saving), 'a hanging save says saving, not saved');
+  ok(!!tick('approve')?.disabled, 'permission edits are disabled until the pending save is confirmed');
   window.fetch = held;
 }
 

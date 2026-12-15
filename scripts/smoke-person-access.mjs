@@ -82,7 +82,7 @@ const mine = capabilities(user('editor', 'Design'), A, people);
 ok(mine.mat === true && mine.des === false && mine.order === false, 'the personal list is the whole answer for that account');
 ok(can(user('editor', 'Design', 'u2'), 'des', A, people) === true, 'the next editor still follows the role');
 ok(eachAction(capabilities(user('editor', 'Design'), A, { u1: [] })), 'an empty personal list is read-only, not "use the role"');
-ok(Object.values(actionsOnly(capabilities(user('owner', null), A, { u1: [] }))).every(Boolean), 'the owner is never limited');
+ok(eachAction(capabilities(user('owner', null), A, { u1: [] })), 'an explicit empty Owner list denies actions');
 
 console.log('the screens are a different question, and the owner is not exempt');
 ok(can(user('owner', null), 'page_dashboard', A) === true, 'an owner sees the work pages its role holds');
@@ -417,8 +417,8 @@ console.log('\nthe owner in the list can be given this screen, and only that');
   const usersTick = tickOf('users');
   ok(!!usersTick, 'the owner is in the members list with a Users box');
   ok(usersTick && !usersTick.disabled, 'and that box is live, unlike the rest of an owner\'s list');
-  ok(/full access by role/.test(d.querySelector('[data-access-card]').textContent),
-    'the card says so in words');
+  ok(/action ticks control their access/.test(d.querySelector('[data-access-card]').textContent),
+    'the card explains that Owner actions follow the ticks');
   puts.length = 0;
   if (usersTick) {
     usersTick.checked = true;
@@ -436,7 +436,7 @@ console.log('\nthe owner in the list can be given this screen, and only that');
 
   // The other boxes stay shut for an owner: role already says yes.
   await openPage('page_orders');
-  ok(!!tickOf('order')?.disabled, 'while New order stays locked: an owner is full access anyway');
+  ok(!!tickOf('order') && !tickOf('order').disabled, 'an administrator can edit the Owner order action');
 
   // Your own account is the one thing nobody edits here: an owner cannot hand
   // themselves this screen, which is exactly why an admin has to.

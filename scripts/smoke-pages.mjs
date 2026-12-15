@@ -44,8 +44,8 @@ const { DEFAULT_ACCESS, PAGE_ACTIONS, WORK_PAGES, ADMIN_PAGES, ACCESS_VERSION, w
 
 console.log('\nthe screens are their own ticks, grouped like the menu');
 {
-  ok(Array.isArray(PAGE_ACTIONS) && PAGE_ACTIONS.length === 17, 'seventeen screens', String(PAGE_ACTIONS.length));
-  ok(WORK_PAGES.length === 13 && ADMIN_PAGES.length === 4, 'thirteen work pages and four under Administration',
+  ok(Array.isArray(PAGE_ACTIONS) && PAGE_ACTIONS.length === 18, 'eighteen screens', String(PAGE_ACTIONS.length));
+  ok(WORK_PAGES.length === 14 && ADMIN_PAGES.length === 4, 'fourteen work pages and four under Administration',
     `${WORK_PAGES.length} + ${ADMIN_PAGES.length}`);
   // One desk per floor, beside the Design desk they were modelled on.
   for (const page of ['page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk']) {
@@ -84,7 +84,7 @@ console.log('\nAdministration starts with the admin');
 
 console.log('\nthe upgrade adds the ticks instead of taking screens away');
 {
-  ok(ACCESS_VERSION === 12, 'the matrix rules are on version 12 (the sales desk gets its three ticks)', String(ACCESS_VERSION));
+  ok(ACCESS_VERSION === 13, 'the matrix rules are on version 13 (independent quotations)', String(ACCESS_VERSION));
   const old = withAccessVersion({
     access: { owner: ['order', 'page_users'], admin: ['order'], manager: ['order'], editor: ['order', 'des'], viewer: [] },
     accessVersion: 2,
@@ -107,6 +107,25 @@ console.log('\nthe upgrade adds the ticks instead of taking screens away');
   ok(custom.access['store keeper'].includes('page_orders') &&
     !custom.access['store keeper'].includes('page_activity'),
     'a custom role gets the work pages and nothing from Administration');
+
+  for (const version of [2, 6, 8, 11, 12]) {
+    const migrated = withAccessVersion({ accessVersion: version,
+      access: { editor: ['page_orders', 'order'] },
+      accessDept: { Design: ['page_orders', 'order'] },
+      accessPeople: { person: ['page_orders', 'order'] },
+      accessGrants: { person: { Production: ['page_orders', 'order'], Dispatch: ['page_dashboard'] } },
+    });
+    for (const list of [migrated.access.editor, migrated.accessDept.Design,
+      migrated.accessPeople.person, migrated.accessGrants.person.Production]) {
+      ok(list.includes('page_quotations') && list.includes('quote_read') && list.includes('quote_write'),
+        `v${version} carries quote access into each explicit list`);
+    }
+    ok(!migrated.accessGrants.person.Dispatch.includes('page_quotations'),
+      `v${version} does not give quotations to an unrelated floor`);
+    const changed = {...migrated, accessPeople: {...migrated.accessPeople, person: ['page_orders', 'order']}};
+    ok(!withAccessVersion(changed).accessPeople.person.includes('page_quotations'),
+      `v${version} upgrade never restores a later untick`);
+  }
 
   // v6 -> v7: the Design desk. It follows Orders rather than being handed to
   // everybody, and a list that was written without Orders - a floor kept to the
