@@ -91,6 +91,12 @@ console.log('\nthe period a chip asks for');
   eq(A.periodOf('12m', TODAY).from, '2026-01-01', 'twelve months starts on the first of the month');
   eq(A.periodOf('12m', '2026-12-31').from, '2026-01-01', 'and is the same window at month end');
   eq(A.periodOf('all', TODAY).from, '', '"all" has no start');
+  eq(A.periodOf('all', TODAY).to, '', 'all has no end either');
+  eq(A.periodOf('6m', TODAY).from, '2026-07-01', 'six months include this month and five before');
+  eq(A.periodOf('year', TODAY).from, '2026-01-01', 'this year starts on 1 January');
+  const sample = [deal({date:'2026-12-05'}), deal({date:'2026-11-18'}), deal({date:'2027-01-01'}), deal({date:''})];
+  eq(A.periodRows(sample, A.periodOf('all', TODAY)).length, 4, 'All contains older, future and undated orders');
+  eq(A.periodRows(sample, A.periodOf('month', TODAY)).length, 1, 'the month still respects its dates');
   // A backwards custom range is a typo, not a window that contains nothing.
   const c = A.periodOf('custom', TODAY, { from: '2026-12-31', to: '2026-12-01' });
   eq(c.from, '2026-12-01', 'a backwards range is put back in order');
