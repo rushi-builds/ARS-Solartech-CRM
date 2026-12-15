@@ -18879,6 +18879,14 @@ function stampDesign(rows, answer, people) {
   return rows;
 }
 
+// A single original may contain several order rows. Only label it with an OC
+// when every row identifies the same reference; never guess for mixed sheets.
+function singleArchiveRef(rows) {
+  const refs = (rows || []).map((r) => String(r.ref || '').trim());
+  if (!refs.length || refs.some((ref) => !ref)) return '';
+  return refs.every((ref) => ref === refs[0]) ? refs[0] : '';
+}
+
 function importModal() {
   wireImportDesign();
   let ready = null;
@@ -18896,11 +18904,12 @@ function importModal() {
   let importFile = null;
   let archivedFile = null;
 
-  const archiveImportFile = async (file) => {
+  const archiveImportFile = async (file, ocRef) => {
     importFile = file;
     // Use raw fetch for FormData; the Worker's /api/import-files expects multipart/form-data.
     const fd = new FormData();
     fd.append('file', file);
+    if (ocRef) fd.append('oc_ref', ocRef);
     try {
       const res = await fetch('/api/import-files', {
         method: 'POST',
@@ -19023,7 +19032,7 @@ function importModal() {
       // Remember a successful copy across a retry so a failed order request does
       // not upload the same file twice in this dialog.
       if (importFile && !archivedFile) {
-        const archiveRes = await archiveImportFile(importFile);
+        const archiveRes = await archiveImportFile(importFile, singleArchiveRef(rows));
         if (!archiveRes.ok) {
           throw new Error(`Could not confirm the Drive copy; no orders were imported. Check the Drive folder before retrying. ${(archiveRes && (archiveRes.message || archiveRes.error)) || ''}`.trim());
         }
@@ -19039,7 +19048,7 @@ function importModal() {
       showImportSuccess(rows, fresh, res);
 
       if (archivedFile) {
-        toast('Original saved in Drive → CRM_Cloud_Attachments → Uploaded Files.', 'ok', 'File saved');
+        toast('Original saved in the Drive archive.', 'ok', 'File saved');
       }
     },
   });

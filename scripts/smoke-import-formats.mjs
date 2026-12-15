@@ -473,6 +473,8 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   const call = posted.find((p) => p.url === '/api/import');
   ok(!!call, 'Import goes straight through, with no form to fill in');
   const body = JSON.parse(call.body);
+  const archived = posted.find((p) => p.url === '/api/import-files');
+  ok(archived?.body.get('oc_ref') === 'OC/26-27/221' && body.rows[0].ref === 'OC/26-27/221', 'the same OC reference reaches the archive and order');
   ok(body.rows.length === 1 && body.rows[0].kwp === 500, 'carrying the kWp read from the document', String(body.rows[0].kwp));
   ok(body.rows[0].customer === 'Bramhashakti Solar EPC & Power Solutions', 'and the customer it read');
   ok(body.rows[0].priority === 'Medium', 'and the defaults the book expects');
@@ -490,6 +492,13 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   const another = success.querySelector('[data-imp-another]');
   another.click();
   ok(success.hidden && !window.document.querySelector('#ordImpBox').hidden, 'Import another order returns to the upload box');
+}
+
+console.log('\nOC references are never guessed for mixed imports');
+{
+  ok(window.singleArchiveRef([{ ref: 'OC/26-27/221' }, { ref: 'OC/26-27/221' }]) === 'OC/26-27/221', 'one shared OC is used');
+  ok(window.singleArchiveRef([{ ref: 'OC/1' }, { ref: 'OC/2' }]) === '', 'different references are not combined');
+  ok(window.singleArchiveRef([{ ref: 'OC/1' }, {}]) === '', 'a missing reference is not guessed');
 }
 
 console.log('\nquantity units are preserved and reviewed for each order');

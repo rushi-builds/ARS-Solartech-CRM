@@ -7758,12 +7758,13 @@ app.post('/api/import-files', async (c) => {
   }
   const mime = seen.mime;
 
-  // Upload to Drive folder 'Uploaded Files' under the existing Apps Script root.
+  // The bridge must support slash-separated paths (see README) before this is deployed.
   const sent = await driveUpload(c.env, {
     base64: base64Of(bytes),
-    fileName: filename,
+    fileName: archiveOriginalName(filename, String(form.get('oc_ref') || '')),
     mimeType: mime,
-    folder: 'Uploaded Files',
+    folder: 'ARS Software Cloud Data/OC and Imported Orders',
+    dedupeScope: 'import-original',
   });
   if (!sent.ok) {
     // Never acknowledge an archive that did not save the bytes. The import
@@ -7771,7 +7772,7 @@ app.post('/api/import-files', async (c) => {
     return c.json({ ok: false, error: 'archive_unavailable', message: sent.message || 'Archive unavailable' }, 502);
   }
 
-  return c.json({ ok: true, storage: 'gdrive', fileId: String(sent.fileId), folder: 'Uploaded Files', name: filename, size: bytes.length });
+  return c.json({ ok: true, storage: 'gdrive', fileId: String(sent.fileId), folder: 'ARS Software Cloud Data/OC and Imported Orders', name: filename, size: bytes.length });
 });
 
 
@@ -11020,6 +11021,21 @@ function safeName(name: string): string {
   return ext ? `${cut}.${ext}` : cut;
 }
 
+/** Short Drive names, with the local save date and a known reference. */
+function archiveLabel(value: string | null | undefined): string {
+  return String(value || '').trim().replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '-').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 100);
+}
+function archiveOriginalName(filename: string, ocRef?: string | null): string {
+  const clean = safeName(filename);
+  const match = /^(.*?)(\.[A-Za-z0-9]{1,8})?$/.exec(clean)!;
+  // If a document has no single known OC number (e.g. a mixed spreadsheet),
+  // keep its original name instead of inventing a number.
+  return `${archiveLabel(ocRef) || match[1]}_${todayISO()}${match[2] || ''}`;
+}
+function archiveNamedFile(kind: string, identifier: string | null | undefined, extension = '.pdf'): string {
+  return `${archiveLabel(kind) || 'document'}_${archiveLabel(identifier) || 'unlinked'}_${todayISO()}${extension}`;
+}
+
 /**
  * The department whose turn it is on this order: the team that owns the next
  * unfinished step, i.e. the people who actually use the drawing that was just
@@ -11327,7 +11343,7 @@ app.post('/api/attachments', async (c) => {
   // 10 MB drawing from eating the workspace's 5 GB of database - and D1 is the
   // stop-gap for the day the bridge is down, so a person with a drawing in hand
   // is not told to come back later.
-  const folder = orderId ? `Orders/${orderId}` : `Customers/${customerId}`;
+  const folder = 'ARS Software Cloud Data/Other Files';
   let storage = 'd1';
   let r2Key: string | null = null;
   let data: string | null = null;
@@ -11342,8 +11358,12 @@ app.post('/api/attachments', async (c) => {
     });
     storage = 'r2';
   } else if (driveConfigured(c.env)) {
+    const archiveInfo = orderId || customerId;
+    const ext = /\.[A-Za-z0-9]{1,8}$/.exec(filename)?.[0] || '';
+    const fileLabel = ext ? filename.slice(0, -ext.length) : filename;
     const sent = await driveUpload(c.env, {
-      base64: base64Of(bytes), fileName: filename, mimeType: mime, folder,
+      base64: base64Of(bytes), fileName: archiveNamedFile(fileLabel, archiveInfo, ext), mimeType: mime, folder,
+      dedupeScope: 'attachment',
     });
     if (sent.ok) {
       storage = 'gdrive';
@@ -12229,7 +12249,8 @@ app.get('/api/docs/:kind/:id/pdf', async (c) => {
   if (!caps.order && !caps.send) return c.json({ error: 'forbidden', message: 'You cannot open this document' }, 403);
   const kind = c.req.param('kind');
   if (!DOC_KIND_OK.has(kind)) return c.json({ error: 'bad_kind' }, 400);
-  const out = await renderDoc(c.env, kind, docIdOf(kind, c.req.param('id'))).catch((e: any) => {
+  const save = new URL(c.req.url).searchParams.has('download');
+  const out = await renderDoc(c.env, kind, docIdOf(kind, c.req.param('id')), save).catch((e: any) => {
     console.error('pdf failed', e && (e.stack || e.message));
     return null;
   });
@@ -12238,15 +12259,16 @@ app.get('/api/docs/:kind/:id/pdf', async (c) => {
   // sheet's Download button asks for it, the customer's link does not. A
   // download is a person's "keep this", so the paper joins the archive under
   // the Reports folder - one subfolder per kind - with the day it was printed.
-  const save = new URL(c.req.url).searchParams.has('download');
   if (save) {
-    const day = new Date().toISOString().slice(0, 10);
     try {
+      if (!out.archiveFingerprint) throw new Error('Cannot verify report duplicate status');
       const sent = await driveUpload(c.env, {
         base64: base64Of(out.bytes),
-        fileName: `${day} - ${out.filename}`,
+        fileName: archiveNamedFile(kind, out.orderId || out.docNo),
         mimeType: 'application/pdf',
-        folder: `Reports/${kind}`,
+        folder: `ARS Software Cloud Data/Reports/${kind}`,
+        dedupeScope: `document:${kind}:${c.req.param('id')}`,
+        dedupeFingerprint: out.archiveFingerprint,
       });
       if (!sent.ok) console.error('drive archive failed', sent.message || 'unknown');
     } catch (e) {
@@ -12290,20 +12312,28 @@ app.get('/api/statement/:customerId/pdf', async (c) => {
   if (!caps.order && !caps.send) {
     return c.json({ error: 'forbidden', message: 'A statement carries prices, so it needs order or send access.' }, 403);
   }
-  const out = await renderStatement(c.env, c.req.param('customerId')).catch((e: any) => {
+  const save = new URL(c.req.url).searchParams.has('download');
+  const out = await renderStatement(c.env, c.req.param('customerId'), save).catch((e: any) => {
     console.error('statement failed', e && (e.stack || e.message));
     return null;
   });
   if (!out) return c.json({ error: 'not_found', message: 'That customer could not be found' }, 404);
-  const save = new URL(c.req.url).searchParams.has('download');
   if (save) {
-    const day = new Date().toISOString().slice(0, 10);
     try {
+      if (!out.archiveFingerprint) throw new Error('Cannot verify report duplicate status');
+      // A statement can cover many orders. Include a number only when there is
+      // exactly one, using the same customer-name match as buildStatement.
+      const matches = await c.env.DB.prepare('SELECT id, ref FROM orders WHERE TRIM(LOWER(customer)) = TRIM(LOWER(?)) LIMIT 2')
+        .bind(out.archiveCustomer).all<{ id: string; ref: string | null }>();
+      const orders = matches.results || [];
+      const only = orders.length === 1 ? orders[0] : null;
       const sent = await driveUpload(c.env, {
         base64: base64Of(out.bytes),
-        fileName: `${day} - ${out.filename}`,
+        fileName: archiveNamedFile('statement', only?.id || (orders.length > 1 ? 'multiple-orders' : out.customerId)),
         mimeType: 'application/pdf',
-        folder: 'Reports/statement',
+        folder: 'ARS Software Cloud Data/Reports/statement',
+        dedupeScope: `statement:${c.req.param('customerId')}`,
+        dedupeFingerprint: out.archiveFingerprint,
       });
       if (!sent.ok) console.error('drive archive failed', sent.message || 'unknown');
     } catch (e) {

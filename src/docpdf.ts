@@ -400,9 +400,14 @@ function tableRow(
 
 export async function renderPdf(
   model: AnyModel,
-  opts: { fonts: FontBytes; logo?: Uint8Array; footer: string },
+  opts: { fonts: FontBytes; logo?: Uint8Array; footer: string; deterministic?: boolean },
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
+  if (opts.deterministic) {
+    // Only for the duplicate-comparison render, never for the user's PDF.
+    doc.setCreationDate(new Date(0));
+    doc.setModificationDate(new Date(0));
+  }
   doc.registerFontkit(fontkit as any);
   doc.setTitle(`${model.title} ${model.docNo}`);
   doc.setAuthor(model.firm.name);

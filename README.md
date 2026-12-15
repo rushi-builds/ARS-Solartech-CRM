@@ -564,6 +564,10 @@ Storage is tried in this order:
 
 #### The bridge
 
+For the ARS Software Cloud Data archive, deploy `scripts/gdrive-bridge.gs`
+(version 3); the minimal example below does not support deduplication and must
+not be used with that routing.
+
 Create an Apps Script project in the storage account and deploy it as a Web App
 (*Execute as: me*, *Who has access: anyone with the link*). The link is public -
 the secret is the lock, so use a long random value:
@@ -979,3 +983,34 @@ rows it is supposed to add up.
 
 Rounding is done once, at the line, and the two halves of a CGST/SGST split are
 derived from the same paise so they always add back to the tax.
+
+#### Nested ARS Software Cloud Data archive
+
+The Worker routing for this hierarchy requires the Apps Script in
+`scripts/gdrive-bridge.gs`, **deployed as a new version of the existing web app
+before deploying the Worker**. Keep the existing bridge secret private and
+unchanged during that update; rotate it separately, in coordination with the
+Worker secret. Confirm the script executes as the account owning the archive.
+The script uses the original `CRM_Cloud_Attachments` root and creates paths
+beneath `ARS Software Cloud Data`; it does not move or delete earlier files.
+
+* Order-import originals: `OC and Imported Orders`, named `OC-number_date` when
+  all imported rows share one reference. If no single reference is known, use
+  the original filename and date instead of guessing.
+* Downloaded document and statement PDFs: `Reports/<document kind>`, named
+  `document-kind_order-number_date`. Multi-order statements say
+  `multiple-orders`; unlinked documents use their document/customer ID. Merely
+  viewing a document does not archive it. Browser-printed dashboard reports and
+  CSV exports are not currently sent to Drive. PDF download still succeeds if
+  the archive fails, with the failure in Worker logs.
+* Order/customer attachments: `Other Files`, named with original file name,
+  order/customer ID, and IST date. R2, if bound, still takes precedence; when
+  the Drive bridge is unavailable smaller files may be kept in D1 instead.
+
+Bridge version 3 reuses identical uploaded bytes in the same folder. For PDFs
+it compares a deterministic second render excluding only generated print-time
+stamps; the template, assets and actual data are included. Real content changes
+remain separate files with a suffix if their short names collide. A lock guards
+concurrent uploads. This only applies to new, marked files, within their folder
+and record scope; it does not scan or migrate older files. The Worker checks
+bridge version and path rather than claiming success with an older bridge.
