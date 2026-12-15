@@ -11021,6 +11021,17 @@ function safeName(name: string): string {
   return ext ? `${cut}.${ext}` : cut;
 }
 
+/** Only treat an explicitly marked OC reference as an OC, never a CRM ID or quotation. */
+function archiveOcRef(value: unknown): string {
+  const ref = String(value || '').trim();
+  return /^OC(?:[\s/_.-]*\d)/i.test(ref) ? ref : '';
+}
+async function archiveOrderOcRef(db: D1Database, orderId: string | null | undefined): Promise<string> {
+  if (!orderId) return '';
+  const row = await db.prepare('SELECT ref FROM orders WHERE id = ?').bind(orderId).first<{ ref: string | null }>();
+  return archiveOcRef(row?.ref);
+}
+
 /** Short Drive names, with the local save date and a known reference. */
 function archiveLabel(value: string | null | undefined): string {
   return String(value || '').trim().replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '-').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 100);
@@ -11030,7 +11041,7 @@ function archiveOriginalName(filename: string, ocRef?: string | null): string {
   const match = /^(.*?)(\.[A-Za-z0-9]{1,8})?$/.exec(clean)!;
   // If a document has no single known OC number (e.g. a mixed spreadsheet),
   // keep its original name instead of inventing a number.
-  return `${archiveLabel(ocRef) || match[1]}_${todayISO()}${match[2] || ''}`;
+  return `${archiveLabel(archiveOcRef(ocRef)) || match[1]}_${todayISO()}${match[2] || ''}`;
 }
 function archiveNamedFile(kind: string, identifier: string | null | undefined, extension = '.pdf'): string {
   return `${archiveLabel(kind) || 'document'}_${archiveLabel(identifier) || 'unlinked'}_${todayISO()}${extension}`;
@@ -11358,12 +11369,12 @@ app.post('/api/attachments', async (c) => {
     });
     storage = 'r2';
   } else if (driveConfigured(c.env)) {
-    const archiveInfo = orderId || customerId;
+    const archiveInfo = orderId ? (await archiveOrderOcRef(c.env.DB, orderId) || 'OC-unavailable') : customerId;
     const ext = /\.[A-Za-z0-9]{1,8}$/.exec(filename)?.[0] || '';
     const fileLabel = ext ? filename.slice(0, -ext.length) : filename;
     const sent = await driveUpload(c.env, {
       base64: base64Of(bytes), fileName: archiveNamedFile(fileLabel, archiveInfo, ext), mimeType: mime, folder,
-      dedupeScope: 'attachment',
+      dedupeScope: `attachment:${orderId ? `order:${orderId}` : `customer:${customerId}`}`,
     });
     if (sent.ok) {
       storage = 'gdrive';
@@ -12264,7 +12275,7 @@ app.get('/api/docs/:kind/:id/pdf', async (c) => {
       if (!out.archiveFingerprint) throw new Error('Cannot verify report duplicate status');
       const sent = await driveUpload(c.env, {
         base64: base64Of(out.bytes),
-        fileName: archiveNamedFile(kind, out.orderId || out.docNo),
+        fileName: archiveNamedFile(kind, out.orderId ? (await archiveOrderOcRef(c.env.DB, out.orderId) || 'OC-unavailable') : out.docNo),
         mimeType: 'application/pdf',
         folder: `ARS Software Cloud Data/Reports/${kind}`,
         dedupeScope: `document:${kind}:${c.req.param('id')}`,
@@ -12329,7 +12340,7 @@ app.get('/api/statement/:customerId/pdf', async (c) => {
       const only = orders.length === 1 ? orders[0] : null;
       const sent = await driveUpload(c.env, {
         base64: base64Of(out.bytes),
-        fileName: archiveNamedFile('statement', only?.id || (orders.length > 1 ? 'multiple-orders' : out.customerId)),
+        fileName: archiveNamedFile('statement', only ? (archiveOcRef(only.ref) || 'OC-unavailable') : (orders.length > 1 ? 'multiple-orders' : out.customerId)),
         mimeType: 'application/pdf',
         folder: 'ARS Software Cloud Data/Reports/statement',
         dedupeScope: `statement:${c.req.param('customerId')}`,
