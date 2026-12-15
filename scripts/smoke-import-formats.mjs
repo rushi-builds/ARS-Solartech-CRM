@@ -409,6 +409,12 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   const asks = [...window.document.querySelectorAll('[name^="ask_"]')].map((a) => a.name).sort();
   ok(asks.join(',') === 'ask_due_date,ask_kwp,ask_mt,ask_mt_unit,ask_o_des,ask_o_prd,ask_o_pro,ask_priority,ask_remarks,ask_sales_owner',
     'only the parameters the OC never named are asked for', asks.join(','));
+  const cap = done.querySelector('.imp-capacity');
+  ok(cap && [...cap.querySelectorAll('label > span')].map((x) => x.textContent).join(',') === 'kWp,Weight,Unit', 'kWp, weight and unit are together in one tidy row');
+  ok(cap && [...cap.querySelector('select').options].map((o) => o.value).join(',') === 'kg,MT' && cap.querySelector('select').value === 'MT', 'kg is first, MT remains the safe default');
+  const salesOwnerRow = done.querySelector('[data-param="sales_owner"]');
+  ok(salesOwnerRow && salesOwnerRow.nextElementSibling.id === 'ordImpDesign', 'design question is immediately after sales owner');
+  ok(!/Their names go on Design/.test(done.querySelector('#ordImpDesignWho').textContent), 'designer explanation is not duplicated');
   const panel = window.document.querySelector('#ordImpScan');
   ok(!!panel && panel.hidden, 'and the scan panel has gone, leaving the rows');
 
@@ -883,6 +889,22 @@ console.log('\nthe import dialog is drawn the way the shop drew it');
  * The two questions the intake form asks, when the sheet already answers them.
  * A sheet that names its designers should not need the office to re-type them.
  */
+console.log('\nmembers account for unmatched orders and the selected period');
+{
+  const rendered = window.eval(`(function () {
+    S.dash.period = 'month'; S.dash.member = '';
+    const d = { period: { label: 'This month' }, measure:'orders', total:{value:0,tons:0,kwp:0,count:10},
+      bookCount:12, outsidePeriod:2, teams:[{sub:'s1',name:'Person',count:8,value:0,tons:0,kwp:0}],
+      owners:[{sub:'s1',colour:0,count:8}], members:[], colours:[],
+      unassignedOrders:[{id:'O9',customer:'Unmatched A'}, {id:'O10',customer:'Unmatched B'}] };
+    return dashMembersPage({data:d});
+  })()`);
+  const test = window.document.createElement('div'); test.innerHTML = rendered;
+  ok(/10 orders in this period.*12 in the order book.*2 outside this period/.test(test.textContent), 'period and book totals are distinct and explained');
+  ok(/8 orders/.test(test.textContent) && /2 orders without a matched sales owner/.test(test.textContent), 'member count and unassigned count are both visible');
+  ok(test.querySelectorAll('.sc-unassigned [data-act="open-order"]').length === 2, 'each unassigned order can be opened without guessing its owner');
+}
+
 console.log('\nthe intake answers survive the sheet');
 {
   const rows = window.ordersFromGrid([

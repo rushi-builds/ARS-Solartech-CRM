@@ -53,6 +53,24 @@ const deal = (o = {}) => ({
 });
 
 // ---------------------------------------------------------------------------
+console.log('\nevery order is accounted for without inventing an owner');
+{
+  const deals = Array.from({ length: 10 }, (_, i) => deal({
+    id: `O${i}`, owner_sub: i < 6 ? 'sales' : i < 8 ? 'admin' : i === 8 ? 'retired' : null,
+    owner_name: i === 9 ? 'Unknown name' : null,
+  }));
+  const owners = A.byOwner(deals, (sub) => ({ sales: 'Sales', admin: 'Admin', retired: 'Past member' })[sub] || 'Unknown');
+  owners.push({ sub: 'idle', name: 'Idle admin', value: 0, tons: 0, kwp: 0, count: 0, colour: 0, share: 0 });
+  const rows = A.salesTeamRows([{ sub: 'sales', name: 'Sales' }], [], owners);
+  eq(rows.length, 3, 'direct orders and past owners appear even with no enquiries');
+  eq(rows.find((r) => r.sub === 'admin').count, 2, 'non-sales owner is not dropped');
+  eq(rows.find((r) => r.sub === 'retired').count, 1, 'historic owner is not dropped');
+  const unassigned = owners.find((o) => o.sub === null);
+  eq(unassigned.count, 1, 'unknown owner remains unassigned, not guessed');
+  eq(rows.reduce((n, r) => n + r.count, 0) + unassigned.count, 10, 'members plus unassigned equal the order total');
+  ok(!rows.some((r) => r.sub === 'idle'), 'an idle non-sales account is not invented');
+}
+
 console.log('\nthe period a chip asks for');
 {
   const m = A.periodOf('month', TODAY);
@@ -492,7 +510,7 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/name="imp_design_ready" value="yes"/.test(app), 'with Yes as a real answer, not a note');
   ok(/function stampDesign\(rows, answer, people\)/.test(app),
     'and the answer is written on every row before the batch is posted');
-  ok(/importDesignCard\(\) \+ importQuantitiesHtml\([^)]*\) \+ previewHtml/.test(app), 'the card sits with the review, where the orders are checked');
+  ok(/askFieldsHtml\(guess, missing, 'table'\) \+ importQuantitiesHtml/.test(app) && /param.key === 'sales_owner'.*importDesignCard/.test(app), 'the design question sits just after sales owner in the review');
   ok(/\.imp-design \{[^}]*border-radius/.test(readFileSync('public/styles.css', 'utf8')),
     'the card is drawn, not a bare select in a row of fields');
 
@@ -620,10 +638,10 @@ console.log('\nthe wiring: schema, save path, routes');
   // the page while his own file was still readable: two names on the morning
   // screen, three on the team list, and a person with four records that could
   // not be opened from where the day is read.
-  ok(/byDept: true/.test(worker) && /byDept: false/.test(worker),
-    'the strip carries the people who worked the period, not only the department');
-  ok(/if \(!m\.open && !m\.won\) continue;/.test(worker),
-    'and only one who actually has something on, so an idle admin is not a salesperson');
+  ok(/salesTeamRows\(salesAccounts, memberFiles, owners\)/.test(worker),
+    'the strip uses the same owner totals as the period');
+  ok(/m\.open \|\| m\.won/.test(readFileSync('src/analytics.ts', 'utf8')),
+    'an idle admin without an order or enquiry is not added');
 
   // ---- A card nobody can act on ----
   //

@@ -676,6 +676,30 @@ function listTotal(list: OwnerTotal[]): number {
   return list.reduce((s, l) => s + l.value, 0);
 }
 
+/** Build the member strip from the same owner totals as the period total.
+ * Orders without a resolvable owner are deliberately kept separate: never guess
+ * a salesperson just to make the numbers add up. */
+export function salesTeamRows(
+  salesAccounts: Array<{ sub: string; name?: string | null }>,
+  members: Array<{ sub: string; name?: string | null; open?: number; won?: number }>,
+  owners: OwnerTotal[],
+): Array<{ sub: string; name: string; byDept: boolean; value: number; tons: number; kwp: number; count: number; colour: string }> {
+  const people = new Map<string, { sub: string; name: string; byDept: boolean }>();
+  for (const a of salesAccounts) people.set(a.sub, { sub: a.sub, name: a.name || 'Unnamed', byDept: true });
+  for (const m of members) {
+    if (!people.has(m.sub) && (m.open || m.won)) people.set(m.sub, { sub: m.sub, name: m.name || 'Unnamed', byDept: false });
+  }
+  for (const line of owners) {
+    if (line.sub && line.count > 0 && !people.has(line.sub)) people.set(line.sub, { sub: line.sub, name: line.name || 'Unknown account', byDept: false });
+  }
+  const rows = [...people.values()].map((person) => {
+    const line = owners.find((o) => o.sub === person.sub);
+    return { ...person, value: line?.value || 0, tons: line?.tons || 0, kwp: line?.kwp || 0, count: line?.count || 0, colour: ownerInk(line || { colour: -1 }) };
+  });
+  rows.sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
+  return rows;
+}
+
 /** The ink for an owner line: grey when unattributed, else its palette colour. */
 export function ownerInk(line: { colour: number }): string {
   if (!line || line.colour < 0) return 'var(--text-3)';
