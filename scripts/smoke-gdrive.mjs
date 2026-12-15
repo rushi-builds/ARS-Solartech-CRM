@@ -301,6 +301,22 @@ try {
   check(over.status === 413 && /10 MB/.test(String(over.json.message || '')), '11 MB is refused, and the message says 10',
     `${over.status} ${over.json.message || ''}`);
 
+  console.log('the import archive confirms the original and refuses failure');
+  const importFile = async (name, bytes) => {
+    const form = new FormData();
+    form.append('file', new Blob([bytes], { type: 'application/pdf' }), name);
+    const res = await fetch(`${BASE}/api/import-files`, { method: 'POST', body: form, headers: { cookie } });
+    return { status: res.status, json: await res.json() };
+  };
+  const original = pdf(2000);
+  const saved = await importFile('original-oc.pdf', original);
+  const archived = files.get(saved.json.fileId);
+  check(saved.status === 200 && saved.json.storage === 'gdrive' && !!archived, 'original receives a confirmed Drive file id');
+  check(archived?.folder === 'Uploaded Files' && sha(Buffer.from(archived.base64, 'base64')) === sha(original), 'correct folder and original bytes');
+  const refused = await importFile('refuse-oc.pdf', original);
+  check(refused.status === 502 && refused.json.ok === false, 'bridge refusal is an error, not a false success');
+  check(!calls.includes('delete'), 'import never deletes an archived file');
+
   console.log('the page says where the file went, and asks for the password');
   const ui = readFileSync(join(ROOT, 'public', 'app.js'), 'utf8');
   check(/Uploading to the private archive/.test(ui), 'the upload row says it is going to the archive');

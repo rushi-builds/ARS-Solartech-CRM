@@ -18894,6 +18894,7 @@ function importModal() {
     </div>`;
 
   let importFile = null;
+  let archivedFile = null;
 
   const archiveImportFile = async (file) => {
     importFile = file;
@@ -18907,9 +18908,9 @@ function importModal() {
         body: fd,
       });
       const data = await res.json();
-      return { ok: res.ok, ...data, status: res.status };
+      return { ...data, ok: res.ok && data.ok === true && data.storage === 'gdrive' && !!data.fileId, status: res.status };
     } catch (e) {
-      // Archive failure is non-fatal; caller can decide.
+      // The caller keeps the import open until the archive is confirmed.
       return { ok: false, error: e?.message || String(e) };
     }
   };
@@ -19017,10 +19018,16 @@ function importModal() {
       if (rows.length > 500) throw new Error('Import up to 500 rows at a time');
       const beforeIds = new Set(((S.d && S.d.orders) || []).map((o) => o.id));
 
-      // Upload the import file to Drive in parallel; do not fail the order if it fails.
-      let archiveRes = { ok: true };
-      if (importFile) {
-        archiveRes = await archiveImportFile(importFile);
+      // An order confirmation must not disappear after scanning. Save its
+      // original before creating orders, and keep the form open if Drive fails.
+      // Remember a successful copy across a retry so a failed order request does
+      // not upload the same file twice in this dialog.
+      if (importFile && !archivedFile) {
+        const archiveRes = await archiveImportFile(importFile);
+        if (!archiveRes.ok) {
+          throw new Error(`Could not confirm the Drive copy; no orders were imported. Check the Drive folder before retrying. ${(archiveRes && (archiveRes.message || archiveRes.error)) || ''}`.trim());
+        }
+        archivedFile = archiveRes;
       }
       const res = await apiWithDelta('/api/import', 'POST', { rows });
       apply(res);
@@ -19031,9 +19038,8 @@ function importModal() {
       const fresh = ((S.d && S.d.orders) || []).filter((o) => !beforeIds.has(o.id));
       showImportSuccess(rows, fresh, res);
 
-      // The copy on Drive is a bonus, so it is only worth a note when it failed.
-      if (!archiveRes.ok) {
-        toast(`The file could not be copied to Drive: ${(archiveRes && archiveRes.message) || 'unknown'}`, 'warn', 'Copy not saved');
+      if (archivedFile) {
+        toast('Original saved in Drive → CRM_Cloud_Attachments → Uploaded Files.', 'ok', 'File saved');
       }
     },
   });
@@ -19064,6 +19070,7 @@ function importModal() {
     ready = null;
     clearNext();
     importFile = null; // clear stored file
+    archivedFile = null;
     if (box) box.hidden = false;
     if (scan) {
       scan.hidden = true;
@@ -19225,8 +19232,8 @@ function importModal() {
   }
 
   wireImportBox('ordImp', async (file) => {
-    importFile = file; // store for archiving on submit
     resetToScan();
+    importFile = file; // retain the selected original for archiving on submit
     scanNote('scanning');
     if (template) template.hidden = true;
     if (recognised) recognised.hidden = true;

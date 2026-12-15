@@ -465,11 +465,12 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   const posted = [];
   window.fetch = async (url, init) => {
     posted.push({ url: String(url), body: init && init.body });
+    if (String(url) === '/api/import-files') return { ok: true, status: 200, json: async () => ({ ok: true, storage: 'gdrive', fileId: 'fixture-file' }) };
     return { ok: true, status: 200, json: async () => ({ ok: true, created: 1, skipped: [], snapshot: null }) };
   };
   window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await new Promise((r) => setTimeout(r, 400));
-  const call = posted.find((p) => p.url.includes('/api/import'));
+  const call = posted.find((p) => p.url === '/api/import');
   ok(!!call, 'Import goes straight through, with no form to fill in');
   const body = JSON.parse(call.body);
   ok(body.rows.length === 1 && body.rows[0].kwp === 500, 'carrying the kWp read from the document', String(body.rows[0].kwp));
@@ -517,6 +518,7 @@ console.log('\nquantity units are preserved and reviewed for each order');
   const posted = [];
   window.fetch = async (url, init) => {
     posted.push({ url: String(url), body: init && init.body });
+    if (String(url) === '/api/import-files') return { ok: true, status: 200, json: async () => ({ ok: true, storage: 'gdrive', fileId: 'fixture-file' }) };
     return { ok: true, status: 200, json: async () => ({ ok: true, created: 2, skipped: [], snapshot: null }) };
   };
   window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
@@ -562,13 +564,14 @@ console.log('\na table with a size is imported without being asked anything');
   const posted = [];
   window.fetch = async (url, init) => {
     posted.push({ url: String(url), body: init && init.body });
+    if (String(url) === '/api/import-files') return { ok: true, status: 200, json: async () => ({ ok: true, storage: 'gdrive', fileId: 'fixture-file' }) };
     return { ok: true, status: 200, json: async () => ({ ok: true, created: 2, skipped: [], snapshot: null }) };
   };
   window.document.querySelector('[name=ask_mt]').value = '250.5';
   window.document.querySelector('[name=ask_mt_unit]').value = 'kg';
   window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await new Promise((r) => setTimeout(r, 400));
-  const body = JSON.parse(posted.find((p) => p.url.includes('/api/import')).body);
+  const body = JSON.parse(posted.find((p) => p.url === '/api/import').body);
   ok(body.rows.length === 2, 'both rows are imported', String(body.rows.length));
   ok(body.rows.every((r) => r.mt === 0.2505), 'missing quantity is converted from kg for both rows');
 }
@@ -657,11 +660,12 @@ console.log('\na table that is really missing something asks only for that');
   const posted = [];
   window.fetch = async (url, init) => {
     posted.push({ url: String(url), body: init && init.body });
+    if (String(url) === '/api/import-files') return { ok: true, status: 200, json: async () => ({ ok: true, storage: 'gdrive', fileId: 'fixture-file' }) };
     return { ok: true, status: 200, json: async () => ({ ok: true, created: 2, skipped: [], snapshot: null }) };
   };
   window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await new Promise((r) => setTimeout(r, 400));
-  const body = JSON.parse(posted.find((p) => p.url.includes('/api/import')).body);
+  const body = JSON.parse(posted.find((p) => p.url === '/api/import').body);
   ok(body.rows.every((r) => r.project === 'Rooftop 500'), 'the one project answer filled both rows');
   ok(body.rows.every((r) => r.po_date === null), 'and the dates that were skipped stay empty');
 }
@@ -784,18 +788,17 @@ console.log('\nthe preview shows before anything is saved');
 console.log('\nthe whole flow in the dialog: drop a file, see it, import it');
 {
   const posted = [];
+  let refuseArchive = true;
   window.fetch = async (url, init) => {
     posted.push({ url: String(url), body: init && init.body });
+    if (String(url) === '/api/import-files') return { ok: true, status: 200, json: async () => refuseArchive ? ({ ok: true, storage: 'none', message: 'Archive unavailable' }) : ({ ok: true, storage: 'gdrive', fileId: 'fixture-file' }) };
     return { ok: true, status: 200, json: async () => ({ ok: true, created: 2, skipped: [], snapshot: null }) };
   };
   window.importModal();
   const input = window.document.querySelector('#ordImpFile');
   const bytes = xlsxFile();
-  const file = {
-    name: 'orders.xlsx',
-    size: bytes.length,
-    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
-  };
+  const file = new window.File([bytes], 'orders.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  file.arrayBuffer = async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   input.dispatchEvent(new window.Event('change'));
   await new Promise((r) => setTimeout(r, 2400));
@@ -826,7 +829,16 @@ console.log('\nthe whole flow in the dialog: drop a file, see it, import it');
   const form = window.document.querySelector('#modalForm');
   form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await new Promise((r) => setTimeout(r, 400));
-  const call = posted.find((p) => p.url.includes('/api/import'));
+  ok(posted.some((p) => p.url === '/api/import-files') && !posted.some((p) => p.url === '/api/import'), 'a missing archive blocks order creation even when the server says HTTP 200');
+  ok(form.isConnected && /no orders were imported/i.test(window.document.body.textContent), 'failure is visible and the form remains for retry');
+  posted.length = 0;
+  refuseArchive = false;
+  form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await new Promise((r) => setTimeout(r, 400));
+  const copy = posted.find((p) => p.url === '/api/import-files');
+  ok(!!copy && copy.body.get('file') === file, 'the original browser File is sent to the archive');
+  ok(posted.findIndex((p) => p.url === '/api/import-files') < posted.findIndex((p) => p.url === '/api/import'), 'archive succeeds before orders are created');
+  const call = posted.find((p) => p.url === '/api/import');
   ok(!!call, 'pressing Import posts the rows to /api/import');
   let body = {};
   try {
