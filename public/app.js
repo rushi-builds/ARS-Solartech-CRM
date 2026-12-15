@@ -1086,7 +1086,7 @@ const S = {
    * repaint, so a live update never throws somebody out of the view they chose.
    */
   dash: {
-    tab: 'board', period: 'month', measure: 'value', from: '', to: '',
+    tab: 'board', period: 'all', measure: 'value', from: '', to: '', customPending: false,
     data: null, loading: false, error: '', day: '', month: '', member: '', chartBar: '', calMonth: '',
   },
   /** One lead open, with its history and whatever is half-typed into it. */
@@ -8913,21 +8913,27 @@ function viewSales() {
    arithmetic with named terms rather than numbers buried in a template string.
 */
 
+// Each response belongs to the selection that started it. A slower previous
+// request must never replace the numbers for the user's most recent choice.
+let dashRequestSeq = 0;
 async function loadDash(force) {
   const D = S.dash;
-  if (D.loading) return;
+  if (D.loading && !force) return;
   if (D.data && !force) return;
-  S.dash = { ...D, loading: true, error: '' };
-  if (S.view === 'sales') render();
-  const qs = new URLSearchParams({ period: S.dash.period, measure: S.dash.measure });
-  if (S.dash.period === 'custom') {
-    if (S.dash.from) qs.set('from', S.dash.from);
-    if (S.dash.to) qs.set('to', S.dash.to);
+  const seq = ++dashRequestSeq;
+  const qs = new URLSearchParams({ period: D.period, measure: D.measure });
+  if (D.period === 'custom') {
+    if (D.from) qs.set('from', D.from);
+    if (D.to) qs.set('to', D.to);
   }
+  S.dash = { ...D, loading: true, data: null, error: '', customPending: false };
+  if (S.view === 'sales') render();
   try {
     const res = await api('/api/sales/board?' + qs.toString());
+    if (seq !== dashRequestSeq) return;
     S.dash = { ...S.dash, data: res, loading: false, error: '' };
   } catch (e) {
+    if (seq !== dashRequestSeq) return;
     S.dash = { ...S.dash, data: null, loading: false, error: e.message };
   }
   if (S.view === 'sales') render();
@@ -8972,39 +8978,30 @@ function ownerColour(line) {
 
 function dashControls(D) {
   const d = D.data || {};
-  // One control instead of seven chips. The period is a single choice out of a
-  // short list, and a row of seven buttons spends the width of the page saying
-  // so; a select says the same thing in one line and keeps the row quiet.
-  const periods = [
-    { key: 'month', label: 'This month' },
-    { key: 'last', label: 'Last month' },
-    { key: 'quarter', label: 'This quarter' },
-    { key: 'fy', label: 'This financial year' },
-    { key: '12m', label: 'Last 12 months' },
-    { key: 'all', label: 'Everything' },
-  ];
-  const now = (d.period || {}).label || (d.period || {}).range || '';
-  const custom = S.dash.period === 'custom';
-  const chosen = custom
-    ? (S.dash.from && S.dash.to ? `${fmt(S.dash.from)} - ${fmt(S.dash.to)}` : 'Pick the two dates')
-    : ((periods.find((p) => p.key === S.dash.period) || periods[0]).label);
+  const custom = D.period === 'custom';
+  const now = !D.loading && !D.customPending && (d.period || {}).key === D.period
+    ? ((d.period || {}).label || (d.period || {}).range || '') : '';
   return `<div class="sc-periods">
     <div class="sc-picker">
       <span class="sc-picker-label">Showing</span>
-      ${custom ? `<span class="sc-picker-value">${esc(chosen)}</span>`
-        : `<select class="sc-select" data-act="dash-period-pick" aria-label="Which period">
-            ${periods.map((p) => `<option value="${p.key}"${S.dash.period === p.key ? ' selected' : ''}>${esc(p.label)}</option>`).join('')}
-            <option value="custom"${custom ? ' selected' : ''}>Custom dates</option>
-          </select>`}
+      <select class="sc-select" data-act="dash-period-pick" aria-label="Which period">
+        ${PERIOD_CHOICES.map((p) => `<option value="${p.key}"${D.period === p.key ? ' selected' : ''}>${esc(p.label)}</option>`).join('')}
+      </select>
       ${custom ? `<span class="sc-range">
-        <label>From <input type="date" id="dashFrom" value="${esc(S.dash.from || '')}" /></label>
-        <label>To <input type="date" id="dashTo" value="${esc(S.dash.to || '')}" /></label>
+        <label>From <input type="date" id="dashFrom" value="${esc(D.from || '')}" /></label>
+        <label>To <input type="date" id="dashTo" value="${esc(D.to || '')}" /></label>
         <button class="sc-btn" data-act="dash-apply">Apply</button>
-        <button class="sc-btn ghost" data-act="dash-period-pick" data-period="month">Cancel</button>
-      </span>` : `<button class="sc-btn ghost sc-any" data-act="dash-period" data-period="custom">Custom dates</button>`}
+      </span>` : ''}
     </div>
-    ${now && !custom ? `<span class="sc-when">${esc(now)}</span>` : ''}
+    ${now ? `<span class="sc-when">${esc(now)}</span>` : ''}
   </div>`;
+}
+
+function dashPendingView(D) {
+  const message = D.customPending ? 'Choose both dates and press Apply.'
+    : D.error ? `The sales data could not be read: ${esc(D.error)}` : 'Loading sales data...';
+  return `<div class="sc-page">${dashControls(D)}<div class="sc-card"><p class="sc-empty">${message}</p>
+    ${D.error ? '<button class="sc-btn" data-act="dash-reload">Try again</button>' : ''}</div></div>`;
 }
 
 
@@ -9202,13 +9199,7 @@ function initialsOf(name) {
  */
 function dashMembersPage(D) {
   const d = D.data;
-  if (!d) {
-    return `<div class="sc-card">${D.error
-      ? `<div class="sc-fail"><p>The team could not be read.</p>
-           <p class="muted">${esc(D.error)}</p>
-           <button class="sc-btn" data-act="dash-reload">Try again</button></div>`
-      : `<div class="sc-skeleton"><i></i><i></i><i></i></div>`}</div>`;
-  }
+  if (!d || D.customPending) return dashPendingView(D);
   const people = d.teams || [];
   const measure = d.measure || 'value';
   if (!people.length && !(d.unassignedOrders || []).length) {
@@ -9267,19 +9258,14 @@ function dashMembersPage(D) {
 function dashBoard() {
   const D = S.dash;
   const d = D.data;
-  if (!d) {
-    return `<div class="sc-card">${D.error
-      ? `<div class="sc-fail"><p>The dashboard could not be read.</p>
-           <p class="muted">${esc(D.error)}</p>
-           <button class="sc-btn" data-act="dash-reload">Try again</button></div>`
-      : `<div class="sc-skeleton"><i></i><i></i><i></i></div>`}</div>`;
-  }
+  if (!d || D.customPending) return dashPendingView(D);
   // One screen, read top to bottom: the four numbers somebody is judged on,
   // then the month's own days with that day's bookings beside them, then the
   // people. The monthly chart is gone on purpose - it was the largest thing on
   // the page and it answered a question ("how did last March go") that nobody
   // opens a CRM in the morning to ask.
   return `<div class="sc-page">
+    ${dashControls(D)}
     ${dashTiles(D)}
     <div class="sc-two">
       ${dashTrend(D)}
@@ -9374,12 +9360,12 @@ function dashTile(o) {
  * months - so one control answers "how is it going" at every size.
  */
 const PERIOD_CHOICES = [
+  { key: 'all', label: 'All' },
   { key: 'month', label: 'This month' },
   { key: 'last', label: 'Last month' },
-  { key: 'quarter', label: 'This quarter' },
-  { key: 'fy', label: 'This financial year' },
-  { key: '12m', label: 'Last 12 months' },
-  { key: 'all', label: 'Everything' },
+  { key: '6m', label: 'Last 6 months' },
+  { key: 'year', label: 'This year' },
+  { key: 'custom', label: 'Custom dates' },
 ];
 
 /**
@@ -9805,7 +9791,7 @@ function fmtMonth(key) {
 function dashPipelinePage() {
   const D = S.dash;
   const d = D.data;
-  if (!d) return `<div class="sc-card"><div class="sc-skeleton"><i></i><i></i><i></i></div></div>`;
+  if (!d || D.customPending) return dashPendingView(D);
   const p = d.pipeline || null;
   const fn = d.funnel || null;
   return `<div class="sc-page">
@@ -9982,7 +9968,7 @@ function dashQuality(D) {
 
 function viewSalesDash() {
   const D = S.dash;
-  if (!D.data && !D.loading && !D.error) loadDash();
+  if (!D.data && !D.loading && !D.error && !D.customPending) loadDash();
   // Four places, because the desk has four jobs: look at the month, read every
   // enquiry in it, work the board, and read a person. The list is the second of
   // them - it is what the desk opens after the shape of the month - so it is a
@@ -23363,29 +23349,24 @@ const ACTIONS = {
     render();
   },
   'dash-period-pick': (el) => {
-    // A <select> fires change, not click. Custom dates need the two boxes, so
-    // picking it opens them and waits; every other choice reloads at once.
-    const period = el.dataset.period
-      || (el.target && el.target.value)
-      || (el.currentTarget && el.currentTarget.value) || 'month';
-    S.dash = { ...S.dash, period, day: '', month: '', member: '' };
-    if (period === 'custom') render();
-    else loadDash(true);
-  },
-  'dash-period': (el) => {
-    // A chip is a period; "Range" opens the two dates and does not reload until
-    // they are given, so typing a date does not fire a request per keystroke.
-    const period = el.dataset.period || 'month';
-    S.dash = { ...S.dash, period, day: '', month: '' };
-    if (period !== 'custom') loadDash(true);
-    else render();
+    const period = el.dataset.period || el.value || 'all';
+    if (!PERIOD_CHOICES.some((p) => p.key === period)) return;
+    if (period === 'custom') {
+      // Cancel an in-flight request while the dates are being selected.
+      dashRequestSeq += 1;
+      S.dash = { ...S.dash, period, customPending: true, loading: false, error: '', day: '', month: '', member: '' };
+      render();
+      return;
+    }
+    S.dash = { ...S.dash, period, customPending: false, day: '', month: '', member: '' };
+    loadDash(true);
   },
   'dash-apply': () => {
-    const pick = (id) => {
-      const box = document.getElementById(id);
-      return box && box.value ? box.value : '';
-    };
-    S.dash = { ...S.dash, period: 'custom', from: pick('dashFrom'), to: pick('dashTo'), day: '', month: '' };
+    const from = (document.getElementById('dashFrom') || {}).value || '';
+    const to = (document.getElementById('dashTo') || {}).value || '';
+    if (!from || !to) { toast('Select both dates, then press Apply', 'err'); return; }
+    S.dash = { ...S.dash, period: 'custom', from: from <= to ? from : to, to: from <= to ? to : from,
+      customPending: false, day: '', month: '', member: '' };
     loadDash(true);
   },
   'dash-measure': (el) => {
@@ -25460,6 +25441,8 @@ document.addEventListener('keydown', (ev) => {
 document.addEventListener('click', async (ev) => {
   const el = ev.target.closest('[data-act]');
   if (!el || el.disabled) return;
+  // Selects act only on change; intercepting their click prevents native selection.
+  if (el.matches('select[data-act]')) return;
   const fn = ACTIONS[el.dataset.act];
   if (!fn) return;
   ev.preventDefault();

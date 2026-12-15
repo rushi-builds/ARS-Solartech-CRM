@@ -43,7 +43,7 @@ import {
 // ------------------------------------------------------------------ the period
 
 export type PeriodKey =
-  | 'month' | 'last' | 'quarter' | 'fy' | '12m' | 'all' | 'custom';
+  | 'month' | 'last' | '6m' | 'year' | 'quarter' | 'fy' | '12m' | 'all' | 'custom';
 
 export type Period = {
   key: PeriodKey;
@@ -150,6 +150,10 @@ export function periodOf(key: PeriodKey, today: string, custom?: { from?: string
       const end = addDaysTo(startOfMonth(to0), -1);
       return make(startOfMonth(end), endOfMonth(end), 'Last month');
     }
+    case '6m':
+      return make(startOfMonth(addMonthsTo(to0, -5)), to0, 'Last 6 months');
+    case 'year':
+      return make(`${to0.slice(0, 4)}-01-01`, to0, 'This year');
     case 'quarter':
       return make(startOfQuarter(to0), to0, 'This quarter');
     case 'fy':
@@ -161,7 +165,7 @@ export function periodOf(key: PeriodKey, today: string, custom?: { from?: string
       // the unit the shop books in, so the window is made of months.
       return make(startOfMonth(addMonthsTo(to0, -11)), to0, '12 months');
     case 'all':
-      return make('', to0, 'All');
+      return make('', '', 'All');
     case 'custom': {
       // A backwards range is a typo, not a request: the two ends are put back in
       // order rather than returning a window that silently contains nothing.
@@ -411,6 +415,11 @@ export function inWindow(day0: string, from: string, to: string): boolean {
 
 export function windowRows(rows: DealRow[], from: string, to: string): DealRow[] {
   return (rows || []).filter((r) => inWindow(r && r.date, from, to));
+}
+
+/** All means the whole book, including undated and future-dated orders. */
+export function periodRows(rows: DealRow[], period: Period): DealRow[] {
+  return period.key === 'all' ? [...(rows || [])] : windowRows(rows, period.from, period.to);
 }
 
 // ----------------------------------------------------------------- the totals
