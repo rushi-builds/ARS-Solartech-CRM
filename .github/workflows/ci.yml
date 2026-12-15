@@ -30,6 +30,8 @@ jobs:
       # exist. This test loads the real page and fails if nothing renders.
       - name: Smoke-test the page boots
         run: npm run smoke:page
+      - name: Smoke-test the enquiry form
+        run: npm run smoke:enquiry-button
       # The gate and the shell both start hidden, so a boot that never finished
       # was a white page with no words on it. This checks the first-paint card
       # is there before any script, steps aside when the app is up, and turns
