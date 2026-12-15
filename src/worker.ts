@@ -7766,8 +7766,9 @@ app.post('/api/import-files', async (c) => {
     folder: 'Uploaded Files',
   });
   if (!sent.ok) {
-    // Non-fatal: do not fail the order if archiving fails.
-    return c.json({ ok: true, storage: 'none', message: sent.message || 'Archive unavailable' });
+    // Never acknowledge an archive that did not save the bytes. The import
+    // screen keeps the form open so the user can retry without creating orders.
+    return c.json({ ok: false, error: 'archive_unavailable', message: sent.message || 'Archive unavailable' }, 502);
   }
 
   return c.json({ ok: true, storage: 'gdrive', fileId: String(sent.fileId), folder: 'Uploaded Files', name: filename, size: bytes.length });

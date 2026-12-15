@@ -156,6 +156,9 @@ jobs:
       # missing are both listed, and the review is up in about a second.
       - name: Smoke-test the import scan
         run: npm run smoke:import-scan
+
+      - name: Smoke-test original order file archival
+        run: npm run smoke:import-formats
       # Four deploys landed and the browser kept running the old app.js. This
       # asserts the deployed HTML asks for a URL that changes with the file.
       - name: Smoke-test the deploy can reach the screen
