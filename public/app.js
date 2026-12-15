@@ -10366,9 +10366,8 @@ function leadSelect(name, label, value, opts) {
     </select></label>`;
 }
 
-/** The new-enquiry sheet. A card, not a page: it is four fields and a date. */
+/** The new-enquiry sheet, inside the existing Enquiries tab. */
 function leadNewHtml() {
-  const today = (S.sales && S.sales.today) || todayLocal();
   const sources = S.sales.sources || [];
   return `<div class="card lead-drawer">
     <div class="card-head">
@@ -10376,13 +10375,14 @@ function leadNewHtml() {
         <button class="btn ghost small lead-back" data-act="sales-open" title="Back to every enquiry">
           ${icon('back')}<span>Back</span></button>
         <span class="head-ico grey">${icon('plus')}</span>
-        <div><p class="h-eyebrow">New</p><h3>A new enquiry</h3></div>
+        <div><p class="h-eyebrow">Sales &amp; CRM</p><h3>Add a new enquiry</h3></div>
       </div>
       <button class="btn ghost small" data-act="lead-close">Discard</button>
     </div>
     <div class="lead-edit">
+      <div class="lead-form-intro"><strong>Enquiry details</strong><span>Record the customer, site and next follow-up.</span></div>
       ${leadRow([
-        leadField('prospect', 'Name', '', 'text', 'Company, or the person who rang'),
+        leadField('prospect', 'Customer / company *', '', 'text', 'Company, or the person who rang'),
         leadPhoneField('phone', 'Phone', ''),
         leadField('contact', 'Contact person', '', 'text', 'Who to ask for'),
         leadField('site', 'Site', '', 'text', 'Where the work is'),
@@ -10391,13 +10391,18 @@ function leadNewHtml() {
         leadField('project', 'Project', '', 'text', 'What are they building'),
         leadField('kwp', 'Size (kWp)', '', 'number', 'Roof size, in kWp'),
         leadField('value', 'Value (₹)', '', 'number', 'Leave empty and the shop rate is used'),
-        leadSelect('source', 'Came from', sources.length ? sources[0].key : '', sources),
+        leadSelect('source', 'Lead source / channel', '', [{ key: '', label: 'Select source' }, ...sources]),
       ])}
-      <div class="field-wide"><label class="field"><span>What was said</span>
+      ${leadRow([
+        leadField('email', 'Email', '', 'email'),
+        leadField('follow_up_on', 'Next follow-up date', '', 'date'),
+      ])}
+      <div class="field-wide"><label class="field"><span>Next action / requirement notes</span>
         <textarea class="input" id="leadNotesField" rows="2" placeholder="They rang about a 500 kWp shed in Chakan…"></textarea></label></div>
       <div class="field-wide lead-act">
-        <span class="hint">${esc(quickDateLabel(today))}</span>
-        <button class="btn primary small" data-act="lead-create">${icon('plus')} Record the enquiry</button>
+        <span class="hint">Assigned to you when saved.</span>
+        <button class="btn ghost small" data-act="lead-close">Cancel</button>
+        <button class="btn primary small" data-act="lead-create">${icon('plus')} Save enquiry</button>
       </div>
     </div>
   </div>`;
@@ -23529,6 +23534,9 @@ const ACTIONS = {
   },
   'dash-reload': () => loadDash(true),
   'lead-new': () => {
+    // The form is rendered by the Enquiries tab, including when this button is
+    // pressed from Overview, Pipeline or Members.
+    S.dash = { ...S.dash, tab: 'desk', member: '' };
     S.lead = { id: '__new__', row: null, touches: [], loading: false, error: '', form: null };
     render();
   },

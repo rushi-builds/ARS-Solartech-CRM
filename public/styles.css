@@ -7367,6 +7367,8 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   padding-left: 8px; padding-right: 11px;
 }
 .lead-back svg { width: 13px; height: 13px; }
+.lead-form-intro { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; color: var(--text-2); }
+.lead-form-intro strong { color: var(--text); font-size: 15px; }
 .lead-drawer { margin-bottom: 14px; }
 
 /* Narrow: the row becomes a stack, and the facts stay in the same order so a
