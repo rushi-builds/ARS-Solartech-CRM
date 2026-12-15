@@ -313,7 +313,7 @@ import {
   type Arrival,
 } from './intake';
 import {
-  addMonthsTo, attributor, byOwner, bySource, calendarWeeks, colourFor, dealValue, deltaOf, salesTeamRows,
+  addMonthsTo, attributor, byOwner, bySource, calendarWeeks, colourFor, dealValue, deltaOf, salesTeamRows, periodRows,
   MEASURES, measureTotal, monthBuckets, monthsBetween, OWNER_COLOURS, ownerInk,
   inWindow, nextActionFor, pipelineCards, pipelineColumns, stageDwell, stageOdds,
   periodOf, previousPeriod, totalsOf, windowRows, type DealRow, type Measure,
@@ -4116,7 +4116,7 @@ app.get('/api/sales/board', async (c) => {
   const denied = salesDenied(c);
   if (denied) return denied;
   const today = todayISO();
-  const key = (str(c.req.query('period'), 12) || 'month') as any;
+  const key = (str(c.req.query('period'), 12) || 'all') as any;
   const measure = (str(c.req.query('measure'), 12) || 'value') as Measure;
   const period: Period = periodOf(key, today, {
     from: c.req.query('from'), to: c.req.query('to'),
@@ -4241,7 +4241,7 @@ app.get('/api/sales/board', async (c) => {
     } as any;
   });
 
-  const inPeriod = windowRows(deals, period.from, period.to);
+  const inPeriod = periodRows(deals, period);
   const prev = previousPeriod(period);
   const before = prev ? windowRows(deals, prev.from, prev.to) : [];
 
@@ -4288,7 +4288,7 @@ app.get('/api/sales/board', async (c) => {
     if (String(t.owner_sub || '') === '') shopTargets.set(String(t.month), Number(t.amount) || 0);
   }
 
-  const leadsIn = (leadRows || []).filter((l: any) =>
+  const leadsIn = period.key === 'all' ? (leadRows || []) : (leadRows || []).filter((l: any) =>
     inWindow(String(l.closed_at || l.created_at || '').slice(0, 10), period.from, period.to));
 
   /**
