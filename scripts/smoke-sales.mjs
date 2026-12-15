@@ -176,7 +176,7 @@ console.log('\nthe rules the schema and the screens have to agree on');
 const plan = readFileSync('src/plan.ts', 'utf8');
 const schema = readFileSync('src/schema.ts', 'utf8');
 ok(/'page_sales'/.test(plan), 'the sales desk is a page tick');
-ok(/ACCESS_VERSION = 12/.test(plan), 'and the matrix is versioned for it');
+ok(/ACCESS_VERSION = 13/.test(plan), 'and the matrix is versioned for it');
 ok(/giveSales\s*=/.test(plan), 'with an upgrade that gives it to whoever may open the order book');
 ok(/CREATE TABLE IF NOT EXISTS leads \(/.test(schema), 'the leads table exists');
 ok(/CREATE TABLE IF NOT EXISTS lead_touches \(/.test(schema), 'the history table exists');
@@ -239,8 +239,8 @@ ok(!preset('editor').includes("'lwon'"),
 // The upgrade path. Anyone who could already open the desk keeps the ability to
 // record and chase; the new judgement is the only thing held back.
 ok(/giveSalesActs/.test(plan), 'an upgrade hands the ticks to whoever already holds the desk');
-ok(plan.indexOf('giveSalesActs') < plan.indexOf('ACCESS_VERSION = 13') || !/ACCESS_VERSION = 13/.test(plan),
-  'and it runs before the next version bump');
+ok(plan.includes('if (from < 12)') && plan.includes('giveSalesActs(access)'),
+  'and older matrices still run the sales action upgrade');
 
 // In the browser the same three names are the labels on the Access screen, or
 // the admin is asked to grant a tick the person is never offered.

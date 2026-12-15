@@ -76,7 +76,8 @@ console.log('\na workspace with no invented controls is left exactly as it was')
   ok(up.accessVersion === ACCESS_VERSION, 'the row is stamped');
   ok(!up.access.editor.includes('login'), 'and no door is invented out of nothing');
   ok(!up.accessDept.Sales.includes('login'), 'the department rules are carried through untouched');
-  ok(JSON.stringify(up.accessDept) === JSON.stringify(stored.accessDept), 'byte for byte');
+  ok(up.accessDept.Sales.includes('order') && up.accessDept.Sales.includes('quote_write'),
+    'the old Order action is retained and quotation writing is migrated');
 }
 
 console.log('\nseeding a control that already exists does not invent lists');

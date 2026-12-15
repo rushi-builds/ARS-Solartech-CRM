@@ -143,6 +143,186 @@ console.log('\na department rule can carry an invented access too');
     'the floor keeps the invented key', JSON.stringify(after.settings.accessDept.Design));
 }
 
+console.log('\na department TL assigns work without completing stages');
+{
+  const make = async (name, email, dept) => (await (await fetch(`${BASE}/api/users`, { method:'POST', headers:{...H, cookie:ac},
+    body:JSON.stringify({name, email, password:'EditorPass123!', role:'editor', dept}) })).json()).user;
+  const floors = [
+    ['purchase', 'Purchase', 'assign_purchase', 'mat', 'page_purchase'],
+    ['production', 'Production', 'assign_production', 'ps', 'page_production'],
+    ['qc', 'QA / QC', 'assign_qc', 'qc', 'page_qc'],
+    ['dispatch', 'Dispatch', 'assign_dispatch', 'dsp', 'page_dispatchdesk'],
+  ];
+  const teams = [];
+  for (const [key, dept, permission, stage, page] of floors) {
+    const tl = await make(`${key} TL`, `${key}tl@ars.test`, dept);
+    const member = await make(`${key} worker`, `${key}worker@ars.test`, dept);
+    ok(!!tl?.sub && !!member?.sub, `${key} accounts exist`);
+    teams.push({key, permission, stage, page, tl, member});
+  }
+  await save({accessPeople:Object.fromEntries(teams.map(({tl, permission, page}) => [tl.sub,[page,permission]]))});
+  const created = await (await fetch(`${BASE}/api/orders`, {method:'POST', headers:{...H,cookie:oc},
+    body:JSON.stringify({customer:'TL test',mt:1,conf_date:'2026-12-01'})})).json();
+  for (const {key, stage, tl, member} of teams) {
+    const login = await fetch(`${BASE}/api/auth/login`, {method:'POST', headers:H,
+      body:JSON.stringify({email:`${key}tl@ars.test`, password:'EditorPass123!'})});
+    const tc = cookieOf(login);
+    const cannotGrant = await fetch(`${BASE}/api/users`, {method:'POST',headers:{...H,cookie:tc},
+      body:JSON.stringify({name:'Forbidden account',email:`${key}forbidden@ars.test`,password:'EditorPass123!',role:'editor',dept:'Production'})});
+    ok(cannotGrant.status === 403, `${key} work delegation does not grant account administration`, String(cannotGrant.status));
+    const assign = async (st) => fetch(`${BASE}/api/orders/${encodeURIComponent(created.id)}/stages/${st}/assign`, {
+      method:'POST', headers:{...H,cookie:tc}, body:JSON.stringify({subs:[member.sub]}) });
+    const own = await assign(stage);
+    ok(own.status === 200, `${key} TL can assign their own stage without the completion tick`, String(own.status));
+    const other = await assign(stage === 'qc' ? 'dsp' : 'qc');
+    ok(other.status === 403, `${key} TL cannot assign another department's stage`, String(other.status));
+    const outsider = teams.find((team) => team.key !== key).member;
+    const crossFloor = await fetch(`${BASE}/api/orders/${encodeURIComponent(created.id)}/stages/${stage}/assign`, {
+      method:'POST', headers:{...H,cookie:tc}, body:JSON.stringify({subs:[outsider.sub]}) });
+    ok(crossFloor.status === 400, `${key} TL cannot assign a colleague from another floor`, String(crossFloor.status));
+    const bulk = await fetch(`${BASE}/api/orders/bulk`, {method:'POST', headers:{...H,cookie:tc},
+      body:JSON.stringify({action:'assign',ids:[created.id],stage,sub:member.sub})});
+    ok(bulk.status === 200, `${key} TL can bulk assign their own floor`, String(bulk.status));
+    const bulkOther = await fetch(`${BASE}/api/orders/bulk`, {method:'POST', headers:{...H,cookie:tc},
+      body:JSON.stringify({action:'assign',ids:[created.id],stage,sub:outsider.sub})});
+    ok(bulkOther.status === 400, `${key} bulk assignment rejects an outsider`, String(bulkOther.status));
+    const ai = await fetch(`${BASE}/api/ai/act`, {method:'POST', headers:{...H,cookie:tc},
+      body:JSON.stringify({act:'assign_stage',params:{id:created.id,stage,subs:[member.sub]}})});
+    const aiJson = await ai.json();
+    ok(ai.status === 200 && aiJson.ok, `${key} TL can use AI assignment on their floor`, String(ai.status));
+    const aiOther = await fetch(`${BASE}/api/ai/act`, {method:'POST', headers:{...H,cookie:tc},
+      body:JSON.stringify({act:'assign_stage',params:{id:created.id,stage,subs:[outsider.sub]}})});
+    const aiOtherJson = await aiOther.json();
+    ok(aiOther.status !== 200 || !aiOtherJson.ok, `${key} AI assignment rejects an outsider`, JSON.stringify(aiOtherJson));
+    const workerLogin = await fetch(`${BASE}/api/auth/login`, {method:'POST', headers:H,
+      body:JSON.stringify({email:`${key}worker@ars.test`, password:'EditorPass123!'})});
+    const wc = cookieOf(workerLogin);
+    const fresh = await (await fetch(`${BASE}/api/orders`, {method:'POST', headers:{...H,cookie:oc},
+      body:JSON.stringify({customer:`${key} claim test`,mt:1,conf_date:'2026-12-01'})})).json();
+    const workerAssign = (sub) => fetch(`${BASE}/api/orders/${encodeURIComponent(fresh.id)}/stages/${stage}/assign`, {
+      method:'POST',headers:{...H,cookie:wc},body:JSON.stringify({subs:[sub]})});
+    ok((await workerAssign(tl.sub)).status === 403, `${key} worker cannot assign an unclaimed job to someone else`);
+    ok((await workerAssign(member.sub)).status === 200, `${key} worker can claim unassigned work`);
+    const workerBulk = await fetch(`${BASE}/api/orders/bulk`, {method:'POST',headers:{...H,cookie:wc},
+      body:JSON.stringify({action:'assign',ids:[fresh.id],stage,sub:tl.sub})});
+    ok(workerBulk.status === 403, `${key} worker cannot bulk assign without the delegation tick`);
+  }
+}
+
+console.log('\nDesign reassign and self-claim match their controls');
+{
+  const worker = (await (await fetch(`${BASE}/api/users`, {method:'POST',headers:{...H,cookie:ac},
+    body:JSON.stringify({name:'Design colleague',email:'design-colleague@ars.test',password:'EditorPass123!',role:'editor',dept:'Design'})})).json()).user;
+  const adminBoot = await boot();
+  await save({accessPeople:{...adminBoot.settings.accessPeople,[ravi.sub]:['page_design','des']}});
+  const rc = cookieOf(await fetch(`${BASE}/api/auth/login`, {method:'POST',headers:H,
+    body:JSON.stringify({email:'ravi@ars.test',password:'EditorPass123!'})}));
+  const created = await (await fetch(`${BASE}/api/orders`, {method:'POST',headers:{...H,cookie:oc},
+    body:JSON.stringify({customer:'Design delegation',mt:1,conf_date:'2026-12-01'})})).json();
+  const assign = (sub) => fetch(`${BASE}/api/orders/${encodeURIComponent(created.id)}/stages/des/assign`, {
+    method:'POST',headers:{...H,cookie:rc},body:JSON.stringify({subs:[sub]})});
+  ok((await assign(worker.sub)).status === 403, 'a designer cannot hand an unclaimed drawing to somebody else without reassign');
+  ok((await assign(ravi.sub)).status === 200, 'a designer can claim an unassigned drawing');
+  const latest = (await boot()).settings;
+  await save({accessPeople:{...latest.accessPeople,[ravi.sub]:['page_design','das']}});
+  ok((await assign(worker.sub)).status === 200, 'a Design TL can reassign without completion permission');
+}
+
+console.log('\nquotation access is independent and enforced by the Worker');
+{
+  await save({ accessCustom: [], accessPeople: { [ravi.sub]: ['page_quotations', 'quote_read', 'quote_write'] } });
+  const login = await fetch(`${BASE}/api/auth/login`, { method:'POST', headers:H,
+    body:JSON.stringify({email:'ravi@ars.test',password:'EditorPass123!'}) });
+  const rc = cookieOf(login);
+  const req = (path, method='GET', body) => fetch(`${BASE}${path}`, {method, headers:{...H,cookie:rc},
+    ...(body ? {body:JSON.stringify(body)} : {})});
+  const created = await req('/api/quotes','POST',{customer:'Access test', lines:[]});
+  const createdJson = await created.json();
+  ok(created.status === 200 && !!createdJson.id, 'quotation writer can create without Orders access', String(created.status));
+  const id = encodeURIComponent(createdJson.id);
+  ok((await req('/api/quotes')).status === 200, 'quotation writer can read the list');
+  ok((await req(`/api/docs/quote/${id}`)).status === 200, 'quotation writer can read the document without Orders access');
+  const docEdit = await req(`/api/docs/quote/${id}/edits`,'PUT',{fields:{terms:'Test terms'}});
+  ok(docEdit.status === 200, 'quotation writer can edit document text without Orders access', String(docEdit.status));
+  const docAfter = await (await req(`/api/docs/quote/${id}`)).json();
+  ok(docAfter.fields?.terms === 'Test terms', 'quotation document edits survive a reload');
+  ok((await req(`/api/quotes/${id}/convert`,'POST',{})).status === 403, 'converting to an order still needs the Order action');
+  await save({ accessPeople: { [ravi.sub]: ['page_quotations', 'quote_read'] } });
+  ok((await req('/api/quotes')).status === 200, 'reader can list quotations');
+  ok((await req('/api/quotes','POST',{customer:'Not permitted'})).status === 403, 'reader cannot create quotations');
+  ok((await req(`/api/docs/quote/${id}/edits`,'PUT',{fields:{terms:'Not permitted'}})).status === 403,
+    'reader cannot edit quotation documents');
+  ok((await req(`/api/quotes/${id}`,'DELETE')).status === 403, 'reader cannot delete quotations');
+  await save({ accessPeople: { [ravi.sub]: ['order', 'send'] } });
+  ok((await req('/api/quotes')).status === 403, 'unticking the page denies the quotation list');
+  ok((await req(`/api/docs/quote/${id}`)).status === 403, 'unticking the page denies the document');
+  ok((await req(`/api/docs/quote/${id}/pdf`)).status === 403, 'unticking the page denies the PDF');
+  ok((await req(`/api/docs/quote/${id}/link`,'POST',{})).status === 403, 'unticking the page denies share links');
+  ok((await req('/api/docs/order/no-such-order/send','POST',{docs:[{kind:'quote',id:createdJson.id}]})).status === 403,
+    'a mixed document pack cannot bypass the quote page');
+}
+
+console.log('\nextra department and profile save together');
+{
+  const b = await boot();
+  const status = await save({accessGrants:{...b.settings.accessGrants,[ravi.sub]:{Production:['page_production']}},
+    profileDepts:{...b.settings.profileDepts,[ravi.sub]:['Production']}});
+  const after = await boot();
+  ok(status === 200, 'department grant saves', String(status));
+  ok(after.settings.accessGrants?.[ravi.sub]?.Production?.includes('page_production'), 'the extra department grant survives reload');
+  ok(after.settings.profileDepts?.[ravi.sub]?.includes('Production'), 'the newly granted floor stays on the profile after reload');
+  const user = (after.users || []).find((person) => person.sub === ravi.sub);
+  ok(String(user?.depts || '').includes('Production'), 'the account department list also includes the new floor');
+}
+
+console.log('\nOwner unticks are enforced and Admin recovery remains');
+{
+  const owner = (await boot(oc)).me;
+  const before = (await boot()).settings;
+  const ownerList = (before.accessPeople[owner.sub] || before.access.owner).filter((key) => key !== 'order' && key !== 'quote_write');
+  await save({ accessPeople: { ...(before.accessPeople || {}), [owner.sub]: ownerList } });
+  const after = await boot(oc);
+  ok(!after.capabilities.order && !after.capabilities.quote_write, 'Owner unticked actions stay off after reload');
+  const denied = await fetch(`${BASE}/api/orders`, {method:'POST', headers:{...H,cookie:oc}, body:JSON.stringify({customer:'Denied'})});
+  ok(denied.status === 403, 'Owner cannot create an order with the action unticked', String(denied.status));
+  const quoteDenied = await fetch(`${BASE}/api/quotes`, {method:'POST', headers:{...H,cookie:oc}, body:JSON.stringify({customer:'Denied'})});
+  ok(quoteDenied.status === 403, 'Owner cannot write a quotation with the action unticked', String(quoteDenied.status));
+  ok((await boot()).me.role === 'admin', 'Admin remains signed in and can recover access');
+  const restored = (await boot()).settings;
+  const restoreStatus = await save({accessPeople:{...restored.accessPeople, [owner.sub]: [...ownerList, 'order', 'quote_write']}});
+  ok(restoreStatus === 200 && (await boot(oc)).capabilities.order, 'Admin can restore Owner access');
+  const current = (await boot()).settings;
+  const usersOnly = (current.accessPeople[owner.sub] || []).filter((key) => key !== 'settings');
+  if (!usersOnly.includes('users')) usersOnly.push('users');
+  await save({accessPeople:{...current.accessPeople,[owner.sub]:usersOnly}});
+  const owned = await boot(oc);
+  const blocked = await fetch(`${BASE}/api/settings`, {method:'PUT', headers:{...H,cookie:oc},
+    body:JSON.stringify({...owned.settings,cap:Number(owned.settings.cap)+5})});
+  ok(blocked.status === 403, 'Users-only Owner cannot alter planning settings', String(blocked.status));
+  const permitted = await fetch(`${BASE}/api/settings`, {method:'PUT', headers:{...H,cookie:oc},
+    body:JSON.stringify({...owned.settings,accessPeople:{...owned.settings.accessPeople,[ravi.sub]:['page_dashboard']}})});
+  ok(permitted.status === 200, 'Users-only Owner can save the access matrix', String(permitted.status));
+  const finish = (await boot()).settings;
+  await save({accessPeople:{...finish.accessPeople,[owner.sub]:[...usersOnly,'settings']}});
+}
+
+console.log('\nsettings without Users cannot grant extra departments');
+{
+  await save({ accessPeople: { [ravi.sub]: ['settings', 'page_settings'] }, accessDept: {}, accessGrants: {}, profileDepts: {} });
+  const login = await fetch(`${BASE}/api/auth/login`, { method: 'POST', headers: H,
+    body: JSON.stringify({ email: 'ravi@ars.test', password: 'EditorPass123!' }) });
+  const rc = cookieOf(login);
+  ok(!!rc, 'the settings-only account signs in');
+  const res = await fetch(`${BASE}/api/settings`, { method: 'PUT', headers: { ...H, cookie: rc },
+    body: JSON.stringify({ accessGrants: { [ravi.sub]: { Dispatch: ['dsp'] } } }) });
+  ok(res.status === 403, 'it cannot grant itself another department', String(res.status));
+  const after = await boot();
+  ok(!after.settings.accessGrants?.[ravi.sub]?.Dispatch, 'the forbidden grant was not saved');
+  const profile = await fetch(`${BASE}/api/settings`, { method: 'PUT', headers: { ...H, cookie: rc },
+    body: JSON.stringify({ profileDepts: { [ravi.sub]: ['Dispatch'] } }) });
+  ok(profile.status === 403, 'it cannot change access-controlled profile departments', String(profile.status));
+}
+
 stop();
 console.log(`\n${fails ? fails + ' check(s) failed' : 'all checks passed'}`);
 process.exit(fails ? 1 : 0);

@@ -3357,19 +3357,33 @@ function todayBoard() {
   // and my floor's steps. "Mine" used to mean the second and the third at once,
   // which is not an answer a department head can work from.
   const scope = ['me', 'dept'].includes(S.todayScope) ? S.todayScope : 'all';
+  const myDepts = deptListOf(me);
+  const deptLabel = myDepts.length ? myDepts.join(' / ') : 'your';
   const everyone = (S.d.orders || [])
     .filter((o) => o.live.rag !== 'CLOSED')
     .map((o) => {
       const meta = S.d.meta.stages.find((m) => m.key !== 'ps' && !(o.a || {})[m.key]);
       const asg = (o.asg || {})[meta?.key] || {};
+      const people = Array.isArray(asg.all) && asg.all.length ? [...asg.all] : [asg];
+      // Production is one live step on the board, but start and completion
+      // have separate assignees. Include the start team while it is unfinished.
+      if (meta?.key === 'pf' && !(o.a || {}).ps) {
+        const start = (o.asg || {}).ps || {};
+        const team = Array.isArray(start.all) && start.all.length ? start.all : [start];
+        for (const p of team) {
+          if ((p.sub || p.name) && !people.some((x) => p.sub ? x.sub === p.sub : !x.sub && same(x.name, p.name))) people.push(p);
+        }
+      }
       const d = o.live.daysLeft;
       return {
         o,
         stageKey: meta?.key,
-        who: asg.name || '',
+        who: people.map((p) => p.name || '').filter(Boolean).join(', '),
         d,
-        onMe: !!(asg.name && same(asg.name, me.name)),
-        onDept: !!(meta && same(meta.dept, me.dept)),
+        // An account ID distinguishes two people with the same name. Only old
+        // name-only records need the name fallback.
+        onMe: people.some((p) => p.sub ? !!me.sub && p.sub === me.sub : !!p.name && !!me.name && same(p.name, me.name)),
+        onDept: !!(meta && myDepts.some((dept) => same(meta.dept, dept))),
       };
     })
     .sort((a, b) => (a.d ?? 9999) - (b.d ?? 9999));
@@ -3382,7 +3396,7 @@ function todayBoard() {
   const scopeSwitch = `<span class="scope-switch">
       ${scopeBtn('all', 'Everyone', 'Every live step in the plant')}
       ${scopeBtn('me', 'Me', 'Only the steps with your name on them')}
-      ${scopeBtn('dept', 'My dept', `Steps on the ${me.dept || 'your'} desk`)}
+      ${scopeBtn('dept', 'My dept', `Steps on the ${deptLabel} desk`)}
     </span>`;
 
   if (!everyone.length) {
@@ -3397,7 +3411,7 @@ function todayBoard() {
       </div>
       <div class="empty">${scope === 'me'
     ? `Nothing has your name on it right now - the ${everyone.length} live step${everyone.length === 1 ? '' : 's'} belong to other people.`
-    : `Nothing is on the ${esc(me.dept || 'your')} desk right now - the ${everyone.length} live step${everyone.length === 1 ? '' : 's'} belong to other floors.`}
+    : `Nothing is on the ${esc(deptLabel)} desk right now - the ${everyone.length} live step${everyone.length === 1 ? '' : 's'} belong to other floors.`}
         <button type="button" class="btn ghost small" data-act="today-scope" data-scope="all" style="margin-top:10px">Show everyone</button></div>
     </div>`;
   }
@@ -5599,13 +5613,19 @@ function whoLines(list) {
  * to write a designer's name onto a drawing. Everybody else asks.
  */
 function stageAssignRight(m, onIt) {
-  if (FULL_ROLES.includes(S.d.me.role)) return true;
-  if (onIt) return true;
-  if (m.key !== 'des' || !cap('das')) return false;
-  // The TL is on the floor the step belongs to. `me.depts` is the stored string
-  // of extra floors, not a list, so it is not read here; a person who looks after
-  // a second floor is a manager, and a manager is `full`.
-  return foldDeptUi(S.d.me.dept) === foldDeptUi(m.dept);
+  // Match the Worker's assignment guard. Being a manager or already assigned
+  // does not restore an action an admin deliberately unticked.
+  const full = FULL_ROLES.includes(S.d.me.role);
+  if (m.key === 'des') {
+    if (full && (cap('des') || cap('das'))) return true;
+    if (onIt && cap('des')) return true;
+    return cap('das') && deptListOf(S.d.me).some((d) => same(foldDeptUi(d), foldDeptUi(m.dept)));
+  }
+  if (cap(m.key) && (full || onIt)) return true;
+  const assignKey = { mat: 'assign_purchase', ps: 'assign_production',
+    pf: 'assign_production', qc: 'assign_qc', dsp: 'assign_dispatch' }[m.key];
+  if (!assignKey || !cap(assignKey)) return false;
+  return deptListOf(S.d.me).some((d) => same(foldDeptUi(d), foldDeptUi(m.dept)));
 }
 
 /**
@@ -5626,7 +5646,7 @@ function stagePickHtml(o, m, team, asg, emptyLabel) {
   const full = FULL_ROLES.includes(S.d.me.role);
   // Whoever is already on the step may add a colleague to it; a manager may too;
   // the TL may move drawings between designers. Everybody else asks.
-  const canAssign = full || mine || stageAssignRight(m, false);
+  const canAssign = stageAssignRight(m, mine);
   const waiting = (S.d.stageRequests || [])
     .filter((r) => r.order_id === o.id && r.stage === m.key);
   const attr = `data-order="${esc(o.id)}" data-stage="${m.key}"`;
@@ -8653,7 +8673,7 @@ function quoteRowHtml(q, today) {
   const state = qState(q, today);
   const next = qNext(q, today);
   const po = qPoCheck(q);
-  const can = cap('order');
+  const can = cap('quote_write');
   const tone = next.tone === 'bad' ? 'bad' : next.tone === 'warn' ? 'warn' : next.tone === 'good' ? 'good' : '';
   return `<div class="q-row ${state}">
     <div class="q-main">
@@ -8678,9 +8698,9 @@ function quoteRowHtml(q, today) {
     <div class="q-acts">
       ${state === 'converted'
         ? `<a class="btn ghost small" href="#/orders" title="Order ${esc(q.order_id || '')}">${icon('box')}<span>Order</span></a>`
-        : `<button class="btn ghost small" data-act="quote-open" data-id="${esc(q.id)}">${icon('pencil')}<span>Edit</span></button>`}
+        : `<button class="btn ghost small" data-act="quote-open" data-id="${esc(q.id)}">${icon('pencil')}<span>${can ? 'Edit' : 'View'}</span></button>`}
       <a class="btn ghost small" href="#/report/quote/${encodeURIComponent(q.id)}" title="The PDF the customer receives">${icon('file')}<span>Sheet</span></a>
-      ${can && state !== 'converted' && state !== 'lost'
+      ${can && cap('order') && state !== 'converted' && state !== 'lost'
         ? `<button class="btn ghost small" data-act="quote-enter" data-id="${esc(q.id)}" title="Enter the order from this sheet">${icon('check')}<span>Enter order</span></button>` : ''}
       ${can && state !== 'converted' ? `<button class="icon-btn" data-act="quote-del" data-id="${esc(q.id)}" title="Delete this quotation">×</button>` : ''}
     </div>
@@ -10591,7 +10611,7 @@ function viewQuotes() {
     <div class="empty"><span class="empty-ico">${icon('rupee')}</span>
       <div>No quotation has been written yet.</div>
       <small class="hint">A quotation is what goes to a customer before the PO. It keeps the rate you offered and the date it stops being real.</small>
-      ${cap('order') ? `<button class="btn primary small" data-act="quote-new" style="margin-top:12px">${icon('plus')} New quotation</button>` : ''}
+      ${cap('quote_write') ? `<button class="btn primary small" data-act="quote-new" style="margin-top:12px">${icon('plus')} New quotation</button>` : ''}
     </div></div>`}
 
   ${open.length ? `<div class="card" style="margin-top:14px">
@@ -10599,7 +10619,7 @@ function viewQuotes() {
       <div class="lead"><span class="head-ico grey">${icon('rupee')}</span>
         <div><p class="h-eyebrow">On the table</p><h3>Open quotations</h3></div></div>
       <div class="inline"><span class="count-pill">${open.length}</span>
-        ${cap('order') ? `<button class="btn primary small" data-act="quote-new">${icon('plus')} New quotation</button>` : ''}</div>
+        ${cap('quote_write') ? `<button class="btn primary small" data-act="quote-new">${icon('plus')} New quotation</button>` : ''}</div>
     </div>
     <div class="q-list">${open.map((q) => quoteRowHtml(q, today)).join('')}</div>
   </div>` : ''}
@@ -10629,7 +10649,7 @@ function quoteEditorHtml() {
   const state = E.quote ? qState(E.quote, today) : 'draft';
   const next = E.quote ? qNext(E.quote, today) : { text: 'Not sent yet. Nothing here is promised to anybody.', tone: 'neutral' };
   const po = qPoCheck(q);
-  const can = cap('order');
+  const can = cap('quote_write') && state !== 'converted';
   const isNew = !E.id;
 
   return `
@@ -10653,25 +10673,25 @@ function quoteEditorHtml() {
     <div class="card" style="margin-bottom:14px">
       <div class="q-fields">
         <label class="field"><span>Customer</span>
-          <input data-qf="customer" value="${esc(q.customer || '')}" placeholder="Kirloskar Oil Engines Ltd" /></label>
+          <input ${can ? '' : 'disabled'} data-qf="customer" value="${esc(q.customer || '')}" placeholder="Kirloskar Oil Engines Ltd" /></label>
         <label class="field"><span>Project</span>
-          <input data-qf="project" value="${esc(q.project || '')}" placeholder="Pune rooftop" /></label>
+          <input ${can ? '' : 'disabled'} data-qf="project" value="${esc(q.project || '')}" placeholder="Pune rooftop" /></label>
         <label class="field"><span>Structure</span>
-          <input data-qf="structure_type" value="${esc(q.structure_type || '')}" placeholder="2PX4 15°" /></label>
+          <input ${can ? '' : 'disabled'} data-qf="structure_type" value="${esc(q.structure_type || '')}" placeholder="2PX4 15°" /></label>
         <label class="field"><span>Capacity (kWp)</span>
-          <input data-qf="kwp" type="number" step="0.01" value="${q.kwp ?? ''}" placeholder="3.3" /></label>
+          <input ${can ? '' : 'disabled'} data-qf="kwp" type="number" step="0.01" value="${q.kwp ?? ''}" placeholder="3.3" /></label>
         <label class="field"><span>Quantity (MT)</span>
-          <input data-qf="mt" type="number" step="0.01" value="${q.mt ?? ''}" placeholder="4.2" /></label>
+          <input ${can ? '' : 'disabled'} data-qf="mt" type="number" step="0.01" value="${q.mt ?? ''}" placeholder="4.2" /></label>
         <label class="field"><span>Tables</span>
-          <input data-qf="tables" type="number" step="1" min="1" value="${q.tables ?? 1}" /></label>
+          <input ${can ? '' : 'disabled'} data-qf="tables" type="number" step="1" min="1" value="${q.tables ?? 1}" /></label>
         <label class="field"><span>Overhead &amp; profit %</span>
-          <input data-qf="ohp_pct" type="number" step="0.5" min="0" value="${q.ohp_pct ?? 0}" /></label>
+          <input ${can ? '' : 'disabled'} data-qf="ohp_pct" type="number" step="0.5" min="0" value="${q.ohp_pct ?? 0}" /></label>
         <label class="field"><span>GST %</span>
-          <input data-qf="gst_pct" type="number" step="0.5" min="0" max="50" value="${q.gst_pct ?? 18}" /></label>
+          <input ${can ? '' : 'disabled'} data-qf="gst_pct" type="number" step="0.5" min="0" max="50" value="${q.gst_pct ?? 18}" /></label>
         <label class="field"><span>Valid for (days)</span>
-          <input data-qf="valid_days" type="number" step="1" min="0" max="365" value="${q.valid_days ?? 30}" /></label>
+          <input ${can ? '' : 'disabled'} data-qf="valid_days" type="number" step="1" min="0" max="365" value="${q.valid_days ?? 30}" /></label>
         <label class="field"><span>Sent on</span>
-          <input data-qf="sent_on" type="date" value="${esc(q.sent_on || '')}" /></label>
+          <input ${can ? '' : 'disabled'} data-qf="sent_on" type="date" value="${esc(q.sent_on || '')}" /></label>
       </div>
     </div>
 
@@ -10679,7 +10699,7 @@ function quoteEditorHtml() {
       <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('file')}</span>
           <div><p class="h-eyebrow">What is offered</p><h3>Lines</h3></div></div>
-        <button class="btn ghost small" data-act="quote-line-add">+ Add a line</button>
+        ${can ? '<button class="btn ghost small" data-act="quote-line-add">+ Add a line</button>' : ''}
       </div>
       <div class="q-lines" data-q-lines>${quoteLinesHtml()}</div>
       <div class="q-total" data-q-total>${quoteTotalsHtml(totals)}</div>
@@ -10694,23 +10714,23 @@ function quoteEditorHtml() {
       </div>
       <div class="q-po">
         <label class="field"><span>PO number</span>
-          <input data-qp="po_no" value="${esc(q.po_no || '')}" placeholder="KO/PO/8891" /></label>
+          <input ${can ? '' : 'disabled'} data-qp="po_no" value="${esc(q.po_no || '')}" placeholder="KO/PO/8891" /></label>
         <label class="field"><span>PO date</span>
-          <input data-qp="po_date" type="date" value="${esc(q.po_date || '')}" /></label>
+          <input ${can ? '' : 'disabled'} data-qp="po_date" type="date" value="${esc(q.po_date || '')}" /></label>
         <label class="field"><span>PO value (tax included)</span>
-          <input data-qp="po_value" type="number" step="0.01" value="${q.po_value ?? ''}" placeholder="${q.total ?? ''}" /></label>
-        <button class="btn ghost small" data-act="quote-po-save" data-id="${esc(E.id)}">${icon('check')}<span>Record the PO</span></button>
+          <input ${can ? '' : 'disabled'} data-qp="po_value" type="number" step="0.01" value="${q.po_value ?? ''}" placeholder="${q.total ?? ''}" /></label>
+        ${can ? `<button class="btn ghost small" data-act="quote-po-save" data-id="${esc(E.id)}">${icon('check')}<span>Record the PO</span></button>` : ''}
       </div>
       ${po.state === 'differs' ? `<div class="q-warn">${icon('warn')}
         <span>The PO says <b>${inr(po.poValue)}</b> and the quotation says <b>${inr(po.quoteValue)}</b> - <b>${inr(Math.abs(po.delta))}</b> ${po.delta > 0 ? 'more on the PO' : 'less on the PO'}.
         Entering the order at the PO's figure is a different sale; the screen will ask before it does.</span></div>` : ''}
     </div>` : ''}
 
-    ${E.id && state !== 'converted' ? `<div class="q-foot-acts">
+    ${can && E.id && state !== 'converted' ? `<div class="q-foot-acts">
       ${state === 'draft' ? `<button class="btn ghost" data-act="quote-status" data-id="${esc(E.id)}" data-s="sent">${icon('send')}<span>Mark sent - starts the clock</span></button>` : ''}
       ${state === 'sent' || state === 'expired' ? `<button class="btn ghost" data-act="quote-status" data-id="${esc(E.id)}" data-s="accepted">${icon('check')}<span>The customer accepted</span></button>` : ''}
       ${state === 'sent' || state === 'expired' ? `<button class="btn ghost danger" data-act="quote-status" data-id="${esc(E.id)}" data-s="lost">Lost it</button>` : ''}
-      ${['accepted', 'po_received', 'sent', 'expired'].includes(state)
+      ${cap('order') && ['accepted', 'po_received', 'sent', 'expired'].includes(state)
         ? `<button class="btn primary" data-act="quote-enter" data-id="${esc(E.id)}">${icon('box')}<span>Enter the order</span></button>` : ''}
     </div>` : ''}
     ${state === 'converted' ? `<div class="q-converted">${icon('check')}
@@ -10720,22 +10740,23 @@ function quoteEditorHtml() {
 
 function quoteLinesHtml() {
   const lines = S.qedit.lines || [];
+  const can = cap('quote_write') && (S.qedit.quote || {}).status !== 'converted';
   return `<div class="ql-head">
       <span>#</span><span>Description</span><span>HSN</span><span class="num">Qty</span>
       <span>Unit</span><span class="num">Rate</span><span class="num">Amount</span><span></span>
     </div>
     ${lines.map((l, i) => `<div class="ql-row" data-line="${i}">
       <span class="mono dim">${i + 1}</span>
-      <input data-ql="description" value="${esc(l.description || '')}" placeholder="Structural steel, 2PX4 15°" aria-label="Description" />
-      <input data-ql="hsn" value="${esc(l.hsn || '')}" placeholder="7308" aria-label="HSN" />
-      <input data-ql="qty" type="number" step="0.01" min="0" value="${l.qty ?? 1}" class="num" aria-label="Quantity" />
-      <input data-ql="unit" value="${esc(l.unit || '')}" placeholder="MT" aria-label="Unit" />
-      <input data-ql="rate" type="number" step="0.01" min="0" value="${l.rate ?? ''}" class="num" aria-label="Rate" />
+      <input ${can ? '' : 'disabled'} data-ql="description" value="${esc(l.description || '')}" placeholder="Structural steel, 2PX4 15°" aria-label="Description" />
+      <input ${can ? '' : 'disabled'} data-ql="hsn" value="${esc(l.hsn || '')}" placeholder="7308" aria-label="HSN" />
+      <input ${can ? '' : 'disabled'} data-ql="qty" type="number" step="0.01" min="0" value="${l.qty ?? 1}" class="num" aria-label="Quantity" />
+      <input ${can ? '' : 'disabled'} data-ql="unit" value="${esc(l.unit || '')}" placeholder="MT" aria-label="Unit" />
+      <input ${can ? '' : 'disabled'} data-ql="rate" type="number" step="0.01" min="0" value="${l.rate ?? ''}" class="num" aria-label="Rate" />
       <span class="num ql-amt">${inr(qLineAmount(l))}</span>
-      <button type="button" class="icon-btn" data-act="quote-line-del" data-row="${i}" title="Remove this line">×</button>
+      ${can ? `<button type="button" class="icon-btn" data-act="quote-line-del" data-row="${i}" title="Remove this line">×</button>` : "<span></span>"}
     </div>`).join('')}
     ${lines.length ? '' : `<div class="q-empty-lines"><span>No lines yet.</span>
-      <button class="btn ghost small" data-act="quote-line-add">+ Add the first line</button></div>`}`;
+      ${can ? '<button class="btn ghost small" data-act="quote-line-add">+ Add the first line</button>' : ''}</div>`}`;
 }
 
 function quoteTotalsHtml(t) {
@@ -11827,10 +11848,12 @@ function deptRole(select) {
  * Delete is last on purpose - everything an admin invents is added under it.
  */
 const ACCESS_BASE = [
-  ['order', 'New order'], ['sal', 'Sales handover'], ['des', 'Design'], ['apr', 'Design approval'],
+  ['order', 'New order'], ['quote_read', 'Read quotations'], ['quote_write', 'Create and edit quotations'], ['sal', 'Sales handover'], ['des', 'Design'], ['apr', 'Design approval'],
   ['das', 'Design reassign'],
   ['mat', 'Material'], ['ps', 'Prod start'], ['pf', 'Prod done'], ['qc', 'QC'],
   ['dsp', 'Dispatch ready'], ['disp', 'Dispatch log'], ['send', 'Send documents'],
+  ['assign_purchase', 'Assign purchase work'], ['assign_production', 'Assign production work'],
+  ['assign_qc', 'Assign QC work'], ['assign_dispatch', 'Assign dispatch work'],
   ['hold', 'Hold order'], ['ovr', 'Overrides'], ['users', 'Users'],
   // The sales desk's three acts, in the order a lead travels: record it, give it
   // a next date, end it. Split from the screen for the reason spelled out in
@@ -11857,10 +11880,7 @@ const PAGE_OF_VIEW = {
   dashboard: 'page_dashboard', orders: 'page_orders', design: 'page_design', dispatch: 'page_dispatch',
   purchase: 'page_purchase', production: 'page_production', qc: 'page_qc', dispatchdesk: 'page_dispatchdesk',
   reports: 'page_reports', report: 'page_reports', customers: 'page_customers',
-  // Quoting is a sales instrument, and a quote carries the shop's rates - so it
-  // sits behind the same tick as the order book rather than being readable by
-  // anyone with a login.
-  quotes: 'page_orders',
+  quotes: 'page_quotations',
   // Its own tick, not the order book: see page_sales in plan.ts for why the two
   // audiences are different.
   sales: 'page_sales',
@@ -11871,7 +11891,8 @@ const PAGE_OF_VIEW = {
 const isPageKey = (key) => String(key).startsWith('page_');
 /** May this account open that screen? The Worker answered it for everybody. */
 function canPage(view) {
-  const key = PAGE_OF_VIEW[view];
+  const key = view === 'report' && S.report && S.report.kind === 'quote'
+    ? 'page_quotations' : PAGE_OF_VIEW[view];
   if (!key) return true;          // the order drawer, a document: not screens
   const caps = (S.d && S.d.capabilities) || {};
   // A build of the Worker that has never heard of page ticks sends no such key,
@@ -11883,7 +11904,7 @@ function canPage(view) {
   // them and the tab bar inside decides which rooms are there. Holding
   // Connections without the planning numbers must open Settings on Connections,
   // not a tab whose only content refuses to save.
-  if (key === 'page_settings' && (caps.conn || caps.settings)) return true;
+  if (key === 'page_settings' && (caps.conn || caps.settings || canEditAccess(S.d && S.d.me))) return true;
   if (!caps[key]) return false;
   // The Design desk is one floor's desk, so the tick is not the whole answer: a
   // Sales editor holding it would open a screen where every button refuses them.
@@ -12353,7 +12374,7 @@ function applyTick(key, on) {
   const ui = accessUi();
   const list = accessTicked(ui);
   const owner = pageOwning(key);
-  const rest = list.filter((k) => k !== key);
+  const rest = list.filter((k) => k !== key && !(key === 'quote_read' && !on && k === 'quote_write'));
   const label = POINT_LABEL[key] || key;
   accessStageBegin();
   if (!on) {
@@ -12365,6 +12386,7 @@ function applyTick(key, on) {
   // acts on would be hidden. Ticking one opens its page; unticking them all
   // leaves the page itself, because "view only" is a real answer.
   if (owner && !next.includes(owner.key)) next.push(owner.key);
+  if (key === 'quote_write' && !next.includes('quote_read')) next.push('quote_read');
   accessStageNote(`${owner ? owner.label + ': ' : ''}+ ${label}`);
   return stageAccessKeys(next);
 }
@@ -12404,13 +12426,13 @@ function applyPageTick(key, on) {
   const rest = accessTicked(accessUi()).filter((k) => !owned.has(k));
   accessStageBegin();
   accessStageNote(on ? `${page.label}: opened` : `${page.label}: closed, with its points`);
-  return stageAccessKeys(on ? [...rest, page.key] : rest);
+  return stageAccessKeys(on ? [...rest, page.key, ...(page.key === 'page_quotations' ? ['quote_read'] : [])] : rest);
 }
 
 function refreshAccessCard() {
   const host = document.querySelector('[data-access-card]');
   if (!host) return;
-  host.innerHTML = accessCardHtml(cap('settings'), cap('users'));
+  host.innerHTML = accessCardHtml(canEditAccess(S.d && S.d.me), cap('users'));
 }
 
 /**
@@ -12429,15 +12451,16 @@ function refreshAccessCard() {
 const ACCESS_PAGE_FALLBACK = [
   { key: 'page_dashboard', label: 'Dashboard', group: 'Work', controls: [] },
   { key: 'page_orders', label: 'Orders', group: 'Work', controls: ['order', 'sal', 'hold', 'approve', 'delete'] },
+  { key: 'page_quotations', label: 'Quotations', group: 'Work', controls: ['quote_read', 'quote_write'] },
   // Its own screen, and its own controls: an enquiry is worked (logged, moved,
   // closed) but a lead never becomes an order from here - that act stays under
   // Orders, because putting work on the plant is a different promise.
   { key: 'page_sales', label: 'Sales & CRM', group: 'Work', controls: ['lead', 'lfup', 'lwon'] },
   { key: 'page_design', label: 'Design desk', group: 'Work', controls: ['des', 'apr', 'das'] },
-  { key: 'page_purchase', label: 'Purchase desk', group: 'Work', controls: ['mat'] },
-  { key: 'page_production', label: 'Production floor', group: 'Work', controls: ['ps', 'pf'] },
-  { key: 'page_qc', label: 'QC desk', group: 'Work', controls: ['qc'] },
-  { key: 'page_dispatchdesk', label: 'Dispatch desk', group: 'Work', controls: ['dsp'] },
+  { key: 'page_purchase', label: 'Purchase desk', group: 'Work', controls: ['mat', 'assign_purchase'] },
+  { key: 'page_production', label: 'Production floor', group: 'Work', controls: ['ps', 'pf', 'assign_production'] },
+  { key: 'page_qc', label: 'QC desk', group: 'Work', controls: ['qc', 'assign_qc'] },
+  { key: 'page_dispatchdesk', label: 'Dispatch desk', group: 'Work', controls: ['dsp', 'assign_dispatch'] },
   { key: 'page_dispatch', label: 'Dispatch log', group: 'Work', controls: ['disp', 'send'] },
   { key: 'page_reports', label: 'Reports', group: 'Work', controls: [] },
   { key: 'page_customers', label: 'Customers', group: 'Work', controls: [] },
@@ -12490,6 +12513,8 @@ function accessPages() {
  */
 const POINT_LABEL = {
   order: 'Add an order',
+  quote_read: 'Read quotations',
+  quote_write: 'Create and edit quotations',
   sal: 'Confirm the sale',
   hold: 'Hold an order',
   approve: 'Approve the final date',
@@ -12543,6 +12568,7 @@ function accessCardHtml(canEdit, canPower) {
   const peopleAccess = s.accessPeople || {};
   const deptRules = s.accessDept || {};
   const ui = accessUi();
+  if (ui.saving) canEdit = false;
   const catalog = new Map(accessCatalogue());
   const body = accessTicked(ui);
   const people = accessPeopleInDept(ui.dept);
@@ -12617,7 +12643,7 @@ function accessCardHtml(canEdit, canPower) {
   const who = person
     ? `<span class="access-who"><span class="team-ava">${esc(initials(person.name, person.email))}</span>
         <span><b>${esc(person.name || person.email || 'Unnamed')}</b>${isMe ? ' <span class="badge blue">you</span>' : ''}
-        <small class="sub-line">${esc(roleLabel(person.role))}${person.role === 'owner' ? ' · full access by role' : (unified ? ' · one list for all departments' : (ownList ? ' · own list' : (deptRule ? ' · follows the department' : ' · follows the role')))}</small></span></span>`
+        <small class="sub-line">${esc(roleLabel(person.role))}${unified ? ' · one list for all departments' : (ownList ? ' · own list' : (deptRule ? ' · follows the department' : ' · follows the role'))}</small></span></span>`
     : `<span class="access-who"><span class="team-ava">${esc(initials(everyone ? 'All' : ui.dept, ''))}</span>
         <span><b>${everyone ? 'All departments' : `All of ${esc(ui.dept)}`}</b>
         <small class="sub-line">${everyone
@@ -12667,10 +12693,9 @@ function accessCardHtml(canEdit, canPower) {
     // whether they open this screen - and the working list, so a tick made a
     // moment ago survives the repaint that follows it.
     const on = ownerSel && key === 'users'
-      ? (body.includes('users') || matrixGrantedFor(person, 'users'))
+      ? (ownList ? body.includes('users') : matrixGrantedFor(person, 'users'))
       : body.includes(key);
-    const off = locked || roleLocked || (!canPower && ACCESS_POWER.includes(key))
-      || (ownerSel && key !== 'users' && !isPageKey(key));
+    const off = locked || roleLocked || (!canPower && ACCESS_POWER.includes(key));
     const custom = customKeys.has(key);
     return `<label class="access-tick${on ? ' on' : ''}${custom ? ' custom' : ''}">
       <input type="checkbox" data-access-tick="${esc(key)}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''} />
@@ -12784,14 +12809,14 @@ function accessCardHtml(canEdit, canPower) {
     ${scopeLine}
     ${pendingBar}
     ${diffLine}
-    ${ownerSel ? `<p class="sub-line access-owner-note">An Owner already has every act by role, so the act boxes below change nothing for them. The page boxes do: they decide which screens the owner sees. <b>Users</b> decides who opens this screen - ticked, the owner has it; unticked, it belongs to the Administration account alone.</p>` : ''}
+    ${ownerSel ? `<p class="sub-line access-owner-note">An Owner's page and action ticks control their access. An Admin can restore access when needed.</p>` : ''}
     <div class="acc-split">
       ${rail}
       <div class="acc-detail" role="tabpanel">
         <div class="acc-detail-top">
           <div><h4 class="acc-detail-h">${esc(page.label)}</h4>
             <p class="set-line">${esc(subtitle)}</p>
-            ${page.key === 'page_orders' ? '<p class="set-line" style="margin:6px 0 0">Quotations open with this page.</p>' : ''}</div>
+</div>
           <div class="acc-detail-side">
             ${addAccess}
             ${page.group === 'Administration' ? `<span class="acc-lock-chip" title="Only an Administration account can give this">&#128274; Administration</span>` : ''}
@@ -15030,7 +15055,7 @@ function viewSettings() {
   ${panel('mail', `${myMailPane()}${mailAdminPane(s, nfy, canEdit, canPlumb, tzNow, channels, outbox)}`)}
   ${panel('team', `${teamPane(canEdit)}${canEdit || canAccess ? assignPane(s, canEdit) : ''}`)}
   ${panel('activity', activityPane())}
-  ${canAccess ? panel('access', `<div class="card flush access-card" data-access-card>${accessCardHtml(canEdit, canPower)}</div>`) : ''}
+  ${canAccess ? panel('access', `<div class="card flush access-card" data-access-card>${accessCardHtml(canAccess, canPower)}</div>`) : ''}
   ${backOffice ? panel('documents', documentsPanel(canEdit)) : ''}
   ${canAccess ? panel('data', dataPane()) : ''}`;
 }
@@ -21303,9 +21328,9 @@ function viewReportQuote(id) {
 
   return repFrame(meta, [particulars, sheet], '', {
     back: { href: '#/quotes', label: 'Quotations' },
-    mid: cap('order') && qState(q, today) !== 'converted'
+    mid: cap('quote_write') && qState(q, today) !== 'converted'
       ? `<button class="btn ghost small" data-act="quote-open" data-id="${esc(id)}">${icon('pencil')}<span>Edit</span></button>
-         <button class="btn ghost small" data-act="quote-enter" data-id="${esc(id)}">${icon('box')}<span>Enter order</span></button>`
+         ${cap('order') ? `<button class="btn ghost small" data-act="quote-enter" data-id="${esc(id)}">${icon('box')}<span>Enter order</span></button>` : ''}`
       : '',
     pdf: { kind: 'quote', id },
     sent: qState(q, today) === 'converted'
@@ -24730,7 +24755,7 @@ const ACTIONS = {
     const ui = accessUi();
     const st = accessStaged();
     const s0 = S.d.settings || {};
-    const cat = new Set(accessKeys());
+    if (ui.saving) return;
     if (!st) {
       toast('Nothing changed yet - tick what should change, then Save', '');
       return;
@@ -24738,22 +24763,10 @@ const ACTIONS = {
     const who = ui.sub
       ? ((S.d.users || []).find((p) => String(p.sub) === String(ui.sub)) || {}).name || 'this person'
       : `everyone in ${ui.dept}`;
-    // A list that says exactly what their floor or their role already says is not
-    // a list: it is deleted, so nobody is stranded on a frozen copy of a rule
-    // somebody else is still editing.
+    // A personal list is an explicit decision, even if it currently resembles
+    // a role or one floor. Removing it can widen a multi-floor account (or make
+    // an Editor lose a personally granted action) the next time rules change.
     const accessPeople = { ...(s0.accessPeople || {}) };
-    for (const sub of Object.keys(accessPeople)) {
-      const person = (S.d.users || []).find((p) => String(p.sub) === String(sub));
-      if (!person) continue;
-      const personDept = foldDeptUi(person.dept);
-      const ruleKey = Object.keys(s0.accessDept || {})
-        .find((k) => foldDeptUi(k).toLowerCase() === String(personDept).toLowerCase());
-      const base = ruleKey && Array.isArray(s0.accessDept[ruleKey])
-        ? s0.accessDept[ruleKey] : ((s0.access || {})[person.role || 'editor'] || []);
-      const keys = (accessPeople[sub] || []).filter((k) => cat.has(k));
-      if (!accessUnified(person) && keys.length === base.length && keys.every((k) => base.includes(k))) delete accessPeople[sub];
-      else accessPeople[sub] = keys;
-    }
     const body = {
       ...s0,
       access: s0.access || {},
@@ -24769,23 +24782,25 @@ const ACTIONS = {
     // that waits for its own round trip looks unsaved and gets pressed twice.
     if (S.accessUI) {
       S.accessUI.staged = null;
-      S.accessUI.diff = `Saved for ${who}: ${line}`;
+      S.accessUI.saving = true;
+      S.accessUI.diff = `Saving access for ${who}...`;
     }
     refreshAccessCard();
     render();
-    toast(notes.length ? 'Access saved' : 'Nothing changed', notes.length ? 'ok' : '', `Saved for ${who}`);
+    toast('Saving access...', '', `For ${who}`);
     try {
       const res = await apiWithDelta('/api/settings', 'PUT', body);
       apply(res);
     } catch (e) {
       // A save that did not go through is not a save: the screen goes back to
       // what the record still says, and the operator is told once.
+      S.accessUI.saving = false;
       S.accessUI.staged = { before: st.before, notes, users: st.users };
       accessDiscardStaged(true);
       S.accessUI.diff = '';
       refreshAccessCard();
       render();
-      toast(e.message || 'That save did not go through - nothing changed', 'err');
+      toast('Save could not be confirmed. Refresh and check the access before trying again.', 'err');
       return;
     }
     // The floors this person was given are also on the account: assignment and
@@ -24803,8 +24818,13 @@ const ACTIONS = {
         accountFailed = true;
       }
     }
+    if (S.accessUI) S.accessUI.saving = false;
     if (accountFailed) {
-      toast('Access saved, but the department on that account did not - press Save again', 'err');
+      if (S.accessUI) S.accessUI.diff = `Access saved for ${who}, but the account update could not be confirmed.`;
+      toast('Access saved, but the account update could not be confirmed. Refresh and check the departments.', 'err');
+    } else {
+      if (S.accessUI) S.accessUI.diff = `Saved for ${who}: ${line}`;
+      toast(notes.length ? 'Access saved' : 'Nothing changed', notes.length ? 'ok' : '', `Saved for ${who}`);
     }
     refreshAccessCard();
     render();

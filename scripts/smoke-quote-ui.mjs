@@ -76,7 +76,7 @@ const BASE = {
 
 const ctx = window.eval(`(() => {
   const out = {};
-  S.d = { me: { sub: 'me', role: 'Admin' }, capabilities: { order: true }, today: '2026-12-10', orders: [], dispatches: [], payments: {} };
+  S.d = { me: { sub: 'me', role: 'Admin' }, capabilities: { order: true, quote_write: true }, today: '2026-12-10', orders: [], dispatches: [], payments: {} };
   const base = ${JSON.stringify(BASE)};
   const lines = ${JSON.stringify(LINES)};
 
@@ -210,6 +210,8 @@ ok(statusRoute.includes("['draft', 'sent', 'accepted', 'po_received', 'lost']"),
 /* ── 5. a reader ─────────────────────────────────────────────── */
 ok(!ctx.readerList.includes('quote-new'), 'a reader is offered no way to write a quotation');
 ok(!ctx.readerEditor.includes('quote-save'), 'and no way to save one');
+ok(!ctx.readerEditor.includes('quote-line-del') && !ctx.readerEditor.includes('quote-line-add'), 'a reader cannot change lines');
+ok(/<input disabled data-qf=/.test(ctx.readerEditor), 'reader quotation fields are visibly read-only');
 ok(!ctx.readerList.includes('quote-enter'), 'and no way to enter an order from it');
 ok(!ctx.readerList.includes('quote-del'), 'and no way to delete one');
 ok(ctx.readerList.includes('Kirloskar Oil'), 'but can still see what was offered');
@@ -248,11 +250,12 @@ for (const route of [
 // old end marker swallowed their routes into this count.
 const quotesBlock = worker.slice(
   worker.indexOf("app.get('/api/quotes'"),
-  worker.indexOf('// ---------------------------------------------------------------- the sales desk'),
+  worker.indexOf('// ---------------------------------------------------------------- the work that leaves the gate'),
 );
-const guards = (quotesBlock.match(/guard\(c, 'order'\)/g) || []).length;
+const guards = (quotesBlock.match(/guard\(c, 'page_quotations'\)/g) || []).length;
 const routes = (quotesBlock.match(/^app\.(get|post|delete|put)\('/gm) || []).length;
-ok(guards >= routes, 'every quotation route is gated on the order power', `${guards} guards for ${routes} routes`);
+ok(guards === routes, 'every quotation route is gated on the quotation page', `${guards} guards for ${routes} routes`);
+ok((quotesBlock.match(/guard\(c, 'quote_write'\)/g) || []).length === 6, 'each quotation write needs the write permission');
 
 /* ── 9. the styles ───────────────────────────────────────────── */
 for (const cls of ['.q-row', '.q-chip', '.q-lines', '.ql-row', '.qt-rows', '.q-po', '.q-warn', '.q-converted']) {
