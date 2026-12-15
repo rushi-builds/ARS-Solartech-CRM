@@ -991,9 +991,11 @@ The script uses the original `CRM_Cloud_Attachments` root and creates paths
 beneath `ARS Software Cloud Data`; it does not move or delete earlier files.
 
 * Order-import originals: `OC and Imported Orders`, original name plus the
-  IST save date.
+  IST save date and an OC reference when all imported rows share one.
 * Downloaded document and statement PDFs: `Reports/<document kind>`, customer,
-  known printed MT weight (or `weight not specified`), document and IST date.
+  known printed MT weight (or `weight not specified`), document, linked CRM
+  order and OC references, and IST date. A multi-order statement is labeled
+  `multiple orders` rather than guessing a single order number.
   Merely viewing a document does not archive it. Browser-printed dashboard
   reports and CSV exports are not currently sent to Drive. PDF download still
   succeeds if the archive fails, with the failure in Worker logs.

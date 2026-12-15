@@ -7761,7 +7761,7 @@ app.post('/api/import-files', async (c) => {
   // The bridge must support slash-separated paths (see README) before this is deployed.
   const sent = await driveUpload(c.env, {
     base64: base64Of(bytes),
-    fileName: archiveOriginalName(filename),
+    fileName: archiveOriginalName(filename, String(form.get('oc_ref') || '')),
     mimeType: mime,
     folder: 'ARS Software Cloud Data/OC and Imported Orders',
     dedupeScope: 'import-original',
@@ -11021,19 +11021,34 @@ function safeName(name: string): string {
   return ext ? `${cut}.${ext}` : cut;
 }
 
-/** Drive-only names keep the original extension and use the shop's local day. */
-function archiveOriginalName(filename: string): string {
+/** Drive-only names retain readable references and the local save date. */
+function archiveRefLabel(ref: string | null | undefined): string {
+  const value = String(ref || '').trim().replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '-').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 80);
+  if (!value) return '';
+  // ref is an OC / PO field; preserve an explicit prefix instead of calling a PO an OC.
+  return /^(?:OC|PO)(?:-|$)/i.test(value) ? value : `Ref-${value}`;
+}
+function archiveOriginalName(filename: string, ocRef?: string | null): string {
   const clean = safeName(filename);
   const match = /^(.*?)(\.[A-Za-z0-9]{1,8})?$/.exec(clean)!;
-  return `${match[1]}_${todayISO()}${match[2] || ''}`;
+  const ref = archiveRefLabel(ocRef);
+  const folded = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const refPart = ref && !folded(match[1]).includes(folded(ref)) ? `_${ref}` : '';
+  return `${match[1]}${refPart}_${todayISO()}${match[2] || ''}`;
 }
 
-function archiveNamedFile(customer: string | null | undefined, weight: number | string | null | undefined, filename: string): string {
-  const name = safeName(String(customer || 'Customer unknown'));
+function archiveNamedFile(customer: string | null | undefined, weight: number | string | null | undefined,
+  filename: string, orderId?: string | null, ocRef?: string | null, multipleOrders = false): string {
+  const name = safeName(String(customer || 'Customer unknown')).slice(0, 70);
   const n = Number(weight);
   const weightPart = weight !== null && weight !== undefined && weight !== '' && Number.isFinite(n) && n > 0
     ? `${n} MT` : 'weight not specified';
-  return archiveOriginalName(`${name}_${weightPart}_${filename}`);
+  const clean = safeName(filename);
+  const match = /^(.*?)(\.[A-Za-z0-9]{1,8})?$/.exec(clean)!;
+  const document = match[1].slice(0, 70);
+  const orderPart = orderId ? `Order-${safeName(orderId).slice(0, 60)}` : multipleOrders ? 'multiple orders' : 'order not specified';
+  const oc = archiveRefLabel(ocRef);
+  return `${name}_${weightPart}_${document}_${orderPart}${oc ? '_' + oc : ''}_${todayISO()}${match[2] || ''}`;
 }
 
 /**
@@ -11359,12 +11374,12 @@ app.post('/api/attachments', async (c) => {
     storage = 'r2';
   } else if (driveConfigured(c.env)) {
     const archiveInfo = orderId
-      ? await c.env.DB.prepare('SELECT customer, mt FROM orders WHERE id = ?').bind(orderId).first<{ customer: string | null; mt: number | null }>()
+      ? await c.env.DB.prepare('SELECT customer, mt, ref FROM orders WHERE id = ?').bind(orderId).first<{ customer: string | null; mt: number | null; ref: string | null }>()
       : await getCustomer(c.env.DB, customerId!);
     const customer = archiveInfo && ('customer' in archiveInfo ? archiveInfo.customer : archiveInfo.name);
     const weight = archiveInfo && 'mt' in archiveInfo ? archiveInfo.mt : null;
     const sent = await driveUpload(c.env, {
-      base64: base64Of(bytes), fileName: archiveNamedFile(customer, weight, filename), mimeType: mime, folder,
+      base64: base64Of(bytes), fileName: archiveNamedFile(customer, weight, filename, orderId, archiveInfo && 'ref' in archiveInfo ? archiveInfo.ref : null), mimeType: mime, folder,
       dedupeScope: `attachment:${orderId || customerId}:${filename}`,
     });
     if (sent.ok) {
@@ -12263,9 +12278,12 @@ app.get('/api/docs/:kind/:id/pdf', async (c) => {
   const save = new URL(c.req.url).searchParams.has('download');
   if (save) {
     try {
+      const order = out.orderId ? await c.env.DB.prepare('SELECT ref FROM orders WHERE id = ?')
+        .bind(out.orderId).first<{ ref: string | null }>() : null;
+      const documentName = kind === 'order' || kind === 'customer' ? `${kind}.pdf` : out.filename;
       const sent = await driveUpload(c.env, {
         base64: base64Of(out.bytes),
-        fileName: archiveNamedFile(out.archiveCustomer, out.archiveWeight, out.filename),
+        fileName: archiveNamedFile(out.archiveCustomer, out.archiveWeight, documentName, out.orderId, order?.ref),
         mimeType: 'application/pdf',
         folder: `ARS Software Cloud Data/Reports/${kind}`,
         dedupeScope: `document:${kind}:${c.req.param('id')}`,
@@ -12320,9 +12338,15 @@ app.get('/api/statement/:customerId/pdf', async (c) => {
   const save = new URL(c.req.url).searchParams.has('download');
   if (save) {
     try {
+      // A statement can cover many orders. Include a number only when there is
+      // exactly one, using the same customer-name match as buildStatement.
+      const matches = await c.env.DB.prepare('SELECT id, ref FROM orders WHERE TRIM(LOWER(customer)) = TRIM(LOWER(?)) LIMIT 2')
+        .bind(out.archiveCustomer).all<{ id: string; ref: string | null }>();
+      const orders = matches.results || [];
+      const only = orders.length === 1 ? orders[0] : null;
       const sent = await driveUpload(c.env, {
         base64: base64Of(out.bytes),
-        fileName: archiveNamedFile(out.archiveCustomer, out.archiveWeight, 'statement.pdf'),
+        fileName: archiveNamedFile(out.archiveCustomer, out.archiveWeight, 'statement.pdf', only?.id, only?.ref, orders.length > 1),
         mimeType: 'application/pdf',
         folder: 'ARS Software Cloud Data/Reports/statement',
         dedupeScope: `statement:${c.req.param('customerId')}`,

@@ -225,7 +225,7 @@ try {
         [ownerSub]: [...new Set([...(boot.settings.access.owner || []), 'page_activity', 'page_sessions'])] } });
     cookie = owner;
   }
-  const made = await call('POST', '/api/orders', { customer: 'Archive Co', conf_date: '2026-11-05', mt: 3 });
+  const made = await call('POST', '/api/orders', { customer: 'Archive Co', conf_date: '2026-11-05', mt: 3, ref: 'OC/26-27/221' });
   const orderId = (made.json.orders || [])[0]?.id || made.json.id;
   check(Boolean(orderId), 'an order to hang the drawing on', orderId || 'none');
 
@@ -239,6 +239,8 @@ try {
     `${up.status} ${up.first.storage || JSON.stringify(up.json).slice(0, 90)}`);
   check(calls.filter((c) => c === 'upload').length === 1, 'the bridge was asked exactly once');
   check(files.size === 1, 'and it holds the file', `${files.size} in the archive`);
+  const orderAttachment = [...files.values()][0];
+  check(orderAttachment.name.includes(`_Order-${orderId}_OC-26-27-221_`), 'order attachment names carry order and OC numbers', orderAttachment.name);
 
   const bytesInDb = Number(firstRow('SELECT COALESCE(SUM(LENGTH(COALESCE(data,\'\'))),0) AS n FROM attachments')?.n);
   const chunksInDb = Number(firstRow('SELECT COUNT(*) AS n FROM attachment_chunks')?.n);
@@ -303,18 +305,21 @@ try {
     `${over.status} ${over.json.message || ''}`);
 
   console.log('the import archive confirms the original and refuses failure');
-  const importFile = async (name, bytes) => {
+  const importFile = async (name, bytes, ref) => {
     const form = new FormData();
     form.append('file', new Blob([bytes], { type: 'application/pdf' }), name);
+    if (ref) form.append('oc_ref', ref);
     const res = await fetch(`${BASE}/api/import-files`, { method: 'POST', body: form, headers: { cookie } });
     return { status: res.status, json: await res.json() };
   };
   const original = pdf(2000);
-  const saved = await importFile('original-oc.pdf', original);
+  const saved = await importFile('original-oc.pdf', original, 'OC/26-27/221');
   const archived = files.get(saved.json.fileId);
   check(saved.status === 200 && saved.json.storage === 'gdrive' && !!archived, 'original receives a confirmed Drive file id');
   check(archived?.folder === 'ARS Software Cloud Data/OC and Imported Orders' && sha(Buffer.from(archived.base64, 'base64')) === sha(original), 'correct folder and original bytes');
-  check(/^original-oc_\d{4}-\d{2}-\d{2}\.pdf$/.test(archived?.name || '') && archived?.dedupeScope === 'import-original', 'original name, local date and dedupe scope are sent');
+  check(/^original-oc_OC-26-27-221_\d{4}-\d{2}-\d{2}\.pdf$/.test(archived?.name || '') && archived?.dedupeScope === 'import-original', 'original name, local date and dedupe scope are sent');
+  const alreadyNamed = await importFile('OC-26-27-221.pdf', original, 'OC/26-27/221');
+  check(/^OC-26-27-221_\d{4}-\d{2}-\d{2}\.pdf$/.test(files.get(alreadyNamed.json.fileId)?.name || ''), 'does not repeat a reference already in the original name');
   const refused = await importFile('refuse-oc.pdf', original);
   check(refused.status === 502 && refused.json.ok === false, 'bridge refusal is an error, not a false success');
   check(!calls.includes('delete'), 'import never deletes an archived file');
@@ -329,8 +334,13 @@ try {
   check(inline.status === 200 && files.size === beforeView, 'viewing a document does not archive it');
   const downloaded = await fetch(`${BASE}/api/docs/order/${encodeURIComponent(orderId)}/pdf?download=1`, { headers: { cookie } });
   const doc = [...files.values()].find(f => f.folder === 'ARS Software Cloud Data/Reports/order');
-  check(downloaded.status === 200 && !!doc && /Archive Co_3 MT_.*_\d{4}-\d{2}-\d{2}\.pdf$/.test(doc.name),
-    'downloaded order PDF uses customer, weight and local date', doc?.name);
+  check(downloaded.status === 200 && !!doc && doc.name.includes(`_Order-${orderId}_OC-26-27-221_`) && /Archive Co_3 MT_.*_\d{4}-\d{2}-\d{2}\.pdf$/.test(doc.name),
+    'downloaded order PDF uses customer, weight, order, OC and local date', doc?.name);
+  const dispatch = await call('POST', '/api/dispatches', { order_id: orderId, qty: 1, batch: 'A', pdate: '2026-11-25', invoice: 'INV/123' });
+  const dispatchId = dispatch.json.id || dispatch.json.dispatch?.id || 'DSP-001';
+  const invoice = await fetch(`${BASE}/api/docs/invoice/${encodeURIComponent(dispatchId)}/pdf?download=1`, { headers: { cookie } });
+  const invoiceDoc = [...files.values()].find(f => f.folder === 'ARS Software Cloud Data/Reports/invoice');
+  check(invoice.status === 200 && invoiceDoc?.name.includes(`_Order-${orderId}_OC-26-27-221_`), 'invoice identifies its actual order and OC', invoiceDoc?.name);
   const createdCustomer = (await call('POST', '/api/customers', { name: 'Archive Customer' })).json;
   const customerId = createdCustomer.customer?.id || createdCustomer.id;
   const attachment = new FormData();
@@ -339,12 +349,21 @@ try {
   const custRes = await fetch(`${BASE}/api/attachments`, { method: 'POST', body: attachment, headers: { cookie } });
   const custFile = [...files.values()].find(f => /customer-drawing/.test(f.name));
   check(custRes.status === 200 && custFile?.folder === 'ARS Software Cloud Data/Other Files'
-    && /Archive Customer_weight not specified_customer-drawing_\d{4}-\d{2}-\d{2}\.pdf$/.test(custFile.name),
+    && /Archive Customer_weight not specified_customer-drawing_order not specified_\d{4}-\d{2}-\d{2}\.pdf$/.test(custFile.name),
     'customer attachment says when weight is unknown', custFile?.name);
   const statement = await fetch(`${BASE}/api/statement/${encodeURIComponent(customerId)}/pdf?download=1`, { headers: { cookie } });
   const statementFile = [...files.values()].find(f => f.folder === 'ARS Software Cloud Data/Reports/statement');
   check(statement.status === 200 && statementFile?.name.startsWith('Archive Customer_weight not specified_'),
     'statement is filed under Reports with customer name and no guessed weight', statementFile?.name);
+
+  const oneOrder = await call('POST', '/api/orders', { customer: 'Archive Customer', conf_date: '2026-11-05', ref: 'OC/26-27/555' });
+  const oneId = oneOrder.json.id || oneOrder.json.orders?.[0]?.id;
+  const oneStatement = await fetch(`${BASE}/api/statement/${encodeURIComponent(customerId)}/pdf?download=1`, { headers: { cookie } });
+  const statementFiles = () => [...files.values()].filter(f => f.folder === 'ARS Software Cloud Data/Reports/statement');
+  check(oneStatement.status === 200 && statementFiles().at(-1)?.name.includes(`_Order-${oneId}_OC-26-27-555_`), 'single-order statement includes its order and OC');
+  await call('POST', '/api/orders', { customer: 'Archive Customer', conf_date: '2026-11-05', ref: 'OC/26-27/556' });
+  const manyStatement = await fetch(`${BASE}/api/statement/${encodeURIComponent(customerId)}/pdf?download=1`, { headers: { cookie } });
+  check(manyStatement.status === 200 && statementFiles().at(-1)?.name.includes('_multiple orders_') && !statementFiles().at(-1)?.name.includes('_OC-'), 'multi-order statement does not invent one order or OC');
 
   console.log('the page says where the file went, and asks for the password');
   const ui = readFileSync(join(ROOT, 'public', 'app.js'), 'utf8');
