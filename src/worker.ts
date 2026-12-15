@@ -313,7 +313,7 @@ import {
   type Arrival,
 } from './intake';
 import {
-  addMonthsTo, attributor, byOwner, bySource, calendarWeeks, colourFor, dealValue, deltaOf,
+  addMonthsTo, attributor, byOwner, bySource, calendarWeeks, colourFor, dealValue, deltaOf, salesTeamRows,
   MEASURES, measureTotal, monthBuckets, monthsBetween, OWNER_COLOURS, ownerInk,
   inWindow, nextActionFor, pipelineCards, pipelineColumns, stageDwell, stageOdds,
   periodOf, previousPeriod, totalsOf, windowRows, type DealRow, type Measure,
@@ -4163,7 +4163,7 @@ app.get('/api/sales/board', async (c) => {
   // person who has since moved desks and their name must still resolve; only
   // the team strip and the team route use `salesAccounts`.
   const accounts = ((userRows || []) as any[])
-    .filter((u) => u && u.active)
+    .filter((u) => u && u.sub)
     .map((u) => ({ sub: String(u.sub), name: u.name, email: u.email }));
   const salesAccounts = ((userRows || []) as any[])
     .filter((u) => onSalesTeam(u))
@@ -4411,6 +4411,12 @@ app.get('/api/sales/board', async (c) => {
       lost_reason: l.lost_reason ? String(l.lost_reason) : null,
     });
   }
+  // An order may be entered directly, without any enquiry. Such an owner still
+  // needs a member file; the old lead-only map silently dropped them.
+  for (const deal of deals as any[]) {
+    const sub = String(deal.owner_sub || '');
+    if (sub && !byPerson.has(sub)) byPerson.set(sub, { open: 0, openValue: 0, won: 0, wonValue: 0, lost: 0, lostValue: 0, leads: [] });
+  }
   const memberFiles = [...byPerson.entries()].map(([sub, box]) => {
     const decided = box.won + box.lost;
     // Their own orders, not only the enquiries they carry: a person's file is
@@ -4422,7 +4428,7 @@ app.get('/api/sales/board', async (c) => {
     const ordersValue = mine.reduce((n, x) => n + (Number(x.value) || 0), 0);
     return {
       sub,
-      name: who.nameFor(sub, null),
+      name: who.nameFor(sub, (mine.find((x) => x.owner_name) || {}).owner_name || null),
       ...box,
       orders: mine.length,
       ordersValue,
@@ -4697,6 +4703,9 @@ app.get('/api/sales/board', async (c) => {
     period,
     previous: prev,
     total,
+    bookCount: deals.length,
+    outsidePeriod: deals.length - inPeriod.length,
+    unassignedOrders: inPeriod.filter((o) => !o.owner_sub).map((o) => ({ id: o.id, customer: o.customer, owner_name: o.owner_name })),
     before: beforeTotal,
     delta: {
       value: deltaOf(total.value, beforeTotal.value),
@@ -4804,38 +4813,7 @@ app.get('/api/sales/board', async (c) => {
     // names where the team list showed three, and a person with four records
     // could not be opened from the morning screen at all. The order is the
     // month's own: whoever did the most, first.
-    teams: (() => {
-      const rows: any[] = [];
-      const seen = new Set<string>();
-      const worth = (sub: string) => {
-        const line = owners.find((o) => o.sub === sub);
-        return line ? Number(line.value) || 0 : 0;
-      };
-      for (const a of salesAccounts) {
-        seen.add(a.sub);
-        rows.push({ sub: a.sub, name: a.name, byDept: true });
-      }
-      for (const m of memberFiles) {
-        if (seen.has(m.sub)) continue;
-        if (!m.open && !m.won) continue;
-        seen.add(m.sub);
-        rows.push({ sub: m.sub, name: (m as any).name || 'Unnamed', byDept: false });
-      }
-      rows.sort((a, b) => worth(b.sub) - worth(a.sub) || String(a.name).localeCompare(String(b.name)));
-      return rows.map((a, i) => {
-        const line = owners.find((o) => o.sub === a.sub);
-        return {
-          sub: a.sub,
-          name: a.name,
-          byDept: a.byDept,
-          colour: ownerInk({ colour: i }),
-          value: line ? line.value : 0,
-          tons: line ? line.tons : 0,
-          kwp: line ? line.kwp : 0,
-          count: line ? line.count : 0,
-        };
-      });
-    })(),
+    teams: salesTeamRows(salesAccounts, memberFiles, owners),
   });
 });
 

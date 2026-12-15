@@ -9015,6 +9015,21 @@ function measureLabel(measure) {
 }
 
 
+// An unresolved owner is not a salesperson. Keep those orders visible beside
+// the member totals, with a route back to each order for a human to check.
+function dashUnassigned(d) {
+  const list = d.unassignedOrders || [];
+  if (!list.length) return '';
+  return `<details class="sc-unassigned"><summary><b>${list.length} order${list.length === 1 ? '' : 's'} without a matched sales owner</b><span>Review orders</span></summary>
+    <p>No owner was guessed. Check the sales owner on these orders.</p>
+    <div>${list.map((o) => `<button type="button" data-act="open-order" data-id="${esc(o.id)}"><b>${esc(o.id)}</b><span>${esc(o.customer || 'Customer')}${o.owner_name ? ` · ${esc(o.owner_name)}` : ''}</span></button>`).join('')}</div>
+  </details>`;
+}
+function dashCountNote(d) {
+  if (d.bookCount === undefined) return '';
+  return `${Number(d.total?.count) || 0} orders in this period · ${Number(d.bookCount) || 0} in the order book${d.outsidePeriod ? ` · ${Number(d.outsidePeriod)} outside this period` : ''}`;
+}
+
 /**
  * The people, one row each.
  *
@@ -9026,17 +9041,17 @@ function dashPeople(D) {
   const d = D.data;
   const measure = d.measure || 'value';
   const people = d.teams || [];
-  if (!people.length) {
+  if (!people.length && !(d.unassignedOrders || []).length) {
     return `<div class="sc-card">
       <div class="sc-card-head"><div><h2>Who is on it</h2><p>Nobody is in the Sales department yet.</p></div></div>
       <p class="sc-empty">Set a person's department to Sales and they appear here.</p>
     </div>`;
   }
-  const total = Math.max(1, measureOf({ value: d.total.value, tons: d.total.tons, kwp: d.total.kwp, count: d.total.count }, measure));
+  const total = measureOf({ value: d.total.value, tons: d.total.tons, kwp: d.total.kwp, count: d.total.count }, measure);
   const peak = Math.max(1, ...people.map((p) => measureOf(p, measure)));
   return `<div class="sc-card">
     <div class="sc-card-head">
-      <div><h2>Who is on it</h2><p>${esc(measureLabel(measure))}, this period</p></div>
+      <div><h2>Who is on it</h2><p>${esc(dashCountNote(d) || `${measureLabel(measure)}, this period`)}</p></div>
       <span class="sc-card-total">${esc(measureText(total, measure))}</span>
     </div>
     <div class="sc-people">
@@ -9053,6 +9068,7 @@ function dashPeople(D) {
         </button>`;
       }).join('')}
     </div>
+    ${dashUnassigned(d)}
   </div>`;
 }
 
@@ -9098,13 +9114,13 @@ function dashMember(D) {
       <span class="sc-file-avatar" style="background:${ink}">${esc(initialsOf(name))}</span>
       <div class="sc-file-who">
         <h2>${esc(name)}</h2>
-        <p>${esc(team.dept || 'Sales')} · ${Number((file && file.orders) || 0)} orders · ${open.length} open · ${winRate === null ? 'nothing decided' : winRate + '% won'}</p>
+        <p>${esc(team.dept || 'Sales')} · ${Number((file && file.orders) || 0)} orders all time · ${open.length} open · ${winRate === null ? 'nothing decided' : winRate + '% won'}</p>
       </div>
       <button class="sc-btn ghost" data-act="dash-member" data-sub="">Close</button>
     </div>
 
     <div class="sc-file-kpis">
-      <div><span>Booked</span><b>${esc(inrShort(orderValue))}</b><em>${Number((file && file.orders) || 0)} orders</em></div>
+      <div><span>Booked · all time</span><b>${esc(inrShort(orderValue))}</b><em>${Number((file && file.orders) || 0)} orders</em></div>
       <div><span>Open</span><b>${esc(inrShort(openValue))}</b><em>${open.length} enquiries</em></div>
       <div><span>Won</span><b>${won.length}</b><em>${esc(inrShort(wonValue))}</em></div>
       <div><span>Win rate</span><b>${winRate === null ? '-' : winRate + '%'}</b><em>${decided} decided</em></div>
@@ -9195,7 +9211,7 @@ function dashMembersPage(D) {
   }
   const people = d.teams || [];
   const measure = d.measure || 'value';
-  if (!people.length) {
+  if (!people.length && !(d.unassignedOrders || []).length) {
     return `<div class="sc-page">
       ${dashControls(D)}
       <div class="sc-card">
@@ -9210,7 +9226,7 @@ function dashMembersPage(D) {
     ${S.dash.member ? dashMember(D) : ''}
     <div class="sc-card">
       <div class="sc-card-head">
-        <div><h2>Members</h2><p>${people.length} in Sales. Open one for their file.</p></div>
+        <div><h2>Members</h2><p>${esc(dashCountNote(d) || `${people.length} members`)}. Open a member for their file.</p></div>
         <span class="sc-card-total">${esc(measureText(measureOf({ value: d.total.value, tons: d.total.tons, kwp: d.total.kwp, count: d.total.count }, measure), measure))}</span>
       </div>
       <div class="sc-people">
@@ -9228,10 +9244,11 @@ function dashMembersPage(D) {
             <span class="sc-person-name">${esc(p.name)}</span>
             <span class="sc-person-bar"><i style="width:${Math.round((mine / peak) * 100)}%;background:${ink}"></i></span>
             <b class="sc-person-num">${esc(measureText(mine, measure))}</b>
-            <span class="sc-person-sub">${file && file.open ? `${file.open} open` : `${p.count} ${p.count === 1 ? 'order' : 'orders'}`}</span>
+            <span class="sc-person-sub">${p.count} ${p.count === 1 ? 'order' : 'orders'}${file && file.open ? ` · ${file.open} open` : ''}</span>
           </button>`;
         }).join('')}
       </div>
+      ${dashUnassigned(d)}
     </div>
   </div>`;
 }
@@ -13325,16 +13342,16 @@ function sopCard(draft) {
       <div class="stage-list sop-list">
         <div class="stage-row"><div class="stage-no">1</div><div>
           <div class="stage-name">Order confirmed</div>
-          <div class="stage-meta">the date typed on the order by sales</div></div></div>
+          <div class="stage-meta">Confirmation date entered by Sales</div></div></div>
         <div class="stage-row"><div class="stage-no">2</div><div>
           <div class="stage-name">Design &amp; BOM</div>
           <div class="stage-meta">${word(desDays)} after confirmation</div></div></div>
         <div class="stage-row"><div class="stage-no">3</div><div>
           <div class="stage-name">Drawing approval + procurement</div>
-          <div class="stage-meta">parallel - approval ${aprDays}d, materials ${proDays}d</div></div></div>
+          <div class="stage-meta">Approval ${aprDays}d · procurement ${proDays}d, in parallel</div></div></div>
         <div class="stage-row on"><div class="stage-no">4</div><div>
           <div class="stage-name">Production</div>
-          <div class="stage-meta">starts the next working day - ${n1(capVal)} MT/day</div></div></div>
+          <div class="stage-meta">Starts next working day · ${n1(capVal)} MT/day</div></div></div>
         <div class="stage-row"><div class="stage-no">5</div><div>
           <div class="stage-name">QC inspection</div>
           <div class="stage-meta">${word(qcDays)}</div></div></div>
@@ -18291,7 +18308,7 @@ const IMPORT_PARAMS = [
   { key: 'customer', label: 'Customer', type: 'text', hint: 'The name this order is filed under', ask: ['customer'] },
   { key: 'project', label: 'Project', type: 'text', hint: 'Site or job name', ask: ['project'] },
   { key: 'structure_type', label: 'Structure type', type: 'text', hint: 'MMS, RCC or rooftop', ask: ['structure_type'] },
-  { key: 'capacity', label: 'Quantity (MT)', type: 'capacity', ask: ['kwp', 'mt'] },
+  { key: 'capacity', label: 'Capacity & weight', type: 'capacity', ask: ['kwp', 'mt'] },
   { key: 'po_date', label: 'PO date', type: 'date', ask: ['po_date'] },
   { key: 'conf_date', label: 'Confirmation date', type: 'date', ask: ['conf_date'] },
   { key: 'due_date', label: 'Customer due date', type: 'date', hint: 'The date we promised the customer', ask: ['due_date'] },
@@ -18408,14 +18425,21 @@ function askInputHtml(key, type, value, hint) {
  * sits waiting for a value they do not have. */
 function askFieldsHtml(suggest, which, mode) {
   const params = IMPORT_PARAMS.filter((param) => which.includes(param.key));
-  if (!params.length) return '';
+  if (!params.length) return importDesignCard();
+  const salesPos = IMPORT_PARAMS.findIndex((param) => param.key === 'sales_owner');
+  let designPlaced = false;
   const rows = params.map((param) => {
     const value = paramValue(suggest, param);
     let body = '';
     if (param.type === 'capacity') {
-      body = `<div class="imp-miss-two">
+      body = `<div class="imp-capacity" data-order-qty>
         <label><span>kWp</span>${askInputHtml('kwp', 'number', suggest && suggest.kwp, 'e.g. 500')}</label>
-        ${orderQtyField('ask_mt', 'ask_mt_unit', suggest && suggest.mt)}
+        <label><span>Weight</span><input name="ask_mt" type="number" step="any" min="0" inputmode="decimal"
+          value="${esc((suggest && suggest.mt) ?? '')}" placeholder="e.g. 12.5" data-order-qty-value /></label>
+        <label><span>Unit</span><select name="ask_mt_unit" aria-label="Weight unit" data-order-qty-unit>
+          <option value="kg">kg</option><option value="MT" selected>MT / tonne</option>
+        </select></label>
+        <small data-order-qty-hint>1 MT = 1,000 kg · rate is per MT</small>
       </div>`;
     } else if (param.type === 'plan') {
       // The boxes show what Settings is set to, greyed, so the person can see the
@@ -18450,14 +18474,16 @@ function askFieldsHtml(suggest, which, mode) {
     } else {
       body = askInputHtml(param.ask[0], param.type, value, param.hint);
     }
-    return `<div class="imp-miss-row" data-param="${param.key}">
+    const before = !designPlaced && IMPORT_PARAMS.indexOf(param) > salesPos ? (designPlaced = true, importDesignCard()) : '';
+    const after = param.key === 'sales_owner' ? (designPlaced = true, importDesignCard()) : '';
+    return `${before}<div class="imp-miss-row" data-param="${param.key}">
       <div class="imp-miss-head">
         <span>${esc(param.label)}${value ? ' <i class="imp-sug">from the file</i>' : ''}</span>
         <button type="button" class="imp-skip" data-imp-skip>Skip</button>
       </div>
       ${body}
-    </div>`;
-  }).join('');
+    </div>${after}`;
+  }).join('') + (designPlaced ? '' : importDesignCard());
   return `<div class="imp-panel warn">
     <p class="imp-panel-cap">${mode === 'manual'
       ? 'Order details - fill or skip'
@@ -18748,7 +18774,7 @@ function importDesignCard() {
         <div class="chip-picks">${team.map((p) => `
           <button type="button" class="chip-pick" data-act="imp-designer" data-sub="${esc(p.sub)}"
             aria-pressed="false"><span class="avatar xs">${esc(initials(p.name, p.email))}</span>${esc(p.name || p.email)}</button>`).join('')}</div>
-        <p class="sub-line">Their names go on Design as the people who did it, and the order asks the TL for approval the moment it is saved.</p>`
+        `
       : '<p class="imp-bad">Nobody is in the Design department yet, so no designer can be named. The orders will open in the pool.</p>'}
     </div>
     <p class="imp-design-note" id="ordImpDesignNote">Nobody will be named on Design. The orders open as work for the Design floor and they are mailed the list.</p>
@@ -19206,7 +19232,7 @@ function importModal() {
               total: score.total,
               checks: score.checks,
             },
-            html: reviewHeadHtml(score, asks.length) + askFieldsHtml(doc.guess, asks, 'table') + importDesignCard() + importQuantitiesHtml([doc.order]) + previewHtml({
+            html: reviewHeadHtml(score, asks.length) + askFieldsHtml(doc.guess, asks, 'table') + importQuantitiesHtml([doc.order]) + previewHtml({
               parsed,
               rows: [doc.order],
               mapped: Object.fromEntries(rawFilled.map((key) => [key, true])),
@@ -19259,7 +19285,7 @@ function importModal() {
           total: score.total,
           checks: score.checks,
         },
-        html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + importDesignCard() + importQuantitiesHtml(rows) + previewHtml({
+        html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + importQuantitiesHtml(rows) + previewHtml({
           parsed,
           rows,
           mapped: header.idx,
